@@ -317,12 +317,12 @@
       },
       "estimate": {
         "estimated": true,
-        "amount": "246.60",
+        "amount": "240.64",
         "countAssumed": false,
         "hoursAssumed": true,
         "breakdown": {
           "plan": "216.81",
-          "storage": "29.79",
+          "storage": "23.83",
           "fixedFee": "0.00"
         }
       }
@@ -798,7 +798,7 @@
         }
       ],
       "estimate": {
-        "amount": "2337.69",
+        "amount": "2331.74",
         "estimated": 10,
         "resources": 15,
         "storageNotIncluded": 5
@@ -849,7 +849,7 @@
     ],
     "hoursBasis": 730,
     "total": {
-      "amount": "2408.11",
+      "amount": "2402.16",
       "estimated": 12,
       "resources": 19,
       "storageNotIncluded": 5
