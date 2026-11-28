@@ -444,6 +444,7 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 			{"ConditionPathExists=" + otelcolKeyFilePath, "the condition that keeps the Collector from starting while the key file is absent (M1.1)"},
 			{"NoNewPrivileges=yes", "the unit's no-new-privileges, so the process that holds the key cannot gain more"},
 			{"SystemCallFilter=@system-service", "the system-call filter, which leaves the Collector the calls a service needs and nothing else"},
+			{"SystemCallErrorNumber=EPERM", "the error the filter answers a forbidden call with: without it the kernel sends SIGSYS and the Collector dies, while EPERM fails the one call and leaves the process up"},
 			{"SystemCallArchitectures=native", "the architecture restriction, which refuses a call through a 32-bit compatibility table"},
 			{"ProtectProc=invisible", "the process-filesystem hiding, so the process holding the key reads no other process's files"},
 			{"ProcSubset=pid", "the subset of /proc the unit sees, which drops the files that describe the kernel and the machine"},

@@ -124,16 +124,57 @@ var otelcolPathSamples = []struct{ path, user string }{
 	{path: "/home/jess/x", user: "jess"},
 }
 
-// The test configuration's backstop: one pattern for both home directories, its second group the user's name, and
-// a replacement that keeps neither.
+// otelcolPathUnchangedSamples are values a path backstop has to leave exactly as they are: the exporter's endpoint,
+// the Collector's own path, a folder whose name only starts with `home`, the key file's folder, a model's name and a
+// dotted attribute's name. A backstop that reads a bare `home` segment, any dash or any dot where it should read a
+// home directory rewrites values that hold no path at all, and changing nothing else is what the trim is for.
+//
+// A URL that holds a `/home/` path segment is deliberately absent: the backstop redacts it, and ADR 0053 records
+// that over-redaction as a known gap.
+var otelcolPathUnchangedSamples = []string{
+	"https://api.eu1.honeycomb.io/v1/traces",
+	"/usr/local/bin/otelcol-contrib",
+	"/homeless/x",
+	"/etc/shift2eu/otelcol.yaml",
+	"claude-opus-5-5",
+	"deck.run.id",
+}
+
+// otelcolDashPathSamples are the same paths as Claude Code names a project's folder: it turns every slash of the
+// folder's path into a dash, so the path arrives as one word, `~/.claude/projects/-Users-alice-agents-x` and
+// `/tmp/claude-501/-home-jess-x-y` alike. The user's name is what has to go. In the dash form the name's end cannot
+// be told from the next segment, so a redaction that takes the rest of the segment with it is fine: `sam-s_1` is
+// required to lose its first token only.
+var otelcolDashPathSamples = []struct{ path, user string }{
+	{path: "-Users-alice-agents-x", user: "alice"},
+	{path: "/tmp/claude-501/-home-sam-s_1-x", user: "sam"},
+	{path: "-home-alice.b-agents", user: "alice.b"},
+}
+
+// The test configuration's backstop: one pattern for both home directories, its second group the user's name, a
+// replacement that keeps neither, and a second statement for the dash form Claude Code writes a folder's path in.
 const (
 	otelcolTestPathPattern     = `/(Users|home)/([^/\s]+)`
 	otelcolTestPathReplacement = "[redacted]"
+
+	// otelcolTestDashPattern is the base configuration's second backstop, the one that covers the dash form. The
+	// base carries both, so the checks are shown a configuration that covers both; one row of the bite table drops
+	// this one to prove the check that asks for it bites.
+	otelcolTestDashPattern = `-(Users|home)-[^/\s]+`
 
 	// otelcolTestExporterName is the one exporter of the test configuration: the type otelcol-contrib v0.165.0
 	// names, with an instance suffix, as the real configuration writes it.
 	otelcolTestExporterName = "otlp_http/honeycomb"
 )
+
+// otelcolTestPathStatements returns the backstop statements of the test configuration: the slash form and the dash
+// form, in the order the Collector applies them.
+func otelcolTestPathStatements() []any {
+	return []any{
+		fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", otelcolTestPathPattern, otelcolTestPathReplacement),
+		fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", otelcolTestDashPattern, otelcolTestPathReplacement),
+	}
+}
 
 // otelcolResourceAttributes is what the resource processor has to set besides dropping the trim list: a fixed
 // host name, so no event carries the maintainer's machine name, and the environment the VM is.
@@ -535,6 +576,15 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 					fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", otelcolTestPathPattern, "/Users/$${2}"))
 			},
 			want: "still holds the user's name",
+		},
+		{
+			name: "a backstop that reads only the slash form of a folder's path",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestKeepOnlySlashPathStatements(t, cfg)
+			},
+			want: "-Users-alice-agents-x",
 		},
 		{
 			name: "the log record's body left unredacted",
@@ -978,7 +1028,9 @@ func otelcolTransformTrimFindings(name string, processor map[string]any) []strin
 // otelcolTransformPathFindings checks the transform's backstop for the paths the agents' commands carry: in each
 // context a replace_all_patterns on the attributes whose pattern matches a path in both a macOS and a Linux home
 // directory and whose replacement drops the user's name with it, in the log context the same redaction of the
-// record's body, and in the span context the status message cleared.
+// record's body, and in the span context the status message cleared. The whole backstop of a context - every
+// redaction its statements hold, applied in the order the Collector applies them - also has to redact the dash form
+// Claude Code writes a folder's path in, and to leave a value that holds no path exactly as it is.
 func otelcolTransformPathFindings(name string, statements map[string]map[string][]string) []string {
 	var findings []string
 
@@ -988,7 +1040,9 @@ func otelcolTransformPathFindings(name string, statements map[string]map[string]
 
 	for _, level := range otelcolPathContexts {
 		for _, list := range level.lists {
-			statement, ok := otelcolAttributePathStatement(statements[list][level.context])
+			contextStatements := statements[list][level.context]
+
+			statement, ok := otelcolAttributePathStatement(contextStatements)
 			if !ok {
 				add("%s at %s in %s: the transform processor %q holds no replace_all_patterns(attributes, \"value\", <pattern>, <replacement>) statement in the %s context, so a path the agent's command carries in an attribute of that context reaches Honeycomb (PRD #646's Privacy section: the agents work in the workspace, and every command line they run holds its absolute path)",
 					"a path", level.context, list, name, level.context)
@@ -1000,15 +1054,26 @@ func otelcolTransformPathFindings(name string, statements map[string]map[string]
 				add("a path at %s in %s: the substitute command of the transform processor %q %s, so a path in an attribute of that context leaves the VM with the user's name in it (PRD #646's Privacy section)",
 					level.context, list, name, problem)
 			}
+
+			for _, problem := range otelcolPathBackstopProblems(otelcolAttributePathStatements(contextStatements)) {
+				add("a path at %s in %s: the backstop of the transform processor %q %s (PRD #646's Privacy section)",
+					level.context, list, name, problem)
+			}
 		}
 	}
 
-	body, ok := otelcolBodyPathStatement(statements["log_statements"]["log"])
+	bodyStatements := statements["log_statements"]["log"]
+
+	body, ok := otelcolBodyPathStatement(bodyStatements)
 	if !ok {
 		add("a path in the log record's body: the transform processor %q holds no replace_pattern(body, <pattern>, <replacement>) statement in the log context, so a path in a log record's body reaches Honeycomb (PRD #646's Privacy section)", name)
 	} else {
 		for _, problem := range otelcolPathRedactionProblems(body) {
 			add("a path in the log record's body: the substitute command of the transform processor %q %s, so a path in a body leaves the VM with the user's name in it (PRD #646's Privacy section)", name, problem)
+		}
+
+		for _, problem := range otelcolPathBackstopProblems(otelcolBodyPathStatements(bodyStatements)) {
+			add("a path in the log record's body: the backstop of the transform processor %q %s (PRD #646's Privacy section)", name, problem)
 		}
 	}
 
@@ -1033,9 +1098,11 @@ type otelcolAttributesPath struct {
 	err error
 }
 
-// otelcolAttributePathStatement returns the first statement of one context that redacts the paths of its
-// attributes: a replace_all_patterns call on the attributes with the "value" target.
-func otelcolAttributePathStatement(statements []string) (otelcolAttributesPath, bool) {
+// otelcolAttributePathStatements returns every statement of one context that redacts the paths of its attributes: a
+// replace_all_patterns call on the attributes with the "value" target, in the order the Collector applies them.
+func otelcolAttributePathStatements(statements []string) []otelcolAttributesPath {
+	var paths []otelcolAttributesPath
+
 	for _, statement := range statements {
 		call, ok := otelcolCallArguments(statement, "replace_all_patterns")
 		if !ok || len(call.args) != 4 {
@@ -1046,15 +1113,28 @@ func otelcolAttributePathStatement(statements []string) (otelcolAttributesPath, 
 			continue
 		}
 
-		return otelcolAttributesPath{pattern: call.args[2], replacement: call.args[3], err: call.err}, true
+		paths = append(paths, otelcolAttributesPath{pattern: call.args[2], replacement: call.args[3], err: call.err})
 	}
 
-	return otelcolAttributesPath{}, false
+	return paths
 }
 
-// otelcolBodyPathStatement returns the first statement of the log context that redacts the paths of the record's
-// body: a replace_pattern call on body.
-func otelcolBodyPathStatement(statements []string) (otelcolAttributesPath, bool) {
+// otelcolAttributePathStatement returns the first statement of one context that redacts the paths of its
+// attributes: a replace_all_patterns call on the attributes with the "value" target.
+func otelcolAttributePathStatement(statements []string) (otelcolAttributesPath, bool) {
+	paths := otelcolAttributePathStatements(statements)
+	if len(paths) == 0 {
+		return otelcolAttributesPath{}, false
+	}
+
+	return paths[0], true
+}
+
+// otelcolBodyPathStatements returns every statement of the log context that redacts the paths of the record's body:
+// a replace_pattern call on body, in the order the Collector applies them.
+func otelcolBodyPathStatements(statements []string) []otelcolAttributesPath {
+	var paths []otelcolAttributesPath
+
 	for _, statement := range statements {
 		call, ok := otelcolCallArguments(statement, "replace_pattern")
 		if !ok || len(call.args) != 3 {
@@ -1065,10 +1145,21 @@ func otelcolBodyPathStatement(statements []string) (otelcolAttributesPath, bool)
 			continue
 		}
 
-		return otelcolAttributesPath{pattern: call.args[1], replacement: call.args[2], err: call.err}, true
+		paths = append(paths, otelcolAttributesPath{pattern: call.args[1], replacement: call.args[2], err: call.err})
 	}
 
-	return otelcolAttributesPath{}, false
+	return paths
+}
+
+// otelcolBodyPathStatement returns the first statement of the log context that redacts the paths of the record's
+// body: a replace_pattern call on body.
+func otelcolBodyPathStatement(statements []string) (otelcolAttributesPath, bool) {
+	paths := otelcolBodyPathStatements(statements)
+	if len(paths) == 0 {
+		return otelcolAttributesPath{}, false
+	}
+
+	return paths[0], true
 }
 
 // otelcolPathRedactionProblems returns what is wrong with one redaction, one message per problem: its string
@@ -1115,6 +1206,60 @@ func otelcolPathRedactionProblems(redaction otelcolAttributesPath) []string {
 		if redacted := compiled.ReplaceAllString(sample.path, applied); strings.Contains(redacted, sample.user) {
 			problems = append(problems, fmt.Sprintf("puts the replacement %q in the value, which redacts %q to %q: that still holds the user's name, and the name is what the path has to lose with the directory (PRD #646's Privacy section)",
 				replacement, sample.path, redacted))
+		}
+	}
+
+	return problems
+}
+
+// otelcolAppliedPath is one compilation of a path redaction: the pattern the Collector compiles and the replacement
+// it applies, with the `$$` escapes OTTL reads unescaped, so what is applied here is what the Collector applies.
+type otelcolAppliedPath struct {
+	pattern     *regexp.Regexp
+	replacement string
+}
+
+// otelcolPathBackstopProblems checks one context's whole backstop - every redaction its statements hold, applied in
+// the order the Collector applies them - against the values it has to leave exactly as they are and the
+// dash-encoded paths it has to redact, one message per problem.
+func otelcolPathBackstopProblems(redactions []otelcolAttributesPath) []string {
+	applied := make([]otelcolAppliedPath, 0, len(redactions))
+
+	for _, redaction := range redactions {
+		// A redaction OTTL cannot read is no redaction the Collector runs, and the check above names it already.
+		if redaction.err != nil {
+			continue
+		}
+
+		pattern, err := regexp.Compile(strings.ReplaceAll(redaction.pattern, "$$", "$"))
+		if err != nil {
+			continue
+		}
+
+		applied = append(applied, otelcolAppliedPath{pattern: pattern, replacement: strings.ReplaceAll(redaction.replacement, "$$", "$")})
+	}
+
+	redact := func(value string) string {
+		for _, path := range applied {
+			value = path.pattern.ReplaceAllString(value, path.replacement)
+		}
+
+		return value
+	}
+
+	var problems []string
+
+	for _, sample := range otelcolPathUnchangedSamples {
+		if redacted := redact(sample); redacted != sample {
+			problems = append(problems, fmt.Sprintf("redacts %q to %q, and a value that holds no home directory has to stay exactly as it is: the exporter's endpoint, the Collector's own path, a folder whose name only starts with `home`, the key file's folder, a model's name and a dotted attribute's name are no paths",
+				sample, redacted))
+		}
+	}
+
+	for _, sample := range otelcolDashPathSamples {
+		if redacted := redact(sample.path); strings.Contains(redacted, sample.user) {
+			problems = append(problems, fmt.Sprintf("leaves %q in the value, redacting the dash-encoded path %q to %q: Claude Code names a project's folder by turning its slashes into dashes (as in `~/.claude/projects/-Users-alice-agents-x`), so a backstop that reads only the slash form leaves the user's name in the value",
+				sample.user, sample.path, redacted))
 		}
 	}
 
@@ -1418,13 +1563,19 @@ func otelcolTestConfig() map[string]any {
 		}
 	}
 
-	// The backstop every context of the test configuration holds: the same redaction of the paths in an attribute.
-	path := func() []any {
-		return []any{fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", otelcolTestPathPattern, otelcolTestPathReplacement)}
-	}
+	// The backstop every context of the test configuration holds: the same redaction of the paths in an attribute,
+	// in both the slash and the dash form.
+	path := otelcolTestPathStatements
 
 	withPath := func(statements []any) []any {
-		return append(statements, path()...)
+		return append(statements, otelcolTestPathStatements()...)
+	}
+
+	bodyPath := func() []any {
+		return []any{
+			fmt.Sprintf("replace_pattern(body, %q, %q)", otelcolTestPathPattern, otelcolTestPathReplacement),
+			fmt.Sprintf("replace_pattern(body, %q, %q)", otelcolTestDashPattern, otelcolTestPathReplacement),
+		}
 	}
 
 	return map[string]any{
@@ -1454,7 +1605,7 @@ func otelcolTestConfig() map[string]any {
 				"log_statements": []any{
 					map[string]any{"context": "resource", "statements": path()},
 					map[string]any{"context": "scope", "statements": withPath(deletions())},
-					map[string]any{"context": "log", "statements": withPath(append(deletions(), fmt.Sprintf("replace_pattern(body, %q, %q)", otelcolTestPathPattern, otelcolTestPathReplacement)))},
+					map[string]any{"context": "log", "statements": withPath(append(deletions(), bodyPath()...))},
 				},
 			},
 			"batch": map[string]any{},
@@ -1594,6 +1745,57 @@ func otelcolTestSetPathStatement(t *testing.T, cfg map[string]any, list, context
 
 		return statement, true
 	})
+}
+
+// otelcolTestKeepOnlySlashPathStatements drops every backstop statement that is not the slash form from the test
+// configuration's transform processor, in all three lists and every context: the configuration then reads a path
+// only where Claude Code writes it with slashes.
+func otelcolTestKeepOnlySlashPathStatements(t *testing.T, cfg map[string]any) {
+	t.Helper()
+
+	transform := otelcolTestAt(t, cfg, "processors", "transform/trim")
+
+	for _, list := range otelcolStatementLists {
+		blocks := otelcolArray(transform[list])
+
+		for _, entry := range blocks {
+			block := otelcolObject(entry)
+
+			var kept []any
+
+			for _, entry := range otelcolArray(block["statements"]) {
+				statement, ok := entry.(string)
+				if !ok {
+					kept = append(kept, entry)
+
+					continue
+				}
+
+				path, isPath := otelcolAnyPathStatement(statement)
+				if isPath && path.pattern != otelcolTestPathPattern {
+					continue
+				}
+
+				kept = append(kept, entry)
+			}
+
+			block["statements"] = kept
+		}
+	}
+}
+
+// otelcolAnyPathStatement returns the path redaction one statement is, whether it redacts an attribute's value or a
+// log record's body, and whether the statement is one at all.
+func otelcolAnyPathStatement(statement string) (otelcolAttributesPath, bool) {
+	if call, ok := otelcolCallArguments(statement, "replace_all_patterns"); ok && len(call.args) == 4 && call.args[0] == "attributes" && call.args[1] == "value" {
+		return otelcolAttributesPath{pattern: call.args[2], replacement: call.args[3], err: call.err}, true
+	}
+
+	if call, ok := otelcolCallArguments(statement, "replace_pattern"); ok && len(call.args) == 3 && call.args[0] == "body" {
+		return otelcolAttributesPath{pattern: call.args[1], replacement: call.args[2], err: call.err}, true
+	}
+
+	return otelcolAttributesPath{}, false
 }
 
 // otelcolTestDropBodyPathStatement removes the redaction of the log record's body.

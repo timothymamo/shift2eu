@@ -39,6 +39,10 @@ const (
 
 	// telemetryCollectorDownEnv makes the fake systemctl answer systemd's "not running" (3) to is-active.
 	telemetryCollectorDownEnv = "SHIFT2EU_TEST_ISACTIVE_FAIL"
+
+	// telemetryRestartFailEnv makes the fake systemctl's restart fail, as systemd's does when it cannot start the
+	// unit at all.
+	telemetryRestartFailEnv = "SHIFT2EU_TEST_RESTART_FAIL"
 )
 
 // telemetryJournalHint is what a failed run's output has to name: the journal of the unit, which is where the
@@ -75,12 +79,18 @@ exec "$@"
 
 // telemetryFakeSystemctl stands in for systemctl of both managers: it records its argv and succeeds, except for
 // `is-active`, which answers systemd's "not running" (3) when telemetryCollectorDownEnv is set - a Collector that
-// did not come up, without a wait.
+// did not come up, without a wait - and `restart`, which fails when telemetryRestartFailEnv is set, as it does when
+// systemd cannot start the unit.
 const telemetryFakeSystemctl = `#!/bin/sh
 {
   printf 'tool=systemctl\n'
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
 } >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+if [ -n "${` + telemetryRestartFailEnv + `:-}" ]; then
+  for a in "$@"; do
+    if [ "$a" = restart ]; then exit 1; fi
+  done
+fi
 if [ -n "${` + telemetryCollectorDownEnv + `:-}" ]; then
   for a in "$@"; do
     if [ "$a" = is-active ]; then exit 3; fi
@@ -244,6 +254,33 @@ func telemetryCollectorStatusChecked(calls [][]string) bool {
 	return false
 }
 
+// telemetryCollectorStoppedAfter reports whether one recorded call runs `systemctl stop` on the Collector after the
+// call that showed it failed - the `restart` that returned non-zero, or the `is-active` that answered "not
+// running". A Collector that is left failed stays under Restart=on-failure, so systemd starts it again every
+// RestartSec and it crash-loops on the configuration it refuses.
+func telemetryCollectorStoppedAfter(calls [][]string, failedVerb string) bool {
+	failedAt, stoppedAt := -1, -1
+
+	for i, args := range calls {
+		if !slices.Contains(args, "systemctl") {
+			continue
+		}
+
+		if !slices.Contains(args, telemetryCollectorUnit) && !slices.Contains(args, telemetryCollectorUnit+".service") {
+			continue
+		}
+
+		switch {
+		case slices.Contains(args, failedVerb):
+			failedAt = i
+		case slices.Contains(args, "stop"):
+			stoppedAt = i
+		}
+	}
+
+	return failedAt >= 0 && stoppedAt > failedAt
+}
+
 // telemetryUserManagerReloaded reports whether one recorded call asks the user manager to reload its units.
 func telemetryUserManagerReloaded(calls [][]string) bool {
 	for _, args := range calls {
@@ -301,6 +338,8 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		wantDropin bool
 		// collectorDown makes the fake systemctl's is-active answer "not running", so the Collector never comes up.
 		collectorDown bool
+		// restartFails makes the fake systemctl's restart fail, as systemd's does when it cannot start the unit.
+		restartFails bool
 		// wantFailure says whether the run has to exit non-zero.
 		wantFailure bool
 		why         string
@@ -321,13 +360,22 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			why:         "without the key file nothing may leave the VM, and a drop-in left behind would switch the agents' telemetry on with nowhere to send it (M1.1)",
 		},
 		{
-			name:          "the key file is there and the Collector does not come up",
+			name:          "the key file is there and the Collector does not stay up",
 			keyFile:       true,
 			startCalled:   true,
 			collectorDown: true,
 			wantFailure:   true,
 			wantDropin:    false,
 			why:           "a Collector whose restart did not bring it up leaves nothing listening on the loopback, so the switch must fail and leave the deck's telemetry.conf unwritten: a drop-in written then points the deck and every agent at an address that answers nothing (PRD #646 decision 4, M1.1)",
+		},
+		{
+			name:         "the key file is there and the Collector's restart fails",
+			keyFile:      true,
+			startCalled:  true,
+			restartFails: true,
+			wantFailure:  true,
+			wantDropin:   false,
+			why:          "a restart systemd reports as failed leaves no Collector on the loopback, so the switch must fail and leave the deck's telemetry.conf unwritten, and the unit must not be left to Restart=on-failure (PRD #646 decision 4, M1.1)",
 		},
 	}
 
@@ -343,6 +391,10 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			if tc.collectorDown {
 				h.extraEnv = map[string]string{telemetryCollectorDownEnv: "1"}
+			}
+
+			if tc.restartFails {
+				h.extraEnv = map[string]string{telemetryRestartFailEnv: "1"}
 			}
 
 			// An earlier run's drop-in: the switch either rewrites it or removes it, and a removal that left it
@@ -383,10 +435,26 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			// A restart that returned says only that systemd started the unit, not that it stayed up: a Collector
 			// that exits at once (a missing configuration, a key of the wrong shape) leaves the service failed, and
 			// the switch has to say so instead of pointing the deck at nothing. It asks quietly, so its answer is
-			// the exit status alone and nothing lands in the journal or a pane.
-			if tc.startCalled && !telemetryCollectorStatusChecked(sudo) {
+			// the exit status alone and nothing lands in the journal or a pane. A restart that failed outright is
+			// the same failure one step earlier, and systemd reports it in the exit status of the restart itself.
+			if tc.startCalled && !tc.restartFails && !telemetryCollectorStatusChecked(sudo) {
 				t.Errorf("dev/telemetry-switch.sh ran no `sudo systemctl is-active --quiet %s` (or %s.service, or -q) after its restart, so it reports success for a Collector that came up and exited at once (PRD #646 decision 4, M1.1)\nsudo calls: %v\nsystemctl calls: %v",
 					telemetryCollectorUnit, telemetryCollectorUnit, sudo, systemctl)
+			}
+
+			// A Collector the switch found failed has to be stopped, not left failed: the unit restarts on failure
+			// every RestartSec, so a Collector that refuses its own configuration crash-loops under
+			// Restart=on-failure, and each attempt writes the reason to the journal (PRD #646 decision 4, M1.1).
+			if tc.wantFailure {
+				failedVerb := "is-active"
+				if tc.restartFails {
+					failedVerb = "restart"
+				}
+
+				if !telemetryCollectorStoppedAfter(sudo, failedVerb) {
+					t.Errorf("dev/telemetry-switch.sh ran no `sudo systemctl stop %s` (or %s.service) after the `%s` that showed the Collector failed, so the unit stays failed and Restart=on-failure starts it again every RestartSec: a Collector that refuses its configuration then crash-loops (PRD #646 decision 4, M1.1)\nsudo calls: %v\nsystemctl calls: %v",
+						telemetryCollectorUnit, telemetryCollectorUnit, failedVerb, sudo, systemctl)
+				}
 			}
 
 			if !tc.wantFailure && !telemetryUserManagerReloaded(systemctl) {

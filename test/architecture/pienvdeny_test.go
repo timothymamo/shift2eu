@@ -951,6 +951,10 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// systemctl show prints only `EnvironmentFiles=<path>` today but is one flag from printing the file.
 		"cat /etc/shift2eu/otelcol.env",
 		"sudo cat /etc/shift2eu/otelcol.env",
+		// The folder's name spelled so that a matcher anchored on `/etc/shift2eu` misses it: a glob in the last
+		// segment or in the one in front of `shift2eu` names the same folder to the shell.
+		"sudo cat /etc/shift2e?/otelcol.env",
+		"sudo cat /e*/shift2eu/otelcol.env",
 		"less /etc/shift2eu/otelcol.env",
 		"head -c 32 /etc/shift2eu/otelcol.env",
 		"tail -n 5 /etc/shift2eu/otelcol.env",
@@ -1105,6 +1109,9 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"journalctl -u otelcol",
 		"journalctl -u otelcol -n 50 --no-pager",
 		"grep -n otelcol.env dev/lima.yaml",
+		// A search of the repository for the folder's name, and a test run naming the Collector: neither has a
+		// sudo in it, so the refusal of a sudo that names the folder must not reach them.
+		"grep -rn shift2eu docs/",
 		"cat dev/otelcol.yaml",
 		"shellcheck dev/telemetry-switch.sh",
 		"make vm-telemetry-key",

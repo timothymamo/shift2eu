@@ -242,6 +242,11 @@ var claudeProjectEnvDeny = []string{
 	// The whole folder behind a sudo, whatever the verb: a sudo that does not ask reads any file under it, and
 	// one of them is the ingest key.
 	"Bash(*sudo */etc/shift2eu*)",
+	// The same pair of words the other way round, and the folder's name cut short: a matcher that only reads
+	// `sudo` before `/etc/shift2eu` misses `cat /etc/shift2eu/otelcol.env && sudo id`, and one that only reads
+	// `/etc/shift2eu` misses a `sudo` that names the folder as `/etc/shift2e*` or `/e*/shift2eu`.
+	"Bash(*/etc/shift2eu*sudo*)",
+	"Bash(*sudo*shift2e*)",
 	// The key file's name, whatever the spelling and the path in front of it: a wildcard in the last segment
 	// (`otelcol.e*`) reads the same file, and `cd /etc/shift2eu && sudo cat otelcol.env` names it without the
 	// folder in the same word.
