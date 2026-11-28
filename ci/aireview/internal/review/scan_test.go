@@ -383,7 +383,8 @@ func TestScanLeftOutFindsRealDataInTheFilesLeftOut(t *testing.T) {
 			// RFC 2606's example domains stay the sanitised values CLAUDE.md
 			// rule 2 asks the fixtures for, whatever the name above them holds, so
 			// the project's domain below one is no finding: the example-domain
-			// rule of the scan answers before the provider rule does.
+			// rule of the scan answers before the project's own-name rule
+			// (ownHosts) does.
 			name:      "the project's domain below an example domain is no finding",
 			diff:      goldenAdds(golden, `"host": "shift2eu.com.example.net"`),
 			wantFiles: []review.LeftOutFile{{Path: golden, Added: 1}},
