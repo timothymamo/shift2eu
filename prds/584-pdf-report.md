@@ -408,6 +408,9 @@ The comparison ranks no target and recommends none, as today.
   `version.String()`. Both already import `internal/version`, and their strict allow lists
   (`composition-root`, `web-composition-root-wire`) gain `pdfreport$`. Both construct `pdfreport`; unlike
   `htmlreport`, the CLI must construct it too. So it is not added to `web-imported-only-by-the-web-root`.
+  *Amended 2026-11-28:* `wire` does not import `internal/version`: its strict allow list
+  (`web-composition-root-wire`) has no `internal/version`, so it passes `web.Version()`, which returns
+  `version.String()` (ADR 0035's amendment). `cmd/shift2eu` passes `version.String()` as decided.
 - That rule's deny entries for `htmlreport` carry the desc "only cmd/shift2eu-web/internal/wire
   constructs the HTML reporter; the CLI writes Markdown and JSON (PRD #297)" (`.golangci.yml`). Milestone
   1 makes it untrue, so milestone 1's depguard changes reword it to "the CLI writes Markdown, JSON and
@@ -438,7 +441,8 @@ The `%PDF-` header's version (*Decided, as recommended*, 4) is the file format's
 - With `SchemaVersion` gone, no web format takes a schema version, so `web.Format`'s constructors drop
   their `schemaVersion int` parameter: `NewReporter func() analysis.Reporter` and
   `NewComparisonReporter func() analysis.ComparisonReporter`. `wire` wraps `pdfreport.New(version.String())`
-  and `htmlreport` in them. `cli.Format` keeps its parameter, since the CLI's JSON format uses it.
+  and `htmlreport` in them. *Amended 2026-11-28:* `wire` wraps `pdfreport.New(web.Version())`, which
+  returns `version.String()`, since its strict allow list has no `internal/version` (ADR 0035's amendment). `cli.Format` keeps its parameter, since the CLI's JSON format uses it.
 - `wire` constructs `pdfreport` and `htmlreport` and no longer constructs `markdown` or `jsonreport`.
   A test pins that the `js/wasm` dependency tree of `cmd/shift2eu-web` holds neither, so the module stops
   carrying them.
@@ -856,7 +860,7 @@ they name the operator table (below) or must expect the banner's text where it s
 - [x] *Static* (`TestWebModuleStaysWithinTheSizeBudget`; ADR 0043's amendment of 2026-11-28 holds the
   numbers): the module size budget test passes. Milestone 2's PR states the raw module size, the
   module script file and its gzip size before and after the change, and ADR 0043 records them.
-- [ ] *Static:* the privacy page says the report download is a PDF made in the browser, that nothing is
+- [x] *Static* (`TestPrivacyPageStatesThePDFDownload`, `TestOtherPagesMentionNoMarkdownOrJSONDownload`): the privacy page says the report download is a PDF made in the browser, that nothing is
   sent, that the PDF holds no link, action, script or form, that some viewers make URL-shaped text
   clickable, which only a click follows, and that the PDF names the inventory's file name.
   The verification page and the inventory guide page mention no Markdown or JSON download. The README
