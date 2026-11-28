@@ -135,8 +135,9 @@ queued_count() {
   fi
 }
 
-# read_secrets sets token and chat_id from the secrets file, or prints one line naming what is missing or
-# malformed (never a value) and returns 1. A value of the wrong shape counts as missing.
+# read_secrets sets token and chat_id from the secrets file, or sets missing to the names of what is missing
+# or malformed (never a value) and returns 1; the caller prints its own line. A value of the wrong shape counts
+# as missing.
 read_secrets() {
   token=
   chat_id=
@@ -159,10 +160,7 @@ read_secrets() {
   missing=
   [ -n "${token}" ] || missing="TELEGRAM_BOT_TOKEN"
   [ -n "${chat_id}" ] || missing="${missing:+${missing} and }TELEGRAM_CHAT_ID"
-  if [ -n "${missing}" ]; then
-    echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
-    return 1
-  fi
+  [ -z "${missing}" ]
 }
 
 # post <escaped text> sends one message to the chat: the URL and both fields reach curl as its config on
@@ -265,7 +263,10 @@ cmd_send() {
     *) [ $((at - last)) -ge $((digest_minutes * 60)) ] || exit 0 ;;
     esac
   fi
-  read_secrets || exit 0
+  if ! read_secrets; then
+    echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
+    exit 0
+  fi
   sent="$(wc -l <"${queue}" | tr -d ' ')"
   if ! message="$(digest)"; then
     : >"${queue}"
@@ -292,8 +293,13 @@ cmd_status() {
     "${enabled}" "${digest_minutes}" "$(queued_count)" "${last}"
 }
 
+# cmd_test is the maintainer's setup check after make vm-notify-key, so a secret it cannot use fails it loudly
+# (exit 1, issue #743), unlike send, which the timer runs and which keeps exit 0 and the queue (ADR 0051).
 cmd_test() {
-  read_secrets || exit 0
+  if ! read_secrets; then
+    echo "${me}: test notification not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it)" >&2
+    exit 1
+  fi
   if post "shift2eu: test notification"; then
     echo "${me}: test notification sent"
   else

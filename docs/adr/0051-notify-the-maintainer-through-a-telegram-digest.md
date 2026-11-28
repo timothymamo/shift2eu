@@ -63,7 +63,8 @@ digest.
   the text elsewhere; agents are denied editing that file too.
 - **Failure is quiet and retried.** A missing secrets file, token or chat id, or a failing curl, prints one
   line naming what is missing (never a value), keeps the queue for the next tick and exits 0, so the timer's
-  unit never fails. The digest is capped at Telegram's 4096 characters, the oldest moments shown whole and
+  unit never fails. This holds for `send`, the timer's run; `test`, the maintainer's setup check, fails
+  loudly instead (amendment of 2026-11-28 below). The digest is capped at Telegram's 4096 characters, the oldest moments shown whole and
   the rest counted in a last `and M more` line. Those M moments leave the queue with the rest: they are
   dropped, not carried to the next digest.
 - **Delivery of the pair (PRD #730, decision 8 (a)).** A host target, `make vm-notify-key`, reads
@@ -107,3 +108,10 @@ digest.
   from the maintainer's shell; `make vm-notify` carries no credential and is not. Its VM side also refuses
   a `~/.config/shift2eu-notify` that is a symlink or no folder, before it creates or writes anything.
 - The dispatch skill gains one call per moment; units still never notify.
+
+## Amendment (2026-11-28, issue #743)
+
+- **`notify.sh test` fails loudly.** `test` is the run a maintainer makes after `make vm-notify-key` to see
+  that the pair works, so a missing or malformed token or chat id now exits 1 with a line of its own,
+  `notify.sh: test notification not sent: <name> missing or malformed in ...`, naming the variable and
+  never its value, and calls no curl. `send` keeps exit 0 and the queue in the same cases, as decided above.

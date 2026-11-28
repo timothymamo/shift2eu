@@ -3601,7 +3601,7 @@ make vm-notify-key
 # VM (make vm-shell)
 /usr/local/lib/shift2eu/notify/notify.sh test
 # PASS: "notify.sh: test notification sent", and the message "shift2eu: test notification" on your phone
-# FAIL "notify.sh: not sent: <name> missing or malformed ...": run make vm-notify-key again
+# FAIL (exit 1) "notify.sh: test notification not sent: <name> missing or malformed ...": run make vm-notify-key again
 # FAIL "notify.sh: test notification not sent: curl failed": check the token (step 1) and the chat id (step 2)
 ```
 
