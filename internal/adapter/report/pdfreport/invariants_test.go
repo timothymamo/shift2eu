@@ -742,14 +742,25 @@ func checkPageRunsStayInsideTheirBoxes(tb testing.TB, pageIndex int, page *pdfPa
 	}
 }
 
-// headingSizes are the type sizes the writer draws a heading at: a level-1
-// heading at 13 pt, a level-2 heading at 11 and a level-3 heading at 10
-// (layout.go's sectionSize, subsectionSize and blockSize). Every other line of
-// a report is smaller: body text at 9 pt, a table cell and the page furniture at
-// 8. The size alone therefore tells a heading line from a line of text, whatever
-// font it is drawn in, which matters because a heading made of a value is drawn
-// in Courier and a section's own title in Helvetica-Bold.
-var headingSizes = map[int]bool{13: true, 11: true, 10: true}
+// headingSizes are the type sizes the writer draws a heading at, read from the
+// layout through pdfreport.HeadingSizes(): a level-1 heading at layout.go's
+// sectionSize, a level-2 heading at subsectionSize and a level-3 heading at
+// blockSize. Every other line of a report is smaller: body text at bodySize, a
+// table cell and the page furniture at tableSize and furnitureSize. The size
+// alone therefore tells a heading line from a line of text, whatever font it is
+// drawn in, which matters because a heading made of a value is drawn in Courier
+// and a section's own title in Helvetica-Bold. A change to the layout's sizes
+// changes this set too, so a heading cannot quietly stop counting as one.
+var headingSizes = func() map[int]bool {
+	sizes := pdfreport.HeadingSizes()
+	set := make(map[int]bool, len(sizes))
+
+	for _, size := range sizes {
+		set[size] = true
+	}
+
+	return set
+}()
 
 // checkNoHeadingEndsAPage checks the PRD's rule that a heading never ends a page
 // (Tables and page breaks): the last line of a page's body is text, never a
@@ -1110,14 +1121,15 @@ func headingLeadOn(page *pdfPage, line pdfRunLine) int {
 }
 
 // bodyFootGap is the distance from the footer rule pageBand measures up to the
-// body's own bottom edge, in points: half the rule's gap and the body's gap
-// (layout.go's ruleGap and bodyGap), so bodyFootGap is 3 + 14 pt today. The
-// version line's own height moves the rule and the body's edge together, so the
-// gap does not depend on it.
+// body's own bottom edge, in points, as the layout draws both: the rule sits
+// ruleGap/2 above the footer's top and the body's edge ruleGap+bodyGap below it,
+// so the gap is the rest of the rule's gap and the body's gap (layout.go's
+// ruleGap and bodyGap), 6 - 3 + 14 pt today. The version line's own height moves
+// the rule and the body's edge together, so the gap does not depend on it.
 var bodyFootGap = pdfreport.BodyFootGap()
 
 // bodyTopGap is the distance from the header rule pageBand measures down to the
-// body's own top edge, in points: the same half rule gap and body gap as
+// body's own top edge, in points: the same rest of the rule's gap and body gap as
 // bodyFootGap, under the rule the header's last line makes. The header's own
 // height moves the rule and the body's edge together, so the gap does not depend
 // on it either.
