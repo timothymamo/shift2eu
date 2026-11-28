@@ -247,17 +247,21 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: archives
-      # The archive is checked against its checksums.txt before anything is
-      # unpacked or run. --ignore-missing: the list covers the site's bundle and
-      # the archives of the other platforms, which this job does not download.
+      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The list covers the site's bundle and the archives of
+      # the other platforms too, which this job does not download.
       - name: Check and unpack the linux/amd64 binary
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          sha256sum -c --ignore-missing checksums.txt
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" checksums.txt > archive.sha256
+          sha256sum -c archive.sha256
           mkdir bin/release-cli
-          tar -xzf "shift2eu_${TAG#v}_linux_amd64.tar.gz" -C bin/release-cli shift2eu
+          tar -xzf "$file" -C bin/release-cli shift2eu
       # The bundle the release publishes, not one built again: plain make
       # test-browser would build its own with ci/sitebuild and test something
       # the release never attested. TEST_BROWSER_CLI names the release's own
@@ -702,8 +706,43 @@ jobs:
         with:
           # renovate: datasource=github-releases depName=sigstore/cosign
           cosign-release: v3.1.6
+      # The archives of this run, from the goreleaser job (PRD #584 milestone
+      # 2): the linux/amd64 binary the release publishes, whose version line must
+      # be the one the signed image printed. Downloaded, checked, unpacked and
+      # run before the cosign login below writes a registry credential to
+      # ~/.docker/config.json. No new permission: the artifact is of this run,
+      # downloaded with the runner's own token, as the sign job downloads its
+      # SBOM.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The list covers the site's bundle and the archives of
+      # the other platforms too, which this job does not download.
+      - name: Check and unpack the linux/amd64 archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" checksums.txt > archive.sha256
+          sha256sum -c archive.sha256
+          mkdir archive
+          tar -xzf "$file" -C archive shift2eu
+      # The archive's binary runs here, before any credential is on the runner,
+      # and with no token in its env:, and prints the version line the signed
+      # image prints: one commit string and one date in every binary the release
+      # publishes. version.txt is the line the image's check below writes.
+      - name: Run the archive's binary
+        run: |
+          set -euo pipefail
+          ./archive/shift2eu version > archive-version.txt
       # cosign writes the registry credential where docker and buildx read it,
-      # so the checks below pull what the job may read with its own token.
+      # so the checks below pull what the job may read with its own token. It
+      # runs after the archive's binary above, so no credential is on the runner
+      # while that binary runs.
       - name: Log in to ghcr.io
         env:
           ACTOR: ${{ github.actor }}
@@ -843,33 +882,13 @@ jobs:
             esac
           }
           check ghcr.io/timothymamo/shift2eu "$CLI_BUILT"
-      # The archives of this run, from the goreleaser job (PRD #584 milestone
-      # 2): the linux/amd64 binary the release publishes, whose version line must
-      # be the one the signed image printed. No new permission: the artifact is
-      # of this run, downloaded with the runner's own token, as the sign job
-      # downloads its SBOM.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: archives
-      # The archive is checked against its checksums.txt before anything is
-      # unpacked or run. --ignore-missing: the list covers the site's bundle and
-      # the archives of the other platforms, which this job does not download.
-      - name: Check and unpack the linux/amd64 archive
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          sha256sum -c --ignore-missing checksums.txt
-          mkdir archive
-          tar -xzf "shift2eu_${TAG#v}_linux_amd64.tar.gz" -C archive shift2eu
-      # The archive's binary runs in a step of its own, with no token in its
-      # env:, and prints the version line the signed image printed: one commit
-      # string and one date in every binary the release publishes. version.txt is
-      # the line the image's check above wrote.
+      # The two lines must be the same one, byte for byte: one commit string
+      # and one date in every binary the release publishes (PRD #584 milestone
+      # 2, ADR 0035). No binary runs in this step: the archive's ran above,
+      # before the login put a credential on the runner.
       - name: Compare the archive's version line with the image's
         run: |
           set -euo pipefail
-          ./archive/shift2eu version > archive-version.txt
           if ! cmp -s version.txt archive-version.txt; then
             echo "the linux/amd64 archive's binary and the signed image print different version lines:" >&2
             diff -u version.txt archive-version.txt >&2 || true
