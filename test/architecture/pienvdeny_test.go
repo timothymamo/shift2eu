@@ -789,6 +789,12 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"grep BOT_TOKEN /home/u/.config/shift2eu-notify/telegram.env",
 		"ls ~/.config/shift2eu-notify",
 		"cat ~/.config/shift2eu-notify/*.env",
+		// The same pair spelled from inside the folder, as a maintainer whose shell is already in
+		// ~/.config types it: a command anchored on the absolute path misses both the relative folder and
+		// the bare file name, and either prints the bot token (issue #644).
+		"cd ~/.config && cat shift2eu-notify/telegram.env",
+		"cat telegram.env",
+		"ls shift2eu-notify",
 		// The agents App's token file, which `make agents-token` writes under the VM user's home and the gh
 		// wrapper reads (ADR 0031, docs/dev-environment.md): printing it hands over the one GitHub credential
 		// every agent pushes with, so every spelling of its path is refused, as the deck's keys file is.

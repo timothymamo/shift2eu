@@ -155,6 +155,40 @@ func (h *notifyHarness) queuePath() string { return filepath.Join(h.notifyStateD
 // lastSendPath is the stamp of the last successful send.
 func (h *notifyHarness) lastSendPath() string { return filepath.Join(h.notifyStateDir(), "last-send") }
 
+// lockDir is the lock directory the sender takes beside the queue, and clears when it is more than five
+// minutes old.
+func (h *notifyHarness) lockDir() string { return filepath.Join(h.notifyStateDir(), "lock") }
+
+// holdLock plants the lock directory, as a run that is sending or one a kill left behind has it, with its
+// modification time set to mtime: the sender measures the lock's age with find -mmin, which reads the file
+// system's mtime and never SHIFT2EU_NOTIFY_NOW, so the case sets the one the sender reads.
+func (h *notifyHarness) holdLock(t *testing.T, mtime time.Time) {
+	t.Helper()
+
+	if err := os.MkdirAll(h.lockDir(), 0o700); err != nil {
+		t.Fatalf("plant the lock directory %s: %v", h.lockDir(), err)
+	}
+
+	if err := os.Chtimes(h.lockDir(), mtime, mtime); err != nil {
+		t.Fatalf("set the lock directory's %s modification time: %v", h.lockDir(), err)
+	}
+}
+
+// answerSleepAtOnce puts a sleep first on PATH that returns at once: the sender waits for a lock another run
+// holds with thirty one-second sleeps, and no test may take half a minute of wall clock for it. Only lock's
+// wait runs sleep, and the case it serves pins what the run answers last, not how long it waited.
+func (h *notifyHarness) answerSleepAtOnce(t *testing.T) {
+	t.Helper()
+
+	writeFileMode(t, filepath.Join(h.binDir, "sleep"), []byte(notifyFakeSleep), 0o700)
+}
+
+// notifyFakeSleep is the sleep that answers at once (answerSleepAtOnce).
+const notifyFakeSleep = `#!/bin/sh
+# Answers at once, so a test pins a wait's outcome without taking its time.
+exit 0
+`
+
 // env is the environment one run gets: the fake curl's PATH first, the harness's own HOME and XDG
 // directories, the fixed clock, and the case's extras. No variable of the test process's own environment is
 // passed on, so the maintainer's settings and credentials can never reach the sender (CLAUDE.md rule 3).
@@ -448,6 +482,57 @@ func notifyConfigOnStdin(argv []string) bool {
 	}
 
 	return false
+}
+
+// assertNotifyCurlOptions fails unless the argv hands curl the options one send needs, whatever else it holds:
+// --disable first, so curl reads no ~/.curlrc of the maintainer's, then the https-only protocol, the cap on one
+// call, --fail, which turns an HTTP error into a failing status, and the config on standard input (issue #644).
+func assertNotifyCurlOptions(t *testing.T, argv []string) {
+	t.Helper()
+
+	// curl reads the maintainer's own ~/.curlrc unless --disable is its first argument: a config there could
+	// hand the URL, the data or the output to another place, and the token and the text go with them.
+	if len(argv) == 0 || argv[0] != "--disable" {
+		t.Errorf("curl's argv is %q, whose first argument is not --disable: curl reads ~/.curlrc unless --disable comes before every other option, so a config file there could send the token and the text elsewhere (issue #644)",
+			argv)
+	}
+
+	for _, option := range []struct {
+		name  string
+		value string // the value the option must take, or "" for any non-empty one
+		why   string
+	}{
+		{
+			name:  "--proto",
+			value: "=https",
+			why:   "a redirect of the POST to plain http would put the token and the text on the wire in the clear",
+		},
+		{
+			name: "--max-time",
+			why:  "a connection that never answers would hold the lock until it is five minutes old, and the queue would stop",
+		},
+	} {
+		want := option.name + " " + option.value
+		if option.value == "" {
+			want = option.name + " <a value>"
+		}
+
+		at := slices.Index(argv, option.name)
+		if at < 0 || at+1 >= len(argv) || argv[at+1] == "" || (option.value != "" && argv[at+1] != option.value) {
+			t.Errorf("curl's argv is %q, which does not pass %s: %s (issue #644)",
+				argv, want, option.why)
+		}
+	}
+
+	if !slices.Contains(argv, "--fail") {
+		t.Errorf("curl's argv is %q, which holds no --fail: without it curl exits 0 on an HTTP error, so the sender would drop moments the bot never accepted (issue #644)",
+			argv)
+	}
+
+	if !notifyConfigOnStdin(argv) {
+		t.Errorf("curl's argv is %q, which does not read its config on standard input (`--config -`): the URL and the fields travel that way, so the token stays out of ps (issue #644)",
+			argv)
+	}
 }
 
 // notifyCurlURLs returns the URLs a call hands curl: the url options of its config text and any URL on its
@@ -982,6 +1067,81 @@ func TestNotifySendSendsOneMessageWhenTheDigestIsDue(t *testing.T) {
 	})
 }
 
+// TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock pins the lock around the queue (issue #644): a lock
+// directory younger than five minutes says another run is appending or sending, so this run sends nothing,
+// keeps the queue and exits 0, and the timer's next tick tries again; a lock older than five minutes is what
+// a killed run left behind, so it is cleared and the digest goes out. The sender judges the age with find
+// -mmin, which reads the file system's mtime, so the case plants the directory and sets that mtime itself:
+// SHIFT2EU_NOTIFY_NOW moves only the sender's own clock, not the one the lock is measured against.
+func TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock(t *testing.T) {
+	t.Parallel()
+
+	moment := notifyMoment{at: notifyNow - 60, kind: "ready", text: "PR #644 91d96b2 ready for merge"}
+
+	cases := []struct {
+		name     string
+		age      time.Duration // how long before now the lock directory was last written
+		wantCurl int
+	}{
+		{
+			name:     "another run holds a fresh lock",
+			age:      0,
+			wantCurl: 0,
+		},
+		{
+			name:     "a killed run left a lock of more than five minutes",
+			age:      6 * time.Minute,
+			wantCurl: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t, notifyDigestMinutes)
+			h.writeValidSecrets(t)
+			h.seedQueue(t, moment)
+			h.holdLock(t, time.Now().Add(-tc.age))
+			// A wait for a fresh lock is thirty one-second sleeps: the fake answers each at once, so the
+			// case pins the outcome without taking half a minute of wall clock.
+			h.answerSleepAtOnce(t)
+
+			before := h.queueText(t)
+
+			stdout, stderr, err := h.run(t, notifyNow, nil, "send")
+			if err != nil {
+				t.Fatalf("dev/notify.sh send exited non-zero with a lock directory beside the queue: a send reports its result on stderr and exits 0, so the timer's unit never fails and the next tick tries again (issue #644)\n%v\nstdout: %s\nstderr: %s",
+					err, stdout, stderr)
+			}
+
+			calls := h.curlCalls(t)
+			if len(calls) != tc.wantCurl {
+				t.Fatalf("dev/notify.sh send called curl %d time(s) with a lock directory %s old, want %d: a fresh lock is another run's and sends nothing, while a lock of more than five minutes is what a killed run left behind and is cleared (issue #644)\nstdout: %s\nstderr: %s",
+					len(calls), tc.age, tc.wantCurl, stdout, stderr)
+			}
+
+			if tc.wantCurl == 0 {
+				if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
+					t.Errorf("dev/notify.sh send changed the queue while another run held the lock (-want +got):\n%s\nThe moments wait for the next tick, which finds the lock gone (issue #644)", diff)
+				}
+
+				return
+			}
+
+			if queued := h.queueMoments(t); len(queued) != 0 {
+				t.Errorf("dev/notify.sh send emptied no queue although it cleared the stale lock and sent the digest: %v are still queued and would be sent twice (issue #644)", queued)
+			}
+
+			if _, statErr := os.Stat(h.lockDir()); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Errorf("dev/notify.sh send left the lock directory %s behind after the digest went out (stat: %v): a lock no run releases holds every later send until it is five minutes old (issue #644)",
+					h.lockDir(), statErr)
+			}
+		})
+	}
+}
+
 // TestNotifyDigestHasTheDesignsShape pins the message (issue #644): the first line names the count, the
 // second counts the moments per kind in the fixed kind order, a blank line follows, and then one line per
 // moment, oldest first, as `HH:MM UTC kind: text`. The text is decoded from the config the sender hands
@@ -1285,6 +1445,8 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 			t.Errorf("the sender calls the wrong endpoint (-want +got):\n%s\nThe one endpoint is the bot's sendMessage: the sender has no inbound path, so it polls no update and sets no webhook (issue #644)",
 				diff)
 		}
+
+		assertNotifyCurlOptions(t, calls[0].argv)
 	})
 
 	t.Run("a failing curl keeps the moment for the next tick and prints nothing", func(t *testing.T) {
@@ -1663,6 +1825,109 @@ func TestMakeVMNotifyKeyRefusesWhatTheSenderCouldNotUse(t *testing.T) {
 
 			assertNoSecrets(t, "make vm-notify-key's refusal", text, values)
 			assertNoSecrets(t, "the argv make vm-notify-key handed limactl", sb.argvLogText(t), values)
+		})
+	}
+}
+
+// TestMakeVMNotifyKeyRefusesAFolderThatIsNoFolder pins the folder the pair goes into (issue #644): the VM side
+// writes ~/.config/shift2eu-notify/telegram.env, and both the file and the folder must be the VM user's own. A
+// ~/.config/shift2eu-notify that is a symlink sends the write through it, to whatever file or folder the link
+// names, and one that exists as no folder stops mkdir with an error that names neither the folder nor what it
+// wrote: the recipe refuses both before mkdir, as it refuses a target that is a symlink or no regular file, and
+// nothing lands through the link.
+func TestMakeVMNotifyKeyRefusesAFolderThatIsNoFolder(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// plant puts something other than a folder where the sender's folder belongs, and returns the
+		// directory a write through it would land in.
+		plant func(t *testing.T, sb *sandbox) string
+	}{
+		{
+			name: "a symlink where the notifier's folder belongs",
+			plant: func(t *testing.T, sb *sandbox) string {
+				t.Helper()
+
+				elsewhere := filepath.Join(sb.root, "elsewhere")
+				if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+					t.Fatalf("create %s: %v", elsewhere, err)
+				}
+
+				link := sb.vmPath(filepath.Join(".config", "shift2eu-notify"))
+				if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+					t.Fatalf("create %s: %v", filepath.Dir(link), err)
+				}
+
+				if err := os.Symlink(elsewhere, link); err != nil {
+					t.Fatalf("symlink %s to %s: %v", link, elsewhere, err)
+				}
+
+				return elsewhere
+			},
+		},
+		{
+			name: "a regular file where the notifier's folder belongs",
+			plant: func(t *testing.T, sb *sandbox) string {
+				t.Helper()
+
+				path := sb.vmPath(filepath.Join(".config", "shift2eu-notify"))
+				writeFileMode(t, path, []byte("not a folder\n"), 0o600)
+
+				return filepath.Dir(path)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			sb := newSandbox(t)
+
+			env := sb.baseEnv()
+			env["PATH"] = sb.binDir + ":/usr/local/bin:/usr/bin:/bin"
+			env["TELEGRAM_BOT_TOKEN"] = notifyFakeToken
+			env["TELEGRAM_CHAT_ID"] = notifyFakeChatID
+
+			landing := tc.plant(t, sb)
+
+			stdout, stderr, err := runMake(t, []string{"vm-notify-key"}, env)
+			if err == nil {
+				t.Fatalf("make vm-notify-key exited 0 although ~/.config/shift2eu-notify is no folder, %s: the VM side must refuse it before mkdir and before it writes, so that a link cannot carry the pair to whatever it names (issue #644)\nstdout: %s\nstderr: %s",
+					tc.name, stdout, stderr)
+			}
+
+			text := stdout + stderr
+
+			if !strings.Contains(text, "Nothing was written") {
+				t.Errorf("make vm-notify-key's refusal does not say that nothing was written: a maintainer whose values never reached the VM must not believe they did (issue #644)\nstdout: %s\nstderr: %s",
+					stdout, stderr)
+			}
+
+			if !strings.Contains(text, "shift2eu-notify") {
+				t.Errorf("make vm-notify-key's refusal does not name ~/.config/shift2eu-notify, the path the maintainer must remove, so they cannot tell what to fix (issue #644)\nstdout: %s\nstderr: %s",
+					stdout, stderr)
+			}
+
+			entries, readErr := os.ReadDir(landing)
+			if readErr != nil {
+				t.Fatalf("read %s after a refused make vm-notify-key: %v", landing, readErr)
+			}
+
+			for _, entry := range entries {
+				// The pair's own two names, the file and the temporary the recipe writes beside it before the
+				// move: either is what a write that went through the link would leave.
+				if entry.Name() == "telegram.env" || strings.HasPrefix(entry.Name(), ".telegram.env.") {
+					t.Errorf("make vm-notify-key wrote %s into %s, the place the notifier's folder leads to, although it refused: a refused run writes nothing, and never through a symlink or into the place a folder belongs (issue #644)",
+						entry.Name(), landing)
+				}
+			}
+
+			assertNoSecrets(t, "make vm-notify-key's refusal", text, []secret{
+				{kind: "the bot token", value: notifyFakeToken},
+				{kind: "the chat id", value: notifyFakeChatID},
+			})
 		})
 	}
 }
