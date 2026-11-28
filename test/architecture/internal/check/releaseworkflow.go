@@ -319,12 +319,12 @@ var siteSteps = []releaseStep{
 // siteBrowserSteps are the site-browser job's steps (PRD #297 milestone 3,
 // PRD #584 milestone 2): the repository and Go for make, the site job's
 // artifact, its check against that job's digest before it is unpacked into
-// bin/release-bundle, the goreleaser job's archives, checked against their
-// checksums.txt before the linux/amd64 archive's binary is unpacked into
-// bin/release-cli, and make test-browser on exactly that directory, comparing
-// the stamped module with the released CLI through env:, so the bundle the
-// release attests and publishes is the one smoke-tested and the version line it
-// prints is the one the release's own binary prints.
+// bin/release-bundle, the goreleaser job's archives, the linux/amd64 archive
+// checked against its own line of checksums.txt before its binary is unpacked
+// into bin/release-cli, and make test-browser on exactly that directory,
+// comparing the stamped module with the released CLI through env:, so the
+// bundle the release attests and publishes is the one smoke-tested and the
+// version line it prints is the one the release's own binary prints.
 var siteBrowserSteps = []releaseStep{
 	shallowCheckoutStep,
 	setupGoStep,
@@ -346,9 +346,11 @@ var siteBrowserSteps = []releaseStep{
 		what: "the check and unpacking of the linux/amd64 binary", name: "Check and unpack the linux/amd64 binary", env: []string{tagEnv},
 		run: strings.Join([]string{
 			strictShell,
-			`sha256sum -c --ignore-missing ` + checksumsFile,
+			`file="shift2eu_${TAG#v}_linux_amd64.tar.gz"`,
+			`grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" ` + checksumsFile + ` > archive.sha256`,
+			`sha256sum -c archive.sha256`,
 			"mkdir " + siteReleaseCLIDir,
-			`tar -xzf "shift2eu_${TAG#v}_linux_amd64.tar.gz" -C ` + siteReleaseCLIDir + ` shift2eu`,
+			`tar -xzf "$file" -C ` + siteReleaseCLIDir + ` shift2eu`,
 		}, "\n"),
 	},
 	{
@@ -955,14 +957,45 @@ const strictShell = "set -euo pipefail"
 // (PRD #584 milestone 2).
 const verifyArchiveDir = "archive"
 
-// verifySteps are the verify job's steps: cosign by exact release, a cosign
-// login, the check of the image this run built, by digest, the tag rule, whose
-// highest release tag is read by ancestry from main in a bare repository of the
-// job's own, and the comparison of the image's version line with the one the
-// goreleaser job's linux/amd64 archive prints (PRD #584 milestone 2). No
-// checkout: the job runs no repository code.
+// verifySteps are the verify job's steps: cosign by exact release, GitHub's own
+// download of the goreleaser job's archives, the check of the linux/amd64
+// archive against its own line of checksums.txt and the unpacking of its binary,
+// that binary's run, before the login below writes a credential to the runner, a
+// cosign login, the check of the image this run built, by digest, the tag rule,
+// whose highest release tag is read by ancestry from main in a bare repository of
+// the job's own, and the comparison of the image's version line with the one the
+// archive's binary wrote (PRD #584 milestone 2). No checkout: the job runs no
+// repository code.
 var verifySteps = []releaseStep{
 	cosignInstallerStep,
+	{
+		what: "actions/download-artifact (the archives)", uses: downloadArtifactAction,
+		with: map[string]*regexp.Regexp{"name": exactly(archivesArtifact)},
+	},
+	{
+		what: "the check and unpacking of the linux/amd64 archive", name: "Check and unpack the linux/amd64 archive", env: []string{tagEnv},
+		run: strings.Join([]string{
+			strictShell,
+			`file="shift2eu_${TAG#v}_linux_amd64.tar.gz"`,
+			`grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" ` + checksumsFile + ` > archive.sha256`,
+			`sha256sum -c archive.sha256`,
+			"mkdir " + verifyArchiveDir,
+			`tar -xzf "$file" -C ` + verifyArchiveDir + ` shift2eu`,
+		}, "\n"),
+	},
+	{
+		// The archive's binary runs in a step of its own, before the login below
+		// writes a registry credential to ~/.docker/config.json, and with no
+		// token in its env:, so nothing the binary could read is on the runner:
+		// the release ships one commit string and one date in every binary it
+		// publishes (PRD #584 milestone 2, ADR 0035).
+		what: "the running of the archive's binary", name: "Run the archive's binary",
+		noToken: true,
+		run: strings.Join([]string{
+			strictShell,
+			`./` + verifyArchiveDir + `/shift2eu version > archive-version.txt`,
+		}, "\n"),
+	},
 	cosignLoginStep,
 	verifyImageStep(cliImage, "the CLI image's verification", "Verify the CLI image",
 		`docker run --rm --read-only --network none "$IMAGE" version | tee version.txt`,
@@ -1062,28 +1095,14 @@ var verifySteps = []releaseStep{
 		}, "\n"),
 	},
 	{
-		what: "actions/download-artifact (the archives)", uses: downloadArtifactAction,
-		with: map[string]*regexp.Regexp{"name": exactly(archivesArtifact)},
-	},
-	{
-		what: "the check and unpacking of the linux/amd64 archive", name: "Check and unpack the linux/amd64 archive", env: []string{tagEnv},
+		// The two version lines must be the same one, byte for byte: version.txt
+		// is the signed image's, written above, and archive-version.txt the
+		// archive's binary's, written in its own step, before the login put a
+		// credential on the runner. No binary runs here (PRD #584 milestone 2,
+		// ADR 0035).
+		what: "the comparison of the archive's version line with the image's", name: "Compare the archive's version line with the image's",
 		run: strings.Join([]string{
 			strictShell,
-			`sha256sum -c --ignore-missing ` + checksumsFile,
-			"mkdir " + verifyArchiveDir,
-			`tar -xzf "shift2eu_${TAG#v}_linux_amd64.tar.gz" -C ` + verifyArchiveDir + ` shift2eu`,
-		}, "\n"),
-	},
-	{
-		// The archive's binary runs in a step of its own, with no token in its
-		// env:, and its version line must be the image's byte for byte: the
-		// release ships one commit string and one date in every binary it
-		// publishes (PRD #584 milestone 2, ADR 0035).
-		what: "the version line of the archive's binary", name: "Compare the archive's version line with the image's",
-		noToken: true,
-		run: strings.Join([]string{
-			strictShell,
-			`./` + verifyArchiveDir + `/shift2eu version > archive-version.txt`,
 			`if ! cmp -s version.txt archive-version.txt; then`,
 			`  echo "the linux/amd64 archive's binary and the signed image print different version lines:" >&2`,
 			`  diff -u version.txt archive-version.txt >&2 || true`,
@@ -1535,7 +1554,8 @@ const siteDeployJob = "site-deploy"
 //     actions/download-artifact of site into bin, the check of the archive
 //     against needs.site.outputs.sha256 before it is unpacked into
 //     bin/release-bundle, actions/download-artifact of the archives, the check
-//     of them against checksums.txt before the linux/amd64 binary is unpacked
+//     of the linux/amd64 archive against its own line of checksums.txt before
+//     its binary is unpacked
 //     into bin/release-cli, and make test-browser
 //     TEST_BROWSER_BUNDLE=bin/release-bundle with TEST_BROWSER_CLI naming that
 //     binary through env:, so the bundle smoke-tested is the one the release
@@ -1655,22 +1675,25 @@ const siteDeployJob = "site-deploy"
 //     actions/attest of the build provenance, actions/download-artifact of
 //     its SPDX document and actions/attest of the SBOM, both by that digest,
 //     pushed to the registry;
-//   - the verify job's steps are exactly sigstore/cosign-installer, the cosign
+//   - the verify job's steps are exactly sigstore/cosign-installer,
+//     actions/download-artifact of the archives, one step that checks the
+//     linux/amd64 archive against its own line of checksums.txt and unpacks its
+//     binary into archive, one step with no token in its env: of exactly
+//     ./archive/shift2eu version, written to archive-version.txt, before any
+//     credential the login writes is on the runner, the cosign
 //     login, one step that, under set -euo pipefail, resolves its
 //     tag to a digest, fails unless it is the digest its image job built
 //     (BUILT through env:), and, by that digest, runs cosign verify with the
 //     release identity and this commit (--certificate-github-workflow-sha),
 //     gh attestation verify of the provenance and of the SBOM, both bound to
 //     this commit (--source-digest), and the image with --rm --read-only
-//     --network none (version, compared to the tag), and the tag rule, whose
+//     --network none (version, compared to the tag, and written to version.txt),
+//     and the tag rule, whose
 //     highest release tag is the
 //     release tags merged into main, read by ancestry from a treeless fetch into a
-//     repository of the job's own, with no checkout; then
-//     actions/download-artifact of the archives and one step that checks them
-//     against checksums.txt (--ignore-missing) and unpacks the linux/amd64
-//     binary into archive, and last a step with no token in its env: of
-//     exactly ./archive/shift2eu version, whose line must be version.txt's, the
-//     signed image's, byte for byte (PRD #584 milestone 2);
+//     repository of the job's own, with no checkout; and last one step that
+//     runs no binary and only compares version.txt with archive-version.txt
+//     (PRD #584 milestone 2);
 //   - the verify-archives job's steps are exactly gh release download, with
 //     --repo, of every asset of the published release, and, under set -euo
 //     pipefail, the check that the release is not a draft and holds exactly

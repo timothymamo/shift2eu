@@ -299,8 +299,9 @@ const siteBrowserJobHead = `  # The smoke test of that exact bundle (PRD #297 mi
 
 // siteBrowserStepTemplates are the site-browser job's steps: the repository,
 // Go without the Actions cache, the artifact the site job uploaded, the check
-// of it against that job's digest, the goreleaser job's archives checked and
-// their linux/amd64 binary unpacked, and make test-browser on the unpacked
+// of it against that job's digest, the goreleaser job's archives, the
+// linux/amd64 archive checked against its own line of checksums.txt before its
+// binary is unpacked, and make test-browser on the unpacked
 // bundle and that binary, which is the bundle the release attests and publishes
 // and the CLI the release published (PRD #584 milestone 2).
 var siteBrowserStepTemplates = []string{
@@ -339,17 +340,21 @@ var siteBrowserStepTemplates = []string{
         with:
           name: archives
 `,
-	`      # The archive is checked against its checksums.txt before anything is
-      # unpacked or run. --ignore-missing: the list covers the site's bundle and
-      # the archives of the other platforms, which this job does not download.
+	`      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The list covers the site's bundle and the archives of
+      # the other platforms too, which this job does not download.
       - name: Check and unpack the linux/amd64 binary
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          sha256sum -c --ignore-missing checksums.txt
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" checksums.txt > archive.sha256
+          sha256sum -c archive.sha256
           mkdir bin/release-cli
-          tar -xzf "shift2eu_${TAG#v}_linux_amd64.tar.gz" -C bin/release-cli shift2eu
+          tar -xzf "$file" -C bin/release-cli shift2eu
 `,
 	`      # The bundle the release publishes, not one built again: plain make
       # test-browser would build its own with ci/sitebuild and test something
@@ -1486,20 +1491,61 @@ const verifyJobHead = `  # The independent check of what the release published (
     steps:
 `
 
-// verifyStepTemplates are the verify job's steps: cosign by exact release, a cosign
-// login, the checks of docs/guide/verify-releases.md on the image this run
+// verifyStepTemplates are the verify job's steps: cosign by exact release, the
+// goreleaser job's archives, the linux/amd64 archive checked against its own
+// line of checksums.txt and its binary unpacked, that binary run before any
+// credential the login below writes is on the runner, a cosign login, the checks
+// of docs/guide/verify-releases.md on the image this run
 // built - the tag resolving to that digest, the signature for this tag and
-// commit, the build provenance, the SBOM, and the image itself - and the tag
+// commit, the build provenance, the SBOM, and the image itself - the tag
 // rule, whose highest release tag is read from main's ancestry without a
-// checkout.
+// checkout, and the comparison of the two version lines, one binary each.
 var verifyStepTemplates = []string{
 	`      - uses: {{pin sigstore/cosign-installer}}
         with:
           # renovate: datasource=github-releases depName=sigstore/cosign
           cosign-release: {{release cosign}}
 `,
+	`      # The archives of this run, from the goreleaser job (PRD #584 milestone
+      # 2): the linux/amd64 binary the release publishes, whose version line must
+      # be the one the signed image printed. Downloaded, checked, unpacked and
+      # run before the cosign login below writes a registry credential to
+      # ~/.docker/config.json. No new permission: the artifact is of this run,
+      # downloaded with the runner's own token, as the sign job downloads its
+      # SBOM.
+      - uses: {{pin actions/download-artifact}}
+        with:
+          name: archives
+`,
+	`      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The list covers the site's bundle and the archives of
+      # the other platforms too, which this job does not download.
+      - name: Check and unpack the linux/amd64 archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" checksums.txt > archive.sha256
+          sha256sum -c archive.sha256
+          mkdir archive
+          tar -xzf "$file" -C archive shift2eu
+`,
+	`      # The archive's binary runs here, before any credential is on the runner,
+      # and with no token in its env:, and prints the version line the signed
+      # image prints: one commit string and one date in every binary the release
+      # publishes. version.txt is the line the image's check below writes.
+      - name: Run the archive's binary
+        run: |
+          set -euo pipefail
+          ./archive/shift2eu version > archive-version.txt
+`,
 	`      # cosign writes the registry credential where docker and buildx read it,
-      # so the checks below pull what the job may read with its own token.
+      # so the checks below pull what the job may read with its own token. It
+      # runs after the archive's binary above, so no credential is on the runner
+      # while that binary runs.
       - name: Log in to ghcr.io
         env:
           ACTOR: ${{ github.actor }}
@@ -1642,35 +1688,13 @@ var verifyStepTemplates = []string{
           }
           check ghcr.io/timothymamo/shift2eu "$CLI_BUILT"
 `,
-	`      # The archives of this run, from the goreleaser job (PRD #584 milestone
-      # 2): the linux/amd64 binary the release publishes, whose version line must
-      # be the one the signed image printed. No new permission: the artifact is
-      # of this run, downloaded with the runner's own token, as the sign job
-      # downloads its SBOM.
-      - uses: {{pin actions/download-artifact}}
-        with:
-          name: archives
-`,
-	`      # The archive is checked against its checksums.txt before anything is
-      # unpacked or run. --ignore-missing: the list covers the site's bundle and
-      # the archives of the other platforms, which this job does not download.
-      - name: Check and unpack the linux/amd64 archive
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          sha256sum -c --ignore-missing checksums.txt
-          mkdir archive
-          tar -xzf "shift2eu_${TAG#v}_linux_amd64.tar.gz" -C archive shift2eu
-`,
-	`      # The archive's binary runs in a step of its own, with no token in its
-      # env:, and prints the version line the signed image printed: one commit
-      # string and one date in every binary the release publishes. version.txt is
-      # the line the image's check above wrote.
+	`      # The two lines must be the same one, byte for byte: one commit string
+      # and one date in every binary the release publishes (PRD #584 milestone
+      # 2, ADR 0035). No binary runs in this step: the archive's ran above,
+      # before the login put a credential on the runner.
       - name: Compare the archive's version line with the image's
         run: |
           set -euo pipefail
-          ./archive/shift2eu version > archive-version.txt
           if ! cmp -s version.txt archive-version.txt; then
             echo "the linux/amd64 archive's binary and the signed image print different version lines:" >&2
             diff -u version.txt archive-version.txt >&2 || true
@@ -2607,12 +2631,13 @@ func TestReleaseWorkflow(t *testing.T) {
 		{name: "id-token: write for the verify job", workflow: in("verify", "      attestations: read # gh attestation verify reads them through the repository's API\n", "      attestations: read # gh attestation verify reads them through the repository's API\n      id-token: write # sign\n"), wantIn: "id-token"},
 		{name: "id-token: none for the verify job", workflow: in("verify", "      attestations: read # gh attestation verify reads them through the repository's API\n", "      attestations: read # gh attestation verify reads them through the repository's API\n      id-token: none # nothing to sign\n"), wantIn: "id-token"},
 
-		// Its steps are a closed list: cosign by exact release, a cosign login,
-		// the check of the image, and the tag rule, and nothing else. No
+		// Its steps are a closed list: cosign by exact release, the archives of
+		// this run, the archive checked, unpacked and its binary run, a cosign
+		// login, the check of the image, and the tag rule, and nothing else. No
 		// checkout runs repository code, and every action is pinned by commit.
-		{name: "an extra step in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "run: ./scripts/prepare.sh")), wantIn: "holds 8 steps, want exactly 7"},
-		{name: "a checkout in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "uses: {{commit actions/checkout}}")), wantIn: "holds 8 steps, want exactly 7"},
-		{name: "a missing step in the verify job", workflow: steps("verify", withoutStep(t, verifySteps, "name: Log in to ghcr.io")), wantIn: "holds 6 steps, want exactly 7"},
+		{name: "an extra step in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "run: ./scripts/prepare.sh")), wantIn: "holds 9 steps, want exactly 8"},
+		{name: "a checkout in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "uses: {{commit actions/checkout}}")), wantIn: "holds 9 steps, want exactly 8"},
+		{name: "a missing step in the verify job", workflow: steps("verify", withoutStep(t, verifySteps, "name: Log in to ghcr.io")), wantIn: "holds 7 steps, want exactly 8"},
 		{name: "two verify steps swapped", workflow: steps("verify", swappedSteps(t, verifySteps, "name: Verify the CLI image", "name: The tags follow the release rule")), wantIn: "want the CLI image's verification: name is"},
 		{name: "a cosign installer pinned by tag in the verify job", workflow: in("verify", "{{commit sigstore/cosign-installer}}", "sigstore/cosign-installer@v4"), wantIn: "cosign-installer@v4"},
 		{name: "a cosign release range in the verify job", workflow: in("verify", "cosign-release: {{release cosign}}", "cosign-release: v3"), wantIn: "cosign-release"},
