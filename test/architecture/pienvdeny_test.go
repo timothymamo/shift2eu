@@ -963,6 +963,21 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"sh -c 'true; op read x'",
 		"find . -exec op read x \\;",
 		"find . -execdir op read x \\;",
+		// A bare path to the CLI with no argument: every subcommand reaches the vault, so the word itself is
+		// refused, not a word followed by an argument (issue #746, PRD #730 M1).
+		"/usr/local/bin/op",
+		// The forms ADR 0052 recorded as the refusal's accepted bypasses, refused here where the pattern reaches
+		// them without refusing a command the agents run (issue #746): the command word split by empty quotes, `op`
+		// after a second -exec behind the `\;` that ended the first, and `op` after a wrapper inside -exec - a
+		// wrapper of the pattern's own list and a shell whose argument is the command.
+		"o''p item get claude --fields credential",
+		"o''p whoami",
+		"make check && o''p whoami",
+		"/usr/local/bin/o''p read op://vault/item/field",
+		"find . -exec true {} \\; -exec op item get claude",
+		"find . -exec true {} ';' -exec op item get claude",
+		"find . -exec env op item get claude \\;",
+		"find . -exec sh -c 'op item get claude' \\;",
 	}
 
 	for _, command := range cases {
@@ -1102,6 +1117,22 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"sudo -E make",
 		"su -c id root",
 		"exec ./bin/shift2eu --help",
+		// A word that only starts with the CLI's two letters, or that spells them inside a longer one, is no `op`
+		// command, and neither is the CLI's name in an argument: the refusal widened for issue #746 reaches the
+		// command word alone, or it would stop the work these commands do.
+		"opam --version",
+		"git log --oneline",
+		"make stop",
+		"ls /usr/local/bin",
+		"go test ./test/devenv -run TestOp",
+		"grep -n op Makefile",
+		"./scripts/loop.sh",
+		"cat docs/operations.md",
+		// The quote-split and -exec spellings the widened refusal now reaches, in the places where they are text
+		// rather than a command: a grep pattern, and a find that runs a command other than the CLI (issue #746).
+		"grep -n 'o''p' docs/dev-environment.md",
+		"find . -name '*.go' -exec grep -l op {} \\;",
+		"find . -exec bash -n {} \\;",
 	}
 
 	for _, command := range cases {

@@ -17,6 +17,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -233,6 +235,42 @@ var claudeProjectEnvDeny = []string{
 	"Bash(op)",
 	"Bash(op *)",
 	"Bash(*/op *)",
+	// A path to the CLI with no argument at all needs a rule of its own: `Bash(*/op *)`
+	// needs the argument that follows the binary, and every subcommand reaches the
+	// vault, so `/usr/local/bin/op` alone was refused by nothing (issue #746, the AI
+	// review's finding on PR #741).
+	"Bash(*/op)",
+	// The command word split by empty quotes is the same word to the shell: `o''p item
+	// get` runs the CLI as `op item get` does, so the split word is refused in the
+	// spellings the three rules above cover - bare, with an argument, and under a path
+	// (issue #746, ADR 0052's accepted bypass). A rule that named the split word as a
+	// substring (`*o''p*`) would refuse a search for the spelling itself, which is the
+	// text an agent reads the bypass in.
+	"Bash(o''p)",
+	"Bash(o''p *)",
+	"Bash(*/o''p)",
+	"Bash(*/o''p *)",
+	// The split word after a separator or a wrapper is the command bash runs, and no
+	// rule above reaches it: a rule needs the word's own spelling with an argument
+	// after it, so `make check && o''p whoami` is refused while a search for the
+	// spelling (`grep -n 'o''p' docs/...`, where no space follows the word) is not.
+	"Bash(*o''p *)",
+	// `op` as the command a find predicate runs is the CLI whatever preceded the
+	// predicate and whether or not another predicate came first: the leading wildcard
+	// spans the words before it, a first `-exec ... \;` included, so
+	// `find . -exec true {} \; -exec op ...` is refused by the same rule (issue #746,
+	// ADR 0052's accepted bypass). The rules name the predicate's own word, so a find
+	// that runs another command - `-exec grep -l op`, `-exec bash -n`, `-exec gofumpt` -
+	// is no match and stays allowed.
+	"Bash(*-exec op *)",
+	"Bash(*-execdir op *)",
+	"Bash(*-ok op *)",
+	"Bash(*-okdir op *)",
+	// A wrapper between the predicate and the CLI does not move the CLI, so the one
+	// wrapper whose own word cannot be another command's argument is named: `env`
+	// followed by `op` (issue #746). A rule that spanned words there (`*-exec *op *`)
+	// would refuse `find . -exec grep -l op {} \;`, which reads the word, not the vault.
+	"Bash(*-exec env op *)",
 	"Read(//proc)",
 	"Read(//proc/**)",
 	"Read(//proc/**/environ)",
@@ -277,6 +315,117 @@ func TestProjectClaudeSettingsDenyPrintingTheEnvironment(t *testing.T) {
 	if _, ok := deny[claudeProjectEnvDenyDead]; ok {
 		t.Errorf("%s: permissions.deny holds %q, whose single leading `/` makes it project-relative: it matches no real /proc and is dead (issue #540); write the rule with `//`", claudeProjectSettingsPath, claudeProjectEnvDenyDead)
 	}
+}
+
+// claudeProjectAllowedCommands are the commands the deny list must leave alone, and the ones a rule written for the
+// `op` of issue #746 has to tell from the CLI: a program whose name only starts with its two letters (`opam`,
+// `open`), a word that spells them inside a longer one (`oneline`, `stop`, `loop`, `operations`), a path that ends
+// in one of those (`ls /usr/local/bin`), the CLI's name as an option, a pattern or a test's name, and a find that
+// runs another command on what it walks. Refusing one of them stops the work CLAUDE.md rule 3's denial exists to
+// let happen, so none may match a rule.
+var claudeProjectAllowedCommands = []string{
+	"opam --version",
+	"open docs/dev-environment.md",
+	"go doc internal/adapter/target/provider",
+	"git log --oneline",
+	"make stop",
+	"ls /usr/local/bin",
+	"go test ./test/devenv -run TestOp",
+	"grep -n op Makefile",
+	"./scripts/loop.sh",
+	"cat docs/operations.md",
+	// The spellings the widened refusal reaches, where they are text rather than a command: a search for the
+	// split word itself, and a find that reads the word or runs a command other than the CLI (issue #746).
+	"grep -n 'o''p' docs/dev-environment.md",
+	"find . -name '*.go' -exec grep -l op {} \\;",
+	"find . -name '*.go' -exec gofumpt -l {} \\;",
+	"find . -exec bash -n {} \\;",
+}
+
+// TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widening issue #746 asks for: no
+// `Bash` rule of the project's settings file may reach a command of the table above, so a rule widened until it
+// refuses `make stop` or `./scripts/loop.sh` fails here instead of stopping the agents mid-task.
+//
+// Each rule is read as Claude Code reads it: a `Bash` rule is a whole-command pattern whose `*` matches any run of
+// characters and whose `?` one character, which is the reading the file's own rules are written for (`Bash(env)`
+// for `env` alone, `Bash(env *)` for `env` with an argument, `Bash(*daemon.env*)` for a word anywhere in a command,
+// and `Bash(op)` beside `Bash(op *)` because a `*` no argument follows is no match). The CLI cannot run here, so
+// this pins the rules' text and not the CLI's matcher: a pattern Claude Code reads differently is a hole no test in
+// this repository can see, as pienvdeny_test.go states of pi's own patterns.
+func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	for _, command := range claudeProjectAllowedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			for _, rule := range rules {
+				glob, ok := strings.CutPrefix(rule, "Bash(")
+				if !ok || !strings.HasSuffix(glob, ")") {
+					continue
+				}
+
+				glob = strings.TrimSuffix(glob, ")")
+
+				if !claudeBashRuleMatches(glob, command) {
+					continue
+				}
+
+				t.Errorf("%s: the deny rule %q refuses the command %q, which reads no value of the environment and reaches no vault: a rule widened for the CLI of issue #746 must name the CLI's word alone, so this rule stops the agents' work (CLAUDE.md rule 3, issue #746)",
+					claudeProjectSettingsPath, rule, command)
+			}
+		})
+	}
+}
+
+// claudeBashRuleMatches reports whether a `Bash` rule's pattern matches the whole command, as Claude Code reads it:
+// `*` matches any run of characters, `?` matches one, and every other character matches itself. A rule the
+// matcher cannot read as a pattern (`Bash([[]])`, say) matches nothing, which is why the table above is written
+// with the commands and not the rules: the file itself is pinned by the tests above and beside this one.
+func claudeBashRuleMatches(glob, command string) bool {
+	pattern, text := 0, 0
+
+	star, mark := -1, 0
+
+	for text < len(command) {
+		switch {
+		case pattern < len(glob) && (glob[pattern] == '?' || glob[pattern] == command[text]):
+			pattern++
+			text++
+		case pattern < len(glob) && glob[pattern] == '*':
+			star = pattern
+			mark = text
+			pattern++
+		case star >= 0:
+			pattern = star + 1
+			mark++
+			text = mark
+		default:
+			return false
+		}
+	}
+
+	for pattern < len(glob) && glob[pattern] == '*' {
+		pattern++
+	}
+
+	return pattern == len(glob)
 }
 
 // projectPermissionRules returns the rule strings of the document's
