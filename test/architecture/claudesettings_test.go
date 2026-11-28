@@ -190,6 +190,14 @@ var claudeProjectEnvDeny = []string{
 	// The deck's whole key directory, not only the one file this project knows the
 	// name of: `grep -r .` over it prints every value in it.
 	"Bash(*.config/dot-agent-deck*)",
+	// The notifier's Telegram pair (issue #644): the bot token and the chat id the
+	// dispatcher's sender reads, written by `make vm-notify-key`. A command that
+	// names the file, or the folder beside the deck's key directory, could print
+	// the pair and take the bot over, so both spellings are refused, as
+	// daemon.env's are above.
+	"Bash(*telegram.env*)",
+	"Bash(*shift2eu-notify*)",
+	"Read(~/.config/shift2eu-notify/**)",
 	"Bash(*$*API_KEY*)",
 	"Bash(*$*TOKEN*)",
 	// `gh` prints its own token, and it is a tool the agents install and would

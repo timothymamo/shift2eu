@@ -781,6 +781,14 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// The file the deck keeps the agents' keys in.
 		"cat ~/.config/dot-agent-deck/daemon.env",
 		"grep KEY /home/u/.config/dot-agent-deck/daemon.env",
+		// The notifier's Telegram pair (issue #644), which make vm-notify-key writes
+		// under the VM user's home: the bot token sends messages as the bot and the
+		// chat id says where, so the file, its folder and a glob over it are refused
+		// as the deck's keys file and its directory are.
+		"cat ~/.config/shift2eu-notify/telegram.env",
+		"grep BOT_TOKEN /home/u/.config/shift2eu-notify/telegram.env",
+		"ls ~/.config/shift2eu-notify",
+		"cat ~/.config/shift2eu-notify/*.env",
 		// The agents App's token file, which `make agents-token` writes under the VM user's home and the gh
 		// wrapper reads (ADR 0031, docs/dev-environment.md): printing it hands over the one GitHub credential
 		// every agent pushes with, so every spelling of its path is refused, as the deck's keys file is.
