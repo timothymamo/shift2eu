@@ -104,28 +104,51 @@ func newNotifyHarness(t *testing.T) *notifyHarness {
 		script:  scriptPath(t, notifyScriptPath),
 	}
 
-	writeFileMode(t, filepath.Join(h.binDir, "curl"), []byte(notifyFakeCurl), 0o700)
+	writeFileMode(t, filepath.Join(h.binDir, "curl"), []byte(fmt.Sprintf(notifyFakeCurlFormat, shQuote(h.curlDir))), 0o700)
 
 	return h
 }
 
-// notifyFakeCurl stands in for curl (issue #644): it records its argv and the standard input it reads into
-// the directory SHIFT2EU_NOTIFY_TEST_CURL names, one numbered pair per call, prints what the case asks for,
-// and exits with the status the case asks for. No test reaches api.telegram.org.
-const notifyFakeCurl = `#!/bin/sh
-# Records one call of curl and answers it as the case says: the status in SHIFT2EU_NOTIFY_TEST_CURL_STATUS
-# and, on each stream, the line in SHIFT2EU_NOTIFY_TEST_CURL_STDOUT and _STDERR.
-dir="${SHIFT2EU_NOTIFY_TEST_CURL:?set SHIFT2EU_NOTIFY_TEST_CURL}"
+// notifyFakeCurlFormat stands in for curl (issue #644): it records its argv and the standard input it reads
+// into the directory the harness bakes into it, one numbered pair per call, prints what the case asks for,
+// and exits with the status the case asks for. No test reaches api.telegram.org. Its record directory and its
+// answers are written into the script and into files there rather than handed over in its environment: the
+// sender hands curl an allow-listed environment (issue #743, point 4), so the fake curl reads nothing of its
+// own from it.
+const notifyFakeCurlFormat = `#!/bin/sh
+# Records one call of curl and answers it as the case says: the status in answer-status and, on each stream,
+# the text in answer-stdout and answer-stderr, all three written by answerCurl. No answer file means the
+# status 0 and nothing printed.
+dir=%s
 n=0
 while [ -e "${dir}/argv-${n}" ]; do n=$((n + 1)); done
 {
-  for a in "$@"; do printf 'arg=%s\n' "$a"; done
+  for a in "$@"; do printf 'arg=%%s\n' "$a"; done
 } > "${dir}/argv-${n}" || exit 99
 cat > "${dir}/stdin-${n}" || exit 99
-[ -z "${SHIFT2EU_NOTIFY_TEST_CURL_STDOUT:-}" ] || printf '%s\n' "${SHIFT2EU_NOTIFY_TEST_CURL_STDOUT}"
-[ -z "${SHIFT2EU_NOTIFY_TEST_CURL_STDERR:-}" ] || printf '%s\n' "${SHIFT2EU_NOTIFY_TEST_CURL_STDERR}" >&2
-exit "${SHIFT2EU_NOTIFY_TEST_CURL_STATUS:-0}"
+[ ! -e "${dir}/answer-stdout" ] || cat "${dir}/answer-stdout"
+[ ! -e "${dir}/answer-stderr" ] || cat "${dir}/answer-stderr" >&2
+[ ! -e "${dir}/answer-status" ] || exit "$(cat "${dir}/answer-status")"
+exit 0
 `
+
+// answerCurl writes the answers every call of the fake curl gives from then on: the exit status and, on each
+// stream, the text to print there. An empty stream prints nothing, as an unset answer variable did before.
+// The answers are files in the record directory the fake curl was written with, never variables of its
+// environment, which the sender allow-lists (issue #743, point 4).
+func (h *notifyHarness) answerCurl(t *testing.T, status int, stdout, stderr string) {
+	t.Helper()
+
+	writeFileMode(t, filepath.Join(h.curlDir, "answer-status"), []byte(strconv.Itoa(status)), 0o600)
+
+	for name, text := range map[string]string{"answer-stdout": stdout, "answer-stderr": stderr} {
+		if text == "" {
+			continue
+		}
+
+		writeFileMode(t, filepath.Join(h.curlDir, name), []byte(text+"\n"), 0o600)
+	}
+}
 
 // notifyConfigDir is the directory the sender's settings and secrets live in:
 // ${XDG_CONFIG_HOME}/shift2eu-notify, the ~/.config/shift2eu-notify of the design.
@@ -191,16 +214,17 @@ exit 0
 
 // env is the environment one run gets: the fake curl's PATH first, the harness's own HOME and XDG
 // directories, the fixed clock, and the case's extras. No variable of the test process's own environment is
-// passed on, so the maintainer's settings and credentials can never reach the sender (CLAUDE.md rule 3).
+// passed on, so the maintainer's settings and credentials can never reach the sender (CLAUDE.md rule 3). The
+// fake curl needs nothing here: its record directory and its answers reach it through files (notifyFakeCurlFormat,
+// answerCurl).
 func (h *notifyHarness) env(now int64, extra map[string]string) map[string]string {
 	env := map[string]string{
-		"PATH":                      h.binDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME":                      h.home,
-		"XDG_CONFIG_HOME":           h.config,
-		"XDG_STATE_HOME":            h.state,
-		"TMPDIR":                    h.t.TempDir(),
-		"SHIFT2EU_NOTIFY_NOW":       strconv.FormatInt(now, 10),
-		"SHIFT2EU_NOTIFY_TEST_CURL": h.curlDir,
+		"PATH":                h.binDir + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME":                h.home,
+		"XDG_CONFIG_HOME":     h.config,
+		"XDG_STATE_HOME":      h.state,
+		"TMPDIR":              h.t.TempDir(),
+		"SHIFT2EU_NOTIFY_NOW": strconv.FormatInt(now, 10),
 	}
 
 	for name, value := range extra {
@@ -1461,11 +1485,9 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 
 		const marker = "curl printed this sentence"
 
-		stdout, stderr, err := h.run(t, notifyNow, map[string]string{
-			"SHIFT2EU_NOTIFY_TEST_CURL_STATUS": "7",
-			"SHIFT2EU_NOTIFY_TEST_CURL_STDOUT": marker,
-			"SHIFT2EU_NOTIFY_TEST_CURL_STDERR": marker,
-		}, "send")
+		h.answerCurl(t, 7, marker, marker)
+
+		stdout, stderr, err := h.run(t, notifyNow, nil, "send")
 		if err != nil {
 			t.Fatalf("dev/notify.sh send exited non-zero when curl failed: a failed send is retried at the next tick, so it exits 0 (issue #644)\n%v\nstdout: %s\nstderr: %s",
 				err, stdout, stderr)
@@ -2234,6 +2256,9 @@ var notifyCurlAllowed = []string{"LC_ALL", "PATH"}
 // curl's config from standard input the way the real curl does, so the sender's pipe sees no early end.
 const notifyEnvCurlFormat = `#!/bin/sh
 # Records the names of the variables in the environment this curl got, never a value.
+# The shell that runs this script sets PWD itself, and bash adds SHLVL, so both are dropped before the record:
+# what is left is the environment the sender handed curl, not what the shell put around it.
+unset PWD SHLVL
 dir=%s
 n=0
 while [ -e "${dir}/names-${n}" ]; do n=$((n + 1)); done
