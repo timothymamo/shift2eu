@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"testing"
 	"unicode/utf16"
 )
 
@@ -1361,4 +1362,66 @@ func staleAllowListEntries(root string, list []allowListEntry) ([]staleAllowList
 	}
 
 	return stale, errors.Join(read...)
+}
+
+// TestAllowListExcusesOnlyTheExactValue pins that an allow-list entry excuses
+// the exact value it names in the exact file, and no look-alike: the PDF
+// goldens' banner entries excuse the host "shift2eu.com" only as that whole
+// host and only in the golden the entry names, so a subdomain of it, a domain
+// it is a prefix of, a host that merely ends in it, and the same host in
+// another file all still reach the check's report.
+func TestAllowListExcusesOnlyTheExactValue(t *testing.T) {
+	t.Parallel()
+
+	// A PDF golden whose banner entry excuses "shift2eu.com".
+	const golden = "internal/adapter/report/pdfreport/testdata/report-empty.golden.pdf"
+
+	tests := []struct {
+		name  string
+		file  string
+		value string
+		want  bool
+	}{
+		{
+			name:  "the listed golden's own host is excused",
+			file:  golden,
+			value: "shift2eu.com",
+			want:  true,
+		},
+		{
+			name:  "a subdomain of the excused host is not",
+			file:  golden,
+			value: "x.shift2eu.com",
+			want:  false,
+		},
+		{
+			name:  "a domain the excused host is a prefix of is not",
+			file:  golden,
+			value: "shift2eu.com.evil.example",
+			want:  false,
+		},
+		{
+			name:  "a host that merely ends in the excused host is not",
+			file:  golden,
+			value: "notshift2eu.com",
+			want:  false,
+		},
+		{
+			name:  "the excused host in a file the entry does not name is not",
+			file:  "test/e2e/testdata/planted-leak.txt",
+			value: "shift2eu.com",
+			want:  false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := allowListed(test.file, test.value); got != test.want {
+				t.Errorf("allowListed(%q, %q) = %t, want %t: an entry excuses one exact value in one exact file",
+					test.file, test.value, got, test.want)
+			}
+		})
+	}
 }
