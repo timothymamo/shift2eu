@@ -581,7 +581,8 @@ func (s headingStyle) indentOf() (indent, extra int) {
 // the block that follows it: a heading never ends a page. It asks for room for
 // itself and keepWithHeading more; when the block that follows needs more than
 // that, the page break that block's ensure makes moves the heading along
-// (document.ensure).
+// (document.ensure). A heading no page holds whole is drawn over pages instead
+// (document.tallHeading).
 func (d *document) heading(style headingStyle, size, leading, before int, segs ...seg) {
 	indent, extra := style.indentOf()
 	lines := layoutSegs(d.width-indent, segs...)
@@ -602,16 +603,11 @@ func (d *document) heading(style headingStyle, size, leading, before int, segs .
 	if chain+need > d.top-d.bottom {
 		// A heading too tall to fit a page with the room kept under it and
 		// the headings kept above it, which only a very long value makes it,
-		// would end a page whatever is done: moving the chain to a new page
-		// leaves no room for it either. It is drawn at the body size as a
-		// paragraph instead, where it stands, so no page ends with heading
-		// lines; its first line follows the chain, and moves it along once
-		// when the page has no room for that line (a chain at the top of a
-		// page always leaves room for it).
-		ink := d.ink
-		d.ink = style.ink
-		d.body(resized(bodySize, segs)...)
-		d.ink = ink
+		// cannot be kept whole above its block: moving the chain to a new
+		// page leaves no room for it either. It keeps its size and its shape
+		// all the same (PRD #584, decision 6) and is drawn over pages
+		// (document.tallHeading).
+		d.tallHeading(style, size, leading, indent, lines)
 		d.y -= 2
 
 		return
@@ -646,6 +642,80 @@ func (d *document) heading(style headingStyle, size, leading, before int, segs .
 	d.y -= 2
 }
 
+// tallHeading draws a heading no page holds whole, in its own size and ink,
+// over as many pages as its lines need. Each page's portion has the heading's
+// shape, as a short heading has it: the --ring rule above the portion, the
+// --gold rule at its left or the --surface-2 band behind it. Its first line
+// follows the chain of headings kept above it, which moves along once when
+// the page has no room for that line. Its last portion leaves room for
+// keepWithHeading under it, leaving its last line to the next page when it has
+// to, and is kept with the block that follows, as a short heading is: on every
+// page but those its earlier portions fill, the heading is followed by its
+// block.
+func (d *document) tallHeading(style headingStyle, size, leading, indent int, lines []textLine) {
+	// The room a portion's shape takes besides its lines: the gap under the
+	// rule, or the band's foot.
+	extra := 0
+
+	switch {
+	case style.rule:
+		extra = headingRuleGap
+	case style.band:
+		extra = bandBelow
+	}
+
+	d.ensure(extra + leading)
+
+	d.inHeading = true
+
+	ink := d.ink
+	d.ink = style.ink
+
+	// first is true while the heading is drawn on the page it starts on.
+	first := true
+
+	for len(lines) > 0 {
+		room := d.y - d.bottom - extra
+		fit := min(len(lines), room/leading)
+
+		if fit == len(lines) && room-fit*leading < keepWithHeading {
+			// The last portion has no room for its block under it: its last
+			// line goes to the next page, where it has.
+			fit--
+		}
+
+		if fit <= 0 {
+			d.newPage()
+
+			first = false
+
+			continue
+		}
+
+		if fit == len(lines) && (!first || !d.kept.active) {
+			// The last portion is kept with the block that follows it, with
+			// the chain above it when that chain is on its page.
+			d.kept = keptHeadings{active: true, run: len(d.page().runs), shape: len(d.page().shapes), y: d.y}
+		}
+
+		d.headingShapes(style, fit*leading)
+
+		for _, line := range lines[:fit] {
+			d.drawLine(line, d.left+indent, size, leading)
+		}
+
+		if style.band {
+			d.y -= bandBelow
+		}
+
+		lines = lines[fit:]
+		first = false
+	}
+
+	d.ink = ink
+	d.inHeading = false
+}
+
 // headingShapes draws a heading's shapes for its lines, height points tall,
 // starting at the current position: the rule above it, which moves the text
 // down, the gold rule at its left, or the band behind it.
@@ -659,17 +729,6 @@ func (d *document) headingShapes(style headingStyle, height int) {
 	case style.band:
 		d.addShape(fillRect(d.left, d.y-height-bandBelow, d.width, height+bandBelow, surface2Colour))
 	}
-}
-
-// resized returns segs drawn at size, in their own fonts.
-func resized(size int, segs []seg) []seg {
-	out := make([]seg, len(segs))
-	for i, s := range segs {
-		s.size = size
-		out[i] = s
-	}
-
-	return out
 }
 
 // headingSize returns the type size of a heading of level 1, 2 or 3.
