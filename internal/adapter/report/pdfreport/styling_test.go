@@ -159,6 +159,10 @@ func TestPaletteIsTheIntegerConversion(t *testing.T) {
 type stylingVariant struct {
 	name   string
 	render func(tb testing.TB) []byte
+	// placement says the fixture holds both a results section and Resource
+	// details, the two headings the contact banner's placement is measured
+	// between; an empty report holds neither.
+	placement bool
 }
 
 // stylingVariants returns the ten milestone-1 fixtures, rendered the way the
@@ -168,7 +172,8 @@ func stylingVariants() []stylingVariant {
 
 	return []stylingVariant{
 		{
-			name: "report with estimates on",
+			name:      "report with estimates on",
+			placement: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -176,7 +181,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "report with estimates off",
+			name:      "report with estimates off",
+			placement: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -184,7 +190,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "report with a region chosen",
+			name:      "report with a region chosen",
+			placement: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -192,7 +199,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "report with workloads",
+			name:      "report with workloads",
+			placement: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -1123,10 +1131,10 @@ func TestContactBannerPlacement(t *testing.T) {
 	t.Run("a single-target report", func(t *testing.T) {
 		t.Parallel()
 
-		variants := stylingVariants()
-
-		for _, index := range []int{0, 1, 2, 3} { // estimates on, off, a region, workloads
-			variant := variants[index]
+		for _, variant := range stylingVariants() {
+			if !variant.placement {
+				continue
+			}
 
 			t.Run(variant.name, func(t *testing.T) {
 				t.Parallel()

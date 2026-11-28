@@ -651,7 +651,10 @@ const tallValueAlphabet = "exampl-coud"
 
 // isTallHeadingRun reports whether the run is one line of the sweep's tall heading
 // of the kind given: drawn in the kind's font at the kind's size, and made of the
-// heading's own characters alone. No block the sweep draws after it is.
+// heading's own characters alone. No block the sweep draws after it is. It is the
+// same rule as layoutRunIsHeadingLine, on the reader's pdfTextRun of a rendered
+// file rather than on the TestRun a layout test draws; the two are kept apart
+// because the runs are different types, and both must agree.
 func isTallHeadingRun(reference shortHeading, run pdfTextRun) bool {
 	return run.Text != "" && run.Font == reference.font && run.Size == reference.size &&
 		strings.Trim(run.Text, tallValueAlphabet) == ""
@@ -674,7 +677,10 @@ func tallHeadingLastLine(reference shortHeading, pages [][]pdfreport.TestRun) (p
 }
 
 // layoutRunIsHeadingLine reports whether the drawn run is a line of the tall
-// heading of the kind whose short heading is reference.
+// heading of the kind whose short heading is reference. It is the same rule as
+// isTallHeadingRun, on the TestRun a layout test draws rather than on the
+// reader's pdfTextRun of a rendered file; the two are kept apart because the runs
+// are different types, and both must agree.
 func layoutRunIsHeadingLine(reference shortHeading, run pdfreport.TestRun) bool {
 	return run.Text != "" && run.Font == reference.font && run.Size == reference.size &&
 		strings.Trim(run.Text, tallValueAlphabet) == ""
