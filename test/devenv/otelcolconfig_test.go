@@ -9,7 +9,9 @@
 //
 // The file is a JSON document, which is valid YAML, so the tests decode it with encoding/json and check its
 // structure, never its text (except the two scans the raw text alone can make: how often the header and the
-// variable's name appear). The checks are proven to bite by a table of small configurations that must fail.
+// variable's name appear). An OTTL statement's string literals are unquoted the way OTTL unquotes them, so the
+// pattern a check compiles is the pattern the Collector compiles. The checks are proven to bite by a table of
+// small configurations that must fail.
 package devenv_test
 
 import (
@@ -17,6 +19,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -111,11 +114,14 @@ var otelcolPathContexts = []struct {
 }
 
 // otelcolPathSamples are the paths a redaction has to cover: a macOS and a Linux home directory, the second with
-// a dot in the user's name, which a pattern that stops at the first dot would cut short, and the user's name each
-// path holds, which the redacted value must no longer hold.
+// a dot in the user's name, which a pattern that stops at the first dot would cut short, a user's name with an
+// `s`, a digit, a hyphen and an underscore in it, which a pattern that treats any of them as a separator would cut
+// short, and the user's name each path holds, which the redacted value must no longer hold.
 var otelcolPathSamples = []struct{ path, user string }{
 	{path: "/Users/alice/x", user: "alice"},
 	{path: "/home/alice.b/x", user: "alice.b"},
+	{path: "/Users/sam-s_1/x", user: "sam-s_1"},
+	{path: "/home/jess/x", user: "jess"},
 }
 
 // The test configuration's backstop: one pattern for both home directories, its second group the user's name, and
@@ -497,6 +503,28 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 					fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", `^/Users/[^/]+`, otelcolTestPathReplacement))
 			},
 			want: "does not match",
+		},
+		{
+			name: "a pattern written with a broken escape",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				// The OTTL string holds a single backslash before the s, which Go's own escapes do not spell, so
+				// the Collector refuses the configuration and no path is redacted at all.
+				otelcolTestSetPathStatement(t, cfg, "trace_statements", "span",
+					`replace_all_patterns(attributes, "value", "/(Users|home)/([^/\s]+)", "[redacted]")`)
+			},
+			want: "refuses to load the configuration",
+		},
+		{
+			name: "a pattern that treats an s in the user's name as the end of the name",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetPathStatement(t, cfg, "trace_statements", "span",
+					fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", `/(Users|home)/([^/s]+)`, otelcolTestPathReplacement))
+			},
+			want: "stops inside the user's name",
 		},
 		{
 			name: "a replacement that keeps the user's name",
@@ -968,7 +996,7 @@ func otelcolTransformPathFindings(name string, statements map[string]map[string]
 				continue
 			}
 
-			for _, problem := range otelcolPathRedactionProblems(statement.pattern, statement.replacement) {
+			for _, problem := range otelcolPathRedactionProblems(statement) {
 				add("a path at %s in %s: the substitute command of the transform processor %q %s, so a path in an attribute of that context leaves the VM with the user's name in it (PRD #646's Privacy section)",
 					level.context, list, name, problem)
 			}
@@ -979,7 +1007,7 @@ func otelcolTransformPathFindings(name string, statements map[string]map[string]
 	if !ok {
 		add("a path in the log record's body: the transform processor %q holds no replace_pattern(body, <pattern>, <replacement>) statement in the log context, so a path in a log record's body reaches Honeycomb (PRD #646's Privacy section)", name)
 	} else {
-		for _, problem := range otelcolPathRedactionProblems(body.pattern, body.replacement) {
+		for _, problem := range otelcolPathRedactionProblems(body) {
 			add("a path in the log record's body: the substitute command of the transform processor %q %s, so a path in a body leaves the VM with the user's name in it (PRD #646's Privacy section)", name, problem)
 		}
 	}
@@ -1000,22 +1028,25 @@ func otelcolTransformPathFindings(name string, statements map[string]map[string]
 type otelcolAttributesPath struct {
 	pattern     string
 	replacement string
+	// err is the first string argument OTTL cannot unquote: an escape OTTL's parser does not know is a
+	// configuration the Collector refuses to load, so the redaction never runs.
+	err error
 }
 
 // otelcolAttributePathStatement returns the first statement of one context that redacts the paths of its
 // attributes: a replace_all_patterns call on the attributes with the "value" target.
 func otelcolAttributePathStatement(statements []string) (otelcolAttributesPath, bool) {
 	for _, statement := range statements {
-		args, ok := otelcolCallArguments(statement, "replace_all_patterns")
-		if !ok || len(args) != 4 {
+		call, ok := otelcolCallArguments(statement, "replace_all_patterns")
+		if !ok || len(call.args) != 4 {
 			continue
 		}
 
-		if args[0] != "attributes" || args[1] != "value" {
+		if call.args[0] != "attributes" || call.args[1] != "value" {
 			continue
 		}
 
-		return otelcolAttributesPath{pattern: args[2], replacement: args[3]}, true
+		return otelcolAttributesPath{pattern: call.args[2], replacement: call.args[3], err: call.err}, true
 	}
 
 	return otelcolAttributesPath{}, false
@@ -1025,25 +1056,32 @@ func otelcolAttributePathStatement(statements []string) (otelcolAttributesPath, 
 // body: a replace_pattern call on body.
 func otelcolBodyPathStatement(statements []string) (otelcolAttributesPath, bool) {
 	for _, statement := range statements {
-		args, ok := otelcolCallArguments(statement, "replace_pattern")
-		if !ok || len(args) != 3 {
+		call, ok := otelcolCallArguments(statement, "replace_pattern")
+		if !ok || len(call.args) != 3 {
 			continue
 		}
 
-		if args[0] != "body" {
+		if call.args[0] != "body" {
 			continue
 		}
 
-		return otelcolAttributesPath{pattern: args[1], replacement: args[2]}, true
+		return otelcolAttributesPath{pattern: call.args[1], replacement: call.args[2], err: call.err}, true
 	}
 
 	return otelcolAttributesPath{}, false
 }
 
-// otelcolPathRedactionProblems returns what is wrong with one redaction, one message per problem: its pattern has
-// to compile and to match a path in both home directories the agents work under, and its replacement has to drop
-// the user's name with the path, so the redacted value may not still hold it.
-func otelcolPathRedactionProblems(pattern, replacement string) []string {
+// otelcolPathRedactionProblems returns what is wrong with one redaction, one message per problem: its string
+// arguments have to be literals OTTL unquotes, its pattern has to compile and to cover the whole user's name in a
+// path of both home directories the agents work under, and its replacement has to drop that name with the
+// directory, so the redacted value may not still hold it.
+func otelcolPathRedactionProblems(redaction otelcolAttributesPath) []string {
+	if redaction.err != nil {
+		return []string{fmt.Sprintf("holds %v, so the Collector refuses to load the configuration and redacts no path at all", redaction.err)}
+	}
+
+	pattern, replacement := redaction.pattern, redaction.replacement
+
 	var problems []string
 
 	compiled, err := regexp.Compile(strings.ReplaceAll(pattern, "$$", "$"))
@@ -1056,9 +1094,20 @@ func otelcolPathRedactionProblems(pattern, replacement string) []string {
 	applied := strings.ReplaceAll(replacement, "$$", "$")
 
 	for _, sample := range otelcolPathSamples {
-		if !compiled.MatchString(sample.path) {
+		matched := compiled.FindStringIndex(sample.path)
+		if matched == nil {
 			problems = append(problems, fmt.Sprintf("matches with the pattern %q, which does not match %q: the agents work in a macOS and in a Linux home directory, and a pattern that covers one of them leaves the other's paths in the data",
 				pattern, sample.path))
+
+			continue
+		}
+
+		// The whole user's name has to go with the directory: a pattern that stops at an `s`, a dot, a hyphen, an
+		// underscore or a digit of the name redacts the part before it and leaves the rest of the name in the value.
+		nameStart := strings.Index(sample.path, sample.user)
+		if nameEnd := nameStart + len(sample.user); matched[0] > nameStart || matched[1] < nameEnd {
+			problems = append(problems, fmt.Sprintf("matches with the pattern %q, which stops inside the user's name of %q at %q: a name with an `s`, a dot, a hyphen, an underscore or a digit in it is where a pattern that reads one of them as the end of the name stops, and the rest of the name stays in the value (PRD #646's Privacy section)",
+				pattern, sample.path, sample.path[matched[0]:matched[1]]))
 
 			continue
 		}
@@ -1072,13 +1121,23 @@ func otelcolPathRedactionProblems(pattern, replacement string) []string {
 	return problems
 }
 
-// otelcolCallArguments returns the arguments of one OTTL statement's call, `name(a, "b", "c")` as [a b c], with
-// the quotes of a string argument removed and the backslashes of its escapes kept, so a regular expression's `\\s`
-// survives; and whether the statement is that call at all.
-func otelcolCallArguments(statement, function string) ([]string, bool) {
+// otelcolCall is one OTTL statement's call: the arguments with the string literals unquoted the way OTTL unquotes
+// them, and the first literal OTTL's parser would refuse.
+type otelcolCall struct {
+	args []string
+	// err is the first string argument that is no literal OTTL unquotes: OTTL writes a string with Go's own
+	// escapes, so a stray `\s` is a configuration the Collector refuses to load.
+	err error
+}
+
+// otelcolCallArguments returns the call of one OTTL statement, `name(a, "b", "c")` as [a b c], with each string
+// argument unquoted as OTTL unquotes it - Go's own string literal syntax, applied after the configuration's JSON
+// decoding, so a regular expression the file writes as `\\s` arrives at Go's regexp as `\s` and a literal `$`
+// stays `$$` for the replacement's own escapes - and whether the statement is that call at all.
+func otelcolCallArguments(statement, function string) (otelcolCall, bool) {
 	open := function + "("
 	if !strings.HasPrefix(statement, open) {
-		return nil, false
+		return otelcolCall{}, false
 	}
 
 	rest := statement[len(open):]
@@ -1105,10 +1164,14 @@ func otelcolCallArguments(statement, function string) ([]string, bool) {
 			escaped = true
 		case quoted && c == '"':
 			quoted = false
+
+			current.WriteByte(c)
 		case quoted:
 			current.WriteByte(c)
 		case c == '"':
 			quoted = true
+
+			current.WriteByte(c)
 		case c == '(':
 			depth++
 
@@ -1117,7 +1180,7 @@ func otelcolCallArguments(statement, function string) ([]string, bool) {
 			if depth == 0 {
 				args = append(args, strings.TrimSpace(current.String()))
 
-				return args, true
+				return otelcolUnquoteArguments(args), true
 			}
 
 			depth--
@@ -1132,7 +1195,33 @@ func otelcolCallArguments(statement, function string) ([]string, bool) {
 		}
 	}
 
-	return nil, false
+	return otelcolCall{}, false
+}
+
+// otelcolUnquoteArguments unquotes the arguments that are one string literal, as OTTL's parser does: Go's own
+// string syntax. The first literal Go's syntax refuses is kept as written, quotes and backslashes and all, and
+// reported, so the finding names it.
+func otelcolUnquoteArguments(args []string) otelcolCall {
+	call := otelcolCall{args: args}
+
+	for i, arg := range args {
+		if !strings.HasPrefix(arg, `"`) {
+			continue
+		}
+
+		unquoted, err := strconv.Unquote(arg)
+		if err != nil {
+			if call.err == nil {
+				call.err = fmt.Errorf("the string %s, which no Go string literal spells: %w", arg, err)
+			}
+
+			continue
+		}
+
+		call.args[i] = unquoted
+	}
+
+	return call
 }
 
 // otelcolCompactStatement returns a statement without its spaces, so `set(status.message, "")` and
