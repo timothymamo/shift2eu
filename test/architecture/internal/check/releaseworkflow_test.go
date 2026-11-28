@@ -1282,9 +1282,9 @@ const imageJobHead = `  # Builds and pushes the container image to GHCR (ADR 001
 // a build of two platforms from an empty BuildKit, pushed, without BuildKit's
 // own provenance or SBOM, tagged latest by the latest job's decision alone.
 var imageStepTemplates = []string{
-	`      # The whole history and every tag, as GoReleaser checks it out: git picks
-      # the length of a short commit from the number of objects it holds, so the
-      # stamp reads the commit as GoReleaser does.
+	`      # The whole history and every tag, the release's one checkout. Nothing
+      # here needs more than the tagged commit: the stamp reads HEAD's hash and
+      # date, metadata-action the tag from the event, the build the files.
       - uses: {{pin actions/checkout}}
         with:
           fetch-depth: 0

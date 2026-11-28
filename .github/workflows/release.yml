@@ -535,9 +535,9 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
-      # The whole history and every tag, as GoReleaser checks it out: git picks
-      # the length of a short commit from the number of objects it holds, so the
-      # stamp reads the commit as GoReleaser does.
+      # The whole history and every tag, the release's one checkout. Nothing
+      # here needs more than the tagged commit: the stamp reads HEAD's hash and
+      # date, metadata-action the tag from the event, the build the files.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
