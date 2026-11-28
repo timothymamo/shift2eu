@@ -896,8 +896,11 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("    sudo " + awsWrite),
 		want:    []string{at(plantedLine, "aws ec2 create-tags")},
 	}, {
+		// The assignment is the guide's own AWS_REGION idiom, which names no denied
+		// variable: a denied one on this line is refused text-wide, before the
+		// write's sequence is read, and the write is then no problem of the line's.
 		name:    "a write in an indented block behind an environment assignment",
-		mutated: appended("    AWS_PROFILE=shop " + awsWrite),
+		mutated: appended("    AWS_REGION=eu-central-1 " + awsWrite),
 		want:    []string{at(plantedLine, "aws ec2 create-tags")},
 	}, {
 		name:    "a write in an HTML block",
@@ -984,6 +987,14 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("AWS_CA_BUNDLE=./ca.pem aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_CA_BUNDLE")},
 	}, {
+		// The aws profile is gcloud's configuration (issue #728): a profile can
+		// carry an endpoint_url or a ca_bundle of its own, and the CLI reads the
+		// variable in the --profile flag's place, so a read under another profile
+		// reads another account's settings.
+		name:    "a read whose profile a variable names",
+		mutated: appended("AWS_PROFILE=shop aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_PROFILE")},
+	}, {
 		name:    "a read whose impersonation a variable names",
 		mutated: appended("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=sa@example-project.iam.gserviceaccount.com gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT")},
@@ -1027,6 +1038,13 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		name:    "an active gcloud configuration exported on a line of its own",
 		mutated: appended("export CLOUDSDK_ACTIVE_CONFIG_NAME=shop", "gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_ACTIVE_CONFIG_NAME")},
+	}, {
+		// The aws profile is what gcloud's configuration is (issue #728): the
+		// guide writes neither, and a profile's endpoint_url and ca_bundle are the
+		// endpoint and the bundle the flags above name.
+		name:    "an aws profile exported on a line of its own",
+		mutated: appended("export AWS_PROFILE=shop", "aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_PROFILE")},
 	}, {
 		name:    "an az connection verification disabled on a line of its own",
 		mutated: appended("export AZURE_CLI_DISABLE_CONNECTION_VERIFICATION=true", "az vm list-sizes"),
@@ -1219,6 +1237,19 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		name:    "an az rest whose body short alias carries its value run on",
 		mutated: fence("```bash", "```", "az rest --method get --url https://management.azure.com/x -bx"),
 		want:    []string{at(plantedLine+1, "az rest --method get --url https://management.azure.com/x -bx")},
+	}, {
+		// A bare `-` after the pipe is jq's standard input, no abbreviation of the
+		// method flag that az's parser would complete (isMethodAbbreviation is true
+		// for `-` and `--`): the sequence still fails closed, refused as no read,
+		// but the refusal names the bare dash word it really is rather than the
+		// `az rest -` an abbreviated method flag reads as (issue #728).
+		name:    "an az rest piped to a bare dash",
+		mutated: fence("```bash", "```", "az rest --method get --url https://management.azure.com/x | jq -"),
+		want:    []string{at(plantedLine+1, "rest sequence: bare '-'")},
+	}, {
+		name:    "an az rest piped to a bare dash dash",
+		mutated: fence("```bash", "```", "az rest --method get --url https://management.azure.com/x | cat --"),
+		want:    []string{at(plantedLine+1, "rest sequence: bare '--'")},
 	}, {
 		// A read that points the CLI somewhere else, feeds it input of the
 		// caller's choosing or turns its checks off writes to a cloud even where
@@ -1521,6 +1552,10 @@ func TestCloudReadDecisions(t *testing.T) {
 		{cli: "gcloud", words: []string{"compute", "instances", "list", "--flags-file", "./flags.yaml"}, verb: "compute instances list --flags-file"},
 		{cli: "gcloud", words: []string{"compute", "instances", "list", "--access-token-file", "./token"}, verb: "compute instances list --access-token-file"},
 		{cli: "gcloud", words: []string{"compute", "instances", "list", "--configuration", "shop"}, verb: "compute instances list --configuration"},
+		// The aws profile is gcloud's configuration (issue #728): a profile can
+		// carry an endpoint_url or a ca_bundle, so a read that runs one is held to
+		// the flag, in full or as the prefix aws's parser completes.
+		{cli: "aws", words: []string{"ec2", "describe-instances", "--profile", "shop"}, verb: "ec2 describe-instances --profile"},
 		// A global flag before the command path is no read on purpose: a parser
 		// that reads the path past a flag could be run past a denied one.
 		{cli: "aws", words: []string{"--output", "json", "ec2", "describe-instances"}, verb: ""},
