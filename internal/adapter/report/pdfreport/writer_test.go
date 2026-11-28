@@ -14,9 +14,10 @@ import (
 
 // TestDecimalWritesThreePlacesAndNoSign pins the one form the writer puts a
 // coordinate in: three decimal places and no sign, as ADR 0049's amended
-// operator set writes the operands of m, l, w, rg and RG. The layout never draws below zero, so a negative input is
-// a fault of the writer's caller: decimal must fail closed, never write a signed
-// or malformed number that a reader would take for another coordinate.
+// operator set writes the operands of m, l, w, rg and RG. The layout never
+// draws below zero, so a negative input is a fault of the writer's caller:
+// decimal must fail closed, never write a signed or malformed number that a
+// reader would take for another coordinate.
 func TestDecimalWritesThreePlacesAndNoSign(t *testing.T) {
 	t.Parallel()
 
