@@ -1531,8 +1531,8 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		want:    []string{at(plantedLine, "PYTHONINSPECT")},
 	}, {
 		// azure-identity's EnvironmentCredential reads AZURE_CLIENT_ID and the rest
-		// of its set, so any program a line runs beside az reads them, and az's own
-		// login may too: they are denied as defence in depth, as
+		// of its set, so any program a line runs beside az reads them, while az's
+		// own login does not: they are denied as defence in depth, as
 		// GOOGLE_APPLICATION_CREDENTIALS is (issue #736's review).
 		name:    "a read whose azure client id a variable names",
 		mutated: appended("AZURE_CLIENT_ID=00000000-0000-0000-0000-000000000000 az vm list-sizes"),
@@ -1565,6 +1565,17 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		name:    "a read whose azure password a variable names",
 		mutated: appended("AZURE_PASSWORD=example-password az vm list-sizes"),
 		want:    []string{at(plantedLine, "AZURE_PASSWORD")},
+	}, {
+		// AZURE_EXTENSION_DIR names the folder az loads its Python extensions
+		// from, so a line can make az run code it chose before the read runs
+		// (issue #736's review).
+		name:    "a read whose az extension folder a variable names",
+		mutated: appended("AZURE_EXTENSION_DIR=./ext az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_EXTENSION_DIR")},
+	}, {
+		name:    "an az extension folder exported on a line of its own",
+		mutated: appended("export AZURE_EXTENSION_DIR=./ext", "az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_EXTENSION_DIR")},
 	}, {
 		// The CA trust store the reads check their answer's certificate against:
 		// another store trusts another host's answer (issue #736's review).
