@@ -396,10 +396,12 @@ const headerRuleGap = 9
 // the 0.5 pt rule above a section heading, the gold rules of the title block and
 // the banner — so a header row is recognised by its font and size too, not by
 // its rule alone.
-const (
-	tableHeaderFont = "F2"
-	tableHeaderSize = 8
-)
+const tableHeaderFont = "F2"
+
+// tableHeaderSize is the type size the table's header cells are drawn in, from
+// the layout's own tableSize, so a change to the table's type size cannot leave
+// a header row unrecognised.
+var tableHeaderSize = pdfreport.TableSize()
 
 // checkRunsStayInsideTheirBoxes checks that no value the report draws ends past
 // the right edge of its box: a value drawn in a table cell stays inside its
@@ -798,8 +800,10 @@ func checkPageDoesNotEndWithAHeading(tb testing.TB, pageIndex int, page, next *p
 }
 
 // keepWithHeading is the room the writer keeps under a heading for the block that
-// follows it, in points (layout.go's keepWithHeading, three body leadings).
-const keepWithHeading = 36
+// follows it, in points (layout.go's keepWithHeading, three body leadings). It is
+// the layout's own value, so a change to the leadings cannot leave the excuse
+// here wider than the room the writer keeps.
+var keepWithHeading = pdfreport.KeepWithHeading()
 
 // headingCarriesOn reports whether the page may end its body with the heading
 // line last: the heading carries on at the top of the page next, the heading is
@@ -976,11 +980,12 @@ func runHeight(lines []pdfRunLine, leading int) int {
 // middle portion, whose next page holds the heading's lines and no block. Two short
 // headings of one kind in a row stay far short of that even with a block under the
 // second: two Resource details ID headings and their block are 28 pt of lines plus
-// at most some 98 pt of block, far below the 684 pt a page's own 720 pt body leaves
-// above the 36 pt it keeps, however closed to the foot the first of them sits, and
-// rule 1 still requires the second to be a continuation. The body is the page's
-// own: a report whose header holds sixty lines leaves a body of 130 pt, and a
-// heading of nine lines is taller than that with or without a block.
+// at most some 98 pt of block, far below the 684 pt a page's own 720 pt body
+// leaves above the room keepWithHeading keeps, however closed to the foot the
+// first of them sits, and rule 1 still requires the second to be a continuation.
+// The body is the page's own: a report whose header holds sixty lines leaves a
+// body of 130 pt, and a heading of nine lines is taller than that with or
+// without a block.
 func headingIsOverTall(ending, opening []pdfRunLine, leading, blockFirst, bodyHeight int) bool {
 	height := runHeight(ending, leading) + runHeight(opening, leading) + blockFirst
 
@@ -1022,17 +1027,17 @@ func pageBodyLines(page *pdfPage) []pdfRunLine {
 }
 
 // headingLeadings are the leadings the writer draws a heading's lines at, by type
-// size: a level-1 heading at 13 pt each 17 pt apart, a level-2 heading at 11 pt
-// each 14 and a level-3 heading at 10 pt each 13 (layout.go's sectionLeading,
-// subLeading and blockLeading).
-var headingLeadings = map[int]int{13: 17, 11: 14, 10: 13}
+// size: a level-1 heading each sectionLeading apart, a level-2 heading each
+// subLeading and a level-3 heading each blockLeading, from the layout's own
+// values, so a spacing change moves this map with them.
+var headingLeadings = pdfreport.HeadingLeadings()
 
 // The room a heading's shape adds under its lines, in points (layout.go's
 // headingRuleGap and bandBelow): the gap under a section heading's rule, and the
 // band's foot below a Resource details ID heading's text.
-const (
-	headingRuleExtra = 4
-	headingBandExtra = 3
+var (
+	headingRuleExtra = pdfreport.HeadingRuleGap()
+	headingBandExtra = pdfreport.BandBelow()
 )
 
 // headingSitsAtTheFoot reports whether the heading line last is as low on the
@@ -1049,7 +1054,7 @@ const (
 // would have taken, so the tolerance grows by their leadings and the piece's drawn
 // height and no more (moved is their count, blockFirst the piece's height): a page
 // that keeps back even one line more than it moves still fails, and so does a page
-// that leaves the room a heading keeps under itself (keepWithHeading, 36 pt).
+// that leaves the room a heading keeps under itself (keepWithHeading).
 //
 // A run of more than one moved line must be one no shorter run could have served
 // (document.tailLines moves the fewest that leave the block its room): every line a
@@ -1106,17 +1111,17 @@ func headingLeadOn(page *pdfPage, line pdfRunLine) int {
 
 // bodyFootGap is the distance from the footer rule pageBand measures up to the
 // body's own bottom edge, in points: half the rule's gap and the body's gap
-// (layout.go's ruleGap and bodyGap), so bodyFootGap is 3 + 14. The version line's
-// own height moves the rule and the body's edge together, so the gap does not
-// depend on it.
-const bodyFootGap = 17
+// (layout.go's ruleGap and bodyGap), so bodyFootGap is 3 + 14 pt today. The
+// version line's own height moves the rule and the body's edge together, so the
+// gap does not depend on it.
+var bodyFootGap = pdfreport.BodyFootGap()
 
 // bodyTopGap is the distance from the header rule pageBand measures down to the
 // body's own top edge, in points: the same half rule gap and body gap as
 // bodyFootGap, under the rule the header's last line makes. The header's own
 // height moves the rule and the body's edge together, so the gap does not depend
 // on it either.
-const bodyTopGap = 17
+var bodyTopGap = pdfreport.BodyTopGap()
 
 // headingSizeOf returns the largest type size of a line's runs, the size its
 // leading follows from.
@@ -1130,10 +1135,10 @@ func headingSizeOf(line pdfRunLine) int {
 	return size
 }
 
-// headingColumnWidth is a quarter of the report's text column, in points: the
-// width a heading's band and its rule span the column, where a per-target
-// heading's --gold rule is only 4 pt wide.
-const headingColumnWidth = 123
+// headingColumnWidth is a quarter of the report's text column, in points, from
+// the layout's own contentWidth: the width a heading's band and its rule span
+// the column, where a per-target heading's --gold rule is only 4 pt wide.
+var headingColumnWidth = pdfreport.ContentWidth() / 4
 
 // headingShapeExtra returns the room the heading's shape adds under the line, in
 // points: the band's foot behind a Resource details ID heading, drawn as a fill as
@@ -1388,7 +1393,7 @@ const (
 
 // TestNoHeadingEndsAPage pins the PRD's rule that a heading never ends a page
 // (Tables and page breaks) on reports built to leave one there. The writer
-// reserves keepWithHeading (36 pt) under a heading, and what follows may need
+// reserves keepWithHeading under a heading, and what follows may need
 // more:
 //
 //   - a level-2 heading asks for 8 pt of space and, with its own 36 pt, 50 pt of

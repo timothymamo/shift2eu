@@ -92,6 +92,48 @@ func BodyHeight() int { return bodyTop - bodyBottom }
 // edge, as NewTestDocument gives it: the foot a page's body ends at.
 func BodyBottom() int { return bodyBottom }
 
+// BodyFootGap is the distance from a page's footer rule up to the document's
+// bottom edge, in points: half the rule's gap and the body's gap, the room the
+// writer leaves between a furniture rule and the body on either side of the page
+// (layout.go's ruleGap and bodyGap).
+func BodyFootGap() int { return ruleGap/2 + bodyGap }
+
+// BodyTopGap is the distance from a page's header rule down to the document's
+// top edge, in points: the same half rule gap and body gap as BodyFootGap.
+func BodyTopGap() int { return ruleGap/2 + bodyGap }
+
+// KeepWithHeading is the room the writer keeps under a heading for the block
+// that follows it, in points (layout.go's keepWithHeading, three body leadings).
+func KeepWithHeading() int { return keepWithHeading }
+
+// HeadingLeadings are the leadings the writer draws a heading's lines at, by
+// type size: a level-1 heading at sectionSize each sectionLeading apart, a
+// level-2 heading at subsectionSize each subLeading and a level-3 heading at
+// blockSize each blockLeading (layout.go).
+func HeadingLeadings() map[int]int {
+	return map[int]int{
+		sectionSize:    sectionLeading,
+		subsectionSize: subLeading,
+		blockSize:      blockLeading,
+	}
+}
+
+// HeadingRuleGap is the gap the writer leaves under a section heading's --ring
+// rule, in points (layout.go's headingRuleGap).
+func HeadingRuleGap() int { return headingRuleGap }
+
+// BandBelow is the --surface-2 band's foot below a Resource details ID
+// heading's text, in points (layout.go's bandBelow).
+func BandBelow() int { return bandBelow }
+
+// ContentWidth is the report's text column, in points, from the left margin to
+// the right edge (layout.go's contentWidth).
+func ContentWidth() int { return contentWidth }
+
+// TableSize is the type size a table's cells, its header row included, are
+// drawn in, in points (layout.go's tableSize).
+func TableSize() int { return tableSize }
+
 // NewTestDocument returns an empty document whose body has the report's own
 // edges, as report.render gives it for a one-line header and a one-line version
 // line: the page furniture is left out, so a page holds body lines only.
