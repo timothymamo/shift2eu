@@ -974,6 +974,11 @@ func TestMakeUpAndEnvKeepTheCredentialsOutOfLima(t *testing.T) {
 				f.env[name] = fakeEnvValue(name)
 			}
 
+			// The fake limactl's probe records the names this list holds, so the credential names the Makefile's
+			// default VM_ENV holds reach the log although the probe's own list cannot name them in advance: a name
+			// the probe never recorded is one this test could not see a start call keep out (PRD #730 M1, AC4).
+			f.env[probeNamesVar] = strings.Join(startCredentials, " ")
+
 			stdout, stderr, err := f.run(t, "vm-up")
 			if err != nil {
 				t.Fatalf("make vm-up with the default VM_ENV credentials set: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
@@ -1011,6 +1016,16 @@ func TestMakeUpAndEnvKeepTheCredentialsOutOfLima(t *testing.T) {
 		sb := newSandbox(t)
 		env := sb.vmEnvEnv()
 
+		// A credential name the probe's fixed list does not hold: the write's limactl call sees it, and only
+		// probeNamesVar can make the probe record it. That is the control the check above needs: a name VM_ENV's
+		// default gained is one no fixed list of the probe holds in advance (PRD #730 M1, AC4).
+		const probedCredential = "FOO_KEY"
+
+		watched := append(slices.Clone(startCredentials), probedCredential)
+
+		env[probedCredential] = fakeEnvValue(probedCredential)
+		env[probeNamesVar] = strings.Join(watched, " ")
+
 		stdout, stderr, err := runMake(t, []string{"vm-env"}, env)
 		if err != nil {
 			t.Fatalf("make vm-env with the default VM_ENV credentials set: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
@@ -1033,6 +1048,19 @@ func TestMakeUpAndEnvKeepTheCredentialsOutOfLima(t *testing.T) {
 			if !slices.Contains(lines, credential.name+"="+credential.value) {
 				t.Errorf("the VM's daemon.env holds no %s line after make vm-env: the two credentials are what the write is for, and it must deliver both whatever its limactl is not given (PRD #730 M1, AC4). The lines it wrote: %v",
 					credential.name, lines)
+			}
+		}
+
+		// The probe recorded each name on the write's own limactl call, which runs with them set: that is what
+		// makes the start calls' record of a name meaningful, as a probe that saw none of them would pass the check
+		// above however many credentials VM_ENV's default gained. FOO_KEY is the one the probe's fixed list cannot
+		// hold, so only probeNamesVar can make its record appear (PRD #730 M1, AC4).
+		names := envNamesSet(t, sb.argvLogText(t))
+
+		for _, name := range watched {
+			if !slices.Contains(names, name) {
+				t.Errorf("the limactl call make vm-env's write made recorded no %s, although the write runs with it set and %s lists it: the probe reads the names that list holds, and a name it records nowhere is one the start calls' check would pass unseen, so a credential added to VM_ENV's default and left out of VM_START_ENV would pass this test (PRD #730 M1, AC4). It recorded: %v",
+					name, probeNamesVar, names)
 			}
 		}
 	})
