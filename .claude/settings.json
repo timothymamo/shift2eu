@@ -68,6 +68,8 @@
       "Bash(gh auth status*--show-token*)",
       "Bash(*git credential fill*)",
       "Bash(*gh auth git-credential*)",
+      "Bash(op *)",
+      "Bash(*/op *)",
       "Read(//proc)",
       "Read(//proc/**)",
       "Read(//proc/**/environ)",
