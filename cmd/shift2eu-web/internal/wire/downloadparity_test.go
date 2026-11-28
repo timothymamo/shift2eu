@@ -24,20 +24,11 @@ const (
 	hostileFixture = "../../../../test/e2e/testdata/inventory-hostile.json"
 )
 
-// downloadOption is one set of options a download is compared for: the target
-// choice, the region per target and the estimate switch.
-type downloadOption struct {
-	name     string
-	targets  []string
-	regions  []web.Region
-	estimate bool
-}
-
-// downloadOptions are the option sets every inventory is downloaded with: one
-// target, several and every target, with and without a region, and with and
-// without estimates.
-func downloadOptions() []downloadOption {
-	return []downloadOption{
+// downloadOptions are the option sets every inventory is downloaded with, one
+// optionCase each (optionparity_test.go): one target, several and every target,
+// with and without a region, and with and without estimates.
+func downloadOptions() []optionCase {
+	return []optionCase{
 		{name: "one target", targets: []string{"scaleway"}, estimate: true},
 		{name: "several targets", targets: []string{"ovhcloud", "upcloud"}, estimate: true},
 		{name: "every target", targets: []string{"all"}, estimate: true},
