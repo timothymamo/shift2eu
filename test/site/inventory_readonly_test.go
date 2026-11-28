@@ -1412,6 +1412,14 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE=./token gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE")},
 	}, {
+		// The prefix match holds a per-service spelling too: CLOUDSDK_PYTHON_ARGS
+		// starts with the denied CLOUDSDK_PYTHON and an underscore, so the
+		// interpreter's arguments are denied with the interpreter (issue #736's
+		// review).
+		name:    "a read whose gcloud interpreter arguments a variable names",
+		mutated: appended("CLOUDSDK_PYTHON_ARGS='-c x' gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_PYTHON_ARGS")},
+	}, {
 		// CLOUDSDK_PYTHON is the interpreter gcloud runs, so the program the
 		// line's reads run is the one the line names (issue #736's review).
 		name:    "a read whose gcloud interpreter a variable names",
@@ -1440,10 +1448,68 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("PYTHONPATH=./lib az vm list-sizes"),
 		want:    []string{at(plantedLine, "PYTHONPATH")},
 	}, {
-		// gcloud is one too, and PYTHONSTARTUP is the file it runs first.
+		// gcloud is one too, and Python runs PYTHONSTARTUP only in an interactive
+		// session, which the check cannot see from the text: it denies the file
+		// fail-closed (issue #736's review).
 		name:    "a read whose python startup file a variable names",
-		mutated: appended("PYTHONSTARTUP=./sitecustomize.py gcloud compute instances list"),
+		mutated: appended("PYTHONSTARTUP=./startup.py gcloud compute instances list"),
 		want:    []string{at(plantedLine, "PYTHONSTARTUP")},
+	}, {
+		// PYTHONHOME moves the standard library the CLI's Python loads, so the
+		// modules its read runs are the ones the line names (issue #736's review).
+		name:    "a read whose python home a variable names",
+		mutated: appended("PYTHONHOME=./python-lib az vm list-sizes"),
+		want:    []string{at(plantedLine, "PYTHONHOME")},
+	}, {
+		// PYTHONUSERBASE moves the user site-packages Python adds to its path, and
+		// their .pth files run code at start-up, before the read (issue #736's
+		// review).
+		name:    "a python user base exported on a line of its own",
+		mutated: appended("export PYTHONUSERBASE=./site-packages", "gcloud compute instances list"),
+		want:    []string{at(plantedLine, "PYTHONUSERBASE")},
+	}, {
+		// PYTHONINSPECT leaves the CLI's Python interactive after its script, and an
+		// interactive session is where Python runs PYTHONSTARTUP (issue #736's
+		// review).
+		name:    "a read that makes the python session interactive",
+		mutated: appended("PYTHONINSPECT=1 gcloud compute instances list"),
+		want:    []string{at(plantedLine, "PYTHONINSPECT")},
+	}, {
+		// azure-identity's EnvironmentCredential reads AZURE_CLIENT_ID and the rest
+		// of its set, so any program a line runs beside az reads them, and az's own
+		// login may too: they are denied as defence in depth, as
+		// GOOGLE_APPLICATION_CREDENTIALS is (issue #736's review).
+		name:    "a read whose azure client id a variable names",
+		mutated: appended("AZURE_CLIENT_ID=00000000-0000-0000-0000-000000000000 az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_CLIENT_ID")},
+	}, {
+		name:    "an azure client secret exported on a line of its own",
+		mutated: appended("export AZURE_CLIENT_SECRET=example-secret", "az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_CLIENT_SECRET")},
+	}, {
+		name:    "a read whose azure client certificate a variable names",
+		mutated: appended("AZURE_CLIENT_CERTIFICATE_PATH=./client.pem az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_CLIENT_CERTIFICATE_PATH")},
+	}, {
+		name:    "a read whose azure tenant id a variable names",
+		mutated: appended("AZURE_TENANT_ID=00000000-0000-0000-0000-000000000000 az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_TENANT_ID")},
+	}, {
+		name:    "a read whose azure federated token file a variable names",
+		mutated: appended("AZURE_FEDERATED_TOKEN_FILE=./token az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_FEDERATED_TOKEN_FILE")},
+	}, {
+		name:    "a read whose azure authority host a variable names",
+		mutated: appended("AZURE_AUTHORITY_HOST=https://example.com az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_AUTHORITY_HOST")},
+	}, {
+		name:    "a read whose azure username a variable names",
+		mutated: appended("AZURE_USERNAME=shop@example.com az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_USERNAME")},
+	}, {
+		name:    "a read whose azure password a variable names",
+		mutated: appended("AZURE_PASSWORD=example-password az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_PASSWORD")},
 	}, {
 		// The CA trust store the reads check their answer's certificate against:
 		// another store trusts another host's answer (issue #736's review).
