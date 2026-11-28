@@ -254,8 +254,7 @@ func TestPDFStringRoundTrips(t *testing.T) {
 		escaped := pdfreport.EscapeValue(value)
 		literal := pdfreport.PDFString(escaped)
 
-		lexer := &pdfLexer{data: []byte(literal)}
-		read := lexer.parseLiteralString()
+		lexer, read := parseTestLiteralString(t, literal)
 
 		if lexer.pos != len(literal) {
 			t.Fatalf("PDFString(%q) is %q, which the reader left at byte %d of %d", escaped, literal, lexer.pos, len(literal))
@@ -270,4 +269,28 @@ func TestPDFStringRoundTrips(t *testing.T) {
 			t.Errorf("the literal string form of %q reads back as %q", escaped, shown)
 		}
 	}
+}
+
+// parseTestLiteralString reads literal with a pdfLexer and returns the lexer as
+// it stands after the literal string, failing the test rather than the whole
+// test binary when the lexer meets a departure from the writer's subset:
+// pdfLexer.fail panics a pdfParseError, which only openTestPDF and
+// checkContentStream recover otherwise.
+func parseTestLiteralString(tb testing.TB, literal string) (*pdfLexer, string) {
+	tb.Helper()
+
+	defer func() {
+		if r := recover(); r != nil {
+			parseError, ok := r.(pdfParseError)
+			if !ok {
+				panic(r)
+			}
+
+			tb.Fatalf("%s", parseError.message)
+		}
+	}()
+
+	lexer := &pdfLexer{data: []byte(literal)}
+
+	return lexer, lexer.parseLiteralString()
 }
