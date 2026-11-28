@@ -338,12 +338,44 @@ type document struct {
 
 // keptHeadings marks the headings at the foot of the current page that no
 // body line has followed yet: they start at run index run and shape index
-// shape of the page, at y.
+// shape of the page, at y. tail, when set, is the last portion of a heading
+// drawn over pages among them, whose last lines can move to the next page
+// with the block that follows.
 type keptHeadings struct {
 	active bool
 	run    int
 	shape  int
 	y      int
+	tail   *tallTail
+}
+
+// tallTail is the last portion of a heading drawn over pages: its style, its
+// column and line height, the page it is on, its top and the index of its
+// shape among that page's shapes, and where each of its lines starts.
+type tallTail struct {
+	style       headingStyle
+	left, width int
+	leading     int
+	page        *page
+	top         int
+	slot        int
+	lines       []tailLine
+}
+
+// tailLine is where one line of a tall heading's last portion starts: the
+// page's run and shape counts before it is drawn and the top of the line.
+type tailLine struct {
+	run, shape, y int
+}
+
+// lead returns the room the portion's shape takes above its first line: the
+// gap under a section heading's rule.
+func (t *tallTail) lead() int {
+	if t.style.rule {
+		return headingRuleGap
+	}
+
+	return 0
 }
 
 // newDocument returns a document whose body runs from top down to bottom, its
@@ -394,6 +426,15 @@ func (d *document) newPage() {
 // them, so a heading never ends a page. heading makes sure the moved chain and
 // the heading that asks leave room under them on the new page.
 //
+// When the chain holds the last portion of a heading drawn over pages, the
+// fewest last lines of that portion (at least one, never all of them) that
+// leave room for height on the new page move there instead, with what follows
+// them: the portion's shape is drawn again for the lines left on the old page
+// and for the lines moved. The portion's earlier lines stay, so the old page
+// ends with heading lines that carry on at the top of the next one. When no
+// such count leaves room, the whole chain moves, or, when it already starts
+// its page, the block alone starts the next page.
+//
 // The move assumes onNewPage is nil whenever headings are pending: a table
 // sets it only after drawing its header row (a body line, which ends the
 // chain) and clears it when the table ends; no heading is drawn inside a
@@ -403,18 +444,100 @@ func (d *document) ensure(height int) {
 		return
 	}
 
-	if !d.kept.active || d.inHeading || d.kept.y >= d.top {
+	if !d.kept.active || d.inHeading {
 		d.newPage()
 
 		return
 	}
 
+	if t := d.kept.tail; t != nil && t.page == d.page() {
+		if moved, ok := d.tailLines(t, height); ok {
+			d.moveTail(t, moved)
+
+			return
+		}
+	}
+
+	if d.kept.y >= d.top {
+		d.newPage()
+
+		return
+	}
+
+	d.moveFrom(d.kept.run, d.kept.shape, d.top-d.kept.y, nil)
+	d.kept.y = d.top
+}
+
+// tailLines returns the fewest last lines of the tall heading's last portion
+// t, at least one and fewer than all, that leave room for height under what
+// follows them on a new page, and whether there is such a count.
+func (d *document) tailLines(t *tallTail, height int) (int, bool) {
+	n := len(t.lines)
+
+	for moved := 1; moved < n; moved++ {
+		shift := d.top - t.lead() - t.lines[n-moved].y
+		if d.y+shift-height >= d.bottom {
+			return moved, true
+		}
+	}
+
+	return 0, false
+}
+
+// moveTail moves the last moved lines of the tall heading's last portion t,
+// and everything drawn after them, to a new page: the portion's shape on the
+// old page shrinks to the lines left there and a shape of its own heads the
+// lines moved.
+func (d *document) moveTail(t *tallTail, moved int) {
+	n := len(t.lines)
+	cut := t.lines[n-moved]
+	shift := d.top - t.lead() - cut.y
+
+	var lead *shape
+
+	headed := 0
+
+	if t.slot >= 0 {
+		t.page.shapes[t.slot] = portionShape(t.style, t.left, t.width, t.top, (n-moved)*t.leading)
+		s := portionShape(t.style, t.left, t.width, d.top, moved*t.leading)
+		lead = &s
+		headed = 1
+	}
+
+	d.moveFrom(cut.run, cut.shape, shift, lead)
+
+	tail := &tallTail{
+		style: t.style, left: t.left, width: t.width, leading: t.leading,
+		page: d.page(), top: d.top, slot: -1,
+	}
+
+	if lead != nil {
+		tail.slot = d.kept.shape
+	}
+
+	for _, line := range t.lines[n-moved:] {
+		tail.lines = append(tail.lines, tailLine{
+			run:   d.kept.run + line.run - cut.run,
+			shape: d.kept.shape + headed + line.shape - cut.shape,
+			y:     line.y + shift,
+		})
+	}
+
+	d.kept.y = d.top
+	d.kept.tail = tail
+}
+
+// moveFrom moves the runs from index fromRun and the shapes from index
+// fromShape of the current page to a new page, up by shift points, lead first
+// when it is given, and leaves the kept chain starting at the first of them;
+// the position moves with them. A tall heading's tail kept among the moved
+// shapes and runs moves with them.
+func (d *document) moveFrom(fromRun, fromShape, shift int, lead *shape) {
 	old := d.page()
-	moved := slices.Clone(old.runs[d.kept.run:])
-	movedShapes := slices.Clone(old.shapes[d.kept.shape:])
-	old.runs = old.runs[:d.kept.run]
-	old.shapes = old.shapes[:d.kept.shape]
-	shift := d.top - d.kept.y
+	moved := slices.Clone(old.runs[fromRun:])
+	movedShapes := slices.Clone(old.shapes[fromShape:])
+	old.runs = old.runs[:fromRun]
+	old.shapes = old.shapes[:fromShape]
 	y := d.y + shift
 
 	// A box opened under the chain has its fill's placeholder among the
@@ -424,7 +547,7 @@ func (d *document) ensure(height int) {
 	// placeholder. A box opened before the chain keeps its placeholder on the
 	// old page, and newPage closes and opens its parts as for any break.
 	box := d.box
-	movesBox := box != nil && box.page == old && box.slot >= d.kept.shape
+	movesBox := box != nil && box.page == old && box.slot >= fromShape
 
 	if movesBox {
 		d.box = nil
@@ -433,25 +556,48 @@ func (d *document) ensure(height int) {
 	d.newPage()
 
 	first := len(d.page().shapes)
+	base := first
+
+	if lead != nil {
+		d.page().shapes = append(d.page().shapes, *lead)
+		base++
+	}
 
 	for _, s := range movedShapes {
 		s.shift(shift)
 		d.page().shapes = append(d.page().shapes, s)
 	}
 
-	for _, run := range moved {
-		run.y += shift
-		d.page().runs = append(d.page().runs, run)
+	runBase := len(d.page().runs)
+
+	for _, r := range moved {
+		r.y += shift
+		d.page().runs = append(d.page().runs, r)
 	}
 
 	if movesBox {
 		box.page = d.page()
-		box.slot = first + box.slot - d.kept.shape
+		box.slot = base + box.slot - fromShape
 		box.top += shift
 		d.box = box
 	}
 
-	d.kept = keptHeadings{active: true, run: len(d.page().runs) - len(moved), shape: first, y: d.top}
+	if t := d.kept.tail; t != nil && t.page == old && t.lines[0].run >= fromRun {
+		t.page = d.page()
+		t.top += shift
+
+		if t.slot >= 0 {
+			t.slot = base + t.slot - fromShape
+		}
+
+		for i := range t.lines {
+			t.lines[i].run = runBase + t.lines[i].run - fromRun
+			t.lines[i].shape = base + t.lines[i].shape - fromShape
+			t.lines[i].y += shift
+		}
+	}
+
+	d.kept = keptHeadings{active: true, run: runBase, shape: first, y: d.kept.y, tail: d.kept.tail}
 	d.y = y
 	d.atTop = false
 }
@@ -595,12 +741,7 @@ func (d *document) heading(style headingStyle, size, leading, before int, segs .
 
 	need := len(lines)*leading + extra + keepWithHeading
 
-	chain := 0
-	if d.kept.active {
-		chain = d.kept.y - d.y
-	}
-
-	if chain+need > d.top-d.bottom {
+	if d.chainHeight()+need > d.top-d.bottom {
 		// A heading too tall to fit a page with the room kept under it and
 		// the headings kept above it, which only a very long value makes it,
 		// cannot be kept whole above its block: moving the chain to a new
@@ -642,16 +783,41 @@ func (d *document) heading(style headingStyle, size, leading, before int, segs .
 	d.y -= 2
 }
 
+// chainHeight returns how much of the page the kept chain takes when it moves
+// to a new page: from its top to the current position, or, when it holds a
+// tall heading's last portion of more than one line, from that portion's last
+// line, the least that moves with the block (document.ensure).
+func (d *document) chainHeight() int {
+	if !d.kept.active {
+		return 0
+	}
+
+	if t := d.kept.tail; t != nil && t.page == d.page() && len(t.lines) > 1 {
+		return t.lead() + t.lines[len(t.lines)-1].y - d.y
+	}
+
+	return d.kept.y - d.y
+}
+
 // tallHeading draws a heading no page holds whole, in its own size and ink,
 // over as many pages as its lines need. Each page's portion has the heading's
 // shape, as a short heading has it: the --ring rule above the portion, the
 // --gold rule at its left or the --surface-2 band behind it. Its first line
-// follows the chain of headings kept above it, which moves along once when
-// the page has no room for that line. Its last portion leaves room for
-// keepWithHeading under it, leaving its last line to the next page when it has
-// to, and is kept with the block that follows, as a short heading is: on every
-// page but those its earlier portions fill, the heading is followed by its
-// block.
+// follows the chain of headings kept above it when the page has room for that
+// line; otherwise the chain moves to a new page with it (document.ensure). A
+// page whose room is less than a line starts a new page, and a new page always
+// takes at least one line, so the heading ends for any page height.
+//
+// Each portion fills its page. The last portion is kept with the block that
+// follows it, as a short heading is: when that block does not fit under it,
+// the fewest of its last lines that leave room for the block move to the next
+// page with it (document.ensure), so the heading's last page is followed by
+// its block and every page it ends carries it on at the top of the next one.
+//
+// One case is left: a chain of headings, none too tall for a page, that
+// starts a page and nearly fills it leaves no room for a one-line heading's
+// first line; the chain then stays at that page's foot. No real report reaches
+// it: a chain is constant titles and at most one value heading.
 func (d *document) tallHeading(style headingStyle, size, leading, indent int, lines []textLine) {
 	// The room a portion's shape takes besides its lines: the gap under the
 	// rule, or the band's foot.
@@ -676,15 +842,7 @@ func (d *document) tallHeading(style headingStyle, size, leading, indent int, li
 
 	for len(lines) > 0 {
 		room := d.y - d.bottom - extra
-		fit := min(len(lines), room/leading)
-
-		if fit == len(lines) && room-fit*leading < keepWithHeading {
-			// The last portion has no room for its block under it: its last
-			// line goes to the next page, where it has.
-			fit--
-		}
-
-		if fit <= 0 {
+		if room < leading && !d.atTop {
 			d.newPage()
 
 			first = false
@@ -692,15 +850,36 @@ func (d *document) tallHeading(style headingStyle, size, leading, indent int, li
 			continue
 		}
 
-		if fit == len(lines) && (!first || !d.kept.active) {
-			// The last portion is kept with the block that follows it, with
-			// the chain above it when that chain is on its page.
-			d.kept = keptHeadings{active: true, run: len(d.page().runs), shape: len(d.page().shapes), y: d.y}
+		fit := min(len(lines), max(1, room/leading))
+
+		var tail *tallTail
+
+		if fit == len(lines) {
+			if !first || !d.kept.active {
+				// The last portion is kept with the block that follows it,
+				// with the chain above it when that chain is on its page.
+				d.kept = keptHeadings{active: true, run: len(d.page().runs), shape: len(d.page().shapes), y: d.y}
+			}
+
+			tail = &tallTail{
+				style: style, left: d.left, width: d.width, leading: leading,
+				page: d.page(), top: d.y, slot: -1,
+			}
+
+			if style.rule || style.goldLeft || style.band {
+				tail.slot = len(d.page().shapes)
+			}
+
+			d.kept.tail = tail
 		}
 
 		d.headingShapes(style, fit*leading)
 
 		for _, line := range lines[:fit] {
+			if tail != nil {
+				tail.lines = append(tail.lines, tailLine{run: len(d.page().runs), shape: len(d.page().shapes), y: d.y})
+			}
+
 			d.drawLine(line, d.left+indent, size, leading)
 		}
 
@@ -720,14 +899,28 @@ func (d *document) tallHeading(style headingStyle, size, leading, indent int, li
 // starting at the current position: the rule above it, which moves the text
 // down, the gold rule at its left, or the band behind it.
 func (d *document) headingShapes(style headingStyle, height int) {
+	if !style.rule && !style.goldLeft && !style.band {
+		return
+	}
+
+	d.addShape(portionShape(style, d.left, d.width, d.y, height))
+
+	if style.rule {
+		d.y -= headingRuleGap
+	}
+}
+
+// portionShape returns a heading's shape for lines height points tall in the
+// column from left, width points wide, starting at top: the rule above them,
+// the gold rule at their left, or the band behind them. style has one of them.
+func portionShape(style headingStyle, left, width, top, height int) shape {
 	switch {
 	case style.rule:
-		d.addShape(ruleLine(d.left, d.y, d.width))
-		d.y -= headingRuleGap
+		return ruleLine(left, top, width)
 	case style.goldLeft:
-		d.addShape(fillRect(d.left, d.y-height, goldRuleWidth, height, goldColour))
-	case style.band:
-		d.addShape(fillRect(d.left, d.y-height-bandBelow, d.width, height+bandBelow, surface2Colour))
+		return fillRect(left, top-height, goldRuleWidth, height, goldColour)
+	default:
+		return fillRect(left, top-height-bandBelow, width, height+bandBelow, surface2Colour)
 	}
 }
 

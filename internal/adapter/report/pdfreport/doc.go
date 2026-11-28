@@ -67,9 +67,17 @@
 // the room kept under it and the headings kept above it, which only a very
 // long value makes it: it keeps its size, ink and shape (PRD #584, decision 6)
 // and is drawn over pages, each page's portion with its own --ring rule, --gold
-// rule or --surface-2 band. Every page but its last ends with it and the next
-// page starts with it; its last portion is kept with the block that follows,
-// so its last page ends with body text.
+// rule or --surface-2 band. Each portion fills its page, and a page always
+// takes at least one of its lines, so it ends for any page height. Every page
+// but its last ends with it and the next page starts with it. Its last portion
+// is kept with the block that follows: when that block does not fit under it,
+// the fewest of its last lines (at least one) that leave room for the block's
+// first piece move to the next page with it, the shape drawn again for the
+// lines on each page, so its last page holds its block too. One case is left:
+// a chain of headings, none too tall for a page, that starts a page and nearly
+// fills it leaves no room for a one-line heading after it and stays at that
+// page's foot; no real report reaches it, its chains being constant titles and
+// at most one value heading.
 //
 // # Look
 //
