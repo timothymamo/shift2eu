@@ -382,6 +382,11 @@ func TestMakeVMEnvMergeNamesAnOPLineThatIsNoPlainAssignment(t *testing.T) {
 		{name: "an export a login shell wrote", prefix: "export ", variable: "OP_SERVICE_ACCOUNT_TOKEN"},
 		{name: "a line indented by spaces", prefix: "  ", variable: "OP_X"},
 		{name: "a declare -x", prefix: "declare -x ", variable: "OP_Y"},
+		// The two shapes the name read still missed after issue #746's first round: the read anchors on one
+		// optional prefix, so `declare -rx` and `typeset -x` - each a variable a shell exports with its own
+		// options - left the VM with no warning, though the merge dropped the line (issue #746, review round 1).
+		{name: "a declare -rx", prefix: "declare -rx ", variable: "OP_SERVICE_ACCOUNT_TOKEN"},
+		{name: "a typeset -x", prefix: "typeset -x ", variable: "OP_W"},
 		{name: "a readonly", prefix: "readonly ", variable: "OP_Z"},
 	}
 

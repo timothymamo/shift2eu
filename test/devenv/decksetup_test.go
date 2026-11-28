@@ -2075,6 +2075,21 @@ var nonCanonicalTokenLines = []struct {
 		variable: "GITHUB_ENTERPRISE_TOKEN",
 		line:     "\texport GITHUB_ENTERPRISE_TOKEN=\"" + tokenLineValue + " with a space\"",
 	},
+	// The VM-side read is anchored at the start of the line and names one optional prefix, so the shapes a
+	// login shell or a hand edit writes beside the canonical ones were dropped with no note at all: `declare
+	// -rx` is no `declare -x`, `typeset` is no `declare`, an `export` that also assigns another variable, an
+	// `export --` with its end-of-options marker, a plain assignment before the token's and a `local` each put
+	// something between the start of the line and the token's name (issue #746, the review's blocker).
+	{name: "behind declare -rx", variable: "GH_TOKEN", line: "declare -rx GH_TOKEN=" + tokenLineValue},
+	{name: "behind typeset -x", variable: "GITHUB_TOKEN", line: "typeset -x GITHUB_TOKEN=" + tokenLineValue},
+	{
+		name:     "behind an export that also assigns another variable",
+		variable: "GH_TOKEN",
+		line:     "export A=1 GH_TOKEN=" + tokenLineValue,
+	},
+	{name: "behind export --", variable: "GITHUB_ENTERPRISE_TOKEN", line: "export -- GITHUB_ENTERPRISE_TOKEN=" + tokenLineValue},
+	{name: "after another assignment on the same line", variable: "GITHUB_TOKEN", line: "X=1 GITHUB_TOKEN=" + tokenLineValue},
+	{name: "behind local", variable: "GH_TOKEN", line: "local GH_TOKEN=" + tokenLineValue},
 }
 
 // TestMakeVMEnvWritesTheCredentialsItNames pins what a run with every credential set writes to the VM's

@@ -985,6 +985,16 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"find . -exec true {} ';' -exec op item get claude",
 		"find . -exec env op item get claude \\;",
 		"find . -exec sh -c 'op item get claude' \\;",
+		// A backslash between the CLI's two letters escapes nothing: bash runs `o\p` as `op`, and the pattern's
+		// middle class held only the two quotes, so the word reached the vault however it was spelled (issue
+		// #746, review round 1). The `-exec` form is the same word behind the predicate.
+		`o\p whoami`,
+		`find . -exec o\p x \;`,
+		// An accepted false refusal, pinned on purpose so that a later change sees what it costs: pi reads the
+		// argument of a shell or a wrapper holding the word `op` as the command it runs, so this grep - which only
+		// reads the word - is refused, and ADR 0052 records that as a cost of the widened refusal the project
+		// accepts (issue #746, review round 1).
+		"find . -exec sh -c 'grep op f' \\;",
 	}
 
 	for _, command := range cases {

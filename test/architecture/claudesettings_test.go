@@ -250,6 +250,17 @@ var claudeProjectEnvDeny = []string{
 	"Bash(o''p *)",
 	"Bash(*/o''p)",
 	"Bash(*/o''p *)",
+	// The same word with two double quotes, or with one quote around it, is the same word to the shell:
+	// `o""p whoami`, `"op" whoami` and `'op' whoami` each run the CLI, and no rule above reaches one of them,
+	// because each rule names the word's own spelling (issue #746, review round 1). Bare needs a rule of its own,
+	// as `Bash(op)` beside `Bash(op *)` above does: a `*` that no argument follows is no match in Claude Code's
+	// rules.
+	"Bash(o\"\"p)",
+	"Bash(o\"\"p *)",
+	"Bash(\"op\")",
+	"Bash(\"op\" *)",
+	"Bash('op')",
+	"Bash('op' *)",
 	// The split word after a separator or a wrapper is the command bash runs, and no
 	// rule above reaches it: a rule needs the word's own spelling with an argument
 	// after it, so `make check && o''p whoami` is refused while a search for the
@@ -337,9 +348,31 @@ var claudeProjectAllowedCommands = []string{
 	// The spellings the widened refusal reaches, where they are text rather than a command: a search for the
 	// split word itself, and a find that reads the word or runs a command other than the CLI (issue #746).
 	"grep -n 'o''p' docs/dev-environment.md",
+	// The same word quoted as a search's pattern rather than run as a command: the rules the quote spellings of
+	// issue #746's review round 1 need name the word at the start of a command, so a grep for the spelling stays
+	// allowed.
+	`grep -rn "op" docs`,
 	"find . -name '*.go' -exec grep -l op {} \\;",
 	"find . -name '*.go' -exec gofumpt -l {} \\;",
 	"find . -exec bash -n {} \\;",
+}
+
+// claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
+// that splits its word or the command it sits behind: the first six are the spellings issue #746's review found
+// refused, and the last three are the ones the same review found refused by nothing - the word split by two double
+// quotes, and the word quoted whole with a double or a single quote - each of which bash runs as `op` (ADR 0052,
+// CLAUDE.md rule 3).
+var claudeProjectRefusedCommands = []string{
+	"/usr/local/bin/op",
+	"op whoami",
+	"o''p whoami",
+	"make check && o''p whoami",
+	"find . -exec true {} \\; -exec op read x",
+	"find . -exec env op x \\;",
+	// The quote spellings a shell reads as the CLI's word and no rule above reached (issue #746, review round 1).
+	`o""p whoami`,
+	`"op" whoami`,
+	`'op' whoami`,
 }
 
 // TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widening issue #746 asks for: no
@@ -389,6 +422,57 @@ func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 
 				t.Errorf("%s: the deny rule %q refuses the command %q, which reads no value of the environment and reaches no vault: a rule widened for the CLI of issue #746 must name the CLI's word alone, so this rule stops the agents' work (CLAUDE.md rule 3, issue #746)",
 					claudeProjectSettingsPath, rule, command)
+			}
+		})
+	}
+}
+
+// TestProjectClaudeSettingsRefusesTheOpSpellings pins the other side of the same table: each command above has to
+// match at least one `Bash` rule of permissions.deny, read with the same whole-command pattern as the allowed
+// commands are, so a rule that a later change narrows fails here instead of letting the vault back into a pane.
+// The settings file is read as a set of rules, not as a whole list: the file has other rules, and a command may be
+// refused by more than one of them, which is no failure.
+func TestProjectClaudeSettingsRefusesTheOpSpellings(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	for _, command := range claudeProjectRefusedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			matched := false
+
+			for _, rule := range rules {
+				glob, ok := strings.CutPrefix(rule, "Bash(")
+				if !ok || !strings.HasSuffix(glob, ")") {
+					continue
+				}
+
+				if claudeBashRuleMatches(strings.TrimSuffix(glob, ")"), command) {
+					matched = true
+
+					break
+				}
+			}
+
+			if !matched {
+				t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs the 1Password CLI and so reaches every item of the vault (CLAUDE.md rule 3, issue #746)",
+					claudeProjectSettingsPath, command)
 			}
 		})
 	}
