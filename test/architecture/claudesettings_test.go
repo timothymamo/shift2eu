@@ -242,9 +242,12 @@ var claudeProjectEnvDeny = []string{
 	// The whole folder behind a sudo, whatever the verb: a sudo that does not ask reads any file under it, and
 	// one of them is the ingest key.
 	"Bash(*sudo */etc/shift2eu*)",
-	// The same pair of words the other way round, and the folder's name cut short: a matcher that only reads
-	// `sudo` before `/etc/shift2eu` misses `cat /etc/shift2eu/otelcol.env && sudo id`, and one that only reads
-	// `/etc/shift2eu` misses a `sudo` that names the folder as `/etc/shift2e*` or `/e*/shift2eu`.
+	// The same pair of words the other way round. Claude Code checks each part of a compound command on its own,
+	// so `cat /etc/shift2eu/otelcol.env && sudo id` is refused by the `cat` rule above, part by part: this rule is
+	// defence in depth for a single command that names the folder before a `sudo`, as in
+	// `f=/etc/shift2eu/otelcol.env sudo cat "$f"`, which a matcher reading only `sudo` before `/etc/shift2eu`
+	// misses. The pair below covers the short spellings: a matcher reading only `/etc/shift2eu` misses a `sudo`
+	// that names the folder as `/etc/shift2e*` or `/e*/shift2eu`.
 	"Bash(*/etc/shift2eu*sudo*)",
 	"Bash(*sudo*shift2e*)",
 	// The key file's name, whatever the spelling and the path in front of it: a wildcard in the last segment

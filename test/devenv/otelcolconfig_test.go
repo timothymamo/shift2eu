@@ -587,6 +587,18 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			want: "-Users-alice-agents-x",
 		},
 		{
+			name: "a dash backstop greedy enough to rewrite a model's name",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetGreedyDashPathStatement(t, cfg, "trace_statements", "span")
+			},
+			// The unchanged-values check of the backstop, not the trim's match: a dash form holds no path
+			// segment, so a pattern written as one dash and any run of non-separators takes the rest of a word
+			// that holds no home directory with it, `claude-opus-5-5` from its first dash on.
+			want: "a value that holds no home directory has to stay exactly as it is",
+		},
+		{
 			name: "the log record's body left unredacted",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
@@ -1744,6 +1756,22 @@ func otelcolTestSetPathStatement(t *testing.T, cfg map[string]any, list, context
 		replaced = true
 
 		return statement, true
+	})
+}
+
+// otelcolTestSetGreedyDashPathStatement puts a dash backstop in place of the real one in one context's block: a
+// pattern of one dash and any run of non-separators, which covers the dash form and every other dashed word with
+// it, so the check that a value holding no home directory stays exactly as it is has something to refuse.
+func otelcolTestSetGreedyDashPathStatement(t *testing.T, cfg map[string]any, list, context string) {
+	t.Helper()
+
+	otelcolTestEditStatements(t, cfg, list, context, func(statement string) (string, bool) {
+		path, ok := otelcolAnyPathStatement(statement)
+		if !ok || path.pattern != otelcolTestDashPattern {
+			return statement, true
+		}
+
+		return fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", `-[^/[:space:]]+`, otelcolTestPathReplacement), true
 	})
 }
 

@@ -1114,6 +1114,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"grep -rn shift2eu docs/",
 		"cat dev/otelcol.yaml",
 		"shellcheck dev/telemetry-switch.sh",
+		"grep -n sudo dev/telemetry-switch.sh",
 		"make vm-telemetry-key",
 		"systemctl --user restart dot-agent-deck.service",
 	}
