@@ -766,28 +766,29 @@ they name the operator table (below) or must expect the banner's text where it s
 
 ### The site's PDF download (milestone 2)
 
-- [ ] *Native parity:* given the same inventory and options, the web adapter's PDF bytes equal what
+- [x] *Native parity* (`TestDownloadsMatchTheCLI`): given the same inventory and options, the web adapter's PDF bytes equal what
   `internal/cli` writes for `--format pdf`. This is checked over every example inventory and every
   hostile fixture the reader accepts, for one target, several and `all`, with and without a region and
   estimates. Any difference fails the test. This replaces the Markdown and JSON parity tests. Both sides
   run in the one `go test` binary (`wire` runs `cli.Run` in process), so they read the same
   `internal/version` values, unstamped, and the version lines match with no stamping.
-- [ ] *Native parity:* the option-parity table no longer has a schema-version row for the web adapter.
+- [x] *Native parity* (`TestThePageAndTheCLIRefuseTheSameOptions`): the option-parity table no longer has a schema-version row for the web adapter.
   Every other row is unchanged.
-- [ ] *Unit:* a layout that would write a negative number makes `pdfreport`'s render return an error,
+- [x] *Unit* (`TestReportRecoversALayoutPanic`): a layout that would write a negative number makes `pdfreport`'s render return an error,
   not panic: its public render entry recovers the layout's panic, so the CLI (`cmd/shift2eu --format
   pdf`) and the web adapter both get the error (*Decided by the maintainer (2026-11-28)*, 10).
-- [ ] *Static:* `go list -deps` of `./cmd/shift2eu-web` with `GOOS=js GOARCH=wasm` holds `pdfreport` and
+- [x] *Static* (`TestWebModuleCarriesThePDFAndTheHTMLReports`): `go list -deps` of `./cmd/shift2eu-web` with `GOOS=js GOARCH=wasm` holds `pdfreport` and
   `htmlreport`, and neither `markdown` nor `jsonreport`.
-- [ ] *Static:* the assessment page has exactly one download button, `download-pdf`, with the visible
+- [x] *Static* (`TestAssessmentPageOffersOnePDFDownload`): the assessment page has exactly one download button, `download-pdf`, with the visible
   label "Download PDF", disabled until an assessment has run. It has no `download-markdown` or
   `download-json` element.
-- [ ] *Static:* `test/site`'s banned-API scan passes unchanged in its banned names. The download function
+- [x] *Static* (`TestPageScriptPassesTheBannedApiScan`, `TestPageScriptOffersOnePDFDownload`,
+  `TestGlueAllowListIsExact`): `test/site`'s banned-API scan passes unchanged in its banned names. The download function
   stays the one place `URL.createObjectURL`, `click()` and the `href` assignment appear. The page script
   creates exactly one blob type, `application/pdf`, and the file name `shift2eu-report.pdf`. The glue's
   allow list of constant names adds `Uint8Array`, removes `schemaVersion`, and changes nothing else.
-- [ ] *Static:* the CSP of every page is unchanged.
-- [ ] *Browser:* the smoke test runs an example with one target and estimates on and clicks
+- [x] *Static* (`TestContentSecurityPolicyIsExact`): the CSP of every page is unchanged.
+- [x] *Browser* (`TestPDFDownloadParity`; the release-run part is the *Release* criterion's): the smoke test runs an example with one target and estimates on and clicks
   "Download PDF". It reads the blob's bytes and checks that they are byte-identical to what the CLI binary
   built from the same commit writes for the same inventory and options. Its file name is
   `shift2eu-report.pdf` and its type `application/pdf`. It does the same for a comparison of all three
@@ -807,7 +808,7 @@ they name the operator table (below) or must expect the banner's text where it s
   the test, and the browser still refuses to write the file.
 - [ ] *Browser:* with the network disabled, the PDF download still works. The page makes no request
   while building or offering it, and the existing network test passes.
-- [ ] *Browser:* the download works with the keyboard alone, and the accessibility checks of the main flow
+- [x] *Browser* (`TestTabOrderOfTheMainFlow`, `TestControlsHaveAccessibleNames`): the download works with the keyboard alone, and the accessibility checks of the main flow
   pass with the one button.
 - [ ] *Release:* the release builds the module, GoReleaser's binaries and the container image's binary
   with the same three values: the release's version (the tag without `v`), one commit string (in the
@@ -827,10 +828,11 @@ they name the operator table (below) or must expect the banner's text where it s
   with no token in its `env`, after the archive is checked against the artifact's `checksums.txt`
   (`sha256sum -c --ignore-missing`), as the `goreleaser` job checks the site bundle. This would hold for every
   option of *Decided, as recommended*, 7, and its step is pinned in `test/architecture` with the others.
-- [ ] *Static:* `test/architecture`'s pins of every step and template that stamps the version, in
+- [x] *Static* (`TestReleaseWorkflowIsClosed`, `TestGoReleaserStampsOneCommit`): `test/architecture`'s pins of every step and template that stamps the version, in
   whichever jobs the chosen option uses (the `site` and `image` jobs' steps, `.goreleaser.yaml`'s commit
   template, and a new job's under option (b)), match the chosen option.
-- [ ] *Review:* the scheduled audit's row 13 (ADR 0040's table,
+- [x] *Review* (`TestAuditWorkflow`; v0.17.0, the latest release, does not ship `--format pdf`, so the
+  skill names no first version yet): the scheduled audit's row 13 (ADR 0040's table,
   `.github/workflows/scheduled-security-audit.yml`, the CLI on hostile inventory files) also runs
   `--format pdf` on every file of its corpus and the files it generates. Its step text and corpus pins
   in `test/architecture` (`auditworkflow.go` and its tests, `auditcorpus_test.go`) and ADR 0040's row 13
@@ -851,14 +853,15 @@ they name the operator table (below) or must expect the banner's text where it s
   container runs to a loop that starts no run after 720 seconds and only logs the skipped ones to
   `limits.txt`. If that limit no longer leaves headroom, the PR raises it, with its `test/architecture`
   pin and ADR 0040's row 13, or runs the PDF on a subset of the corpus the PR names.
-- [ ] *Static:* the module size budget test passes. Milestone 2's PR states the raw module size, the
+- [x] *Static* (`TestWebModuleStaysWithinTheSizeBudget`; ADR 0043's amendment of 2026-11-28 holds the
+  numbers): the module size budget test passes. Milestone 2's PR states the raw module size, the
   module script file and its gzip size before and after the change, and ADR 0043 records them.
 - [ ] *Static:* the privacy page says the report download is a PDF made in the browser, that nothing is
   sent, that the PDF holds no link, action, script or form, that some viewers make URL-shaped text
   clickable, which only a click follows, and that the PDF names the inventory's file name.
   The verification page and the inventory guide page mention no Markdown or JSON download. The README
   and the guides that describe the site say the same.
-- [ ] *Review:* PRD #297's amended criteria and decisions (*Amendments to PRD #297*) are edited in place
+- [x] *Review:* PRD #297's amended criteria and decisions (*Amendments to PRD #297*) are edited in place
   with a dated amendment note. ADRs 0018, 0035, 0036 and 0043, and the doc.go files of `jsonreport`,
   `htmlreport` and `internal/web`, are amended where they name the site's Markdown or JSON downloads.
   ADR 0035 records the module's version stamp, ADR 0040 row 13's PDF runs, and, under option (a) or (b)

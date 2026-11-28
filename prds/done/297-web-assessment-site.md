@@ -29,8 +29,10 @@ be checkable.
 shift2eu; the apex `shift2eu.com` redirects to it permanently over HTTPS. A user pastes
 or uploads an inventory document (schema version 1 or 2), or starts from a bundled example, chooses one
 or more targets (OVHcloud, Scaleway, UpCloud) and optionally a region, and sees the assessment or the
-comparison in the page, with estimates and their caveats. They can download the report as Markdown and as
-the versioned JSON report, byte for byte what `shift2eu assess` prints for the same inventory and options.
+comparison in the page, with estimates and their caveats. *Amended 2026-11-28 (PRD #584, decided
+2026-11-25):* They can download the report as a PDF, byte for byte what `shift2eu assess --format pdf`
+writes for the same inventory and options (PRD #584). (Until then they downloaded it as Markdown and as
+the versioned JSON report.)
 
 The assessment runs client-side, compiled to WebAssembly from the same Go packages as the CLI. There is no
 backend. The trust model has three layers:
@@ -59,7 +61,7 @@ to Scaleway Object Storage behind Scaleway Edge Services from `release.yml`.
 | Source providers | AWS, Azure and GCP, through inventory documents (ADR 0006, ADR 0025) the user pastes or uploads, and the bundled examples in `examples/`. A link to the inventory guide, which explains how to make an inventory from read-only CLI output. | Live source adapters. Any cloud credential in the browser. |
 | Target providers | OVHcloud, Scaleway and UpCloud, from the embedded catalog snapshots of the release that built the site, any or all of them (as `--target`), each optionally scoped to one region (as `--region`). | Catalog changes. |
 | Taxonomy categories | Every taxonomy category the release's catalogs and inventory reader know; the site adds none. | New taxonomy categories. |
-| Output | The assessment and the comparison shown in the page, per resource and per workload, with estimates (on by default, with an equivalent of `--no-estimate`). Downloads of the Markdown report and the JSON report (schema version 2, ADR 0018, ADR 0030). | PDF. A readiness score. Changes to the Markdown or JSON report. |
+| Output | The assessment and the comparison shown in the page, per resource and per workload, with estimates (on by default, with an equivalent of `--no-estimate`). *Amended 2026-11-28 (PRD #584, decided 2026-11-25):* A download of the PDF report (PRD #584), in place of the downloads of the Markdown report and the JSON report (schema version 2, ADR 0018, ADR 0030). | A readiness score. Changes to the Markdown or JSON report. *Amended 2026-11-28 (PRD #584, decided 2026-11-25):* "PDF." removed. |
 | Site | Static pages (HTML, CSS, one small script, the WebAssembly module embedded in a content-addressed script and Go's `wasm_exec.js`), a privacy page, built by Go's toolchain only and deployed by the release. | Accounts, saved or shared reports, any server-side code, analytics, a JavaScript framework, npm or any JavaScript build tool. The HTTP API (`shift2eu-server`): the site never calls it. |
 | Hosting | Scaleway Object Storage behind Scaleway Edge Services (Starter plan, one pipeline) serving the canonical host `www.shift2eu.com`, the domain `shift2eu.com` registered and DNS-hosted at Namecheap with the apex redirecting to `www`, deployed from this repository's GitHub Actions only. *Amended 2026-11-24 (Hosting decision 1):* a Scaleway Serverless Container running Caddy serves both `www` and the apex in front of the pipeline, writing the redirects and the headers. | Any third-party builder or hosting (Netlify, Vercel, Cloudflare Pages, GitHub Pages). |
 
@@ -81,8 +83,9 @@ release), *live* (checked against the live site) or *review*.
 - [x] *Browser:* given a region for a target, the report is scoped to that region as `--region
   <target>=<region>` scopes it; given the estimate switch turned off, the report has no estimates, as
   with `--no-estimate`.
-- [x] Given the same inventory and options, the Markdown and JSON downloads are byte-identical to the
-  output of `shift2eu assess --format markdown` and `--format json` of the same commit. Pinned natively by
+- [x] Given the same inventory and options (*Amended 2026-11-28 (PRD #584, decided 2026-11-25):*), the PDF
+  download is byte-identical to the output of `shift2eu assess --format pdf` of the same commit (until
+  then, the Markdown and JSON downloads to `--format markdown` and `--format json`). Pinned natively by
   a parity test over every example inventory and the hostile fixtures, for one target, several and `all`,
   with and without a region and estimates; and in the browser by the smoke test for one example
   (*browser*). Any difference fails the test.
@@ -622,15 +625,18 @@ release), *live* (checked against the live site) or *review*.
   `reporters-stay-offline` and named in CLAUDE.md's adapters row; its goldens, hostile golden included,
   are in its own `testdata/`.
 - [x] The logic the browser calls is a new driving adapter, `internal/web`, beside `internal/cli` and
-  `internal/httpapi`. It takes the inventory bytes and the options, runs the use cases and returns the
-  report bytes for each download and the HTML fragment, or an error. It imports only the application, the
+  `internal/httpapi`. It takes the inventory bytes and the options, runs the use cases and returns
+  (*Amended 2026-11-28 (PRD #584, decided 2026-11-25):*) the PDF report's bytes and the HTML fragment
+  (until then, the report bytes for each download and the HTML fragment), or an error. It imports only the application, the
   domain, `internal/version` and a named list of standard packages (no `os`, no `net`, no `syscall/js`),
   and gets every adapter through its `Deps`.
 - [x] The adapters are wired in `cmd/shift2eu-web/internal/wire`, an untagged package that builds and
   tests natively: it constructs what `cmd/shift2eu`'s offline path constructs (the inventory file reader,
-  the three target catalogs, the Markdown, JSON and HTML reporters) into `internal/web`'s `Deps`. Its
+  the three target catalogs, (*Amended 2026-11-28 (PRD #584, decided 2026-11-25):*) the PDF and HTML
+  reporters, until then the Markdown, JSON and HTML reporters) into `internal/web`'s `Deps`. Its
   black-box tests, run by `make test`, hold the option-parity table and the download parity test: they run
-  `internal/cli` and `internal/web` over the same deps and compare. `cmd/shift2eu-web` itself (build
+  `internal/cli` and `internal/web` over the same deps and compare (*Amended 2026-11-28 (PRD #584,
+  decided 2026-11-25):* the download parity test compares the PDF). `cmd/shift2eu-web` itself (build
   constraint `js && wasm`) holds only the `syscall/js` glue and imports `wire`, `internal/web`,
   `syscall/js` and a named list of standard packages; never `internal/cli`, `internal/httpapi`, a request
   decoder or a cloud SDK.
@@ -653,7 +659,9 @@ release), *live* (checked against the live site) or *review*.
 - [x] CLAUDE.md's layer table names `internal/web` among the driving adapters, `cmd/shift2eu-web` among
   the composition roots and `htmlreport` among the adapters, and `docs/architecture.md` describes them.
 - [x] *Review:* the use cases, the target adapters, the inventory reader and the Markdown and JSON
-  reporters are reused unchanged; the CLI's and the HTTP API's output do not change. Option parsing that
+  reporters are reused unchanged, and the CLI's Markdown and JSON output do not change. The CLI gains
+  `--format pdf` (PRD #584), and the HTTP API is retired (ADR 0037). (*Amended 2026-11-28 (PRD #584,
+  decided 2026-11-25):* until then "the CLI's and the HTTP API's output do not change".) Option parsing that
   the CLI and the web share moves out of `internal/cli` only into a layer both may import (the
   application layer), with the CLI's output unchanged. *Reviewed:* the shared option rules are in
   `internal/app/analysis` (`options.go`, `choices.go`), and `internal/web` and `internal/cli` import
@@ -902,7 +910,9 @@ security audit (`security-audit` skill), since every one of them touches the tru
 - **Decided: the same repository.** The site's code, pages, tests and deploy live in
   `timothymamo/shift2eu` and go through the same CI, architecture rules and release flow.
 - **Decided: the first version's scope** is as in *Scope*: paste, upload or an example; targets and
-  region; the report in the page with estimates; Markdown and JSON downloads identical to the CLI's; a
+  region; the report in the page with estimates; (*Amended 2026-11-28 (PRD #584, decided 2026-11-25):*) a
+  PDF download identical to the CLI's (decided by the maintainer, 2026-11-25, PRD #584; until then,
+  Markdown and JSON downloads identical to the CLI's); a
   link to the inventory guide. Accounts, saved or shared reports, live source adapters, any server side
   and analytics are out of scope.
 - **Decided: hosting on Scaleway Object Storage behind Scaleway Edge Services, Starter plan,** deployed
@@ -934,8 +944,9 @@ security audit (`security-audit` skill), since every one of them touches the tru
 
 ### Decided in this PRD (the maintainer can overrule them)
 
-- **The report in the page is HTML rendered in Go by a new reporter, `htmlreport`;** the downloads are
-  the existing reporters' bytes. The reporter writes a closed set of constant elements, values only as
+- **The report in the page is HTML rendered in Go by a new reporter, `htmlreport`;** *Amended 2026-11-28
+  (PRD #584, decided 2026-11-25):* the download is the PDF reporter's bytes, which the CLI writes too
+  (PRD #584; until then, the downloads were the existing reporters' bytes). The reporter writes a closed set of constant elements, values only as
   element content, escaped with `html/template`'s text-context replacements, pinned by a differential
   test against `html/template` (ADR 0035; amended from "with `html/template`", pending the maintainer's
   confirmation, *Decided by the orchestrator in review*). That escaping covers hostile inventory values,
