@@ -80,7 +80,7 @@
 // gate check says when jq itself cannot run, with the jq's path and its error, instead of blaming GitHub's
 // answer (issue #321).
 //
-// The 1Password tests (optoken_test.go, PRD #730 milestone 1, ADR 0051) pin that the service account's token, which
+// The 1Password tests (optoken_test.go, PRD #730 milestone 1, ADR 0052) pin that the service account's token, which
 // `op run` hands make, never reaches the VM, Lima or the token refresher: vm-env-check and vm-env refuse an OP_ name
 // in VM_ENV and a value that is still an unresolved op:// reference before any limactl call, a merge drops every
 // OP_ line of the VM's daemon.env with a warning that names it and never a fragment of a kept line's value, every

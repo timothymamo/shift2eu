@@ -54,6 +54,8 @@ var hostTargets = []string{
 	"vm-env",
 	"vm-env-check",
 	"vm-gh-wrapper",
+	"vm-notify",
+	"vm-notify-key",
 	"vm-pi-tester",
 	"vm-init",
 	"vm-shell",

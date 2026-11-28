@@ -1,4 +1,4 @@
-# 0051. Read the host's secrets for one command from 1Password and keep its token out of what that command starts
+# 0052. Read the host's secrets for one command from 1Password and keep its token out of what that command starts
 
 - Status: Accepted
 - Date: 2026-11-28

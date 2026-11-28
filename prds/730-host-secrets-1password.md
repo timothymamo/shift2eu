@@ -312,7 +312,7 @@ it is ready. The maintainer's host steps are listed per milestone; agents never 
    `VM_SHELL_ENV` removes every `OP_` variable by prefix; `limactl start`
    and `limactl shell --start` without the `VM_ENV` credentials; the refresh and the plist without
    `OP_*`; the refusal hint; the deny entries in both agents; the `test/devenv` tests; one ADR (skill
-   `adr`, [ADR 0051](../docs/adr/0051-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)) recording the decisions of this PRD: secrets for one command through a host-side switch,
+   `adr`, [ADR 0052](../docs/adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)) recording the decisions of this PRD: secrets for one command through a host-side switch,
    shift2eu backend-neutral, the key a file with a backup outside the host's vault, the token kept out of
    everything the command starts. Behaviour change and security-sensitive: an orchestration (tester first).
    **Host steps:** after the merge, `make vm-pi-tester` from the host clone (or a VM rebuild), so the

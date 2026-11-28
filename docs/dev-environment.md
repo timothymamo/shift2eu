@@ -834,7 +834,7 @@ make vm-env                                                      # or, instead, 
 The VM's `daemon.env` is untouched by the refused run, so the running agents keep their credentials. The
 refusal's hint also names the 1Password cause, for a value that a run of `op run` left empty, and
 `make vm-env-check` refuses a value that is still an unresolved `op://` reference by the variable's name
-([ADR 0051](adr/0051-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
+([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
 
 ### The agents App
 
@@ -948,7 +948,7 @@ them. Never add the App's three to `VM_ENV`: `make vm-env` refuses any `SHIFT2EU
 neither the key nor its path enters the VM. It refuses any `OP_*` name as well, the 1Password CLI's token
 and credentials, and a value that is still an unresolved `op://` reference; a merge drops every `OP_*` line
 of the VM's `daemon.env` and names it on stderr
-([ADR 0051](adr/0051-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
+([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
 Every host target that calls `limactl` (`make deck`, `make deck-restart`, `make vm-claude-settings`,
 `make vm-init`, `make vm-shell`, `make vm-up`, `make vm-env` and the others) runs it without the App's three
 variables and without any variable whose name starts with `OP_` (`env -u`, the `OP_` names read from the
@@ -963,7 +963,8 @@ stderr and exits non-zero.
 
 **The `.envrc` guard** (issue #402). The host targets that load the credentials or the agents App's key,
 `make vm-env`, `vm-env-check`, `vm-up`, `vm-create`, `vm-init`, `agents-token`, `agents-token-refresh`,
-`agents-token-refresh-install` and `agents-token-refresh-start`, refuse to run, before they run anything (no
+`agents-token-refresh-install`, `agents-token-refresh-start` and `vm-notify-key` (which carries the
+notifier's bot token into the VM, issue #644), refuse to run, before they run anything (no
 prerequisite, no sub-make, no `limactl`, `launchctl` or `sudo`), in two cases. The first is the host clone's
 `.envrc`, refused when it is a symlink that leads outside the clone, when it is a symlink the guard cannot
 resolve (more than 32 links or a loop of them, a link that cannot be read, or one that reads other than the
@@ -1063,6 +1064,8 @@ Run these from the host clone (`cd ~/src/shift2eu-host`):
 | `make deck-restart` | Restarts the deck's daemon service in the VM |
 | `make vm-gh-wrapper` | Gives a VM created before the gh wrapper the wrapper, without recreating it |
 | `make vm-pi-tester` | Installs the host clone's tester wrapper and env-printing refusal, root-owned, in `/usr/local/lib/shift2eu/pi-tester` of the VM, after a merge that changes `dev/pi-tester.sh` or `.pi/deny-env-printing.*`/`.pi/extensions/deny-env-printing.ts`, without recreating it (issue #692) |
+| `make vm-notify` | Installs the host clone's `dev/notify.sh`, root-owned, at `/usr/local/lib/shift2eu/notify/notify.sh` of the VM and its two user units in `/etc/systemd/user`, and enables the timer, after a merge that changes them, without recreating it ([Telegram notifications](#telegram-notifications), issue #644) |
+| `make vm-notify-key` | Copies `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from your shell into the notifier's own file in the VM, never `daemon.env`; refuses a missing or malformed one ([Telegram notifications](#telegram-notifications)) |
 | `make gate-check` | Checks `Protect main` and CODEOWNERS, with your own `gh` login |
 | `make agents-token` | Mints one token and writes it, and the bot's identity, into the VM, and sets that identity as the VM user's git identity (`user.name` and `user.email` in `~/.gitconfig`) |
 | `make agents-token-refresh` | Mints now and again before each token expires, in the foreground, until stopped |
@@ -2196,8 +2199,18 @@ base branch, never from the pull request, and it reports its own required check,
 the maintainer required the check on 2026-11-28, after the probe (PR #722, closed unmerged), and issue
 #723's pull request removed `ci.yml`'s old job; ADR 0050's Maintainer steps keep the record. To confirm
 the ruleset still requires `Co-author trailers (base)` from GitHub Actions (`integration_id` 15368), run
-the `gh api` command of step 3 there. A pull
-request with no run of the check waits on it until a new event starts one: a push, **Update branch**, a
+this read-only query (the same as step 3 there):
+
+```bash
+id=$(gh api repos/timothymamo/shift2eu/rulesets --jq '.[] | select(.name=="Protect main") | .id')
+gh api "repos/timothymamo/shift2eu/rulesets/$id" \
+  --jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]
+        | select(.context == "Co-author trailers (base)") | tojson'
+# PASS: {"context":"Co-author trailers (base)","integration_id":15368}
+# FAIL: no row, no integration_id, or another one
+```
+
+A pull request with no run of the check waits on it until a new event starts one: a push, **Update branch**, a
 title edit, or a close and reopen; re-running an old run replays its old event.
 
 To check a branch's trailers by hand with `main`'s check, in a clean clone, with `<n>` the pull request's
@@ -3241,8 +3254,9 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   the check, and a deny rule refuses the action. The deny rules (`--no-verify`, force pushes,
   `git branch -D` and `--delete`, see CLAUDE.md rule 8; the commands that print the environment, `env`,
   `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
-  `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env` or `.config/dot-agent-deck` or expanding a `$..._API_KEY` or
-  `$..._TOKEN`, and reading `/proc` or `~/.config/dot-agent-deck/`, see CLAUDE.md rule 3 and
+  `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
+  `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
+  writing `~/.config/shift2eu-notify/` or `~/.curlrc`, see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules that name no path (the fixed `make` targets, `go test/build/vet`,
   `golangci-lint run`, `dot-agent-deck work-done`, web search and the provider documentation sites)
   live here, so every checkout has them, including the dispatch worktrees the deck creates.
@@ -3546,7 +3560,78 @@ Claude Code roles, DeepSeek for the tester. Everything under the workspace direc
 every agent: this repository, its dispatch worktrees and the git-ignored `inventories/` and `reports/`. Keep inventories and reports from
 real cloud accounts outside the repository, and use only sanitised fixtures inside it. The same goes for
 the environment: an agent that prints it sends the API keys and tokens above to its provider, which is
-why `CLAUDE.md` forbids printing it.
+why `CLAUDE.md` forbids printing it. When notifications are on, the notifier sends the dispatcher's
+moment lines (PR numbers, short SHAs, fixed phrases) to Telegram, and nothing else
+([Telegram notifications](#telegram-notifications)).
+
+## Telegram notifications
+
+The dispatcher can tell you on your phone when it needs you (issue #644,
+[ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)): it queues a moment (a PR ready
+for merge, a decision, a restarted unit, a CI job that failed again after its re-run, the scheduled audit,
+a release, the brief file, or something urgent) with the root-owned notifier
+`/usr/local/lib/shift2eu/notify/notify.sh`, and the VM user's timer `shift2eu-notify.timer` runs its
+`send` every five minutes. It sends at most one message every `digest_minutes` (120 by default), listing
+the moments queued since the last one; an urgent moment goes out at the next tick. Notifications are
+**off** until you turn them on, and while off nothing is queued or sent. The notifier only sends
+(`sendMessage`): it reads nothing from Telegram.
+
+Its files, in the VM user's home, outside every workspace:
+
+| File | Holds |
+|---|---|
+| `~/.config/shift2eu-notify/notify.conf` | `enabled=true\|false`, `digest_minutes=1..1440`; written by `notify.sh on` and `off` |
+| `~/.config/shift2eu-notify/telegram.env` | `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=`, mode 0600; written by `make vm-notify-key` |
+| `~/.local/state/shift2eu-notify/queue` | the queued moments, one line each |
+| `~/.local/state/shift2eu-notify/last-send` | the time of the last successful send |
+
+The token and the chat id never go into `daemon.env`, which every agent reads. Agents only ever run
+`notify.sh queue`. Both agents' deny rules refuse commands naming `telegram.env` or `shift2eu-notify`
+(CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
+([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
+timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
+shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`.
+
+A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
+`and M more` line and dropped from the queue, not carried to the next digest.
+
+1. Create the bot: in Telegram, open a chat with **@BotFather**, send `/newbot`, give it a name and a
+   username ending in `bot`. BotFather answers with the token (`<digits>:<letters>`). Store it where the
+   host clone's `.envrc` reads your other credentials (the Keychain today), as `TELEGRAM_BOT_TOKEN`.
+2. Find the chat id, by hand and outside the VM (the notifier never reads updates): send your bot any
+   message, then open `https://api.telegram.org/bot<token>/getUpdates` in a private window of a browser on
+   the Mac (or clear that history entry afterwards: the URL holds the token) and take
+   `result[0].message.chat.id` (a number, negative for a group). Store it as `TELEGRAM_CHAT_ID`.
+3. Deliver both and check them:
+
+```sh
+# Mac, host clone (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID set by its .envrc)
+make vm-notify-key
+# PASS: "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM ..."
+# FAIL "vm-notify-key: <name> not set, empty or not of its shape ... Nothing was written": fix that value (step 1 or 2), run it again
+# FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
+
+# VM (make vm-shell)
+/usr/local/lib/shift2eu/notify/notify.sh test
+# PASS: "notify.sh: test notification sent", and the message "shift2eu: test notification" on your phone
+# FAIL "notify.sh: not sent: <name> missing or malformed ...": run make vm-notify-key again
+# FAIL "notify.sh: test notification not sent: curl failed": check the token (step 1) and the chat id (step 2)
+```
+
+4. Turn notifications on or off at any time, and see the state:
+
+```sh
+# VM
+/usr/local/lib/shift2eu/notify/notify.sh on       # or off
+/usr/local/lib/shift2eu/notify/notify.sh status
+# PASS: enabled, digest_minutes, queued and last_send lines (never a moment's text or a secret)
+systemctl --user list-timers shift2eu-notify.timer
+# PASS: the timer is listed with its next run
+```
+
+To change the window, edit `digest_minutes=` in `~/.config/shift2eu-notify/notify.conf` (1 to 1440). A
+VM created before issue #644 gets the notifier and its timer with `make vm-notify` from the host clone; run
+it again after every merge that changes `dev/notify.sh` or the units (agents never do).
 
 ## Stronger isolation: sync instead of mount
 

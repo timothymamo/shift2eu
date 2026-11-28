@@ -190,6 +190,22 @@ var claudeProjectEnvDeny = []string{
 	// The deck's whole key directory, not only the one file this project knows the
 	// name of: `grep -r .` over it prints every value in it.
 	"Bash(*.config/dot-agent-deck*)",
+	// The notifier's Telegram pair (issue #644): the bot token and the chat id the
+	// dispatcher's sender reads, written by `make vm-notify-key`. A command that
+	// names the file, or the folder beside the deck's key directory, could print
+	// the pair and take the bot over, so both spellings are refused, as
+	// daemon.env's are above.
+	"Bash(*telegram.env*)",
+	"Bash(*shift2eu-notify*)",
+	"Read(~/.config/shift2eu-notify/**)",
+	// The notifier's own files and curl's settings file: the sender the VM's timer runs is root-owned, so an
+	// agent that wrote the sender's settings or its secrets would change what the maintainer receives, and an
+	// agent that wrote the ~/.curlrc curl reads unless --disable comes first could send the token and the text
+	// elsewhere. The pair is make vm-notify-key's alone (issue #644).
+	"Edit(~/.config/shift2eu-notify/**)",
+	"Write(~/.config/shift2eu-notify/**)",
+	"Edit(~/.curlrc)",
+	"Write(~/.curlrc)",
 	"Bash(*$*API_KEY*)",
 	"Bash(*$*TOKEN*)",
 	// `gh` prints its own token, and it is a tool the agents install and would
