@@ -22,6 +22,8 @@
 package devenv_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -359,6 +361,92 @@ func TestMakeVMEnvMergeDropsEveryOPVariable(t *testing.T) {
 	assertNoSecrets(t, "make vm-env VM_ENV="+narrowed+"'s output", text, opSecrets())
 }
 
+// TestMakeVMEnvMergeNamesAnOPLineThatIsNoPlainAssignment pins the other half of AC2's warning: an OP_ line that is
+// no plain NAME=value assignment holds the token as surely as a plain one does, so the merge drops it (it is no
+// safe line, and the drop covers the whole of it) and the warning must still name the variable it assigns and say
+// to rotate the service account's token. A shell writes these lines itself - `export`, an indented line, `declare
+// -x`, `readonly` - so a merge that drops them silently loses the one advice that tells a maintainer the token
+// left the VM (PRD #730 M1, AC2), while the plain lines beside them are kept as before.
+func TestMakeVMEnvMergeNamesAnOPLineThatIsNoPlainAssignment(t *testing.T) {
+	t.Parallel()
+
+	// One of the names VM_ENV still lists, so the merge has a line to replace and the run is a merge.
+	const narrowed = "DEEPSEEK_API_KEY"
+
+	cases := []struct {
+		name     string
+		prefix   string // what a shell wrote before the assignment, so the line is no safe line
+		variable string // the OP_ variable the stale line assigns, which the warning must name
+	}{
+		{name: "an export a login shell wrote", prefix: "export ", variable: "OP_SERVICE_ACCOUNT_TOKEN"},
+		{name: "a line indented by spaces", prefix: "  ", variable: "OP_X"},
+		{name: "a declare -x", prefix: "declare -x ", variable: "OP_Y"},
+		{name: "a readonly", prefix: "readonly ", variable: "OP_Z"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The stale line, spelled as the shell wrote it, with the obviously invented sentinel of its
+			// variable: no literal here is a credential (gosec G101, CLAUDE.md rule 3).
+			line := tc.prefix + tc.variable + "=" + sentinelValue(tc.variable)
+
+			sb := newSandbox(t)
+			env := withOPVariables(sb.vmEnvEnv())
+
+			sb.seedDaemonEnvWith(t, line, "OPX_KEEP=keep", "MY_OP_KEEP=keep")
+
+			stdout, stderr, err := runMake(t, []string{"vm-env", "VM_ENV=" + narrowed}, env)
+			if err != nil {
+				t.Fatalf("make vm-env VM_ENV=%s with the stale line %q in the VM's daemon.env: %v\nstdout: %s\nstderr: %s",
+					narrowed, line, err, stdout, stderr)
+			}
+
+			body, readErr := os.ReadFile(sb.daemonEnvPath())
+			if readErr != nil {
+				t.Fatalf("read the VM's daemon.env after make vm-env VM_ENV=%s: %v", narrowed, readErr)
+			}
+
+			lines := sortedEnvLines(string(body))
+
+			for _, kept := range lines {
+				if strings.HasPrefix(kept, tc.variable+"=") || kept == line {
+					t.Errorf("the VM's daemon.env after make vm-env VM_ENV=%s still holds %q (the lines it holds: %v): an OP_ line is dropped whatever a shell wrote before it, as a plain one is (PRD #730 M1, AC2)",
+						narrowed, kept, lines)
+				}
+			}
+
+			// The plain lines beside it stay, so naming the dropped variable must not come at the cost of the
+			// lines the merge keeps: a control that only starts with OP among them.
+			for _, control := range opControls {
+				if !slices.Contains(lines, control+"=keep") {
+					t.Errorf("the VM's daemon.env after make vm-env VM_ENV=%s no longer holds %s=keep: the merge keeps every plain line that is no OP_ variable, and %q is no safe line of its own (PRD #730 M1, AC2). The lines it wrote: %v",
+						narrowed, control, line, lines)
+				}
+			}
+
+			// The advice: the warning names the variable and says what to do about it. Without the name the
+			// maintainer does not know which variable left the file, and without the advice does not rotate
+			// the token that sat in it.
+			if !strings.Contains(stderr, tc.variable) {
+				t.Errorf("make vm-env VM_ENV=%s dropped the stale line %q from the VM's daemon.env without a warning on stderr that names %s: the line held the token in a form a shell writes, and a maintainer told nothing of it never rotates it (PRD #730 M1, AC2)\nstdout: %s\nstderr: %s",
+					narrowed, line, tc.variable, stdout, stderr)
+			}
+
+			if !strings.Contains(stderr, "rotate the service account's token") {
+				t.Errorf("make vm-env VM_ENV=%s dropped the stale line %q without the advice to rotate the service account's token: a 1Password variable in daemon.env is a token every agent in the VM could read, so the warning that names it must say what to do with it (PRD #730 M1, AC2)\nstdout: %s\nstderr: %s",
+					narrowed, line, stdout, stderr)
+			}
+
+			secrets := append(opSecrets(), secret{kind: "value of " + tc.variable, value: sentinelValue(tc.variable)})
+
+			assertNoSecrets(t, "make vm-env VM_ENV="+narrowed+"'s output", stdout+stderr, secrets)
+			assertNoSecrets(t, "the VM's daemon.env after make vm-env VM_ENV="+narrowed, string(body), secrets)
+		})
+	}
+}
+
 // TestMakeVMEnvMergeNeverNamesAFragmentOfAKeptValue pins AC2's other half: the warning that names the OP_ lines a
 // merge dropped must read the variable a line assigns, never a fragment of a value. A kept line such as
 // SOME_KEY=abc/OP_frag9=x passes vm-env's safe-line rule (letters, digits, / + . - =) and is kept byte for byte,
@@ -614,29 +702,178 @@ func TestMakeRunsLimactlWithoutAnyOPVariable(t *testing.T) {
 	})
 }
 
-// TestMakeLimactlFailsClosedWithoutTheFilter pins the filter's fail-closed rule (PRD #730 M1, AC3): OP_UNSET_ARGS
-// is a shell expansion of awk over make's own environment, so an awk that cannot run leaves it empty, and every OP_
-// variable would then reach limactl exactly as it does today - the one failure that must not pass silently. When
-// the filter cannot run, the limactl call must not run either: make exits non-zero and no fake limactl records an
-// environment at all.
+// failingAwk is the awk these runs plant first on PATH: it cannot run, so OP_UNSET_ARGS expands to the fail-closed
+// `-u =` and every target that hands that expansion to a command must refuse rather than run the command unfiltered.
+const failingAwk = "#!/bin/sh\nexit 1\n"
+
+// plantFailingAwk writes the awk that cannot run into the sandbox's directory of fakes, which every fixture here
+// puts first on PATH, and gives env the OP_ variables a shell that ran `op run` holds.
+func plantFailingAwk(t *testing.T, sb *sandbox, env map[string]string) {
+	t.Helper()
+
+	writeFileMode(t, filepath.Join(sb.binDir, "awk"), []byte(failingAwk), 0o700)
+	withOPVariables(env)
+}
+
+// failsClosedRun is one run of a target that needs the OP_ filter: the sandbox whose argv log records every command
+// the recipe ran, the run's output and status, and what the target writes only once the command the filter guards
+// runs - so a RED that made the command start is seen rather than waited on.
+type failsClosedRun struct {
+	sb     *sandbox
+	stdout string
+	stderr string
+	err    error
+	// mustNotExist are the files the target writes only if its command starts: the sandbox is fresh, so a file
+	// there proves the command ran.
+	mustNotExist []string
+	// mustStayEmpty are the files the target creates before it could refuse (the refresh's log): the file may be
+	// there, and may hold nothing.
+	mustStayEmpty []string
+}
+
+// TestMakeLimactlFailsClosedWithoutTheFilter pins the filter's fail-closed rule (PRD #730 M1, AC3) on every target
+// that hands it to a command: OP_UNSET_ARGS is a shell expansion of awk over make's own environment, so an awk that
+// cannot run leaves it empty, and every OP_ variable would then reach limactl exactly as it does today - the one
+// failure that must not pass silently. When the filter cannot run, the command must not run either: make exits
+// non-zero, no fake limactl records an environment at all, and dev/agents-app-token.sh never starts - it is the
+// script that calls limactl with the environment the target gave it, so a target that let it run with no filter
+// would hand the token to a limactl of its own.
 func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 	t.Parallel()
 
-	f := newLimaMakeFixture(t)
-	withOPVariables(f.env)
+	// The refresh's pid file and log, named the way agents-token-refresh-start names them.
+	refreshState := func(name string) string { return "agents-token-refresh-" + hostTargetInstance + name }
 
-	// The sandbox's directory of fakes is first on PATH, so the awk beside the fake limactl is the one make runs.
-	writeFileMode(t, filepath.Join(f.sb.binDir, "awk"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+	cases := []struct {
+		name string
+		// run plants the failing awk first on PATH, runs the target, and returns what the run recorded.
+		run func(t *testing.T) failsClosedRun
+	}{
+		{
+			name: "make vm-shell",
+			run: func(t *testing.T) failsClosedRun {
+				f := newLimaMakeFixture(t)
+				plantFailingAwk(t, f.sb, f.env)
 
-	stdout, stderr, err := f.runFromEnv(t, "vm-shell", f.env["LIMA_INSTANCE"])
-	if err == nil {
-		t.Fatalf("make vm-shell exited 0 although the awk that fills OP_UNSET_ARGS could not run: the expansion is then empty, so every OP_ variable reaches limactl, and the call must not be made at all (PRD #730 M1, AC3)\nstdout: %s\nstderr: %s",
-			stdout, stderr)
+				stdout, stderr, err := f.runFromEnv(t, "vm-shell", f.env["LIMA_INSTANCE"])
+
+				return failsClosedRun{sb: f.sb, stdout: stdout, stderr: stderr, err: err}
+			},
+		},
+		{
+			// The target hands the expansion to env, which refuses an `-u =` rather than run the script
+			// unfiltered: the mint's token file is what a started script writes into the VM.
+			name: "make agents-token",
+			run: func(t *testing.T) failsClosedRun {
+				f := newLimaMintingTokenFixture(t)
+				plantFailingAwk(t, f.sb, f.env)
+
+				// The fake limactl runs the VM's write on this machine, so a script that started would really
+				// write the token where the check looks for it.
+				delete(f.env, "SHIFT2EU_TEST_LIMA_CAPTURE")
+
+				stdout, stderr, err := f.runFromEnv(t, "agents-token", f.env["LIMA_INSTANCE"])
+
+				return failsClosedRun{
+					sb:           f.sb,
+					stdout:       stdout,
+					stderr:       stderr,
+					err:          err,
+					mustNotExist: []string{f.sb.vmPath(agentsTokenFile)},
+				}
+			},
+		},
+		{
+			// The refresh mints until it is stopped, so its VM write is made to fail with status 3 - the
+			// failure the script stops on - and a RED sees the limactl call instead of waiting on a loop.
+			name: "make agents-token-refresh",
+			run: func(t *testing.T) failsClosedRun {
+				f := newLimaMintingTokenFixture(t)
+				plantFailingAwk(t, f.sb, f.env)
+
+				refusing := filepath.Join(f.sb.root, "refusing")
+				writeFileMode(t, filepath.Join(refusing, "limactl"), []byte(refusingLimactl), 0o700)
+				f.env["LIMACTL"] = filepath.Join(refusing, "limactl")
+
+				stdout, stderr, err := f.runFromEnv(t, "agents-token-refresh", f.env["LIMA_INSTANCE"])
+
+				return failsClosedRun{
+					sb:           f.sb,
+					stdout:       stdout,
+					stderr:       stderr,
+					err:          err,
+					mustNotExist: []string{f.sb.vmPath(agentsTokenFile)},
+				}
+			},
+		},
+		{
+			// The target reads the expansion itself and refuses an `-u =` before it starts anything, so the
+			// refresh leaves no pid file and an empty log behind: the log is queued before the check.
+			name: "make agents-token-refresh-start",
+			run: func(t *testing.T) failsClosedRun {
+				f := newTokenFixture(t, hostTargetInstance)
+				plantFailingAwk(t, f.sb, f.env)
+
+				stdout, stderr, err := runMake(t, []string{"agents-token-refresh-start"}, f.env)
+
+				return failsClosedRun{
+					sb:            f.sb,
+					stdout:        stdout,
+					stderr:        stderr,
+					err:           err,
+					mustNotExist:  []string{f.statePath(refreshState(".pid")), f.statePath(refreshState(".lock"))},
+					mustStayEmpty: []string{f.statePath(refreshState(".log"))},
+				}
+			},
+		},
 	}
 
-	if calls := invocations(f.sb.argvLogText(t), "limactl"); len(calls) != 0 {
-		t.Errorf("make vm-shell ran limactl although the filter that drops the OP_ variables could not run: %v. The filter fails closed: with no list of names, the call keeps the token on the Mac by not happening (PRD #730 M1, AC3)",
-			calls)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			run := tc.run(t)
+
+			if run.err == nil {
+				t.Fatalf("%s exited 0 although the awk that fills OP_UNSET_ARGS could not run: the expansion is then the fail-closed `-u =`, so the command must refuse instead of running with every OP_ variable in its environment (PRD #730 M1, AC3)\nstdout: %s\nstderr: %s",
+					tc.name, run.stdout, run.stderr)
+			}
+
+			// The refusal is the filter's own, and names it: a target that stopped for another reason would leave
+			// this table pinning nothing about the fail-closed rule.
+			if !strings.Contains(run.stderr, "awk could not list the OP_ variables") {
+				t.Errorf("%s exited non-zero without the filter's own refusal on stderr, so the run stopped for a reason other than the awk that could not list the OP_ variables and this table pins nothing (PRD #730 M1, AC3)\nstdout: %s\nstderr: %s",
+					tc.name, run.stdout, run.stderr)
+			}
+
+			if calls := invocations(run.sb.argvLogText(t), "limactl"); len(calls) != 0 {
+				t.Errorf("%s ran limactl although the filter that drops the OP_ variables could not run: %v. The filter fails closed: with no list of names, the call keeps the token on the Mac by not happening (PRD #730 M1, AC3)",
+					tc.name, calls)
+			}
+
+			for _, path := range run.mustNotExist {
+				if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+					t.Errorf("%s left %s behind although the filter could not run: the command ran with no list of the OP_ variables to drop, which is the failure the filter exists to refuse (PRD #730 M1, AC3) (stat: %v)",
+						tc.name, path, statErr)
+				}
+			}
+
+			for _, path := range run.mustStayEmpty {
+				body, readErr := os.ReadFile(path)
+				if readErr != nil {
+					if errors.Is(readErr, fs.ErrNotExist) {
+						continue
+					}
+
+					t.Fatalf("read %s, which %s may create: %v", path, tc.name, readErr)
+				}
+
+				if len(strings.TrimSpace(string(body))) != 0 {
+					t.Errorf("%s's refresh log %s holds output although the filter could not run: the refresh started, so it was given the OP_ variables unfiltered (PRD #730 M1, AC3)",
+						tc.name, path)
+				}
+			}
+		})
 	}
 }
 

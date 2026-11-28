@@ -943,6 +943,12 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"sudo op read op://vault/item/field",
 		"env op read op://vault/item/field",
 		"(op whoami)",
+		// A shell whose argument is the command, and a `find` that runs a command on what it walks: the CLI is
+		// not the word the line starts with, and each of these reads the vault exactly as the bare word does.
+		"bash -c 'op whoami'",
+		"sh -c 'true; op read x'",
+		"find . -exec op read x \\;",
+		"find . -execdir op read x \\;",
 	}
 
 	for _, command := range cases {
