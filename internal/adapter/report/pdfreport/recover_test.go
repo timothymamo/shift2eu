@@ -28,9 +28,11 @@ const layoutPanic = "pdfreport: decimal of a negative number -12: the layout dre
 // entries, the one a single-target run calls and the one a comparison calls,
 // recover a panic of the layout and return it as an error, with nothing of the
 // report written: the whole file is built before any of it is written.
+//
+// It is not parallel, unlike the rest of the package: pdfreport.PanicInLayout
+// swaps the layout's writer for the whole package, which no other test may run
+// beside.
 func TestReportRecoversALayoutPanic(t *testing.T) {
-	t.Parallel()
-
 	meta := analysis.ReportMeta{InventoryName: inventoryFileName}
 
 	tests := []struct {
@@ -45,8 +47,6 @@ func TestReportRecoversALayoutPanic(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
 			reporter := pdfreport.New(versionLine)
 			a := estimateAssessment(t, "", true)
 			c := assessment.Compare(assessTargets(t, newInventory(t, sourceName, comparisonResources()), threeTargetKeys()))
