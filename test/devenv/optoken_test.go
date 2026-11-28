@@ -727,9 +727,6 @@ type failsClosedRun struct {
 	// mustNotExist are the files the target writes only if its command starts: the sandbox is fresh, so a file
 	// there proves the command ran.
 	mustNotExist []string
-	// mustStayEmpty are the files the target creates before it could refuse (the refresh's log): the file may be
-	// there, and may hold nothing.
-	mustStayEmpty []string
 }
 
 // TestMakeLimactlFailsClosedWithoutTheFilter pins the filter's fail-closed rule (PRD #730 M1, AC3) on every target
@@ -814,8 +811,9 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 			},
 		},
 		{
-			// The target reads the expansion itself and refuses an `-u =` before it starts anything, so the
-			// refresh leaves no pid file and an empty log behind: the log is queued before the check.
+			// The target reads the expansion itself and refuses an `-u =` before it starts anything: the check
+			// follows the SHIFT2EU_AGENTS_APP_* one and comes before the foreign-jobs check, the state
+			// directory, the log and the pid file, so the refresh leaves none of them behind.
 			name: "make agents-token-refresh-start",
 			run: func(t *testing.T) failsClosedRun {
 				t.Helper()
@@ -826,12 +824,11 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 				stdout, stderr, err := runMake(t, []string{"agents-token-refresh-start"}, f.env)
 
 				return failsClosedRun{
-					sb:            f.sb,
-					stdout:        stdout,
-					stderr:        stderr,
-					err:           err,
-					mustNotExist:  []string{f.statePath(refreshState(".pid")), f.statePath(refreshState(".lock"))},
-					mustStayEmpty: []string{f.statePath(refreshState(".log"))},
+					sb:           f.sb,
+					stdout:       stdout,
+					stderr:       stderr,
+					err:          err,
+					mustNotExist: []string{f.statePath(refreshState(".pid")), f.statePath(refreshState(".lock")), f.statePath(refreshState(".log"))},
 				}
 			},
 		},
@@ -867,21 +864,6 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 				}
 			}
 
-			for _, path := range run.mustStayEmpty {
-				body, readErr := os.ReadFile(path)
-				if readErr != nil {
-					if errors.Is(readErr, fs.ErrNotExist) {
-						continue
-					}
-
-					t.Fatalf("read %s, which %s may create: %v", path, tc.name, readErr)
-				}
-
-				if len(strings.TrimSpace(string(body))) != 0 {
-					t.Errorf("%s's refresh log %s holds output although the filter could not run: the refresh started, so it was given the OP_ variables unfiltered (PRD #730 M1, AC3)",
-						tc.name, path)
-				}
-			}
 		})
 	}
 }
