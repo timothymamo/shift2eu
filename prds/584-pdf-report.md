@@ -442,7 +442,8 @@ The `%PDF-` header's version (*Decided, as recommended*, 4) is the file format's
   their `schemaVersion int` parameter: `NewReporter func() analysis.Reporter` and
   `NewComparisonReporter func() analysis.ComparisonReporter`. `wire` wraps `pdfreport.New(version.String())`
   and `htmlreport` in them. *Amended 2026-11-28:* `wire` wraps `pdfreport.New(web.Version())`, which
-  returns `version.String()`, since its strict allow list has no `internal/version` (ADR 0035's amendment). `cli.Format` keeps its parameter, since the CLI's JSON format uses it.
+  returns `version.String()`, since its strict allow list has no `internal/version` (ADR 0035's
+  amendment). `cli.Format` keeps its parameter, since the CLI's JSON format uses it.
 - `wire` constructs `pdfreport` and `htmlreport` and no longer constructs `markdown` or `jsonreport`.
   A test pins that the `js/wasm` dependency tree of `cmd/shift2eu-web` holds neither, so the module stops
   carrying them.
@@ -835,7 +836,9 @@ they name the operator table (below) or must expect the banner's text where it s
   *Amended 2026-11-29:* from the security audit, the check is now of the archive's one line of
   `checksums.txt` (`<sha256>  <name>` into `archive.sha256`, then `sha256sum -c archive.sha256`), not
   `--ignore-missing`, in `verify` and `site-browser` both, and `verify` downloads, checks and runs the
-  archive's binary before its `cosign login`, so no credential is on the runner while it runs.
+  archive's binary before its `cosign login`, so no credential is on the runner while it runs. The line
+  is picked by awk comparing the file name exactly, and exactly one is required; `verify` runs the binary
+  with a throwaway `HOME` (`mktemp -d`).
 - [x] *Static* (`TestReleaseWorkflowIsClosed`, `TestGoReleaserStampsOneCommit`): `test/architecture`'s pins of every step and template that stamps the version, in
   whichever jobs the chosen option uses (the `site` and `image` jobs' steps, `.goreleaser.yaml`'s commit
   template, and a new job's under option (b)), match the chosen option.

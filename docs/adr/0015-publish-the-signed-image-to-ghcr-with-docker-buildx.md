@@ -124,10 +124,13 @@ attestations, pushed to the registry beside the image.
   footer) shows a 12-digit commit where earlier releases showed git's 7-digit abbreviation.
   *Amended 2026-11-29 (PRD #584 milestone 2, from its security audit):* the archive is checked against
   its own line of `checksums.txt` alone (that one line, `<sha256>  <name>`, into `archive.sha256`, then
-  `sha256sum -c archive.sha256`), not with `--ignore-missing`, so a list without the archive's line fails
-  the step. The archive is downloaded, checked, unpacked and its binary run before the job's
-  `cosign login`, so no registry credential is on the runner while it runs; the last step only compares
-  the two lines.
+  `sha256sum -c archive.sha256`), not with `--ignore-missing`. The line is picked by awk comparing the
+  file name exactly, as a whole field, never by a regular expression built from the name, and exactly one
+  such line is required, so a list without the archive's line, or with it twice, fails the step. The
+  archive is downloaded, checked, unpacked and its binary run before the job's `cosign login`, so no
+  registry credential is on the runner while it runs, and with a throwaway `HOME` (`mktemp -d`), so
+  nothing it writes under `$HOME` is the `~/.docker/config.json` the login writes; the last step only
+  compares the two lines.
 - **No cache in.** No `cache-from`/`cache-to`: BuildKit on a fresh runner starts empty, as setup-go's
   `cache: false` does for the goreleaser job. The `Dockerfile`'s cache mounts live only for that build.
 - **Labels from the `Dockerfile` only.** `metadata-action`'s labels are not passed, so the

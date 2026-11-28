@@ -409,5 +409,7 @@ Markdown and JSON downloads. The download keeps the one path Layer 1 allows; whe
   the `linux/amd64` binary in as `TEST_BROWSER_CLI`, so the attested bundle's PDF is compared with the
   released CLI's, version line included. The download still works with the network disabled and with the
   keyboard alone. *Amended 2026-11-29 (from milestone 2's security audit):* the archive is checked
-  against its own line of `checksums.txt` alone (`sha256sum -c` of that one line, no `--ignore-missing`),
-  so a list without that line fails the job.
+  against its own line of `checksums.txt` alone (`sha256sum -c` of that one line, no `--ignore-missing`).
+  The line is picked by awk comparing the file name exactly, as a whole field, never by a regular
+  expression built from the name, and exactly one such line is required, so a list without that line, or
+  with it twice, fails the job.
