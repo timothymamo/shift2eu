@@ -156,7 +156,7 @@
       "category": "search.opensearch",
       "region": "eu-central-1",
       "capabilities": ["node-high-availability", "encryption-at-rest", "snapshots"],
-      "size": { "vcpus": 2, "memoryGiB": 8, "storageGiB": 100, "count": 3 },
+      "size": { "vcpus": 2, "memoryGiB": 8, "storageGiB": 80, "count": 3 },
       "workload": "shop"
     },
     {

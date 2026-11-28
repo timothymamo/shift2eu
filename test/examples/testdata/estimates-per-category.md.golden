@@ -14,15 +14,16 @@ managed database is 2 vCPU, 4 GiB of memory and 50 GiB of storage; block storage
 volume, object storage 100 GiB stored and a file share 500 GiB provisioned; a function is 1 GiB of
 memory; a queue, a topic and a serverless container take no size.
 A MongoDB database is 2 vCPU, 8 GiB of memory, 100 GiB of storage and count 3, the nodes of a
-replica set; a search cluster and a Kafka cluster are the same size, 2 vCPU, 8 GiB of memory
-and 100 GiB of storage per node at count 3, on the 1-AZ tier the default region serves; the
-search cluster also lists `node-high-availability`, as a cache does, because three nodes are
-the multi-node tier and OVHcloud's single-node Discovery plan is no 3-node cluster; a cache is
-6 GiB of memory per node, count 2 and `node-high-availability`, so it is priced on the
-multi-node tier's per-node price, where that tier serves the cache or ties with the base
-offering (Scaleway's Redis Cluster lists no `node-high-availability`: see its SOURCES.md,
-*Estimate effect*), and its capability is shown after its size; a load balancer and a container
-registry take no size and are not priced.
+replica set; a search cluster and a Kafka cluster are 2 vCPU and 8 GiB of memory per node at
+count 3, with 80 GiB of storage per node for search (what UpCloud's 3-node 8 GiB plan includes
+per node; UpCloud publishes no per-GiB OpenSearch storage price) and 100 GiB for Kafka, on the
+1-AZ tier the default region serves; the search cluster also lists `node-high-availability`, as a
+cache does, because three nodes are the multi-node tier and OVHcloud's single-node Discovery plan
+is no 3-node cluster; a cache is 6 GiB of memory per node, count 2 and `node-high-availability`,
+so it is priced on the multi-node tier's per-node price, where that tier serves the cache or ties
+with the base offering (Scaleway's Redis Cluster lists no `node-high-availability`: see its
+SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer and a
+container registry take no size and are not priced.
 
 - `OVHcloud`: prices retrieved 2026-11-27 from `https://www.ovhcloud.com/en-ie/public-cloud/prices/`, estimated in `GRA` (its default region)
 - `Scaleway`: prices retrieved 2026-11-27 from `https://www.scaleway.com/en/pricing/`, estimated in `fr-par` (its default region)
@@ -40,7 +41,7 @@ registry take no size and are not priced.
 | `OVHcloud` | `messaging.kafka` | 2 vCPU, 8 GiB memory, 100 GiB storage, count 3, 730 h/month | `Analytics for Kafka` | `Production B3-8` | €609.26 |  |
 | `OVHcloud` | `network.loadbalancer` | none | none | none | — | `not-priced` |
 | `OVHcloud` | `registry.container` | none | none | none | — | `not-priced` |
-| `OVHcloud` | `search.opensearch` | 2 vCPU, 8 GiB memory, 100 GiB storage, count 3, 730 h/month, `node-high-availability` | `Analytics for OpenSearch Multi-node` | `Production B3-8` | €503.92 |  |
+| `OVHcloud` | `search.opensearch` | 2 vCPU, 8 GiB memory, 80 GiB storage, count 3, 730 h/month, `node-high-availability` | `Analytics for OpenSearch Multi-node` | `Production B3-8` | €482.02 |  |
 | `OVHcloud` | `storage.block` | 100 GiB storage, count 1 | `Block Storage` | none | €4.31 |  |
 | `OVHcloud` | `storage.object` | 100 GiB storage | `Object Storage` | none | €0.71 |  |
 | `Scaleway` | `cache.redis` | 6 GiB memory, count 2, 730 h/month, `node-high-availability` | `Managed Database for Redis Cluster` | `RED1-XS` | €146.49 |  |
@@ -55,7 +56,7 @@ registry take no size and are not priced.
 | `Scaleway` | `messaging.topic` | none | none | none | — | `usage-priced` |
 | `Scaleway` | `network.loadbalancer` | none | none | none | — | `not-priced` |
 | `Scaleway` | `registry.container` | none | none | none | — | `not-priced` |
-| `Scaleway` | `search.opensearch` | 2 vCPU, 8 GiB memory, 100 GiB storage, count 3, 730 h/month, `node-high-availability` | `Cloud Essentials for OpenSearch High Availability` | `SEARCHDB-SHARED-2C-8G` | €246.60 |  |
+| `Scaleway` | `search.opensearch` | 2 vCPU, 8 GiB memory, 80 GiB storage, count 3, 730 h/month, `node-high-availability` | `Cloud Essentials for OpenSearch High Availability` | `SEARCHDB-SHARED-2C-8G` | €240.64 |  |
 | `Scaleway` | `serverless.container` | none | none | none | — | `usage-priced` |
 | `Scaleway` | `serverless.function` | 1 GiB memory | none | none | — | `usage-priced` |
 | `Scaleway` | `storage.block` | 100 GiB storage, count 1 | `Block Storage` | none | €9.49 |  |
@@ -66,6 +67,7 @@ registry take no size and are not priced.
 | `UpCloud` | `database.postgresql` | 2 vCPU, 4 GiB memory, 50 GiB storage, count 1, 730 h/month | `Managed PostgreSQL Multi-node` | `rdb.standard.2CPU-8GB` | €67.93 |  |
 | `UpCloud` | `kubernetes.managed` | 2 vCPU, 4 GiB memory, count 3, 730 h/month | `Managed Kubernetes` | `STARTER-2xCPU-4GB` | €36.00 |  |
 | `UpCloud` | `network.loadbalancer` | none | none | none | — | `not-priced` |
+| `UpCloud` | `search.opensearch` | 2 vCPU, 8 GiB memory, 80 GiB storage, count 3, 730 h/month, `node-high-availability` | `Managed OpenSearch Multi-node` | `3x2xCPU-8GB-240GB` | €405.56 |  |
 | `UpCloud` | `storage.block` | 100 GiB storage, count 1 | `Block Storage` | none | €22.31 |  |
 | `UpCloud` | `storage.file` | 500 GiB storage | `File Storage` | none | €76.05 |  |
 | `UpCloud` | `storage.object` | 100 GiB storage | `Managed Object Storage` | none | €2.03 |  |
