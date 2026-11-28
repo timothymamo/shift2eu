@@ -128,18 +128,38 @@ import (
 //     feed it input of the caller's choosing or turn its checks off. A flag or
 //     variable the CLIs add, or one this list misses, is refused only once it is
 //     listed. Besides those, it denies the variables that name the credentials a
-//     read runs as (aws's keys, session token, credentials file, role, web identity
-//     token and credentials endpoints; gcloud's credential file override, account
-//     and GOOGLE_APPLICATION_CREDENTIALS), aws's AWS_DATA_PATH, whose service
-//     models can rename an operation, and az's AZURE_CLOUD_NAME, which picks the
-//     endpoints every read addresses (issue #736).
-//   - The variables left open on purpose: HTTPS_PROXY and HTTP_PROXY, since a
-//     proxy cannot turn a read into a write, the guide's visitors run behind
-//     corporate proxies, and the CA trust a proxy would need to read the traffic
-//     is denied already; CLOUDSDK_CORE_PROJECT, which scopes a read as AWS_REGION
-//     does and changes no credential or endpoint; AWS_STS_REGIONAL_ENDPOINTS,
-//     which chooses between AWS's own STS hosts; and AWS_ROLE_SESSION_NAME, which
-//     labels an assumed role's session and names no principal of its own.
+//     read runs as (aws's keys, session token and its legacy alias, credentials
+//     file, role, web identity token and credentials endpoints; gcloud's
+//     credential file override, account, authorization token file, token and auth
+//     hosts and login client; az's managed identity endpoints and secrets), the
+//     variables that pick the endpoints every read addresses (az's
+//     AZURE_CLOUD_NAME and ARM_CLOUD_METADATA_URL, gcloud's universe domain), the
+//     CA trust a read checks its answer against (CURL_CA_BUNDLE, SSL_CERT_FILE,
+//     SSL_CERT_DIR), the programs and code a line runs without showing them
+//     (AWS_PAGER, PAGER, CLOUDSDK_PYTHON, PYTHONPATH, PYTHONSTARTUP), aws's
+//     AWS_DATA_PATH, whose service models can rename an operation, and, as defence
+//     in depth, GOOGLE_APPLICATION_CREDENTIALS, the application default credentials
+//     file the Google client libraries, and so any program a line runs beside
+//     gcloud, read (issue #736).
+//   - Left open on purpose, the proxies: HTTPS_PROXY and HTTP_PROXY, and gcloud's
+//     CLOUDSDK_PROXY_* (proxy/address, proxy/type). A proxy cannot turn a read
+//     into a write, the guide's visitors run behind corporate proxies, and the CA
+//     trust a proxy would need to read the traffic is denied (REQUESTS_CA_BUNDLE,
+//     CURL_CA_BUNDLE, AWS_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR and gcloud's
+//     custom CA file).
+//   - Left open on purpose, CLOUDSDK_CORE_PROJECT: it scopes a read as AWS_REGION
+//     does and changes no credential or endpoint.
+//   - Left open on purpose, the variables that pick among AWS's own hosts:
+//     AWS_STS_REGIONAL_ENDPOINTS, AWS_USE_FIPS_ENDPOINT, AWS_USE_DUALSTACK_ENDPOINT,
+//     AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, AWS_ACCOUNT_ID and
+//     AWS_ACCOUNT_ID_ENDPOINT_MODE; AWS_IGNORE_CONFIGURED_ENDPOINT_URLS only turns
+//     custom endpoints off.
+//   - Left open on purpose, AWS_ROLE_SESSION_NAME: it labels an assumed role's
+//     session and names no principal of its own.
+//   - Left open on purpose, az's AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
+//     AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID and AZURE_FEDERATED_TOKEN_FILE:
+//     azure-identity's EnvironmentCredential reads them, and az's own login does
+//     not.
 //   - A redirect target: `> "$out/x.json"` holds no CLI's name, and a target that
 //     named one is read as a field like any other, not as the file shell writes.
 //   - CommonMark's indentation and info strings, read by the fence label guard: a
@@ -224,7 +244,9 @@ var cloudCLIs = []cloudCLI{{
 	// AWS, and --cli-input-json and --cli-input-yaml read the call's parameters from
 	// a file: a read that passes any of them reads something else's account. The
 	// variables are what the CLI reads in their place, AWS_CONFIG_FILE's being the
-	// endpoint_url and ca_bundle settings of the config file it names. --profile
+	// endpoint_url and ca_bundle settings of the config file it names and its
+	// credential settings too (role_arn and source_profile, credential_process,
+	// which runs a command, the sso_* settings and web_identity_token_file). --profile
 	// runs another named profile, as gcloud's --configuration runs another
 	// configuration (issue #728): a profile can carry an endpoint_url, a ca_bundle
 	// and other settings that point the CLI elsewhere. The CLI reads AWS_PROFILE
@@ -234,18 +256,21 @@ var cloudCLIs = []cloudCLI{{
 	// `-e AWS_PROFILE` is outside this check, which reads only the inventory
 	// guide), and the visitor's own default profile is nothing a check of the
 	// guide's text can see. The other variables have no flag (issue #736): the
-	// keys, the session token, the credentials file, the web identity token file
-	// and the role, and the container and instance metadata endpoints the CLI
-	// fetches keys from, name credentials the visitor did not choose, so the reads
-	// run as another principal, in another account; AWS_DATA_PATH loads service
-	// models from a folder the line names, and a model can rename an operation, so
-	// a read path can make a call it does not show. The prefix match covers
-	// AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE and AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE.
+	// keys, the session token and its legacy alias AWS_SECURITY_TOKEN, the
+	// credentials file, the web identity token file and the role it assumes, and
+	// the container and instance metadata endpoints the CLI fetches keys from,
+	// name credentials the visitor did not choose, so the reads run as another
+	// principal, in another account; AWS_DATA_PATH loads service models from a
+	// folder the line names, and a model can rename an operation, so a read path
+	// can make a call it does not show. AWS_PAGER and PAGER name the program the
+	// CLI pipes its output through, a program the line does not show. The prefix
+	// match covers AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE and
+	// AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE.
 	deniedFlags: []string{"--ca-bundle", "--cli-input-json", "--cli-input-yaml", "--endpoint-url", "--no-verify-ssl", "--profile"},
 	deniedEnv: []deniedEnv{
 		{variable: "AWS_ACCESS_KEY_ID", standsFor: "the aws_access_key_id setting of the credentials file"},
 		{variable: "AWS_CA_BUNDLE", standsFor: "the --ca-bundle flag"},
-		{variable: "AWS_CONFIG_FILE", standsFor: "the endpoint_url and ca_bundle settings of the config file it names"},
+		{variable: "AWS_CONFIG_FILE", standsFor: "the endpoint_url, ca_bundle and credential settings (role_arn and source_profile, credential_process, which runs a command, sso_* and web_identity_token_file) of the config file it names"},
 		{variable: "AWS_CONTAINER_AUTHORIZATION_TOKEN", standsFor: "the authorization the container credentials endpoint hands keys out on"},
 		{variable: "AWS_CONTAINER_CREDENTIALS_FULL_URI", standsFor: "the container credentials endpoint the CLI fetches its keys from"},
 		{variable: "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", standsFor: "the path of the container credentials endpoint the CLI fetches its keys from"},
@@ -253,12 +278,15 @@ var cloudCLIs = []cloudCLI{{
 		{variable: "AWS_DEFAULT_PROFILE", standsFor: "the --profile flag"},
 		{variable: "AWS_EC2_METADATA_SERVICE_ENDPOINT", standsFor: "the instance metadata endpoint the CLI fetches its role's keys from"},
 		{variable: "AWS_ENDPOINT_URL", standsFor: "the --endpoint-url flag"},
+		{variable: "AWS_PAGER", standsFor: "the cli_pager setting of a profile, the program the CLI pipes its output through"},
 		{variable: "AWS_PROFILE", standsFor: "the --profile flag"},
-		{variable: "AWS_ROLE_ARN", standsFor: "the role_arn setting of a profile, the role the CLI assumes"},
+		{variable: "AWS_ROLE_ARN", standsFor: "the role_arn the CLI assumes with the web identity token file"},
 		{variable: "AWS_SECRET_ACCESS_KEY", standsFor: "the aws_secret_access_key setting of the credentials file"},
+		{variable: "AWS_SECURITY_TOKEN", standsFor: "the aws_session_token setting of the credentials file, in its legacy spelling"},
 		{variable: "AWS_SESSION_TOKEN", standsFor: "the aws_session_token setting of the credentials file"},
 		{variable: "AWS_SHARED_CREDENTIALS_FILE", standsFor: "the keys of the credentials file it names"},
 		{variable: "AWS_WEB_IDENTITY_TOKEN_FILE", standsFor: "the web_identity_token_file setting of a profile, the token the CLI assumes its role with"},
+		{variable: "PAGER", standsFor: "the program the CLI pipes its output through when neither AWS_PAGER nor cli_pager names one"},
 	},
 }, {
 	name: "az",
@@ -292,13 +320,37 @@ var cloudCLIs = []cloudCLI{{
 	// AZURE_CONFIG_DIR's config directory holds the cloud's endpoints and the
 	// caller's cached login. AZURE_CLOUD_NAME picks the cloud, and with it the
 	// endpoint set every read addresses, the management host included (issue
-	// #736).
+	// #736); ARM_CLOUD_METADATA_URL, which azure-cli's core/cloud.py reads, is the
+	// address the CLI loads its cloud definitions, and so those endpoints, from.
+	// requests reads CURL_CA_BUNDLE where REQUESTS_CA_BUNDLE is unset: the same CA
+	// bundle. IDENTITY_ENDPOINT and IDENTITY_HEADER, and their older spellings
+	// MSI_ENDPOINT and MSI_SECRET, are the managed identity endpoint the CLI
+	// fetches its tokens from and the secret it presents there, so the reads run as
+	// that endpoint's principal. Four more hold for every CLI, since the matcher
+	// refuses a denied variable on every line whatever the CLI; they stand here,
+	// beside az's CA bundles, and are denied fail-closed even where a CLI may not
+	// read them: PYTHONPATH and PYTHONSTARTUP load code into a Python-based CLI
+	// before its read, and SSL_CERT_FILE and SSL_CERT_DIR are OpenSSL's default CA
+	// trust store. AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID,
+	// AZURE_SUBSCRIPTION_ID and AZURE_FEDERATED_TOKEN_FILE are left open on
+	// purpose: azure-identity's EnvironmentCredential reads them, and az's own
+	// login does not.
 	deniedFlags: []string{"--body", "--headers", "--resource"},
 	deniedEnv: []deniedEnv{
+		{variable: "ARM_CLOUD_METADATA_URL", standsFor: "the cloud definitions the CLI loads, and with them the endpoints every read addresses"},
 		{variable: "AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", standsFor: "the connection verification the CLI otherwise makes"},
 		{variable: "AZURE_CLOUD_NAME", standsFor: "the active cloud, whose endpoints every read addresses"},
 		{variable: "AZURE_CONFIG_DIR", standsFor: "the endpoints and cached login of the config directory it names"},
+		{variable: "CURL_CA_BUNDLE", standsFor: "the CA bundle the CLI otherwise trusts, where REQUESTS_CA_BUNDLE is unset"},
+		{variable: "IDENTITY_ENDPOINT", standsFor: "the managed identity endpoint the CLI fetches its tokens from"},
+		{variable: "IDENTITY_HEADER", standsFor: "the secret the CLI presents to the managed identity endpoint for its tokens"},
+		{variable: "MSI_ENDPOINT", standsFor: "the managed identity endpoint the CLI fetches its tokens from, in its older spelling"},
+		{variable: "MSI_SECRET", standsFor: "the secret the CLI presents to the managed identity endpoint for its tokens, in its older spelling"},
+		{variable: "PYTHONPATH", standsFor: "the module search path of the Python the CLI runs on, whose code loads before the read"},
+		{variable: "PYTHONSTARTUP", standsFor: "the file Python runs at the start of an interactive session"},
 		{variable: "REQUESTS_CA_BUNDLE", standsFor: "the CA bundle the CLI otherwise trusts"},
+		{variable: "SSL_CERT_DIR", standsFor: "the directory of OpenSSL's default CA trust store"},
+		{variable: "SSL_CERT_FILE", standsFor: "the file of OpenSSL's default CA trust store"},
 	},
 }, {
 	name: "gcloud",
@@ -340,21 +392,37 @@ var cloudCLIs = []cloudCLI{{
 	// sets in a configuration's config file — one override per service, a CA bundle
 	// and TLS verification turned off — and CLOUDSDK_CONFIG names a directory of
 	// such configurations. The credentials gcloud runs as are such properties too
-	// (issue #736): auth/credential_file_override and the application default
-	// credentials file GOOGLE_APPLICATION_CREDENTIALS names hold keys the visitor
-	// did not choose, and core/account picks another of gcloud's cached logins.
+	// (issue #736): auth/credential_file_override, the one that makes gcloud use a
+	// key file, holds keys the visitor did not choose, core/account picks another
+	// of gcloud's cached logins, and auth/authorization_token_file names a file of
+	// tokens the reads run with. core/universe_domain is the domain every API host
+	// is built from, auth/token_host and auth/auth_host are where gcloud sends its
+	// refresh token and its login, and auth/client_id and auth/client_secret are
+	// the OAuth client of that login: each one decides whose answer a read trusts.
+	// CLOUDSDK_PYTHON is the interpreter gcloud runs, a program the line names.
+	// GOOGLE_APPLICATION_CREDENTIALS is denied as defence in depth: gcloud's own
+	// commands do not run as application default credentials, but the Google
+	// client libraries, and so any program a line runs beside gcloud, read the
+	// file it names.
 	deniedFlags: []string{"--access-token-file", "--configuration", "--flags-file", "--impersonate-service-account"},
 	deniedEnv: []deniedEnv{
 		{variable: "CLOUDSDK_ACTIVE_CONFIG_NAME", standsFor: "the --configuration flag"},
 		{variable: "CLOUDSDK_API_ENDPOINT_OVERRIDES", standsFor: "the api_endpoint_overrides/* property"},
 		{variable: "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", standsFor: "the --access-token-file flag"},
+		{variable: "CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE", standsFor: "the auth/authorization_token_file property"},
+		{variable: "CLOUDSDK_AUTH_AUTH_HOST", standsFor: "the auth/auth_host property"},
+		{variable: "CLOUDSDK_AUTH_CLIENT_ID", standsFor: "the auth/client_id property"},
+		{variable: "CLOUDSDK_AUTH_CLIENT_SECRET", standsFor: "the auth/client_secret property"},
 		{variable: "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", standsFor: "the auth/credential_file_override property"},
 		{variable: "CLOUDSDK_AUTH_DISABLE_SSL_VALIDATION", standsFor: "the auth/disable_ssl_validation property"},
 		{variable: "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", standsFor: "the --impersonate-service-account flag"},
+		{variable: "CLOUDSDK_AUTH_TOKEN_HOST", standsFor: "the auth/token_host property"},
 		{variable: "CLOUDSDK_CONFIG", standsFor: "the api_endpoint_overrides/*, auth/disable_ssl_validation and core/custom_ca_certs_file properties of the configurations it holds"},
 		{variable: "CLOUDSDK_CORE_ACCOUNT", standsFor: "the core/account property"},
 		{variable: "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE", standsFor: "the core/custom_ca_certs_file property"},
-		{variable: "GOOGLE_APPLICATION_CREDENTIALS", standsFor: "the application default credentials file it names"},
+		{variable: "CLOUDSDK_CORE_UNIVERSE_DOMAIN", standsFor: "the core/universe_domain property"},
+		{variable: "CLOUDSDK_PYTHON", standsFor: "the Python interpreter gcloud runs on"},
+		{variable: "GOOGLE_APPLICATION_CREDENTIALS", standsFor: "the application default credentials file the Google client libraries, and so any program a line runs beside gcloud, read"},
 	},
 }}
 
@@ -1125,7 +1193,8 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		want:    []string{at(plantedLine, "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")},
 	}, {
 		// The authorization token is what the container credentials endpoint hands
-		// the keys out on: the CLI presents it in the reads the line runs.
+		// the keys out on: the CLI sends it to that endpoint, which answers with
+		// the keys the reads run as.
 		name:    "a read whose container authorization token a variable names",
 		mutated: appended("AWS_CONTAINER_AUTHORIZATION_TOKEN=example-token aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_CONTAINER_AUTHORIZATION_TOKEN")},
@@ -1136,8 +1205,10 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("AWS_EC2_METADATA_SERVICE_ENDPOINT=http://192.0.2.10 aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_EC2_METADATA_SERVICE_ENDPOINT")},
 	}, {
-		// GOOGLE_APPLICATION_CREDENTIALS is gcloud's credentials file, as
-		// AWS_SHARED_CREDENTIALS_FILE is the aws CLI's.
+		// GOOGLE_APPLICATION_CREDENTIALS is denied as defence in depth: gcloud's
+		// own commands do not run as application default credentials, but the
+		// Google client libraries, and so any program a line runs beside gcloud,
+		// read the file it names.
 		name:    "a read whose credentials file a gcloud variable names",
 		mutated: appended("GOOGLE_APPLICATION_CREDENTIALS=./sa.json gcloud compute instances list"),
 		want:    []string{at(plantedLine, "GOOGLE_APPLICATION_CREDENTIALS")},
@@ -1281,7 +1352,7 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("export CURL_CA_BUNDLE=./corp.pem", "az vm list-sizes"),
 		want:    []string{at(plantedLine, "CURL_CA_BUNDLE")},
 	}, {
-		// The file ARM_CLOUD_METADATA_URL names holds az's cloud definitions, and
+		// The address ARM_CLOUD_METADATA_URL names serves az's cloud definitions, and
 		// their endpoints are the ones every read addresses (issue #736's review).
 		name:    "a read whose az cloud definitions a variable names",
 		mutated: appended("ARM_CLOUD_METADATA_URL=https://example.com az vm list-sizes"),
@@ -1335,9 +1406,8 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("CLOUDSDK_AUTH_CLIENT_SECRET=example-token gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_CLIENT_SECRET")},
 	}, {
-		// GOOGLE_APPLICATION_CREDENTIALS names a credentials file, and this
-		// variable names a file of authorization tokens the reads run with
-		// (issue #736's review): the credential the visitor did not choose.
+		// This variable names a file of authorization tokens the reads run with
+		// (issue #736's review): a credential the visitor did not choose.
 		name:    "a read whose authorization token file a variable names",
 		mutated: appended("CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE=./token gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE")},

@@ -20,9 +20,16 @@
 // own account. It refuses the flags and variables that point a CLI elsewhere,
 // feed it input of the caller's choosing, turn its checks off or run it as
 // credentials the visitor did not choose (issue #736: aws's keys, credentials
-// file, role and credentials endpoints and AWS_DATA_PATH's service models,
-// gcloud's credential file and account, az's AZURE_CLOUD_NAME), and leaves open
-// on purpose the proxy variables, CLOUDSDK_CORE_PROJECT, AWS_STS_REGIONAL_ENDPOINTS
-// and AWS_ROLE_SESSION_NAME, which change no credential and no endpoint a read
-// trusts; inventory_readonly_test.go names the reasons.
+// file, role and credentials endpoints, AWS_DATA_PATH's service models and its
+// pager; gcloud's credential file override, account, token and auth hosts, login
+// client, universe domain and interpreter; az's cloud definitions and managed
+// identity endpoints; the CA bundles and trust stores and the Python path any of
+// them reads; and, as defence in depth, GOOGLE_APPLICATION_CREDENTIALS, the
+// application default credentials file the Google client libraries, and so any
+// program a line runs beside gcloud, read). It leaves open on purpose the proxy
+// variables (gcloud's CLOUDSDK_PROXY_* too), CLOUDSDK_CORE_PROJECT, the variables
+// that pick among AWS's own hosts (AWS_STS_REGIONAL_ENDPOINTS, AWS_USE_FIPS_ENDPOINT
+// and others), AWS_ROLE_SESSION_NAME, and the AZURE_CLIENT_* family that
+// azure-identity reads and az's own login does not: they change no credential
+// and no endpoint a read trusts. inventory_readonly_test.go names the reasons.
 package site
