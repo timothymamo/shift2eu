@@ -121,7 +121,8 @@ command (and in the processes it starts: see "The token stays out of what the co
 
 **Settled (decision 2, accepted: (a), a service account on the host):** secrets in memory for one
 command, **not** exported by direnv. direnv would run `op` at every `cd` into the host clone, spend the
-rate limit on shells that need nothing, and put every secret into every process started there, which is the second cost in Problem.
+rate limit on shells that need nothing, and put every secret into every process started there, which
+is the second cost in Problem.
 
 The targets that need a secret, and so the only ones run through the switch: `make vm-env-check`,
 `make vm-env`, `make vm-create` (it runs `vm-env`), later `make vm-telemetry-key` (PRD #646) and #644's
@@ -160,11 +161,15 @@ therefore:
   and never its value; a merge drops a stale `OP_*` line from `daemon.env` and warns, as it does for a
   GitHub token;
 - **start Lima without it**: `VM_SHELL_ENV`, which every `limactl` call of the Makefile goes through,
-  also unsets `OP_SERVICE_ACCOUNT_TOKEN` and every other `OP_*` variable set in its environment (the
-  CLI's other credentials, such as a signed-in session, are `OP_`-prefixed too; the milestone's coder
-  checks the names against the CLI's reference rather than this PRD), so neither the VM nor Lima's
+  also removes `OP_SERVICE_ACCOUNT_TOKEN` and every other variable whose name starts with `OP_` (the
+  CLI's other credentials, such as a signed-in session, are `OP_`-prefixed too). **A prefix filter is
+  required, not a fixed list**: `env -u` names fixed variables only, so the filter reads the names in the
+  environment at run time and unsets each `OP_` one (a shell filter over the environment's names, or
+  `env -i` with an allow list), and a name the CLI adds later is dropped without a change here (AC3
+  tests it with names no list holds). So neither the VM nor Lima's
   long-running host agent (started by `limactl start` under `make vm-up`) holds it; `limactl start`
-  and `limactl shell --start` also run without the default `VM_ENV` credentials, which only `make vm-env`'s write needs, so the host agent stops holding the
+  and `limactl shell --start` also run without the default `VM_ENV` credentials, which only
+  `make vm-env`'s write needs, so the host agent stops holding the
   Claude token and the DeepSeek key it inherits today;
 - **start the refresh without it**: `make agents-token-refresh-start`'s background refresh, and the
   LaunchDaemon's job (which launchd starts with its plist's environment, not the caller's), never get an
@@ -174,9 +179,12 @@ therefore:
 
 The VM keeps running: its `daemon.env`, the App token and the LaunchDaemon need nothing from 1Password.
 Only a run of the switch fails. Whatever `op run` does with an unresolved reference (Not documented), the
-result is closed: either `op run` exits before make starts, or make starts with the variable unset or
-empty and `make vm-env-check` refuses with `vm-env: not set or empty: <NAME>`, leaving `daemon.env` byte
-for byte as it was (today's behaviour). The refusal's hint, which today names only the locked Keychain,
+result is closed, in each of its three possible outcomes: `op run` exits before make starts; or make
+starts with the variable unset or empty and `make vm-env-check` refuses with
+`vm-env: not set or empty: <NAME>`; or make starts with the variable still holding the literal `op://...`
+reference and `make vm-env-check` refuses it as an unresolved reference (AC1b, new in M1), naming the
+variable and never its value. In each, `daemon.env` stays byte for byte as it was. The refusal's hint,
+which today names only the locked Keychain,
 also names 1Password: check `op run`'s own error, `op user get --me` for the token and
 `op service-account ratelimit` for the limits, and that the VM's credentials are untouched. During the
 two-week soak (decision 6, accepted: (a)) the maintainer can switch the backend to `keychain` for as long
@@ -254,10 +262,18 @@ Each criterion is observable from outside the code; `make check` runs the tests 
 - [ ] **AC1.** Given `make vm-env-check VM_ENV=OP_SERVICE_ACCOUNT_TOKEN` (or any `OP_*` name, alone or
   beside valid ones), it exits non-zero before any `limactl` call, names the variable and not its value,
   and `make vm-env` with the same `VM_ENV` leaves `daemon.env` byte for byte as it was.
+- [ ] **AC1b.** Given a `VM_ENV` variable whose value starts with `op://` (an unresolved secret reference,
+  in any letter case, after leading spaces), `make vm-env-check`, and so `vm-env` and `vm-create`, exits
+  non-zero before any `limactl` call, names the variable and never its value, says the value is an
+  unresolved 1Password reference, and `daemon.env` stays byte for byte as it was. A value that holds
+  `op://` later on (not at its start) is accepted.
 - [ ] **AC2.** Given a VM `daemon.env` holding an `OP_SERVICE_ACCOUNT_TOKEN=` line, a merging
   `make vm-env VM_ENV=...` drops it and warns on stderr, naming the variable and never its value.
 - [ ] **AC3.** Given `OP_SERVICE_ACCOUNT_TOKEN` and other `OP_*` variables set in make's environment,
   every `limactl` call of every host target (fake `limactl` recording its environment) sees none of them.
+  The test sets names no list could know in advance (`OP_SERVICE_ACCOUNT_TOKEN`, `OP_TEST_UNLISTED_1`,
+  `OP_X`) beside a non-`OP_` control (`OPX_KEEP`, `MY_OP_KEEP`), and asserts that every `OP_` name is gone
+  and both controls reach the fake `limactl`, so only a prefix filter passes.
 - [ ] **AC4.** Given the default `VM_ENV` credentials set, `make vm-up`'s `limactl start` and
   `limactl shell --start` see neither of them; `make vm-env`'s write still delivers both.
 - [ ] **AC5.** Given `OP_SERVICE_ACCOUNT_TOKEN` set, the refresh `make agents-token-refresh-start` starts
@@ -289,8 +305,9 @@ Each criterion is observable from outside the code; `make check` runs the tests 
 Each milestone is one PR with its tests, and each gets the security audit (skill `security-audit`) before
 it is ready. The maintainer's host steps are listed per milestone; agents never run them.
 
-1. [ ] **M1: the token stays out of the VM, Lima and the refresher.** AC1 to AC8. The `OP_*` refusal and
-   merge drop in `vm-env-check` and `vm-env`; `VM_SHELL_ENV` unsets the `OP_*` variables; `limactl start`
+1. [ ] **M1: the token stays out of the VM, Lima and the refresher.** AC1 to AC8 (AC1b included). The
+   `OP_*` refusal and merge drop in `vm-env-check` and `vm-env`; the refusal of a value that starts with `op://`;
+   `VM_SHELL_ENV` removes every `OP_` variable by prefix; `limactl start`
    and `limactl shell --start` without the `VM_ENV` credentials; the refresh and the plist without
    `OP_*`; the refusal hint; the deny entries in both agents; the `test/devenv` tests; one ADR (skill
    `adr`) recording the decisions of this PRD: secrets for one command through a host-side switch,
