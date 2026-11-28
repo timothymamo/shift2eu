@@ -533,8 +533,8 @@ provision:
       #      test/architecture/pienvdenyload_test.go's piNodeLoadScript makes.
       #    Anything else - node missing too - exits 1 with a message that names the file, and pi is not started.
       #    Only node's exit status is read: its output is discarded, so nothing the load prints reaches the pane.
-      #    pi (the release dev/lima.yaml pins; 1.6.1 and 1.7.0 rechecked 2026-11-28) has no option that makes a failed extension load fatal, so
-      #    these checks are the ones that do it.
+      #    pi (the release dev/lima.yaml pins; 1.6.1 and 1.7.0 rechecked 2026-11-28) has no option that makes a
+      #    failed extension load fatal, so these checks are the ones that do it.
       # 2. Starts pi with an allow-listed environment: `env -i` and only the variables named below, each copied
       #    when the parent has it set, plus the marker SHIFT2EU_PI_TESTER=1, and the arguments
       #    `--no-approve --no-extensions --session-dir <HOME>/.pi/agent/sessions/--<P>--
@@ -549,13 +549,12 @@ provision:
       #    where pi writes its sessions: --session-dir wins over it (issue #717). <P> is the working directory's
       #    physical path (pwd -P) without its leading slash and with every slash, backslash and colon a dash,
       #    which is pi's own default for that directory (getDefaultSessionDirPath, the same in pi 1.6.1 and 1.7.0,
-      #    rechecked 2026-11-28), so pi finds, resumes and
-      #    continues the unit's sessions as it did with no --session-dir. When the sessions root
-      #    ${HOME}/.pi/agent/sessions or the unit's directory in it is a symbolic link, not a directory, or has its
-      #    physical path in the working directory, the wrapper exits 1 with one line naming the path. A missing one
-      #    is fine: pi creates it. A working directory whose pwd -P cannot be resolved is refused before that, by the
-      #    agent directory's check below (in_unit fails closed); the session directory's own refusal of it is
-      #    defence in depth and never runs.
+      #    rechecked 2026-11-28), so pi finds, resumes and continues the unit's sessions as it did with no
+      #    --session-dir. When the sessions root ${HOME}/.pi/agent/sessions or the unit's directory in it is a
+      #    symbolic link, not a directory, or has its physical path in the working directory, the wrapper exits 1
+      #    with one line naming the path. A missing one is fine: pi creates it. A working directory whose pwd -P
+      #    cannot be resolved is refused before that, by the agent directory's check below (in_unit fails closed);
+      #    the session directory's own refusal of it is defence in depth and never runs.
       #    An --approve or -a among the arguments is dropped with one line on stderr each, since the last of
       #    --approve and --no-approve wins; units cut before the change still pass it. After a -- pi reads it as
       #    message text, which could not re-trust the project: it is dropped there too only to keep the rule
@@ -604,9 +603,9 @@ provision:
       # process of the same uid, branch code that make check runs included, so a write there runs at the next
       # tester start, outside the refusal. A refusal of those keys was considered and not taken: it could break a
       # legitimate deck setup and moves no trust boundary while the tester shares the uid.
-      # The later arguments of the deck's tester command (--extension, --system-prompt and the like; a --session-dir or
-      # --agent-dir among them is dropped) come from .dot-agent-deck.toml, which TestPiTesterCommandRunsTheLaunchWrapper pins word
-      # for word.
+      # The later arguments of the deck's tester command (--extension, --system-prompt and the like; a --session-dir
+      # or --agent-dir among them is dropped) come from .dot-agent-deck.toml, which
+      # TestPiTesterCommandRunsTheLaunchWrapper pins word for word.
       #
       # PATH is checked first, before anything that looks a command up: an empty entry (a leading, middle or
       # trailing `:`) or one that is not absolute (`.`, `bin`) is the working directory or under it, the unit's
@@ -901,10 +900,10 @@ provision:
 
       # pi's session directory, which the wrapper pins with --session-dir so the project's .pi/settings.json, which pi
       # reads as data before trust, cannot choose it (issue #717). It is pi's own default for the working directory
-      # (getDefaultSessionDirPath, pi 1.6.1 and 1.7.0): ${HOME}/.pi/agent/sessions/--<P>--, where P is the working directory's
-      # physical path without its leading slash and with every slash, backslash and colon a dash. pi compares a given
-      # --session-dir with that default and, when they are equal, finds, resumes and continues sessions exactly as
-      # with no --session-dir at all.
+      # (getDefaultSessionDirPath, pi 1.6.1 and 1.7.0): ${HOME}/.pi/agent/sessions/--<P>--, where P is the working
+      # directory's physical path without its leading slash and with every slash, backslash and colon a dash. pi
+      # compares a given --session-dir with that default and, when they are equal, finds, resumes and continues
+      # sessions exactly as with no --session-dir at all.
       sessions_root=${agent}/sessions
 
       # refuse_sessions <directory> <why> stops the wrapper when pi's session directory could be chosen by a branch.

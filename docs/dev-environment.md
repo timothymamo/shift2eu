@@ -3404,7 +3404,7 @@ After merging issue #717's change, which changes the wrapper only (the tester co
 maintainer runs `make vm-pi-tester` from the host clone, so the installed wrapper pins `--session-dir`, and
 checks that a tester pane starts and a `pi --continue` in it resumes. Until then the installed wrapper leaves
 the session directory to pi, which a unit folder's `.pi/settings.json` can still choose. The tests pin the
-wrapper's encoding of pi 1.6.1's default session directory, not pi's own function: every pi bump rechecks
+wrapper's encoding of pi 1.6.1's and 1.7.0's default session directory, not pi's own function: every pi bump rechecks
 `getDefaultSessionDirPath` in pi's `dist/core/session-manager.js` against the wrapper (ADR 0044, amendment
 for issue #717).
 

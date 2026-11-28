@@ -685,8 +685,9 @@ Consequences of this amendment:
 
 Amended 2026-11-28, issue #732, a follow-up to Renovate's PR #720 (pi 1.6.1 to 1.7.0). The amendments above
 were checked against pi 1.6.1's package. A read-only check of both published packages on 2026-11-28 (pi was
-neither installed nor run for it) found 1.7.0 safe for the wrapper as it is: `--no-approve`,
-`--no-extensions`, `--extension`, `--skill` and `--session-dir` behave as described above, and
+neither installed nor run for it) found nothing open with 1.7.0 and the wrapper as it is, since the deck's
+tester command passes no `--agent-dir`: `--no-approve`, `--no-extensions`, `--extension`, `--skill` and
+`--session-dir` behave as described above, and
 `getDefaultSessionDirPath` in `dist/core/session-manager.js` builds the same `<agent dir>/sessions/--<P>--`,
 so the pinned session directory is still pi's own default. Where the text above says "pi 1.6.1", it holds for
 1.7.0 as well. The check found one new flag:
