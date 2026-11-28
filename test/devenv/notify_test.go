@@ -2096,3 +2096,225 @@ func TestMakeReinstallsTheNotifier(t *testing.T) {
 			notifyUpdateTarget, recipes[notifyUpdateTarget])
 	}
 }
+
+// TestNotifyTestRefusesUnusableSecretsLoudly pins `test`'s loud refusal (issue #743, point 3, ADR 0051): `test` is
+// the run a maintainer makes after make vm-notify-key to see that the token and the chat id work, so a missing or
+// malformed secret exits 1 and says in a line of its own that the test notification was not sent and which name to
+// fix - never a value. `send`, which the timer runs, keeps exit 0 in the same cases: a missing secret must not fail
+// the timer's unit on every tick (ADR 0051).
+func TestNotifyTestRefusesUnusableSecretsLoudly(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		secrets []string // nil leaves the secrets file out entirely
+		named   []string // the names the refusal must carry
+		values  []string // the values no output may carry
+	}{
+		{
+			name:   "no secrets file",
+			named:  []string{"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"},
+			values: []string{notifyFakeToken, notifyFakeChatID},
+		},
+		{
+			name:    "no token line",
+			secrets: []string{"TELEGRAM_CHAT_ID=" + notifyFakeChatID},
+			named:   []string{"TELEGRAM_BOT_TOKEN"},
+			values:  []string{notifyFakeChatID},
+		},
+		{
+			name:    "no chat id line",
+			secrets: []string{"TELEGRAM_BOT_TOKEN=" + notifyFakeToken},
+			named:   []string{"TELEGRAM_CHAT_ID"},
+			values:  []string{notifyFakeToken},
+		},
+		{
+			name:    "a malformed token",
+			secrets: []string{"TELEGRAM_BOT_TOKEN=" + notifyNotAToken, "TELEGRAM_CHAT_ID=" + notifyFakeChatID},
+			named:   []string{"TELEGRAM_BOT_TOKEN"},
+			values:  []string{notifyNotAToken, notifyFakeChatID},
+		},
+		{
+			name:    "a malformed chat id",
+			secrets: []string{"TELEGRAM_BOT_TOKEN=" + notifyFakeToken, "TELEGRAM_CHAT_ID=the-chat"},
+			named:   []string{"TELEGRAM_CHAT_ID"},
+			values:  []string{notifyFakeToken, "the-chat"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t, notifyDigestMinutes)
+			h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+
+			if tc.secrets != nil {
+				h.writeSecrets(t, tc.secrets...)
+			}
+
+			stdout, stderr, err := h.run(t, notifyNow, nil, "test")
+			if got := exitStatusOf(t, err); got != 1 {
+				t.Errorf("dev/notify.sh test exited %d with %s, want 1: the setup check is the run that tells a maintainer whether the pair make vm-notify-key wrote works, so a secret it cannot use must fail loudly instead of reading as success (issue #743)\nstdout: %s\nstderr: %s",
+					got, tc.name, stdout, stderr)
+			}
+
+			out := stdout + stderr
+
+			// The message is the test subcommand's own: a maintainer reads the timer's journal for the digest's
+			// failures, so the setup check says which run failed, not only that something was not sent.
+			if !strings.Contains(out, "test notification") {
+				t.Errorf("dev/notify.sh test's output with %s does not say that the test notification was not sent, so the refusal reads as the digest's and a maintainer cannot tell the setup check from the timer's send (issue #743)\nstdout: %s\nstderr: %s",
+					tc.name, stdout, stderr)
+			}
+
+			for _, name := range tc.named {
+				if !strings.Contains(out, name) {
+					t.Errorf("dev/notify.sh test's refusal does not name %s with %s, so a maintainer cannot tell which line of telegram.env to fix (issue #743)\nstdout: %s\nstderr: %s",
+						name, tc.name, stdout, stderr)
+				}
+			}
+
+			if calls := h.curlCalls(t); len(calls) != 0 {
+				t.Errorf("dev/notify.sh test called curl %d time(s) with %s: without a token and a chat id there is no message to send (issue #743)",
+					len(calls), tc.name)
+			}
+
+			secrets := make([]secret, 0, len(tc.values))
+			for _, value := range tc.values {
+				secrets = append(secrets, secret{kind: "value the secrets file holds", value: value})
+			}
+
+			assertNoSecrets(t, "dev/notify.sh test's output", out, secrets)
+
+			// The timer's send keeps ADR 0051's rule for the same cases.
+			before := h.queueText(t)
+
+			stdout, stderr, sendErr := h.run(t, notifyNow, nil, "send")
+			if sendErr != nil {
+				t.Errorf("dev/notify.sh send exited non-zero with %s: a missing or malformed secret is no error for the timer's run, which retries at its next tick (ADR 0051, issue #743)\n%v\nstdout: %s\nstderr: %s",
+					tc.name, sendErr, stdout, stderr)
+			}
+
+			if calls := h.curlCalls(t); len(calls) != 0 {
+				t.Errorf("dev/notify.sh send called curl %d time(s) with %s: without a token and a chat id there is no message to send (ADR 0051, issue #743)",
+					len(calls), tc.name)
+			}
+
+			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
+				t.Errorf("dev/notify.sh send changed the queue with %s (-want +got):\n%s\nThe moments stay queued for the tick that finds the secrets in place (ADR 0051, issue #743)",
+					tc.name, diff)
+			}
+		})
+	}
+}
+
+// notifyCurlHeldBack are the variables the VM user's manager environment could hold and curl reads: a proxy, a CA
+// bundle, a certificate directory, an extra config file or the TLS key log. The notifier's one way out is the bot's
+// sendMessage over https, and the same VM user can set them, so none may reach curl (issue #743, point 4). The last
+// one is not curl's: it stands for any variable the sender did not name, which an allow-listed environment holds no
+// more than it holds these (CLAUDE.md rule 3's guard, ADR 0051).
+var notifyCurlHeldBack = []string{
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+	"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+	"CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_HOME", "SSLKEYLOGFILE",
+	"SHIFT2EU_SENTINEL",
+}
+
+// notifyCurlAllowed are the only names the sender may hand curl: where curl is (PATH) and the byte classification
+// the sender's own output needs (LC_ALL). Everything else, a proxy or a CA bundle included, is left behind.
+var notifyCurlAllowed = []string{"LC_ALL", "PATH"}
+
+// notifyEnvCurlFormat is the fake curl of the environment test, written with the directory it records into for the
+// reason the test exists: the sender hands curl an allow-listed environment, so a record directory that reached it
+// through its own environment would be one of the variables the test says does not reach it. It records the names
+// of the variables it got, never a value - the harness builds that environment itself and it holds no real
+// credential, and a name is all this test needs, as the sandbox's fake limactl records names only - and it reads
+// curl's config from standard input the way the real curl does, so the sender's pipe sees no early end.
+const notifyEnvCurlFormat = `#!/bin/sh
+# Records the names of the variables in the environment this curl got, never a value.
+dir=%s
+n=0
+while [ -e "${dir}/names-${n}" ]; do n=$((n + 1)); done
+/usr/bin/env | while IFS= read -r line; do printf '%%s\n' "${line%%%%=*}"; done > "${dir}/names-${n}"
+while IFS= read -r line || [ -n "${line}" ]; do :; done
+exit 0
+`
+
+// recordCurlEnv replaces the harness's fake curl with the one that records the names of its environment.
+func (h *notifyHarness) recordCurlEnv(t *testing.T) {
+	t.Helper()
+
+	writeFileMode(t, filepath.Join(h.binDir, "curl"), []byte(fmt.Sprintf(notifyEnvCurlFormat, shQuote(h.curlDir))), 0o700)
+}
+
+// curlEnvNames returns the names of the variables the first call of the fake curl got, sorted: the names only,
+// never a value.
+func (h *notifyHarness) curlEnvNames(t *testing.T) []string {
+	t.Helper()
+
+	body, err := os.ReadFile(filepath.Join(h.curlDir, "names-0"))
+	if err != nil {
+		t.Fatalf("the fake curl recorded no call: the send never reached curl, so this test would pass without looking at anything (issue #743). The fake curl is first on the harness's PATH, so the sender hands curl a PATH: %v", err)
+	}
+
+	var names []string
+
+	for _, line := range strings.Split(string(body), "\n") {
+		if name := strings.TrimSpace(line); name != "" {
+			names = append(names, name)
+		}
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
+// TestNotifyCurlGetsAnAllowListedEnvironment pins the environment of the one call that leaves the VM (issue #743,
+// point 4): curl reads a proxy, a CA bundle, a certificate directory, an extra config file and the TLS key log from
+// its environment, and the VM user's manager environment is the same user's, so a variable set there would redirect
+// or decrypt what the sender posts. The curl call runs with an allow-listed environment (`env -i` with the few
+// names it needs), and a planted variable of no meaning to curl reaches it no more than these do.
+func TestNotifyCurlGetsAnAllowListedEnvironment(t *testing.T) {
+	t.Parallel()
+
+	h := newNotifyHarness(t)
+	h.recordCurlEnv(t)
+	h.enable(t, notifyDigestMinutes)
+	h.writeValidSecrets(t)
+	h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+
+	extra := make(map[string]string, len(notifyCurlHeldBack))
+	for _, name := range notifyCurlHeldBack {
+		extra[name] = "sentinel-" + name
+	}
+
+	stdout, stderr, err := h.run(t, notifyNow, extra, "send")
+	if err != nil {
+		t.Fatalf("dev/notify.sh send exited non-zero with the environment the case sets: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+	}
+
+	names := h.curlEnvNames(t)
+
+	for _, held := range notifyCurlHeldBack {
+		if slices.Contains(names, held) {
+			t.Errorf("curl's environment holds %s: the VM user's manager environment could set it, and curl would then send the digest through a proxy or trust another CA bundle, so the sender clears these for its one call (issue #743)\nnames: %v",
+				held, names)
+		}
+	}
+
+	var outside []string
+
+	for _, name := range names {
+		if !slices.Contains(notifyCurlAllowed, name) {
+			outside = append(outside, name)
+		}
+	}
+
+	if len(outside) != 0 {
+		t.Errorf("curl's environment holds %v, which is not on the allow list %v: the call runs with `env -i` and only the names it needs, so a variable the sender did not name cannot reach it (issue #743)\nnames: %v\nstdout: %s\nstderr: %s",
+			outside, notifyCurlAllowed, names, stdout, stderr)
+	}
+}
