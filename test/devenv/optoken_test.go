@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1059,33 +1060,110 @@ func TestMakeAgentsTokenRefreshInstallWritesNoOPVariable(t *testing.T) {
 // TestLimaTemplateInstallsNoOnePasswordCLI pins the last part of AC7: the VM never gets `op`. The agents are
 // refused it in the VM as they are refused `env` (the deny entries .claude/settings.json and
 // .pi/deny-env-printing.json hold), and a package the template installed would put the CLI in reach of a command
-// that got past those refusals: so dev/lima.yaml names no 1Password package and installs no `op` binary.
+// that got past those refusals: so dev/lima.yaml names no 1Password package and installs no `op` binary. The
+// sample lines beside the template pin what a line is read as, so a name that only ends in one of the needles
+// (stop.sh, desktop.sh, loop) is allowed by the same rule the template is read with.
 func TestLimaTemplateInstallsNoOnePasswordCLI(t *testing.T) {
 	t.Parallel()
 
 	const template = "dev/lima.yaml"
 
-	// The names a 1Password CLI install or package goes by: Homebrew's cask, the shell installer's site and the
-	// binary itself, lower-cased so a line's own spelling does not matter.
-	forbidden := []string{"1password", "op-cli", "op.sh", "op_linux", "op_darwin"}
+	t.Run("the template", func(t *testing.T) {
+		t.Parallel()
 
-	for i, line := range strings.Split(readRepoFile(t, template), "\n") {
-		lower := strings.ToLower(line)
-
-		for _, name := range forbidden {
-			if !strings.Contains(lower, name) {
-				continue
+		for i, line := range strings.Split(readRepoFile(t, template), "\n") {
+			if named := onePasswordIn(strings.ToLower(line)); named != "" {
+				t.Errorf("%s:%d names %q: the VM installs no 1Password CLI, so a command that got past the agents' `op` refusal finds no binary to read a value with (PRD #730 M1, AC7): %s",
+					template, i+1, named, strings.TrimSpace(line))
 			}
-
-			t.Errorf("%s:%d names %q: the VM installs no 1Password CLI, so a command that got past the agents' `op` refusal finds no binary to read a value with (PRD #730 M1, AC7): %s",
-				template, i+1, name, strings.TrimSpace(line))
 		}
+	})
 
-		if installedAsOP(lower) {
-			t.Errorf("%s:%d installs the `op` binary into the VM: the agents are refused `op` like `env`, and a binary here would be in reach of a command that got past that refusal (PRD #730 M1, AC7): %s",
-				template, i+1, strings.TrimSpace(line))
+	// A 1Password install is refused in each form a template installs a tool in, and a line that only spells a name
+	// inside a longer one is allowed: the boundary decides, not the substring.
+	cases := []struct {
+		name string
+		line string
+		want string // the name onePasswordIn must report, and "" for a line that names no 1Password CLI
+	}{
+		{name: "the CLI's Ubuntu package", line: "apt-get install -y 1password-cli", want: "1password"},
+		{name: "the CLI's installer downloaded beside another tool", line: "curl -fsSL -o /tmp/op.sh https://example.com/install.sh", want: "op.sh"},
+		{name: "the CLI from its release archive", line: "curl -fsSL -o /tmp/op.zip https://example.com/op_linux_amd64.zip", want: "op_linux"},
+		{name: "the binary downloaded into a directory of the PATH", line: "curl -fsSL -o /usr/local/bin/op https://example.com/download", want: "op"},
+		{name: "a package list that names the binary", line: `pkgs="curl op jq"`, want: "op"},
+		{name: "a script a later template line adds", line: "bash dev/stop.sh", want: ""},
+		{name: "another script a later template line adds", line: "bash dev/desktop.sh", want: ""},
+		{name: "a loop", line: "for i in 1 2 3; do echo loop; done", want: ""},
+		{name: "the refusal text that names the CLI", line: "never run op, the CLI of the store the host's secrets live in", want: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := onePasswordIn(tc.line); got != tc.want {
+				t.Errorf("onePasswordIn(%q) = %q, want %q: the template is read for a 1Password package or the `op` binary at a word or path boundary, so a line that merely spells one inside a longer name (stop.sh for op.sh, desktop.sh, loop) is no install, and every form an install takes is one (PRD #730 M1, AC7)",
+					tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
+// onePasswordNames are the package and file names a 1Password CLI install goes by: Homebrew's cask, the shell
+// installer's site and the binary of each release archive, lower-cased so a line's own spelling does not matter.
+// Each is matched where a word or a path component starts, because a name a later template line adds may end in
+// one (stop.sh and desktop.sh end in op.sh) and is no 1Password install.
+var onePasswordNames = []string{"1password", "op-cli", "op.sh", "op_linux", "op_darwin"}
+
+// opAsPathComponent matches the `op` binary where a line puts it as a path component of its own, as `curl -o
+// /usr/local/bin/op` does: the path ends at the binary. Prose or a pattern that only spells the word (the
+// template's own refusal text, the deny pattern beside it) is no install.
+var opAsPathComponent = regexp.MustCompile(`(^|/)op([^A-Za-z0-9_-]|$)`)
+
+// onePasswordIn returns what a lower-cased template line names or installs of the 1Password CLI - the package or
+// file name it names, or "op" for the binary itself - and "" for a line that does neither. It is the one rule
+// TestLimaTemplateInstallsNoOnePasswordCLI runs over dev/lima.yaml and over its sample lines, so a line the table
+// allows is allowed in the template and every install form the table refuses is refused there.
+func onePasswordIn(lower string) string {
+	for _, name := range onePasswordNames {
+		if atWordOrPathStart(lower, name) {
+			return name
 		}
 	}
+
+	if opAsPathComponent.MatchString(lower) || installedAsOP(lower) {
+		return "op"
+	}
+
+	return ""
+}
+
+// atWordOrPathStart reports whether lower names needle where no letter, digit, underscore or hyphen precedes it -
+// the boundary a word and a path component share, so `1password-cli`, `/tmp/op.sh` and `install op` match and
+// `stop.sh`, `desktop.sh` and `loop` do not.
+func atWordOrPathStart(lower, needle string) bool {
+	for at := strings.Index(lower, needle); at >= 0; {
+		if at == 0 || !nameByte(lower[at-1]) {
+			return true
+		}
+
+		at += len(needle)
+
+		next := strings.Index(lower[at:], needle)
+		if next < 0 {
+			return false
+		}
+
+		at += next
+	}
+
+	return false
+}
+
+// nameByte reports whether c may continue a file or variable name: a needle just after one is part of a longer
+// name, not a word or path component of its own.
+func nameByte(c byte) bool {
+	return c == '_' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // installedAsOP reports whether a template line installs a binary called `op`: an `install`, a `cp`, a `mv` or a
