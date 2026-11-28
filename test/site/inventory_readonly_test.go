@@ -1581,6 +1581,27 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("export AZURE_EXTENSION_DIR=./ext", "az vm list-sizes"),
 		want:    []string{at(plantedLine, "AZURE_EXTENSION_DIR")},
 	}, {
+		// az reads AZURE_EXTENSION_INDEX_URL as its `[extension] index_url`
+		// setting, the index it installs extensions from: a line chooses the code
+		// a `graph query` read fetches and runs (issue #736's review).
+		name:    "an az extension index a variable names",
+		mutated: appended("AZURE_EXTENSION_INDEX_URL=https://example.com/index.json az graph query --graph-query 'Resources | limit 1' --output json"),
+		want:    []string{at(plantedLine, "AZURE_EXTENSION_INDEX_URL")},
+	}, {
+		// The same setting's use_dynamic_install installs a missing extension when
+		// a command needs it, so the read runs code the index holds.
+		name:    "an az extension dynamic install exported on a line of its own",
+		mutated: appended("export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt", "az graph query --graph-query 'Resources | limit 1' --output json"),
+		want:    []string{at(plantedLine, "AZURE_EXTENSION_USE_DYNAMIC_INSTALL")},
+	}, {
+		name:    "an az extension command after a dynamic install a variable names",
+		mutated: appended("AZURE_EXTENSION_RUN_AFTER_DYNAMIC_INSTALL=true az graph query --graph-query 'Resources | limit 1' --output json"),
+		want:    []string{at(plantedLine, "AZURE_EXTENSION_RUN_AFTER_DYNAMIC_INSTALL")},
+	}, {
+		name:    "an az extension dev folder a variable names",
+		mutated: appended("AZURE_EXTENSION_DEV_SOURCES=./dev-ext az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_EXTENSION_DEV_SOURCES")},
+	}, {
 		// The CA trust store the reads check their answer's certificate against:
 		// another store trusts another host's answer (issue #736's review).
 		name:    "a CA trust file exported on a line of its own",
