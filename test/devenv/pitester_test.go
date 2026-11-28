@@ -1693,7 +1693,9 @@ func piTesterAssertDropsThePinnedFlag(t *testing.T, flag piTesterPinnedFlag) {
 	cases := []struct {
 		name string
 		args []string
-		// dropped is how many of the flag's arguments the wrapper must drop, one stderr line each.
+		// dropped is how many lines the wrapper must print on stderr: one per flag word it recognises. A flag
+		// word it takes as the value of another one is dropped without a line of its own, so this count can be
+		// smaller than the number of words that never reach pi.
 		dropped int
 		// passed are the arguments that must reach pi, unchanged and in their order.
 		passed []string
@@ -1728,6 +1730,35 @@ func piTesterAssertDropsThePinnedFlag(t *testing.T, flag piTesterPinnedFlag) {
 			args:    append(slices.Clone(piTesterArgs), flag.name),
 			dropped: 1,
 			passed:  piTesterArgs,
+		},
+		{
+			// ADR 0044's amendment (issue #717, issue #732): the rule holds after a `--` too. pi reads no option
+			// there, and pi 1.7.0 reads a `--agent-dir` before the `--` whatever precedes it, so the wrapper drops
+			// one there as well rather than reasoning about what pi would do with it, and the `--` itself reaches pi.
+			name:    "after a -- separator",
+			args:    []string{"--", flag.name, flag.value},
+			dropped: 1,
+			passed:  []string{"--"},
+		},
+		{
+			// The other half of the amendment: a pinned flag given as another option's value is dropped, and the
+			// option it was meant to be the value of reaches pi - without a value, since the wrapper dropped the
+			// word - instead of the flag reaching pi as that value. pi 1.7.0's --agent-dir extractor reads every
+			// exact --agent-dir before the `--`, whatever precedes it, so `--model --agent-dir <dir>` is a shape
+			// where its reading and its main parser part ways (issue #732).
+			name:    "as another option's value",
+			args:    []string{"--model", flag.name, flag.value},
+			dropped: 1,
+			passed:  []string{"--model"},
+		},
+		{
+			// A flag given as the value of its own two-word form: the wrapper consumes the next word whatever it
+			// looks like, so both are dropped, but only the one flag word it recognised is named in a line. The
+			// words that never reach pi (two) and the lines printed (one) differ here on purpose, so this case
+			// also pins that the wrapper drops no flag word it merely took as a value (issue #732).
+			name:    "a second flag word taken as the first one's value",
+			args:    []string{flag.name, flag.name + "=" + flag.value},
+			dropped: 1,
 		},
 		{
 			name:   "an argument that only starts the same way is passed on",
@@ -1812,6 +1843,114 @@ func piTesterAssertDropsThePinnedFlag(t *testing.T, flag piTesterPinnedFlag) {
 				if arg == flag.value {
 					t.Errorf("pi's argv holds %q, the value the wrapper dropped with its %s: pi would take a later %s over the wrapper's own choice (issue #717, issue #732): %q", arg, flag.name, flag.name, got.argv)
 				}
+			}
+		})
+	}
+}
+
+// TestPiTesterDropsAPinnedFlagGivenAsTheOtherOnesValue pins the interaction the shared table cannot hold: one pinned
+// flag standing where the other one's value belongs (issue #732, ADR 0044's amendment). The wrapper drops the flag it
+// recognises with a line and consumes the word after it whatever it looks like, so the other flag word is dropped
+// without a line of its own - and the directory written after it, which was meant as its value, reaches pi as a plain
+// argument. Neither flag word reaches pi, and the wrapper's own --session-dir stands exactly once: a wrapper that read
+// on instead would leave an --agent-dir for pi 1.7.0 to set PI_CODING_AGENT_DIR from, which moves the settings, auth
+// and extensions the wrapper checked under HOME.
+func TestPiTesterDropsAPinnedFlagGivenAsTheOtherOnesValue(t *testing.T) {
+	t.Parallel()
+
+	const inventedTail = "/an/invented/x"
+
+	cases := []struct {
+		name string
+		args []string
+		// notice is the one line the wrapper must print: the flag it recognised, whose value the other flag word was.
+		notice string
+		// passed are the arguments that must reach pi, unchanged and in their order.
+		passed []string
+	}{
+		{
+			name:   "--agent-dir taken as the value of --session-dir",
+			args:   []string{piTesterSessionDirFlag.name, piTesterAgentDirFlag.name, inventedTail},
+			notice: piTesterSessionDirDropNotice,
+			passed: []string{inventedTail},
+		},
+		{
+			name:   "--session-dir taken as the value of --agent-dir",
+			args:   []string{piTesterAgentDirFlag.name, piTesterSessionDirFlag.name, inventedTail},
+			notice: piTesterAgentDirDropNotice,
+			passed: []string{inventedTail},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+
+			binDir := filepath.Join(root, "bin")
+			homeDir := filepath.Join(root, "home")
+			record := filepath.Join(root, "pi-record")
+
+			for _, dir := range []string{binDir, homeDir} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatalf("create %s: %v", dir, err)
+				}
+			}
+
+			writePiTesterBin(t, binDir, record)
+			writePiTesterDeck(t, homeDir)
+
+			installed := writePiTesterInstalled(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			project := writePiTesterProject(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			env := piTesterEnv(binDir, homeDir, piTesterBasePath(t))
+			env["PI_CODING_AGENT_DIR"] = piTesterAgentDirEnvValue
+
+			stdout, stderr, err := runPiTester(t, installed.script, project, tc.args, env)
+			if err != nil {
+				t.Fatalf("the wrapper exited non-zero with %v: a pinned flag given as the other one's value is dropped with a line, not a refusal, so the tester keeps starting (issue #717, issue #732): %v\nstdout: %s\nstderr: %s",
+					tc.args, err, stdout, stderr)
+			}
+
+			got := readPiRecord(t, record)
+
+			if diff := cmp.Diff(piTesterWantArgv(t, installed, homeDir, project, tc.passed), got.argv); diff != "" {
+				t.Errorf("pi's argv is not the wrapper's start with the words the wrapper kept right after it: the flag it recognised is dropped with its value, and the word meant as that value reaches pi as an argument (issue #732) (-want +got):\n%s", diff)
+			}
+
+			if n := piTesterArgCount(got.argv, piTesterAgentDirFlag.name); n != 0 {
+				t.Errorf("pi's argv holds %s %d time(s), want none: pi 1.7.0 sets PI_CODING_AGENT_DIR from the last --agent-dir it reads, which would move the settings, auth and extensions the wrapper checked under HOME (issue #732): %q",
+					piTesterAgentDirFlag.name, n, got.argv)
+			}
+
+			if n := piTesterArgCount(got.argv, piTesterSessionDirFlag.name); n != 1 {
+				t.Errorf("pi's argv holds %s %d time(s), want exactly 1: the wrapper passes its own --session-dir and it has to be the only one, since pi keeps the last (issue #717): %q",
+					piTesterSessionDirFlag.name, n, got.argv)
+			}
+
+			for _, arg := range got.argv {
+				for _, flag := range []piTesterPinnedFlag{piTesterSessionDirFlag, piTesterAgentDirFlag} {
+					if arg == flag.value {
+						t.Errorf("pi's argv holds %q, the value the wrapper dropped with its %s: pi would take a later %s over the wrapper's own choice (issue #717, issue #732): %q", arg, flag.name, flag.name, got.argv)
+					}
+				}
+			}
+
+			lines := piTesterOutputLines(stderr)
+
+			if len(lines) != 1 {
+				t.Fatalf("the wrapper printed %d line(s) on stderr with %v, want one: only the flag word it recognised is named, and the word it took as that flag's value is dropped silently (issue #732): %q",
+					len(lines), tc.args, lines)
+			}
+
+			if !strings.HasPrefix(lines[0], tc.notice) {
+				t.Errorf("the wrapper's line is %q, want it to start %q: it names the flag word whose value the other flag was (issue #717, issue #732)", lines[0], tc.notice)
 			}
 		})
 	}
