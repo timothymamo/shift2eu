@@ -10,9 +10,10 @@ import (
 	"github.com/timothymamo/shift2eu/internal/web"
 )
 
-// The inventories the download parity runs over: every bundled example, which is
-// discovered rather than counted here, and two of the e2e tier's fixtures,
-// one ordinary and one hostile.
+// The inventories the PDF download parity runs over: every bundled example,
+// which is discovered rather than counted here, and the e2e tier's fixtures,
+// one ordinary and the ones whose every text value would be markup in a
+// renderer, which the reader accepts.
 const (
 	examplesRoot = "../../../../examples"
 	// parityFixture is the sanitised multi-category inventory the e2e tests
@@ -24,23 +25,17 @@ const (
 )
 
 // downloadOption is one set of options a download is compared for: the target
-// choice, the region per target, the estimate switch and the JSON report's
-// schemaVersion.
+// choice, the region per target and the estimate switch.
 type downloadOption struct {
 	name     string
 	targets  []string
 	regions  []web.Region
 	estimate bool
-	// schemaVersion is the schemaVersion the JSON download is written in: "2", or
-	// "" for the default. The Markdown download has no schemaVersion, and the CLI
-	// refuses --schema-version beside another format, so it reaches the JSON
-	// comparison alone.
-	schemaVersion string
 }
 
 // downloadOptions are the option sets every inventory is downloaded with: one
 // target, several and every target, with and without a region, and with and
-// without estimates, and schema version 2 for one target and for every target.
+// without estimates.
 func downloadOptions() []downloadOption {
 	return []downloadOption{
 		{name: "one target", targets: []string{"scaleway"}, estimate: true},
@@ -60,27 +55,18 @@ func downloadOptions() []downloadOption {
 		},
 		{name: "one target without estimates", targets: []string{"scaleway"}, estimate: false},
 		{name: "every target without estimates", targets: []string{"all"}, estimate: false},
-		{
-			name:          "one target in schema version 2",
-			targets:       []string{"scaleway"},
-			estimate:      true,
-			schemaVersion: "2",
-		},
-		{
-			name:          "every target in schema version 2",
-			targets:       []string{"all"},
-			estimate:      true,
-			schemaVersion: "2",
-		},
 	}
 }
 
-// TestDownloadsMatchTheCLI pins the parity PRD #297 promises: for the same
-// inventory and options, the page's Markdown and JSON downloads are byte for
-// byte what `shift2eu assess --format markdown` and `--format json` print, for
-// every bundled example and the hostile fixture, for one target, several and
-// every target, with and without a region and estimates, and in the JSON report's
-// schema version 2 as well as the default.
+// TestDownloadsMatchTheCLI pins the parity PRD #297 promises, now for the PDF
+// download PRD #584 milestone 2 replaces the Markdown and JSON ones with: for the
+// same inventory and options, the page's PDF is byte for byte what `shift2eu
+// assess --format pdf` prints, over every bundled example and the reader's
+// hostile fixture, for one target, several and every target, with and without a
+// region and estimates.
+//
+// Both sides run in this one test binary, so they read the same internal/version
+// values, unstamped, and the version lines match with no stamping.
 func TestDownloadsMatchTheCLI(t *testing.T) {
 	t.Parallel()
 
@@ -100,44 +86,22 @@ func TestDownloadsMatchTheCLI(t *testing.T) {
 					Targets:       option.targets,
 					Regions:       option.regions,
 					Estimate:      option.estimate,
-					SchemaVersion: option.schemaVersion,
 					InventoryName: name,
 				})
 				if err != nil {
 					t.Fatalf("the page refused %s: %v", path, err)
 				}
 
-				for _, format := range []string{markdownFormat, jsonFormat} {
-					// --schema-version is the JSON report's alone: the CLI refuses it
-					// beside another format, so the Markdown comparison is given none.
-					schemaVersion := option.schemaVersion
-					if format != jsonFormat {
-						schemaVersion = ""
-					}
+				args := assessArgs(path, option)
+				outcome := runCLI(t, args...)
+				if outcome.exit != 0 {
+					t.Fatalf("shift2eu %s = exit %d, want 0; message: %q",
+						strings.Join(args, " "), outcome.exit, outcome.message)
+				}
 
-					args := assessArgs(path, optionCase{
-						targets:       option.targets,
-						regions:       option.regions,
-						estimate:      option.estimate,
-						schemaVersion: schemaVersion,
-						format:        format,
-					})
-					outcome := runCLI(t, args...)
-					if outcome.exit != 0 {
-						t.Fatalf("shift2eu %s = exit %d, want 0; message: %q",
-							strings.Join(args, " "), outcome.exit, outcome.message)
-					}
-
-					want := outcome.stdout
-					got := result.Markdown
-					if format == jsonFormat {
-						got = result.JSON
-					}
-
-					if !bytes.Equal(want, got) {
-						t.Errorf("%s download of %s differs from `shift2eu %s` (-CLI +page):\n%s",
-							format, path, strings.Join(args, " "), cmpDiff(want, got))
-					}
+				if want, got := outcome.stdout, result.PDF; !bytes.Equal(want, got) {
+					t.Errorf("the page's PDF download of %s differs from `shift2eu %s` (-CLI +page):\n%s",
+						path, strings.Join(args, " "), cmpDiff(want, got))
 				}
 			})
 		}

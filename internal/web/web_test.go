@@ -20,7 +20,8 @@ import (
 )
 
 // The fakes below stand in for every adapter the page's composition root wires:
-// the inventory reader over bytes, two target catalogs and three report formats.
+// the inventory reader over bytes, two target catalogs and the two report formats
+// the page offers.
 // The web adapter runs the real use cases over them, so a test observes what the
 // page would receive.
 
@@ -88,7 +89,6 @@ func (s *fakeCatalogSource) Catalog(ctx context.Context) (catalog.Catalog, error
 // what it was asked to render.
 type recordingReporter struct {
 	kind        string
-	schema      int
 	assessments []assessment.Assessment
 	comparisons []assessment.Comparison
 	metas       []analysis.ReportMeta
@@ -117,33 +117,24 @@ func (r *recordingReporter) ReportComparison(_ context.Context, w io.Writer, c a
 }
 
 // formatFakes builds the reporters of one format and records what the web
-// adapter asked for: the schemaVersion of each constructor and the reports it
-// rendered.
+// adapter asked for: the reports it rendered.
 type formatFakes struct {
-	kind string
-	// versions and comparisonVersions are the schemaVersions the constructors
-	// were called with, in call order.
-	versions           []int
-	comparisonVersions []int
-	reports            []*recordingReporter
-	comparisons        []*recordingReporter
+	kind        string
+	reports     []*recordingReporter
+	comparisons []*recordingReporter
 }
 
 // format returns the port value the web Deps takes for this format.
 func (f *formatFakes) format() web.Format {
 	return web.Format{
-		NewReporter: func(schemaVersion int) analysis.Reporter {
-			f.versions = append(f.versions, schemaVersion)
-
-			reporter := &recordingReporter{kind: f.kind, schema: schemaVersion}
+		NewReporter: func() analysis.Reporter {
+			reporter := &recordingReporter{kind: f.kind}
 			f.reports = append(f.reports, reporter)
 
 			return reporter
 		},
-		NewComparisonReporter: func(schemaVersion int) analysis.ComparisonReporter {
-			f.comparisonVersions = append(f.comparisonVersions, schemaVersion)
-
-			reporter := &recordingReporter{kind: f.kind, schema: schemaVersion}
+		NewComparisonReporter: func() analysis.ComparisonReporter {
+			reporter := &recordingReporter{kind: f.kind}
 			f.comparisons = append(f.comparisons, reporter)
 
 			return reporter
@@ -155,8 +146,7 @@ func (f *formatFakes) format() web.Format {
 type fixture struct {
 	assessor  *web.Assessor
 	inventory *fakeInventorySource
-	markdown  *formatFakes
-	json      *formatFakes
+	pdf       *formatFakes
 	html      *formatFakes
 }
 
@@ -179,8 +169,7 @@ func newFixture(tb testing.TB) *fixture {
 
 	f := &fixture{
 		inventory: &fakeInventorySource{inventory: inv},
-		markdown:  &formatFakes{kind: "markdown"},
-		json:      &formatFakes{kind: "json"},
+		pdf:       &formatFakes{kind: "pdf"},
 		html:      &formatFakes{kind: "html"},
 	}
 
@@ -190,9 +179,8 @@ func newFixture(tb testing.TB) *fixture {
 			alphaKey: func() analysis.CatalogSource { return &fakeCatalogSource{target: "Alpha Cloud"} },
 			betaKey:  func() analysis.CatalogSource { return &fakeCatalogSource{target: "Beta Cloud"} },
 		},
-		Markdown: f.markdown.format(),
-		JSON:     f.json.format(),
-		HTML:     f.html.format(),
+		PDF:  f.pdf.format(),
+		HTML: f.html.format(),
 	}
 
 	assessor, err := web.New(deps)
@@ -210,7 +198,7 @@ func newFixture(tb testing.TB) *fixture {
 func TestNewRefusesAnIncompleteDeps(t *testing.T) {
 	t.Parallel()
 
-	complete := func() web.Deps {
+		complete := func() web.Deps {
 		f := newFixture(t)
 
 		return web.Deps{
@@ -218,9 +206,8 @@ func TestNewRefusesAnIncompleteDeps(t *testing.T) {
 			Targets: map[string]func() analysis.CatalogSource{
 				alphaKey: func() analysis.CatalogSource { return &fakeCatalogSource{target: "Alpha Cloud"} },
 			},
-			Markdown: f.markdown.format(),
-			JSON:     f.json.format(),
-			HTML:     f.html.format(),
+			PDF:  f.pdf.format(),
+			HTML: f.html.format(),
 		}
 	}
 
@@ -241,20 +228,20 @@ func TestNewRefusesAnIncompleteDeps(t *testing.T) {
 			mutate: func(d *web.Deps) { d.Targets = map[string]func() analysis.CatalogSource{alphaKey: nil} },
 		},
 		{
-			name:   "no Markdown reporter",
-			mutate: func(d *web.Deps) { d.Markdown.NewReporter = nil },
+			name:   "no PDF reporter",
+			mutate: func(d *web.Deps) { d.PDF.NewReporter = nil },
 		},
 		{
-			name:   "no Markdown comparison reporter",
-			mutate: func(d *web.Deps) { d.Markdown.NewComparisonReporter = nil },
-		},
-		{
-			name:   "no JSON reporter",
-			mutate: func(d *web.Deps) { d.JSON = web.Format{} },
+			name:   "no PDF comparison reporter",
+			mutate: func(d *web.Deps) { d.PDF.NewComparisonReporter = nil },
 		},
 		{
 			name:   "no HTML reporter",
 			mutate: func(d *web.Deps) { d.HTML.NewReporter = nil },
+		},
+		{
+			name:   "no HTML comparison reporter",
+			mutate: func(d *web.Deps) { d.HTML = web.Format{} },
 		},
 	}
 
@@ -273,8 +260,10 @@ func TestNewRefusesAnIncompleteDeps(t *testing.T) {
 }
 
 // TestAssessReturnsEveryFormat pins that one assessment answers the page with
-// the Markdown report, the JSON report and the HTML fragment from their own
-// reporters, for a single target and for a comparison of several.
+// the PDF report and the HTML fragment from their own reporters, for a single
+// target and for a comparison of several. A Result holds no Markdown and no JSON
+// report: the page offers the PDF download and the HTML report alone (PRD #584,
+// ADR 0035).
 func TestAssessReturnsEveryFormat(t *testing.T) {
 	t.Parallel()
 
@@ -290,18 +279,16 @@ func TestAssessReturnsEveryFormat(t *testing.T) {
 			name:    "one target",
 			targets: []string{alphaKey},
 			want: web.Result{
-				Markdown: []byte("assessment:markdown\n"),
-				JSON:     []byte("assessment:json\n"),
-				HTML:     []byte("assessment:html\n"),
+				PDF:  []byte("assessment:pdf\n"),
+				HTML: []byte("assessment:html\n"),
 			},
 		},
 		{
 			name:    "several targets",
 			targets: []string{alphaKey, betaKey},
 			want: web.Result{
-				Markdown: []byte("comparison:markdown\n"),
-				JSON:     []byte("comparison:json\n"),
-				HTML:     []byte("comparison:html\n"),
+				PDF:  []byte("comparison:pdf\n"),
+				HTML: []byte("comparison:html\n"),
 			},
 			wantCompared: true,
 		},
@@ -309,9 +296,8 @@ func TestAssessReturnsEveryFormat(t *testing.T) {
 			name:    "every target",
 			targets: []string{analysis.AllTargets},
 			want: web.Result{
-				Markdown: []byte("comparison:markdown\n"),
-				JSON:     []byte("comparison:json\n"),
-				HTML:     []byte("comparison:html\n"),
+				PDF:  []byte("comparison:pdf\n"),
+				HTML: []byte("comparison:html\n"),
 			},
 			wantCompared: true,
 		},
@@ -339,7 +325,7 @@ func TestAssessReturnsEveryFormat(t *testing.T) {
 				t.Errorf("Assess() read the inventory %d times, want once", f.inventory.reads)
 			}
 
-			for _, format := range []*formatFakes{f.markdown, f.json, f.html} {
+			for _, format := range []*formatFakes{f.pdf, f.html} {
 				if tc.wantCompared && len(format.reports) != 0 {
 					t.Errorf("Assess() rendered a single-target %s report, want the comparison one", format.kind)
 				}
@@ -411,14 +397,6 @@ func TestAssessRefusesBadOptions(t *testing.T) {
 				Regions: []web.Region{{Target: alphaKey}},
 			},
 			want: `--region "alpha=" is not <target>=<region>; selected targets: alpha`,
-		},
-		{
-			name: "an unknown schema version",
-			opts: web.Options{
-				Targets:       []string{alphaKey},
-				SchemaVersion: "4",
-			},
-			want: `--schema-version: unknown schema version "4"; supported schema versions: 2, 3`,
 		},
 	}
 
@@ -565,50 +543,8 @@ func TestAssessHonoursACancelledContext(t *testing.T) {
 		t.Errorf("Assess() with a cancelled context returned %v, want an error wrapping context.Canceled", err)
 	}
 
-	if len(got.Markdown) != 0 || len(got.JSON) != 0 || len(got.HTML) != 0 {
+	if len(got.PDF) != 0 || len(got.HTML) != 0 {
 		t.Errorf("Assess() with a cancelled context returned %+v, want no report", got)
-	}
-}
-
-// TestAssessPassesTheSchemaVersion pins that the JSON reporter is built with the
-// schemaVersion the page chose, the default 3 when it names none, and that a
-// format without a schemaVersion is built with 0, as the CLI's reporters are.
-func TestAssessPassesTheSchemaVersion(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		version string
-		want    int
-	}{
-		{name: "the default", version: "", want: analysis.DefaultSchemaVersion},
-		{name: "version 2", version: "2", want: 2},
-		{name: "version 3", version: "3", want: 3},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			f := newFixture(t)
-
-			if _, err := f.assessor.Assess(t.Context(), []byte(`{}`), web.Options{
-				Targets:       []string{alphaKey},
-				SchemaVersion: tc.version,
-			}); err != nil {
-				t.Fatalf("Assess() returned unexpected error: %v", err)
-			}
-
-			if diff := cmp.Diff([]int{tc.want}, f.json.versions); diff != "" {
-				t.Errorf("the JSON reporter was built with (-want +got):\n%s", diff)
-			}
-
-			for _, format := range []*formatFakes{f.markdown, f.html} {
-				if diff := cmp.Diff([]int{0}, format.versions); diff != "" {
-					t.Errorf("the %s reporter was built with (-want +got):\n%s", format.kind, diff)
-				}
-			}
-		})
 	}
 }
 
@@ -639,11 +575,11 @@ func TestAssessPassesTheEstimateChoice(t *testing.T) {
 				t.Fatalf("Assess() returned unexpected error: %v", err)
 			}
 
-			if len(f.markdown.reports) != 1 {
-				t.Fatalf("the Markdown reporter rendered %d reports, want 1", len(f.markdown.reports))
+			if len(f.pdf.reports) != 1 {
+				t.Fatalf("the PDF reporter rendered %d reports, want 1", len(f.pdf.reports))
 			}
 
-			a := f.markdown.reports[0].assessments[0]
+			a := f.pdf.reports[0].assessments[0]
 
 			if len(a.Verdicts) != 1 {
 				t.Fatalf("the assessment holds %d verdicts, want 1", len(a.Verdicts))

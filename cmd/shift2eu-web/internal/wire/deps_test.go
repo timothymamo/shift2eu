@@ -25,11 +25,10 @@ import (
 // #297, the web-composition-root depguard rule): the package itself may not, and
 // the page never runs the CLI.
 
-// The formats both sides render, as the CLI's --format values.
-const (
-	markdownFormat = "markdown"
-	jsonFormat     = "json"
-)
+// The format both sides render, as the CLI's --format value: the page offers the
+// PDF report beside the HTML fragment, and the CLI writes the same PDF with
+// --format pdf, so that is what the parity tests compare.
+const pdfFormat = "pdf"
 
 // inventoryFileName is the name both reports carry: the page is given the base
 // name of the file the CLI reads, so the two reports are comparable byte for
@@ -55,9 +54,9 @@ func newAssessor(tb testing.TB) *web.Assessor {
 
 // cliDeps returns the CLI's adapters built from the same pieces the page's wire
 // package builds: the inventory file reader, the three embedded catalogs and the
-// Markdown and JSON reports. The page reads an inventory document, so its
-// inventory reader is the in-memory one; the CLI reads a file, and the reports
-// must not differ for that.
+// PDF report. The page reads an inventory document, so its inventory reader is
+// the in-memory one; the CLI reads a file, and the bytes must not differ for
+// that.
 //
 // It mirrors the deps function of cmd/shift2eu/main.go, which this test cannot
 // import: that is a main package, and a main package is not importable. Every
@@ -73,13 +72,9 @@ func cliDeps() cli.Deps {
 		},
 		Targets: deps.Targets,
 		Formats: map[string]cli.Format{
-			markdownFormat: {
-				NewReporter:           deps.Markdown.NewReporter,
-				NewComparisonReporter: deps.Markdown.NewComparisonReporter,
-			},
-			jsonFormat: {
-				NewReporter:           deps.JSON.NewReporter,
-				NewComparisonReporter: deps.JSON.NewComparisonReporter,
+			pdfFormat: {
+				NewReporter:           func(int) analysis.Reporter { return deps.PDF.NewReporter() },
+				NewComparisonReporter: func(int) analysis.ComparisonReporter { return deps.PDF.NewComparisonReporter() },
 			},
 		},
 	}
