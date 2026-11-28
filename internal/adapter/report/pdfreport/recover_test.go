@@ -55,7 +55,7 @@ func TestReportRecoversALayoutPanic(t *testing.T) {
 
 			var out bytes.Buffer
 
-			err, panicked := renderRecovering(t.Context(), &out, func(ctx context.Context, w io.Writer) error {
+			panicked, err := renderRecovering(t.Context(), &out, func(ctx context.Context, w io.Writer) error {
 				if tc.comparison {
 					return reporter.ReportComparison(ctx, w, c, meta)
 				}
@@ -86,13 +86,13 @@ func TestReportRecoversALayoutPanic(t *testing.T) {
 	}
 }
 
-// renderRecovering runs render over w and returns its error, and the panic it
-// made instead, if it made one. The entries are expected to recover the layout's
-// panic themselves, so a panic here is the case's failure; recovering it in the
-// test reports that failure instead of crashing the run and hiding the other
-// cases.
-func renderRecovering(ctx context.Context, w io.Writer, render func(context.Context, io.Writer) error) (err error, panicked any) {
+// renderRecovering runs render over w and returns the panic it made instead of
+// returning, if it made one, and its error. The entries are expected to recover
+// the layout's panic themselves, so a panic here is the case's failure;
+// recovering it in the test reports that failure instead of crashing the run and
+// hiding the other cases.
+func renderRecovering(ctx context.Context, w io.Writer, render func(context.Context, io.Writer) error) (panicked any, err error) {
 	defer func() { panicked = recover() }()
 
-	return render(ctx, w), nil
+	return nil, render(ctx, w)
 }
