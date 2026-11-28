@@ -508,6 +508,47 @@ func TestAssessmentPageOffersOnePDFDownload(t *testing.T) {
 	}
 }
 
+// noDownloadWords are the words a page would carry if it offered a Markdown or
+// JSON report as well as the PDF (PRD #584 milestone 2, ADR 0035): the ids of the
+// buttons the assessment page used to hold, and the labels a download of one
+// would read. They are compared case-insensitively, so a page cannot slip one in
+// as a heading or a link instead of a button.
+var noDownloadWords = []string{
+	"download-markdown",
+	"download-json",
+	"download markdown",
+	"download json",
+	"markdown download",
+	"json download",
+}
+
+// TestOtherPagesMentionNoMarkdownOrJSONDownload pins the other side of the page's
+// one download: the verification page and the inventory guide mention no
+// Markdown or JSON download either, so no page of the site offers a report
+// format the module no longer builds. Each page's text and its markup are read,
+// since an id lives in an attribute and a label in the text.
+func TestOtherPagesMentionNoMarkdownOrJSONDownload(t *testing.T) {
+	t.Parallel()
+
+	bundle := theBundle(t)
+
+	for _, name := range []string{"verify.html", inventoryPageName} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			source := strings.ToLower(string(bundle.read(t, name)))
+			text := strings.ToLower(collapseSpace(bundle.html(t, name).body(t).textContent()))
+
+			for _, words := range noDownloadWords {
+				if strings.Contains(source, words) || strings.Contains(text, words) {
+					t.Errorf("%s mentions %q, want no word of a Markdown or JSON download: the site offers the PDF alone, and a page of the site must not point at a format the module no longer builds (PRD #584 milestone 2, ADR 0035)",
+						name, words)
+				}
+			}
+		})
+	}
+}
+
 // TestAssessmentPageIntro pins the intro paragraph the Assessment page carries
 // between its title and its lead paragraph (issue #528): it says what the site
 // does and who provides it free to use, and its last words, the maintainer's
