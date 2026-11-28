@@ -774,9 +774,9 @@ they name the operator table (below) or must expect the banner's text where it s
   `internal/version` values, unstamped, and the version lines match with no stamping.
 - [ ] *Native parity:* the option-parity table no longer has a schema-version row for the web adapter.
   Every other row is unchanged.
-- [ ] *Unit:* a layout that would write a negative number makes the web adapter return an error, not
-  panic: `decimal`'s panic is an error, or the adapter's boundary recovers it (*Decided by the maintainer
-  (2026-11-28)*, 10).
+- [ ] *Unit:* a layout that would write a negative number makes `pdfreport`'s render return an error,
+  not panic: its public render entry recovers the layout's panic, so the CLI (`cmd/shift2eu --format
+  pdf`) and the web adapter both get the error (*Decided by the maintainer (2026-11-28)*, 10).
 - [ ] *Static:* `go list -deps` of `./cmd/shift2eu-web` with `GOOS=js GOARCH=wasm` holds `pdfreport` and
   `htmlreport`, and neither `markdown` nor `jsonreport`.
 - [ ] *Static:* the assessment page has exactly one download button, `download-pdf`, with the visible
@@ -952,33 +952,33 @@ the content streams' operator set.
    - The site does not change in this milestone.
 
 - [ ] **1b. The PDF's visual styling and the contact banner.** Depends on 1. Added by the maintainer on
-  2026-11-28, between 1 and 2, so the site never offers the plain PDF (*Decided by the maintainer
-  (2026-11-28)*). The milestones keep their numbers.
-  - The drawing operators of ADR 0049's amended set and the colours of *Look*'s palette, written as
-    three-place decimals from integer arithmetic.
-  - The vector icons: check mark, half-filled disc, cross, and the blockers' warning triangle.
-  - Fit badges that always carry their word beside colour and icon.
-  - The summary tiles with the big fit counts, the total and the estimate.
-  - The required-changes box, the blockers box with the warning rule, and the workload cards.
-  - The title band, section headings, table header shading and row rules, and the *Resource details*
-    ID bands.
-  - The contact banner and its placement (*Look*).
-  - Page breaks that never split a box's header from its first row or line, redraw a box that spans
-    pages on each page, and move the banner, a tile row and a workload card whole.
-  - The test-only reader's operator allow list and the structural invariants, with a test that an
-    unlisted operator fails; the badge-word test; the banner and box tests.
-  - The regenerated goldens. The PR states every golden PDF's size before and after, and the
-    WebAssembly module's raw and gzip size before and after; the budget tests are unchanged.
-  - ADR 0049 amended; `pdfreport`'s `doc.go`, `docs/architecture.md` and the CLI guide.
-  - The site does not change in this milestone.
+   2026-11-28, between 1 and 2, so the site never offers the plain PDF (*Decided by the maintainer
+   (2026-11-28)*). The milestones keep their numbers.
+   - The drawing operators of ADR 0049's amended set and the colours of *Look*'s palette, written as
+     three-place decimals from integer arithmetic.
+   - The vector icons: check mark, half-filled disc, cross, and the blockers' warning triangle.
+   - Fit badges that always carry their word beside colour and icon.
+   - The summary tiles with the big fit counts, the total and the estimate.
+   - The required-changes box, the blockers box with the warning rule, and the workload cards.
+   - The title band, section headings, table header shading and row rules, and the *Resource details*
+     ID bands.
+   - The contact banner and its placement (*Look*).
+   - Page breaks that never split a box's header from its first row or line, redraw a box that spans
+     pages on each page, and move the banner, a tile row and a workload card whole.
+   - The test-only reader's operator allow list and the structural invariants, with a test that an
+     unlisted operator fails; the badge-word test; the banner and box tests.
+   - The regenerated goldens. The PR states every golden PDF's size before and after, and the
+     WebAssembly module's raw and gzip size before and after; the budget tests are unchanged.
+   - ADR 0049 amended; `pdfreport`'s `doc.go`, `docs/architecture.md` and the CLI guide.
+   - The site does not change in this milestone.
 
 - [ ] **2. The site's switch to the PDF download.** Depends on 1b.
    - `internal/web`'s `Deps`, `Options` and `Result`, and `wire` constructing `pdfreport` and
      `htmlreport` only.
    - The glue's `Uint8Array` hand-over.
-   - `decimal`'s panic on a negative number turned into an error, or recovered at the web adapter's
-     boundary, so a layout bug cannot crash the site's download (*Decided by the maintainer
-     (2026-11-28)*, 10).
+   - The layout's panic (for example `decimal`'s on a negative number) recovered at `pdfreport`'s public
+     render entry and returned as an error, so a layout bug can crash neither the CLI's
+     `--format pdf` nor the site's download (*Decided by the maintainer (2026-11-28)*, 10).
    - The module stamped with the release's version, commit and date by `ci/sitebuild`, from
      `release.yml`'s `site` job, as *Decided, as recommended*, 7's option (a) says, with the same commit
      string in GoReleaser's binaries and the container image. Under (a), as decided: `.goreleaser.yaml`, the
@@ -998,6 +998,7 @@ the content streams' operator set.
      recommended*, 1).
    - Ships on PRD #297's site track. It does not depend on PRD #297 milestone 4, and the first deploy does
      not wait for it.
+
 - [ ] **3. Polish round on layout and the detail sections.** Planned on PRD #297's site track **after the
    first deploy** (PRD #297 milestone 4), so it does not delay it. Depends on 2 and on PRD #297
    milestone 4.
@@ -1088,9 +1089,11 @@ Reviewing milestone 1b's PDFs (PR #726) the same day, the maintainer decided:
    site's red cross, since the cross means the fit "None".
 8. **The gold box holds the address only:** `info@shift2eu.com`, no other words.
 9. **The partial icon stays the half-filled disc.**
-10. **A layout bug cannot crash the site's download.** `decimal`'s panic on a negative number is turned
-    into an error, or recovered at the web adapter's boundary, in milestone 2, so the page reports a
-    failed download instead of the module crashing.
+10. **A layout bug cannot crash the site's download or the CLI.** As widened by the maintainer the same
+    day (2026-11-28), the layout's panic (for example `decimal`'s on a negative number) is recovered at
+    `pdfreport`'s public render entry and returned as an error, so it covers both the CLI
+    (`cmd/shift2eu --format pdf`) and the web adapter: the CLI fails with the error and the page reports
+    a failed download, instead of either crashing. Milestone 2 implements it.
 11. **Milestone 1b's remaining boxes are ticked in PR #726 once the maintainer's four-viewer check
     passes:** the sizes item and the four-viewer and greyscale look of *The PDF's styling (milestone 1b)*,
     and milestone 1b's own box. Until then they stay open.
