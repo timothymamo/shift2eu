@@ -362,7 +362,7 @@ func TestScanLeftOutFindsRealDataInTheFilesLeftOut(t *testing.T) {
 			wantFiles: []review.LeftOutFile{{Path: golden, Added: 1}},
 		},
 		{
-			// The project's own domain is no hiding place either (round 5, S1):
+			// The project's own domain is no hiding place either:
 			// an allow-list entry that let any name below it through hid a host a
 			// customer chose, and an entry matched without its dot let a name that
 			// only ends in the domain through. Only the apex and www are the

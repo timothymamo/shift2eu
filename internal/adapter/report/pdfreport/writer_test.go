@@ -1,8 +1,9 @@
 package pdfreport_test
 
-// The writer's number form (writer.go, decimal): the thousandths of a point its
-// paths, its rules and its text matrices are written with — exactly three
-// decimal places, and never a sign.
+// The writer's number form (writer.go, decimal): the form its path points (m
+// and l), its line widths (w) and its colour operands (rg and RG) are written
+// in — exactly three decimal places, and never a sign. Under ADR 0049's amended
+// operator set, re and Tm take integers, not this form.
 
 import (
 	"strconv"
@@ -12,8 +13,8 @@ import (
 )
 
 // TestDecimalWritesThreePlacesAndNoSign pins the one form the writer puts a
-// coordinate in: three decimal places and no sign, as ISO 32000-1's re, m l and
-// Tm operands take it. The layout never draws below zero, so a negative input is
+// coordinate in: three decimal places and no sign, as ADR 0049's amended
+// operator set writes the operands of m, l, w, rg and RG. The layout never draws below zero, so a negative input is
 // a fault of the writer's caller: decimal must fail closed, never write a signed
 // or malformed number that a reader would take for another coordinate.
 func TestDecimalWritesThreePlacesAndNoSign(t *testing.T) {
