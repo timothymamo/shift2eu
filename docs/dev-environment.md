@@ -2183,8 +2183,18 @@ base branch, never from the pull request, and it reports its own required check,
 the maintainer required the check on 2026-11-28, after the probe (PR #722, closed unmerged), and issue
 #723's pull request removed `ci.yml`'s old job; ADR 0050's Maintainer steps keep the record. To confirm
 the ruleset still requires `Co-author trailers (base)` from GitHub Actions (`integration_id` 15368), run
-the `gh api` command of step 3 there. A pull
-request with no run of the check waits on it until a new event starts one: a push, **Update branch**, a
+this read-only query (the same as step 3 there):
+
+```bash
+id=$(gh api repos/timothymamo/shift2eu/rulesets --jq '.[] | select(.name=="Protect main") | .id')
+gh api "repos/timothymamo/shift2eu/rulesets/$id" \
+  --jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]
+        | select(.context == "Co-author trailers (base)") | tojson'
+# PASS: {"context":"Co-author trailers (base)","integration_id":15368}
+# FAIL: no row, no integration_id, or another one
+```
+
+A pull request with no run of the check waits on it until a new event starts one: a push, **Update branch**, a
 title edit, or a close and reopen; re-running an old run replays its old event.
 
 To check a branch's trailers by hand with `main`'s check, in a clean clone, with `<n>` the pull request's
