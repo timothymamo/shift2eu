@@ -3654,9 +3654,10 @@ unset; the drop-in also sets `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`. The conf
 `dev/otelcol.yaml` in the repository and `/etc/shift2eu/otelcol.yaml` in the VM.
 
 The key is yours alone: no agent asks for it, reads it or prints it. Both agents' deny rules refuse reading
-`/etc/shift2eu`, the key file's shell reads, any `sudo` on a command naming `/etc/shift2eu`, `$HONEYCOMB...`
-expansions, `otelcol-contrib print-config` and, as a precaution, `systemctl show otelcol` (CLAUDE.md rule 3), but the VM user has sudo, so they are a guard against mistakes,
-not a boundary ([ADR 0031](adr/0031-agents-open-pull-requests-as-a-github-app-with-tokens-minted-on-the-mac.md)).
+`/etc/shift2eu`, the key file's shell reads, any `sudo` on a command naming `/etc/shift2eu` or `shift2e`,
+`$HONEYCOMB...` expansions, `otelcol-contrib print-config` and, as a precaution, `systemctl show otelcol`
+(CLAUDE.md rule 3), but the VM user has sudo and the list is not complete, so they are a guard against
+mistakes, not a boundary ([ADR 0031](adr/0031-agents-open-pull-requests-as-a-github-app-with-tokens-minted-on-the-mac.md)).
 An ingest key can only write data, never read it.
 
 A VM created before PRD #646 has no Collector: provisioning runs the template the VM was created with, so

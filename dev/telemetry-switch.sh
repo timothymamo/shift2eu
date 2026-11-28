@@ -8,8 +8,9 @@
 #     systemd whether it still runs, then write the deck daemon's drop-in telemetry.conf, which points the
 #     daemon - and so every agent it starts and Claude Code's and pi's own telemetry - at the local Collector,
 #     and ask the user manager to reload. A Collector that did not come up (a bad key file, a configuration it
-#     refuses) fails the switch: it removes the drop-in, so no OTEL_* reaches the agents with nothing behind
-#     the loopback address, and names the journal;
+#     refuses) fails the switch: it stops otelcol, so Restart=on-failure does not start it again every
+#     RestartSec, removes the drop-in, so no OTEL_* reaches the agents with nothing behind the loopback
+#     address, and names the journal;
 #   - the key file is gone: stop otelcol, remove telemetry.conf, and ask the user manager to reload, so the
 #     daemon and the agents start with no OTEL_* variable at all and nothing leaves the VM.
 #
@@ -58,13 +59,17 @@ fail_off() {
 }
 
 if [ -f "${key_file}" ]; then
+  # A Collector that failed is stopped before the switch fails (a failed stop changes nothing), so a
+  # configuration it refuses does not crash-loop under Restart=on-failure.
   if ! sudo systemctl restart otelcol.service; then
+    sudo systemctl stop otelcol.service || true
     fail_off "did not start"
   fi
   if [ "${wait_seconds}" -gt 0 ]; then
     sleep "${wait_seconds}"
   fi
   if ! sudo systemctl is-active --quiet otelcol.service; then
+    sudo systemctl stop otelcol.service || true
     fail_off "started and did not stay up"
   fi
 

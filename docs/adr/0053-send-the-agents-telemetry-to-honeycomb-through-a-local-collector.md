@@ -80,8 +80,13 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   error carries it, and with it the maintainer's user name. In the `resource` and `scope` contexts of all three
   statement lists and in the `span`, `spanevent`, `datapoint` and `log` contexts, the transform runs
   `replace_all_patterns(attributes, "value", "/(Users|home)/[^/[:space:]\"'=:;,&|()<>]+", "~")`, so
-  `/Users/<name>/x` and `/home/<name>/x` (a name with dots too) become `~/x`; in the `log` context
-  `replace_pattern(body, ...)` does the same to a string body, and in the `span` context
+  `/Users/<name>/x` and `/home/<name>/x` (a name with dots too) become `~/x`, and then the same statement with
+  `-(Users|home)-` in place of `/(Users|home)/`, as Claude Code names a project's folder by turning its slashes
+  into dashes (`~/.claude/projects/-Users-<name>-agents-x`, `/tmp/claude-501/-home-<name>-x`): the whole
+  dash-encoded segment after the marker becomes `~`, as the class does not stop at a dash, so the name goes
+  with the rest of the folder's name, while `claude-opus-5-5`, `deck.run.id` and
+  `/usr/local/bin/otelcol-contrib` stay as they are. In the `log` context two `replace_pattern(body, ...)`
+  statements do the same to a string body, and in the `span` context
   `set(status.message, "")` clears the error message a failed span carries. The pattern and the replacement
   hold no `$`, so the Collector's `${...}`/`$$` expansion of configuration strings does not touch them, and
   the class is POSIX `[:space:]`, so no backslash escape has to survive JSON, OTTL's string unquoting and the
@@ -102,7 +107,12 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   link's attributes are neither trimmed nor redacted; nothing the agents emit today sets them. Exemplars'
   filtered attributes (the `exemplar` context) and a map-valued log body's nested strings (only a string body
   is redacted) are not covered either. A path under another root than `/Users` or `/home` (a `/tmp` folder
-  named after the user, say) is not redacted. Each of these is a later change if the data shows one.
+  named after the user, say) is not redacted. The backstop over-redacts on the other side: a URL with a
+  `/home/` or `/Users/` path segment loses that segment and the one after it
+  (`https://example.com/home/page` becomes `https://example.com~`), and so does a value with `-home-` or
+  `-Users-` in it (`my-home-server` becomes `my~`). The deny rules are not complete either: a line
+  continuation (`sudo cat \`, a newline, then the path) splits the command where the rules look for `sudo` and
+  the folder on one line, and passes them. Each of these is a later change if the data shows one.
 - **The key** lives only in `/etc/shift2eu/otelcol.env`, as `HONEYCOMB_API_KEY=<key>`, `root:otelcol`, mode
   0640, in `/etc/shift2eu` (`root:root`, 0755). systemd reads it through the unit's `EnvironmentFile=`, and the
   exporter's one header is `x-honeycomb-team: ${env:HONEYCOMB_API_KEY}`, a reference the Collector resolves
@@ -117,7 +127,9 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   `User=otelcol`, with `ConditionPathExists=/etc/shift2eu/otelcol.env`, `Restart=on-failure` and
   `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, an
   empty capability set and the kernel protections, `SystemCallFilter=@system-service` and
-  `SystemCallArchitectures=native`, `ProtectProc=invisible` and `ProcSubset=pid` (it sees only its own
+  `SystemCallArchitectures=native`, `SystemCallErrorNumber=EPERM` (a call outside the filter fails with
+  `EPERM` and the Collector stays up, where the kernel's default `SIGSYS` would kill it),
+  `ProtectProc=invisible` and `ProcSubset=pid` (it sees only its own
   processes in `/proc`, and no system-wide file there: `memory_limiter` with a fixed `limit_mib` never reads
   the machine's total memory, per `internal/memorylimiter/memorylimiter.go` of the collector at v0.165.0),
   `UMask=0077`, and the address families `AF_INET`, `AF_INET6` and `AF_UNIX` only. `AF_NETLINK` is not
@@ -138,7 +150,9 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   `otelcol` and removes the drop-in, so the daemon and the agents start with no `OTEL_*` variable at all. Both
   then reload the user manager. A Collector that does not start, or starts and exits, fails the switch: it
   removes a drop-in left from before (and reloads), so no agent is pointed at a loopback address nothing
-  answers, and exits non-zero with one line naming `journalctl -u otelcol`. The provisioning's user step runs
+  answers, stops `otelcol` first (`sudo systemctl stop otelcol.service`, its failure ignored), so a Collector
+  that refuses its configuration does not crash-loop under `Restart=on-failure`, and exits non-zero with one
+  line naming `journalctl -u otelcol`. The provisioning's user step runs
   it, and so does `make deck-restart` before its reload and restart, guarded so that a VM without the
   installed copy restarts as before; a failed switch is reported there and the deck still restarts, with
   telemetry off.
@@ -152,9 +166,14 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   refuse reading `/etc/shift2eu` (`Read(//etc/shift2eu/**)`, and pi's extension refuses the folder for every
   file tool, under it and above it for grep and find), the key file's shell reads (`cat`, `less`, `head`,
   `tail`, `grep`, `sudo` and in pi a longer list of printers and a `<` redirect), any `sudo` on a command that
-  names `/etc/shift2eu` (Claude Code `Bash(*sudo */etc/shift2eu*)` and `Bash(*sudo*otelcol.env*)`; pi two
-  patterns, `sudo` before or after `/etc/+shift2eu` on the command, so a copy, an archive, a glob or a `cd`
-  first are refused too), the `$HONEYCOMB*` and `${HONEYCOMB*` expansions, the Collector's `print-config`
+  names `/etc/shift2eu` (Claude Code `Bash(*sudo */etc/shift2eu*)`, `Bash(*/etc/shift2eu*sudo*)` and
+  `Bash(*sudo*otelcol.env*)`; pi two patterns, `sudo` before or after `/etc/+shift2eu` on the command, so a
+  copy, an archive, a glob that keeps the folder's name or a `cd` first are refused too) and any `sudo` on a
+  command that names `shift2e` (Claude Code `Bash(*sudo*shift2e*)`, pi `\bsudo\b[^\n]*shift2e`), which also
+  catches a glob in the folder's last letters (`/etc/shift2e?`); a glob over the folder's name itself
+  (`/e*/shift2*`, say) or the folder reached without naming it is not caught, and the list is not complete:
+  with passwordless sudo (ADR 0031) it guards against accidents, not against an agent set on the key. Also
+  refused are the `$HONEYCOMB*` and `${HONEYCOMB*` expansions, the Collector's `print-config`
   (which can resolve the key into its output) and `systemctl show ... otelcol`, refused as a precaution: it
   prints only `EnvironmentFiles=<path>`, not the values. Commands that only name the path, such as
   the tests, `grep -n otelcol.env dev/lima.yaml` and `journalctl -u otelcol`, stay allowed. CLAUDE.md rule 3

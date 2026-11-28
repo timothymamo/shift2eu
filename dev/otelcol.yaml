@@ -54,7 +54,8 @@
         {
           "context": "resource",
           "statements": [
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         },
         {
@@ -90,7 +91,8 @@
             "delete_key(attributes, \"gen_ai.completion\")",
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         },
         {
@@ -127,6 +129,7 @@
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
             "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
             "set(status.message, \"\")"
           ]
         },
@@ -163,7 +166,8 @@
             "delete_key(attributes, \"gen_ai.completion\")",
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         }
       ],
@@ -171,7 +175,8 @@
         {
           "context": "resource",
           "statements": [
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         },
         {
@@ -207,7 +212,8 @@
             "delete_key(attributes, \"gen_ai.completion\")",
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         },
         {
@@ -243,7 +249,8 @@
             "delete_key(attributes, \"gen_ai.completion\")",
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         }
       ],
@@ -251,7 +258,8 @@
         {
           "context": "resource",
           "statements": [
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         },
         {
@@ -287,7 +295,8 @@
             "delete_key(attributes, \"gen_ai.completion\")",
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
-            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         },
         {
@@ -324,7 +333,9 @@
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
             "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
-            "replace_pattern(body, \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_pattern(body, \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_pattern(body, \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
         }
       ]
