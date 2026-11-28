@@ -1153,6 +1153,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"grep -n sudo dev/telemetry-switch.sh",
 		"make vm-telemetry-key",
 		"systemctl --user restart dot-agent-deck.service",
+		// The absolute `cd` into its worktree that every task's and skill's shell command starts with (CLAUDE.md,
+		// rule 4), whose path names this repository: the search's pattern is the word `sudo` and the test run names
+		// neither `sudo` nor a path behind one, so neither command reads a value of the environment and the refusal
+		// of a sudo that names the workspace, or of /etc/shift2eu, must not reach them.
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && grep -n sudo dev/lima.yaml",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && go test ./test/devenv",
 	}
 
 	for _, command := range cases {

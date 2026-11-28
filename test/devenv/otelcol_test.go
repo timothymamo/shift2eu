@@ -233,9 +233,9 @@ func TestLimaTemplatePinsTheCollector(t *testing.T) {
 		}
 	}
 
-	if !otelcolVerifiesBeforeExtracting(code) {
-		t.Errorf("%s step %d: the step that installs otelcol-contrib names no checksum check that runs before it extracts the archive (want `check_pinned_sha256`, as gh, cosign and shellcheck use, or `sha256sum --check` followed by `tar`): an archive whose digest was not checked is not the release this repository reviewed (PRD #646 decision 10, ADR 0017)\n%s",
-			limaTemplateRepoPath, step.header, code)
+	if problems := otelcolChecksumProblems(code); len(problems) > 0 {
+		t.Errorf("%s step %d: the step that installs otelcol-contrib does not check the archive's SHA-256 before it extracts it: %s (want `check_pinned_sha256`, as gh, cosign and shellcheck use, or `sha256sum --check` followed by `tar`; PRD #646 decision 10, ADR 0017)\n%s",
+			limaTemplateRepoPath, step.header, strings.Join(problems, "; "), code)
 	}
 
 	if problems := otelcolSignatureProblems(code); len(problems) > 0 {
@@ -300,18 +300,101 @@ func otelcolInstallStep(t *testing.T, template string, version limaParamEntry, d
 	return provisionScript{}, false
 }
 
-// otelcolVerifiesBeforeExtracting reports whether the install step's code verifies a checksum before it extracts
-// the archive: the pinned-digest helper the gh and cosign installs call, or `sha256sum --check`, and both before
-// the first `tar`.
-func otelcolVerifiesBeforeExtracting(code string) bool {
-	verify := otelcolFirstIndex(code, "check_pinned_sha256", "sha256sum --check", "sha256sum -c")
-	if verify < 0 {
-		return false
+// otelcolChecksumProblems returns what the install step's code is missing from the archive's SHA-256 check, one
+// message per missing part, and nothing when the digest is checked before the archive is extracted. The check is
+// the otelcol-contrib section's alone, from the archive's name on: the same step also installs cosign and gh,
+// whose own `check_pinned_sha256` and `tar` run earlier, and a search over the whole step would take one of their
+// checks for the Collector's.
+func otelcolChecksumProblems(code string) []string {
+	anchor := strings.Index(code, "otelcol-contrib_")
+	if anchor < 0 {
+		return []string{"the step names no otelcol-contrib archive, so there is no install to check"}
 	}
 
-	extract := otelcolFirstIndex(code, "tar -C", "tar -x", "-xzf")
+	block := code[anchor:]
 
-	return extract < 0 || verify < extract
+	verify := otelcolFirstIndex(block, "check_pinned_sha256", "sha256sum --check", "sha256sum -c")
+	if verify < 0 {
+		return []string{"the otelcol-contrib section runs no `check_pinned_sha256` (as gh, cosign and shellcheck use) nor `sha256sum --check`, so the archive it extracts is the one whose digest nobody checked"}
+	}
+
+	if extract := otelcolFirstIndex(block, "tar -C", "tar -x", "-xzf"); extract >= 0 && verify > extract {
+		return []string{"the otelcol-contrib section's checksum check runs after `tar` extracts the archive, so an unverified archive is unpacked on the VM"}
+	}
+
+	return nil
+}
+
+// TestOtelcolChecksumProblemsBites pins that the checksum check the install step is held to is the
+// otelcol-contrib section's: the same step installs cosign and gh, whose own `check_pinned_sha256` and `tar`
+// run before the Collector's archive is named, so a check that read the whole step would pass an archive nobody
+// verified. Every row but the passing one breaks the code in one way, and the finding has to name it.
+func TestOtelcolChecksumProblemsBites(t *testing.T) {
+	t.Parallel()
+
+	// earlierInstalls is the step's text before the Collector's archive: the gh and cosign installs, each checked
+	// and extracted with the same helper and the same `tar` the Collector's own install uses.
+	const earlierInstalls = "check_pinned_sha256 \"${tmp}/cosign.tgz\" cosignSha256 a b\n" +
+		"tar -C \"${tmp}/c\" -xzf \"${tmp}/cosign.tgz\"\n" +
+		"check_pinned_sha256 \"${tmp}/gh.tgz\" ghSha256 a b\n" +
+		"tar -C \"${tmp}/g\" -xzf \"${tmp}/gh.tgz\"\n"
+
+	// collector installs the Collector's archive, named as dev/lima.yaml names it, with check after name when it
+	// is true and not otherwise.
+	collector := func(checkBeforeExtract bool) string {
+		install := "name=\"otelcol-contrib_1.2.3_linux_amd64\"\n"
+		check := "check_pinned_sha256 \"${tmp}/${name}.tar.gz\" otelcolContribSha256 a b\n"
+		extract := "tar -C \"${tmp}/x\" -xzf \"${tmp}/${name}.tar.gz\"\n"
+
+		if checkBeforeExtract {
+			return install + check + extract
+		}
+
+		return install + extract + check
+	}
+
+	cases := []struct {
+		name string
+		code string
+		want string // the part of the finding the code has to produce, and "" when the code has to pass
+	}{
+		{
+			name: "the earlier installs' checksum checks do not cover the Collector's archive",
+			code: earlierInstalls + "name=\"otelcol-contrib_1.2.3_linux_amd64\"\n" +
+				"tar -C \"${tmp}/x\" -xzf \"${tmp}/${name}.tar.gz\"\n",
+			want: "runs no `check_pinned_sha256`",
+		},
+		{
+			name: "the Collector's own archive is checked before it is extracted",
+			code: earlierInstalls + collector(true),
+		},
+		{
+			name: "the check runs after the archive is extracted",
+			code: earlierInstalls + collector(false),
+			want: "after `tar`",
+		},
+		{
+			name: "the step names no otelcol-contrib archive",
+			code: earlierInstalls,
+			want: "names no otelcol-contrib archive",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := otelcolChecksumProblems(tc.code)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("otelcolChecksumProblems reports %v for code whose Collector archive is checked before it is extracted, so the check refuses a correct install (PRD #646 decision 10, ADR 0017)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("otelcolChecksumProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646 decision 10, ADR 0017): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
 }
 
 // otelcolFirstIndex returns the position of the first of the fragments the code holds, or -1 when it holds none.

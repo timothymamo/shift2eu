@@ -65,11 +65,11 @@ var limaInstanceRunTimeReads = []string{"$LIMA_INSTANCE", "$${LIMA_INSTANCE"}
 // $(LIMA_INSTANCE) would otherwise pass on its prefix alone (issue #313).
 var limaInstanceCheckDefinitions = []string{"LIMA_INSTANCE", "LIMA_INSTANCE_VALID", limaInstanceCheckName}
 
-// vmShellEnvUnsests are the names $(VM_SHELL_ENV) has to take out of the environment of every limactl call: the
+// vmShellEnvUnsets are the names $(VM_SHELL_ENV) has to take out of the environment of every limactl call: the
 // host clone's .envrc exports the App's three, and HONEYCOMB_API_KEY is the Collector's ingest key, which belongs
 // to the Collector's environment file alone (PRD #646 decision 5). make vm-telemetry-key reads it before its
 // limactl call and sends the value on standard input, so no target's limactl carries it.
-var vmShellEnvUnsests = []string{
+var vmShellEnvUnsets = []string{
 	"SHIFT2EU_AGENTS_APP_ID",
 	"SHIFT2EU_AGENTS_APP_INSTALLATION_ID",
 	"SHIFT2EU_AGENTS_APP_KEY_FILE",
@@ -990,7 +990,7 @@ func TestMakeRulesFindsAVMShellEnvThatKeepsAName(t *testing.T) {
 	}
 }
 
-// vmShellEnvUnsetProblems returns one message per name of vmShellEnvUnsests the definition does not take out of the
+// vmShellEnvUnsetProblems returns one message per name of vmShellEnvUnsets the definition does not take out of the
 // environment, and nothing when it takes out all of them.
 func vmShellEnvUnsetProblems(definition string) []string {
 	unsets := map[string]struct{}{}
@@ -1010,7 +1010,7 @@ func vmShellEnvUnsetProblems(definition string) []string {
 
 	var problems []string
 
-	for _, name := range vmShellEnvUnsests {
+	for _, name := range vmShellEnvUnsets {
 		if _, ok := unsets[name]; !ok {
 			problems = append(problems, fmt.Sprintf("the definition %q does not run `env -u %s`, so every limactl call carries the name into the VM", definition, name))
 		}

@@ -12,6 +12,7 @@ package devenv_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -38,11 +39,11 @@ var telemetryKeyNotOfTheShape = []string{
 	"hcaik_ab c-marker",
 }
 
-// TestMakeVETelemetryKeyRefusesWhatTheCollectorCouldNotUse pins the check before the write (PRD #646 decision 5):
+// TestMakeVMTelemetryKeyRefusesWhatTheCollectorCouldNotUse pins the check before the write (PRD #646 decision 5):
 // a value that is missing, empty or not of an ingest key's shape stops the target before any limactl call, the
 // message says that nothing was written, and neither the output nor limactl's argv holds the value - a mistyped
 // value may be a real credential of something else.
-func TestMakeVETelemetryKeyRefusesWhatTheCollectorCouldNotUse(t *testing.T) {
+func TestMakeVMTelemetryKeyRefusesWhatTheCollectorCouldNotUse(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -111,11 +112,11 @@ func TestMakeVETelemetryKeyRefusesWhatTheCollectorCouldNotUse(t *testing.T) {
 	}
 }
 
-// TestMakeVETelemetryKeyWritesTheKeyOnStandardInput pins the delivery (PRD #646 decision 5): a good key travels
+// TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput pins the delivery (PRD #646 decision 5): a good key travels
 // as the one HONEYCOMB_API_KEY= line on standard input, never on limactl's command line, the VM side installs it
 // as root:otelcol, mode 0640, at /etc/shift2eu/otelcol.env through a temporary file beside it, and the output
 // names the file, says the value is not shown and sends the maintainer to make deck-restart.
-func TestMakeVETelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
+func TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 	t.Parallel()
 
 	sb := newSandbox(t)
@@ -193,12 +194,19 @@ func TestMakeVETelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 		{fragment: "0640", why: "the mode: the owner reads and writes, the group reads, no one else does"},
 		{fragment: "mktemp", why: "the temporary file, so a half-written key file never sits where the Collector reads"},
 		{fragment: "mv ", why: "the move of the temporary file into place"},
-		{fragment: "-L", why: "the refusal of a target or a folder that is a symlink, so a link cannot carry the write elsewhere"},
 	} {
 		if !strings.Contains(script, want.fragment) {
 			t.Errorf("the script make %s sends the VM holds no %q (%s), so the key would land with the wrong owner, group or mode, or a failed write would leave a broken file where the Collector reads it (PRD #646 decision 5)\n%s",
 				telemetryKeyTarget, want.fragment, want.why, script)
 		}
+	}
+
+	// The symlink refusal has to be a real test of the path, not the two letters in a message: `[ -L `, `[ ! -L `,
+	// `test -L` or `test ! -L` is what refuses a link, and a search for `-L` alone is satisfied by any word holding
+	// them, so the check would pass on a script that refuses nothing.
+	if !telemetrySymlinkTest.MatchString(script) {
+		t.Errorf("the script make %s sends the VM holds no symlink test of the target or its folder (want `[ -L `, `[ ! -L `, `test -L` or `test ! -L`), so a link at %s or a folder that is one can carry the write elsewhere, outside the one file the key belongs in (PRD #646 decision 5)\n%s",
+			telemetryKeyTarget, otelcolKeyFilePath, script)
 	}
 
 	for _, forbidden := range []string{"daemon.env", ".config/dot-agent-deck"} {
@@ -208,6 +216,11 @@ func TestMakeVETelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 		}
 	}
 }
+
+// telemetrySymlinkTest matches a real symlink test of a path in the VM-side script: `[ -L <path>`, `[ ! -L <path>`,
+// `test -L <path>` or `test ! -L <path>`. The two letters alone are no such test: a message that names a symlink,
+// or an `ls -L`, would satisfy a search for them and the refusal would go untested.
+var telemetrySymlinkTest = regexp.MustCompile(`(\[[ \t]+!?[ \t]*-L[ \t]|test[ \t]+(![ \t]+)?-L[ \t])`)
 
 // telemetryKeyVMScript returns the text of the script make vm-telemetry-key hands the VM, from the argv the fake
 // limactl recorded.

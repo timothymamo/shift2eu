@@ -235,19 +235,89 @@ func withoutComments(text string) string {
 
 // shellCommentStart returns where the shell's comment on one line begins, or -1 when the line has none: the first #
 // that starts a word, which is what makes the rest of the line a comment. A # inside a word - ${PARAM_x#v}, or a
-// fragment of a URL - is part of the word and hides nothing.
+// fragment of a URL - is part of the word and hides nothing; so is it after a character that ends the word without
+// whitespace, `;`, `&`, `|`, `(` or `)`, where the shell starts one.
 func shellCommentStart(line string) int {
 	for i := 0; i < len(line); i++ {
 		if line[i] != '#' {
 			continue
 		}
 
-		if i == 0 || line[i-1] == ' ' || line[i-1] == '\t' {
+		if i == 0 || strings.ContainsRune(" \t;&|()", rune(line[i-1])) {
 			return i
 		}
 	}
 
 	return -1
+}
+
+// TestShellCommentStart pins where withoutComments cuts a provisioning line: a # that starts a word begins the
+// shell's comment, wherever the word starts, and a # inside a word stays part of it, so a parameter expansion such
+// as ${PARAM_otelcolContribVersion#v} and a URL's fragment are code the checks must still read.
+func TestShellCommentStart(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		want int
+		why  string
+	}{
+		{
+			name: "no comment at all", line: `curl -fsSL -o "${tmp}/x.tar.gz" https://example.com/x`, want: -1,
+			why: "a line without a # is all code",
+		},
+		{
+			name: "the whole line is a comment", line: `# the pinned release's archive`, want: 0,
+			why: "a # at the line's start begins the comment",
+		},
+		{
+			name: "after a space", line: `curl -fsSL url # the release`, want: 15,
+			why: "whitespace ends the word, so the # starts a comment",
+		},
+		{
+			name: "after a tab", line: "curl\t# the release", want: 5,
+			why: "a tab ends the word as a space does",
+		},
+		{
+			name: "after an else branch's semicolon", line: `true;# the release`, want: 5,
+			why: "a ; ends the word, so the # after it is no part of one",
+		},
+		{
+			name: "after a background ampersand", line: `curl url&# the release`, want: 9,
+			why: "an & ends the word",
+		},
+		{
+			name: "after a pipe", line: `grep -q x|# the release`, want: 10,
+			why: "a | ends the word",
+		},
+		{
+			name: "after an opening parenthesis", line: `run(# the release`, want: 4,
+			why: "a ( ends the word",
+		},
+		{
+			name: "after a closing parenthesis", line: `run)# the release`, want: 4,
+			why: "a ) ends the word",
+		},
+		{
+			name: "a parameter expansion's #", line: `name="otelcol-contrib_${PARAM_otelcolContribVersion#v}_linux_amd64"`, want: -1,
+			why: "the # of ${word#pattern} belongs to the word, so the line is all code",
+		},
+		{
+			name: "a word holding a #", line: `curl https://example.com/x#fragment`, want: -1,
+			why: "a URL's fragment is no comment",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := shellCommentStart(tc.line); got != tc.want {
+				t.Errorf("shellCommentStart(%q) = %d, want %d: %s", tc.line, got, tc.want, tc.why)
+			}
+		})
+	}
 }
 
 // limaParam returns the value of the template's param name, without its quotes.

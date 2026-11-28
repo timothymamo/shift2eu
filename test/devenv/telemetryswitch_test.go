@@ -12,10 +12,12 @@ package devenv_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +45,26 @@ const (
 	// telemetryRestartFailEnv makes the fake systemctl's restart fail, as systemd's does when it cannot start the
 	// unit at all.
 	telemetryRestartFailEnv = "SHIFT2EU_TEST_RESTART_FAIL"
+
+	// telemetryCollectorBinEnv and telemetryCollectorConfigEnv are the variables the switch reads for the
+	// Collector's binary and its configuration, so a run validates a fake binary and a temporary configuration
+	// instead of /usr/local/bin/otelcol-contrib and /etc/shift2eu/otelcol.yaml.
+	telemetryCollectorBinEnv    = "SHIFT2EU_OTELCOL_BIN"
+	telemetryCollectorConfigEnv = "SHIFT2EU_OTELCOL_CONFIG"
+
+	// telemetryCollectorBinName is the Collector's binary, in the VM and as the fake below is named: the switch
+	// runs its `validate` on the configuration before it asks systemd for a restart.
+	telemetryCollectorBinName = "otelcol-contrib"
+
+	// telemetryValidateFailEnv makes the fake Collector binary's `validate` fail, as the Collector's own does when
+	// it refuses the configuration.
+	telemetryValidateFailEnv = "SHIFT2EU_TEST_VALIDATE_FAIL"
 )
+
+// telemetryValidateFailure is what the fake binary's `validate` writes to standard error when it refuses the
+// configuration, in the shape the Collector writes it: the switch's line may repeat it, and the maintainer reads
+// there what the configuration holds wrong.
+const telemetryValidateFailure = "the configuration is invalid: service::pipelines: the pipeline exp/tr does not exist"
 
 // telemetryJournalHint is what a failed run's output has to name: the journal of the unit, which is where the
 // Collector's own reason for not starting is.
@@ -99,8 +120,28 @@ fi
 exit 0
 `
 
+// telemetryFakeOtelcol stands in for the Collector's own binary: it records its argv and exits 0, except for
+// `validate`, which writes telemetryValidateFailure and exits 1 when telemetryValidateFailEnv is set, as the
+// Collector does when it refuses the configuration.
+const telemetryFakeOtelcol = `#!/bin/sh
+{
+  printf 'tool=` + telemetryCollectorBinName + `\n'
+  for a in "$@"; do printf 'arg=%s\n' "$a"; done
+} >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+if [ -n "${` + telemetryValidateFailEnv + `:-}" ]; then
+  for a in "$@"; do
+    if [ "$a" = validate ]; then
+      echo "` + telemetryValidateFailure + `" >&2
+      exit 1
+    fi
+  done
+fi
+exit 0
+`
+
 // telemetrySwitchHarness is one throwaway tree for a run of the switch: the fakes and their log, a HOME, the
-// drop-in directory under it, and the key file at a path only the run reaches.
+// drop-in directory under it, the key file at a path only the run reaches, and the fake Collector binary with the
+// configuration it validates.
 type telemetrySwitchHarness struct {
 	root      string
 	bin       string
@@ -110,11 +151,16 @@ type telemetrySwitchHarness struct {
 	dropinDir string
 	dropin    string
 
+	// otelcolBin is the fake Collector's binary, and otelcolConfig the configuration the switch hands its
+	// `validate`: both under the tree, so no run reaches /usr/local/bin/otelcol-contrib or /etc/shift2eu.
+	otelcolBin    string
+	otelcolConfig string
+
 	// extraEnv is what one case adds to the run's environment.
 	extraEnv map[string]string
 }
 
-// newTelemetrySwitchHarness builds the tree and the two fakes.
+// newTelemetrySwitchHarness builds the tree, the two fakes and the fake Collector.
 func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 	t.Helper()
 
@@ -127,6 +173,9 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 		log:       filepath.Join(root, "calls.log"),
 		keyFile:   filepath.Join(root, "etc", "shift2eu", "otelcol.env"),
 		dropinDir: filepath.Join(root, "home", ".config", "systemd", "user", "dot-agent-deck.service.d"),
+
+		otelcolBin:    filepath.Join(root, "bin", telemetryCollectorBinName),
+		otelcolConfig: filepath.Join(root, "etc", "shift2eu", "otelcol.yaml"),
 	}
 
 	h.dropin = filepath.Join(h.dropinDir, telemetryDropinName)
@@ -139,22 +188,28 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 
 	writeFileMode(t, filepath.Join(h.bin, "sudo"), []byte(telemetryFakeSudo), 0o700)
 	writeFileMode(t, filepath.Join(h.bin, "systemctl"), []byte(telemetryFakeSystemctl), 0o700)
+	writeFileMode(t, h.otelcolBin, []byte(telemetryFakeOtelcol), 0o700)
+	// The configuration the switch validates: the fake reads nothing of it, so its content only has to be there.
+	writeFileMode(t, h.otelcolConfig, []byte("receivers:\n  otlp: {}\n"), 0o644)
 
 	return h
 }
 
-// env is the environment one run gets: the fakes first on PATH, the harness's HOME and temporary directory, and
-// the two paths the script documents for its tests. The wait for the Collector is 0, so a run whose Collector
-// never comes up fails at once instead of waiting the switch's default.
+// env is the environment one run gets: the fakes first on PATH, the harness's HOME and temporary directory, the
+// two paths the script documents for its tests, the fake Collector and the configuration it validates, and the
+// two switches of the fakes. The wait for the Collector is 0, so a run whose Collector never comes up fails at
+// once instead of waiting the switch's default.
 func (h *telemetrySwitchHarness) env() map[string]string {
 	env := map[string]string{
-		"PATH":                     h.bin + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME":                     h.home,
-		"TMPDIR":                   filepath.Join(h.root, "tmp"),
-		telemetryKeyFileEnv:        h.keyFile,
-		telemetryDropinDirEnv:      h.dropinDir,
-		telemetryCollectorWaitEnv:  "0",
-		"SHIFT2EU_TEST_SWITCH_LOG": h.log,
+		"PATH":                      h.bin + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME":                      h.home,
+		"TMPDIR":                    filepath.Join(h.root, "tmp"),
+		telemetryKeyFileEnv:         h.keyFile,
+		telemetryDropinDirEnv:       h.dropinDir,
+		telemetryCollectorWaitEnv:   "0",
+		telemetryCollectorBinEnv:    h.otelcolBin,
+		telemetryCollectorConfigEnv: h.otelcolConfig,
+		"SHIFT2EU_TEST_SWITCH_LOG":  h.log,
 	}
 
 	for name, value := range h.extraEnv {
@@ -208,6 +263,107 @@ func (h *telemetrySwitchHarness) systemctlCalls(t *testing.T) [][]string {
 	t.Helper()
 
 	return invocations(h.callLog(t), "systemctl")
+}
+
+// telemetryRecordedCall is one invocation a fake recorded: the fake that ran and its argv, in the order it got it.
+type telemetryRecordedCall struct {
+	tool string
+	args []string
+}
+
+// telemetryRecordedCalls parses the fakes' shared log into the calls it holds, in the order they ran: the
+// Collector's validate and the systemctl calls are two different fakes, and one tool's invocations alone cannot
+// tell which of them ran first.
+func telemetryRecordedCalls(t *testing.T, log string) []telemetryRecordedCall {
+	t.Helper()
+
+	var (
+		calls  []telemetryRecordedCall
+		cur    telemetryRecordedCall
+		inCall bool
+	)
+
+	for _, line := range strings.Split(log, "\n") {
+		switch {
+		case strings.HasPrefix(line, "tool="):
+			if inCall {
+				calls = append(calls, cur)
+			}
+
+			cur, inCall = telemetryRecordedCall{tool: strings.TrimPrefix(line, "tool=")}, true
+		case inCall && strings.HasPrefix(line, "arg="):
+			cur.args = append(cur.args, strings.TrimPrefix(line, "arg="))
+		}
+	}
+
+	if inCall {
+		calls = append(calls, cur)
+	}
+
+	return calls
+}
+
+// telemetryCollectorValidatedAt returns where in the run the switch asked the Collector's own binary whether it
+// accepts the configuration - `<binary> validate --config <path>`, or --config=<path> - and -1 when it never did.
+func telemetryCollectorValidatedAt(calls []telemetryRecordedCall, config string) int {
+	for i, call := range calls {
+		if call.tool != telemetryCollectorBinName || !slices.Contains(call.args, "validate") {
+			continue
+		}
+
+		if slices.Contains(call.args, "--config") && slices.Contains(call.args, config) || slices.Contains(call.args, "--config="+config) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// telemetryCollectorValidatedThroughSudo reports whether a sudo call names the Collector's binary: the switch
+// validates the configuration as the VM user, before it asks sudo to restart the system unit, so a configuration
+// the Collector refuses never reaches systemd at all.
+func telemetryCollectorValidatedThroughSudo(calls []telemetryRecordedCall, bin string) bool {
+	for _, call := range calls {
+		if call.tool == "sudo" && slices.Contains(call.args, bin) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// telemetryCollectorRestartedAt returns where in the run the switch asked the system manager to (re)start the
+// Collector, and -1 when it did not.
+func telemetryCollectorRestartedAt(calls []telemetryRecordedCall) int {
+	for i, call := range calls {
+		if call.tool != "systemctl" {
+			continue
+		}
+
+		if !slices.Contains(call.args, "restart") && !slices.Contains(call.args, "start") {
+			continue
+		}
+
+		if slices.Contains(call.args, telemetryCollectorUnit) || slices.Contains(call.args, telemetryCollectorUnit+".service") {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// telemetryValidateFailureNamed reports whether one line of output names the configuration's validation: a line
+// that holds the Collector's own message or the word for what it did, and the path of the configuration it
+// refused. The switch's own failure line has to say which of the two failed - the unit or the configuration -
+// because the maintainer fixes the other one for each.
+func telemetryValidateFailureNamed(output, config string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, config) && strings.Contains(strings.ToLower(line), "validat") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // telemetryCollectorCalled reports whether one recorded call runs `systemctl <verb>` on the Collector, through
@@ -340,6 +496,8 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		collectorDown bool
 		// restartFails makes the fake systemctl's restart fail, as systemd's does when it cannot start the unit.
 		restartFails bool
+		// validateFails makes the fake Collector's own validate refuse the configuration, as the Collector does.
+		validateFails bool
 		// wantFailure says whether the run has to exit non-zero.
 		wantFailure bool
 		why         string
@@ -363,19 +521,30 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			name:          "the key file is there and the Collector does not stay up",
 			keyFile:       true,
 			startCalled:   true,
+			priorDropin:   true,
 			collectorDown: true,
 			wantFailure:   true,
 			wantDropin:    false,
-			why:           "a Collector whose restart did not bring it up leaves nothing listening on the loopback, so the switch must fail and leave the deck's telemetry.conf unwritten: a drop-in written then points the deck and every agent at an address that answers nothing (PRD #646 decision 4, M1.1)",
+			why:           "a Collector whose restart did not bring it up leaves nothing listening on the loopback, so the switch must fail, remove the drop-in an earlier run left and leave the deck's telemetry.conf unwritten: a drop-in written then points the deck and every agent at an address that answers nothing (PRD #646 decision 4, M1.1)",
 		},
 		{
 			name:         "the key file is there and the Collector's restart fails",
 			keyFile:      true,
 			startCalled:  true,
+			priorDropin:  true,
 			restartFails: true,
 			wantFailure:  true,
 			wantDropin:   false,
-			why:          "a restart systemd reports as failed leaves no Collector on the loopback, so the switch must fail and leave the deck's telemetry.conf unwritten, and the unit must not be left to Restart=on-failure (PRD #646 decision 4, M1.1)",
+			why:          "a restart systemd reports as failed leaves no Collector on the loopback, so the switch must fail, remove the drop-in an earlier run left and leave the deck's telemetry.conf unwritten, and the unit must not be left to Restart=on-failure (PRD #646 decision 4, M1.1)",
+		},
+		{
+			name:          "the key file is there and the Collector's own validate refuses the configuration",
+			keyFile:       true,
+			priorDropin:   true,
+			validateFails: true,
+			wantFailure:   true,
+			wantDropin:    false,
+			why:           "a configuration the Collector itself refuses leaves nothing that could run on the loopback, so the switch must fail before it restarts the unit, remove the drop-in an earlier run left, say which check refused it and leave telemetry.conf unwritten: a restart would only leave the unit failed, and the deck's drop-in then points at an address that answers nothing (PRD #646 decision 4, M1.1)",
 		},
 	}
 
@@ -395,6 +564,10 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			if tc.restartFails {
 				h.extraEnv = map[string]string{telemetryRestartFailEnv: "1"}
+			}
+
+			if tc.validateFails {
+				h.extraEnv = map[string]string{telemetryValidateFailEnv: "1"}
 			}
 
 			// An earlier run's drop-in: the switch either rewrites it or removes it, and a removal that left it
@@ -417,6 +590,30 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			sudo := h.sudoCalls(t)
 			systemctl := h.systemctlCalls(t)
+			calls := telemetryRecordedCalls(t, h.callLog(t))
+
+			// The configuration is validated by the Collector's own binary before systemd is asked for anything: a
+			// configuration the Collector refuses leaves a unit that exits at once, and the switch's answer to that
+			// is to stop the unit and write no drop-in. The validation runs as the VM user - not through sudo, which
+			// is the one way to the system manager - so it reports on the configuration and touches no unit.
+			if tc.keyFile {
+				validateAt := telemetryCollectorValidatedAt(calls, h.otelcolConfig)
+				if validateAt < 0 {
+					t.Errorf("dev/telemetry-switch.sh ran no `%s validate --config %s` although the key file is there, so a configuration the Collector refuses is found only after the unit was restarted: the switch must validate first and then start, not restart a unit on a configuration it could have refused (PRD #646 decision 4, M1.1)\nrecorded calls: %v",
+						h.otelcolBin, h.otelcolConfig, calls)
+				} else if restartAt := telemetryCollectorRestartedAt(calls); restartAt >= 0 && validateAt > restartAt {
+					t.Errorf("dev/telemetry-switch.sh validates the Collector's configuration after it restarted the unit (the validate ran at call %d, the restart at call %d): the restart is what runs a configuration the Collector would refuse, and systemd then reports only that it started (PRD #646 decision 4, M1.1)\nrecorded calls: %v",
+						validateAt, restartAt, calls)
+				}
+
+				if telemetryCollectorValidatedThroughSudo(calls, h.otelcolBin) {
+					t.Errorf("dev/telemetry-switch.sh runs the Collector's own validate through sudo: the switch validates the configuration as the VM user, which is enough to read it and accounts for no unit change, while sudo is what asks the system manager for one (PRD #646 decision 4, M1.1)\nrecorded calls: %v",
+						calls)
+				}
+			} else if telemetryCollectorValidatedAt(calls, h.otelcolConfig) >= 0 {
+				t.Errorf("dev/telemetry-switch.sh ran the Collector's own validate although the key file is gone: switching telemetry off must reach no binary, no configuration and no key file, or a VM whose Collector or configuration is missing cannot be switched off at all, and the drop-in an earlier run left stays in place (PRD #646 decision 4, M1.1)\nrecorded calls: %v",
+					calls)
+			}
 
 			switch {
 			case tc.startCalled && !telemetryCollectorCalled(sudo, "restart") && !telemetryCollectorCalled(sudo, "start"):
@@ -428,8 +625,8 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			}
 
 			if !tc.startCalled && telemetryCollectorCalled(sudo, "restart") {
-				t.Errorf("dev/telemetry-switch.sh restarted %s although the key file is gone: it must run no restart of the Collector, which would also start it again\nsudo calls: %v",
-					telemetryCollectorUnit, sudo)
+				t.Errorf("dev/telemetry-switch.sh restarted %s although nothing may start it here: %s\nsudo calls: %v",
+					telemetryCollectorUnit, tc.why, sudo)
 			}
 
 			// A restart that returned says only that systemd started the unit, not that it stayed up: a Collector
@@ -445,15 +642,26 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			// A Collector the switch found failed has to be stopped, not left failed: the unit restarts on failure
 			// every RestartSec, so a Collector that refuses its own configuration crash-loops under
 			// Restart=on-failure, and each attempt writes the reason to the journal (PRD #646 decision 4, M1.1).
+			// The validate's own refusal is the same failure one step earlier: the unit was never restarted, so there
+			// is no call that showed it failed, and a stop keeps Restart=on-failure from starting it on the
+			// configuration it refuses.
 			if tc.wantFailure {
-				failedVerb := "is-active"
-				if tc.restartFails {
-					failedVerb = "restart"
-				}
+				switch {
+				case tc.validateFails:
+					if !telemetryCollectorCalled(sudo, "stop") {
+						t.Errorf("dev/telemetry-switch.sh ran no `sudo systemctl stop %s` (or %s.service) after the Collector's own validate refused the configuration, so a unit a former run left failed is started again by Restart=on-failure every RestartSec and crash-loops on the configuration it refuses (PRD #646 decision 4, M1.1)\nsudo calls: %v\nsystemctl calls: %v",
+							telemetryCollectorUnit, telemetryCollectorUnit, sudo, systemctl)
+					}
+				default:
+					failedVerb := "is-active"
+					if tc.restartFails {
+						failedVerb = "restart"
+					}
 
-				if !telemetryCollectorStoppedAfter(sudo, failedVerb) {
-					t.Errorf("dev/telemetry-switch.sh ran no `sudo systemctl stop %s` (or %s.service) after the `%s` that showed the Collector failed, so the unit stays failed and Restart=on-failure starts it again every RestartSec: a Collector that refuses its configuration then crash-loops (PRD #646 decision 4, M1.1)\nsudo calls: %v\nsystemctl calls: %v",
-						telemetryCollectorUnit, telemetryCollectorUnit, failedVerb, sudo, systemctl)
+					if !telemetryCollectorStoppedAfter(sudo, failedVerb) {
+						t.Errorf("dev/telemetry-switch.sh ran no `sudo systemctl stop %s` (or %s.service) after the `%s` that showed the Collector failed, so the unit stays failed and Restart=on-failure starts it again every RestartSec: a Collector that refuses its configuration then crash-loops (PRD #646 decision 4, M1.1)\nsudo calls: %v\nsystemctl calls: %v",
+							telemetryCollectorUnit, telemetryCollectorUnit, failedVerb, sudo, systemctl)
+					}
 				}
 			}
 
@@ -506,40 +714,174 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 				t.Errorf("the switch's output or the calls it made hold the key file's content: the switch tests that the file exists and never reads it, so the key cannot reach a log (CLAUDE.md rule 3, PRD #646 decision 5)")
 			}
 
-			if tc.wantFailure && !strings.Contains(stdout+stderr, telemetryJournalHint) {
+			if tc.wantFailure && !tc.validateFails && !strings.Contains(stdout+stderr, telemetryJournalHint) {
 				t.Errorf("dev/telemetry-switch.sh failed without naming `%s` in its output, so the maintainer reads no reason the Collector stayed down (PRD #646 decision 4, M1.1)\nstdout:\n%s\nstderr:\n%s",
 					telemetryJournalHint, stdout, stderr)
+			}
+
+			// A validate that refused the configuration is no unit failure: the journal is empty, so the switch's
+			// line has to name the configuration and the check that refused it, or the maintainer restarts a unit that
+			// is not what is broken (PRD #646 decision 4, M1.1).
+			if tc.validateFails && !telemetryValidateFailureNamed(stdout+stderr, h.otelcolConfig) {
+				t.Errorf("dev/telemetry-switch.sh failed on the Collector's own validate without a line naming it: a line of its output has to say that the configuration %s failed validation, so the maintainer fixes the configuration rather than the unit (PRD #646 decision 4, M1.1)\nstdout:\n%s\nstderr:\n%s",
+					h.otelcolConfig, stdout, stderr)
 			}
 		})
 	}
 }
 
 // TestTelemetrySwitchNeverReadsTheKeyFile pins the narrowing that keeps the key in one process (PRD #646
-// decisions 2 and 5): the switch asks whether the file is there, so no line that names it runs a program that
-// prints or sources it.
+// decisions 2 and 5): the switch asks whether the file is there, so no line that names it - nor one that expands a
+// variable assigned from such a line - runs a program that prints, sources or redirects it.
 func TestTelemetrySwitchNeverReadsTheKeyFile(t *testing.T) {
 	t.Parallel()
 
-	text := readRepoFile(t, telemetrySwitchScriptPath)
+	for _, problem := range telemetryKeyFileReadProblems(readRepoFile(t, telemetrySwitchScriptPath)) {
+		t.Errorf("%s %s", telemetrySwitchScriptPath, problem)
+	}
+}
 
-	for i, line := range strings.Split(text, "\n") {
-		code := line
+// TestTelemetryKeyFileReadProblemsBites pins the two ways a run reaches the key file, each with a synthetic script:
+// the line that names the file, which the check has always read, and the line that expands the variable the path
+// was assigned to - `cat "$key"` reads the same file as `cat /etc/shift2eu/otelcol.env`, so a check that read only
+// the lines naming the path would pass a switch that prints the key through a variable. The row after them is the
+// shape the switch has, and the last a variable that holds no path to the key at all.
+func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
+	t.Parallel()
 
-		if hash := strings.Index(code, "#"); hash >= 0 {
-			code = code[:hash]
+	cases := []struct {
+		name   string
+		script string
+		want   bool
+		why    string
+	}{
+		{
+			name:   "the line that names the key file reads it",
+			script: "cat /etc/shift2eu/otelcol.env\n",
+			want:   true,
+			why:    "the path is the one the file lives at, so the check has to read that line",
+		},
+		{
+			name:   "the variable the path was assigned to reads it",
+			script: "key=\"${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}\"\ncat \"$key\"\n",
+			want:   true,
+			why:    "the same file, reached through the variable the switch's own assignment names",
+		},
+		{
+			name:   "a variable assigned from that variable reads it too",
+			script: "key=\"${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}\"\npath=\"${key}\"\ngrep -n . \"${path}\"\n",
+			want:   true,
+			why:    "a script that renames the path in one more step keeps the key on the same lines",
+		},
+		{
+			name:   "the shape the switch has: the variable tested for its existence only",
+			script: "key_file=\"${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}\"\nif [ -f \"${key_file}\" ]; then :; fi\n",
+			why:    "the switch must be able to ask whether the file is there without being refused",
+		},
+		{
+			name:   "a variable that holds no path to the key",
+			script: "dropin=\"${HOME}/telemetry.conf\"\ncat \"${dropin}\"\n",
+			why:    "a script reads its drop-in, and the check may not refuse every variable it holds",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := telemetryKeyFileReadProblems(tc.script)
+
+			switch {
+			case tc.want && len(problems) == 0:
+				t.Errorf("telemetryKeyFileReadProblems reports nothing for a script that reads the key file (%s), so the check that keeps the key in one process does not bite:\n%s",
+					tc.why, tc.script)
+			case !tc.want && len(problems) > 0:
+				t.Errorf("telemetryKeyFileReadProblems reports %v for a script that reads no key file (%s): the check would refuse a legitimate switch (PRD #646 decisions 2 and 5)\n%s",
+					problems, tc.why, tc.script)
+			}
+		})
+	}
+}
+
+// telemetryKeyFileReads are the programs and redirects that read a file: the switch may test that the key file is
+// there, and nothing that prints, sources or redirects it (CLAUDE.md rule 3, PRD #646 decisions 2 and 5).
+var telemetryKeyFileReads = []string{"cat ", "head ", "tail ", "grep ", "sed ", "awk ", "source ", "read ", ". ", "<", ">"}
+
+// telemetryAssignedVariable matches a shell line that assigns a variable, and returns the name.
+var telemetryAssignedVariable = regexp.MustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=`)
+
+// telemetryKeyFileReadProblems returns one message per line of a switch script that runs a program on the key file:
+// a line that names it, and a line that expands a variable assigned from such a line, so `cat "$key"` is refused
+// as `cat /etc/shift2eu/otelcol.env` is. A variable is taken from every assignment on a line that names the file or
+// its variable, and from every assignment on a line that expands one of those: a script that builds the path in
+// more than one step carries the key along with it.
+func telemetryKeyFileReadProblems(text string) []string {
+	lines := make([]string, 0, strings.Count(text, "\n")+1)
+
+	for _, line := range strings.Split(text, "\n") {
+		if hash := strings.Index(line, "#"); hash >= 0 {
+			line = line[:hash]
 		}
 
-		if !strings.Contains(code, "otelcol.env") && !strings.Contains(code, telemetryKeyFileEnv) {
+		lines = append(lines, line)
+	}
+
+	// keyVariables holds the variables whose value is the key file's path, until the list stops growing.
+	keyVariables := map[string]struct{}{}
+
+	for grown := true; grown; {
+		grown = false
+
+		for _, line := range lines {
+			name := telemetryAssignedVariable.FindStringSubmatch(line)
+			if name == nil {
+				continue
+			}
+
+			if _, known := keyVariables[name[1]]; known {
+				continue
+			}
+
+			if !strings.Contains(line, "otelcol.env") && !strings.Contains(line, telemetryKeyFileEnv) && !telemetryExpandsVariable(line, keyVariables) {
+				continue
+			}
+
+			keyVariables[name[1]] = struct{}{}
+
+			grown = true
+		}
+	}
+
+	var problems []string
+
+	for i, line := range lines {
+		if !strings.Contains(line, "otelcol.env") && !strings.Contains(line, telemetryKeyFileEnv) && !telemetryExpandsVariable(line, keyVariables) {
 			continue
 		}
 
-		for _, verb := range []string{"cat ", "head ", "tail ", "grep ", "sed ", "awk ", "source ", "read ", ". ", "<", ">"} {
-			if strings.Contains(code, verb) {
-				t.Errorf("%s line %d runs %q on a line that names the key file or its variable: %q. The switch may only test that the file exists; anything that prints, sources or redirects it puts the Honeycomb ingest key in a log, a pane or a process's arguments (CLAUDE.md rule 3, PRD #646 decisions 2 and 5)",
-					telemetrySwitchScriptPath, i+1, strings.TrimSpace(verb), strings.TrimSpace(line))
+		for _, read := range telemetryKeyFileReads {
+			if strings.Contains(line, read) {
+				problems = append(problems, fmt.Sprintf("line %d runs %q on a line that names the key file, or expands a variable that does: %q. The switch may only test that the file exists; anything that prints, sources or redirects it puts the Honeycomb ingest key in a log, a pane or a process's arguments (CLAUDE.md rule 3, PRD #646 decisions 2 and 5)",
+					i+1, strings.TrimSpace(read), strings.TrimSpace(line)))
+
+				break
 			}
 		}
 	}
+
+	return problems
+}
+
+// telemetryExpandsVariable reports whether the line expands one of the variables, in any of the forms a shell reads
+// them in: `$name`, `${name}`, `${name:-...}` and `${name:+...}` all start with `$name` or `${name`.
+func telemetryExpandsVariable(line string, names map[string]struct{}) bool {
+	for name := range names {
+		if strings.Contains(line, "$"+name) || strings.Contains(line, "${"+name) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // TestTelemetryContentSwitchesStayUnset scans the provisioning, the switch and the Collector's configuration for
