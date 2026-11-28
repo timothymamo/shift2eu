@@ -106,7 +106,7 @@ func BodyBottom() int { return bodyBottom }
 
 // BodyFootGap is the distance from a page's footer rule up to the document's
 // bottom edge, in points, as report.render draws both: the rule sits ruleGap/2
-// above footerTop and the body's edge ruleGap+bodyGap below it, so the gap is
+// above footerTop and the body's edge ruleGap+bodyGap above it, so the gap is
 // the rest of the rule's gap and the body's gap (layout.go's ruleGap and
 // bodyGap). It is 17 pt today, and it follows the layout when either gap changes.
 func BodyFootGap() int { return bodyBottom - (footerTop + ruleGap/2) }

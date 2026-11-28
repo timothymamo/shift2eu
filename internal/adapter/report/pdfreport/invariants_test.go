@@ -1122,7 +1122,7 @@ func headingLeadOn(page *pdfPage, line pdfRunLine) int {
 
 // bodyFootGap is the distance from the footer rule pageBand measures up to the
 // body's own bottom edge, in points, as the layout draws both: the rule sits
-// ruleGap/2 above the footer's top and the body's edge ruleGap+bodyGap below it,
+// ruleGap/2 above the footer's top and the body's edge ruleGap+bodyGap above it,
 // so the gap is the rest of the rule's gap and the body's gap (layout.go's
 // ruleGap and bodyGap), 6 - 3 + 14 pt today. The version line's own height moves
 // the rule and the body's edge together, so the gap does not depend on it.
