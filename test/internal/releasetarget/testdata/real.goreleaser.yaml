@@ -19,7 +19,7 @@ builds:
     ldflags:
       - -s -w
       - -X github.com/timothymamo/shift2eu/internal/version.version={{ .Version }}
-      - -X github.com/timothymamo/shift2eu/internal/version.commit={{ .ShortCommit }}
+      - -X github.com/timothymamo/shift2eu/internal/version.commit={{ slice .FullCommit 0 12 }}
       - -X github.com/timothymamo/shift2eu/internal/version.date={{ .Date }}
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
