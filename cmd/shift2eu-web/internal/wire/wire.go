@@ -2,8 +2,7 @@ package wire
 
 import (
 	"github.com/timothymamo/shift2eu/internal/adapter/report/htmlreport"
-	"github.com/timothymamo/shift2eu/internal/adapter/report/jsonreport"
-	"github.com/timothymamo/shift2eu/internal/adapter/report/markdown"
+	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
 	"github.com/timothymamo/shift2eu/internal/adapter/source/inventoryfile"
 	"github.com/timothymamo/shift2eu/internal/adapter/target/ovhcloud"
 	"github.com/timothymamo/shift2eu/internal/adapter/target/scaleway"
@@ -25,21 +24,15 @@ func Deps() web.Deps {
 			"scaleway": func() analysis.CatalogSource { return scaleway.New() },
 			"upcloud":  func() analysis.CatalogSource { return upcloud.New() },
 		},
-		Markdown: web.Format{
-			NewReporter:           func(int) analysis.Reporter { return markdown.New() },
-			NewComparisonReporter: func(int) analysis.ComparisonReporter { return markdown.New() },
-		},
-		JSON: web.Format{
-			NewReporter: func(schemaVersion int) analysis.Reporter {
-				return jsonreport.New(schemaVersion)
-			},
-			NewComparisonReporter: func(schemaVersion int) analysis.ComparisonReporter {
-				return jsonreport.New(schemaVersion)
-			},
+		// web.Version is version.String(), the line cmd/shift2eu gives its PDF
+		// reporter, so the page's PDF names the same build as the CLI's.
+		PDF: web.Format{
+			NewReporter:           func() analysis.Reporter { return pdfreport.New(web.Version()) },
+			NewComparisonReporter: func() analysis.ComparisonReporter { return pdfreport.New(web.Version()) },
 		},
 		HTML: web.Format{
-			NewReporter:           func(int) analysis.Reporter { return htmlreport.New() },
-			NewComparisonReporter: func(int) analysis.ComparisonReporter { return htmlreport.New() },
+			NewReporter:           func() analysis.Reporter { return htmlreport.New() },
+			NewComparisonReporter: func() analysis.ComparisonReporter { return htmlreport.New() },
 		},
 	}
 }
