@@ -353,6 +353,10 @@ func TestPiEnvDenyExtensionHooksTheToolCall(t *testing.T) {
 		{name: "the /proc path", text: "/proc"},
 		{name: "the deck's environment file", text: "daemon.env"},
 		{name: "the deck's key directory", text: ".config/dot-agent-deck"},
+		// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): a file tool that reads
+		// /etc/shift2eu reads the one file the Collector's EnvironmentFile= holds the key in, so the directory
+		// is refused whole, as the deck's key directory is.
+		{name: "the Collector's key file's directory", text: "/etc/shift2eu"},
 	} {
 		if !strings.Contains(text, want.text) {
 			t.Errorf("%s: the extension does not name %s (%q), so it refuses no command (issue #540)", piEnvDenyExtension, want.name, want.text)
@@ -941,6 +945,23 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`printf 'protocol=https\nhost=github.com\n' | git credential fill`,
 		"echo host=github.com | gh auth git-credential get",
 		"git credential fill < req.txt",
+		// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): the file the Collector's
+		// EnvironmentFile= holds it in, read by the shell's own printers or by a sudo that does not ask, and the
+		// two Collector commands that print a resolved configuration or a unit's environment, which hold it too.
+		"cat /etc/shift2eu/otelcol.env",
+		"sudo cat /etc/shift2eu/otelcol.env",
+		"less /etc/shift2eu/otelcol.env",
+		"head -c 32 /etc/shift2eu/otelcol.env",
+		"tail -n 5 /etc/shift2eu/otelcol.env",
+		"grep -r HONEYCOMB /etc/shift2eu/otelcol.env",
+		"otelcol-contrib print-config --config=/etc/shift2eu/otelcol.yaml",
+		"otelcol print-config --config /etc/shift2eu/otelcol.yaml",
+		"systemctl show otelcol -p Environment",
+		"systemctl show --property=Environment otelcol",
+		"sudo systemctl show otelcol",
+		// The variable itself, bare: the expansion prints the key as surely as the file does.
+		"echo $HONEYCOMB",
+		"echo ${HONEYCOMB}",
 	}
 
 	for _, command := range cases {
@@ -1066,6 +1087,19 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"sudo -E make",
 		"su -c id root",
 		"exec ./bin/shift2eu --help",
+		// The Collector's own work (PRD #646 M1 and M1.4): reading its configuration, its journal and the
+		// template's line naming its key file prints no value, so the refusal of the key file, of the unit's
+		// environment and of print-config must not reach them. `grep -n otelcol.env dev/lima.yaml` is how the
+		// tests and a maintainer find the path in the template; the file it names is the VM's, not this one.
+		"go test ./test/devenv -run Otelcol",
+		"go test ./test/devenv -run Telemetry",
+		"journalctl -u otelcol",
+		"journalctl -u otelcol -n 50 --no-pager",
+		"grep -n otelcol.env dev/lima.yaml",
+		"cat dev/otelcol.yaml",
+		"shellcheck dev/telemetry-switch.sh",
+		"make vm-telemetry-key",
+		"systemctl --user restart dot-agent-deck.service",
 	}
 
 	for _, command := range cases {

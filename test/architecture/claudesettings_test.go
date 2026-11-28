@@ -222,6 +222,26 @@ var claudeProjectEnvDeny = []string{
 	// commands that only read configuration or push a branch stay allowed.
 	"Bash(*git credential fill*)",
 	"Bash(*gh auth git-credential*)",
+	// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): it lives in
+	// /etc/shift2eu/otelcol.env on the VM, one process reads it, and every agent runs the trim list without it.
+	// The directory is refused whole, as /proc is, because a walk of it reads whichever file is there now; the
+	// shell verbs that print a file are refused on the file itself, while a command that only names the path
+	// (grep of dev/lima.yaml, the tests, provisioning) stays allowed, as do journalctl and a test run naming
+	// the Collector. `$HONEYCOMB*` is the variable's expansion, and the Collector's own subcommands that print
+	// a resolved configuration or a unit's environment are refused with it: print-config resolves the key into
+	// the output, and `systemctl show` prints the EnvironmentFile's values.
+	"Read(//etc/shift2eu/**)",
+	"Bash(*cat */etc/shift2eu/otelcol.env*)",
+	"Bash(*less */etc/shift2eu/otelcol.env*)",
+	"Bash(*head */etc/shift2eu/otelcol.env*)",
+	"Bash(*tail */etc/shift2eu/otelcol.env*)",
+	"Bash(*grep */etc/shift2eu/otelcol.env*)",
+	"Bash(*sudo */etc/shift2eu/otelcol.env*)",
+	"Bash(*$HONEYCOMB*)",
+	"Bash(*${HONEYCOMB*)",
+	"Bash(*otelcol* print-config*)",
+	"Bash(*systemctl show otelcol*)",
+	"Bash(*systemctl show *otelcol*)",
 	"Read(//proc)",
 	"Read(//proc/**)",
 	"Read(//proc/**/environ)",

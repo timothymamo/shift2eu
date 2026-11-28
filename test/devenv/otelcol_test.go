@@ -1,0 +1,530 @@
+// Pins the local OpenTelemetry Collector of PRD #646 milestone 1 in dev/lima.yaml (issue #646): the
+// otelcol-contrib release pinned by version and by a SHA-256 per architecture, each with its Renovate
+// comment, the checksum checked before the archive is extracted (decision 10), the dedicated system user the
+// service runs as (decision 2), the configuration dev/otelcol.yaml installed byte for byte, the on/off switch
+// dev/telemetry-switch.sh installed byte for byte, the system unit that runs the installed Collector, the key
+// file provisioning never writes (decisions 4 and 5), and the port forward that keeps a process on the Mac
+// from writing into the Honeycomb environment through the VM's key (decision 9).
+//
+// The tests read dev/lima.yaml and dev/otelcol.yaml only: no Collector is installed, no Honeycomb account is
+// reached and no key is read (CLAUDE.md rules 2 and 3).
+package devenv_test
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The Collector's paths in the repository and in the VM, as PRD #646's decisions fix them.
+const (
+	otelcolConfigRepoPath  = "dev/otelcol.yaml"
+	otelcolSwitchRepoPath  = "dev/telemetry-switch.sh"
+	otelcolInstalledConfig = "/etc/shift2eu/otelcol.yaml"
+	otelcolInstalledSwitch = "/usr/local/lib/shift2eu/telemetry/telemetry-switch.sh"
+	otelcolKeyFilePath     = "/etc/shift2eu/otelcol.env"
+	otelcolServiceUnit     = "otelcol.service"
+	otelcolSystemUser      = "otelcol"
+	otelcolRenovateDepName = "open-telemetry/opentelemetry-collector-releases"
+)
+
+// otelcolVersionShape is the shape of the release tag the version param holds: otelcol-contrib's releases are
+// plain semantic versions with a leading v.
+var otelcolVersionShape = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// otelcolDigestShape is the shape of the SHA-256 the two architecture params hold: 64 lowercase hex digits.
+var otelcolDigestShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// limaParamEntry is one entry of dev/lima.yaml's param: block: its name, its value without the quotes, the
+// comment line directly above it (empty for a param without one) and the entry's line number.
+type limaParamEntry struct {
+	name    string
+	value   string
+	comment string
+	line    int
+}
+
+// limaParamEntries returns every entry of the template's top-level param: block, in the order the template
+// writes them, with the comment line directly above each one, which is where Renovate's annotation sits
+// (CLAUDE.md rule 7).
+func limaParamEntries(t *testing.T, template string) []limaParamEntry {
+	t.Helper()
+
+	lines := strings.Split(template, "\n")
+
+	start := slices.Index(lines, "param:")
+	if start < 0 {
+		t.Fatalf("%s has no top-level param: block, so no tool version is pinned there (PRD #646 decision 10)", limaTemplateRepoPath)
+	}
+
+	var entries []limaParamEntry
+
+	for i := start + 1; i < len(lines); i++ {
+		line := lines[i]
+
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+
+		if !strings.HasPrefix(line, "  ") {
+			break
+		}
+
+		match := limaParamValue.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+
+		entry := limaParamEntry{name: match[1], value: strings.TrimSpace(match[2]), line: i + 1}
+
+		if i > start+1 {
+			above := strings.TrimSpace(lines[i-1])
+			if strings.HasPrefix(above, "#") {
+				entry.comment = above
+			}
+		}
+
+		entries = append(entries, entry)
+	}
+
+	return entries
+}
+
+// otelcolParamWithComment returns the one entry of the param: block whose comment line directly above it holds
+// every fragment wanted, and fails the test when there is none or more than one.
+func otelcolParamWithComment(t *testing.T, entries []limaParamEntry, why string, wanted ...string) limaParamEntry {
+	t.Helper()
+
+	var found []limaParamEntry
+
+	for _, entry := range entries {
+		holds := true
+
+		for _, want := range wanted {
+			if !strings.Contains(entry.comment, want) {
+				holds = false
+
+				break
+			}
+		}
+
+		if holds {
+			found = append(found, entry)
+		}
+	}
+
+	switch len(found) {
+	case 1:
+		return found[0]
+	case 0:
+		t.Fatalf("%s: no param of dev/lima.yaml has a line holding %s directly above it (%s): the pin needs the Renovate comment on the line above it, or nothing bumps it (CLAUDE.md rule 7)",
+			limaTemplateRepoPath, strings.Join(wanted, " "), why)
+	default:
+		t.Fatalf("%s: %d params have a line holding %s directly above them, want exactly one (%s)",
+			limaTemplateRepoPath, len(found), strings.Join(wanted, " "), why)
+	}
+
+	return limaParamEntry{}
+}
+
+// TestLimaTemplatePinsTheCollector pins the install of otelcol-contrib (PRD #646 decisions 2 and 10): a param
+// for the release, a param for the release's SHA-256 per architecture, all three with the Renovate annotation
+// that keeps them moving together, and a provisioning step that checks the digest before it extracts.
+func TestLimaTemplatePinsTheCollector(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+	entries := limaParamEntries(t, template)
+
+	version := otelcolParamWithComment(t, entries,
+		"the otelcol-contrib release the VM installs",
+		"datasource=github-releases", "depName="+otelcolRenovateDepName)
+
+	if !otelcolVersionShape.MatchString(version.value) {
+		t.Errorf("%s line %d: %s = %q is no release tag: otelcol-contrib's releases are v<major>.<minor>.<patch> (PRD #646 decision 10)",
+			limaTemplateRepoPath, version.line, version.name, version.value)
+	}
+
+	if version.value == "" {
+		return
+	}
+
+	digests := make([]limaParamEntry, 0, 2)
+
+	for _, arch := range []string{"amd64", "arm64"} {
+		digest := otelcolParamWithComment(t, entries,
+			"the SHA-256 of otelcol-contrib_"+version.value+"_linux_"+arch+".tar.gz",
+			"datasource=github-release-attachments", "depName="+otelcolRenovateDepName, "digestVersion="+version.value)
+
+		if !otelcolDigestShape.MatchString(digest.value) {
+			t.Errorf("%s line %d: %s = %q is no SHA-256: 64 lowercase hex digits, as gh's, cosign's and shellcheck's pins are (PRD #646 decision 10, ADR 0017). A digest left behind when the version moved has to fail provisioning, not install an unverified archive",
+				limaTemplateRepoPath, digest.line, digest.name, digest.value)
+		}
+
+		digests = append(digests, digest)
+	}
+
+	step, ok := otelcolInstallStep(t, template, version, digests)
+	if !ok {
+		t.Fatalf("%s: no provisioning step downloads otelcol-contrib_<%s>_linux_<arch>.tar.gz and checks it against both %s and %s before it extracts: the version and the digests have to be checked together, or the archive is installed unverified (PRD #646 decision 10, ADR 0017)",
+			limaTemplateRepoPath, version.name, digests[0].name, digests[1].name)
+	}
+
+	code := withoutComments(step.text())
+
+	for _, want := range []struct {
+		fragment string
+		why      string
+	}{
+		{"otelcol-contrib_", "the release's asset name"},
+		{"_linux_", "the asset's per-architecture suffix"},
+		{".tar.gz", "the release's archive"},
+		{"${PARAM_" + version.name + "}", "the pinned version, read as a param"},
+		{"dpkg --print-architecture", "the guest's architecture, which picks the digest"},
+	} {
+		if !strings.Contains(code, want.fragment) {
+			t.Errorf("%s step %d: the step that installs otelcol-contrib holds no %q (%s), so it installs something other than the pinned release (PRD #646 decision 10)",
+				limaTemplateRepoPath, step.header, want.fragment, want.why)
+		}
+	}
+
+	if !otelcolVerifiesBeforeExtracting(code) {
+		t.Errorf("%s step %d: the step that installs otelcol-contrib names no checksum check that runs before it extracts the archive (want `check_pinned_sha256`, as gh, cosign and shellcheck use, or `sha256sum --check` followed by `tar`): an archive whose digest was not checked is not the release this repository reviewed (PRD #646 decision 10, ADR 0017)\n%s",
+			limaTemplateRepoPath, step.header, code)
+	}
+
+	useradd := ""
+	for _, line := range limaProvisionCodeLines(t, template) {
+		if strings.Contains(line, "useradd") && strings.Contains(line, otelcolSystemUser) {
+			useradd = line
+
+			break
+		}
+	}
+
+	if useradd == "" {
+		t.Errorf("%s: no provisioning line creates the %s system user, so the Collector would run as the VM user, whose files and environment every agent shares (PRD #646 decision 2)",
+			limaTemplateRepoPath, otelcolSystemUser)
+	} else {
+		if !strings.Contains(useradd, "--system") && !strings.Contains(useradd, " -r ") {
+			t.Errorf("%s creates %s with %q, which does not make it a system account: the account exists for one service, has no aging and no home (PRD #646 decision 2)",
+				limaTemplateRepoPath, otelcolSystemUser, useradd)
+		}
+
+		if !strings.Contains(useradd, "nologin") && !strings.Contains(useradd, "/bin/false") {
+			t.Errorf("%s creates %s with %q, which gives it a login shell: nothing may log in as the account that holds the ingest key (PRD #646 decision 2)",
+				limaTemplateRepoPath, otelcolSystemUser, useradd)
+		}
+	}
+}
+
+// otelcolInstallStep returns the provisioning step that installs otelcol-contrib, and whether there is one:
+// its code names the release's archive, the version param, both digest params, and checks the digest before it
+// extracts.
+func otelcolInstallStep(t *testing.T, template string, version limaParamEntry, digests []limaParamEntry) (provisionScript, bool) {
+	t.Helper()
+
+	for _, script := range provisionScripts(t, template) {
+		code := withoutComments(script.text())
+
+		if !strings.Contains(code, "otelcol-contrib") || !strings.Contains(code, ".tar.gz") {
+			continue
+		}
+
+		if !strings.Contains(code, version.name) {
+			continue
+		}
+
+		names := true
+
+		for _, digest := range digests {
+			if !strings.Contains(code, digest.name) {
+				names = false
+			}
+		}
+
+		if names {
+			return script, true
+		}
+	}
+
+	return provisionScript{}, false
+}
+
+// otelcolVerifiesBeforeExtracting reports whether the install step's code verifies a checksum before it extracts
+// the archive: the pinned-digest helper the gh and cosign installs call, or `sha256sum --check`, and both before
+// the first `tar`.
+func otelcolVerifiesBeforeExtracting(code string) bool {
+	verify := -1
+
+	for _, fragment := range []string{"check_pinned_sha256", "sha256sum --check", "sha256sum -c"} {
+		if at := strings.Index(code, fragment); at >= 0 && (verify < 0 || at < verify) {
+			verify = at
+		}
+	}
+
+	if verify < 0 {
+		return false
+	}
+
+	extract := -1
+
+	for _, fragment := range []string{"tar -C", "tar -x", "-xzf"} {
+		if at := strings.Index(code, fragment); at >= 0 && (extract < 0 || at < extract) {
+			extract = at
+		}
+	}
+
+	return extract < 0 || verify < extract
+}
+
+// limaHereDocumentBodyThatIs returns the body of the one heredoc of dev/lima.yaml's provisioning that is want
+// byte for byte, and whether the template holds such a body.
+func limaHereDocumentBodyThatIs(t *testing.T, template, want string) bool {
+	t.Helper()
+
+	for _, body := range limaHereDocumentBodies(t, template) {
+		if body == want {
+			return true
+		}
+	}
+
+	return false
+}
+
+// TestLimaTemplateInstallsTheCollector pins the installation of PRD #646 milestone 1 (decisions 2, 4, 5 and 10):
+// dev/lima.yaml embeds dev/otelcol.yaml and dev/telemetry-switch.sh verbatim, so the VM's copies cannot drift
+// from the repository's, installs each root-owned with the mode it needs, writes the system unit that runs the
+// installed Collector against the installed configuration, never writes the key file, and ignores guest port
+// 4318 so no process on the Mac can spend the maintainer's key.
+func TestLimaTemplateInstallsTheCollector(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+
+	t.Run("the configuration", func(t *testing.T) {
+		t.Parallel()
+
+		want := readRepoFile(t, otelcolConfigRepoPath)
+
+		if !limaHereDocumentBodyThatIs(t, template, want) {
+			t.Errorf("%s embeds no heredoc that is %s byte for byte: the VM installs the template's copy, which no agent can write, and this repository's tests check the file - so change both together (PRD #646 milestones 1 and 4, as the tester's wrapper and the notifier are installed)",
+				limaTemplateRepoPath, otelcolConfigRepoPath)
+		}
+
+		assertLimaInstalls(t, template, otelcolInstalledConfig, "0644")
+	})
+
+	t.Run("the switch", func(t *testing.T) {
+		t.Parallel()
+
+		want := readRepoFile(t, otelcolSwitchRepoPath)
+
+		if !limaHereDocumentBodyThatIs(t, template, want) {
+			t.Errorf("%s embeds no heredoc that is %s byte for byte: provisioning and make deck-restart run the installed copy, which no agent can write, and these tests run the file - so change both together (PRD #646 decision 4)",
+				limaTemplateRepoPath, otelcolSwitchRepoPath)
+		}
+
+		assertLimaInstalls(t, template, otelcolInstalledSwitch, "0755")
+	})
+
+	t.Run("the system unit", func(t *testing.T) {
+		t.Parallel()
+
+		lines := limaProvisionCodeLines(t, template)
+
+		for _, want := range []struct {
+			fragment string
+			why      string
+		}{
+			{"User=" + otelcolSystemUser, "the service's user, the account the key file's group belongs to"},
+			{"EnvironmentFile=" + otelcolKeyFilePath, "the key file the Collector reads HONEYCOMB_API_KEY from, so the key is in one process's environment and in no agent's"},
+			{"ConditionPathExists=" + otelcolKeyFilePath, "the condition that keeps the Collector from starting while the key file is absent (M1.1)"},
+			{"NoNewPrivileges=yes", "the unit's no-new-privileges, so the process that holds the key cannot gain more"},
+		} {
+			if !slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, want.fragment) }) {
+				t.Errorf("%s's provisioning holds no line with %q: %s (PRD #646 decisions 2, 4 and 5)",
+					limaTemplateRepoPath, want.fragment, want.why)
+			}
+		}
+
+		execStart := ""
+
+		for _, line := range lines {
+			if strings.HasPrefix(line, "ExecStart=") && strings.Contains(line, "otelcol-contrib") {
+				execStart = line
+
+				break
+			}
+		}
+
+		switch {
+		case execStart == "":
+			t.Errorf("%s's provisioning writes no ExecStart running otelcol-contrib, so %s starts nothing (PRD #646 decisions 2 and 10)",
+				limaTemplateRepoPath, otelcolServiceUnit)
+		case !strings.Contains(execStart, "--config") || !strings.Contains(execStart, otelcolInstalledConfig):
+			t.Errorf("%s's %s runs %q, whose arguments do not name the installed configuration %s with --config: the installed copy is what the unit reads, never the workspace's (PRD #646 decision 2)",
+				limaTemplateRepoPath, otelcolServiceUnit, execStart, otelcolInstalledConfig)
+		}
+	})
+
+	t.Run("the key file stays absent", func(t *testing.T) {
+		t.Parallel()
+
+		for _, line := range limaProvisionCodeLines(t, template) {
+			if otelcolWritesKeyFile(line) {
+				t.Errorf("%s's provisioning writes %s: %q. Provisioning leaves the key file absent, so the Collector does not start and the drop-in is absent (M1.1); the maintainer puts the key there with make vm-telemetry-key, which is the only writer (PRD #646 decisions 4 and 5)",
+					limaTemplateRepoPath, otelcolKeyFilePath, line)
+			}
+		}
+	})
+
+	t.Run("port 4318 is not forwarded", func(t *testing.T) {
+		t.Parallel()
+
+		forwards := limaPortForwards(t, template)
+
+		if len(forwards) == 0 {
+			t.Fatalf("%s declares no portForwards rule: Lima forwards 127.0.0.1:4318 to the Mac by default, so any process on the Mac could push data through the Collector with the maintainer's key (PRD #646 decision 9, M1.3a)",
+				limaTemplateRepoPath)
+		}
+
+		first := forwards[0]
+
+		if first.guestPort != "4318" {
+			t.Errorf("%s's first portForwards rule forwards guest port %q, want 4318: Lima applies the first rule that matches, so the rule that ignores the Collector's port has to come first (PRD #646 decision 9, M1.3a)",
+				limaTemplateRepoPath, first.guestPort)
+		}
+
+		if !first.ignore {
+			t.Errorf("%s's first portForwards rule for guest port %q has no `ignore: true`: without it Lima forwards the Collector's port to the Mac, and a process there spends the maintainer's key on the free plan (PRD #646 decision 9, M1.3a)",
+				limaTemplateRepoPath, first.guestPort)
+		}
+	})
+}
+
+// limaPortForward is one entry of dev/lima.yaml's top-level portForwards: list.
+type limaPortForward struct {
+	guestPort string
+	ignore    bool
+	lines     []string
+}
+
+// limaPortForwards returns the entries of the template's top-level portForwards: list, in the order Lima reads
+// them, which is the order it matches a connection in.
+func limaPortForwards(t *testing.T, template string) []limaPortForward {
+	t.Helper()
+
+	lines := strings.Split(template, "\n")
+
+	start := slices.Index(lines, "portForwards:")
+
+	if start < 0 {
+		return nil
+	}
+
+	var forwards []limaPortForward
+
+	current := -1
+
+	for _, line := range lines[start+1:] {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+
+		if !strings.HasPrefix(line, " ") {
+			break
+		}
+
+		trimmed := strings.TrimSpace(line)
+
+		if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+			forwards = append(forwards, limaPortForward{})
+			current = len(forwards) - 1
+
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))
+		}
+
+		if current < 0 {
+			continue
+		}
+
+		forwards[current].lines = append(forwards[current].lines, trimmed)
+
+		if value, ok := strings.CutPrefix(trimmed, "guestPort:"); ok {
+			forwards[current].guestPort = strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+
+		if value, ok := strings.CutPrefix(trimmed, "ignore:"); ok {
+			forwards[current].ignore = strings.TrimSpace(value) == "true"
+		}
+	}
+
+	return forwards
+}
+
+// otelcolWritesKeyFile reports whether one line of dev/lima.yaml's provisioning writes the Collector's key file:
+// a redirect, install, tee, cp, mv, touch or mkdir naming it. The unit's EnvironmentFile= and
+// ConditionPathExists= read it and are no writes.
+func otelcolWritesKeyFile(line string) bool {
+	if !strings.Contains(line, otelcolKeyFilePath) {
+		return false
+	}
+
+	if strings.HasPrefix(line, "EnvironmentFile=") || strings.HasPrefix(line, "ConditionPathExists=") {
+		return false
+	}
+
+	for _, verb := range []string{">", "install ", "tee ", "cp ", "mv ", "touch ", "mkdir ", "cat ", "printf "} {
+		if strings.Contains(line, verb) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// TestClaudeMdRuleThreeNamesTheCollectorsKeyFile pins CLAUDE.md's rule 3 next to the deny rules (PRD #646
+// decision 5): the file that holds the ingest key belongs in the rule that forbids reading a credential's
+// files, beside the deck's daemon.env, or the rule an agent reads names only the older one.
+func TestClaudeMdRuleThreeNamesTheCollectorsKeyFile(t *testing.T) {
+	t.Parallel()
+
+	lines := strings.Split(readRepoFile(t, "CLAUDE.md"), "\n")
+
+	start := -1
+
+	for i, line := range lines {
+		if strings.HasPrefix(line, "3. **Never handle credentials yourself.**") {
+			start = i
+
+			break
+		}
+	}
+
+	if start < 0 {
+		t.Fatalf("CLAUDE.md has no rule 3 (%q), so this test cannot tell what the rule tells the agents about the Collector's key file (PRD #646 decision 5)", "3. **Never handle credentials yourself.**")
+	}
+
+	end := len(lines)
+
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "4. **") {
+			end = i
+
+			break
+		}
+	}
+
+	rule := strings.Join(lines[start:end], "\n")
+
+	if !strings.Contains(rule, "daemon.env") {
+		t.Errorf("CLAUDE.md's rule 3 no longer names ~/.config/dot-agent-deck/daemon.env, so this test pins nothing about the file beside it (PRD #646 decision 5):%s", rule)
+	}
+
+	if !strings.Contains(rule, otelcolKeyFilePath) {
+		t.Errorf("CLAUDE.md's rule 3 does not name %s beside daemon.env: the file holds the Honeycomb ingest key, the rule is what an agent reads before it reaches for a credential's file, and the deny rules are only the second layer (PRD #646 decision 5, M1.5):%s",
+			otelcolKeyFilePath, rule)
+	}
+}
