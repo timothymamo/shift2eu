@@ -64,6 +64,21 @@ const readDownloads = `Promise.all(globalThis.__downloads.map(function (download
 	});
 }))`
 
+// denyDownloads tells the browser to refuse the file the page offers, so nothing
+// is written to a disk: the blob is the download, and the page's code is
+// unchanged.
+func denyDownloads(t *testing.T, ctx context.Context) {
+	t.Helper()
+
+	run(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.CallBrowser(ctx, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{
+			Behavior: cdpbrowser.SetDownloadBehaviorBehaviorDeny,
+		})
+
+		return err
+	}))
+}
+
 // TestPDFDownloadParity pins the download parity criterion (PRD #297, Assessment
 // in the browser, PRD #584 milestone 2): the page's `Download PDF` offers one
 // file, named shift2eu-report.pdf, of the type application/pdf, from a blob: URL,
@@ -99,13 +114,7 @@ func TestPDFDownloadParity(t *testing.T) {
 
 			// The blob is the download, so the browser is told to refuse the file
 			// itself: nothing is written to a disk and the page's code is unchanged.
-			run(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-				_, err := chromedp.CallBrowser(ctx, cdpbrowser.SetDownloadBehavior, cdpbrowser.SetDownloadBehaviorParams{
-					Behavior: cdpbrowser.SetDownloadBehaviorBehaviorDeny,
-				})
-
-				return err
-			}))
+			denyDownloads(t, ctx)
 
 			if !eval[bool](t, ctx, recordDownloads) {
 				t.Fatal("the download function could not be made observable")
@@ -164,6 +173,18 @@ func TestPDFDownloadParity(t *testing.T) {
 
 // pdfMagic is the first bytes of every PDF file.
 const pdfMagic = "%PDF-"
+
+// prefix returns the download's first n bytes as a string, so a file format is
+// checked on the bytes themselves rather than on a string the page wrote.
+func (d downloaded) prefix(n int) string {
+	out := make([]byte, 0, min(len(d.Bytes), n))
+
+	for _, b := range d.Bytes[:min(len(d.Bytes), n)] {
+		out = append(out, byte(b))
+	}
+
+	return string(out)
+}
 
 // pdfDifference reports where the CLI's file and the page's bytes differ, and
 // how long each is, so a byte-identity failure names one place. It returns ""
