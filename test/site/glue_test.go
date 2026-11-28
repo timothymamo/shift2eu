@@ -176,12 +176,12 @@ func glueJsNames(t *testing.T) []string {
 // the new name and said why the glue needs it (PRD #297, Layer 1).
 var wantGlueJsNames = []string{
 	"Array",
+	"Uint8Array",
 	"estimate",
 	"inventoryName",
 	"isArray",
 	"region",
 	"regions",
-	"schemaVersion",
 	"shift2euAssess",
 	"target",
 	"targets",

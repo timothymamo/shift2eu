@@ -198,7 +198,7 @@ func newFixture(tb testing.TB) *fixture {
 func TestNewRefusesAnIncompleteDeps(t *testing.T) {
 	t.Parallel()
 
-		complete := func() web.Deps {
+	complete := func() web.Deps {
 		f := newFixture(t)
 
 		return web.Deps{
