@@ -1117,6 +1117,19 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("AWS_CONTAINER_CREDENTIALS_FULL_URI=http://192.0.2.10/creds aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_CONTAINER_CREDENTIALS_FULL_URI")},
 	}, {
+		// The relative URI names the same container credentials endpoint as the
+		// full one, on the agent's own address: the CLI fetches its keys from
+		// there, so the line reads with another principal's.
+		name:    "a read whose container credentials path a variable names",
+		mutated: appended("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI=/creds aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")},
+	}, {
+		// The authorization token is what the container credentials endpoint hands
+		// the keys out on: the CLI presents it in the reads the line runs.
+		name:    "a read whose container authorization token a variable names",
+		mutated: appended("AWS_CONTAINER_AUTHORIZATION_TOKEN=example-token aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_CONTAINER_AUTHORIZATION_TOKEN")},
+	}, {
 		// The instance metadata endpoint is where the CLI reads its role's keys:
 		// another address answers with another principal's.
 		name:    "a read whose instance metadata endpoint a variable names",
@@ -1220,6 +1233,14 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		name:    "a service model folder exported on a line of its own",
 		mutated: appended("export AWS_DATA_PATH=./botocore", "aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_DATA_PATH")},
+	}, {
+		// The token's _FILE spelling is the same credential in a file, and the
+		// deny list holds the shorter name, which this one starts with and an
+		// underscore: exported first, as the guide exports its region, it is
+		// refused on its own line (issue #736).
+		name:    "a container authorization token file exported on a line of its own",
+		mutated: appended("export AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE=./token", "aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE")},
 	}, {
 		// gcloud's per-service endpoint override is the variable the test denies,
 		// in its per-service spelling, and no case pinned the prefix before
