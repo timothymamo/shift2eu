@@ -761,8 +761,9 @@ var headingSizes = map[int]bool{13: true, 11: true, 10: true}
 // heading's last portion lets that portion's last line or lines move on to the next
 // page with the block the heading is kept with, rather than the block going on
 // alone and leaving the heading at the foot of the page before. That page is then
-// short of its foot by no more lines than moved. headingCarriesOn excuses that one
-// geometry and nothing else: two headings of one kind in a row are no continuation,
+// short of its foot by the room the moved lines and the block's first kept piece
+// would have taken, and no more. headingCarriesOn excuses that one geometry and
+// nothing else: two headings of one kind in a row are no continuation,
 // a heading that fits a page is checked as strictly as it ever was, and the
 // heading's last line is still on the page its block's first line is on.
 func checkNoHeadingEndsAPage(tb testing.TB, file *testPDF) {
@@ -803,26 +804,34 @@ const keepWithHeading = 36
 // headingCarriesOn reports whether the page may end its body with the heading
 // line last: the heading carries on at the top of the page next, the heading is
 // one no page holds whole, and this page is filled to its foot but for the lines
-// that moved on to the next page with the block the heading is kept with.
+// and the block's first kept piece that moved on to the next page with them.
 //
 // A heading no page holds whole is drawn over as many pages as its lines need, so
-// each page but the last ends with one of its lines at the foot of the body. Its
-// last portion is kept with the block that follows it, as a short heading is, and
-// when that portion's last line does not fit over the block's first piece, the
-// layout moves that line, and as many before it as the block needs, to the next
-// page with the block (PRD #584 milestone 1b, decision 6). The page before then
-// ends with a heading line and short of its foot by no more than those lines,
-// which is the one case this reports true for:
+// every page its earlier portions fill ends with one of its lines at the foot of
+// the body. Its last portion is kept with the block that follows it, as a short
+// heading is. When that portion's last line does not fit over the block's first
+// kept piece, the layout moves that line, and as many before it as the block
+// needs, on to the next page with the block, so that they and the piece fit there
+// together (PRD #584 milestone 1b, decision 6). The page before then ends with a
+// heading line, short of its foot by the room those moved lines and the block's
+// first kept piece would have taken under it, and no more. That is the one case
+// this reports true for:
 //
-//   - the page next opens with lines of that heading, in the same font, at the
-//     same size, in the same ink (headingRunOpening);
+//   - the page next opens with one or more lines of that heading, in the same
+//     font, at the same size, in the same ink, and its first body text follows
+//     them on that page (headingRunOpening);
 //   - the heading is one no page holds whole: its lines that end this page and
 //     those that open the next are together taller than the page's body less the
 //     room it keeps under itself, so two short headings of one kind in a row — two
 //     Resource details ID headings, say — are no continuation (headingIsOverTall);
-//   - this page is filled to its foot but for the moved lines: the heading line
-//     stands at most those lines, one more leading and the room that leading
-//     leaves under the line, above the foot (headingSitsAtTheFoot).
+//   - this page is filled to its foot but for the moved lines and the block's
+//     first kept piece, which headingBlockFirst measures on the page next
+//     (headingSitsAtTheFoot).
+//
+// A heading left alone at a page's foot with blank space under it is still no
+// continuation: this page must end with heading lines, the next must open with
+// lines of that very heading, and the block's first kept piece must follow them
+// on that page, or nothing is excused.
 func headingCarriesOn(page *pdfPage, last pdfRunLine, next *pdfPage) bool {
 	if next == nil {
 		return false
@@ -839,15 +848,22 @@ func headingCarriesOn(page *pdfPage, last pdfRunLine, next *pdfPage) bool {
 		return false
 	}
 
-	moved := 0
-	if followed {
-		// The next page's heading run ends there and its block follows, so
-		// these lines are the ones that moved on with the block; a next page
-		// its heading fills holds no body text after them and moved nothing.
-		moved = len(opening)
+	if !followed {
+		// The next page's heading fills it: the heading's own portion, with no
+		// body text after it, moved nothing on, so this page is held to its
+		// foot as strictly as before.
+		return headingSitsAtTheFoot(page, last, leading, 0, 0)
 	}
 
-	return headingSitsAtTheFoot(page, last, leading, moved)
+	// The next page's heading run ends there and the block follows it: these
+	// lines are the ones that moved on with the block, and the room the block's
+	// first kept piece took under them is the rest of what this page gave up.
+	blockFirst, ok := headingBlockFirst(next, opening)
+	if !ok {
+		return false
+	}
+
+	return headingSitsAtTheFoot(page, last, leading, len(opening), blockFirst)
 }
 
 // headingRunOpening returns the lines of the heading line last that open the page
@@ -879,6 +895,51 @@ func headingRunEnding(page *pdfPage, last pdfRunLine) []pdfRunLine {
 	}
 
 	return lines[start:]
+}
+
+// headingBlockFirst returns the drawn height, in points, of the block's first
+// kept piece on the page next, from the bottom of the excused heading's last
+// line's slot down to the piece's bottom, and false for a page that holds no body
+// text after the heading run. It is the room the page before the moved lines could
+// not give the block, and so the rest of the room the excused line may stand above
+// that page's foot besides the moved lines themselves.
+//
+// The proxy is drawn from the page's runs and shapes. A block that begins a box — a
+// workload card, a notice box, the summary's tile row — starts a fill or an
+// outline just under the heading run, and that shape's bottom is the kept piece's
+// bottom: the whole card, the box's part on this page, the tile row. Any other
+// block's first kept piece is its first line, whose baseline stands for its bottom.
+// A shape only belongs to the block when it begins at or above the block's second
+// line: a later block's shape begins below the block's own lines, and the
+// heading's own rule, gold rule or band begins above its last line's slot, so
+// neither is measured. A run's baseline stands a line's descent above the piece's
+// own bottom, which headingSitsAtTheFoot's one leading covers.
+func headingBlockFirst(page *pdfPage, opening []pdfRunLine) (int, bool) {
+	lines := pageBodyLines(page)
+	if len(opening) == 0 || len(lines) <= len(opening) {
+		return 0, false
+	}
+
+	last := opening[len(opening)-1]
+	slotBottom := last.Y - (headingLeadings[headingSizeOf(last)] - headingSizeOf(last))
+	block := lines[len(opening):]
+
+	bottom := block[0].Y
+
+	if len(block) > 1 {
+		for _, shape := range page.shapes {
+			top := (shape.Box.Y + shape.Box.H) / milli
+			low := shape.Box.Y / milli
+
+			if top < block[1].Y || top > slotBottom {
+				continue
+			}
+
+			bottom = min(bottom, low)
+		}
+	}
+
+	return slotBottom - bottom, true
 }
 
 // runHeight returns how tall a run of a heading's lines is, in points: from the
@@ -955,20 +1016,24 @@ const (
 )
 
 // headingSitsAtTheFoot reports whether the heading line last is as low on the
-// page as the lines that moved on from it leave it: its baseline stands at most
-// moved leadings, one more leading and the room that leading leaves under the
-// line, plus the extra the heading's shape adds, above the page's body's own
-// bottom edge.
+// page as the lines and the block's first kept piece that moved on from it leave
+// it: its baseline stands at most moved leadings, the piece's drawn height, one
+// more leading and the room that leading leaves under the line, plus the extra the
+// heading's shape adds, above the page's body's own bottom edge.
 //
 // A portion of a heading no page holds whole ends its page where its next line
-// would start, so it stands less than one leading above that edge (moved is 0:
-// the next page is the heading's own, with no body text after it). When the last
-// portion's last lines move on to the next page with the block, this page gave up
-// exactly the room those lines would have taken, so the tolerance grows by their
-// leadings and no more (moved is their count): a page that keeps back even one
-// line more than it moves still fails, and so does a page that leaves the room a
-// heading keeps under itself (keepWithHeading, 36 pt).
-func headingSitsAtTheFoot(page *pdfPage, last pdfRunLine, leading, moved int) bool {
+// would start, so it stands less than one leading above that edge (moved and
+// blockFirst are 0: the next page is the heading's own, with no body text after
+// it). When the last portion's last lines move on to the next page with the block,
+// this page gave up exactly the room those lines and the block's first kept piece
+// would have taken, so the tolerance grows by their leadings and the piece's drawn
+// height and no more (moved is their count, blockFirst the piece's height): a page
+// that keeps back even one line more than it moves still fails, and so does a page
+// that leaves the room a heading keeps under itself (keepWithHeading, 36 pt).
+//
+// The one leading on top covers the rounding a filled portion leaves under its
+// last line and the descent a run's baseline stands above the piece's own bottom.
+func headingSitsAtTheFoot(page *pdfPage, last pdfRunLine, leading, moved, blockFirst int) bool {
 	lowest, _, ok := pageBand(page)
 	if !ok {
 		return false
@@ -976,7 +1041,7 @@ func headingSitsAtTheFoot(page *pdfPage, last pdfRunLine, leading, moved int) bo
 
 	foot := lowest + bodyFootGap
 
-	return last.Y-foot <= moved*leading+leading+(leading-headingSizeOf(last))+headingShapeExtra(page, last)
+	return last.Y-foot <= moved*leading+blockFirst+leading+(leading-headingSizeOf(last))+headingShapeExtra(page, last)
 }
 
 // bodyFootGap is the distance from the footer rule pageBand measures up to the
