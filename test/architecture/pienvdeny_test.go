@@ -957,12 +957,19 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"sudo op read op://vault/item/field",
 		"env op read op://vault/item/field",
 		"(op whoami)",
+		// `cd` moves the working directory and nothing else: the CLI after the separator is the command bash runs
+		// (issue #746).
+		"cd /tmp && op whoami",
 		// A shell whose argument is the command, and a `find` that runs a command on what it walks: the CLI is
 		// not the word the line starts with, and each of these reads the vault exactly as the bare word does.
 		"bash -c 'op whoami'",
 		"sh -c 'true; op read x'",
 		"find . -exec op read x \\;",
 		"find . -execdir op read x \\;",
+		// A wrapper inside the predicate does not move the CLI either, whatever the wrapper is: the pattern's
+		// wrapper list and `timeout`'s own option with a value each leave `op` the command find runs (issue #746).
+		"find . -exec sudo op item get claude \\;",
+		"find . -exec timeout 5 op whoami \\;",
 		// A bare path to the CLI with no argument: every subcommand reaches the vault, so the word itself is
 		// refused, not a word followed by an argument (issue #746, PRD #730 M1).
 		"/usr/local/bin/op",
@@ -1132,6 +1139,10 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// rather than a command: a grep pattern, and a find that runs a command other than the CLI (issue #746).
 		"grep -n 'o''p' docs/dev-environment.md",
 		"find . -name '*.go' -exec grep -l op {} \\;",
+		// A wrapper between the predicate and a command that only reads the word: the refusal widened for issue #746
+		// names the CLI itself, so a find that runs another program, however long its line before the word, is no
+		// match.
+		"find . -exec timeout 5 grep op {} \\;",
 		"find . -exec bash -n {} \\;",
 	}
 
