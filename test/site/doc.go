@@ -27,13 +27,18 @@
 // (path, home, user base, inspect, startup file) any of them may read, in one
 // shared list; and, as defence in depth, the credentials the client libraries read
 // in any program a line runs beside a CLI: GOOGLE_APPLICATION_CREDENTIALS and
-// azure-identity's AZURE_CLIENT_*, AZURE_TENANT_ID, AZURE_AUTHORITY_HOST,
+// azure-identity's AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
+// AZURE_CLIENT_CERTIFICATE_PATH, AZURE_TENANT_ID, AZURE_AUTHORITY_HOST,
 // AZURE_FEDERATED_TOKEN_FILE, AZURE_USERNAME and AZURE_PASSWORD). It leaves open
 // on purpose the proxy variables (gcloud's CLOUDSDK_PROXY_* too), whose traffic the
 // denied CA trust keeps unreadable, the scoping variables CLOUDSDK_CORE_PROJECT and
 // AZURE_SUBSCRIPTION_ID, the variables that pick among AWS's own hosts
-// (AWS_STS_REGIONAL_ENDPOINTS, AWS_USE_FIPS_ENDPOINT and others) and
-// AWS_ROLE_SESSION_NAME, a session's label. Process-loader variables in general
+// (AWS_STS_REGIONAL_ENDPOINTS, AWS_USE_FIPS_ENDPOINT and others),
+// AWS_ROLE_SESSION_NAME, a session's label, AZURE_CLIENT_CERTIFICATE_PASSWORD and
+// AZURE_CLIENT_SEND_CERTIFICATE_CHAIN, which choose no principal without the
+// denied certificate path, and PYTHONWARNINGS and PYTHONPLATLIBDIR, which load
+// only code already on Python's path, which the denied PYTHONPATH, PYTHONHOME and
+// PYTHONUSERBASE would have to move. Process-loader variables in general
 // (LD_PRELOAD, DYLD_INSERT_LIBRARIES, BASH_ENV and the like) are outside the
 // check, which reads the guide's cloud CLI lines. inventory_readonly_test.go
 // names the reasons.

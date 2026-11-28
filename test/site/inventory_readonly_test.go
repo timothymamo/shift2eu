@@ -142,12 +142,20 @@ import (
 //     libraries read in any program a line runs beside a CLI:
 //     GOOGLE_APPLICATION_CREDENTIALS, the Google client libraries' application
 //     default credentials file, and azure-identity's AZURE_AUTHORITY_HOST,
-//     AZURE_CLIENT_*, AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID, AZURE_USERNAME
-//     and AZURE_PASSWORD (issue #736). The variables any of the CLIs may read are
-//     in deniedEverywhere, the rest in their CLI's cloudCLIs entry.
+//     AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_CLIENT_CERTIFICATE_PATH,
+//     AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID, AZURE_USERNAME and
+//     AZURE_PASSWORD (issue #736). The variables any of the CLIs may read are in
+//     deniedEverywhere, the rest in their CLI's cloudCLIs entry.
+//   - Left open on purpose, AZURE_CLIENT_CERTIFICATE_PASSWORD and
+//     AZURE_CLIENT_SEND_CERTIFICATE_CHAIN: they unlock and present a certificate,
+//     and choose no principal without the denied AZURE_CLIENT_CERTIFICATE_PATH.
 //   - Process-loader variables in general (LD_PRELOAD, DYLD_INSERT_LIBRARIES,
 //     BASH_ENV and the like) are outside this check, which reads the guide's cloud
 //     CLI lines, not how a shell or the dynamic loader starts a program.
+//   - Left open on purpose, PYTHONWARNINGS (a warning filter's category imports a
+//     module) and PYTHONPLATLIBDIR: they load only code already on Python's path,
+//     which PYTHONPATH, PYTHONHOME and PYTHONUSERBASE, all denied, would have to
+//     move.
 //   - Left open on purpose, the proxies: HTTPS_PROXY and HTTP_PROXY, and gcloud's
 //     CLOUDSDK_PROXY_* (proxy/address, proxy/type). A proxy cannot turn a read
 //     into a write, the guide's visitors run behind corporate proxies, and the CA
@@ -329,16 +337,19 @@ var cloudCLIs = []cloudCLI{{
 	// bundle. IDENTITY_ENDPOINT and IDENTITY_HEADER, and their older spellings
 	// MSI_ENDPOINT and MSI_SECRET, are the managed identity endpoint the CLI
 	// fetches its tokens from and the secret it presents there, so the reads run as
-	// that endpoint's principal. The AZURE_AUTHORITY_HOST, AZURE_CLIENT_*,
+	// that endpoint's principal. The AZURE_AUTHORITY_HOST, AZURE_CLIENT_ID,
+	// AZURE_CLIENT_SECRET, AZURE_CLIENT_CERTIFICATE_PATH,
 	// AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID, AZURE_USERNAME and
 	// AZURE_PASSWORD set is denied as defence in depth, with
 	// GOOGLE_APPLICATION_CREDENTIALS's reasoning: az's own login does not read
 	// it, but azure-identity's EnvironmentCredential does, and so any program a
-	// line runs beside az. The prefix match never makes AZURE_CLI_* cover
-	// AZURE_CLIENT_*, since a denied name matches only in full or followed by an
-	// underscore. AZURE_SUBSCRIPTION_ID stays open: it scopes a read as
-	// CLOUDSDK_CORE_PROJECT does. The variables any of the CLIs may read, the
-	// Python and OpenSSL ones, are in deniedEverywhere.
+	// line runs beside az. AZURE_CLIENT_CERTIFICATE_PASSWORD and
+	// AZURE_CLIENT_SEND_CERTIFICATE_CHAIN stay open: they choose no principal
+	// without the denied certificate path. The prefix match never makes
+	// AZURE_CLI_* cover the AZURE_CLIENT_ names, since a denied name matches only
+	// in full or followed by an underscore. AZURE_SUBSCRIPTION_ID stays open: it
+	// scopes a read as CLOUDSDK_CORE_PROJECT does. The variables any of the CLIs
+	// may read, the Python and OpenSSL ones, are in deniedEverywhere.
 	deniedFlags: []string{"--body", "--headers", "--resource"},
 	deniedEnv: []deniedEnv{
 		{variable: "ARM_CLOUD_METADATA_URL", standsFor: "the cloud definitions the CLI loads, and with them the endpoints every read addresses"},
@@ -409,10 +420,10 @@ var cloudCLIs = []cloudCLI{{
 	// the OAuth client of that login: each one decides whose answer a read trusts.
 	// CLOUDSDK_PYTHON is the interpreter gcloud runs, a program the line names;
 	// the prefix match covers CLOUDSDK_PYTHON_ARGS and
-	// CLOUDSDK_PYTHON_SITEPACKAGES. GOOGLE_APPLICATION_CREDENTIALS is denied as defence in depth: gcloud's own
-	// commands do not run as application default credentials, but the Google
-	// client libraries, and so any program a line runs beside gcloud, read the
-	// file it names.
+	// CLOUDSDK_PYTHON_SITEPACKAGES. GOOGLE_APPLICATION_CREDENTIALS is denied as
+	// defence in depth: gcloud's own commands do not run as application default
+	// credentials, but the Google client libraries, and so any program a line
+	// runs beside gcloud, read the file it names.
 	deniedFlags: []string{"--access-token-file", "--configuration", "--flags-file", "--impersonate-service-account"},
 	deniedEnv: []deniedEnv{
 		{variable: "CLOUDSDK_ACTIVE_CONFIG_NAME", standsFor: "the --configuration flag"},
