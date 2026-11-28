@@ -343,15 +343,23 @@ var siteBrowserStepTemplates = []string{
 	`      # The archive is checked against its own line of checksums.txt, and no
       # other, before anything is unpacked or run: no --ignore-missing, which
       # would also pass an archive the list never mentions and let tar unpack an
-      # unchecked file. The list covers the site's bundle and the archives of
-      # the other platforms too, which this job does not download.
+      # unchecked file. The line is picked by its file name compared exactly, as
+      # whole awk fields, never by a regular expression built from the name,
+      # which a tag holding a character of the expression language ('.', '+')
+      # would widen; the line is printed whole, awk's default action, so
+      # sha256sum -c still reads the two spaces GoReleaser writes between the
+      # fields. Exactly one such line is required, so a list that holds the
+      # archive not at all, or twice, fails the step. The list covers the site's
+      # bundle and the archives of the other platforms too, which this job does
+      # not download.
       - name: Check and unpack the linux/amd64 binary
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
-          grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" checksums.txt > archive.sha256
+          awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' checksums.txt > archive.sha256
+          test "$(wc -l < archive.sha256)" -eq 1
           sha256sum -c archive.sha256
           mkdir bin/release-cli
           tar -xzf "$file" -C bin/release-cli shift2eu
@@ -1520,27 +1528,40 @@ var verifyStepTemplates = []string{
 	`      # The archive is checked against its own line of checksums.txt, and no
       # other, before anything is unpacked or run: no --ignore-missing, which
       # would also pass an archive the list never mentions and let tar unpack an
-      # unchecked file. The list covers the site's bundle and the archives of
-      # the other platforms too, which this job does not download.
+      # unchecked file. The line is picked by its file name compared exactly, as
+      # whole awk fields, never by a regular expression built from the name,
+      # which a tag holding a character of the expression language ('.', '+')
+      # would widen; the line is printed whole, awk's default action, so
+      # sha256sum -c still reads the two spaces GoReleaser writes between the
+      # fields. Exactly one such line is required, so a list that holds the
+      # archive not at all, or twice, fails the step. The list covers the site's
+      # bundle and the archives of the other platforms too, which this job does
+      # not download.
       - name: Check and unpack the linux/amd64 archive
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
-          grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" checksums.txt > archive.sha256
+          awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' checksums.txt > archive.sha256
+          test "$(wc -l < archive.sha256)" -eq 1
           sha256sum -c archive.sha256
           mkdir archive
           tar -xzf "$file" -C archive shift2eu
 `,
 	`      # The archive's binary runs here, before any credential is on the runner,
-      # and with no token in its env:, and prints the version line the signed
-      # image prints: one commit string and one date in every binary the release
-      # publishes. version.txt is the line the image's check below writes.
+      # with no token in its env: and with a HOME of its own: a throwaway
+      # temporary directory, so nothing the binary or a library it loads writes
+      # under $HOME, a Docker credential helper entry included, is the
+      # ~/.docker/config.json the cosign login below writes and the checks after
+      # it read. It runs with that HOME exactly as the release's users run the
+      # binary, and prints the version line the signed image prints: one commit
+      # string and one date in every binary the release publishes. version.txt
+      # is the line the image's check below writes.
       - name: Run the archive's binary
         run: |
           set -euo pipefail
-          ./archive/shift2eu version > archive-version.txt
+          HOME="$(mktemp -d)" ./archive/shift2eu version > archive-version.txt
 `,
 	`      # cosign writes the registry credential where docker and buildx read it,
       # so the checks below pull what the job may read with its own token. It

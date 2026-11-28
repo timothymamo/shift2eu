@@ -347,7 +347,8 @@ var siteBrowserSteps = []releaseStep{
 		run: strings.Join([]string{
 			strictShell,
 			`file="shift2eu_${TAG#v}_linux_amd64.tar.gz"`,
-			`grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" ` + checksumsFile + ` > archive.sha256`,
+			`awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' ` + checksumsFile + ` > archive.sha256`,
+			`test "$(wc -l < archive.sha256)" -eq 1`,
 			`sha256sum -c archive.sha256`,
 			"mkdir " + siteReleaseCLIDir,
 			`tar -xzf "$file" -C ` + siteReleaseCLIDir + ` shift2eu`,
@@ -977,7 +978,8 @@ var verifySteps = []releaseStep{
 		run: strings.Join([]string{
 			strictShell,
 			`file="shift2eu_${TAG#v}_linux_amd64.tar.gz"`,
-			`grep -E "^[0-9a-f]{64}  ${file//./\\.}\$" ` + checksumsFile + ` > archive.sha256`,
+			`awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' ` + checksumsFile + ` > archive.sha256`,
+			`test "$(wc -l < archive.sha256)" -eq 1`,
 			`sha256sum -c archive.sha256`,
 			"mkdir " + verifyArchiveDir,
 			`tar -xzf "$file" -C ` + verifyArchiveDir + ` shift2eu`,
@@ -986,14 +988,18 @@ var verifySteps = []releaseStep{
 	{
 		// The archive's binary runs in a step of its own, before the login below
 		// writes a registry credential to ~/.docker/config.json, and with no
-		// token in its env:, so nothing the binary could read is on the runner:
-		// the release ships one commit string and one date in every binary it
-		// publishes (PRD #584 milestone 2, ADR 0035).
+		// token in its env: and a HOME of its own, a throwaway temporary
+		// directory, so nothing the binary or a library it loads writes under
+		// $HOME, a Docker credential helper entry included, is the config the
+		// login below writes and the checks after it read, so nothing the binary
+		// could read is on the runner: the release ships one commit string and
+		// one date in every binary it publishes (PRD #584 milestone 2, ADR
+		// 0035).
 		what: "the running of the archive's binary", name: "Run the archive's binary",
 		noToken: true,
 		run: strings.Join([]string{
 			strictShell,
-			`./` + verifyArchiveDir + `/shift2eu version > archive-version.txt`,
+			`HOME="$(mktemp -d)" ./` + verifyArchiveDir + `/shift2eu version > archive-version.txt`,
 		}, "\n"),
 	},
 	cosignLoginStep,
@@ -1678,8 +1684,9 @@ const siteDeployJob = "site-deploy"
 //   - the verify job's steps are exactly sigstore/cosign-installer,
 //     actions/download-artifact of the archives, one step that checks the
 //     linux/amd64 archive against its own line of checksums.txt and unpacks its
-//     binary into archive, one step with no token in its env: of exactly
-//     ./archive/shift2eu version, written to archive-version.txt, before any
+//     binary into archive, one step with no token in its env: and a throwaway
+//     HOME of its own of exactly ./archive/shift2eu version, written to
+//     archive-version.txt, before any
 //     credential the login writes is on the runner, the cosign
 //     login, one step that, under set -euo pipefail, resolves its
 //     tag to a digest, fails unless it is the digest its image job built
