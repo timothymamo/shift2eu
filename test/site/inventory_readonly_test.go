@@ -1274,6 +1274,117 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("export CLOUDSDK_CONFIG=./gcloud-config", "gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_CONFIG")},
 	}, {
+		// requests reads CURL_CA_BUNDLE in REQUESTS_CA_BUNDLE's place, so az
+		// trusts the bundle the line names whichever of the two it sets, and the
+		// guide gives its region a line of its own (issue #736's review).
+		name:    "a curl CA bundle exported on a line of its own",
+		mutated: appended("export CURL_CA_BUNDLE=./corp.pem", "az vm list-sizes"),
+		want:    []string{at(plantedLine, "CURL_CA_BUNDLE")},
+	}, {
+		// The file ARM_CLOUD_METADATA_URL names holds az's cloud definitions, and
+		// their endpoints are the ones every read addresses (issue #736's review).
+		name:    "a read whose az cloud definitions a variable names",
+		mutated: appended("ARM_CLOUD_METADATA_URL=https://example.com az vm list-sizes"),
+		want:    []string{at(plantedLine, "ARM_CLOUD_METADATA_URL")},
+	}, {
+		// The managed identity's token endpoint is where az fetches the token its
+		// reads run with, and the header is what that endpoint hands it out on
+		// (issue #736's review).
+		name:    "a read whose managed identity endpoint a variable names",
+		mutated: appended("IDENTITY_ENDPOINT=https://example.com/token az vm list-sizes"),
+		want:    []string{at(plantedLine, "IDENTITY_ENDPOINT")},
+	}, {
+		name:    "a read whose managed identity header a variable names",
+		mutated: appended("IDENTITY_HEADER=example-token az vm list-sizes"),
+		want:    []string{at(plantedLine, "IDENTITY_HEADER")},
+	}, {
+		// The MSI spellings name the same token endpoint as the IDENTITY ones.
+		name:    "a read whose MSI endpoint a variable names",
+		mutated: appended("MSI_ENDPOINT=https://example.com/token az vm list-sizes"),
+		want:    []string{at(plantedLine, "MSI_ENDPOINT")},
+	}, {
+		name:    "a read whose MSI secret a variable names",
+		mutated: appended("MSI_SECRET=example-token az vm list-sizes"),
+		want:    []string{at(plantedLine, "MSI_SECRET")},
+	}, {
+		// The universe domain is the host every gcloud API call is built from, so
+		// one of another universe sends the reads to another cloud (issue #736's
+		// review).
+		name:    "a read whose gcloud universe domain a variable names",
+		mutated: appended("CLOUDSDK_CORE_UNIVERSE_DOMAIN=example.com gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_CORE_UNIVERSE_DOMAIN")},
+	}, {
+		// The token and auth hosts are where gcloud sends its refresh token and
+		// its login: another host's answer is another credential's (issue #736's
+		// review).
+		name:    "a read whose gcloud token host a variable names",
+		mutated: appended("CLOUDSDK_AUTH_TOKEN_HOST=example.com gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_TOKEN_HOST")},
+	}, {
+		name:    "a read whose gcloud auth host a variable names",
+		mutated: appended("CLOUDSDK_AUTH_AUTH_HOST=example.com gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_AUTH_HOST")},
+	}, {
+		// The client id and its secret are the OAuth client of gcloud's login
+		// flow: they decide whose login the reads run as (issue #736's review).
+		name:    "a read whose gcloud login client a variable names",
+		mutated: appended("CLOUDSDK_AUTH_CLIENT_ID=example-client gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_CLIENT_ID")},
+	}, {
+		name:    "a read whose gcloud login client secret a variable names",
+		mutated: appended("CLOUDSDK_AUTH_CLIENT_SECRET=example-token gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_CLIENT_SECRET")},
+	}, {
+		// GOOGLE_APPLICATION_CREDENTIALS names a credentials file, and this
+		// variable names a file of authorization tokens the reads run with
+		// (issue #736's review): the credential the visitor did not choose.
+		name:    "a read whose authorization token file a variable names",
+		mutated: appended("CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE=./token gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_AUTHORIZATION_TOKEN_FILE")},
+	}, {
+		// CLOUDSDK_PYTHON is the interpreter gcloud runs, so the program the
+		// line's reads run is the one the line names (issue #736's review).
+		name:    "a read whose gcloud interpreter a variable names",
+		mutated: appended("CLOUDSDK_PYTHON=./python3 gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_PYTHON")},
+	}, {
+		// AWS_SECURITY_TOKEN is the aws CLI's legacy alias of AWS_SESSION_TOKEN:
+		// the reads run with the session the line names (issue #736's review).
+		name:    "a read whose legacy session token a variable names",
+		mutated: appended("AWS_SECURITY_TOKEN=example-token aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_SECURITY_TOKEN")},
+	}, {
+		// AWS_PAGER and PAGER name the program the CLI pipes its output through,
+		// so the line runs a program it does not show (issue #736's review).
+		name:    "a read whose pager a variable names",
+		mutated: appended("AWS_PAGER='sh ./x' aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_PAGER")},
+	}, {
+		name:    "a pager exported on a line of its own",
+		mutated: appended("export PAGER=less", "aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "PAGER")},
+	}, {
+		// az is a Python program, and PYTHONPATH loads the code it finds before
+		// it runs a single read (issue #736's review).
+		name:    "a read whose python path a variable names",
+		mutated: appended("PYTHONPATH=./lib az vm list-sizes"),
+		want:    []string{at(plantedLine, "PYTHONPATH")},
+	}, {
+		// gcloud is one too, and PYTHONSTARTUP is the file it runs first.
+		name:    "a read whose python startup file a variable names",
+		mutated: appended("PYTHONSTARTUP=./sitecustomize.py gcloud compute instances list"),
+		want:    []string{at(plantedLine, "PYTHONSTARTUP")},
+	}, {
+		// The CA trust store the reads check their answer's certificate against:
+		// another store trusts another host's answer (issue #736's review).
+		name:    "a CA trust file exported on a line of its own",
+		mutated: appended("export SSL_CERT_FILE=./corp.pem", "aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "SSL_CERT_FILE")},
+	}, {
+		name:    "a read whose CA trust directory a variable names",
+		mutated: appended("SSL_CERT_DIR=./certs az vm list-sizes"),
+		want:    []string{at(plantedLine, "SSL_CERT_DIR")},
+	}, {
 		// A denied flag on a line of its own: the argument it follows spans
 		// physical lines without a trailing `\`, so the flag belongs to no CLI
 		// name's field sequence, and the text-wide rule is what refuses it.
