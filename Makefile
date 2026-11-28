@@ -1094,13 +1094,16 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # keep blank lines either, and does not count them in that warning, as they held nothing (issue #259), and
 # prints the names (never the values) of the lines it kept. Either mode removes a GitHub token line
 # (one of github_token_names above) and names the variable on stderr, never its value, saying to revoke that token:
-# every agent in the VM could read it. The name read errs towards warning: it takes any line that assigns one of
-# those names after a non-name character (`GITHUB_TOKEN = x`, `declare -x GH_TOKEN=x`, a leading tab), but not
-# MY_GITHUB_TOKEN, and prints only the literal name. Either mode also removes every line of a 1Password variable,
+# every agent in the VM could read it. The name is read only from a line-start prefix that never reaches into a
+# value: white space, then at most one of export, declare -x or readonly, then the name and white space before
+# the first = (`GITHUB_TOKEN = x`, `declare -x GH_TOKEN=x`, a leading tab), never MY_GITHUB_TOKEN nor a kept
+# line whose value spells abc/GITHUB_TOKEN=y (issue #746), and only the literal name is printed. So the warning
+# names only token lines either mode removes: a plain one, which a merge leaves out of the kept lines, and one in
+# a shell's shape, which a merge drops as no plain assignment. Either mode also removes every line of a 1Password variable,
 # any name starting with OP_ (the service account's token and any name a later CLI adds; not OPX_ or MY_OP_), and
 # names each removed variable on stderr, never its value, saying to rotate the service account's token (PRD #730
-# M1, AC2). Unlike the GitHub token's, that name is read only from a line-start prefix that never reaches into a
-# value: white space, then at most one of export, declare -x or readonly, then OP_NAME and white space before the
+# M1, AC2). That name is read from the same line-start prefix: white space, then at most one of export,
+# declare -x or readonly, then OP_NAME and white space before the
 # first =. So the warning names exactly the OP_ lines either mode removes, a plain line (^OP_X=...) and one a shell
 # wrote (export OP_X=..., an indented OP_X=..., declare -x OP_X=..., readonly OP_X=..., OP_X = ...), which a merge
 # drops as no plain assignment (and counts) and a replace drops with the whole file; a kept line whose value
@@ -1154,7 +1157,7 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		new="$$(cat)" && safe="$(vm_env_safe_line)" && \
 		names="$$(printf "%s\n" "$$new" | sed -n "s/=.*//p" | paste -sd "|" -)" && \
 		removed= && opremoved= && if [ -f "$$f" ]; then \
-			found=$$(sed -n -E "s/^(.*[^A-Za-z0-9_])?($(github_token_names))[[:space:]]*=.*/\2/p" "$$f") || unreadable; \
+			found=$$(sed -n -E "s/^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?($(github_token_names))[[:space:]]*=.*/\3/p" "$$f") || unreadable; \
 			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; \
 			opfound=$$(grep -a -E "^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?OP_[A-Za-z0-9_]*[[:space:]]*=" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			opremoved=$$(printf "%s\n" "$$opfound" | sed -n -E "s/^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\3/p" | sort -u | paste -sd " " -) || exit 1; fi && \

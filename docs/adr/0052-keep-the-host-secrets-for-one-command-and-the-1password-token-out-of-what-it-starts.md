@@ -82,19 +82,37 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
   Keychain's: `op run`'s own error, `op user get --me`, `op service-account ratelimit`, and that the VM's
   credentials are unchanged.
 - **The deny entries.** The agents are refused `op` like `env`: `.claude/settings.json` denies `Bash(op)`,
-  `Bash(op *)` and `Bash(*/op *)`, `.pi/deny-env-printing.json` (and its copy in `dev/lima.yaml`) refuses `op` as a
-  command word, after the wrappers the `env` pattern knows at a command's start (so `sudo op ...`,
-  `(op ...)` and a shell's argument such as `bash -c 'op ...'` stay refused) and directly after `find`'s
-  `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test name holding `op` is
-  allowed; `dev/lima.yaml` installs no `op`.
-- **The bypasses it accepts.** The pi refusal is a pattern over the command line, not a parser, and it
-  leaves these known forms allowed: quote splitting (`o''p`), a variable holding `op`, and, after `find`, a
-  second `-exec` after a first one's `\;` or `';'` (`find . -exec true {} \; -exec op read x \;`) and a
-  wrapper after `-exec` (`find . -exec sudo op x \;`, `-exec env op ...`, `-exec bash -c 'op ...'`,
-  `-exec timeout 5 op ...`). The pattern is not widened for them: each widening adds another form of the
-  same class and more false refusals of harmless commands. The deny entries are a second layer; the control
-  is the VM's boundary: no `OP_*` variable enters the VM (the drops above) and the VM installs no `op`, so a
-  command that gets past the pattern finds neither a token nor the CLI.
+  `Bash(op *)`, `Bash(*/op *)` and `Bash(*/op)`, `.pi/deny-env-printing.json` (and the root-owned copy
+  `dev/lima.yaml` installs) refuses `op` as a command word, after the wrappers the `env` pattern knows at a
+  command's start (so `sudo op ...`, `(op ...)` and a shell's argument such as `bash -c 'op ...'` stay
+  refused) and after `find`'s `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test
+  name holding `op` is allowed; `dev/lima.yaml` installs no `op`.
+- **The bypasses it refuses since issue #746.** Both agents now refuse a bare path with no argument
+  (`/usr/local/bin/op`), the command word split by empty quotes (`o''p ...`, `/usr/local/bin/o''p ...`,
+  `make check && o''p whoami`), `op` after a second `-exec` behind a first one's `\;` or `';'`
+  (`find . -exec true {} \; -exec op read x`) and `-exec env op ...`. pi's pattern reads the word as
+  `o`, at most two quotes, `p`, lets `find`'s branch run to the end of the line (so a `\;` no longer ends
+  it), and accepts the wrapper list of its command-start prefix after the predicate, so it also refuses
+  `-exec sh -c 'op ...'`, `-exec sudo op ...` and `-exec timeout 5 op ...`. Claude Code's new rules are
+  `Bash(o''p)`, `Bash(o''p *)`, `Bash(*/o''p)`, `Bash(*/o''p *)`, `Bash(*o''p *)`, `Bash(*-exec op *)`,
+  `Bash(*-execdir op *)`, `Bash(*-ok op *)`, `Bash(*-okdir op *)` and `Bash(*-exec env op *)`. Both sides
+  are pinned: the refused forms and the commands that must stay allowed (`opam`, `open`, `git log
+  --oneline`, `make stop`, `ls /usr/local/bin`, `grep -n op Makefile`, `./scripts/loop.sh`, a grep for
+  `'o''p'`, a find that runs `grep -l op` or `bash -n`).
+- **The bypasses it accepts.** Each refusal is a pattern over the command line, not a parser, and these
+  known forms stay allowed, because the widening that would refuse them refuses harmless work too:
+  - a variable holding `op` (`$CLI whoami`), in both agents: no pattern knows a variable's value, and
+    refusing `$NAME` in command position would refuse `$EDITOR file` and `"$(go env GOPATH)"/bin/...`;
+  - `-exec sh -c 'op ...'` in Claude Code: a glob that reaches the quoted word (`*-exec sh -c *op *`)
+    also refuses `find . -exec sh -c 'grep op f' \;`;
+  - `op` after a separator with no path (`cd /tmp && op whoami`) in Claude Code: a rule across words
+    (`* op *`) refuses `grep -n op Makefile`; pi refuses it;
+  - `-exec sudo op ...` and `-exec timeout 5 op ...` in Claude Code: a rule for a wrapper followed by any
+    words collides with `find . -exec timeout 5 grep op {} \;`.
+
+  The deny entries are a second layer; the control is the VM's boundary: no `OP_*` variable enters the VM
+  (the drops above) and the VM installs no `op`, so a command that gets past the patterns finds neither a
+  token nor the CLI.
 
 The tester's refusal of `op` takes effect only once the maintainer runs `make vm-pi-tester` after the merge
 (or rebuilds the VM): the tester reads a root-owned installed copy of `.pi/deny-env-printing.json`, never the
