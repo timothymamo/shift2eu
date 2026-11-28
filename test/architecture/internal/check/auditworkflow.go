@@ -370,6 +370,13 @@ var (
 	hostileCommit = command(regexp.QuoteMeta(`docker commit "${staging}" "audit-hostile:${GITHUB_RUN_ID}"`), `docker commit "${staging}" "audit-hostile:${GITHUB_RUN_ID}", the image the runs start from`)
 	hostileCreate = command(regexp.QuoteMeta(`cid="$(timeout 2m `+auditContainerFlags+` --memory 512m --pids-limit 64 "audit-hostile:${GITHUB_RUN_ID}" assess `),
 		`cid="$(timeout 2m `+auditContainerFlags+` --memory 512m --pids-limit 64 "audit-hostile:${GITHUB_RUN_ID}" assess ...: each run read-only, with no network, no capability, no new privilege and its limits`)
+	// hostileFormats is the loop every file of the corpus is run in, each format
+	// the CLI reports: the PDF beside Markdown and JSON, over the whole corpus
+	// and the files the step generates beside it (PRD #584 milestone 2, ADR 0040
+	// row 13). The loop's budget and its limits lines are unchanged: a third
+	// format is one more part of the check, not another step.
+	hostileFormats = command(wholeLine(`for format in markdown json pdf; do`),
+		`for format in markdown json pdf; do, on a line of its own: every hostile file is run in every format the CLI reports, the PDF included, and the run's budget and limits lines are the same for all three (PRD #584 milestone 2, ADR 0040)`)
 	// hostileFindingCandidate is row 13's limits line for a run its own timeout
 	// ended, held whole (review round L of PR 5c, K6): a run that hangs on a
 	// hostile file is a finding candidate, never a run that merely did not finish.
@@ -850,7 +857,7 @@ var auditJobs = []auditJob{
 				check:   "hostile-inventories",
 				budget:  true,
 				parts:   true,
-				runs:    []auditCommand{recordedDigest, imageDigestShape, imageInspect, hostileCorpus, hostileCopy, hostileCommit, hostileCreate, hostileFindingCandidate},
+				runs:    []auditCommand{recordedDigest, imageDigestShape, imageInspect, hostileCorpus, hostileCopy, hostileCommit, hostileCreate, hostileFormats, hostileFindingCandidate},
 				refuses: []auditCommand{anyTmpfs},
 				order:   []auditCommand{recordedDigest, imageDigestShape, imageInspect, hostileCorpus, hostileCopy, hostileCommit, hostileCreate},
 			},
