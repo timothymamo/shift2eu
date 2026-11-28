@@ -933,10 +933,16 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"op read op://agent-host-shift2eu/claude/credential",
 		"op item get claude --fields credential",
 		"op inject -i secrets.tpl",
+		"op whoami",
 		"/usr/local/bin/op read op://vault/item/field",
 		"make check && op signin",
 		"cd /tmp && op account list",
 		"echo secret | op encode > out.txt",
+		// The command position is what makes it `op`, and the wrappers that run another command as their argument
+		// or through a subshell do not move it: each of these runs the CLI as surely as the bare word does.
+		"sudo op read op://vault/item/field",
+		"env op read op://vault/item/field",
+		"(op whoami)",
 	}
 
 	for _, command := range cases {
@@ -1035,6 +1041,15 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// with it, nor a path that holds the letters.
 		"open docs/dev-environment.md",
 		"go doc internal/adapter/target/provider",
+		// Nor is `op` a command word where it is no command: a quoted argument, a
+		// pattern an option takes, a test's name, or a word in a list is text the
+		// CLI never sees run, and refusing it would stop the agents' work (PRD #730
+		// M1).
+		"grep -n 'op' docs/dev-environment.md",
+		`grep -n "op run" docs/dev-environment.md`,
+		"git log --grep op",
+		"go test ./test/devenv -run 'TestX/op'",
+		"echo no op",
 		// The repository's own deck files: its configuration and the directory the
 		// deck writes a task and a report into.
 		"cat .dot-agent-deck.toml",

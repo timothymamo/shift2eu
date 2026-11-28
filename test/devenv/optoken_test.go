@@ -23,6 +23,7 @@ package devenv_test
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,6 +45,27 @@ var opVariables = []string{
 // opControls are the two names a prefix filter must leave alone: each begins with OP and continues with a letter
 // that is no underscore, so it is no OP_ variable, and a filter that dropped it would be no prefix filter (AC3).
 var opControls = []string{"OPX_KEEP", "MY_OP_KEEP"}
+
+// appVariables are the agents App's three variables, which the token script mints with (ADR 0031): the filter that
+// keeps the OP_ variables out of limactl must leave them alone, or make agents-token hands the script no key and
+// the VM gets no token (PRD #730 M1, AC3).
+var appVariables = []string{
+	"SHIFT2EU_AGENTS_APP_ID",
+	"SHIFT2EU_AGENTS_APP_INSTALLATION_ID",
+	"SHIFT2EU_AGENTS_APP_KEY_FILE",
+}
+
+// refusingLimactl stands in for limactl where a script of dev/ must stop: it records its argv and the environment
+// names the fakes of this package probe (limactlEnvProbe: names only, never a value) and exits 3, the status
+// dev/agents-app-token.sh takes for a VM that refused the write - one of the two failures its refresh calls
+// permanent, so a foreground make agents-token-refresh stops instead of minting until the test ends.
+const refusingLimactl = `#!/bin/sh
+{
+  printf 'tool=limactl\n'
+  for a in "$@"; do printf 'arg=%s\n' "$a"; done
+} >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
+` + limactlEnvProbe + `exit 3
+`
 
 // sentinelValue is the obviously invented value this file gives one variable: a label with an unmistakable
 // marker, so a test can look for its exact text and no literal here is a credential (gosec G101, CLAUDE.md
@@ -337,6 +359,75 @@ func TestMakeVMEnvMergeDropsEveryOPVariable(t *testing.T) {
 	assertNoSecrets(t, "make vm-env VM_ENV="+narrowed+"'s output", text, opSecrets())
 }
 
+// TestMakeVMEnvMergeNeverNamesAFragmentOfAKeptValue pins AC2's other half: the warning that names the OP_ lines a
+// merge dropped must read the variable a line assigns, never a fragment of a value. A kept line such as
+// SOME_KEY=abc/OP_frag9=x passes vm-env's safe-line rule (letters, digits, / + . - =) and is kept byte for byte,
+// and a name read anywhere in it would make the warning print OP_frag9 - a piece of another variable's value - and
+// claim a removal that never happened (AC2 and AC8).
+func TestMakeVMEnvMergeNeverNamesAFragmentOfAKeptValue(t *testing.T) {
+	t.Parallel()
+
+	// The kept line's value spells a fragment that reads as an OP_ name: no variable of that name exists, and the
+	// line assigns SOME_KEY.
+	const keptLine = "SOME_KEY=abc/OP_frag9=x"
+
+	// The fragment's spelling, kept apart so a failure message can name what must never be printed without
+	// writing it as the value itself.
+	const fragment = "OP_frag9"
+
+	// One of the names VM_ENV still lists, so the merge has a line to replace beside the ones it keeps.
+	const narrowed = "DEEPSEEK_API_KEY"
+
+	sb := newSandbox(t)
+	env := withOPVariables(sb.vmEnvEnv())
+
+	sb.seedDaemonEnvWith(t,
+		"OP_SERVICE_ACCOUNT_TOKEN="+sentinelValue("OP_SERVICE_ACCOUNT_TOKEN"),
+		"OP_TEST_UNLISTED_1="+sentinelValue("OP_TEST_UNLISTED_1"),
+		"OPX_KEEP=keep",
+		"MY_OP_KEEP=keep",
+		keptLine)
+
+	stdout, stderr, err := runMake(t, []string{"vm-env", "VM_ENV=" + narrowed}, env)
+	if err != nil {
+		t.Fatalf("make vm-env VM_ENV=%s with a daemon.env that holds %q: %v\nstdout: %s\nstderr: %s",
+			narrowed, keptLine, err, stdout, stderr)
+	}
+
+	body, readErr := os.ReadFile(sb.daemonEnvPath())
+	if readErr != nil {
+		t.Fatalf("read the VM's daemon.env after make vm-env VM_ENV=%s: %v", narrowed, readErr)
+	}
+
+	lines := sortedEnvLines(string(body))
+
+	if !slices.Contains(lines, keptLine) {
+		t.Errorf("the VM's daemon.env after make vm-env VM_ENV=%s no longer holds %q byte for byte: the line is a plain NAME=value assignment of vm-env's safe-line rule, so a merge keeps it as it keeps the two controls (PRD #730 M1, AC2). The lines it wrote: %v",
+			narrowed, keptLine, lines)
+	}
+
+	text := stdout + stderr
+
+	if strings.Contains(text, fragment) {
+		t.Errorf("make vm-env VM_ENV=%s prints %s, a fragment of the value of the kept line %q: the warning that names the dropped OP_ variables reads a name out of the middle of a value, prints a piece of a value that was never a variable, and claims the line was removed although it is kept, so a maintainer rotates a service account unless they read the file (PRD #730 M1, AC2 and AC8)\nstdout: %s\nstderr: %s",
+			narrowed, fragment, keptLine, stdout, stderr)
+	}
+
+	// The real OP_ lines are still dropped, named on stderr and gone from the file: the fragment must not have
+	// cost the warning the names it exists for.
+	for _, dropped := range []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_TEST_UNLISTED_1"} {
+		if !strings.Contains(stderr, dropped) {
+			t.Errorf("make vm-env VM_ENV=%s dropped the stale %s line from the VM's daemon.env without a warning on stderr that names it (PRD #730 M1, AC2)\nstdout: %s\nstderr: %s",
+				narrowed, dropped, stdout, stderr)
+		}
+
+		if slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, dropped+"=") }) {
+			t.Errorf("the VM's daemon.env after make vm-env VM_ENV=%s still holds a %s line, so a fragment in another value kept a real OP_ line alive (PRD #730 M1, AC2). The lines it wrote: %v",
+				narrowed, dropped, lines)
+		}
+	}
+}
+
 // TestMakeRunsLimactlWithoutAnyOPVariable pins AC3: with the 1Password variables in make's environment, as the
 // switch script hands them to it, every limactl call of every host target that calls limactl sees none of them,
 // and the two controls beside them reach the fake limactl - so the filter reads the prefix, and a list of fixed
@@ -410,6 +501,91 @@ func TestMakeRunsLimactlWithoutAnyOPVariable(t *testing.T) {
 		})
 	}
 
+	// The two targets that run dev/agents-app-token.sh with make's whole environment (PRD #730 M1, AC3): the script
+	// calls limactl itself in limactl mode (its vm_send), so the OP_ variables make holds reach that limactl unless
+	// the target hands the script an environment without them - a script cannot filter names it was never told
+	// about. The App's own three variables must still reach it: the mint is what writes the token into the VM.
+	t.Run("make agents-token", func(t *testing.T) {
+		t.Parallel()
+
+		f := newLimaMintingTokenFixture(t)
+		withOPVariables(f.env)
+
+		// The fake limactl runs the VM's write on this machine instead of only capturing the stream, so a mint
+		// whose App variables a target stripped fails here rather than passing on a capture that runs nothing.
+		delete(f.env, "SHIFT2EU_TEST_LIMA_CAPTURE")
+
+		stdout, stderr, err := f.runFromEnv(t, "agents-token", f.env["LIMA_INSTANCE"])
+		if err != nil {
+			t.Fatalf("make agents-token with the 1Password variables in its environment: %v\nstdout: %s\nstderr: %s",
+				err, stdout, stderr)
+		}
+
+		// The mint still works: the App's variables reached the script, which minted with them and wrote the token
+		// into the VM. A target that dropped them with the OP_ ones leaves the VM without a token.
+		readTwoLines(t, f.sb.vmPath(agentsTokenFile), 0o600)
+
+		log := f.sb.argvLogText(t)
+
+		if len(invocations(log, "limactl")) == 0 {
+			t.Fatalf("make agents-token with the 1Password variables in its environment ran no limactl at all, so this test pins nothing about what limactl sees\nstdout: %s\nstderr: %s",
+				stdout, stderr)
+		}
+
+		names := envNamesSet(t, log)
+
+		for _, name := range appVariables {
+			if !slices.Contains(names, name) {
+				t.Errorf("the limactl of make agents-token records no %s: the script mints with the App's variables, so a target that stripped them beside the OP_ ones hands it no key and writes no token into the VM (PRD #730 M1, AC3)",
+					name)
+			}
+		}
+
+		assertNoOPVariable(t, "the limactl of make agents-token", names,
+			"the script calls limactl itself with the environment make gave it, and the token reads every item of its vault")
+		assertBothControlsReached(t, "the limactl of make agents-token", names, "make agents-token")
+	})
+
+	// The refresh mints in the foreground and runs until it is stopped, so its VM write is made to fail with status 3
+	// - the VM refused the write, one of the two failures the script stops on - and the run ends after the limactl
+	// call whose environment this test pins.
+	t.Run("make agents-token-refresh", func(t *testing.T) {
+		t.Parallel()
+
+		f := newLimaMintingTokenFixture(t)
+		withOPVariables(f.env)
+
+		refusing := filepath.Join(f.sb.root, "refusing")
+		writeFileMode(t, filepath.Join(refusing, "limactl"), []byte(refusingLimactl), 0o700)
+		f.env["LIMACTL"] = filepath.Join(refusing, "limactl")
+
+		stdout, stderr, err := f.runFromEnv(t, "agents-token-refresh", f.env["LIMA_INSTANCE"])
+		if err == nil {
+			t.Fatalf("make agents-token-refresh exited 0 although the VM refused the write: the refresh stops on that permanent failure, so this test would otherwise wait on a loop (PRD #730 M1, AC3)\nstdout: %s\nstderr: %s",
+				stdout, stderr)
+		}
+
+		log := f.sb.argvLogText(t)
+
+		if len(invocations(log, "limactl")) == 0 {
+			t.Fatalf("make agents-token-refresh with the 1Password variables in its environment ran no limactl at all, so this test pins nothing about what limactl sees\nstdout: %s\nstderr: %s",
+				stdout, stderr)
+		}
+
+		names := envNamesSet(t, log)
+
+		for _, name := range appVariables {
+			if !slices.Contains(names, name) {
+				t.Errorf("the limactl of make agents-token-refresh records no %s: the refresh mints with the App's variables, so a target that stripped them beside the OP_ ones stops with no key (PRD #730 M1, AC3)",
+					name)
+			}
+		}
+
+		assertNoOPVariable(t, "the limactl of make agents-token-refresh", names,
+			"the refresh calls limactl itself with the environment make gave it, and the token reads every item of its vault")
+		assertBothControlsReached(t, "the limactl of make agents-token-refresh", names, "make agents-token-refresh")
+	})
+
 	// The path of an instance that exists: vm-up starts it with limactl shell --start (issue #254), and that call
 	// is one of the recipe's own, so it is covered too.
 	t.Run("make vm-up starting a stopped instance", func(t *testing.T) {
@@ -436,6 +612,32 @@ func TestMakeRunsLimactlWithoutAnyOPVariable(t *testing.T) {
 			"the token reads every item of its vault, and Lima's long-running host agent inherits what limactl start is given")
 		assertBothControlsReached(t, "the limactl of make vm-up", names, "make vm-up")
 	})
+}
+
+// TestMakeLimactlFailsClosedWithoutTheFilter pins the filter's fail-closed rule (PRD #730 M1, AC3): OP_UNSET_ARGS
+// is a shell expansion of awk over make's own environment, so an awk that cannot run leaves it empty, and every OP_
+// variable would then reach limactl exactly as it does today - the one failure that must not pass silently. When
+// the filter cannot run, the limactl call must not run either: make exits non-zero and no fake limactl records an
+// environment at all.
+func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
+	t.Parallel()
+
+	f := newLimaMakeFixture(t)
+	withOPVariables(f.env)
+
+	// The sandbox's directory of fakes is first on PATH, so the awk beside the fake limactl is the one make runs.
+	writeFileMode(t, filepath.Join(f.sb.binDir, "awk"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+
+	stdout, stderr, err := f.runFromEnv(t, "vm-shell", f.env["LIMA_INSTANCE"])
+	if err == nil {
+		t.Fatalf("make vm-shell exited 0 although the awk that fills OP_UNSET_ARGS could not run: the expansion is then empty, so every OP_ variable reaches limactl, and the call must not be made at all (PRD #730 M1, AC3)\nstdout: %s\nstderr: %s",
+			stdout, stderr)
+	}
+
+	if calls := invocations(f.sb.argvLogText(t), "limactl"); len(calls) != 0 {
+		t.Errorf("make vm-shell ran limactl although the filter that drops the OP_ variables could not run: %v. The filter fails closed: with no list of names, the call keeps the token on the Mac by not happening (PRD #730 M1, AC3)",
+			calls)
+	}
 }
 
 // limactlCall is one recorded limactl call of a fake limactl: its argv, and the environment names the fake
@@ -806,6 +1008,54 @@ func TestNoHostTargetPrintsOrCopiesTheOPToken(t *testing.T) {
 		assertNoSecrets(t, "make vm-up's output", stdout+stderr, opSecrets())
 		assertNoSecrets(t, "make vm-up's output", stdout+stderr, credentialSecrets())
 		assertNoSecrets(t, "the argv of the commands make vm-up ran", f.sb.argvLogText(t), opSecrets())
+	})
+
+	// The mint and the foreground refresh run the token script with make's whole environment, and the script prints
+	// what it mints and where it writes it: a sentinel of an OP_ variable in its output or in the argv of what it ran
+	// would be the token on its way into the VM or into a log (AC8). The refresh's VM write is refused with status 3,
+	// so it stops instead of minting until the test ends.
+	t.Run("make agents-token", func(t *testing.T) {
+		t.Parallel()
+
+		f := newLimaMintingTokenFixture(t)
+		for name, value := range sentinelEnv(t) {
+			f.env[name] = value
+		}
+
+		// The fake limactl runs the VM's write rather than only capturing the stream, so the run is a real mint.
+		delete(f.env, "SHIFT2EU_TEST_LIMA_CAPTURE")
+
+		stdout, stderr, err := f.runFromEnv(t, "agents-token", f.env["LIMA_INSTANCE"])
+		if err != nil {
+			t.Fatalf("make agents-token with a sentinel in every secret variable: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+		}
+
+		assertNoSecrets(t, "make agents-token's output", stdout+stderr, opSecrets())
+		assertNoSecrets(t, "make agents-token's output", stdout+stderr, credentialSecrets())
+		assertNoSecrets(t, "the argv of the commands make agents-token ran", f.sb.argvLogText(t), opSecrets())
+	})
+
+	t.Run("make agents-token-refresh", func(t *testing.T) {
+		t.Parallel()
+
+		f := newLimaMintingTokenFixture(t)
+		for name, value := range sentinelEnv(t) {
+			f.env[name] = value
+		}
+
+		refusing := filepath.Join(f.sb.root, "refusing")
+		writeFileMode(t, filepath.Join(refusing, "limactl"), []byte(refusingLimactl), 0o700)
+		f.env["LIMACTL"] = filepath.Join(refusing, "limactl")
+
+		stdout, stderr, err := f.runFromEnv(t, "agents-token-refresh", f.env["LIMA_INSTANCE"])
+		if err == nil {
+			t.Fatalf("make agents-token-refresh exited 0 although the VM refused the write, so the refresh did not stop: this subtest would wait on a loop (PRD #730 M1, AC5 and AC8)\nstdout: %s\nstderr: %s",
+				stdout, stderr)
+		}
+
+		assertNoSecrets(t, "make agents-token-refresh's output", stdout+stderr, opSecrets())
+		assertNoSecrets(t, "make agents-token-refresh's output", stdout+stderr, credentialSecrets())
+		assertNoSecrets(t, "the argv of the commands make agents-token-refresh ran", f.sb.argvLogText(t), opSecrets())
 	})
 
 	t.Run("make agents-token-refresh-install", func(t *testing.T) {
