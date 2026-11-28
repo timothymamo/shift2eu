@@ -74,7 +74,11 @@
       "Read(//proc/**)",
       "Read(//proc/**/environ)",
       "Read(~/.config/dot-agent-deck/**)",
-      "Read(~/.config/shift2eu-notify/**)"
+      "Read(~/.config/shift2eu-notify/**)",
+      "Edit(~/.config/shift2eu-notify/**)",
+      "Write(~/.config/shift2eu-notify/**)",
+      "Edit(~/.curlrc)",
+      "Write(~/.curlrc)"
     ]
   }
 }

@@ -276,8 +276,8 @@ $(call host_refuse,the workspace $(HOST_WORKSPACE) is inside $(REPO_ROOT) - the 
 endif
 # The .envrc guard (issue #402). The host targets that load the VM's credentials or the agents App's key -
 # vm-env, its check vm-env-check, the three that run them (vm-up, vm-create, vm-init), the two that mint the
-# agents App's token in the foreground (agents-token, agents-token-refresh) and the two that start or install its
-# refresh - refuse a layout where direnv reads the credentials from anywhere but the host clone's own .envrc: a
+# agents App's token in the foreground (agents-token, agents-token-refresh), the two that start or install its
+# refresh and vm-notify-key, which carries the notifier's bot token from the shell into the VM (issue #644) - refuse a layout where direnv reads the credentials from anywhere but the host clone's own .envrc: a
 # host clone .envrc that is a symlink to a file outside the clone or hands its lines to another file, or a .envrc
 # or .env in the workspace or above it - both spellings of it, as WORKSPACE_REPO writes it and with its symlinks
 # resolved - which direnv loads in every Mac shell opened in the workspace (found on the Mac Mini on 2026-11-20).
@@ -308,7 +308,7 @@ endif
 # (docs/dev-environment.md, The host clone). vm-boot-install is not one of them: its LaunchDaemon starts the VM
 # and holds no credential (its plist names only limactl, LIMA_INSTANCE and LIMA_HOME).
 ENVRC_GUARD_TARGETS := agents-token agents-token-refresh agents-token-refresh-install agents-token-refresh-start \
-	vm-create vm-env vm-env-check vm-init vm-up
+	vm-create vm-env vm-env-check vm-init vm-notify-key vm-up
 envrc_guard_goals := $(filter $(ENVRC_GUARD_TARGETS),$(MAKECMDGOALS))
 # A directive the guard reads: the word, alone (no letter, digit, _ or . before it, so a backtick may; a space, a
 # separator, a quote, a backslash, <, >, a backtick or the end after it), with the one word after it, which stops
@@ -1906,8 +1906,9 @@ vm-notify: ## Install the dispatcher's root-owned Telegram notifier and its time
 # in the VM reads. It refuses, before any limactl call and saying "Nothing was written", a value that is unset,
 # empty or not of the shape the sender accepts (a token <digits>:<letters, digits, _ and ->, a chat id an optional
 # - and digits), and never shows a value. The values travel on standard input, never on a command line; the VM
-# side writes a temporary file beside the target with umask 077 and moves it into place, and refuses a target that
-# is a symlink or no regular file. It says which names it wrote; notify.sh test in the VM then checks them.
+# side refuses a ~/.config/shift2eu-notify that is a symlink or no folder before mkdir, writes a temporary file
+# beside the target with umask 077 and moves it into place, and refuses a target that is a symlink or no regular
+# file. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the bot token. It says which names it wrote; notify.sh test in the VM then checks them.
 .PHONY: vm-notify-key
 vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell into the notifier's file in the VM (refuses a missing or malformed one)
 	$(LIMA_INSTANCE_CHECK)
@@ -1924,6 +1925,7 @@ vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell i
 		sh -c 'umask 077 && d="$$HOME/.config/shift2eu-notify" && f="$$d/telegram.env" && \
 		t= && trap "rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
 		notregular() { echo "vm-notify-key: ~/.config/shift2eu-notify/telegram.env in the VM is not a regular file (a directory or a symlink). Nothing was written: remove it and run make vm-notify-key again." >&2; exit 1; } && \
+		if [ -L "$$d" ] || { [ -e "$$d" ] && ! [ -d "$$d" ]; }; then echo "vm-notify-key: ~/.config/shift2eu-notify in the VM is not a folder (a file or a symlink). Nothing was written: remove it and run make vm-notify-key again." >&2; exit 1; fi && \
 		mkdir -p "$$d" && if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
 		t="$$(mktemp "$$d/.telegram.env.XXXXXX")" && cat > "$$t" && chmod 600 "$$t" && \
 		if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
