@@ -3,7 +3,7 @@
 package browser_test
 
 import (
-	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -88,7 +88,7 @@ func TestTheReleasedCLIIsTheReference(t *testing.T) {
 		},
 		{
 			name:     "a failed build is reported",
-			buildErr: errors.New("go build ./cmd/shift2eu: exit status 1"), wantErr: true,
+			buildErr: fmt.Errorf("go build ./cmd/shift2eu: exit status 1"), wantErr: true,
 		},
 	}
 
