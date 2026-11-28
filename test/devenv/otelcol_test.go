@@ -128,6 +128,46 @@ func otelcolParamWithComment(t *testing.T, entries []limaParamEntry, why string,
 	return limaParamEntry{}
 }
 
+// otelcolDigestParam returns the one entry of the param: block that holds the SHA-256 of the release's archive for
+// one architecture, and fails the test when there is none or more than one. Its name tells the architectures apart:
+// both digest params carry the identical Renovate comment, because the custom manager in .github/renovate.json5
+// reads the digest from the line above each one, so the comment alone cannot say which architecture a param is for.
+// The comment must still name the attachments of the release's repository, as the gh, cosign and shellcheck digests
+// do (CLAUDE.md rule 7).
+func otelcolDigestParam(t *testing.T, entries []limaParamEntry, version limaParamEntry, arch string) limaParamEntry {
+	t.Helper()
+
+	var found []limaParamEntry
+
+	for _, entry := range entries {
+		if !strings.Contains(strings.ToLower(entry.name), arch) {
+			continue
+		}
+
+		if !strings.Contains(entry.comment, "datasource=github-release-attachments") ||
+			!strings.Contains(entry.comment, "depName="+otelcolRenovateDepName) {
+			continue
+		}
+
+		found = append(found, entry)
+	}
+
+	wanted := strings.Join([]string{"datasource=github-release-attachments", "depName=" + otelcolRenovateDepName}, " ")
+
+	switch len(found) {
+	case 1:
+		return found[0]
+	case 0:
+		t.Fatalf("%s: no param whose name tells the %s architecture apart has a line holding %s directly above it (the SHA-256 of otelcol-contrib_%s_linux_%s.tar.gz): the pin needs the Renovate comment on the line above it, or nothing bumps it when the release moves (PRD #646 decision 10, CLAUDE.md rule 7)",
+			limaTemplateRepoPath, arch, wanted, version.value, arch)
+	default:
+		t.Fatalf("%s: %d params whose name tells the %s architecture apart have a line holding %s directly above them, want exactly one (the SHA-256 of otelcol-contrib_%s_linux_%s.tar.gz)",
+			limaTemplateRepoPath, len(found), arch, wanted, version.value, arch)
+	}
+
+	return limaParamEntry{}
+}
+
 // TestLimaTemplatePinsTheCollector pins the install of otelcol-contrib (PRD #646 decisions 2 and 10): a param
 // for the release, a param for the release's SHA-256 per architecture, all three with the Renovate annotation
 // that keeps them moving together, and a provisioning step that checks the digest before it extracts.
@@ -153,9 +193,12 @@ func TestLimaTemplatePinsTheCollector(t *testing.T) {
 	digests := make([]limaParamEntry, 0, 2)
 
 	for _, arch := range []string{"amd64", "arm64"} {
-		digest := otelcolParamWithComment(t, entries,
-			"the SHA-256 of otelcol-contrib_"+version.value+"_linux_"+arch+".tar.gz",
-			"datasource=github-release-attachments", "depName="+otelcolRenovateDepName, "digestVersion="+version.value)
+		digest := otelcolDigestParam(t, entries, version, arch)
+
+		if !strings.Contains(digest.comment, "digestVersion="+version.value) {
+			t.Errorf("%s line %d: %s has %q directly above it, whose digestVersion is not %s: the version and both digests move together in one Renovate PR, and a digest left behind when the version moved has to fail provisioning, not install an unverified archive (PRD #646 decision 10, ADR 0017)",
+				limaTemplateRepoPath, digest.line, digest.name, digest.comment, version.value)
+		}
 
 		if !otelcolDigestShape.MatchString(digest.value) {
 			t.Errorf("%s line %d: %s = %q is no SHA-256: 64 lowercase hex digits, as gh's, cosign's and shellcheck's pins are (PRD #646 decision 10, ADR 0017). A digest left behind when the version moved has to fail provisioning, not install an unverified archive",

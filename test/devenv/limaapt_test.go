@@ -219,17 +219,35 @@ func describePlace(scripts []provisionScript, place provisionLine) string {
 }
 
 // withoutComments returns a script with every shell comment removed, so a comment that says security.ubuntu.com
-// stays does not read as code that names it.
+// stays does not read as code that names it. Only a # that starts a word begins a comment, as the shell reads it:
+// the # of a parameter expansion such as ${PARAM_otelcolContribVersion#v} belongs to the word and stays.
 func withoutComments(text string) string {
 	lines := strings.Split(text, "\n")
 
 	for i, line := range lines {
-		if hash := strings.Index(line, "#"); hash >= 0 {
+		if hash := shellCommentStart(line); hash >= 0 {
 			lines[i] = line[:hash]
 		}
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+// shellCommentStart returns where the shell's comment on one line begins, or -1 when the line has none: the first #
+// that starts a word, which is what makes the rest of the line a comment. A # inside a word - ${PARAM_x#v}, or a
+// fragment of a URL - is part of the word and hides nothing.
+func shellCommentStart(line string) int {
+	for i := 0; i < len(line); i++ {
+		if line[i] != '#' {
+			continue
+		}
+
+		if i == 0 || line[i-1] == ' ' || line[i-1] == '\t' {
+			return i
+		}
+	}
+
+	return -1
 }
 
 // limaParam returns the value of the template's param name, without its quotes.
