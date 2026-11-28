@@ -753,17 +753,33 @@ var headingSizes = map[int]bool{13: true, 11: true, 10: true}
 // (Tables and page breaks): the last line of a page's body is text, never a
 // heading. A page's furniture, its header above the top rule and its footer below
 // the bottom rule, is no body, so it is left out.
+//
+// One case narrows the rule for a heading no page holds whole, which the
+// maintainer's decision keeps at its own size and shape (PRD #584 milestone 1b,
+// decision 6): a heading whose own lines are taller than a page fills it to its
+// foot, and the same heading carries on at the top of the next page, so such a
+// page's body ends with a heading line and cannot help it. Only that continuation
+// excuses the heading line, and it excuses it on that page alone: the heading's
+// last page is still followed by the block the heading is kept with, so a page
+// that ends with a heading whose text does not carry on is a heading alone at the
+// foot as before, and a heading that fits a page is checked as strictly as it
+// ever was.
 func checkNoHeadingEndsAPage(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
 	for index, page := range file.pages {
-		checkPageDoesNotEndWithAHeading(tb, index, page)
+		var next *pdfPage
+		if index+1 < len(file.pages) {
+			next = file.pages[index+1]
+		}
+
+		checkPageDoesNotEndWithAHeading(tb, index, page, next)
 	}
 }
 
 // checkPageDoesNotEndWithAHeading fails the test when the lowest body line of one
-// page is a heading.
-func checkPageDoesNotEndWithAHeading(tb testing.TB, pageIndex int, page *pdfPage) {
+// page is a heading that does not carry on at the top of the next page.
+func checkPageDoesNotEndWithAHeading(tb testing.TB, pageIndex int, page, next *pdfPage) {
 	tb.Helper()
 
 	last, found := lowestBodyLine(page)
@@ -771,8 +787,78 @@ func checkPageDoesNotEndWithAHeading(tb testing.TB, pageIndex int, page *pdfPage
 		return
 	}
 
-	tb.Errorf("pdf: page %d ends its body with the heading %s at y %d pt, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks)",
+	if headingCarriesOn(last, next) {
+		return
+	}
+
+	tb.Errorf("pdf: page %d ends its body with the heading %s at y %d pt, and the next page does not start with a line of that heading, drawn in the same font, at the same size, in the same ink: the heading alone sits at the foot of the page. A heading never ends a page (PRD, Tables and page breaks), except a heading whose own lines are taller than a page, which carries on at the top of the next page and is followed by its block on its last one (PRD #584 milestone 1b, decision 6)",
 		pageIndex+1, shortened(lineText(last)), last.Y)
+}
+
+// headingCarriesOn reports whether the heading line last runs on at the top of
+// the page next: the page's first body line is a line of that heading, in the
+// same font and ink, at the same size. A heading no page holds whole is drawn
+// over as many pages as its lines need, so the page its lines fill ends with one
+// of them and the next page opens with the next one.
+func headingCarriesOn(last pdfRunLine, next *pdfPage) bool {
+	if next == nil {
+		return false
+	}
+
+	first, found := highestBodyLine(next)
+	if !found || !isHeadingLine(first) {
+		return false
+	}
+
+	return sameLineStyle(last, first)
+}
+
+// sameLineStyle reports whether two lines are drawn the same way: as many runs,
+// each in the same font, at the same size, in the same ink. A heading's own
+// lines all are, whatever the heading holds, and two different headings of a
+// report are told apart by it too: a section heading is Helvetica-Bold in
+// --accent, a value heading Courier in --ink, and a block heading is smaller
+// than a section heading.
+func sameLineStyle(a, b pdfRunLine) bool {
+	if len(a.runs) != len(b.runs) {
+		return false
+	}
+
+	for i, run := range a.runs {
+		other := b.runs[i]
+		if run.Font != other.Font || run.Size != other.Size || run.Colour != other.Colour {
+			return false
+		}
+	}
+
+	return true
+}
+
+// highestBodyLine returns the page's highest line inside its band, the first
+// line of its body, and false for a page with no body line.
+func highestBodyLine(page *pdfPage) (pdfRunLine, bool) {
+	lowest, highest, ok := pageBand(page)
+	if !ok {
+		return pdfRunLine{}, false
+	}
+
+	var (
+		first pdfRunLine
+		found bool
+	)
+
+	for _, line := range pageRunLines(page) {
+		if line.Y <= lowest || line.Y >= highest {
+			// The page's furniture.
+			continue
+		}
+
+		if !found || line.Y > first.Y {
+			first, found = line, true
+		}
+	}
+
+	return first, found
 }
 
 // lowestBodyLine returns the page's lowest line inside its band, the last line of

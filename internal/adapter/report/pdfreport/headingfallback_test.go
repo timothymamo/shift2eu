@@ -6,10 +6,13 @@ package pdfreport_test
 //
 // document.heading asks for a heading's own room and keepWithHeading under it, and
 // for the headings kept above it. A heading longer than that asks for more than a
-// page's body: layout.go fell back to drawing it at the body size as a paragraph,
-// without its shape, so a section heading lost the --ring rule above it, a
-// comparison's per-target heading its --gold rule at the left and a Resource
-// details ID heading the --surface-2 band behind it.
+// page's body, and no page holds it whole: document.tallHeading draws it at the
+// size and with the shape of its kind all the same, over as many pages as its lines
+// need, the --ring rule above each page's portion of a section heading, the --gold
+// rule at the left of a comparison's per-target heading and the --surface-2 band
+// behind a Resource details ID heading, and its last page keeps the block that
+// follows it. The maintainer's decision replaced the fallback that drew it at the
+// body size as a paragraph, which lost the shape of its kind.
 //
 // The three headings are drawn through the hooks in export_test.go, the way
 // report.title, comparison.go and details.go draw them, into a document of their
@@ -41,7 +44,7 @@ const endOfHeadingText = "End."
 
 // longProseHeading returns the report's own words long enough that no page holds
 // them at a section heading's size: 11000 characters, about 100 lines of a
-// level-1 heading even at the body size the fallback drew it at.
+// level-1 heading.
 func longProseHeading() string {
 	return strings.Repeat("A section heading longer than a page holds. ", 250)
 }
@@ -83,9 +86,9 @@ func hostileValueHeading() string {
 	return strings.Repeat(corpus, 20)
 }
 
-// headingKind is one kind of heading whose size and shape the fallback keeps: how
-// the report draws a heading of it, a short heading of the kind to measure the
-// long one against, and the shape the kind draws.
+// headingKind is one kind of heading which a heading taller than a page keeps the
+// size and the shape of: how the report draws a heading of it, a short heading of
+// the kind to measure the long one against, and the shape the kind draws.
 type headingKind struct {
 	// name names the kind and its shape for a subtest and a failure message.
 	name string
@@ -101,8 +104,8 @@ type headingKind struct {
 	draw func(d *pdfreport.TestDocument, raw string)
 }
 
-// The three headings the fallback must keep whole, drawn the way the report draws
-// them.
+// The three headings no page holds whole, which keep their size and shape, drawn
+// the way the report draws them.
 var (
 	// sectionHeadingKind is a report's section heading: the report's own words in
 	// --accent under a --ring rule (report.title).
@@ -131,14 +134,14 @@ var (
 	}
 )
 
-// headingCase is one long heading the fallback is checked on.
+// headingCase is one long heading that no page holds whole.
 type headingCase struct {
 	kind headingKind
 	text string
 }
 
 // headingFallbackCases are the long headings: one per kind, each longer than a
-// page at the kind's own size and at the body size the fallback drew it at.
+// page at the kind's own size.
 func headingFallbackCases() []headingCase {
 	return []headingCase{
 		{kind: sectionHeadingKind, text: longProseHeading()},
@@ -216,12 +219,12 @@ func checkLongHeading(t *testing.T, kind headingKind, text string) {
 			kind.name, len(got), len(want), textDifference(want, got))
 	}
 
-	// The fixture has to reach the fallback: the heading's own lines, at the
+	// The fixture has to be longer than a page: the heading's own lines, at the
 	// heading's size, ask for more room than a page's body holds.
 	lines := headingLines(runs)
 
 	if need := len(lines) * reference.size; need <= pdfreport.BodyHeight() {
-		t.Fatalf("%s: the long heading takes %d line(s), %d pt at the %d pt size, and one page's body holds %d pt: the fixture is not longer than a page, so it never reaches the fallback this test is about",
+		t.Fatalf("%s: the long heading takes %d line(s), %d pt at the %d pt size, and one page's body holds %d pt: the fixture is not longer than a page, so it never reaches the heading no page holds whole that this test is about",
 			kind.name, len(lines), need, reference.size, pdfreport.BodyHeight())
 	}
 
@@ -381,19 +384,7 @@ func assertHeadingShape(t *testing.T, kind headingKind, reference shortHeading, 
 	// The kind's shape as the short heading drew it: a shape completed the same
 	// way and as wide as the reference's rectangle. A long heading's shape is the
 	// height of its page's portion, which is why only the width is the reference's.
-	var rects []pdfRule
-
-	for _, shape := range file.pages[page].shapes {
-		if shape.Op != reference.shape.Op {
-			continue
-		}
-
-		for _, rect := range shape.Rects {
-			if rect.W == reference.rect.W {
-				rects = append(rects, rect)
-			}
-		}
-	}
+	rects := referenceShapesOn(file, page, reference)
 
 	if len(rects) == 0 {
 		t.Errorf("%s: the page draws %d shape(s), none of them the heading's %s: a heading keeps its shape however long it is",
@@ -450,6 +441,28 @@ func lineHasShape(rects []pdfRule, run pdfTextRun, offset int) bool {
 	}
 
 	return false
+}
+
+// referenceShapesOn returns the rectangles of the page's shapes that the kind
+// draws: those filled or stroked the reference's way, in the reference's colour,
+// and as wide as its rectangle. A long heading's shape is the height of its
+// page's portion, which is why only the width and the colour are the reference's.
+func referenceShapesOn(file *testPDF, page int, reference shortHeading) []pdfRule {
+	var rects []pdfRule
+
+	for _, shape := range file.pages[page].shapes {
+		if shape.Op != reference.shape.Op || shape.Fill != reference.shape.Fill {
+			continue
+		}
+
+		for _, rect := range shape.Rects {
+			if rect.W == reference.rect.W {
+				rects = append(rects, rect)
+			}
+		}
+	}
+
+	return rects
 }
 
 // joinedRuns returns the runs' text, joined in drawing order.

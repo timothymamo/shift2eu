@@ -80,7 +80,8 @@ const (
 // BodyHeight is the room one page has for its body, in points: the distance from
 // the document's top edge to its bottom edge, which is what a heading asks for
 // room in. A heading whose own lines are taller than it, with the room kept under
-// it, is the heading document.heading draws as a paragraph instead.
+// it, is a heading no page holds whole, which document.heading draws at its own
+// size and shape over as many pages as its lines need (document.tallHeading).
 func BodyHeight() int { return bodyTop - bodyBottom }
 
 // NewTestDocument returns an empty document whose body has the report's own

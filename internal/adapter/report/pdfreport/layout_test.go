@@ -48,8 +48,9 @@ const (
 	fillerLines = 56
 	// blockLines is how many heading lines the block after the chain holds. The
 	// sweep covers a block that fits under the chain, one that does not fit on a
-	// page with it, and one taller than a page, which the layout draws as a
-	// paragraph instead.
+	// page with it, and one taller than a page, which the layout draws at the
+	// block heading's size over as many pages as its lines need, its last page
+	// continuing with the body line after it (PRD #584 milestone 1b, decision 6).
 	blockLines = 56
 )
 
@@ -67,8 +68,10 @@ var chainValue = strings.Repeat("c", headingLineChars*chainLines)
 
 // TestLayoutKeepsAHeadingOffTheFootOfAPage pins the layout's answer to a kept
 // heading chain that leaves no room for the block it is kept with: every page of
-// the document must end with a body line, never with a heading, and every
-// character drawn must be there exactly once.
+// the document must end with a body line, never with a heading, except a page a
+// heading taller than a page fills, whose own lines carry on at the top of the
+// next page and whose last lines are followed by the block they are kept with on
+// their own page. Every character drawn must be there exactly once.
 //
 // Two sweeps reach that break from both sides of document.ensure: a chain the
 // break moves to a new page, walked down the page by the filler, and a chain
@@ -173,31 +176,78 @@ func pageDrawsTheChain(page []pdfreport.TestRun) bool {
 }
 
 // checkNoLayoutPageEndsWithAHeading fails the test when the lowest line of a page
-// of the drawn document is a heading: a heading never ends a page.
+// of the drawn document is a heading that does not carry on at the top of the
+// next page: a heading never ends a page. A heading taller than a page is the one
+// exception the maintainer's decision keeps, and the exception is narrow: the
+// page holds its lines to its foot and the same heading opens the next page, so
+// the heading's last page is still the one its block follows it on.
 func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages [][]pdfreport.TestRun) {
 	t.Helper()
 
 	for index, page := range pages {
 		last := lowestLine(page)
-		if len(last) == 0 {
+		if len(last) == 0 || !layoutHeadingRuns(last) {
 			continue
 		}
 
-		heading := true
-
-		for _, run := range last {
-			if !headingSizes[run.Size] {
-				heading = false
-			}
-		}
-
-		if !heading {
+		if index+1 < len(pages) && layoutHeadingCarriesOn(last, highestLine(pages[index+1])) {
 			continue
 		}
 
-		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks)",
+		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page (PRD #584 milestone 1b, decision 6)",
 			filler, lines, len(pages), index+1, shortened(last[0].Text), last[0].Y, last[0].Size)
 	}
+}
+
+// layoutHeadingRuns reports whether every run is drawn at one of the heading
+// sizes, so the line is a heading's.
+func layoutHeadingRuns(runs []pdfreport.TestRun) bool {
+	for _, run := range runs {
+		if !headingSizes[run.Size] {
+			return false
+		}
+	}
+
+	return len(runs) > 0
+}
+
+// layoutHeadingCarriesOn reports whether the heading line last runs on as the line
+// first of the next page: the next page opens with a line of the same heading, in
+// the same font, at the same size.
+func layoutHeadingCarriesOn(last, first []pdfreport.TestRun) bool {
+	if !layoutHeadingRuns(first) || len(first) != len(last) {
+		return false
+	}
+
+	for i, run := range last {
+		if run.Font != first[i].Font || run.Size != first[i].Size {
+			return false
+		}
+	}
+
+	return true
+}
+
+// highestLine returns the runs of a page's highest line, the one drawn first.
+func highestLine(page []pdfreport.TestRun) []pdfreport.TestRun {
+	if len(page) == 0 {
+		return nil
+	}
+
+	highest := page[0].Y
+	for _, run := range page {
+		highest = max(highest, run.Y)
+	}
+
+	var first []pdfreport.TestRun
+
+	for _, run := range page {
+		if run.Y == highest {
+			first = append(first, run)
+		}
+	}
+
+	return first
 }
 
 // lowestLine returns the runs of a page's lowest line, the one drawn last.
