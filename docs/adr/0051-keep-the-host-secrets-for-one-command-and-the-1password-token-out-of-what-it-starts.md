@@ -83,10 +83,18 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
   credentials are unchanged.
 - **The deny entries.** The agents are refused `op` like `env`: `.claude/settings.json` denies `Bash(op *)`
   and `Bash(*/op *)`, `.pi/deny-env-printing.json` (and its copy in `dev/lima.yaml`) refuses `op` as a
-  command word, after the wrappers the `env` pattern knows (so `sudo op ...`, `(op ...)` and a shell's
-  argument such as `bash -c 'op ...'` stay refused) and after `find`'s `-exec`, `-execdir`, `-ok` or
-  `-okdir`, while a quoted grep pattern or a test name holding `op` is allowed; `dev/lima.yaml` installs
-  no `op`.
+  command word, after the wrappers the `env` pattern knows at a command's start (so `sudo op ...`,
+  `(op ...)` and a shell's argument such as `bash -c 'op ...'` stay refused) and directly after `find`'s
+  `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test name holding `op` is
+  allowed; `dev/lima.yaml` installs no `op`.
+- **The bypasses it accepts.** The pi refusal is a pattern over the command line, not a parser, and it
+  leaves these known forms allowed: quote splitting (`o''p`), a variable holding `op`, and, after `find`, a
+  second `-exec` after a first one's `\;` or `';'` (`find . -exec true {} \; -exec op read x \;`) and a
+  wrapper after `-exec` (`find . -exec sudo op x \;`, `-exec env op ...`, `-exec bash -c 'op ...'`,
+  `-exec timeout 5 op ...`). The pattern is not widened for them: each widening adds another form of the
+  same class and more false refusals of harmless commands. The deny entries are a second layer; the control
+  is the VM's boundary: no `OP_*` variable enters the VM (the drops above) and the VM installs no `op`, so a
+  command that gets past the pattern finds neither a token nor the CLI.
 
 The tester's refusal of `op` takes effect only once the maintainer runs `make vm-pi-tester` after the merge
 (or rebuilds the VM): the tester reads a root-owned installed copy of `.pi/deny-env-printing.json`, never the
