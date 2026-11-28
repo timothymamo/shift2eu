@@ -31,8 +31,14 @@ const (
 	telemetryDropinDirEnv     = "SHIFT2EU_TELEMETRY_DROPIN_DIR"
 	telemetryDropinName       = "telemetry.conf"
 	telemetryCollectorUnit    = "otelcol"
-	telemetryEndpoint         = "http://127.0.0.1:4318"
-	telemetryDropinService    = "[Service]"
+
+	// telemetryDeckCollectorUnit is the systemd user unit of the per-run resource collector (PRD #646 M2.1): the
+	// switch turns it on and off with the system Collector, so nothing samples the runs without the key and
+	// nothing keeps a collector started after the key file is gone.
+	telemetryDeckCollectorUnit = "dot-agent-deck-collector.service"
+
+	telemetryEndpoint      = "http://127.0.0.1:4318"
+	telemetryDropinService = "[Service]"
 
 	// telemetryCollectorWaitEnv is the variable the switch reads for how long to wait, in seconds, for the
 	// Collector to come up before it asks the system manager whether it did: the tests set it to 0, so a run whose
@@ -393,6 +399,54 @@ func telemetryCollectorCalled(calls [][]string, verb string) bool {
 	return false
 }
 
+// telemetryDeckCollectorUserCalls returns the argv of every recorded call that asks the user manager (--user)
+// for something of the per-run resource collector's unit, in the order they ran. The unit may be spelled with or
+// without .service.
+func telemetryDeckCollectorUserCalls(calls [][]string) [][]string {
+	var found [][]string
+
+	for _, args := range calls {
+		if !slices.Contains(args, "--user") || !telemetryDeckCollectorUnitNamed(args) {
+			continue
+		}
+
+		found = append(found, args)
+	}
+
+	return found
+}
+
+// telemetryDeckCollectorUnitNamed reports whether one call's argv names the per-run resource collector's unit.
+func telemetryDeckCollectorUnitNamed(args []string) bool {
+	return slices.Contains(args, telemetryDeckCollectorUnit) ||
+		slices.Contains(args, strings.TrimSuffix(telemetryDeckCollectorUnit, ".service"))
+}
+
+// telemetryDeckCollectorCalled reports whether one of the user-manager calls names one of the verbs.
+func telemetryDeckCollectorCalled(calls [][]string, verbs ...string) bool {
+	return slices.ContainsFunc(calls, func(args []string) bool {
+		return slices.ContainsFunc(verbs, func(verb string) bool { return slices.Contains(args, verb) })
+	})
+}
+
+// telemetryDeckCollectorStartedAt returns where in the run the switch enabled or started the per-run resource
+// collector through the user manager, and -1 when it did not.
+func telemetryDeckCollectorStartedAt(calls []telemetryRecordedCall) int {
+	for i, call := range calls {
+		if call.tool != "systemctl" || !slices.Contains(call.args, "--user") || !telemetryDeckCollectorUnitNamed(call.args) {
+			continue
+		}
+
+		for _, verb := range []string{"enable", "start", "restart", "--now"} {
+			if slices.Contains(call.args, verb) {
+				return i
+			}
+		}
+	}
+
+	return -1
+}
+
 // telemetryCollectorStatusChecked reports whether one recorded call asks the system manager, after the Collector's
 // restart (or start), whether the unit is running: `systemctl is-active --quiet otelcol`, or -q, which answers
 // with its exit status alone. A restart that returned says only that systemd started the unit.
@@ -516,6 +570,11 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		// startCalled and stopCalled are what the run asks the system manager for.
 		startCalled bool
 		stopCalled  bool
+		// collectorOn and collectorOff are what the run asks the user manager for about the per-run resource
+		// collector: enabled and started once the system Collector is up, or stopped and disabled. A case that
+		// names neither leaves the switch's choice about it open.
+		collectorOn  bool
+		collectorOff bool
 		// priorDropin says whether an earlier run's drop-in is there before the run.
 		priorDropin bool
 		// wantDropin says whether the drop-in is there afterwards.
@@ -534,16 +593,18 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			name:        "the key file is there",
 			keyFile:     true,
 			startCalled: true,
+			collectorOn: true,
 			priorDropin: true,
 			wantDropin:  true,
 			why:         "the key file is the switch: with it the Collector must run and the deck and the agents must export",
 		},
 		{
-			name:        "the key file is gone",
-			stopCalled:  true,
-			priorDropin: true,
-			wantDropin:  false,
-			why:         "without the key file nothing may leave the VM, and a drop-in left behind would switch the agents' telemetry on with nowhere to send it (M1.1)",
+			name:         "the key file is gone",
+			stopCalled:   true,
+			collectorOff: true,
+			priorDropin:  true,
+			wantDropin:   false,
+			why:          "without the key file nothing may leave the VM, and a drop-in left behind would switch the agents' telemetry on with nowhere to send it (M1.1)",
 		},
 		{
 			name:          "the key file is there and the Collector does not stay up",
@@ -696,6 +757,46 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			if !tc.wantFailure && !telemetryUserManagerReloaded(systemctl) {
 				t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user daemon-reload`: the daemon's drop-in it just wrote or removed is read at the user manager's next reload, and without one the running deck keeps its old environment (PRD #646 decision 4)\nsystemctl calls: %v",
 					systemctl)
+			}
+
+			// The per-run resource collector (PRD #646 M2.1) samples each run's CPU, memory and disk and sends to the
+			// local Collector, so the one switch turns it on and off with the system Collector: with the key file it is
+			// enabled and started once the Collector is up, and without it it is stopped and disabled, so nothing is
+			// sampled for a backend that nothing forwards to (decision 4, acceptance criterion 1). The cases that
+			// expect a failure leave the switch's choice about it open.
+			collectorCalls := telemetryDeckCollectorUserCalls(systemctl)
+
+			switch {
+			case tc.collectorOn:
+				if !telemetryDeckCollectorCalled(collectorCalls, "enable") {
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user enable %s` although the key file is there, so the per-run resource collector does not come back with the user manager and the M2.1 figures stop (PRD #646 M2.1, decision 4)\nsystemctl calls: %v",
+						telemetryDeckCollectorUnit, systemctl)
+				}
+
+				if !telemetryDeckCollectorCalled(collectorCalls, "start", "restart", "--now") {
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user start %s` (or restart, or enable --now) although the key file is there, so the per-run resource collector never samples the runs and no deck.run.cpu.time or deck.worktree.disk.usage arrives (PRD #646 M2.1, decision 4)\nsystemctl calls: %v",
+						telemetryDeckCollectorUnit, systemctl)
+				}
+
+				if startedAt, restartedAt := telemetryDeckCollectorStartedAt(calls), telemetryCollectorRestartedAt(calls); startedAt >= 0 && restartedAt >= 0 && startedAt < restartedAt {
+					t.Errorf("dev/telemetry-switch.sh asked the user manager for %s at call %d, before it (re)started the system Collector at call %d: the per-run collector's first samples then go to an address that answers nothing, and what it sends in the meantime is dropped (PRD #646 M2.1, decision 4)\nrecorded calls: %v",
+						telemetryDeckCollectorUnit, startedAt, restartedAt, calls)
+				}
+			case tc.collectorOff:
+				if !telemetryDeckCollectorCalled(collectorCalls, "disable") {
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user disable %s` although the key file is gone, so the per-run resource collector is started again at the user's next login and keeps sending through a Collector that has no key (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
+						telemetryDeckCollectorUnit, systemctl)
+				}
+
+				if !telemetryDeckCollectorCalled(collectorCalls, "stop", "--now") {
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user stop %s` (or disable --now) although the key file is gone, so the running per-run resource collector keeps sampling runs and sending them to a Collector that exports nothing (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
+						telemetryDeckCollectorUnit, systemctl)
+				}
+
+				if telemetryDeckCollectorCalled(collectorCalls, "start", "restart") {
+					t.Errorf("dev/telemetry-switch.sh (re)started %s although the key file is gone: %s (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
+						telemetryDeckCollectorUnit, tc.why, systemctl)
+				}
 			}
 
 			body, readErr := os.ReadFile(h.dropin)
