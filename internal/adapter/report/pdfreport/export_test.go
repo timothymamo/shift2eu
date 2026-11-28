@@ -1,6 +1,9 @@
 package pdfreport
 
-import "fmt"
+import (
+	"fmt"
+	"testing"
+)
 
 // The escaper and the literal string form are unexported: only the writer uses
 // them, and no reporter port opens them. The black-box tests reach them through
@@ -14,6 +17,22 @@ var EscapeValue = escapeValue
 // Decimal is decimal, for the tests: the writer's form of a coordinate in
 // thousandths of a point, three decimal places and never a sign.
 var Decimal = decimal
+
+// PanicInLayout makes the writer panic with value for the rest of tb's run, so a
+// black-box test can put a layout panic in front of a report's public render
+// entry without an input that happens to reach one: the writer is the layout's
+// last step (report.render calls writeFile), so Report and ReportComparison are
+// entered and the whole report laid out before the panic is raised. The test
+// checks that the entry recovers it and returns it as an error, which is what
+// PRD #584's decision 10 requires. writeFile is a package variable for this.
+func PanicInLayout(tb testing.TB, value any) {
+	tb.Helper()
+
+	previous := writeFile
+	writeFile = func([]*page) string { panic(value) }
+
+	tb.Cleanup(func() { writeFile = previous })
+}
 
 // TextWidth is textWidth, for the tests: the width of text in the font resource
 // fontName (F1, F2 or F3) at size points, in thousandths of a point, so a test
