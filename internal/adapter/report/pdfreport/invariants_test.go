@@ -827,7 +827,9 @@ const keepWithHeading = 36
 //     Resource details ID headings, say — are no continuation (headingIsOverTall);
 //   - this page is filled to its foot but for the moved lines and the block's
 //     first kept piece, which headingBlockFirst measures on the page next
-//     (headingSitsAtTheFoot).
+//     (headingSitsAtTheFoot) — and, when more than one line moved, the run is one no
+//     shorter run could have served: one line fewer would have left the block over
+//     the foot of the page it opens on.
 //
 // A heading left alone at a page's foot with blank space under it is still no
 // continuation: this page must end with heading lines, the next must open with
@@ -1049,6 +1051,20 @@ const (
 // that keeps back even one line more than it moves still fails, and so does a page
 // that leaves the room a heading keeps under itself (keepWithHeading, 36 pt).
 //
+// A run of more than one moved line must be one no shorter run could have served
+// (document.tailLines moves the fewest that leave the block its room): every line a
+// portion keeps back but the first pushes the block one leading further down the
+// page it opens on, so the page next fits the block under moved lines only when the
+// portion's shape's lead above its first line, every moved line and the block's
+// first kept piece fill the page's body — with one line fewer they would not, and
+// the block would run over the body's foot. The lines count only as moved when they
+// would have fitted in this page's body below the lines that end it, as they did
+// before they moved: a portion that simply filled the page leaves its remainder to
+// the page next, and that page's lines are the heading's next portion, as many as
+// fit there, not a run that made room for the block. A run moved for no want of room
+// would still pass the tolerance above with the count it made up, so it is the page
+// next that holds it to the fewest.
+//
 // The one leading on top covers the rounding a filled portion leaves under its
 // last line and the descent a run's baseline stands above the piece's own bottom.
 func headingSitsAtTheFoot(page *pdfPage, last pdfRunLine, leading, moved, blockFirst int) bool {
@@ -1058,8 +1074,34 @@ func headingSitsAtTheFoot(page *pdfPage, last pdfRunLine, leading, moved, blockF
 	}
 
 	foot := lowest + bodyFootGap
+	lastSlotBottom := last.Y + headingSizeOf(last) - leading
+
+	// The heading lines that open the page next moved from this one only when it
+	// held them before they moved: the last of them stood on the page, its slot's
+	// bottom at the foot or above it. Only then is the count of moved lines the
+	// page next's to hold to the fewest, which the page before cannot see.
+	if moved > 1 && lastSlotBottom-moved*leading >= foot &&
+		headingLeadOn(page, last)+(moved-1)*leading+blockFirst <= pageBodyHeight(page) {
+		return false
+	}
 
 	return last.Y-foot <= moved*leading+blockFirst+leading+(leading-headingSizeOf(last))+headingShapeExtra(page, last)
+}
+
+// headingLeadOn returns the room the heading's shape takes above its first line, in
+// points: the gap under a section heading's --ring rule, which runs above the line.
+// A per-target heading's gold rule stands at the line's left and a Resource details
+// ID heading's band lies behind it, so neither takes any (layout.go's tallTail.lead).
+func headingLeadOn(page *pdfPage, line pdfRunLine) int {
+	for _, shape := range page.shapes {
+		for _, rect := range shape.Rects {
+			if shape.Op == "S" && rect.H == 0 && rect.W >= headingColumnWidth && rect.Y > line.Y {
+				return headingRuleExtra
+			}
+		}
+	}
+
+	return 0
 }
 
 // bodyFootGap is the distance from the footer rule pageBand measures up to the

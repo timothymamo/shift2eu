@@ -29,9 +29,9 @@ import (
 // walks the chain down the page.
 const (
 	// chainHeadings is how many headings the test draws with no body line
-	// between them: four block-size headings of two lines each hold 136 pt of
-	// the page, more than keepWithHeading (36 pt), so the chain is what the
-	// block after it has to fit under.
+	// between them: four headings of two lines each, in any of the sweep's styles,
+	// hold several times keepWithHeading (36 pt), so the chain is what the block
+	// after it has to fit under.
 	chainHeadings = 4
 	// chainLines is how many lines each heading of the chain holds.
 	chainLines = 2
@@ -62,20 +62,30 @@ const (
 	afterText  = "After the block."
 )
 
-// chainValue is the value every heading of the chain holds: exactly chainLines
-// lines of a block-size heading.
-var chainValue = strings.Repeat("c", headingLineChars*chainLines)
+// chainValue returns the value every heading of the chain holds: exactly
+// chainLines lines of the style's heading, so that the chain and the block after it
+// are one kind of heading and the checks that measure a heading's run on a page see
+// the chain's lines as the run's own (PRD #584 milestone 1b, decision 6). Every
+// character of it is a "c", which no body line holds.
+func chainValue(style layoutHeadingStyle) string {
+	return strings.Repeat("c", style.chars*chainLines)
+}
 
 // TestLayoutKeepsAHeadingOffTheFootOfAPage pins the layout's answer to a kept
 // heading chain that leaves no room for the block it is kept with: every page of
 // the document must end with a body line, never with a heading, except a page a
 // heading taller than a page fills, whose own lines carry on at the top of the
 // next page and whose last lines are followed by the block they are kept with on
-// their own page. Every character drawn must be there exactly once.
+// their own page. Every character drawn must be there exactly once, and every page
+// holding lines of that heading carries the one shape of its kind over exactly those
+// lines — the --gold rule at a per-target heading's left, the --surface-2 band
+// behind a Resource details ID heading or the --ring rule above a section heading
+// (PRD #584 milestone 1b, decision 6).
 //
 // Two sweeps reach that break from both sides of document.ensure: a chain the
 // break moves to a new page, walked down the page by the filler, and a chain
 // that starts at the very top of a page already, so the break moves it nowhere.
+// Both draw the heading in each of its four styles (layoutHeadingStyles).
 func TestLayoutKeepsAHeadingOffTheFootOfAPage(t *testing.T) {
 	t.Parallel()
 
@@ -114,38 +124,50 @@ func TestLayoutKeepsAHeadingOffTheFootOfAPage(t *testing.T) {
 	})
 }
 
-// sweepLayout runs the sweep for every filler line count in fillers and every
-// second heading line of the block, which still walks a page break that spans
-// several lines. It fails the test for the layout's invariants of its own and
-// returns how many cases moved a kept heading chain to a new page and how many
-// drew more than one page.
+// sweepLayout runs the sweep for every filler line count in fillers, every second
+// heading line of the block, which still walks a page break that spans several
+// lines, and every style of the block heading. It fails the test for the layout's
+// invariants of its own and returns how many cases moved a kept heading chain to a
+// new page and how many drew more than one page.
 func sweepLayout(t *testing.T, fillers []int) (moved, breaks int) {
 	t.Helper()
 
-	for _, filler := range fillers {
-		for lines := 1; lines <= blockLines; lines += 2 {
-			pages, shapes := drawLayout(filler, lines)
+	tails := 0
 
-			if len(pages) > 1 {
-				breaks++
+	for _, style := range layoutHeadingStyles() {
+		for _, filler := range fillers {
+			for lines := 1; lines <= blockLines; lines += 2 {
+				pages, shapes := drawLayout(style, filler, lines)
+
+				if len(pages) > 1 {
+					breaks++
+				}
+
+				if len(pages) > 1 && !pageDrawsTheChain(pages[0]) && pageDrawsTheChain(pages[1]) {
+					moved++
+				}
+
+				checkNoLayoutPageEndsWithAHeading(t, style, filler, lines, pages, shapes)
+				checkLayoutDrawsItsTextOnce(t, style, filler, lines, pages)
+				checkLayoutHeadingShape(t, style, filler, lines, pages, shapes)
+
+				tails += layoutTailsMovedWithTheBlock(style, pages)
 			}
-
-			if len(pages) > 1 && !pageDrawsTheChain(pages[0]) && pageDrawsTheChain(pages[1]) {
-				moved++
-			}
-
-			checkNoLayoutPageEndsWithAHeading(t, filler, lines, pages, shapes)
-			checkLayoutDrawsItsTextOnce(t, filler, lines, pages)
 		}
+	}
+
+	if tails == 0 {
+		t.Errorf("no case of the sweep of %d filler line counts, %d block line counts and %d heading styles moved the last lines of a heading no page holds whole on to the next page with the block they are kept with, so the sweep never reached the page break the heading's shape is checked on",
+			fillerLines, (blockLines+1)/2, len(layoutHeadingStyles()))
 	}
 
 	return moved, breaks
 }
 
 // drawLayout draws the test's document: filler body lines, a chain of kept
-// headings with no body line after them, a block heading of lines lines, and the
-// body line that follows the block.
-func drawLayout(filler, lines int) ([][]pdfreport.TestRun, [][]pdfreport.TestShape) {
+// headings in the style, with no body line after them, a block heading of lines
+// lines in the same style, and the body line that follows the block.
+func drawLayout(style layoutHeadingStyle, filler, lines int) ([][]pdfreport.TestRun, [][]pdfreport.TestShape) {
 	d := pdfreport.NewTestDocument()
 
 	for range filler {
@@ -153,10 +175,10 @@ func drawLayout(filler, lines int) ([][]pdfreport.TestRun, [][]pdfreport.TestSha
 	}
 
 	for range chainHeadings {
-		d.ValueHeading(3, chainValue)
+		style.draw(d, chainValue(style))
 	}
 
-	d.ValueHeading(3, strings.Repeat("a", headingLineChars*lines))
+	style.draw(d, style.text(lines))
 	d.Body(afterText)
 
 	return d.Pages(), d.Shapes()
@@ -182,7 +204,7 @@ func pageDrawsTheChain(page []pdfreport.TestRun) bool {
 // is filled to its foot but for the lines the heading's last portion moved on to
 // the next page with its block, so the heading's last line is still on the page
 // its block follows it on.
-func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) {
+func checkNoLayoutPageEndsWithAHeading(t *testing.T, style layoutHeadingStyle, filler, lines int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) {
 	t.Helper()
 
 	for index, page := range pages {
@@ -195,8 +217,8 @@ func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages []
 			continue
 		}
 
-		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, %d pt above the body's foot, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page and whose last line(s) move on with the block it is kept with (PRD #584 milestone 1b, decision 6)",
-			filler, lines, len(pages), index+1, shortened(last[0].Text), last[0].Y, last[0].Size, last[0].Y-pdfreport.BodyBottom())
+		t.Fatalf("layout: %d filler line(s) and %s of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, %d pt above the body's foot, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page and whose last line(s) move on with the block it is kept with (PRD #584 milestone 1b, decision 6)",
+			filler, style.name, lines, len(pages), index+1, shortened(last[0].Text), last[0].Y, last[0].Size, last[0].Y-pdfreport.BodyBottom())
 	}
 }
 
@@ -395,15 +417,57 @@ func layoutHeadingIsOverTall(ending, opening [][]pdfreport.TestRun, leading, blo
 // 36 pt) above it. The one leading on top covers the rounding a filled portion
 // leaves under its last line and the descent a run's baseline stands above the
 // piece's own bottom.
+//
+// A run of more than one moved line must be one no shorter run could have served
+// (document.tailLines moves the fewest that leave the block its room): every line a
+// portion keeps back but the first pushes the block one leading further down the
+// page it opens on, so the page after fits the block under moved lines only when the
+// portion's shape's lead above its first line, every moved line and the block's
+// first kept piece fill the page's body — with one line fewer they would not, and
+// the block would run over the body's foot. The lines count only as moved when they
+// would have fitted in this page's body below the lines that end it, as they did
+// before they moved: a portion that simply filled the page leaves its remainder to
+// the page after, and that page's lines are the heading's next portion, as many as
+// fit there, not a run that made room for the block. A run moved for no want of room
+// would still pass the tolerance above with the count it made up.
 func layoutHeadingSitsAtTheFoot(last []pdfreport.TestRun, shapes []pdfreport.TestShape, moved, blockFirst int) bool {
 	leading, ok := headingLeadings[last[0].Size]
 	if !ok {
 		return false
 	}
 
+	foot := pdfreport.BodyBottom()
+	lastSlotBottom := last[0].Y + last[0].Size - leading
+
+	// The heading lines that open the page after moved from this one only when it
+	// held them before they moved: the last of them stood on the page, its slot's
+	// bottom at the foot or above it. Only then is the count of moved lines the page
+	// after's to hold to the fewest.
+	if moved > 1 && lastSlotBottom-moved*leading >= foot &&
+		layoutHeadingLeadOn(shapes)+(moved-1)*leading+blockFirst <= pdfreport.BodyHeight() {
+		return false
+	}
+
 	tolerance := moved*leading + blockFirst + leading + (leading - last[0].Size) + layoutHeadingExtra(last[0].Y, shapes)
 
-	return last[0].Y-pdfreport.BodyBottom() <= tolerance
+	return last[0].Y-foot <= tolerance
+}
+
+// layoutHeadingLeadOn returns the room the heading's shape takes above its first
+// line, in points: the --ring rule's gap under a section heading, the one shape the
+// kinds draw above their lines. A per-target heading's --gold rule stands at the
+// line's left and a Resource details ID heading's band lies behind it, so neither
+// takes any (layout.go's tallTail.lead).
+func layoutHeadingLeadOn(shapes []pdfreport.TestShape) int {
+	for _, shape := range shapes {
+		for _, rect := range shape.Rects {
+			if shape.Op == "S" && rect.H == 0 && rect.W >= headingColumnWidth {
+				return headingRuleExtra
+			}
+		}
+	}
+
+	return 0
 }
 
 // layoutHeadingExtra returns the room the heading's shape adds under its line, in
@@ -510,11 +574,11 @@ func lowestLine(page []pdfreport.TestRun) []pdfreport.TestRun {
 // checkLayoutDrawsItsTextOnce fails the test when the document's text, joined
 // page by page and run by run, is not what was drawn into it: a page break that
 // moved a heading chain must neither lose a character nor draw one twice.
-func checkLayoutDrawsItsTextOnce(t *testing.T, filler, lines int, pages [][]pdfreport.TestRun) {
+func checkLayoutDrawsItsTextOnce(t *testing.T, style layoutHeadingStyle, filler, lines int, pages [][]pdfreport.TestRun) {
 	t.Helper()
 
-	want := strings.Repeat(fillerText, filler) + strings.Repeat(chainValue, chainHeadings) +
-		strings.Repeat("a", headingLineChars*lines) + afterText
+	want := strings.Repeat(fillerText, filler) + strings.Repeat(chainValue(style), chainHeadings) +
+		style.text(lines) + afterText
 
 	var drawn strings.Builder
 
@@ -525,9 +589,284 @@ func checkLayoutDrawsItsTextOnce(t *testing.T, filler, lines int, pages [][]pdfr
 	}
 
 	if got := drawn.String(); got != want {
-		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d characters over %d page(s), want %d: the document lost, cut or repeated text at its page breaks",
-			filler, lines, len(got), len(pages), len(want))
+		t.Fatalf("layout: %d filler line(s) and %s of %d line(s) draw %d characters over %d page(s), want %d: the document lost, cut or repeated text at its page breaks",
+			filler, style.name, lines, len(got), len(pages), len(want))
 	}
+}
+
+// The block heading styles the sweep draws after its chain, in points (layout.go's
+// marginLeft, contentWidth, goldRuleWidth, bandBelow and headingRuleGap), and how
+// much of the heading's own text one of its lines holds: a value's Courier advance
+// is 0.6 of the type size over the content width, and a section heading's own word
+// is drawn in Helvetica-Bold at that size.
+const (
+	layoutHeadingLeft    = 50
+	layoutHeadingWidth   = 495
+	layoutGoldWidth      = 4
+	layoutValueSize      = 10
+	layoutValueLeading   = 13
+	layoutGoldSize       = 13
+	layoutGoldLeading    = 17
+	layoutBandSize       = 11
+	layoutBandLeading    = 14
+	layoutSectionSize    = 13
+	layoutSectionLeading = 17
+	// layoutGoldChars, layoutBandChars and layoutSectionChars are how many
+	// characters of each style's text one line holds: Courier's advance of 7.8 pt at
+	// 13 pt and 6.6 pt at 11 pt over the width a per-target heading's 10 pt gold rule
+	// offset or a Resource details ID heading's 4 pt band padding leaves of the 495 pt
+	// content width, and Helvetica-Bold's "x" at 13 pt, which a long word wraps
+	// between.
+	layoutGoldChars    = 62
+	layoutBandChars    = 74
+	layoutSectionChars = 68
+)
+
+// layoutHeadingStyle is the style of the block heading the sweep draws after its
+// chain, and of the chain itself: the heading no page holds whole whose last
+// portion's last lines move on to the next page with the block they are kept with.
+type layoutHeadingStyle struct {
+	// name names the style for a failure message.
+	name string
+	// font and size are the font resource and the type size of the heading's lines.
+	font string
+	size int
+	// leading is the distance between the heading's lines, in points.
+	leading int
+	// chars is how many characters of the style's text one line holds.
+	chars int
+	// letter is the character the block heading's text repeats, which tells its
+	// lines from the chain's, whose every character is a "c".
+	letter string
+	// draw draws the style's heading holding text.
+	draw func(d *pdfreport.TestDocument, text string)
+	// shape returns the one shape the style draws on a page whose portion of the
+	// heading runs from the line first down to the line last, and false for a style
+	// that draws none.
+	shape func(first, last pdfreport.TestRun) (pdfreport.TestShape, bool)
+}
+
+// text returns the block heading's own text for lines lines: one character of the
+// style repeated, which the wrap breaks into lines of the style's width.
+func (s layoutHeadingStyle) text(lines int) string {
+	return strings.Repeat(s.letter, s.chars*lines)
+}
+
+// layoutHeadingStyles returns the styles the sweep draws the block heading, and the
+// chain above it, in: a value heading in --accent with no shape, as the sweep drew
+// it first, and the three headings whose kind the report marks with a shape — a
+// comparison's per-target heading with its --gold rule, a Resource details ID
+// heading on its --surface-2 band, and a section heading under its --ring rule
+// (PRD #584 milestone 1b, decision 6).
+func layoutHeadingStyles() []layoutHeadingStyle {
+	return []layoutHeadingStyle{
+		{
+			name:    "a value heading without a shape",
+			font:    "F3",
+			size:    layoutValueSize,
+			leading: layoutValueLeading,
+			chars:   headingLineChars,
+			letter:  "a",
+			draw:    func(d *pdfreport.TestDocument, text string) { d.ValueHeading(3, text) },
+		},
+		{
+			name:    "a per-target heading with its gold rule",
+			font:    "F3",
+			size:    layoutGoldSize,
+			leading: layoutGoldLeading,
+			chars:   layoutGoldChars,
+			letter:  "g",
+			draw:    func(d *pdfreport.TestDocument, text string) { d.TargetHeading(text) },
+			shape: func(first, last pdfreport.TestRun) (pdfreport.TestShape, bool) {
+				// The gold rule stands at the heading's left, from the first line's
+				// slot top down to the last line's slot bottom.
+				top := first.Y + layoutGoldSize
+				bottom := last.Y + layoutGoldSize - layoutGoldLeading
+
+				return pdfreport.TestShape{Op: "f", Rects: []pdfreport.TestRect{
+					{X: layoutHeadingLeft, Y: bottom, W: layoutGoldWidth, H: top - bottom},
+				}}, true
+			},
+		},
+		{
+			name:    "a resource ID heading with its band",
+			font:    "F3",
+			size:    layoutBandSize,
+			leading: layoutBandLeading,
+			chars:   layoutBandChars,
+			letter:  "b",
+			draw:    func(d *pdfreport.TestDocument, text string) { d.IDHeading(2, text) },
+			shape: func(first, last pdfreport.TestRun) (pdfreport.TestShape, bool) {
+				// The band lies behind the lines, from the first line's slot top down
+				// to the last line's slot bottom, and its foot reaches bandBelow under
+				// them.
+				top := first.Y + layoutBandSize
+				bottom := last.Y + layoutBandSize - layoutBandLeading - headingBandExtra
+
+				return pdfreport.TestShape{Op: "f", Rects: []pdfreport.TestRect{
+					{X: layoutHeadingLeft, Y: bottom, W: layoutHeadingWidth, H: top - bottom},
+				}}, true
+			},
+		},
+		{
+			name:    "a section heading with its ring rule",
+			font:    "F2",
+			size:    layoutSectionSize,
+			leading: layoutSectionLeading,
+			chars:   layoutSectionChars,
+			letter:  "x",
+			draw:    func(d *pdfreport.TestDocument, text string) { d.TitleHeading(1, text) },
+			shape: func(first, _ pdfreport.TestRun) (pdfreport.TestShape, bool) {
+				// The ring rule runs above the portion's first line, headingRuleGap
+				// over the line's own top.
+				return pdfreport.TestShape{Op: "S", Rects: []pdfreport.TestRect{
+					{X: layoutHeadingLeft, Y: first.Y + layoutSectionSize + headingRuleExtra, W: layoutHeadingWidth, H: 0},
+				}}, true
+			},
+		},
+	}
+}
+
+// checkLayoutHeadingShape fails the test for every page holding lines of the
+// style's heading that does not draw exactly the style's one shape, spanning exactly
+// those lines: the --gold rule at a per-target heading's left or the --surface-2 band
+// behind a Resource details ID heading's lines across them, and the --ring rule
+// headingRuleGap above a section heading's first line.
+//
+// The shape is what a page's portion of the heading is drawn with, and a heading no
+// page holds whole gives the last lines of its last portion to the block that
+// follows it (document.moveTail): the portion left on the old page must draw its
+// shape again at the height of the lines it still holds, and the lines that moved on
+// must open the next page with a shape of their own. A shape left at the height of
+// the longer portion runs below the lines the page holds, into its foot, and a
+// portion that moved without its shape leaves its lines bare. The document draws no
+// other shape, so the style's shape is the page's only one.
+func checkLayoutHeadingShape(t *testing.T, style layoutHeadingStyle, filler, lines int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) {
+	t.Helper()
+
+	if style.shape == nil {
+		// The value heading draws no shape: there is none of its own to hold to the
+		// lines a page keeps.
+		return
+	}
+
+	for index, page := range pages {
+		heading := layoutStyleLines(style, page)
+		if len(heading) == 0 {
+			continue
+		}
+
+		first, last := heading[0][0], heading[len(heading)-1][0]
+		want, _ := style.shape(first, last)
+
+		if got := layoutStyleShapes(shapes[index], want); len(got) != 1 || got[0].Op != want.Op || !slices.Equal(got[0].Rects, want.Rects) {
+			t.Errorf("layout: %d filler line(s) and %s of %d line(s) draw %d page(s), and page %d holds %d line(s) of the heading from y %d pt down to y %d pt but draws %v, want exactly one %s %v: every page holding lines of a heading no page holds whole carries the shape of its kind over exactly those lines, over the first line's slot top and down to the last line's slot bottom, or headingRuleGap above the first line (PRD #584 milestone 1b, decision 6)",
+				filler, style.name, lines, len(pages), index+1, len(heading), first.Y, last.Y,
+				describeShapes(got), want.Op, want.Rects)
+		}
+	}
+}
+
+// describeShapes spells a page's shapes out for a failure message.
+func describeShapes(shapes []pdfreport.TestShape) string {
+	if len(shapes) == 0 {
+		return "none of the heading's"
+	}
+
+	var b strings.Builder
+
+	for _, shape := range shapes {
+		if b.Len() > 0 {
+			b.WriteString(" and ")
+		}
+
+		fmt.Fprintf(&b, "%s %v", shape.Op, shape.Rects)
+	}
+
+	return b.String()
+}
+
+// layoutStyleShapes returns the page's shapes that hold the portion of the heading
+// the wanted shape spans: those whose rectangle overlaps it, so the chain's own
+// headings above the portion are no more taken for it than a later block's fill.
+func layoutStyleShapes(shapes []pdfreport.TestShape, want pdfreport.TestShape) []pdfreport.TestShape {
+	low, high := want.Rects[0].Y, want.Rects[0].Y+want.Rects[0].H
+
+	var holding []pdfreport.TestShape
+
+	for _, shape := range shapes {
+		for _, rect := range shape.Rects {
+			if rect.Y <= high && rect.Y+rect.H >= low {
+				holding = append(holding, shape)
+
+				break
+			}
+		}
+	}
+
+	return holding
+}
+
+// layoutStyleLines returns the page's lines of the block heading, its highest first:
+// one line per baseline, in drawing order. The block heading's own text repeats the
+// style's letter, which no other line of the document holds: the chain's headings
+// repeat a "c", the filler line and the block's body line are the report's words,
+// and no heading of the chain or of the block is drawn at the style's size in its
+// font without being one of them.
+func layoutStyleLines(style layoutHeadingStyle, page []pdfreport.TestRun) [][]pdfreport.TestRun {
+	var lines [][]pdfreport.TestRun
+
+	for _, run := range page {
+		if run.Text == "" || run.Font != style.font || run.Size != style.size || strings.Trim(run.Text, style.letter) != "" {
+			continue
+		}
+
+		if n := len(lines); n > 0 && lines[n-1][0].Y == run.Y {
+			lines[n-1] = append(lines[n-1], run)
+
+			continue
+		}
+
+		lines = append(lines, []pdfreport.TestRun{run})
+	}
+
+	return lines
+}
+
+// layoutTailsMovedWithTheBlock counts the pages of the document that end with lines
+// of the style's heading that the page after continues, with the block's own body
+// line under them: the page breaks document.moveTail makes, where a heading no page
+// holds whole gave up the last lines of its last portion to the block it is kept
+// with. A sweep that never reaches one has not drawn a portion of two shapes.
+func layoutTailsMovedWithTheBlock(style layoutHeadingStyle, pages [][]pdfreport.TestRun) int {
+	if style.shape == nil {
+		return 0
+	}
+
+	moved := 0
+
+	for index := 0; index+1 < len(pages); index++ {
+		last := lowestLine(pages[index])
+		if len(last) == 0 || last[0].Font != style.font || last[0].Size != style.size ||
+			last[0].Text == "" || strings.Trim(last[0].Text, style.letter) != "" {
+			continue
+		}
+
+		opening := layoutStyleLines(style, pages[index+1])
+		if len(opening) == 0 {
+			continue
+		}
+
+		for _, run := range pages[index+1] {
+			if run.Text == afterText && run.Y < opening[0][0].Y {
+				moved++
+
+				break
+			}
+		}
+	}
+
+	return moved
 }
 
 // The sweep of TestLayoutKeepsABoxHeaderOffTheFootOfAPage: a box of boxLines

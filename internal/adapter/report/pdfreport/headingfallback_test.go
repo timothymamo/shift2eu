@@ -100,6 +100,11 @@ type headingKind struct {
 	short string
 	// shape names the shape the kind draws, for a failure message.
 	shape string
+	// extra is the room the kind's shape adds under its lines, in points: the
+	// foot of the --surface-2 band behind a Resource details ID heading's text.
+	// A section heading's --ring rule runs above its lines and a per-target
+	// heading's gold rule stands beside them, so neither adds any.
+	extra int
 	// draw draws the kind's heading holding raw.
 	draw func(d *pdfreport.TestDocument, raw string)
 }
@@ -130,6 +135,7 @@ var (
 		name:  "a resource ID heading with its band",
 		short: "instance-0001",
 		shape: "--surface-2 band behind it",
+		extra: headingBandExtra,
 		draw:  func(d *pdfreport.TestDocument, raw string) { d.IDHeading(2, raw) },
 	}
 )
@@ -253,10 +259,11 @@ func checkLongHeading(t *testing.T, kind headingKind, text string) {
 	}
 }
 
-// shortHeading is a short heading of a kind as the writer drew it: the type size of
-// its line, the one shape the kind draws, and how far its text stands from that
-// shape's left edge.
+// shortHeading is a short heading of a kind as the writer drew it: the font
+// resource and type size of its line, the one shape the kind draws, and how far
+// its text stands from that shape's left edge.
 type shortHeading struct {
+	font   string
 	size   int
 	shape  pdfShape
 	rect   pdfRule
@@ -287,6 +294,7 @@ func shortHeadingOf(t *testing.T, kind headingKind) shortHeading {
 	}
 
 	return shortHeading{
+		font:   runs[0].Font,
 		size:   runs[0].Size,
 		shape:  shapes[0],
 		rect:   shapes[0].Rects[0],
@@ -565,60 +573,96 @@ func tallHeadingBlocks() []tallHeadingBlock {
 // Criterion (PRD #584 milestone 1b, Unit): a heading longer than a page keeps its
 // own size and its shape — and its last page is followed by the block it is kept
 // with, as a short heading's page is.
+//
+// The sweep draws each of the three kinds of heading no page holds whole
+// (tallHeadingKinds): a comparison's per-target heading with its --gold rule, a
+// Resource details ID heading on its --surface-2 band and a section heading under
+// its --ring rule. Every page holding lines of one must draw exactly one shape of
+// its kind, spanning exactly those lines (checkTallHeadingShapeOnEveryPage):
+// document.moveTail hands the last lines of the heading's last portion to the next
+// page with the block, and must draw the shape again for the lines the old page
+// keeps and for the lines that moved.
 func TestTallHeadingKeepsItsBlockOnItsLastPage(t *testing.T) {
 	t.Parallel()
 
-	for _, block := range tallHeadingBlocks() {
-		t.Run(block.name, func(t *testing.T) {
-			t.Parallel()
+	for _, kind := range tallHeadingKinds() {
+		reference := shortHeadingOf(t, kind)
 
-			abandoned, ended := 0, 0
+		for _, block := range tallHeadingBlocks() {
+			t.Run(kind.name+", "+block.name, func(t *testing.T) {
+				t.Parallel()
 
-			for n := tallHeadingRepeatsFirst; n <= tallHeadingRepeatsLast; n += tallHeadingRepeatsStep {
-				pages, shapes := drawTallHeadingWith(block, n)
+				abandoned, ended, misshapen := 0, 0, 0
 
-				if len(pages) < 2 {
-					t.Fatalf("a per-target heading of %d repeats draws %d page(s), want two or more: the fixture is not longer than a page, so it never reaches the heading no page holds whole that this test is about",
-						n, len(pages))
+				for n := tallHeadingRepeatsFirst; n <= tallHeadingRepeatsLast; n += tallHeadingRepeatsStep {
+					pages, shapes, file := drawTallHeadingWith(t, kind, block, n)
+
+					if len(pages) < 2 {
+						t.Fatalf("%s of %d repeats draws %d page(s), want two or more: the fixture is not longer than a page, so it never reaches the heading no page holds whole that this test is about",
+							kind.name, n, len(pages))
+					}
+
+					ended += checkTallHeadingPagesEndWithAContinuation(t, kind, reference, block, n, pages, shapes, ended)
+
+					if !tallHeadingIsFollowedByItsBlock(t, kind, reference, block, n, pages, abandoned) {
+						abandoned++
+					}
+
+					misshapen += checkTallHeadingShapeOnEveryPage(t, kind, reference, block, n, file, misshapen)
 				}
 
-				ended += checkTallHeadingPagesEndWithAContinuation(t, block, n, pages, shapes, ended)
-
-				if !tallHeadingIsFollowedByItsBlock(t, block, n, pages, abandoned) {
-					abandoned++
+				if ended > 0 || abandoned > 0 || misshapen > 0 {
+					t.Errorf("the sweep of %d heading lengths (%d to %d repeats of %q) draws %s with %s after it on %d page ends that no heading continuation excuses, leaves it without its block on %d of them and draws its portion without its own shape on %d pages: a page never ends with a heading line that does not carry on at the top of the next page, the tall heading's last page is followed by its block and every page its lines touch carries the shape of its kind (PRD #584 milestone 1b, decision 6)",
+						(tallHeadingRepeatsLast-tallHeadingRepeatsFirst)/tallHeadingRepeatsStep+1, tallHeadingRepeatsFirst, tallHeadingRepeatsLast,
+						tallValueChunk, kind.name, block.name, ended, abandoned, misshapen)
 				}
-			}
-
-			if ended > 0 || abandoned > 0 {
-				t.Errorf("the sweep of %d heading lengths (%d to %d repeats of %q) draws the tall heading with %s after it on %d page ends that no heading continuation excuses and leaves it without its block on %d of them: a page never ends with a heading line that does not carry on at the top of the next page, and the tall heading's last page is followed by its block (PRD #584 milestone 1b, decision 6)",
-					(tallHeadingRepeatsLast-tallHeadingRepeatsFirst)/tallHeadingRepeatsStep+1, tallHeadingRepeatsFirst, tallHeadingRepeatsLast,
-					tallValueChunk, block.name, ended, abandoned)
-			}
-		})
+			})
+		}
 	}
 }
 
 // drawTallHeadingWith draws the sweep's document at n repeats of tallValueChunk:
-// the tall per-target heading, then the block.
-func drawTallHeadingWith(block tallHeadingBlock, n int) ([][]pdfreport.TestRun, [][]pdfreport.TestShape) {
+// the kind's tall heading, then the block. It returns the document's pages and
+// shapes, and the file it writes, whose pages a test reads for the colours of the
+// shapes a page draws.
+func drawTallHeadingWith(t *testing.T, kind headingKind, block tallHeadingBlock, n int) ([][]pdfreport.TestRun, [][]pdfreport.TestShape, *testPDF) {
+	t.Helper()
+
 	d := pdfreport.NewTestDocument()
-	d.TargetHeading(strings.Repeat(tallValueChunk, n))
+	kind.draw(d, strings.Repeat(tallValueChunk, n))
 	block.draw(d)
 
-	return d.Pages(), d.Shapes()
+	return d.Pages(), d.Shapes(), openTestPDF(t, d.File())
 }
 
-// isTallHeadingRun reports whether the run is one line of the sweep's tall
-// heading: a per-target heading is drawn in Courier at a level-1 heading's 13 pt
-// (comparison.go), and no block the sweep draws after it is.
-func isTallHeadingRun(run pdfreport.TestRun) bool { return run.Font == "F3" && run.Size == 13 }
+// tallHeadingKinds are the three headings no page holds whole that the sweep
+// draws: a comparison's per-target heading with its --gold rule, a Resource
+// details ID heading on its --surface-2 band and a section heading under its
+// --ring rule. Each test of the sweep's document runs for every one of them.
+func tallHeadingKinds() []headingKind {
+	return []headingKind{targetHeadingKind, resourceIDHeadingKind, sectionHeadingKind}
+}
+
+// tallValueAlphabet is the set of characters the sweep's heading is made of, so a
+// run of another block is never taken for one of the heading's own lines: the
+// characters of tallValueChunk, each once (a cutset's repeats change nothing, and
+// staticcheck's SA1024 reads them as a slip).
+const tallValueAlphabet = "exampl-coud"
+
+// isTallHeadingRun reports whether the run is one line of the sweep's tall heading
+// of the kind given: drawn in the kind's font at the kind's size, and made of the
+// heading's own characters alone. No block the sweep draws after it is.
+func isTallHeadingRun(reference shortHeading, run pdfTextRun) bool {
+	return run.Text != "" && run.Font == reference.font && run.Size == reference.size &&
+		strings.Trim(run.Text, tallValueAlphabet) == ""
+}
 
 // tallHeadingLastLine returns the page and baseline of the tall heading's last
 // line, and false for a document that draws none.
-func tallHeadingLastLine(pages [][]pdfreport.TestRun) (page, y int, ok bool) {
+func tallHeadingLastLine(reference shortHeading, pages [][]pdfreport.TestRun) (page, y int, ok bool) {
 	for index, runs := range pages {
 		for _, run := range runs {
-			if !isTallHeadingRun(run) {
+			if !layoutRunIsHeadingLine(reference, run) {
 				continue
 			}
 
@@ -629,16 +673,23 @@ func tallHeadingLastLine(pages [][]pdfreport.TestRun) (page, y int, ok bool) {
 	return page, y, ok
 }
 
+// layoutRunIsHeadingLine reports whether the drawn run is a line of the tall
+// heading of the kind whose short heading is reference.
+func layoutRunIsHeadingLine(reference shortHeading, run pdfreport.TestRun) bool {
+	return run.Text != "" && run.Font == reference.font && run.Size == reference.size &&
+		strings.Trim(run.Text, tallValueAlphabet) == ""
+}
+
 // tallHeadingIsFollowedByItsBlock reports whether the tall heading's last line is
 // drawn on a page that holds the block's first line under it. reported counts the
 // lengths the sweep has already reported the block abandoned at, so the sweep
 // prints the first few and leaves the rest to its own summary.
-func tallHeadingIsFollowedByItsBlock(t *testing.T, block tallHeadingBlock, n int, pages [][]pdfreport.TestRun, reported int) bool {
+func tallHeadingIsFollowedByItsBlock(t *testing.T, kind headingKind, reference shortHeading, block tallHeadingBlock, n int, pages [][]pdfreport.TestRun, reported int) bool {
 	t.Helper()
 
-	page, y, ok := tallHeadingLastLine(pages)
+	page, y, ok := tallHeadingLastLine(reference, pages)
 	if !ok {
-		t.Fatalf("a per-target heading of %d repeats draws no line of it, so the sweep's document holds no tall heading", n)
+		t.Fatalf("%s of %d repeats draws no line of it, so the sweep's document holds no tall heading", kind.name, n)
 	}
 
 	for _, run := range pages[page] {
@@ -648,8 +699,8 @@ func tallHeadingIsFollowedByItsBlock(t *testing.T, block tallHeadingBlock, n int
 	}
 
 	if reported < tallHeadingReported {
-		t.Errorf("a per-target heading of %d repeats draws its last line on page %d at y %d pt, and page %d holds no line of %s under it: %s starts page %d, so the heading's last portion is left alone at the foot of page %d (PRD #584 milestone 1b, decision 6)",
-			n, page+1, y, page+1, block.name, block.name, page+2, page+1)
+		t.Errorf("%s of %d repeats draws its last line on page %d at y %d pt, and page %d holds no line of %s under it: %s starts page %d, so the heading's last portion is left alone at the foot of page %d (PRD #584 milestone 1b, decision 6)",
+			kind.name, n, page+1, y, page+1, block.name, block.name, page+2, page+1)
 	}
 
 	return false
@@ -662,14 +713,14 @@ func tallHeadingIsFollowedByItsBlock(t *testing.T, block tallHeadingBlock, n int
 // page continues; a page whose heading line has no such continuation holds a
 // heading alone at its foot. reported counts the pages already reported, so the
 // sweep prints the first few and leaves the rest to its own summary.
-func checkTallHeadingPagesEndWithAContinuation(t *testing.T, block tallHeadingBlock, n int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape, reported int) int {
+func checkTallHeadingPagesEndWithAContinuation(t *testing.T, kind headingKind, reference shortHeading, block tallHeadingBlock, n int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape, reported int) int {
 	t.Helper()
 
 	ended := 0
 
 	for index, page := range pages {
 		last := lowestLine(page)
-		if len(last) == 0 || !layoutHeadingRuns(last) {
+		if len(last) == 0 || !layoutRunIsHeadingLine(reference, last[0]) {
 			continue
 		}
 
@@ -680,13 +731,190 @@ func checkTallHeadingPagesEndWithAContinuation(t *testing.T, block tallHeadingBl
 		ended++
 
 		if reported+ended <= tallHeadingReported {
-			t.Errorf("a per-target heading of %d repeats draws %d page(s) with %s after it, and page %d ends its body with the heading line %s at y %d pt in the %d pt size, %d pt above the body's foot: no page of the next one continues that heading, so a heading alone sits at the foot of page %d (PRD, Tables and page breaks; PRD #584 milestone 1b, decision 6)",
-				n, len(pages), block.name, index+1, shortened(last[0].Text), last[0].Y, last[0].Size,
+			t.Errorf("%s of %d repeats draws %d page(s) with %s after it, and page %d ends its body with the heading line %s at y %d pt in the %d pt size, %d pt above the body's foot: no page of the next one continues that heading, so a heading alone sits at the foot of page %d (PRD, Tables and page breaks; PRD #584 milestone 1b, decision 6)",
+				kind.name, n, len(pages), block.name, index+1, shortened(last[0].Text), last[0].Y, last[0].Size,
 				last[0].Y-pdfreport.BodyBottom(), index+1)
 		}
 	}
 
 	return ended
+}
+
+// checkTallHeadingShapeOnEveryPage fails the test for every page that holds lines
+// of the tall heading of the kind whose short heading is reference but does not
+// draw exactly one shape of the kind's style, spanning exactly those lines: the
+// --gold rule at a per-target heading's left from the first line's slot top down to
+// the last line's slot bottom, the --surface-2 band behind a Resource details ID
+// heading's lines over that same extent and its foot under them, or the --ring rule
+// headingRuleGap above the first of a section heading's lines (PRD #584 milestone
+// 1b, decision 6).
+//
+// The shape is what tells a page's portion of the heading from the lines it holds:
+// a shape left at the height of a longer portion runs below the last line it now
+// holds, into the foot of the page, and a portion moved on to the next page without
+// its shape leaves the lines it opens with bare. A page may draw another heading of
+// the same style below the portion — the sweep's Summary heading is a section
+// heading too — so only the shapes of the portion's own extent count. reported
+// counts the pages already reported, so the sweep prints the first few and leaves
+// the rest to its own summary.
+func checkTallHeadingShapeOnEveryPage(t *testing.T, kind headingKind, reference shortHeading, block tallHeadingBlock, n int, file *testPDF, reported int) int {
+	t.Helper()
+
+	failed := 0
+
+	for page := range file.pages {
+		lines := tallHeadingLinesOn(file, page, reference)
+		if len(lines) == 0 {
+			continue
+		}
+
+		first, last := lines[0], lines[len(lines)-1]
+		want := tallHeadingShapeOf(kind, reference, first, last)
+		low, high := tallHeadingExtent(kind, reference, first, last)
+		shapes := tallHeadingShapesOn(file, page, reference, low, high)
+
+		if len(shapes) == 1 && len(shapes[0].Rects) == 1 && shapes[0].Rects[0] == want {
+			continue
+		}
+
+		failed++
+
+		if reported+failed > tallHeadingReported {
+			continue
+		}
+
+		drawn := "none of the heading's " + kind.shape
+
+		if len(shapes) > 0 {
+			drawn = fmt.Sprintf("%d of the heading's %s, the first spanning %s", len(shapes), kind.shape, rulesOf(shapes))
+		}
+
+		t.Errorf("%s of %d repeats with %s after it, page %d: the page holds %d line(s) of the heading, from the line at y %d pt down to the line at y %d pt, and draws %s, want exactly one spanning %s: every page holding lines of a heading no page holds whole carries the shape of its kind over exactly those lines, over the first line's slot top and down to the last line's slot bottom, or headingRuleGap above the first line (PRD #584 milestone 1b, decision 6)",
+			kind.name, n, block.name, page+1, len(lines), first.Y, last.Y, drawn, rectString(want))
+	}
+
+	return failed
+}
+
+// rectString spells a rectangle out, for a failure message.
+func rectString(r pdfRule) string {
+	return fmt.Sprintf("%d pt wide at x %d pt, from y %d pt up to y %d pt", r.W, r.X, r.Y, r.Y+r.H)
+}
+
+// rulesOf spells the rectangles of a page's shapes out, for a failure message.
+func rulesOf(shapes []pdfShape) string {
+	var b strings.Builder
+
+	for _, shape := range shapes {
+		for _, rect := range shape.Rects {
+			if b.Len() > 0 {
+				b.WriteString(" and ")
+			}
+
+			b.WriteString(rectString(rect))
+		}
+	}
+
+	return b.String()
+}
+
+// tallHeadingLinesOn returns the lines of the tall heading of the kind whose short
+// heading is reference that the page holds, its highest first: one run per line,
+// the first drawn of it.
+func tallHeadingLinesOn(file *testPDF, page int, reference shortHeading) []pdfTextRun {
+	var lines []pdfTextRun
+
+	for _, run := range file.pages[page].runs {
+		if !isTallHeadingRun(reference, run) {
+			continue
+		}
+
+		if n := len(lines); n > 0 && lines[n-1].Y == run.Y {
+			continue
+		}
+
+		lines = append(lines, run)
+	}
+
+	return lines
+}
+
+// tallHeadingShapeOf returns the shape a kind's heading draws on a page whose
+// portion of it runs from the line first down to the line last: a rectangle for
+// the --gold rule beside a per-target heading's lines or the --surface-2 band
+// behind a Resource details ID heading's, and a zero-height rule for a section
+// heading's --ring rule, headingRuleGap above its first line.
+//
+// The kind's shape starts at the first line's slot top, one type size above its
+// baseline, and ends at the last line's slot bottom, one leading below its
+// baseline plus its size; the band reaches the band's foot below that. The rule
+// runs above the lines and only marks where the portion starts.
+func tallHeadingShapeOf(kind headingKind, reference shortHeading, first, last pdfTextRun) pdfRule {
+	leading := headingLeadings[reference.size]
+	top := first.Y + reference.size
+
+	if reference.shape.Op == "S" {
+		return pdfRule{X: reference.rect.X, Y: top + headingRuleExtra, W: reference.rect.W}
+	}
+
+	bottom := last.Y + reference.size - leading - kind.extra
+
+	return pdfRule{X: reference.rect.X, Y: bottom, W: reference.rect.W, H: top - bottom}
+}
+
+// tallHeadingExtent returns the range of y, in points, a page's portion of the
+// heading's own shape may hold: from the last line's slot bottom, with the foot of
+// a band under it, up to the ring rule headingRuleGap above the first line's slot
+// top. A shape outside it belongs to another heading of the same style, such as the
+// Summary heading that follows the sweep's tall one.
+func tallHeadingExtent(kind headingKind, reference shortHeading, first, last pdfTextRun) (low, high int) {
+	return last.Y + reference.size - headingLeadings[reference.size] - kind.extra, first.Y + reference.size + headingRuleExtra
+}
+
+// tallHeadingShapesOn returns the page's shapes that are the kind's heading shape
+// over the extent low to high of the page's portion of it: drawn the reference's
+// way, in the reference's colour and as wide as its rectangle, with no other shape
+// that only shares the colour — a box's outline, whose height is not zero — or the
+// place — a card's fill, as wide as the column too — taken for it.
+func tallHeadingShapesOn(file *testPDF, page int, reference shortHeading, low, high int) []pdfShape {
+	var shapes []pdfShape
+
+	for _, shape := range file.pages[page].shapes {
+		if shape.Op != reference.shape.Op {
+			continue
+		}
+
+		if shape.Op == "S" {
+			if shape.Stroke != reference.shape.Stroke || shape.Width != reference.shape.Width {
+				continue
+			}
+		} else if shape.Fill != reference.shape.Fill {
+			continue
+		}
+
+		var rects []pdfRule
+
+		for _, rect := range shape.Rects {
+			if rect.W != reference.rect.W || (shape.Op == "S" && rect.H != 0) {
+				continue
+			}
+
+			if rect.Y > high || rect.Y+rect.H < low {
+				continue
+			}
+
+			rects = append(rects, rect)
+		}
+
+		if len(rects) == 0 {
+			continue
+		}
+
+		shape.Rects = rects
+		shapes = append(shapes, shape)
+	}
+
+	return shapes
 }
 
 // tallHeadingShortPage is the body height of TestTallHeadingFinishesOnAShortPage,
