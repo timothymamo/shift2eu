@@ -947,13 +947,22 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"git credential fill < req.txt",
 		// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): the file the Collector's
 		// EnvironmentFile= holds it in, read by the shell's own printers or by a sudo that does not ask, and the
-		// two Collector commands that print a resolved configuration or a unit's environment, which hold it too.
+		// two Collector commands refused as a precaution - print-config resolves the key into the output, and a
+		// systemctl show prints only `EnvironmentFiles=<path>` today but is one flag from printing the file.
 		"cat /etc/shift2eu/otelcol.env",
 		"sudo cat /etc/shift2eu/otelcol.env",
 		"less /etc/shift2eu/otelcol.env",
 		"head -c 32 /etc/shift2eu/otelcol.env",
 		"tail -n 5 /etc/shift2eu/otelcol.env",
 		"grep -r HONEYCOMB /etc/shift2eu/otelcol.env",
+		// The folder whole and the key file under any spelling: a sudo that does not ask reads whichever file is
+		// under /etc/shift2eu, a copy or an archive takes the key with it, a doubled slash is the same folder, and
+		// a cd puts the key file in a word that does not name the folder.
+		"sudo cat /etc/shift2eu/otelcol.e*",
+		"sudo cp -r /etc/shift2eu /tmp/x",
+		"sudo tar c /etc/shift2eu",
+		"sudo cat /etc//shift2eu/otelcol.env",
+		"cd /etc/shift2eu && sudo cat otelcol.env",
 		"otelcol-contrib print-config --config=/etc/shift2eu/otelcol.yaml",
 		"otelcol print-config --config /etc/shift2eu/otelcol.yaml",
 		"systemctl show otelcol -p Environment",

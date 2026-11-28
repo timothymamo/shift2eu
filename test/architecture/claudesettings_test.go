@@ -227,9 +227,11 @@ var claudeProjectEnvDeny = []string{
 	// The directory is refused whole, as /proc is, because a walk of it reads whichever file is there now; the
 	// shell verbs that print a file are refused on the file itself, while a command that only names the path
 	// (grep of dev/lima.yaml, the tests, provisioning) stays allowed, as do journalctl and a test run naming
-	// the Collector. `$HONEYCOMB*` is the variable's expansion, and the Collector's own subcommands that print
-	// a resolved configuration or a unit's environment are refused with it: print-config resolves the key into
-	// the output, and `systemctl show` prints the EnvironmentFile's values.
+	// the Collector. `$HONEYCOMB*` is the variable's expansion, and the Collector's own subcommands are refused
+	// with it as a precaution: print-config resolves the key into the output, and `systemctl show` prints
+	// `EnvironmentFiles=<path>` - no value today, but it is one flag away from printing the file's contents.
+	// A sudo reads the folder's every file without asking, and `otelcol.e*` names the key file as surely as its
+	// full name does, so both are refused whatever the verb and the spelling behind them.
 	"Read(//etc/shift2eu/**)",
 	"Bash(*cat */etc/shift2eu/otelcol.env*)",
 	"Bash(*less */etc/shift2eu/otelcol.env*)",
@@ -237,6 +239,13 @@ var claudeProjectEnvDeny = []string{
 	"Bash(*tail */etc/shift2eu/otelcol.env*)",
 	"Bash(*grep */etc/shift2eu/otelcol.env*)",
 	"Bash(*sudo */etc/shift2eu/otelcol.env*)",
+	// The whole folder behind a sudo, whatever the verb: a sudo that does not ask reads any file under it, and
+	// one of them is the ingest key.
+	"Bash(*sudo */etc/shift2eu*)",
+	// The key file's name, whatever the spelling and the path in front of it: a wildcard in the last segment
+	// (`otelcol.e*`) reads the same file, and `cd /etc/shift2eu && sudo cat otelcol.env` names it without the
+	// folder in the same word.
+	"Bash(*sudo*otelcol.env*)",
 	"Bash(*$HONEYCOMB*)",
 	"Bash(*${HONEYCOMB*)",
 	"Bash(*otelcol* print-config*)",

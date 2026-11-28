@@ -65,6 +65,17 @@ var limaInstanceRunTimeReads = []string{"$LIMA_INSTANCE", "$${LIMA_INSTANCE"}
 // $(LIMA_INSTANCE) would otherwise pass on its prefix alone (issue #313).
 var limaInstanceCheckDefinitions = []string{"LIMA_INSTANCE", "LIMA_INSTANCE_VALID", limaInstanceCheckName}
 
+// vmShellEnvUnsests are the names $(VM_SHELL_ENV) has to take out of the environment of every limactl call: the
+// host clone's .envrc exports the App's three, and HONEYCOMB_API_KEY is the Collector's ingest key, which belongs
+// to the Collector's environment file alone (PRD #646 decision 5). make vm-telemetry-key reads it before its
+// limactl call and sends the value on standard input, so no target's limactl carries it.
+var vmShellEnvUnsests = []string{
+	"SHIFT2EU_AGENTS_APP_ID",
+	"SHIFT2EU_AGENTS_APP_INSTALLATION_ID",
+	"SHIFT2EU_AGENTS_APP_KEY_FILE",
+	"HONEYCOMB_API_KEY",
+}
+
 // makeMacroDepth is how often spliceMacroText expands a definition that splices another one: deep enough for a
 // shared macro to call a helper of its own, and fixed, so a variable that expands itself ends.
 const makeMacroDepth = 3
@@ -924,9 +935,94 @@ func TestMakefileChecksLimaInstanceBeforeEveryRecipeThatReadsIt(t *testing.T) {
 	}
 }
 
+// TestMakeRulesFindsAVMShellEnvThatKeepsAName proves the check of the one definition every recipe puts before
+// limactl: a definition that stops taking out one of the names fails, whichever of the list it drops.
+func TestMakeRulesFindsAVMShellEnvThatKeepsAName(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		definition string
+		// wantMissing is the name the definition stopped taking out, empty when the definition is complete.
+		wantMissing string
+	}{
+		{
+			name:       "every name taken out",
+			definition: "env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE -u HONEYCOMB_API_KEY",
+		},
+		{
+			name:        "the Collector's key left in",
+			definition:  "env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE",
+			wantMissing: "HONEYCOMB_API_KEY",
+		},
+		{
+			name:        "a name left in the middle of the list",
+			definition:  "env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE -u HONEYCOMB_API_KEY",
+			wantMissing: "SHIFT2EU_AGENTS_APP_INSTALLATION_ID",
+		},
+		{
+			name:        "an empty definition",
+			definition:  "",
+			wantMissing: "SHIFT2EU_AGENTS_APP_ID",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := vmShellEnvUnsetProblems(tc.definition)
+
+			if tc.wantMissing == "" {
+				if len(problems) != 0 {
+					t.Errorf("vmShellEnvUnsetProblems(%q) = %v, want no problem: a definition that takes every name out is complete (issue #326, PRD #646 decision 5)",
+						tc.definition, problems)
+				}
+
+				return
+			}
+
+			if !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.wantMissing) }) {
+				t.Errorf("vmShellEnvUnsetProblems(%q) = %v, want a problem naming %s: a definition that stops taking it out hands it to every limactl call (issue #326, PRD #646 decision 5)",
+					tc.definition, problems, tc.wantMissing)
+			}
+		})
+	}
+}
+
+// vmShellEnvUnsetProblems returns one message per name of vmShellEnvUnsests the definition does not take out of the
+// environment, and nothing when it takes out all of them.
+func vmShellEnvUnsetProblems(definition string) []string {
+	unsets := map[string]struct{}{}
+	fields := strings.Fields(definition)
+
+	for i := 0; i < len(fields); i++ {
+		if fields[i] != "-u" && fields[i] != "--unset" {
+			continue
+		}
+
+		if i+1 < len(fields) {
+			unsets[strings.Trim(fields[i+1], `"'`)] = struct{}{}
+
+			i++
+		}
+	}
+
+	var problems []string
+
+	for _, name := range vmShellEnvUnsests {
+		if _, ok := unsets[name]; !ok {
+			problems = append(problems, fmt.Sprintf("the definition %q does not run `env -u %s`, so every limactl call carries the name into the VM", definition, name))
+		}
+	}
+
+	return problems
+}
+
 // TestMakefileSetsVMShellEnvForEveryLimactlCall pins issue #326's item 2 on the repository's own Makefile: every
 // target whose recipe calls limactl puts $(VM_SHELL_ENV) before every call, so a line added to a recipe later
-// cannot hand the VM the agents App's variables, which the host clone's .envrc exports.
+// cannot hand the VM the agents App's variables, which the host clone's .envrc exports - or the Collector's ingest
+// key, which $(VM_SHELL_ENV) takes out with them (PRD #646 decision 5).
 func TestMakefileSetsVMShellEnvForEveryLimactlCall(t *testing.T) {
 	t.Parallel()
 
@@ -943,6 +1039,15 @@ func TestMakefileSetsVMShellEnvForEveryLimactlCall(t *testing.T) {
 		if !slices.Contains(derived, want) {
 			t.Errorf("the parser derives no target %q from the Makefile, although its recipe calls limactl: a guard that misses a target pins nothing about it (issue #326)\ntargets: %v", want, derived)
 		}
+	}
+
+	definition, ok := definitions[vmShellEnvName]
+	if !ok {
+		t.Fatalf("%s defines no %s, so no recipe can put it before limactl: the agents App's variables and the Collector's key reach the VM with every call (issue #326, PRD #646 decision 5)", makefilePath, vmShellEnvName)
+	}
+
+	for _, problem := range vmShellEnvUnsetProblems(definition) {
+		t.Errorf("%s's %s: %s (issue #326, PRD #646 decision 5)", makefilePath, vmShellEnvName, problem)
 	}
 
 	for _, violation := range vmShellEnvViolations(rules, definitions) {

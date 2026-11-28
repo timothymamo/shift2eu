@@ -1,8 +1,11 @@
 // Pins the trim of PRD #646 milestone 1 (M1.3) in the Collector's configuration, dev/otelcol.yaml
 // (issue #646): the receiver listens on 127.0.0.1:4318 only, nothing else listens, no debug or logging
-// exporter leaks the key to the journal, the one exporter is the EU Honeycomb endpoint with the key read from
-// the Collector's own environment, and every attribute the Privacy table drops is dropped at every level it can
-// arrive at - the resource, the span, the span event, the metric data point and the log record.
+// exporter leaks the key to the journal, the one exporter is of type otlp_http - otlphttp is the deprecated
+// alias a later bump of otelcol-contrib drops - at the EU Honeycomb endpoint with the key read from the
+// Collector's own environment, every attribute the Privacy table drops is dropped at every level it can arrive
+// at - the resource, the scope, the span, the span event, the metric data point and the log record - and the
+// paths the agents' commands carry are redacted in the same contexts, in the log record's body and in the
+// span's status message.
 //
 // The file is a JSON document, which is valid YAML, so the tests decode it with encoding/json and check its
 // structure, never its text (except the two scans the raw text alone can make: how often the header and the
@@ -12,6 +15,7 @@ package devenv_test
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +30,11 @@ const (
 	otelcolHoneycombEndpoint = "https://api.eu1.honeycomb.io"
 	otelcolListenAddress     = "127.0.0.1:4318"
 	otelcolKeyReference      = "${env:HONEYCOMB_API_KEY}"
+
+	// otelcolExporterType is the exporter's type in otelcol-contrib v0.165.0: `otlphttp`, the type the
+	// configuration used until then, is its deprecated alias, which a later bump drops. The exporter is named
+	// otelcolExporterType or otelcolExporterType/<x>, and the deprecated spelling is no exporter here.
+	otelcolExporterType = "otlp_http"
 )
 
 // otelcolTrimmedNames is the trim list of PRD #646's Privacy section: what must not leave the VM, whatever
@@ -43,19 +52,82 @@ var otelcolTrimmedNames = []string{
 	"tool_input",
 	"error",
 	"body",
+	// A stack trace, an exception's message and the command the runtime was started with carry the paths and the
+	// arguments of the maintainer's own machine, as the process's arguments do.
+	"exception.stacktrace",
+	"exception.message",
+	"process.command_args",
+	"process.command_line",
+	"process.command",
+	"process.executable.path",
+	"process.owner",
+	// The account and the host the harness reports: the VM's own name is set by the resource processor, and the
+	// host's ids, addresses and hardware address identify the machine the events came from.
+	"user.name",
+	"host.id",
+	"host.ip",
+	"host.mac",
+	// The model's own content keys: what the agent sent and what the model answered, in the GenAI semantic
+	// conventions' spelling.
+	"gen_ai.input.messages",
+	"gen_ai.output.messages",
+	"gen_ai.system_instructions",
+	"gen_ai.prompt",
+	"gen_ai.completion",
 }
 
 // otelcolTrimContexts is where an attribute can arrive at besides the resource: the transform processor's
-// statement lists, by the context each list holds, and the context's name for a failure message.
+// statement lists, by the context each list holds, and the context's name for a failure message. The scope
+// context is in all three lists: a trimmed name among a scope's attributes reaches Honeycomb with every span,
+// metric data point and log record that scope makes.
 var otelcolTrimContexts = []struct {
 	context string
-	list    string
+	lists   []string
 }{
-	{context: "span", list: "trace_statements"},
-	{context: "spanevent", list: "trace_statements"},
-	{context: "datapoint", list: "metric_statements"},
-	{context: "log", list: "log_statements"},
+	{context: "span", lists: []string{"trace_statements"}},
+	{context: "spanevent", lists: []string{"trace_statements"}},
+	{context: "datapoint", lists: []string{"metric_statements"}},
+	{context: "log", lists: []string{"log_statements"}},
+	{context: "scope", lists: []string{"trace_statements", "metric_statements", "log_statements"}},
 }
+
+// otelcolStatementLists are the transform processor's three statement lists, in a fixed order, so a failure
+// message reads the same twice.
+var otelcolStatementLists = []string{"log_statements", "metric_statements", "trace_statements"}
+
+// otelcolPathContexts is where a path can arrive at: the contexts whose attributes the transform redacts, and the
+// lists each context's statements are written in. The resource and scope contexts arrive in all three lists: a
+// path in a resource or scope attribute of a log record leaves the VM with the record.
+var otelcolPathContexts = []struct {
+	context string
+	lists   []string
+}{
+	{context: "resource", lists: []string{"trace_statements", "metric_statements", "log_statements"}},
+	{context: "scope", lists: []string{"trace_statements", "metric_statements", "log_statements"}},
+	{context: "span", lists: []string{"trace_statements"}},
+	{context: "spanevent", lists: []string{"trace_statements"}},
+	{context: "datapoint", lists: []string{"metric_statements"}},
+	{context: "log", lists: []string{"log_statements"}},
+}
+
+// otelcolPathSamples are the paths a redaction has to cover: a macOS and a Linux home directory, the second with
+// a dot in the user's name, which a pattern that stops at the first dot would cut short, and the user's name each
+// path holds, which the redacted value must no longer hold.
+var otelcolPathSamples = []struct{ path, user string }{
+	{path: "/Users/alice/x", user: "alice"},
+	{path: "/home/alice.b/x", user: "alice.b"},
+}
+
+// The test configuration's backstop: one pattern for both home directories, its second group the user's name, and
+// a replacement that keeps neither.
+const (
+	otelcolTestPathPattern     = `/(Users|home)/([^/\s]+)`
+	otelcolTestPathReplacement = "[redacted]"
+
+	// otelcolTestExporterName is the one exporter of the test configuration: the type otelcol-contrib v0.165.0
+	// names, with an instance suffix, as the real configuration writes it.
+	otelcolTestExporterName = "otlp_http/honeycomb"
+)
 
 // otelcolResourceAttributes is what the resource processor has to set besides dropping the trim list: a fixed
 // host name, so no event carries the maintainer's machine name, and the environment the VM is.
@@ -154,11 +226,38 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			want: "exporters.logging",
 		},
 		{
+			name: "the deprecated otlphttp alias as the exporter's type",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				exporters := otelcolTestAt(t, cfg, "exporters")
+				exporters["otlphttp/honeycomb"] = exporters[otelcolTestExporterName]
+				delete(exporters, otelcolTestExporterName)
+
+				for _, signal := range []string{"traces", "metrics", "logs"} {
+					otelcolTestAt(t, cfg, "service", "pipelines", signal)["exporters"] = []any{"otlphttp/honeycomb"}
+				}
+			},
+			want: "otlphttp/honeycomb: otlphttp is the deprecated alias",
+		},
+		{
+			name: "a second exporter beside the one",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "exporters")["otlp_http/second"] = map[string]any{
+					"endpoint": otelcolHoneycombEndpoint,
+					"headers":  map[string]any{"x-honeycomb-team": otelcolKeyReference},
+				}
+			},
+			want: "want exactly one",
+		},
+		{
 			name: "a header with a literal value",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
 
-				otelcolTestAt(t, cfg, "exporters", "otlphttp/honeycomb")["headers"] = map[string]any{"x-honeycomb-team": "hcaik_" + "0000"}
+				otelcolTestAt(t, cfg, "exporters", otelcolTestExporterName)["headers"] = map[string]any{"x-honeycomb-team": "hcaik_" + "0000"}
 			},
 			want: "x-honeycomb-team",
 		},
@@ -167,7 +266,7 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
 
-				otelcolTestAt(t, cfg, "exporters", "otlphttp/honeycomb")["headers"] = map[string]any{"x-honeycomb-team": "${HONEYCOMB_API_KEY}"}
+				otelcolTestAt(t, cfg, "exporters", otelcolTestExporterName)["headers"] = map[string]any{"x-honeycomb-team": "${HONEYCOMB_API_KEY}"}
 			},
 			want: "HONEYCOMB_API_KEY",
 		},
@@ -176,7 +275,7 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
 
-				otelcolTestAt(t, cfg, "exporters", "otlphttp/honeycomb")["endpoint"] = "https://api.honeycomb.io"
+				otelcolTestAt(t, cfg, "exporters", otelcolTestExporterName)["endpoint"] = "https://api.honeycomb.io"
 			},
 			want: "https://api.honeycomb.io",
 		},
@@ -316,6 +415,116 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 				otelcolTestDropStatements(t, cfg, "metric_statements", "datapoint", "prompt")
 			},
 			want: "prompt at datapoint",
+		},
+		{
+			name: "an exception's stack trace left in the span-event context",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropStatements(t, cfg, "trace_statements", "spanevent", "exception.stacktrace")
+			},
+			want: "exception.stacktrace at spanevent",
+		},
+		{
+			name: "the process's arguments left in the span context",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropStatements(t, cfg, "trace_statements", "span", "process.command_args")
+			},
+			want: "process.command_args at span",
+		},
+		{
+			name: "the model's own prompt left at the resource level",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetTrim(t, cfg, "resource/trim", "gen_ai.prompt", false)
+			},
+			want: "gen_ai.prompt at resource",
+		},
+		{
+			name: "a host attribute left in the data-point context",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropStatements(t, cfg, "metric_statements", "datapoint", "host.mac")
+			},
+			want: "host.mac at datapoint",
+		},
+		{
+			name: "user.email left in the scope context of the metric statements",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropStatements(t, cfg, "metric_statements", "scope", "user.email")
+			},
+			want: "user.email at scope in metric_statements",
+		},
+		{
+			name: "user.email left in the scope context of the log statements",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropStatements(t, cfg, "log_statements", "scope", "user.email")
+			},
+			want: "user.email at scope in log_statements",
+		},
+		{
+			name: "a context whose attributes are not redacted",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropPathStatements(t, cfg, "trace_statements", "spanevent")
+			},
+			want: "replace_all_patterns",
+		},
+		{
+			name: "a resource context the log statements do not redact",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropPathStatements(t, cfg, "log_statements", "resource")
+			},
+			want: "a path at resource in log_statements",
+		},
+		{
+			name: "a pattern that matches only the macOS home directory",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetPathStatement(t, cfg, "trace_statements", "span",
+					fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", `^/Users/[^/]+`, otelcolTestPathReplacement))
+			},
+			want: "does not match",
+		},
+		{
+			name: "a replacement that keeps the user's name",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetPathStatement(t, cfg, "trace_statements", "span",
+					fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", otelcolTestPathPattern, "/Users/$${2}"))
+			},
+			want: "still holds the user's name",
+		},
+		{
+			name: "the log record's body left unredacted",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropBodyPathStatement(t, cfg)
+			},
+			want: "log record's body",
+		},
+		{
+			name: "the span's status message left in place",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropStatusClear(t, cfg)
+			},
+			want: "status.message",
 		},
 		{
 			name: "a whole statement list removed",
@@ -514,25 +723,34 @@ func otelcolConfigFindings(cfg map[string]any, raw string) []string {
 		case "debug", "logging":
 			add("exporters.%s: a %s exporter writes every span, metric and log record, and the exporter's headers with them, to stderr, which systemd keeps in the journal", name, base)
 		case "otlphttp":
+			add("exporters.%s: otlphttp is the deprecated alias of the otlp_http exporter in otelcol-contrib v0.165.0 and a later bump drops it, so the exporter's type is %s (PRD #646 decision 1)", name, otelcolExporterType)
+		case otelcolExporterType:
 		default:
-			add("exporters.%s: M1 exports through otlphttp alone, so Honeycomb is the only place the data goes", name)
+			add("exporters.%s: M1 exports through the %s exporter alone, so Honeycomb is the only place the data goes", name, otelcolExporterType)
 		}
 	}
 
-	otlphttp := map[string]any{}
+	honeycomb := map[string]any{}
 
 	for _, name := range otelcolSortedKeys(exporters) {
-		if otelcolComponentBase(name) == "otlphttp" {
-			otlphttp[name] = exporters[name]
+		if otelcolComponentBase(name) == otelcolExporterType {
+			honeycomb[name] = exporters[name]
 		}
 	}
 
-	if len(otlphttp) == 0 {
-		add("exporters: the configuration holds no otlphttp exporter, so nothing reaches Honeycomb")
+	if len(honeycomb) == 0 {
+		add("exporters: the configuration holds no %s exporter, so nothing reaches Honeycomb", otelcolExporterType)
 	}
 
-	for _, name := range otelcolSortedKeys(otlphttp) {
-		exporter := otelcolObject(otlphttp[name])
+	if len(honeycomb) > 1 {
+		add("exporters: the configuration holds %d %s exporters (%s), want exactly one: one pipeline set sends one environment's events, and a second exporter is a second place they go (PRD #646 decisions 1 and 2)",
+			len(honeycomb), otelcolExporterType, strings.Join(otelcolSortedKeys(honeycomb), ", "))
+	}
+
+	exporterNames := otelcolSortedKeys(honeycomb)
+
+	for _, name := range otelcolSortedKeys(honeycomb) {
+		exporter := otelcolObject(honeycomb[name])
 
 		if endpoint, _ := exporter["endpoint"].(string); endpoint != otelcolHoneycombEndpoint {
 			add("exporters.%s.endpoint = %q, want %q: the EU region's ingest endpoint, which a team cannot change after signing up (PRD #646 decision 1)",
@@ -616,9 +834,14 @@ func otelcolConfigFindings(cfg map[string]any, raw string) []string {
 			add("service.pipelines.%s.exporters: the pipeline exports nothing", signal)
 		}
 
+		if len(exporterNames) == 1 && !slices.Equal(exported, exporterNames) {
+			add("service.pipelines.%s.exporters = %v, want %v: every pipeline exports to the one %s exporter, so Honeycomb is the only place the data goes",
+				signal, exported, exporterNames, otelcolExporterType)
+		}
+
 		for _, name := range exported {
-			if otelcolComponentBase(name) != "otlphttp" {
-				add("service.pipelines.%s.exporters = %v: the pipeline exports through the otlphttp exporter alone, so Honeycomb is the only place the data goes", signal, exported)
+			if otelcolComponentBase(name) != otelcolExporterType {
+				add("service.pipelines.%s.exporters = %v: the pipeline exports through the %s exporter alone, so Honeycomb is the only place the data goes", signal, exported, otelcolExporterType)
 			}
 		}
 	}
@@ -680,8 +903,9 @@ func otelcolResourceTrimFindings(name string, processor map[string]any) []string
 	return findings
 }
 
-// otelcolTransformTrimFindings checks one transform processor: it ignores a statement that fails, and it deletes
-// every name of the trim list, and the fixed host name's other value, in each of the four contexts.
+// otelcolTransformTrimFindings checks one transform processor: it ignores a statement that fails, it deletes
+// every name of the trim list, and the fixed host name's other value, in each of the contexts, and it redacts the
+// paths the agents' commands carry.
 func otelcolTransformTrimFindings(name string, processor map[string]any) []string {
 	var findings []string
 
@@ -705,31 +929,231 @@ func otelcolTransformTrimFindings(name string, processor map[string]any) []strin
 
 	for _, attribute := range names {
 		for _, level := range otelcolTrimContexts {
-			deleted := slices.ContainsFunc(statements[level.context], func(statement string) bool {
-				return otelcolStatementDeletes(statement, attribute)
-			})
+			for _, list := range level.lists {
+				deleted := slices.ContainsFunc(statements[list][level.context], func(statement string) bool {
+					return otelcolStatementDeletes(statement, attribute)
+				})
 
-			if !deleted {
-				add("%s at %s: the transform processor %q holds no %s statement deleting it, so an attribute of that name that arrives on a %s reaches Honeycomb (PRD #646 M1.3 deletes it in the span, span-event, data-point and log contexts alike)",
-					attribute, level.context, name, level.list, level.context)
+				if !deleted {
+					add("%s at %s in %s: the transform processor %q holds no %s statement deleting it (a %s-context statement), so an attribute of that name that arrives on a %s reaches Honeycomb (PRD #646 M1.3 deletes it in the resource, scope, span, span-event, data-point and log contexts alike)",
+						attribute, level.context, list, name, list, level.context, level.context)
+				}
 			}
 		}
+	}
+
+	findings = append(findings, otelcolTransformPathFindings(name, statements)...)
+
+	return findings
+}
+
+// otelcolTransformPathFindings checks the transform's backstop for the paths the agents' commands carry: in each
+// context a replace_all_patterns on the attributes whose pattern matches a path in both a macOS and a Linux home
+// directory and whose replacement drops the user's name with it, in the log context the same redaction of the
+// record's body, and in the span context the status message cleared.
+func otelcolTransformPathFindings(name string, statements map[string]map[string][]string) []string {
+	var findings []string
+
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	for _, level := range otelcolPathContexts {
+		for _, list := range level.lists {
+			statement, ok := otelcolAttributePathStatement(statements[list][level.context])
+			if !ok {
+				add("%s at %s in %s: the transform processor %q holds no replace_all_patterns(attributes, \"value\", <pattern>, <replacement>) statement in the %s context, so a path the agent's command carries in an attribute of that context reaches Honeycomb (PRD #646's Privacy section: the agents work in the workspace, and every command line they run holds its absolute path)",
+					"a path", level.context, list, name, level.context)
+
+				continue
+			}
+
+			for _, problem := range otelcolPathRedactionProblems(statement.pattern, statement.replacement) {
+				add("a path at %s in %s: the substitute command of the transform processor %q %s, so a path in an attribute of that context leaves the VM with the user's name in it (PRD #646's Privacy section)",
+					level.context, list, name, problem)
+			}
+		}
+	}
+
+	body, ok := otelcolBodyPathStatement(statements["log_statements"]["log"])
+	if !ok {
+		add("a path in the log record's body: the transform processor %q holds no replace_pattern(body, <pattern>, <replacement>) statement in the log context, so a path in a log record's body reaches Honeycomb (PRD #646's Privacy section)", name)
+	} else {
+		for _, problem := range otelcolPathRedactionProblems(body.pattern, body.replacement) {
+			add("a path in the log record's body: the substitute command of the transform processor %q %s, so a path in a body leaves the VM with the user's name in it (PRD #646's Privacy section)", name, problem)
+		}
+	}
+
+	cleared := slices.ContainsFunc(statements["trace_statements"]["span"], func(statement string) bool {
+		return strings.Contains(otelcolCompactStatement(statement), `set(status.message,"")`)
+	})
+
+	if !cleared {
+		add("the span's status message: the transform processor %q holds no set(status.message, \"\") statement in the span context, so the error message a failed span carries, and the path in it, reaches Honeycomb (PRD #646's Privacy section)", name)
 	}
 
 	return findings
 }
 
-// otelcolTransformStatements returns the statements of one transform processor, keyed by the context each
-// applies to. Both shapes are read: the {context, statements} blocks the statements lists hold, and the flat form
-// where a statement names its context itself (`delete_key(span.attributes, "user.email")`).
-func otelcolTransformStatements(processor map[string]any) map[string][]string {
-	statements := map[string][]string{}
+// otelcolAttributesPath is one replace_all_patterns statement of a transform processor: the pattern it matches and
+// what it puts in the value's place.
+type otelcolAttributesPath struct {
+	pattern     string
+	replacement string
+}
 
-	for _, level := range otelcolTrimContexts {
-		for _, entry := range otelcolArray(processor[level.list]) {
+// otelcolAttributePathStatement returns the first statement of one context that redacts the paths of its
+// attributes: a replace_all_patterns call on the attributes with the "value" target.
+func otelcolAttributePathStatement(statements []string) (otelcolAttributesPath, bool) {
+	for _, statement := range statements {
+		args, ok := otelcolCallArguments(statement, "replace_all_patterns")
+		if !ok || len(args) != 4 {
+			continue
+		}
+
+		if args[0] != "attributes" || args[1] != "value" {
+			continue
+		}
+
+		return otelcolAttributesPath{pattern: args[2], replacement: args[3]}, true
+	}
+
+	return otelcolAttributesPath{}, false
+}
+
+// otelcolBodyPathStatement returns the first statement of the log context that redacts the paths of the record's
+// body: a replace_pattern call on body.
+func otelcolBodyPathStatement(statements []string) (otelcolAttributesPath, bool) {
+	for _, statement := range statements {
+		args, ok := otelcolCallArguments(statement, "replace_pattern")
+		if !ok || len(args) != 3 {
+			continue
+		}
+
+		if args[0] != "body" {
+			continue
+		}
+
+		return otelcolAttributesPath{pattern: args[1], replacement: args[2]}, true
+	}
+
+	return otelcolAttributesPath{}, false
+}
+
+// otelcolPathRedactionProblems returns what is wrong with one redaction, one message per problem: its pattern has
+// to compile and to match a path in both home directories the agents work under, and its replacement has to drop
+// the user's name with the path, so the redacted value may not still hold it.
+func otelcolPathRedactionProblems(pattern, replacement string) []string {
+	var problems []string
+
+	compiled, err := regexp.Compile(strings.ReplaceAll(pattern, "$$", "$"))
+	if err != nil {
+		return []string{fmt.Sprintf("matches with the pattern %q, which is no regular expression: %v", pattern, err)}
+	}
+
+	// The Collector writes a literal `$` as `$$`, and a replacement names a capture group as `${1}`, so the
+	// escape comes off before the replacement is applied.
+	applied := strings.ReplaceAll(replacement, "$$", "$")
+
+	for _, sample := range otelcolPathSamples {
+		if !compiled.MatchString(sample.path) {
+			problems = append(problems, fmt.Sprintf("matches with the pattern %q, which does not match %q: the agents work in a macOS and in a Linux home directory, and a pattern that covers one of them leaves the other's paths in the data",
+				pattern, sample.path))
+
+			continue
+		}
+
+		if redacted := compiled.ReplaceAllString(sample.path, applied); strings.Contains(redacted, sample.user) {
+			problems = append(problems, fmt.Sprintf("puts the replacement %q in the value, which redacts %q to %q: that still holds the user's name, and the name is what the path has to lose with the directory (PRD #646's Privacy section)",
+				replacement, sample.path, redacted))
+		}
+	}
+
+	return problems
+}
+
+// otelcolCallArguments returns the arguments of one OTTL statement's call, `name(a, "b", "c")` as [a b c], with
+// the quotes of a string argument removed and the backslashes of its escapes kept, so a regular expression's `\\s`
+// survives; and whether the statement is that call at all.
+func otelcolCallArguments(statement, function string) ([]string, bool) {
+	open := function + "("
+	if !strings.HasPrefix(statement, open) {
+		return nil, false
+	}
+
+	rest := statement[len(open):]
+
+	var (
+		args    []string
+		current strings.Builder
+		quoted  bool
+		escaped bool
+		depth   int
+	)
+
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+
+		switch {
+		case escaped:
+			current.WriteByte(c)
+
+			escaped = false
+		case quoted && c == '\\':
+			current.WriteByte(c)
+
+			escaped = true
+		case quoted && c == '"':
+			quoted = false
+		case quoted:
+			current.WriteByte(c)
+		case c == '"':
+			quoted = true
+		case c == '(':
+			depth++
+
+			current.WriteByte(c)
+		case c == ')':
+			if depth == 0 {
+				args = append(args, strings.TrimSpace(current.String()))
+
+				return args, true
+			}
+
+			depth--
+
+			current.WriteByte(c)
+		case c == ',' && depth == 0:
+			args = append(args, strings.TrimSpace(current.String()))
+
+			current.Reset()
+		default:
+			current.WriteByte(c)
+		}
+	}
+
+	return nil, false
+}
+
+// otelcolCompactStatement returns a statement without its spaces, so `set(status.message, "")` and
+// `set(status.message,"")` read the same.
+func otelcolCompactStatement(statement string) string {
+	return strings.ReplaceAll(statement, " ", "")
+}
+
+// otelcolTransformStatements returns the statements of one transform processor, by the list they are written in
+// and then the context they apply to. Both shapes are read: the {context, statements} blocks the statements lists
+// hold, and the flat form where a statement names its context itself (`delete_key(span.attributes, "user.email")`).
+func otelcolTransformStatements(processor map[string]any) map[string]map[string][]string {
+	statements := map[string]map[string][]string{}
+
+	for _, list := range otelcolStatementLists {
+		byContext := map[string][]string{}
+
+		for _, entry := range otelcolArray(processor[list]) {
 			if statement, ok := entry.(string); ok {
 				for _, context := range otelcolStatementContexts(statement) {
-					statements[context] = append(statements[context], statement)
+					byContext[context] = append(byContext[context], statement)
 				}
 
 				continue
@@ -738,8 +1162,10 @@ func otelcolTransformStatements(processor map[string]any) map[string][]string {
 			block := otelcolObject(entry)
 			context, _ := block["context"].(string)
 
-			statements[context] = append(statements[context], otelcolStrings(block["statements"])...)
+			byContext[context] = append(byContext[context], otelcolStrings(block["statements"])...)
 		}
+
+		statements[list] = byContext
 	}
 
 	return statements
@@ -899,8 +1325,17 @@ func otelcolTestConfig() map[string]any {
 		return map[string]any{
 			"receivers":  []any{"otlp"},
 			"processors": []any{"memory_limiter", "resource/trim", "transform/trim", "batch"},
-			"exporters":  []any{"otlphttp/honeycomb"},
+			"exporters":  []any{otelcolTestExporterName},
 		}
+	}
+
+	// The backstop every context of the test configuration holds: the same redaction of the paths in an attribute.
+	path := func() []any {
+		return []any{fmt.Sprintf("replace_all_patterns(attributes, \"value\", %q, %q)", otelcolTestPathPattern, otelcolTestPathReplacement)}
+	}
+
+	withPath := func(statements []any) []any {
+		return append(statements, path()...)
 	}
 
 	return map[string]any{
@@ -917,20 +1352,26 @@ func otelcolTestConfig() map[string]any {
 			"transform/trim": map[string]any{
 				"error_mode": "ignore",
 				"trace_statements": []any{
-					map[string]any{"context": "span", "statements": deletions()},
-					map[string]any{"context": "spanevent", "statements": deletions()},
+					map[string]any{"context": "resource", "statements": path()},
+					map[string]any{"context": "scope", "statements": withPath(deletions())},
+					map[string]any{"context": "span", "statements": withPath(append(deletions(), fmt.Sprintf("set(status.message, %q)", "")))},
+					map[string]any{"context": "spanevent", "statements": withPath(deletions())},
 				},
 				"metric_statements": []any{
-					map[string]any{"context": "datapoint", "statements": deletions()},
+					map[string]any{"context": "resource", "statements": path()},
+					map[string]any{"context": "scope", "statements": withPath(deletions())},
+					map[string]any{"context": "datapoint", "statements": withPath(deletions())},
 				},
 				"log_statements": []any{
-					map[string]any{"context": "log", "statements": deletions()},
+					map[string]any{"context": "resource", "statements": path()},
+					map[string]any{"context": "scope", "statements": withPath(deletions())},
+					map[string]any{"context": "log", "statements": withPath(append(deletions(), fmt.Sprintf("replace_pattern(body, %q, %q)", otelcolTestPathPattern, otelcolTestPathReplacement)))},
 				},
 			},
 			"batch": map[string]any{},
 		},
 		"exporters": map[string]any{
-			"otlphttp/honeycomb": map[string]any{
+			otelcolTestExporterName: map[string]any{
 				"endpoint": otelcolHoneycombEndpoint,
 				"headers":  map[string]any{"x-honeycomb-team": otelcolKeyReference},
 			},
@@ -1022,35 +1463,121 @@ func otelcolTestSetTrim(t *testing.T, cfg map[string]any, processor, key string,
 func otelcolTestDropStatements(t *testing.T, cfg map[string]any, list, context, name string) {
 	t.Helper()
 
+	otelcolTestEditStatements(t, cfg, list, context, func(statement string) (string, bool) {
+		if otelcolStatementDeletes(statement, name) {
+			return "", false
+		}
+
+		return statement, true
+	})
+}
+
+// otelcolTestDropPathStatements removes the path redactions from one context's block of the test configuration's
+// transform processor.
+func otelcolTestDropPathStatements(t *testing.T, cfg map[string]any, list, context string) {
+	t.Helper()
+
+	otelcolTestEditStatements(t, cfg, list, context, func(statement string) (string, bool) {
+		if _, ok := otelcolCallArguments(statement, "replace_all_patterns"); ok {
+			return "", false
+		}
+
+		return statement, true
+	})
+}
+
+// otelcolTestSetPathStatement puts statement in place of the first path redaction of one context's block.
+func otelcolTestSetPathStatement(t *testing.T, cfg map[string]any, list, context, statement string) {
+	t.Helper()
+
+	replaced := false
+
+	otelcolTestEditStatements(t, cfg, list, context, func(text string) (string, bool) {
+		if replaced {
+			return text, true
+		}
+
+		if _, ok := otelcolCallArguments(text, "replace_all_patterns"); !ok {
+			return text, true
+		}
+
+		replaced = true
+
+		return statement, true
+	})
+}
+
+// otelcolTestDropBodyPathStatement removes the redaction of the log record's body.
+func otelcolTestDropBodyPathStatement(t *testing.T, cfg map[string]any) {
+	t.Helper()
+
+	otelcolTestEditStatements(t, cfg, "log_statements", "log", func(statement string) (string, bool) {
+		if _, ok := otelcolCallArguments(statement, "replace_pattern"); ok {
+			return "", false
+		}
+
+		return statement, true
+	})
+}
+
+// otelcolTestDropStatusClear removes the statement that clears the span's status message.
+func otelcolTestDropStatusClear(t *testing.T, cfg map[string]any) {
+	t.Helper()
+
+	otelcolTestEditStatements(t, cfg, "trace_statements", "span", func(statement string) (string, bool) {
+		if strings.Contains(otelcolCompactStatement(statement), `set(status.message,"")`) {
+			return "", false
+		}
+
+		return statement, true
+	})
+}
+
+// otelcolTestEditStatements rewrites the statements of one context's block in one list of the test configuration's
+// transform processor: edit returns the statement to write and whether to keep it at all.
+func otelcolTestEditStatements(t *testing.T, cfg map[string]any, list, context string, edit func(string) (string, bool)) {
+	t.Helper()
+
 	transform := otelcolTestAt(t, cfg, "processors", "transform/trim")
 
 	blocks := otelcolArray(transform[list])
-
-	dropped := make([]any, 0, len(blocks))
+	edited := make([]any, 0, len(blocks))
+	found := false
 
 	for _, entry := range blocks {
 		block := otelcolObject(entry)
 
 		if block["context"] != context {
-			dropped = append(dropped, entry)
+			edited = append(edited, entry)
 
 			continue
 		}
 
+		found = true
+
 		var kept []any
 
-		for _, statement := range otelcolArray(block["statements"]) {
-			text, ok := statement.(string)
-			if ok && otelcolStatementDeletes(text, name) {
+		for _, entry := range otelcolArray(block["statements"]) {
+			statement, ok := entry.(string)
+			if !ok {
+				kept = append(kept, entry)
+
 				continue
 			}
 
-			kept = append(kept, statement)
+			next, keep := edit(statement)
+			if keep {
+				kept = append(kept, next)
+			}
 		}
 
 		block["statements"] = kept
-		dropped = append(dropped, block)
+		edited = append(edited, block)
 	}
 
-	transform[list] = dropped
+	if !found {
+		t.Fatalf("the test configuration holds no %s block in %s: the case cannot mutate what is not there", context, list)
+	}
+
+	transform[list] = edited
 }

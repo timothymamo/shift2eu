@@ -11,6 +11,7 @@
 package devenv_test
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -237,6 +238,10 @@ func TestLimaTemplatePinsTheCollector(t *testing.T) {
 			limaTemplateRepoPath, step.header, code)
 	}
 
+	if problems := otelcolSignatureProblems(code); len(problems) > 0 {
+		t.Errorf("%s step %d: the step that installs otelcol-contrib names no signature check of the release, so the archive is installed after its SHA-256 alone, which names no signer: %s (PRD #646 decision 10, ADR 0017; the pinned cosign verifies the release's `.sigstore.json` bundle against the workflow that published it, as the cosign install above verifies its own)\n%s",
+			limaTemplateRepoPath, step.header, strings.Join(problems, "; "), code)
+	}
 	useradd := ""
 	for _, line := range limaProvisionCodeLines(t, template) {
 		if strings.Contains(line, "useradd") && strings.Contains(line, otelcolSystemUser) {
@@ -299,27 +304,80 @@ func otelcolInstallStep(t *testing.T, template string, version limaParamEntry, d
 // the archive: the pinned-digest helper the gh and cosign installs call, or `sha256sum --check`, and both before
 // the first `tar`.
 func otelcolVerifiesBeforeExtracting(code string) bool {
-	verify := -1
-
-	for _, fragment := range []string{"check_pinned_sha256", "sha256sum --check", "sha256sum -c"} {
-		if at := strings.Index(code, fragment); at >= 0 && (verify < 0 || at < verify) {
-			verify = at
-		}
-	}
-
+	verify := otelcolFirstIndex(code, "check_pinned_sha256", "sha256sum --check", "sha256sum -c")
 	if verify < 0 {
 		return false
 	}
 
-	extract := -1
+	extract := otelcolFirstIndex(code, "tar -C", "tar -x", "-xzf")
 
-	for _, fragment := range []string{"tar -C", "tar -x", "-xzf"} {
-		if at := strings.Index(code, fragment); at >= 0 && (extract < 0 || at < extract) {
-			extract = at
+	return extract < 0 || verify < extract
+}
+
+// otelcolFirstIndex returns the position of the first of the fragments the code holds, or -1 when it holds none.
+func otelcolFirstIndex(code string, fragments ...string) int {
+	first := -1
+
+	for _, fragment := range fragments {
+		if at := strings.Index(code, fragment); at >= 0 && (first < 0 || at < first) {
+			first = at
 		}
 	}
 
-	return extract < 0 || verify < extract
+	return first
+}
+
+// otelcolSignatureProblems returns what the install step's code is missing from the signature check the release's
+// own documentation asks for, one message per missing part, and nothing when the step verifies the release's
+// signature before it extracts. The check is cosign's `verify-blob` on the release's `.sigstore.json` bundle, with
+// the OIDC issuer GitHub Actions issues a workflow's certificate from and an identity naming the workflow that
+// published the release - the same style the cosign install above uses.
+func otelcolSignatureProblems(code string) []string {
+	const (
+		issuer   = "https://token.actions.githubusercontent.com"
+		identity = "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/"
+	)
+
+	var problems []string
+
+	// The step is the whole provisioning script, whose earlier cosign and gh installs run `verify-blob` and `tar` of
+	// their own: the check is the otelcol-contrib section's, from the archive's name on.
+	anchor := strings.Index(code, "otelcol-contrib_")
+	if anchor < 0 {
+		return []string{"the step names no otelcol-contrib archive, so there is no install to verify"}
+	}
+
+	block := code[anchor:]
+
+	verify := strings.Index(block, "verify-blob")
+	if verify < 0 {
+		problems = append(problems, "the step runs no cosign `verify-blob` on the release, so nothing checks who signed the archive it installs")
+	}
+
+	if !strings.Contains(block, "--bundle") || !strings.Contains(block, ".sigstore.json") {
+		problems = append(problems, "the step verifies no `--bundle` naming the release's `<asset>.sigstore.json`, the signed certificate and Rekor inclusion proof the release publishes with the archive")
+	}
+
+	if !strings.Contains(block, "--certificate-oidc-issuer") || !strings.Contains(block, issuer) {
+		problems = append(problems, fmt.Sprintf("the step names no `--certificate-oidc-issuer %s`, the issuer of the workflow certificate the release was signed with, so any certificate verifies", issuer))
+	}
+
+	if !strings.Contains(block, "--certificate-identity") || !strings.Contains(block, identity) {
+		problems = append(problems, fmt.Sprintf("the step names no `--certificate-identity` (or -regexp) holding %s, so a signature from any workflow of any repository verifies", identity))
+	}
+
+	checksum := otelcolFirstIndex(block, "check_pinned_sha256", "sha256sum --check", "sha256sum -c")
+	extract := otelcolFirstIndex(block, "tar -C", "tar -x", "-xzf")
+
+	if verify >= 0 && checksum >= 0 && verify < checksum {
+		problems = append(problems, "the step's `verify-blob` runs before the SHA-256 check, so the archive is verified by a cosign of unknown integrity")
+	}
+
+	if verify >= 0 && extract >= 0 && verify > extract {
+		problems = append(problems, "the step's `verify-blob` runs after the archive is extracted, so an unverified archive is unpacked on the VM")
+	}
+
+	return problems
 }
 
 // limaHereDocumentBodyThatIs returns the body of the one heredoc of dev/lima.yaml's provisioning that is want
@@ -385,6 +443,13 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 			{"EnvironmentFile=" + otelcolKeyFilePath, "the key file the Collector reads HONEYCOMB_API_KEY from, so the key is in one process's environment and in no agent's"},
 			{"ConditionPathExists=" + otelcolKeyFilePath, "the condition that keeps the Collector from starting while the key file is absent (M1.1)"},
 			{"NoNewPrivileges=yes", "the unit's no-new-privileges, so the process that holds the key cannot gain more"},
+			{"SystemCallFilter=@system-service", "the system-call filter, which leaves the Collector the calls a service needs and nothing else"},
+			{"SystemCallArchitectures=native", "the architecture restriction, which refuses a call through a 32-bit compatibility table"},
+			{"ProtectProc=invisible", "the process-filesystem hiding, so the process holding the key reads no other process's files"},
+			{"ProcSubset=pid", "the subset of /proc the unit sees, which drops the files that describe the kernel and the machine"},
+			{"UMask=0077", "the umask, so a file the Collector writes is nobody else's to read"},
+			{"MemoryMax=", "a memory cap, so a burst of agents cannot take the VM's memory with the Collector's queue"},
+			{"Environment=GOMEMLIMIT=", "the Go runtime's own memory limit, which keeps the Collector's heap inside the unit's cap instead of only being killed at it"},
 		} {
 			if !slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, want.fragment) }) {
 				t.Errorf("%s's provisioning holds no line with %q: %s (PRD #646 decisions 2, 4 and 5)",

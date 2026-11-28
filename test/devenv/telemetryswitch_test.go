@@ -31,7 +31,19 @@ const (
 	telemetryCollectorUnit    = "otelcol"
 	telemetryEndpoint         = "http://127.0.0.1:4318"
 	telemetryDropinService    = "[Service]"
+
+	// telemetryCollectorWaitEnv is the variable the switch reads for how long to wait, in seconds, for the
+	// Collector to come up before it asks the system manager whether it did: the tests set it to 0, so a run whose
+	// Collector stays down is a failed check, not a slow one.
+	telemetryCollectorWaitEnv = "SHIFT2EU_OTELCOL_WAIT"
+
+	// telemetryCollectorDownEnv makes the fake systemctl answer systemd's "not running" (3) to is-active.
+	telemetryCollectorDownEnv = "SHIFT2EU_TEST_ISACTIVE_FAIL"
 )
+
+// telemetryJournalHint is what a failed run's output has to name: the journal of the unit, which is where the
+// Collector's own reason for not starting is.
+const telemetryJournalHint = "journalctl -u " + telemetryCollectorUnit
 
 // telemetryKeyFileMarker is the content of the key file a run sees: the switch tests that the file exists and
 // nothing more, so the marker must never reach its output or a call it makes.
@@ -61,12 +73,19 @@ const telemetryFakeSudo = `#!/bin/sh
 exec "$@"
 `
 
-// telemetryFakeSystemctl stands in for systemctl of both managers: it records its argv and succeeds.
+// telemetryFakeSystemctl stands in for systemctl of both managers: it records its argv and succeeds, except for
+// `is-active`, which answers systemd's "not running" (3) when telemetryCollectorDownEnv is set - a Collector that
+// did not come up, without a wait.
 const telemetryFakeSystemctl = `#!/bin/sh
 {
   printf 'tool=systemctl\n'
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
 } >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+if [ -n "${` + telemetryCollectorDownEnv + `:-}" ]; then
+  for a in "$@"; do
+    if [ "$a" = is-active ]; then exit 3; fi
+  done
+fi
 exit 0
 `
 
@@ -80,6 +99,9 @@ type telemetrySwitchHarness struct {
 	keyFile   string
 	dropinDir string
 	dropin    string
+
+	// extraEnv is what one case adds to the run's environment.
+	extraEnv map[string]string
 }
 
 // newTelemetrySwitchHarness builds the tree and the two fakes.
@@ -112,16 +134,24 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 }
 
 // env is the environment one run gets: the fakes first on PATH, the harness's HOME and temporary directory, and
-// the two paths the script documents for its tests.
+// the two paths the script documents for its tests. The wait for the Collector is 0, so a run whose Collector
+// never comes up fails at once instead of waiting the switch's default.
 func (h *telemetrySwitchHarness) env() map[string]string {
-	return map[string]string{
+	env := map[string]string{
 		"PATH":                     h.bin + ":/usr/local/bin:/usr/bin:/bin",
 		"HOME":                     h.home,
 		"TMPDIR":                   filepath.Join(h.root, "tmp"),
 		telemetryKeyFileEnv:        h.keyFile,
 		telemetryDropinDirEnv:      h.dropinDir,
+		telemetryCollectorWaitEnv:  "0",
 		"SHIFT2EU_TEST_SWITCH_LOG": h.log,
 	}
+
+	for name, value := range h.extraEnv {
+		env[name] = value
+	}
+
+	return env
 }
 
 // run runs the switch with sh and no arguments.
@@ -186,6 +216,34 @@ func telemetryCollectorCalled(calls [][]string, verb string) bool {
 	return false
 }
 
+// telemetryCollectorStatusChecked reports whether one recorded call asks the system manager, after the Collector's
+// restart (or start), whether the unit is running: `systemctl is-active --quiet otelcol`, or -q, which answers
+// with its exit status alone. A restart that returned says only that systemd started the unit.
+func telemetryCollectorStatusChecked(calls [][]string) bool {
+	restarted := false
+
+	for _, args := range calls {
+		if !slices.Contains(args, "systemctl") {
+			continue
+		}
+
+		if !slices.Contains(args, telemetryCollectorUnit) && !slices.Contains(args, telemetryCollectorUnit+".service") {
+			continue
+		}
+
+		switch {
+		case slices.Contains(args, "restart"), slices.Contains(args, "start"):
+			restarted = true
+		case slices.Contains(args, "is-active"):
+			if restarted && (slices.Contains(args, "--quiet") || slices.Contains(args, "-q")) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 // telemetryUserManagerReloaded reports whether one recorded call asks the user manager to reload its units.
 func telemetryUserManagerReloaded(calls [][]string) bool {
 	for _, args := range calls {
@@ -237,22 +295,39 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		// startCalled and stopCalled are what the run asks the system manager for.
 		startCalled bool
 		stopCalled  bool
+		// priorDropin says whether an earlier run's drop-in is there before the run.
+		priorDropin bool
 		// wantDropin says whether the drop-in is there afterwards.
 		wantDropin bool
-		why        string
+		// collectorDown makes the fake systemctl's is-active answer "not running", so the Collector never comes up.
+		collectorDown bool
+		// wantFailure says whether the run has to exit non-zero.
+		wantFailure bool
+		why         string
 	}{
 		{
 			name:        "the key file is there",
 			keyFile:     true,
 			startCalled: true,
+			priorDropin: true,
 			wantDropin:  true,
 			why:         "the key file is the switch: with it the Collector must run and the deck and the agents must export",
 		},
 		{
-			name:       "the key file is gone",
-			stopCalled: true,
-			wantDropin: false,
-			why:        "without the key file nothing may leave the VM, and a drop-in left behind would switch the agents' telemetry on with nowhere to send it (M1.1)",
+			name:        "the key file is gone",
+			stopCalled:  true,
+			priorDropin: true,
+			wantDropin:  false,
+			why:         "without the key file nothing may leave the VM, and a drop-in left behind would switch the agents' telemetry on with nowhere to send it (M1.1)",
+		},
+		{
+			name:          "the key file is there and the Collector does not come up",
+			keyFile:       true,
+			startCalled:   true,
+			collectorDown: true,
+			wantFailure:   true,
+			wantDropin:    false,
+			why:           "a Collector whose restart did not bring it up leaves nothing listening on the loopback, so the switch must fail and leave the deck's telemetry.conf unwritten: a drop-in written then points the deck and every agent at an address that answers nothing (PRD #646 decision 4, M1.1)",
 		},
 	}
 
@@ -266,12 +341,24 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 				writeFileMode(t, h.keyFile, []byte(telemetryKeyFileMarker+"\n"), 0o640)
 			}
 
+			if tc.collectorDown {
+				h.extraEnv = map[string]string{telemetryCollectorDownEnv: "1"}
+			}
+
 			// An earlier run's drop-in: the switch either rewrites it or removes it, and a removal that left it
 			// alone would keep the agents exporting.
-			writeFileMode(t, h.dropin, []byte("[Service]\nEnvironment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9\n"), 0o644)
+			if tc.priorDropin {
+				writeFileMode(t, h.dropin, []byte("[Service]\nEnvironment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9\n"), 0o644)
+			}
 
 			stdout, stderr, err := h.run(t)
-			if err != nil {
+
+			if tc.wantFailure {
+				if err == nil {
+					t.Errorf("dev/telemetry-switch.sh exited zero although the Collector never came up (its is-active answered 3): %s\nstdout:\n%s\nstderr:\n%s",
+						tc.why, stdout, stderr)
+				}
+			} else if err != nil {
 				t.Fatalf("dev/telemetry-switch.sh exited non-zero with %s: %v\n%s\n%s\n%s",
 					tc.name, err, tc.why, stdout, stderr)
 			}
@@ -293,7 +380,16 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 					telemetryCollectorUnit, sudo)
 			}
 
-			if !telemetryUserManagerReloaded(systemctl) {
+			// A restart that returned says only that systemd started the unit, not that it stayed up: a Collector
+			// that exits at once (a missing configuration, a key of the wrong shape) leaves the service failed, and
+			// the switch has to say so instead of pointing the deck at nothing. It asks quietly, so its answer is
+			// the exit status alone and nothing lands in the journal or a pane.
+			if tc.startCalled && !telemetryCollectorStatusChecked(sudo) {
+				t.Errorf("dev/telemetry-switch.sh ran no `sudo systemctl is-active --quiet %s` (or %s.service, or -q) after its restart, so it reports success for a Collector that came up and exited at once (PRD #646 decision 4, M1.1)\nsudo calls: %v\nsystemctl calls: %v",
+					telemetryCollectorUnit, telemetryCollectorUnit, sudo, systemctl)
+			}
+
+			if !tc.wantFailure && !telemetryUserManagerReloaded(systemctl) {
 				t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user daemon-reload`: the daemon's drop-in it just wrote or removed is read at the user manager's next reload, and without one the running deck keeps its old environment (PRD #646 decision 4)\nsystemctl calls: %v",
 					systemctl)
 			}
@@ -302,8 +398,8 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			if !tc.wantDropin {
 				if readErr == nil {
-					t.Errorf("dev/telemetry-switch.sh left %s in place although the key file is gone: %q. A drop-in without a key keeps switching Claude Code's and pi's telemetry on with nowhere to send it (PRD #646 decision 4, M1.1)",
-						h.dropin, string(body))
+					t.Errorf("dev/telemetry-switch.sh left %s in place: %q. %s (PRD #646 decision 4, M1.1)",
+						h.dropin, string(body), tc.why)
 				}
 			} else {
 				if readErr != nil {
@@ -340,6 +436,11 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			if strings.Contains(text, telemetryKeyFileMarker) {
 				t.Errorf("the switch's output or the calls it made hold the key file's content: the switch tests that the file exists and never reads it, so the key cannot reach a log (CLAUDE.md rule 3, PRD #646 decision 5)")
+			}
+
+			if tc.wantFailure && !strings.Contains(stdout+stderr, telemetryJournalHint) {
+				t.Errorf("dev/telemetry-switch.sh failed without naming `%s` in its output, so the maintainer reads no reason the Collector stayed down (PRD #646 decision 4, M1.1)\nstdout:\n%s\nstderr:\n%s",
+					telemetryJournalHint, stdout, stderr)
 			}
 		})
 	}
@@ -425,6 +526,28 @@ func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 	if switchAt > restartAt {
 		t.Errorf("%s's deck-restart recipe runs the telemetry switch after it restarts dot-agent-deck.service: the daemon that comes back then keeps the old environment, and the agents it starts the same (PRD #646 decision 4):\n%s",
 			makefilePath, recipe)
+	}
+
+	// The switch is best-effort: the restart is what applies a new key file, and a Collector that did not come up
+	// must not keep the daemon from restarting - it would leave every agent on the environment the deck had before.
+	switchLine := ""
+
+	for _, line := range strings.Split(recipe, "\n") {
+		if strings.Contains(line, otelcolInstalledSwitch) {
+			switchLine = line
+
+			break
+		}
+	}
+
+	if switchLine == "" {
+		t.Fatalf("%s's deck-restart recipe runs no %s: the switch it runs is the installed, root-owned copy, which no agent can edit, never the workspace's dev/telemetry-switch.sh (PRD #646 decision 4):\n%s",
+			makefilePath, otelcolInstalledSwitch, recipe)
+	}
+
+	if !strings.Contains(switchLine, "||") || !strings.Contains(switchLine, "echo") || !strings.Contains(switchLine, ">&2") {
+		t.Errorf("%s's deck-restart recipe calls the telemetry switch in %q, a line that does not carry on from a failed switch (`|| ... echo ... >&2`): a run whose Collector does not come up exits non-zero, and the recipe then stops before it restarts dot-agent-deck.service, so every agent keeps the environment the deck had before (PRD #646 decision 4):\n%s",
+			makefilePath, strings.TrimSpace(switchLine), recipe)
 	}
 }
 
