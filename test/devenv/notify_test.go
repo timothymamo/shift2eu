@@ -2256,13 +2256,16 @@ var notifyCurlAllowed = []string{"LC_ALL", "PATH"}
 // curl's config from standard input the way the real curl does, so the sender's pipe sees no early end.
 const notifyEnvCurlFormat = `#!/bin/sh
 # Records the names of the variables in the environment this curl got, never a value.
-# The shell that runs this script sets PWD itself, and bash adds SHLVL, so both are dropped before the record:
-# what is left is the environment the sender handed curl, not what the shell put around it.
+# The shell that runs this script sets PWD itself, bash adds SHLVL and exports _, so all three are dropped before
+# the record: what is left is the environment the sender handed curl, not what the shell put around it.
 unset PWD SHLVL
 dir=%s
 n=0
 while [ -e "${dir}/names-${n}" ]; do n=$((n + 1)); done
-/usr/bin/env | while IFS= read -r line; do printf '%%s\n' "${line%%%%=*}"; done > "${dir}/names-${n}"
+/usr/bin/env | while IFS= read -r line; do
+  case "${line}" in _=*) continue ;; esac
+  printf '%%s\n' "${line%%%%=*}"
+done > "${dir}/names-${n}"
 while IFS= read -r line || [ -n "${line}" ]; do :; done
 exit 0
 `
@@ -2341,5 +2344,12 @@ func TestNotifyCurlGetsAnAllowListedEnvironment(t *testing.T) {
 	if len(outside) != 0 {
 		t.Errorf("curl's environment holds %v, which is not on the allow list %v: the call runs with `env -i` and only the names it needs, so a variable the sender did not name cannot reach it (issue #743)\nnames: %v\nstdout: %s\nstderr: %s",
 			outside, notifyCurlAllowed, names, stdout, stderr)
+	}
+
+	// The one name besides PATH that the sender's own output needs: without it the byte classification of a
+	// moment's text would follow the manager's locale, and a caller that dropped it would go unnoticed.
+	if !slices.Contains(names, "LC_ALL") {
+		t.Errorf("curl's environment holds no LC_ALL: the sender classifies its own output with LC_ALL=C, and the allow-listed environment it builds carries that one name besides PATH (issue #743)\nnames: %v\nstdout: %s\nstderr: %s",
+			names, stdout, stderr)
 	}
 }

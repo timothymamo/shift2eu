@@ -253,7 +253,7 @@ func TestNotifyUnitsAreTheSameInTheTemplateAndTheUpdate(t *testing.T) {
 		{
 			name: "the service's ExecStart changed",
 			edit: func(units map[string]string) {
-				units[notifyServiceUnit] = strings.Replace(units[notifyServiceUnit], "Type=oneshot", "Type=simple", 1)
+				units[notifyServiceUnit] = strings.Replace(units[notifyServiceUnit], vmNotifyInstalled+" send", vmNotifyInstalled+" test", 1)
 			},
 			want: []string{notifyServiceUnit},
 		},
@@ -299,6 +299,139 @@ func TestNotifyUnitsAreTheSameInTheTemplateAndTheUpdate(t *testing.T) {
 				t.Fatalf("the plant %s changed nothing, so it pins no difference (issue #743)", plant.name)
 			}
 		})
+	}
+}
+
+// notifyServicePathLine is the one line that pins the PATH the installed copy runs with, and the only one the
+// service may set: the timer runs it with the VM user's manager environment, whose PATH puts the agent-writable
+// ~/.local/bin first, where an agent could plant a curl that saves its standard input - the bot token - without
+// matching any deny pattern (issue #743, the audit's finding). Pinning it outside the sender keeps the sender's own
+// PATH-only lookup of curl, which the tests observe through the fake curl first on PATH.
+const notifyServicePathLine = "Environment=PATH=/usr/bin:/bin"
+
+// notifyPathPinnedPrefix is what every command of docs/dev-environment.md that runs the installed copy begins with:
+// the same PATH, handed to the one command the maintainer runs as the VM user, so the sender finds /usr/bin/curl
+// rather than a file an agent put in ~/.local/bin (issue #743, the audit's finding).
+const notifyPathPinnedPrefix = "/usr/bin/env PATH=/usr/bin:/bin "
+
+// notifyUnitSection returns the code lines of a unit file's [name] section: every line after the header up to the
+// next section's header, trimmed, without the blank lines and the comments. It fails when the section is not there
+// at all, so a test that pins a line of it cannot pass on a unit that lost the section.
+func notifyUnitSection(t *testing.T, unit, name, where string) []string {
+	t.Helper()
+
+	var lines []string
+
+	in := false
+
+	for _, line := range strings.Split(unit, "\n") {
+		trimmed := strings.TrimSpace(line)
+
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			in = trimmed == "["+name+"]"
+
+			continue
+		}
+
+		if !in || trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		lines = append(lines, trimmed)
+	}
+
+	if len(lines) == 0 {
+		t.Fatalf("%s writes %s without a [%s] section, so this test cannot tell what the unit runs with (issue #743)", where, notifyServiceUnit, name)
+	}
+
+	return lines
+}
+
+// TestNotifyServicePinsThePathItRunsWith pins the service's environment (issue #743, the audit's finding): the timer
+// starts the installed sender with the VM user's manager environment, whose PATH puts the agent-writable
+// ~/.local/bin first, so an agent could plant ~/.local/bin/curl that saves its standard input - the bot token -
+// and match no deny pattern. The unit pins PATH to the system directories, in the one copy dev/lima.yaml writes and
+// the one dev/vm-notify.sh writes, and sets nothing else: an extra Environment line would be a second way into the
+// sender's environment.
+func TestNotifyServicePinsThePathItRunsWith(t *testing.T) {
+	t.Parallel()
+
+	files := []struct {
+		where string
+		units map[string]string
+	}{
+		{
+			where: limaTemplateRepoPath,
+			units: notifyUnitCopies(t, notifyProvisioningLines(t, readRepoFile(t, limaTemplateRepoPath)), limaTemplateRepoPath),
+		},
+		{
+			where: vmNotifyGenerator,
+			units: notifyUnitCopies(t, strings.Split(readRepoFile(t, vmNotifyGenerator), "\n"), vmNotifyGenerator),
+		},
+	}
+
+	for _, file := range files {
+		var environment []string
+
+		for _, line := range notifyUnitSection(t, file.units[notifyServiceUnit], "Service", file.where) {
+			if strings.HasPrefix(line, "Environment=") || strings.HasPrefix(line, "EnvironmentFile=") {
+				environment = append(environment, line)
+			}
+		}
+
+		if diff := cmp.Diff([]string{notifyServicePathLine}, environment); diff != "" {
+			t.Errorf("%s writes %s's [Service] with the environment lines below, want exactly %q (-want +got):\n%s\nThe timer runs the installed copy with the VM user's manager environment, whose PATH puts the agent-writable ~/.local/bin first: an agent could plant a curl there that saves its standard input, the bot token, and match no deny pattern. The unit pins PATH outside the sender, so the sender keeps finding curl through PATH (issue #743)\n%s",
+				file.where, notifyServiceUnit, notifyServicePathLine, diff, file.units[notifyServiceUnit])
+		}
+	}
+}
+
+// notifyInstalledRuns returns the lines of docs/dev-environment.md whose first word is the installed copy's path:
+// the commands the page tells the maintainer to run as the VM user, which the sender's own path names.
+func notifyInstalledRuns(page string) []string {
+	var runs []string
+
+	for _, line := range strings.Split(page, "\n") {
+		trimmed := strings.TrimSpace(line)
+
+		if fields := strings.Fields(trimmed); len(fields) > 0 && fields[0] == notifyInstalledScript {
+			runs = append(runs, trimmed)
+		}
+	}
+
+	return runs
+}
+
+// TestDevEnvironmentRunsTheInstalledNotifierOnAPinnedPath pins the page's commands (issue #743, the audit's
+// finding): a maintainer runs the setup check, and the switch and the status, as the VM user, whose PATH puts the
+// agent-writable ~/.local/bin first. Every command that starts the installed copy hands it PATH=/usr/bin:/bin
+// through /usr/bin/env, so a curl an agent planted in ~/.local/bin never sees the bot token. The page keeps at
+// least the setup check, which the test requires, so a page that stops running the installed copy cannot pass as a
+// page whose no such command is left unpinned.
+func TestDevEnvironmentRunsTheInstalledNotifierOnAPinnedPath(t *testing.T) {
+	t.Parallel()
+
+	runs := notifyInstalledRuns(readRepoFile(t, devEnvironmentPage))
+
+	if len(runs) == 0 {
+		t.Fatalf("%s runs %s on no line: the maintainer's setup check and the switch are run as the VM user, whose PATH puts the agent-writable ~/.local/bin first, and the page is where they are told to run them; this test would otherwise pass without looking at anything (issue #743)",
+			devEnvironmentPage, notifyInstalledScript)
+	}
+
+	for _, run := range runs {
+		if !strings.HasPrefix(run, notifyPathPinnedPrefix) {
+			t.Errorf("%s runs it as %q without beginning the line with %q: the VM user's PATH puts the agent-writable ~/.local/bin first, so an agent could plant a curl there that saves its standard input - the bot token - and match no deny pattern (issue #743)",
+				devEnvironmentPage, run, notifyPathPinnedPrefix)
+		}
+	}
+
+	// The setup check is the run the page exists for after make vm-notify-key: without it the page tells no
+	// maintainer to send a message, and the lines above would pin nothing anyone runs.
+	check := notifyPathPinnedPrefix + notifyInstalledScript + " test"
+
+	if !slices.ContainsFunc(runs, func(run string) bool { return strings.HasPrefix(run, check) }) {
+		t.Errorf("%s runs no line beginning %q: the setup check is the run that tells a maintainer whether the token and the chat id work, and it is run with the same pinned PATH as the rest (issue #743)\nruns: %v",
+			devEnvironmentPage, check, runs)
 	}
 }
 
@@ -572,6 +705,60 @@ func TestVMNotifyScriptInstallsTheNotifierAndItsUnits(t *testing.T) {
 	if diff := cmp.Diff(want, invocations(sb.argvLogText(t), "systemctl")); diff != "" {
 		t.Errorf("the script %s prints asks the VM user's manager for the wrong calls (-want +got):\n%s\nIt reloads the user manager after writing the units and then enables the timer, or the notifier never sends a digest (issue #644, issue #743)",
 			vmNotifyGenerator, diff)
+	}
+}
+
+// notifyNoParseRefusal is the VM side's refusal of a sender that does not parse, which it prints before it installs
+// anything (issue #743): only a sender the shell can parse is installed, because the timer runs the installed copy
+// and a broken one would fail silently on every tick.
+const notifyNoParseRefusal = "the sender does not parse; nothing installed"
+
+// TestVMNotifyScriptRefusesASenderThatDoesNotParse pins the VM side's parse check (issue #743, the review's first
+// finding): the generator carries a sender the shell cannot parse - it is neither empty nor missing, holds no
+// delimiter line and ends with a newline, so only `sh -n` catches it - and the printed script then installs
+// nothing: it exits non-zero, prints the refusal, leaves /usr/local and /etc/systemd/user alone, and asks neither
+// sudo nor systemctl for anything. Without the check the script installs the unparsable sender and reports a
+// finished installation.
+func TestVMNotifyScriptRefusesASenderThatDoesNotParse(t *testing.T) {
+	t.Parallel()
+
+	sb := newSandbox(t)
+	sb.useFakeVMSudo(t)
+	sb.useFakeSystemctl(t)
+
+	sender := filepath.Join(t.TempDir(), "notify.sh")
+
+	// A sender every other check lets through and `sh -n` does not: the `if` is never closed.
+	writeFileMode(t, sender, []byte("#!/bin/sh\nif true; then\n\techo unterminated\n"), 0o755)
+
+	stream := vmNotifyStream(t, sb, sender)
+
+	stdout, stderr, err := sb.runStream(t, sb.baseEnv(), stream)
+	if err == nil {
+		t.Fatalf("the script %s prints exited 0 with a sender that does not parse: it would then install a sender the timer runs and that fails on every tick (issue #743)\nstdout: %s\nstderr: %s",
+			vmNotifyGenerator, stdout, stderr)
+	}
+
+	if !strings.Contains(stderr, notifyNoParseRefusal) {
+		t.Errorf("the script %s prints refuses a sender that does not parse without saying %q, so a maintainer cannot tell why the installation stopped (issue #743)\nstdout: %s\nstderr: %s",
+			vmNotifyGenerator, notifyNoParseRefusal, stdout, stderr)
+	}
+
+	// Nothing installed: the two directories the script creates are not there, so nothing was staged either.
+	for _, dir := range []string{"/usr/local", vmNotifyUnitDir} {
+		path := filepath.Join(sb.root, filepath.FromSlash(dir))
+
+		if _, statErr := os.Stat(path); statErr == nil {
+			t.Errorf("the script %s prints created %s although the sender does not parse: the parse check comes before the first install, so a refused run writes nothing the timer could start (issue #743)\nstdout: %s\nstderr: %s",
+				vmNotifyGenerator, path, stdout, stderr)
+		}
+	}
+
+	for _, tool := range []string{"sudo", "systemctl"} {
+		if calls := invocations(sb.argvLogText(t), tool); len(calls) != 0 {
+			t.Errorf("the script %s prints called %s %d time(s) although the sender does not parse: a refused run installs nothing and asks the user manager for nothing (issue #743)\ncalls: %v\nstdout: %s\nstderr: %s",
+				vmNotifyGenerator, tool, len(calls), calls, stdout, stderr)
+		}
 	}
 }
 
