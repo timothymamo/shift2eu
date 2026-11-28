@@ -465,8 +465,8 @@ func notifyAssignment(field string) bool {
 // finding): a maintainer runs the setup check, and the switch and the status, as the VM user, whose PATH puts the
 // agent-writable ~/.local/bin first. Every command that starts the installed copy hands it PATH=/usr/bin:/bin
 // through /usr/bin/env, so a curl an agent planted in ~/.local/bin never sees the bot token. The page keeps at
-// least the setup check, which the test requires, so a page that stops running the installed copy cannot pass as a
-// page whose no such command is left unpinned.
+// least the setup check, which the test requires, so the test cannot pass merely because no command is left to
+// check.
 func TestDevEnvironmentRunsTheInstalledNotifierOnAPinnedPath(t *testing.T) {
 	t.Parallel()
 
