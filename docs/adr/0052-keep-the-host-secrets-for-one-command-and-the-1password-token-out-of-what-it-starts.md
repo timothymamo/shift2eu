@@ -1,0 +1,141 @@
+# 0052. Read the host's secrets for one command from 1Password and keep its token out of what that command starts
+
+- Status: Accepted
+- Date: 2026-11-28
+
+## Context
+
+The agents run in a Lima VM on an unattended Mac host reached over SSH (`docs/dev-environment.md`). Their
+secrets start on that host: `make vm-env` copies `CLAUDE_CODE_OAUTH_TOKEN` and `DEEPSEEK_API_KEY` from the
+host clone's shell into the VM's `daemon.env`, and the agents App's private key is a file
+`dev/agents-app-token.sh` reads, run by a LaunchDaemon with nobody logged in (ADR 0034). Two more secrets are
+coming (PRD #646's Honeycomb ingest key, #644's Telegram pair).
+
+Today the host clone's `.envrc` reads each secret from the login Keychain and direnv exports it into every
+shell opened there. Over SSH the Keychain is locked, so `make vm-env` refuses until it is unlocked by hand;
+every process started in the host clone inherits every secret; and nothing backs the secrets up or records
+who read them. PRD #730 moves them to 1Password, read through `op run` with a read-only service account per
+repository and host, and the maintainer settled its ten decisions on 2026-11-28.
+
+`op run` hands its own environment to the command it runs, and 1Password's documentation does not say that
+it removes `OP_SERVICE_ACCOUNT_TOKEN` from it, so the token must be assumed to reach make and everything make
+starts. The token is worth more than any secret it reads: it reads every item of its vault, from any
+machine, until it is rotated or revoked.
+
+## Decision
+
+**The host's secrets are read from 1Password for one command at a time, through a host-side switch that
+shift2eu never sees, and shift2eu's host targets keep the 1Password token out of every process they start.**
+
+### Secrets for one command, through a host-side switch
+
+The maintainer runs the targets that need a secret (`make vm-env-check`, `make vm-env`, `make vm-create`, and
+later `make vm-telemetry-key` and #644's delivery) through a switch script in the maintainer's private
+host-config repository, whose `1password` backend amounts to `op run --env-file <the repo's references> --
+make ...` and whose `keychain` backend sets the same variables from `security` for that one command. The
+secrets are never exported by direnv: direnv would run `op` at every `cd`, spend the rate limit on shells that
+need nothing, and put every secret into every process started in the host clone. The host clone's `.envrc`
+holds only names, paths and IDs.
+
+### shift2eu is backend-neutral and never calls `op`
+
+Nothing in the Makefile or `dev/` reads 1Password. Every target keeps reading its secrets from its
+environment, exactly as today, so the Keychain fallback is the switch's one setting with no shift2eu change,
+and the test suite needs no 1Password at all.
+
+### The agents App's key stays a file
+
+The LaunchDaemon reads the key file as ADR 0034 has it, and nothing from 1Password: an `op read` at each
+start would make the hourly token's renewal depend on 1Password and the network at boot, and the service
+account's token would have to be readable by the refresher's account, which undoes the separate account's
+boundary. 1Password holds only a **backup** of the key, in a vault no service account is granted, read with
+the maintainer's own sign-in on the admin machine and never on the host (decision 5).
+
+### The token is kept out of everything the command starts
+
+PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv` (`optoken_test.go`) and
+`test/architecture`:
+
+- **The `OP_*` refusal.** `make vm-env-check`, and so `vm-env` and `vm-create`, refuse any `VM_ENV` name
+  that starts with `OP_` before any `limactl` call, naming the variable and never its value, as they refuse
+  an agents App variable or a GitHub token (`vm_env_refuse`).
+- **The `op://` refusal.** A value that still starts with an `op://` reference, in any letter case and after
+  leading white space, is refused as an unresolved 1Password reference by `vm-env-check` and by vm-env's
+  write step, which checks it before its character check, so the 1Password wording shows under `make -i`
+  too. A value holding `op://` later on is no reference. Whatever `op run` does with a reference it cannot
+  resolve (not documented), the result is closed: it stops before make, or make finds the variable empty
+  (`not set or empty`), or still a reference (this refusal), and in each case `daemon.env` stays as it was.
+- **The merge drop.** A `make vm-env`, merging or replacing, removes every `OP_*` line it finds in the VM's
+  `daemon.env` and names each removed variable on stderr, never its value, saying to rotate the token.
+- **The prefix filter.** `VM_SHELL_ENV`, which every `limactl` call of the Makefile goes through, also
+  removes every variable whose name starts with `OP_`. The names are read from the environment at run time
+  (`OP_UNSET_ARGS`: awk's `ENVIRON`, names only, turned into `env -u NAME`), so a name a later CLI release adds
+  is dropped without a change here, and `OPX_*` or `MY_OP_*` names are kept.
+- **Lima started without the credentials.** `make vm-up`'s `limactl start` and `limactl shell --start`, the
+  two calls that leave Lima's long-running host agent on the Mac, also run without the default `VM_ENV`
+  credentials (`VM_START_ENV`); only vm-env's write needs them, and their values travel on its standard
+  input.
+- **The refresher without it.** The refresh `make agents-token-refresh-start` starts runs without any `OP_*`
+  variable, and the LaunchDaemon's plist that `make agents-token-refresh-install` renders holds a fixed list
+  of variables, none of them `OP_*`.
+- **The refusal hint.** The hint for an unset or empty credential names the 1Password cause beside the
+  Keychain's: `op run`'s own error, `op user get --me`, `op service-account ratelimit`, and that the VM's
+  credentials are unchanged.
+- **The deny entries.** The agents are refused `op` like `env`: `.claude/settings.json` denies `Bash(op)`,
+  `Bash(op *)` and `Bash(*/op *)`, `.pi/deny-env-printing.json` (and its copy in `dev/lima.yaml`) refuses `op` as a
+  command word, after the wrappers the `env` pattern knows at a command's start (so `sudo op ...`,
+  `(op ...)` and a shell's argument such as `bash -c 'op ...'` stay refused) and directly after `find`'s
+  `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test name holding `op` is
+  allowed; `dev/lima.yaml` installs no `op`.
+- **The bypasses it accepts.** The pi refusal is a pattern over the command line, not a parser, and it
+  leaves these known forms allowed: quote splitting (`o''p`), a variable holding `op`, and, after `find`, a
+  second `-exec` after a first one's `\;` or `';'` (`find . -exec true {} \; -exec op read x \;`) and a
+  wrapper after `-exec` (`find . -exec sudo op x \;`, `-exec env op ...`, `-exec bash -c 'op ...'`,
+  `-exec timeout 5 op ...`). The pattern is not widened for them: each widening adds another form of the
+  same class and more false refusals of harmless commands. The deny entries are a second layer; the control
+  is the VM's boundary: no `OP_*` variable enters the VM (the drops above) and the VM installs no `op`, so a
+  command that gets past the pattern finds neither a token nor the CLI.
+
+The tester's refusal of `op` takes effect only once the maintainer runs `make vm-pi-tester` after the merge
+(or rebuilds the VM): the tester reads a root-owned installed copy of `.pi/deny-env-printing.json`, never the
+unit folder's (CLAUDE.md, issue #692).
+
+PRD #730's milestone 1 covers its acceptance criteria AC1 to AC8, AC1b included; AC9 and AC10 (the docs and
+the switch on the host) are milestone 2.
+
+## Alternatives considered
+
+- **direnv exports the secrets from 1Password.** Every `cd` into the host clone would run `op`, spend the
+  rate limit and hand every secret to every process there: the cost the PRD removes.
+- **The maintainer's personal account with biometrics on the host.** The host is reached over SSH and has no
+  desktop app and no Touch ID (decision 2).
+- **shift2eu calls `op` itself.** It would tie the Makefile to one backend, need 1Password in the tests and
+  make the Keychain fallback a code change.
+- **`env -u OP_SERVICE_ACCOUNT_TOKEN` only.** A fixed list misses the CLI's other `OP_`-prefixed credentials
+  and any name a later release adds; the prefix filter needs no list.
+- **`env -i` with an allow list for `limactl`.** It would filter by prefix too, but every variable Lima reads
+  (`LIMA_HOME`, `PATH`, `HOME`, proxies) would have to be listed, and a missing one breaks Lima silently.
+- **The App's key in 1Password, read by the LaunchDaemon.** The renewal would depend on 1Password at boot,
+  and the token would sit in the refresher's reach (Decision, The agents App's key).
+
+## Consequences
+
+- The host needs no Keychain unlock over SSH, and secrets live in the environment of one command only.
+- The service account's token never reaches the VM, `daemon.env`, Lima's host agent or the refresher, even
+  when `op run` passes it on; Lima's host agent no longer holds the Claude token and the DeepSeek key either.
+- A new `OP_*` name needs no Makefile change. A host-side variable that starts with `OP_` but is no
+  1Password variable is dropped from `limactl` too; nothing in Lima reads such a name.
+- The `OP_` filter fails closed: when `awk` cannot list the names, `OP_UNSET_ARGS` prints one line on stderr
+  and expands to `-u =`, which GNU and macOS `env` both refuse, so no `limactl` call and no token script runs;
+  `make agents-token-refresh-start` checks the expansion before it starts the refresher.
+- `make agents-token` and `make agents-token-refresh` run `dev/agents-app-token.sh` without any `OP_*`
+  variable, so the `limactl` the script calls itself gets none either; they keep the App's three variables,
+  which the script mints with.
+- The merge's warning reads an `OP_` name only from a line-start prefix that never reaches into a value
+  (white space, at most one `export`, `declare -x` or `readonly`, then the name before the first `=`), so it
+  names every `OP_` line removed, a plain one or one a shell wrote, and never a fragment of a kept value.
+- `VM_START_ENV` names the two default credentials literally and must stay in step with `VM_ENV`'s default.
+- After a long 1Password outage past the Keychain soak, no run of the switch works until 1Password is back;
+  the agents keep working, since the VM needs nothing from 1Password (PRD #730, An outage of 1Password).
+- Milestone 2 documents the backends and the switch in `docs/dev-environment.md`; after this change merges,
+  the maintainer runs `make vm-pi-tester` on the host.

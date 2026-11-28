@@ -1981,6 +1981,30 @@ func TestMakeVMEnvRefusalSaysHowToFixIt(t *testing.T) {
 		t.Errorf("the refusal does not name the direnv .envrc, the source of the credentials on a host without the login Keychain (issue #234):\nstdout: %s\nstderr: %s", stdout, stderr)
 	}
 
+	// The other cause of an empty value (PRD #730 M1, AC6): the switch script that reads the secrets from 1Password
+	// and runs the target through `op run`. When that run fails - an outage, a revoked token, a reference that
+	// resolved to nothing - the variable is empty or still a reference, so the hint names that cause, the two
+	// commands that show what 1Password answered, and that the VM's credentials are untouched. Their order is
+	// theirs.
+	for _, want := range []string{
+		"1Password",
+		"op run",
+		"op user get --me",
+		"op service-account ratelimit",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the refusal never mentions %q, so a maintainer whose value came from 1Password through `op run` is only told to unlock a Keychain that holds nothing (PRD #730 M1, AC6):\nstdout: %s\nstderr: %s",
+				want, stdout, stderr)
+		}
+	}
+
+	// And it says that the VM's own credentials are untouched, so a failed run of the switch is never taken for one
+	// that emptied the VM (Design, An outage of 1Password).
+	if !strings.Contains(strings.ToLower(text), "unchanged") {
+		t.Errorf("the refusal does not say that the VM's credentials are unchanged, so a maintainer whose run of the switch failed cannot tell whether the agents still hold their credentials (PRD #730 M1, AC6):\nstdout: %s\nstderr: %s",
+			stdout, stderr)
+	}
+
 	// The refusal is made before the VM is touched: no connection, nothing written there.
 	sb.assertNoLimaCalls(t, "a missing credential is refused")
 
