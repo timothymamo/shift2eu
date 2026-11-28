@@ -17,5 +17,12 @@
 // them: every cloud CLI command docs/guide/inventory.md and the programs it ships
 // tell a visitor to run must only read (issue #716, CLAUDE.md rule 1), so the
 // package refuses a guide or a program that would have a visitor write to their
-// own account.
+// own account. It refuses the flags and variables that point a CLI elsewhere,
+// feed it input of the caller's choosing, turn its checks off or run it as
+// credentials the visitor did not choose (issue #736: aws's keys, credentials
+// file, role and credentials endpoints and AWS_DATA_PATH's service models,
+// gcloud's credential file and account, az's AZURE_CLOUD_NAME), and leaves open
+// on purpose the proxy variables, CLOUDSDK_CORE_PROJECT, AWS_STS_REGIONAL_ENDPOINTS
+// and AWS_ROLE_SESSION_NAME, which change no credential and no endpoint a read
+// trusts; inventory_readonly_test.go names the reasons.
 package site

@@ -127,7 +127,19 @@ import (
 //     and variables cloudCLIs names, which are the ones that point a CLI elsewhere,
 //     feed it input of the caller's choosing or turn its checks off. A flag or
 //     variable the CLIs add, or one this list misses, is refused only once it is
-//     listed.
+//     listed. Besides those, it denies the variables that name the credentials a
+//     read runs as (aws's keys, session token, credentials file, role, web identity
+//     token and credentials endpoints; gcloud's credential file override, account
+//     and GOOGLE_APPLICATION_CREDENTIALS), aws's AWS_DATA_PATH, whose service
+//     models can rename an operation, and az's AZURE_CLOUD_NAME, which picks the
+//     endpoints every read addresses (issue #736).
+//   - The variables left open on purpose: HTTPS_PROXY and HTTP_PROXY, since a
+//     proxy cannot turn a read into a write, the guide's visitors run behind
+//     corporate proxies, and the CA trust a proxy would need to read the traffic
+//     is denied already; CLOUDSDK_CORE_PROJECT, which scopes a read as AWS_REGION
+//     does and changes no credential or endpoint; AWS_STS_REGIONAL_ENDPOINTS,
+//     which chooses between AWS's own STS hosts; and AWS_ROLE_SESSION_NAME, which
+//     labels an assumed role's session and names no principal of its own.
 //   - A redirect target: `> "$out/x.json"` holds no CLI's name, and a target that
 //     named one is read as a field like any other, not as the file shell writes.
 //   - CommonMark's indentation and info strings, read by the fence label guard: a
@@ -221,14 +233,32 @@ var cloudCLIs = []cloudCLI{{
 	// The inventory guide names neither the flag nor either variable (docker.md's
 	// `-e AWS_PROFILE` is outside this check, which reads only the inventory
 	// guide), and the visitor's own default profile is nothing a check of the
-	// guide's text can see.
+	// guide's text can see. The other variables have no flag (issue #736): the
+	// keys, the session token, the credentials file, the web identity token file
+	// and the role, and the container and instance metadata endpoints the CLI
+	// fetches keys from, name credentials the visitor did not choose, so the reads
+	// run as another principal, in another account; AWS_DATA_PATH loads service
+	// models from a folder the line names, and a model can rename an operation, so
+	// a read path can make a call it does not show. The prefix match covers
+	// AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE and AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE.
 	deniedFlags: []string{"--ca-bundle", "--cli-input-json", "--cli-input-yaml", "--endpoint-url", "--no-verify-ssl", "--profile"},
 	deniedEnv: []deniedEnv{
+		{variable: "AWS_ACCESS_KEY_ID", standsFor: "the aws_access_key_id setting of the credentials file"},
 		{variable: "AWS_CA_BUNDLE", standsFor: "the --ca-bundle flag"},
 		{variable: "AWS_CONFIG_FILE", standsFor: "the endpoint_url and ca_bundle settings of the config file it names"},
+		{variable: "AWS_CONTAINER_AUTHORIZATION_TOKEN", standsFor: "the authorization the container credentials endpoint hands keys out on"},
+		{variable: "AWS_CONTAINER_CREDENTIALS_FULL_URI", standsFor: "the container credentials endpoint the CLI fetches its keys from"},
+		{variable: "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", standsFor: "the path of the container credentials endpoint the CLI fetches its keys from"},
+		{variable: "AWS_DATA_PATH", standsFor: "the service models the CLI loads, which name every operation it calls"},
 		{variable: "AWS_DEFAULT_PROFILE", standsFor: "the --profile flag"},
+		{variable: "AWS_EC2_METADATA_SERVICE_ENDPOINT", standsFor: "the instance metadata endpoint the CLI fetches its role's keys from"},
 		{variable: "AWS_ENDPOINT_URL", standsFor: "the --endpoint-url flag"},
 		{variable: "AWS_PROFILE", standsFor: "the --profile flag"},
+		{variable: "AWS_ROLE_ARN", standsFor: "the role_arn setting of a profile, the role the CLI assumes"},
+		{variable: "AWS_SECRET_ACCESS_KEY", standsFor: "the aws_secret_access_key setting of the credentials file"},
+		{variable: "AWS_SESSION_TOKEN", standsFor: "the aws_session_token setting of the credentials file"},
+		{variable: "AWS_SHARED_CREDENTIALS_FILE", standsFor: "the keys of the credentials file it names"},
+		{variable: "AWS_WEB_IDENTITY_TOKEN_FILE", standsFor: "the web_identity_token_file setting of a profile, the token the CLI assumes its role with"},
 	},
 }, {
 	name: "az",
@@ -260,10 +290,13 @@ var cloudCLIs = []cloudCLI{{
 	// variables make the CLI skip TLS
 	// verification and trust another CA bundle where it has no flag to, and
 	// AZURE_CONFIG_DIR's config directory holds the cloud's endpoints and the
-	// caller's cached login.
+	// caller's cached login. AZURE_CLOUD_NAME picks the cloud, and with it the
+	// endpoint set every read addresses, the management host included (issue
+	// #736).
 	deniedFlags: []string{"--body", "--headers", "--resource"},
 	deniedEnv: []deniedEnv{
 		{variable: "AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", standsFor: "the connection verification the CLI otherwise makes"},
+		{variable: "AZURE_CLOUD_NAME", standsFor: "the active cloud, whose endpoints every read addresses"},
 		{variable: "AZURE_CONFIG_DIR", standsFor: "the endpoints and cached login of the config directory it names"},
 		{variable: "REQUESTS_CA_BUNDLE", standsFor: "the CA bundle the CLI otherwise trusts"},
 	},
@@ -306,16 +339,22 @@ var cloudCLIs = []cloudCLI{{
 	// variables stand in for those flags; the rest stand in for properties gcloud
 	// sets in a configuration's config file — one override per service, a CA bundle
 	// and TLS verification turned off — and CLOUDSDK_CONFIG names a directory of
-	// such configurations.
+	// such configurations. The credentials gcloud runs as are such properties too
+	// (issue #736): auth/credential_file_override and the application default
+	// credentials file GOOGLE_APPLICATION_CREDENTIALS names hold keys the visitor
+	// did not choose, and core/account picks another of gcloud's cached logins.
 	deniedFlags: []string{"--access-token-file", "--configuration", "--flags-file", "--impersonate-service-account"},
 	deniedEnv: []deniedEnv{
 		{variable: "CLOUDSDK_ACTIVE_CONFIG_NAME", standsFor: "the --configuration flag"},
 		{variable: "CLOUDSDK_API_ENDPOINT_OVERRIDES", standsFor: "the api_endpoint_overrides/* property"},
 		{variable: "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", standsFor: "the --access-token-file flag"},
+		{variable: "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", standsFor: "the auth/credential_file_override property"},
 		{variable: "CLOUDSDK_AUTH_DISABLE_SSL_VALIDATION", standsFor: "the auth/disable_ssl_validation property"},
 		{variable: "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", standsFor: "the --impersonate-service-account flag"},
 		{variable: "CLOUDSDK_CONFIG", standsFor: "the api_endpoint_overrides/*, auth/disable_ssl_validation and core/custom_ca_certs_file properties of the configurations it holds"},
+		{variable: "CLOUDSDK_CORE_ACCOUNT", standsFor: "the core/account property"},
 		{variable: "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE", standsFor: "the core/custom_ca_certs_file property"},
+		{variable: "GOOGLE_APPLICATION_CREDENTIALS", standsFor: "the application default credentials file it names"},
 	},
 }}
 
