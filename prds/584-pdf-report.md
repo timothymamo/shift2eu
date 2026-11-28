@@ -954,8 +954,9 @@ the content streams' operator set.
 - [ ] **1b. The PDF's visual styling and the contact banner.** Depends on 1. Added by the maintainer on
    2026-11-28, between 1 and 2, so the site never offers the plain PDF (*Decided by the maintainer
    (2026-11-28)*). The milestones keep their numbers.
-   - The drawing operators of ADR 0049's amended set and the colours of *Look*'s palette, written as
-     three-place decimals from integer arithmetic.
+   - The drawing operators of ADR 0049's amended set and the colours of *Look*'s palette, every operand
+     from integer arithmetic: `re`, `Tm` and `Tf` take integers (whole points); `m`, `l`, `w`, `rg` and
+     `RG` take three-place decimals.
    - The vector icons: check mark, half-filled disc, cross, and the blockers' warning triangle.
    - Fit badges that always carry their word beside colour and icon.
    - The summary tiles with the big fit counts, the total and the estimate.
