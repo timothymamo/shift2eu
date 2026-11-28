@@ -5,9 +5,11 @@ package pdfreport_test
 // and footer, and the header row a table repeats when it breaks.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
 	"github.com/timothymamo/shift2eu/internal/app/analysis"
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
 	"github.com/timothymamo/shift2eu/internal/domain/estimate"
@@ -458,6 +460,137 @@ func TestReportLong(t *testing.T) {
 
 	// Every resource of the long inventory is drawn, the first and the last too.
 	assertShown(t, file, a.Verdicts[0].Resource.ID, a.Verdicts[len(a.Verdicts)-1].Resource.ID)
+}
+
+// The three values of TestReportTallestHeader, each textMaxLen bytes of a
+// character whose escaped form is widest for the bytes it takes: Ж escapes to six
+// characters, 😀 to ten, a backslash to two. The header that names the target and
+// the title band escape each character of the name in turn, so the header takes
+// more of the page than any other value the domain admits.
+var (
+	tallestTarget  = strings.Repeat("Ж", textMaxLen/2)
+	tallestID      = strings.Repeat("😀", textMaxLen/4)
+	tallestRawType = strings.Repeat(`\`, textMaxLen)
+)
+
+// TestReportTallestHeader pins the report against the tallest page header the
+// domain admits: a target name, a resource ID and a raw type each of textMaxLen
+// bytes of the widest escape, so the page header is sixty lines and the body under
+// it is 130 pt tall. The Resource details ID heading of such a value is a heading
+// no page holds whole, and it is drawn at its own size and with its band over as
+// many pages as its lines need.
+//
+// Criterion (PRD #584 milestone 1b, Unit): boxes across pages, and a heading longer
+// than a page keeps its own size and its shape — the report renders, its structure
+// holds, and every character of the three values is drawn, with the layout
+// finishing whatever the header leaves of the page.
+func TestReportTallestHeader(t *testing.T) {
+	t.Parallel()
+
+	for _, fixture := range []struct {
+		name  string
+		value string
+	}{
+		{"the target name", tallestTarget},
+		{"the resource ID", tallestID},
+		{"the raw type", tallestRawType},
+	} {
+		if got := len(fixture.value); got != textMaxLen {
+			t.Fatalf("the fixture's %s is %d bytes long, want text.MaxLen's %d", fixture.name, got, textMaxLen)
+		}
+	}
+
+	cat := testutil.ReportCatalogIn(t, tallestTarget, testutil.PricedSnapshot())
+	inv := newInventory(t, sourceName, []inventory.Resource{{
+		ID: tallestID, RawType: tallestRawType, Category: taxonomy.ComputeVM, Region: "eu-west-1",
+	}})
+
+	a := assessment.Assess(inv, cat)
+	file := checkPDFStructure(t, renderReport(t, a, analysis.ReportMeta{InventoryName: inventoryFileName}))
+
+	checks := []struct {
+		name string
+		want string
+		take func(run pdfTextRun) bool
+	}{
+		{ // The ID heading, as details.go draws it: Courier at a level-2 heading's 11 pt.
+			name: "the resource ID's heading",
+			want: pdfreport.EscapeValue(tallestID),
+			take: func(run pdfTextRun) bool { return run.Font == "F3" && run.Size == 11 },
+		},
+		{ // The target's name in the title band: Courier at the title's 12 pt.
+			name: "the target's name in the title",
+			want: pdfreport.EscapeValue(tallestTarget),
+			take: func(run pdfTextRun) bool { return run.Font == "F3" && run.Size == 12 },
+		},
+		{ // The raw type: Courier at the body's 9 pt, and its escaped form holds only backslashes.
+			name: "the raw type",
+			want: pdfreport.EscapeValue(tallestRawType),
+			take: func(run pdfTextRun) bool {
+				return run.Font == "F3" && run.Size == 9 && strings.Trim(run.Text, `\`) == ""
+			},
+		},
+	}
+
+	for _, check := range checks {
+		if got := joinedMatchingRuns(file, check.take); got != check.want {
+			t.Errorf("the report of the tallest header draws %d characters for %s, want its escaped form's %d: %s",
+				len(got), check.name, len(check.want), reportTextDifference(check.want, got))
+		}
+	}
+
+	// The ID heading is the heading no page holds whole this fixture is about: its
+	// lines take more than one page of the 130 pt body the header leaves.
+	pages := 0
+
+	for _, page := range file.pages {
+		for _, run := range page.runs {
+			if run.Font == "F3" && run.Size == 11 {
+				pages++
+
+				break
+			}
+		}
+	}
+
+	if pages < 2 {
+		t.Fatalf("the Resource details ID heading of %s is drawn on %d page(s), want two or more: the header does not leave the body short enough for the heading no page holds whole that this test is about",
+			shortened(pdfreport.EscapeValue(tallestID)), pages)
+	}
+}
+
+// joinedMatchingRuns returns the text of the runs take takes, joined in the order
+// the writer drew them: a value that wraps over lines and pages, or that a heading
+// no page holds whole is split across, joins back into its escaped form.
+func joinedMatchingRuns(file *testPDF, take func(pdfTextRun) bool) string {
+	var b strings.Builder
+
+	for _, page := range file.pages {
+		for _, run := range page.runs {
+			if take(run) {
+				b.WriteString(run.Text)
+			}
+		}
+	}
+
+	return b.String()
+}
+
+// reportTextDifference describes where two texts first differ, with a window of
+// each around the difference: a value of textMaxLen bytes is far too long to print
+// whole.
+func reportTextDifference(want, got string) string {
+	at := 0
+	for at < len(want) && at < len(got) && want[at] == got[at] {
+		at++
+	}
+
+	window := func(text string) string {
+		return text[max(0, at-24):min(len(text), at+24)]
+	}
+
+	return fmt.Sprintf("they first differ at character %d, where the value reads %q and the document's %q",
+		at, window(want), window(got))
 }
 
 // TestReportEmptyInventory checks the empty inventory's text: no resources, no

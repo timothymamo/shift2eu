@@ -124,7 +124,7 @@ func sweepLayout(t *testing.T, fillers []int) (moved, breaks int) {
 
 	for _, filler := range fillers {
 		for lines := 1; lines <= blockLines; lines += 2 {
-			pages := drawLayout(filler, lines)
+			pages, shapes := drawLayout(filler, lines)
 
 			if len(pages) > 1 {
 				breaks++
@@ -134,7 +134,7 @@ func sweepLayout(t *testing.T, fillers []int) (moved, breaks int) {
 				moved++
 			}
 
-			checkNoLayoutPageEndsWithAHeading(t, filler, lines, pages)
+			checkNoLayoutPageEndsWithAHeading(t, filler, lines, pages, shapes)
 			checkLayoutDrawsItsTextOnce(t, filler, lines, pages)
 		}
 	}
@@ -145,7 +145,7 @@ func sweepLayout(t *testing.T, fillers []int) (moved, breaks int) {
 // drawLayout draws the test's document: filler body lines, a chain of kept
 // headings with no body line after them, a block heading of lines lines, and the
 // body line that follows the block.
-func drawLayout(filler, lines int) [][]pdfreport.TestRun {
+func drawLayout(filler, lines int) ([][]pdfreport.TestRun, [][]pdfreport.TestShape) {
 	d := pdfreport.NewTestDocument()
 
 	for range filler {
@@ -159,7 +159,7 @@ func drawLayout(filler, lines int) [][]pdfreport.TestRun {
 	d.ValueHeading(3, strings.Repeat("a", headingLineChars*lines))
 	d.Body(afterText)
 
-	return d.Pages()
+	return d.Pages(), d.Shapes()
 }
 
 // pageDrawsTheChain reports whether a page draws any line of the chain's
@@ -181,7 +181,7 @@ func pageDrawsTheChain(page []pdfreport.TestRun) bool {
 // exception the maintainer's decision keeps, and the exception is narrow: the
 // page holds its lines to its foot and the same heading opens the next page, so
 // the heading's last page is still the one its block follows it on.
-func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages [][]pdfreport.TestRun) {
+func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) {
 	t.Helper()
 
 	for index, page := range pages {
@@ -190,13 +190,59 @@ func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages []
 			continue
 		}
 
-		if index+1 < len(pages) && layoutHeadingCarriesOn(last, highestLine(pages[index+1])) {
+		if index+1 < len(pages) && layoutHeadingCarriesOn(last, highestLine(pages[index+1])) &&
+			layoutHeadingFillsThePageFoot(last, shapes[index]) {
 			continue
 		}
 
-		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page (PRD #584 milestone 1b, decision 6)",
+		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page and fill this one to its foot (PRD #584 milestone 1b, decision 6)",
 			filler, lines, len(pages), index+1, shortened(last[0].Text), last[0].Y, last[0].Size)
 	}
+}
+
+// layoutHeadingFillsThePageFoot reports whether the heading line is the lowest
+// line a page's body can hold: its baseline stands within its own leading, the
+// room that leading leaves under the line, and the extra its shape adds, above the
+// document's bottom edge. Only a portion of a heading no page holds whole, whose
+// next line would start the next page, ends a page that close to its foot; a
+// heading that ends a page with room left under it sits the room it keeps
+// (keepWithHeading, 36 pt) above it.
+func layoutHeadingFillsThePageFoot(last []pdfreport.TestRun, shapes []pdfreport.TestShape) bool {
+	leading, ok := headingLeadings[last[0].Size]
+	if !ok {
+		return false
+	}
+
+	tolerance := leading + (leading - last[0].Size) + layoutHeadingExtra(last[0].Y, shapes)
+
+	return last[0].Y-pdfreport.BodyBottom() <= tolerance
+}
+
+// layoutHeadingExtra returns the room the heading's shape adds under its line, in
+// points: the --ring rule's gap under a section heading, drawn above the line, or
+// the foot of the band behind a Resource details ID heading, drawn as a fill that
+// holds the line. A per-target heading's --gold rule at the line's left adds
+// nothing under it. The room is taken from the shapes the page draws, as
+// layout.go's headingStyle.indentOf and tallHeading add it.
+func layoutHeadingExtra(y int, shapes []pdfreport.TestShape) int {
+	extra := 0
+
+	for _, shape := range shapes {
+		for _, rect := range shape.Rects {
+			switch shape.Op {
+			case "f":
+				if rect.W >= headingColumnWidth && rect.Y <= y && y <= rect.Y+rect.H {
+					extra = max(extra, headingBandExtra)
+				}
+			case "S":
+				if rect.H == 0 && rect.W >= headingColumnWidth && rect.Y > y {
+					extra = max(extra, headingRuleExtra)
+				}
+			}
+		}
+	}
+
+	return extra
 }
 
 // layoutHeadingRuns reports whether every run is drawn at one of the heading
@@ -213,14 +259,15 @@ func layoutHeadingRuns(runs []pdfreport.TestRun) bool {
 
 // layoutHeadingCarriesOn reports whether the heading line last runs on as the line
 // first of the next page: the next page opens with a line of the same heading, in
-// the same font, at the same size.
+// the same font, at the same size and in the same ink, so two headings of one kind
+// in a row are no continuation.
 func layoutHeadingCarriesOn(last, first []pdfreport.TestRun) bool {
 	if !layoutHeadingRuns(first) || len(first) != len(last) {
 		return false
 	}
 
 	for i, run := range last {
-		if run.Font != first[i].Font || run.Size != first[i].Size {
+		if run.Font != first[i].Font || run.Size != first[i].Size || run.Colour != first[i].Colour {
 			return false
 		}
 	}

@@ -476,6 +476,280 @@ func joinedRuns(runs []pdfTextRun) string {
 	return b.String()
 }
 
+// The sweep of TestTallHeadingKeepsItsBlockOnItsLastPage: a comparison's
+// per-target heading longer than a page, drawn with each block a section can put
+// after it.
+const (
+	// tallValueChunk is the word the sweep's heading repeats: fourteen
+	// characters, so the heading holds 14 repeats of it.
+	tallValueChunk = "example-cloud-"
+	// tallHeadingRepeatsFirst and tallHeadingRepeatsLast bound the repeats of
+	// the sweep: 5600 characters, 89 lines of a level-1 heading, at the first,
+	// and 19600 characters, 312 lines, at the last, so the heading is drawn over
+	// three to eight pages.
+	tallHeadingRepeatsFirst = 400
+	tallHeadingRepeatsLast  = 1400
+	// tallHeadingRepeatsStep walks the value's length through the page boundary
+	// it ends on: every tenth repeat adds 140 characters, two lines and more of
+	// the heading's last portion past the break.
+	tallHeadingRepeatsStep = 10
+	// tallHeadingReported is how many pages of the sweep one block reports: a
+	// sweep of the whole range would print a failure for every page between the
+	// first broken one and the last.
+	tallHeadingReported = 3
+)
+
+// The headings of the blocks the sweep draws after the tall heading.
+const (
+	tallCardHeading    = "A workload card after the tall heading"
+	tallBoxHeading     = "A notice box after the tall heading"
+	tallSummaryHeading = "Summary"
+)
+
+// tallHeadingBlock is one block the sweep draws after the tall heading, the way a
+// report draws the block a heading is kept with.
+type tallHeadingBlock struct {
+	// name names the block in a failure message.
+	name string
+	// draw draws the block.
+	draw func(d *pdfreport.TestDocument)
+	// isRun reports whether a run belongs to the block.
+	isRun func(run pdfreport.TestRun) bool
+}
+
+// tallHeadingBlocks are the blocks a section can put right after the tall
+// heading: a workload card, drawn whole (report.writeWorkloads), a notice box
+// with its heading and its first item (report.noticeBox), and the level-2
+// Summary heading with the summary's tile row (report.writeSummary).
+func tallHeadingBlocks() []tallHeadingBlock {
+	return []tallHeadingBlock{
+		{
+			name: "a workload card",
+			draw: func(d *pdfreport.TestDocument) { d.Card(tallCardHeading, 3) },
+			isRun: func(run pdfreport.TestRun) bool {
+				return run.Text == tallCardHeading || strings.HasPrefix(run.Text, "Card line ") || run.Text == "•"
+			},
+		},
+		{
+			name: "a notice box",
+			draw: func(d *pdfreport.TestDocument) { d.Box(tallBoxHeading, 3) },
+			isRun: func(run pdfreport.TestRun) bool {
+				return run.Text == tallBoxHeading || strings.HasPrefix(run.Text, "Box line ") || run.Text == "•"
+			},
+		},
+		{
+			name: "a Summary heading and the tile row",
+			draw: func(d *pdfreport.TestDocument) {
+				d.TitleHeading(2, tallSummaryHeading)
+				d.Tiles()
+			},
+			isRun: func(run pdfreport.TestRun) bool {
+				return run.Text == tallSummaryHeading || tileTexts[run.Text]
+			},
+		},
+	}
+}
+
+// TestTallHeadingKeepsItsBlockOnItsLastPage pins the maintainer's decision for a
+// heading no page holds whole on the blocks that follow it: the heading's last
+// page holds the block that follows it, and no page ends with a heading line that
+// does not carry on at the top of the next page — the tall heading's own lines
+// above all, and a short heading such as the level-2 Summary as well.
+//
+// The layout keeps the heading's last portion with the block after it
+// (document.tallHeading marks it kept). When that portion starts at the top of a
+// page and the page has room for it, document.ensure's kept.y >= d.top branch
+// breaks the page without moving it, leaving the heading's last lines alone at the
+// page's foot and the block on the next page.
+//
+// Criterion (PRD #584 milestone 1b, Unit): a heading longer than a page keeps its
+// own size and its shape — and its last page is followed by the block it is kept
+// with, as a short heading's page is.
+func TestTallHeadingKeepsItsBlockOnItsLastPage(t *testing.T) {
+	t.Parallel()
+
+	for _, block := range tallHeadingBlocks() {
+		t.Run(block.name, func(t *testing.T) {
+			t.Parallel()
+
+			abandoned, ended := 0, 0
+
+			for n := tallHeadingRepeatsFirst; n <= tallHeadingRepeatsLast; n += tallHeadingRepeatsStep {
+				pages, shapes := drawTallHeadingWith(block, n)
+
+				if len(pages) < 2 {
+					t.Fatalf("a per-target heading of %d repeats draws %d page(s), want two or more: the fixture is not longer than a page, so it never reaches the heading no page holds whole that this test is about",
+						n, len(pages))
+				}
+
+				ended += checkTallHeadingPagesEndWithAContinuation(t, block, n, pages, shapes, ended)
+
+				if !tallHeadingIsFollowedByItsBlock(t, block, n, pages, abandoned) {
+					abandoned++
+				}
+			}
+
+			if ended > 0 || abandoned > 0 {
+				t.Errorf("the sweep of %d heading lengths (%d to %d repeats of %q) draws the tall heading with %s after it on %d page ends that no heading continuation excuses and leaves it without its block on %d of them: a page never ends with a heading line that does not carry on at the top of the next page, and the tall heading's last page is followed by its block (PRD #584 milestone 1b, decision 6)",
+					(tallHeadingRepeatsLast-tallHeadingRepeatsFirst)/tallHeadingRepeatsStep+1, tallHeadingRepeatsFirst, tallHeadingRepeatsLast,
+					tallValueChunk, block.name, ended, abandoned)
+			}
+		})
+	}
+}
+
+// drawTallHeadingWith draws the sweep's document at n repeats of tallValueChunk:
+// the tall per-target heading, then the block.
+func drawTallHeadingWith(block tallHeadingBlock, n int) ([][]pdfreport.TestRun, [][]pdfreport.TestShape) {
+	d := pdfreport.NewTestDocument()
+	d.TargetHeading(strings.Repeat(tallValueChunk, n))
+	block.draw(d)
+
+	return d.Pages(), d.Shapes()
+}
+
+// isTallHeadingRun reports whether the run is one line of the sweep's tall
+// heading: a per-target heading is drawn in Courier at a level-1 heading's 13 pt
+// (comparison.go), and no block the sweep draws after it is.
+func isTallHeadingRun(run pdfreport.TestRun) bool { return run.Font == "F3" && run.Size == 13 }
+
+// tallHeadingLastLine returns the page and baseline of the tall heading's last
+// line, and false for a document that draws none.
+func tallHeadingLastLine(pages [][]pdfreport.TestRun) (page, y int, ok bool) {
+	for index, runs := range pages {
+		for _, run := range runs {
+			if !isTallHeadingRun(run) {
+				continue
+			}
+
+			page, y, ok = index, run.Y, true
+		}
+	}
+
+	return page, y, ok
+}
+
+// tallHeadingIsFollowedByItsBlock reports whether the tall heading's last line is
+// drawn on a page that holds the block's first line under it. reported counts the
+// lengths the sweep has already reported the block abandoned at, so the sweep
+// prints the first few and leaves the rest to its own summary.
+func tallHeadingIsFollowedByItsBlock(t *testing.T, block tallHeadingBlock, n int, pages [][]pdfreport.TestRun, reported int) bool {
+	t.Helper()
+
+	page, y, ok := tallHeadingLastLine(pages)
+	if !ok {
+		t.Fatalf("a per-target heading of %d repeats draws no line of it, so the sweep's document holds no tall heading", n)
+	}
+
+	for _, run := range pages[page] {
+		if run.Y < y && block.isRun(run) {
+			return true
+		}
+	}
+
+	if reported < tallHeadingReported {
+		t.Errorf("a per-target heading of %d repeats draws its last line on page %d at y %d pt, and page %d holds no line of %s under it: %s starts page %d, so the heading's last portion is left alone at the foot of page %d (PRD #584 milestone 1b, decision 6)",
+			n, page+1, y, page+1, block.name, block.name, page+2, page+1)
+	}
+
+	return false
+}
+
+// checkTallHeadingPagesEndWithAContinuation fails the test for every page of the
+// sweep's document whose lowest line is a heading line that does not carry on at
+// the top of the next page, and returns how many there were. A heading no page
+// holds whole ends the pages its lines fill with a line of itself that the next
+// page continues; a page whose heading line has no such continuation holds a
+// heading alone at its foot. reported counts the pages already reported, so the
+// sweep prints the first few and leaves the rest to its own summary.
+func checkTallHeadingPagesEndWithAContinuation(t *testing.T, block tallHeadingBlock, n int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape, reported int) int {
+	t.Helper()
+
+	ended := 0
+
+	for index, page := range pages {
+		last := lowestLine(page)
+		if len(last) == 0 || !layoutHeadingRuns(last) {
+			continue
+		}
+
+		if index+1 < len(pages) && layoutHeadingCarriesOn(last, highestLine(pages[index+1])) &&
+			layoutHeadingFillsThePageFoot(last, shapes[index]) {
+			continue
+		}
+
+		ended++
+
+		if reported+ended <= tallHeadingReported {
+			t.Errorf("a per-target heading of %d repeats draws %d page(s) with %s after it, and page %d ends its body with the heading line %s at y %d pt in the %d pt size, %d pt above the body's foot: no page of the next one continues that heading, so a heading alone sits at the foot of page %d (PRD, Tables and page breaks; PRD #584 milestone 1b, decision 6)",
+				n, len(pages), block.name, index+1, shortened(last[0].Text), last[0].Y, last[0].Size,
+				last[0].Y-pdfreport.BodyBottom(), index+1)
+		}
+	}
+
+	return ended
+}
+
+// tallHeadingShortPage is the body height of TestTallHeadingFinishesOnAShortPage,
+// in points: one short of the room a page must have for a single line of the
+// sweep's per-target heading and the room kept under it, 0 for its --gold rule,
+// its 17 pt leading and keepWithHeading (36 pt). On such a page a heading's one
+// remaining line is always one point short of the room it asks for, so a layout
+// that keeps asking for it never finishes.
+const tallHeadingShortPage = 17 + 36 - 1
+
+// tallHeadingShortPageLimit is how many pages TestTallHeadingFinishesOnAShortPage
+// lets the document draw before it reports the layout stuck: the sweep's heading
+// of 89 lines needs 30 pages of 3 lines at tallHeadingShortPage, so this is many
+// times what it takes, and far short of the memory an unbounded loop would use.
+const tallHeadingShortPageLimit = 400
+
+// TestTallHeadingFinishesOnAShortPage pins the layout's termination for a page
+// too short to hold one line of the heading plus the room kept under it: document.
+// tallHeading's d.newPage() for a portion of no lines must not repeat forever,
+// which would freeze the site's WebAssembly tab rather than fail a test.
+//
+// The heading keeps its own size and shape whatever the page's geometry, and no
+// character of it is lost: the text the document draws is the heading's escaped
+// form and the block after it, once each and in order.
+func TestTallHeadingFinishesOnAShortPage(t *testing.T) {
+	t.Parallel()
+
+	heading := strings.Repeat(tallValueChunk, tallHeadingRepeatsFirst)
+
+	d := pdfreport.NewTestDocumentWithBody(tallHeadingShortPage)
+	d.StopAfterPages(tallHeadingShortPageLimit)
+
+	var panicked any
+
+	func() {
+		defer func() { panicked = recover() }()
+
+		d.TargetHeading(heading)
+		d.Body(endOfHeadingText)
+	}()
+
+	if panicked != nil {
+		t.Fatalf("a per-target heading of %d repeats on a page whose body is %d pt, one point short of a line of it (%d pt) and the room kept under it (%d pt), has still not finished after %d pages: the layout starts a page for each line it cannot draw and never stops, which freezes the site's tab that renders it: %v",
+			tallHeadingRepeatsFirst, tallHeadingShortPage, 17, 36, tallHeadingShortPageLimit, panicked)
+	}
+
+	var drawn strings.Builder
+
+	for _, page := range d.Pages() {
+		for _, run := range page {
+			drawn.WriteString(run.Text)
+		}
+	}
+
+	want := pdfreport.EscapeValue(heading) + endOfHeadingText
+
+	if got := drawn.String(); got != want {
+		t.Errorf("the document on a %d pt page draws %d characters, want the heading's %d and the block after it: %s",
+			tallHeadingShortPage, len(got), len(want), textDifference(want, got))
+	}
+}
+
 // textDifference describes where two texts first differ, with a window of each
 // around the difference: a heading's text is far too long to print whole.
 func textDifference(want, got string) string {

@@ -52,6 +52,10 @@ type TestRun struct {
 	X, Y int
 	// Text is the text the run draws.
 	Text string
+	// Colour is the ink the run is drawn in, as its palette token's hex value,
+	// such as "#14213d" for --ink, so a test can tell whether two heading lines
+	// are drawn in the same ink.
+	Colour string
 }
 
 // TestDocument is a document a layout test draws into directly.
@@ -84,11 +88,35 @@ const (
 // size and shape over as many pages as its lines need (document.tallHeading).
 func BodyHeight() int { return bodyTop - bodyBottom }
 
+// BodyBottom is the document's bottom edge, in points from the page's bottom
+// edge, as NewTestDocument gives it: the foot a page's body ends at.
+func BodyBottom() int { return bodyBottom }
+
 // NewTestDocument returns an empty document whose body has the report's own
 // edges, as report.render gives it for a one-line header and a one-line version
 // line: the page furniture is left out, so a page holds body lines only.
 func NewTestDocument() *TestDocument {
 	return &TestDocument{doc: newDocument(bodyTop, bodyBottom)}
+}
+
+// NewTestDocumentWithBody returns an empty document whose body is height points
+// tall, from the report's own top edge down, so a layout test can draw into a
+// page shorter than the report's own: the room a taller header, or a smaller
+// page, leaves.
+func NewTestDocumentWithBody(height int) *TestDocument {
+	return &TestDocument{doc: newDocument(bodyTop, bodyTop-height)}
+}
+
+// StopAfterPages makes the document panic once it has drawn more than n pages,
+// so a layout that keeps starting new pages fails the test that draws it instead
+// of running until it exhausts the machine's memory. A test recovers the panic
+// and reports it.
+func (d *TestDocument) StopAfterPages(n int) {
+	d.doc.onNewPage = func() {
+		if len(d.doc.pages) > n {
+			panic(fmt.Sprintf("pdfreport: the document drew more than %d pages and started one more", n))
+		}
+	}
 }
 
 // Body draws a paragraph of the report's own words in the body size.
@@ -247,6 +275,7 @@ func (d *TestDocument) Pages() [][]TestRun {
 		for _, run := range p.runs {
 			runs = append(runs, TestRun{
 				Font: run.font.resourceName(), Size: run.size, X: run.x, Y: run.y, Text: run.text,
+				Colour: fmt.Sprintf("#%06x", int(run.colour)),
 			})
 		}
 
