@@ -1267,7 +1267,7 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		count      int
+		count      *int
 		wantAmount catalog.Amount
 	}{
 		{
@@ -1275,7 +1275,14 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 			// the three-node tier, 11.1% below the Development plan UpCloud
 			// would sell a single-node cluster on.
 			name:       "count 1 takes the multi-node per-node price, not the 1-node plan's 152.0833",
-			count:      1,
+			count:      countOf(1),
+			wantAmount: perNodeAmount,
+		},
+		{
+			// ADR 0025's rule: a resource that gives no count is taken as one
+			// node, so it is priced as count 1 is, at the per-node price.
+			name:       "no count is taken as 1 and takes the multi-node per-node price",
+			count:      nil,
 			wantAmount: perNodeAmount,
 		},
 		{
@@ -1283,7 +1290,7 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 			// count, so three nodes cost three times it, which is the Business
 			// plan UpCloud sells them on.
 			name:       "count 3 is three times that per-node price",
-			count:      3,
+			count:      countOf(3),
 			wantAmount: perNodeAmount * 3,
 		},
 	}
@@ -1306,7 +1313,7 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 					VCPUs:      number(2),
 					MemoryGiB:  number(8),
 					StorageGiB: number(80),
-					Count:      countOf(tc.count),
+					Count:      tc.count,
 				},
 			}
 
@@ -1349,8 +1356,14 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 			want := estimate.FromAmount(tc.wantAmount)
 
 			if !got.Monthly.Equal(want) {
-				t.Errorf("For() Monthly = %s, want %s: %d node(s) at the multi-node tier's per-node price, not the 1-node plan's",
-					got.Monthly, want, tc.count)
+				t.Errorf("For() Monthly = %s, want %s: the nodes at the multi-node tier's per-node price, not the 1-node plan's",
+					got.Monthly, want)
+			}
+
+			// A resource that gives no count is priced as one node, and the
+			// estimate says the count was assumed.
+			if wantAssumed := tc.count == nil; got.CountAssumed != wantAssumed {
+				t.Errorf("For() CountAssumed = %t, want %t", got.CountAssumed, wantAssumed)
 			}
 
 			// The plan is the whole estimate: it includes the 80 GiB a node the
