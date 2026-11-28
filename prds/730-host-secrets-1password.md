@@ -105,8 +105,8 @@ The host clone's `.envrc` keeps only what is not secret: `WORKSPACE_REPO`, the A
 ID, the key file's path (or, in account mode, the account and port). The secrets are listed in a per-repo
 env file of **secret references**, `op://<vault>/<item>/<field>` lines, kept in the host's config
 directory beside the token file, outside the workspace and outside the host clone. A reference names where
-a secret is, not its value, but the file stays out of shift2eu's git and out of anything the VM mounts all the same (whether
-it goes into the maintainer's private host-config repository is decision 10).
+a secret is, not its value, but the file stays out of shift2eu's git and out of anything the VM mounts
+all the same (whether it goes into the maintainer's private host-config repository is decision 10).
 
 The maintainer runs the commands that need secrets through the switch script, which for the `1password`
 backend amounts to:
@@ -119,9 +119,9 @@ and for the `keychain` backend sets the same variables from `security find-gener
 command, never in `.envrc`. The values exist in `op`'s and make's environment for the length of that
 command (and in the processes it starts: see "The token stays out of what the command starts").
 
-**Settled (decision 2 confirms the backend):** secrets in memory for one command, **not** exported by
-direnv. direnv would run `op` at every `cd` into the host clone, spend the rate limit on shells that need
-nothing, and put every secret into every process started there, which is the second cost in Problem.
+**Settled (decision 2, accepted: (a), a service account on the host):** secrets in memory for one
+command, **not** exported by direnv. direnv would run `op` at every `cd` into the host clone, spend the
+rate limit on shells that need nothing, and put every secret into every process started there, which is the second cost in Problem.
 
 The targets that need a secret, and so the only ones run through the switch: `make vm-env-check`,
 `make vm-env`, `make vm-create` (it runs `vm-env`), later `make vm-telemetry-key` (PRD #646) and #644's
@@ -162,9 +162,9 @@ therefore:
 - **start Lima without it**: `VM_SHELL_ENV`, which every `limactl` call of the Makefile goes through,
   also unsets `OP_SERVICE_ACCOUNT_TOKEN` and every other `OP_*` variable set in its environment (the
   CLI's other credentials, such as a signed-in session, are `OP_`-prefixed too; the milestone's coder
-  checks the names against the CLI's reference rather than this PRD), so neither the VM nor Lima's long-running host agent (started by `limactl start`
-  under `make vm-up`) holds it; `limactl start` and `limactl shell --start` also run without the default
-  `VM_ENV` credentials, which only `make vm-env`'s write needs, so the host agent stops holding the
+  checks the names against the CLI's reference rather than this PRD), so neither the VM nor Lima's
+  long-running host agent (started by `limactl start` under `make vm-up`) holds it; `limactl start`
+  and `limactl shell --start` also run without the default `VM_ENV` credentials, which only `make vm-env`'s write needs, so the host agent stops holding the
   Claude token and the DeepSeek key it inherits today;
 - **start the refresh without it**: `make agents-token-refresh-start`'s background refresh, and the
   LaunchDaemon's job (which launchd starts with its plist's environment, not the caller's), never get an
@@ -178,9 +178,15 @@ result is closed: either `op run` exits before make starts, or make starts with 
 empty and `make vm-env-check` refuses with `vm-env: not set or empty: <NAME>`, leaving `daemon.env` byte
 for byte as it was (today's behaviour). The refusal's hint, which today names only the locked Keychain,
 also names 1Password: check `op run`'s own error, `op user get --me` for the token and
-`op service-account ratelimit` for the limits, and that the VM's credentials are untouched. To work
-through a long outage the maintainer switches the backend to `keychain` for as long as it lasts, as long
-as the Keychain items are kept (decision 6).
+`op service-account ratelimit` for the limits, and that the VM's credentials are untouched. During the
+two-week soak (decision 6, accepted: (a)) the maintainer can switch the backend to `keychain` for as long
+as an outage lasts. After the soak the Keychain items are gone, and restoring them needs 1Password itself,
+so **a long outage then blocks every run of the switch until 1Password is back**: no `make vm-env`, no
+rotation, no VM rebuild, no new variable. The agents keep working all the same, since the VM's
+`daemon.env`, the App token and its refresher need nothing from 1Password. The way out that does not wait
+for 1Password is the one every secret already has: issue a new one at its source (`claude setup-token`, a
+new DeepSeek key, a new Honeycomb ingest key or Telegram token) and pass it for one command through the
+`keychain` backend or the shell, then put it into 1Password once it is back.
 
 ### Rate limits
 
@@ -218,10 +224,10 @@ CLAUDE.md rule 3 holds for every agent and every change of this PRD:
 ### The Keychain fallback
 
 Both backends stay documented. Switching is the host config's one setting; shift2eu needs no change for
-it. The Keychain items stay until 1Password has served for the soak time of decision 6; until then a switch
-back is one setting and a re-run of `make vm-env`. After the soak, either the Keychain items are deleted
-and the fallback means restoring them from 1Password by hand, or they are kept and refreshed at each
-rotation (decision 6).
+it. The Keychain items stay for the two-week soak that starts with M2's host steps (decision 6, accepted:
+(a)); until then a switch back is one setting and a re-run of `make vm-env`. After the soak the items are
+deleted, and the fallback means restoring them from 1Password with the maintainer's own sign-in on the
+admin machine, which works only while 1Password does (An outage of 1Password, above).
 
 ### A new project, and the setup user
 
@@ -250,8 +256,8 @@ Each criterion is observable from outside the code; `make check` runs the tests 
   and `make vm-env` with the same `VM_ENV` leaves `daemon.env` byte for byte as it was.
 - [ ] **AC2.** Given a VM `daemon.env` holding an `OP_SERVICE_ACCOUNT_TOKEN=` line, a merging
   `make vm-env VM_ENV=...` drops it and warns on stderr, naming the variable and never its value.
-- [ ] **AC3.** Given `OP_SERVICE_ACCOUNT_TOKEN` and other `OP_*` variables set in make's environment, every `limactl` call of every host target (fake `limactl` recording its environment) sees
-  none of them.
+- [ ] **AC3.** Given `OP_SERVICE_ACCOUNT_TOKEN` and other `OP_*` variables set in make's environment,
+  every `limactl` call of every host target (fake `limactl` recording its environment) sees none of them.
 - [ ] **AC4.** Given the default `VM_ENV` credentials set, `make vm-up`'s `limactl start` and
   `limactl shell --start` see neither of them; `make vm-env`'s write still delivers both.
 - [ ] **AC5.** Given `OP_SERVICE_ACCOUNT_TOKEN` set, the refresh `make agents-token-refresh-start` starts
@@ -260,7 +266,10 @@ Each criterion is observable from outside the code; `make check` runs the tests 
   Keychain and 1Password causes (`op run`'s error, `op user get --me`, `op service-account ratelimit`) and
   says the VM's credentials are unchanged.
 - [ ] **AC7.** `.claude/settings.json` denies `op` commands and `.pi/deny-env-printing.json` lists `op`;
-  the existing deny-rule tests cover the new entries, and `dev/lima.yaml` installs no `op`.
+  the existing deny-rule tests cover the new entries, and `dev/lima.yaml` installs no `op`. The
+  tester's refusal takes effect only once the maintainer has run `make vm-pi-tester` after the merge (or
+  rebuilt the VM), since the tester reads a root-owned installed copy of `.pi/deny-env-printing.json`
+  (CLAUDE.md, issue #692); the ADR says so.
 - [ ] **AC8.** With sentinel values in every secret variable and the token, no host target's output,
   the fake `limactl`'s recorded environment (but for the `VM_ENV` write's standard input), the
   refresher's environment, a rendered plist, or (for the token's sentinel) a `daemon.env` written by a
@@ -287,7 +296,8 @@ it is ready. The maintainer's host steps are listed per milestone; agents never 
    `adr`) recording the decisions of this PRD: secrets for one command through a host-side switch,
    shift2eu backend-neutral, the key a file with a backup outside the host's vault, the token kept out of
    everything the command starts. Behaviour change and security-sensitive: an orchestration (tester first).
-   **Host steps:** none. The maintainer may answer the decisions and install nothing yet.
+   **Host steps:** after the merge, `make vm-pi-tester` from the host clone (or a VM rebuild), so the
+   tester's installed refusal lists `op` (AC7). Nothing of 1Password is installed yet.
 2. [ ] **M2: the docs, and the switch on the host.** AC9 and AC10. `docs/dev-environment.md`: a section
    *Secrets from 1Password* under Credentials, the host clone's `.envrc` lines without secrets,
    Troubleshooting credentials for 1Password, the key's backup in The agents App and The key under a
@@ -300,7 +310,8 @@ it is ready. The maintainer's host steps are listed per milestone; agents never 
       (decision 3) and, in it, the items `claude` and `deepseek` from the current values; put the App
       key's backup in a vault no service account is granted (decision 5).
    4. On the admin machine: create the read-only service account `<host>-shift2eu` on that vault alone
-      (decision 4), with no expiry (decision 7); save its token in 1Password at once (it is shown once).
+      (decision 4), with no expiry (decision 7); save its token at once (it is shown once) in the vault
+      of decision 5 that no service account is granted, never in `agent-host-shift2eu`.
       On the host: put it in a mode 0600 file in the host's per-repo config directory, outside the
       workspace and the host clone, never typed on a command line.
    5. Write the repo's env file of references (`CLAUDE_CODE_OAUTH_TOKEN=op://...`,
