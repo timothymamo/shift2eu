@@ -220,9 +220,10 @@ func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages []
 //     font, at the same size, in the same ink, and its first body text follows them
 //     on that page (layoutHeadingRunOpening);
 //   - the heading is one no page holds whole: its lines that end this page and
-//     those that open the next are together taller than a page's body less the
-//     room it keeps under itself, so two short headings of one kind in a row are no
-//     continuation (layoutHeadingIsOverTall);
+//     those that open the next, together with the room the block's first kept
+//     piece takes under them, are taller than a page's body less the room it keeps
+//     under itself, so two short headings of one kind in a row are no continuation
+//     (layoutHeadingIsOverTall);
 //   - this page is filled to its foot but for the moved lines and the block's
 //     first kept piece, which layoutHeadingBlockFirst measures on the page after
 //     (layoutHeadingSitsAtTheFoot).
@@ -239,8 +240,27 @@ func layoutHeadingCarriesOn(index int, pages [][]pdfreport.TestRun, shapes [][]p
 	}
 
 	opening, followed := layoutHeadingRunOpening(pages[index+1], last)
-	if len(opening) == 0 ||
-		!layoutHeadingIsOverTall(layoutHeadingRunEnding(pages[index], last), opening, leading) {
+	if len(opening) == 0 {
+		return false
+	}
+
+	// The next page's heading run ends there and the block follows it: these
+	// lines are the ones that moved on with the block, and the room the block's
+	// first kept piece took under them is the rest of what this page gave up. A
+	// middle portion's next page is the heading's own lines only, and gives the
+	// block nothing.
+	blockFirst := 0
+
+	if followed {
+		var ok bool
+
+		blockFirst, ok = layoutHeadingBlockFirst(pages[index+1], shapes[index+1], opening)
+		if !ok {
+			return false
+		}
+	}
+
+	if !layoutHeadingIsOverTall(layoutHeadingRunEnding(pages[index], last), opening, leading, blockFirst) {
 		return false
 	}
 
@@ -249,14 +269,6 @@ func layoutHeadingCarriesOn(index int, pages [][]pdfreport.TestRun, shapes [][]p
 		// body text after it, moved nothing on, so this page is held to its
 		// foot as strictly as before.
 		return layoutHeadingSitsAtTheFoot(last, shapes[index], 0, 0)
-	}
-
-	// The next page's heading run ends there and the block follows it: these
-	// lines are the ones that moved on with the block, and the room the block's
-	// first kept piece took under them is the rest of what this page gave up.
-	blockFirst, ok := layoutHeadingBlockFirst(pages[index+1], shapes[index+1], opening)
-	if !ok {
-		return false
 	}
 
 	return layoutHeadingSitsAtTheFoot(last, shapes[index], len(opening), blockFirst)
@@ -357,12 +369,16 @@ func layoutRunHeight(lines [][]pdfreport.TestRun, leading int) int {
 }
 
 // layoutHeadingIsOverTall reports whether the heading is one no page holds whole:
-// its lines that end this page and those that open the next are together taller
-// than a page's body less the room a heading keeps under itself. Two short headings
-// of one kind in a row stay far short of that, however closed to the foot the first
-// of them sits.
-func layoutHeadingIsOverTall(ending, opening [][]pdfreport.TestRun, leading int) bool {
-	height := layoutRunHeight(ending, leading) + layoutRunHeight(opening, leading)
+// its lines that end this page, those that open the next and the room the block's
+// first kept piece takes under the heading's last line are together taller than a
+// page's body less the room a heading keeps under itself. blockFirst is 0 for a
+// middle portion, whose next page holds the heading's lines and no block. Two short
+// headings of one kind in a row stay far short of that even with a block under the
+// second: 28 pt of lines plus at most some 98 pt of block, far below the 684 pt a
+// page's own 720 pt body leaves above the 36 pt it keeps, however closed to the
+// foot the first of them sits.
+func layoutHeadingIsOverTall(ending, opening [][]pdfreport.TestRun, leading, blockFirst int) bool {
+	height := layoutRunHeight(ending, leading) + layoutRunHeight(opening, leading) + blockFirst
 
 	return height > pdfreport.BodyHeight()-keepWithHeading
 }

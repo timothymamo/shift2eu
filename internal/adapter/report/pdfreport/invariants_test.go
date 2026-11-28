@@ -821,8 +821,9 @@ const keepWithHeading = 36
 //     font, at the same size, in the same ink, and its first body text follows
 //     them on that page (headingRunOpening);
 //   - the heading is one no page holds whole: its lines that end this page and
-//     those that open the next are together taller than the page's body less the
-//     room it keeps under itself, so two short headings of one kind in a row — two
+//     those that open the next, together with the room the block's first kept
+//     piece takes under them, are taller than the page's body less the room it
+//     keeps under itself, so two short headings of one kind in a row — two
 //     Resource details ID headings, say — are no continuation (headingIsOverTall);
 //   - this page is filled to its foot but for the moved lines and the block's
 //     first kept piece, which headingBlockFirst measures on the page next
@@ -843,8 +844,27 @@ func headingCarriesOn(page *pdfPage, last pdfRunLine, next *pdfPage) bool {
 	}
 
 	opening, followed := headingRunOpening(next, last)
-	if len(opening) == 0 ||
-		!headingIsOverTall(headingRunEnding(page, last), opening, leading, pageBodyHeight(page)) {
+	if len(opening) == 0 {
+		return false
+	}
+
+	// The next page's heading run ends there and the block follows it: these
+	// lines are the ones that moved on with the block, and the room the block's
+	// first kept piece took under them is the rest of what this page gave up. A
+	// middle portion's next page is the heading's own lines only, and gives the
+	// block nothing.
+	blockFirst := 0
+
+	if followed {
+		var ok bool
+
+		blockFirst, ok = headingBlockFirst(next, opening)
+		if !ok {
+			return false
+		}
+	}
+
+	if !headingIsOverTall(headingRunEnding(page, last), opening, leading, blockFirst, pageBodyHeight(page)) {
 		return false
 	}
 
@@ -853,14 +873,6 @@ func headingCarriesOn(page *pdfPage, last pdfRunLine, next *pdfPage) bool {
 		// body text after it, moved nothing on, so this page is held to its
 		// foot as strictly as before.
 		return headingSitsAtTheFoot(page, last, leading, 0, 0)
-	}
-
-	// The next page's heading run ends there and the block follows it: these
-	// lines are the ones that moved on with the block, and the room the block's
-	// first kept piece took under them is the rest of what this page gave up.
-	blockFirst, ok := headingBlockFirst(next, opening)
-	if !ok {
-		return false
 	}
 
 	return headingSitsAtTheFoot(page, last, leading, len(opening), blockFirst)
@@ -956,13 +968,19 @@ func runHeight(lines []pdfRunLine, leading int) int {
 }
 
 // headingIsOverTall reports whether the heading is one no page holds whole: its
-// lines that end this page and those that open the next are together taller than
-// the page's body less the room a heading keeps under itself. Two short headings of
-// one kind in a row stay far short of that, however closed to the foot the first
-// of them sits. The body is the page's own: a report whose header holds sixty
-// lines leaves a body of 130 pt, and a heading of nine lines is taller than that.
-func headingIsOverTall(ending, opening []pdfRunLine, leading, bodyHeight int) bool {
-	height := runHeight(ending, leading) + runHeight(opening, leading)
+// lines that end this page, those that open the next and the room the block's
+// first kept piece takes under the heading's last line are together taller than
+// the page's body less the room a heading keeps under itself. blockFirst is 0 for a
+// middle portion, whose next page holds the heading's lines and no block. Two short
+// headings of one kind in a row stay far short of that even with a block under the
+// second: two Resource details ID headings and their block are 28 pt of lines plus
+// at most some 98 pt of block, far below the 684 pt a page's own 720 pt body leaves
+// above the 36 pt it keeps, however closed to the foot the first of them sits, and
+// rule 1 still requires the second to be a continuation. The body is the page's
+// own: a report whose header holds sixty lines leaves a body of 130 pt, and a
+// heading of nine lines is taller than that with or without a block.
+func headingIsOverTall(ending, opening []pdfRunLine, leading, blockFirst, bodyHeight int) bool {
+	height := runHeight(ending, leading) + runHeight(opening, leading) + blockFirst
 
 	return height > bodyHeight-keepWithHeading
 }
