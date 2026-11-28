@@ -466,14 +466,15 @@ build: ## Build the shift2eu binary into ./bin
 # bin/shift2eu-site_<version>.tar.gz, both git-ignored under /bin/. SITE_VERSION (read raw and exported in the
 # first block) is a release tag, vX.Y.Z, which the pages show and their links name, and which the builder
 # refuses in any other form; empty, the pages show internal/version's development value and link to main, as an
-# untagged build must, and the archive is named for dev. With SITE_VERSION, SITE_COMMIT and SITE_DATE (first
-# block) are passed as -commit and -date, and the module is stamped with all three, as the release's binaries
-# are (PRD #584 milestone 2); the builder refuses a stamp that is not whole. bin/site is removed first: the
+# untagged build must, and the archive is named for dev. SITE_COMMIT and SITE_DATE (first block) are passed as
+# -commit and -date whenever each is set, and with SITE_VERSION the module is stamped with all three, as the
+# release's binaries are (PRD #584 milestone 2); the builder refuses a stamp that is not whole, so a commit or
+# date without the version fails rather than building a development bundle. bin/site is removed first: the
 # builder refuses a directory that holds anything, so no stray file is ever bundled.
 .PHONY: site
 site: ## Build the site's bundle into bin/site and its archive into bin/shift2eu-site_<version>.tar.gz (SITE_VERSION=vX.Y.Z SITE_COMMIT=<12 hex> SITE_DATE=<RFC 3339 UTC> for a release's)
 	rm -rf bin/site
-	go run ./ci/sitebuild -out bin/site -archive "bin/shift2eu-site_$${SITE_VERSION:-dev}.tar.gz" $${SITE_VERSION:+-version "$$SITE_VERSION" -commit "$$SITE_COMMIT" -date "$$SITE_DATE"}
+	go run ./ci/sitebuild -out bin/site -archive "bin/shift2eu-site_$${SITE_VERSION:-dev}.tar.gz" $${SITE_VERSION:+-version "$$SITE_VERSION"} $${SITE_COMMIT:+-commit "$$SITE_COMMIT"} $${SITE_DATE:+-date "$$SITE_DATE"}
 
 # The site's two programs (PRD #297 milestone 3): the deploy program and the live check that release.yml's
 # site-deploy and site-check jobs run, built here as its site-programs job builds them, static (cgo off) and
