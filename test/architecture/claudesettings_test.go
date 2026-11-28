@@ -222,6 +222,17 @@ var claudeProjectEnvDeny = []string{
 	// commands that only read configuration or push a branch stay allowed.
 	"Bash(*git credential fill*)",
 	"Bash(*gh auth git-credential*)",
+	// `op` is the 1Password CLI the host's secrets live in (PRD #730): `op read`
+	// and `op inject` print an item's value, and every other subcommand reaches
+	// the vault, so the CLI is refused whole - bare, with an argument, and under
+	// any path, which is what the last rule covers for a binary named elsewhere
+	// on the PATH. Bare needs a rule of its own: `Bash(op *)` matches the command
+	// with an argument, and a `*` that no argument follows is no match in Claude
+	// Code's rules. The words around it are the rules' wildcards, so a command in
+	// a pipeline or after a separator is refused too.
+	"Bash(op)",
+	"Bash(op *)",
+	"Bash(*/op *)",
 	"Read(//proc)",
 	"Read(//proc/**)",
 	"Read(//proc/**/environ)",

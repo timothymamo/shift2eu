@@ -831,7 +831,10 @@ make vm-env                                                      # or, instead, 
 #   (direnv allow), or export them in the shell yourself
 ```
 
-The VM's `daemon.env` is untouched by the refused run, so the running agents keep their credentials.
+The VM's `daemon.env` is untouched by the refused run, so the running agents keep their credentials. The
+refusal's hint also names the 1Password cause, for a value that a run of `op run` left empty, and
+`make vm-env-check` refuses a value that is still an unresolved `op://` reference by the variable's name
+([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
 
 ### The agents App
 
@@ -942,11 +945,21 @@ directory, the workspace, and checks that it holds nothing but the checkout and 
 
 Never put any of these in a `.envrc` in or above the workspace, so a shell in the workspace holds none of
 them. Never add the App's three to `VM_ENV`: `make vm-env` refuses any `SHIFT2EU_AGENTS_APP_*` name, so
-neither the key nor its path enters the VM. The host targets that open a shell in the VM (`make deck`,
-`make deck-restart`, `make vm-claude-settings`, `make vm-init`, `make vm-shell`) run `limactl` without the
-App's three variables (`env -u`), and the background refresh `make agents-token-refresh-start` starts runs
-without the default `VM_ENV` credentials, `CLAUDE_CODE_OAUTH_TOKEN` and `DEEPSEEK_API_KEY` (a name a custom
-`VM_ENV` adds is not stripped): each process gets only what its work needs.
+neither the key nor its path enters the VM. It refuses any `OP_*` name as well, the 1Password CLI's token
+and credentials, and a value that is still an unresolved `op://` reference; a merge drops every `OP_*` line
+of the VM's `daemon.env` and names it on stderr
+([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
+Every host target that calls `limactl` (`make deck`, `make deck-restart`, `make vm-claude-settings`,
+`make vm-init`, `make vm-shell`, `make vm-up`, `make vm-env` and the others) runs it without the App's three
+variables and without any variable whose name starts with `OP_` (`env -u`, the `OP_` names read from the
+environment at run time); `make vm-up`'s `limactl start` and `limactl shell --start`, which leave Lima's host
+agent running, also run without the default `VM_ENV` credentials. The background refresh
+`make agents-token-refresh-start` starts runs without the default `VM_ENV` credentials,
+`CLAUDE_CODE_OAUTH_TOKEN` and `DEEPSEEK_API_KEY` (a name a custom `VM_ENV` adds is not stripped), and
+without any `OP_*` variable, and so do `make agents-token` and `make agents-token-refresh`, whose script
+calls `limactl` itself and keeps the App's three variables, which it mints with: each process gets only what
+its work needs. When the `OP_` names cannot be read (`awk` fails), none of these commands runs: make says so on
+stderr and exits non-zero.
 
 **The `.envrc` guard** (issue #402). The host targets that load the credentials or the agents App's key,
 `make vm-env`, `vm-env-check`, `vm-up`, `vm-create`, `vm-init`, `agents-token`, `agents-token-refresh`,

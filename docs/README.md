@@ -97,6 +97,7 @@ supersedes it.
 - [0049. Write the PDF report with a standard-library writer, the core fonts and visible escapes](adr/0049-write-the-pdf-report-with-a-standard-library-writer.md)
 - [0050. Run the co-author check from the base branch's workflow under pull_request_target](adr/0050-run-the-co-author-check-from-the-base-branch-under-pull-request-target.md)
 - [0051. Notify the maintainer through a Telegram digest sent by a root-owned shell script on a timer](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)
+- [0052. Read the host's secrets for one command from 1Password and keep its token out of what that command starts](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)
 
 ## Writing a page
 
