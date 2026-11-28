@@ -1033,6 +1033,87 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("AWS_DEFAULT_PROFILE=shop aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_DEFAULT_PROFILE")},
 	}, {
+		// AWS_SHARED_CREDENTIALS_FILE points the CLI at a credentials file the
+		// visitor did not choose (issue #736's audit finding L2): the reads run
+		// with another file's keys, and the CLI has no flag that names one.
+		name:    "a read whose credentials file a variable names",
+		mutated: appended("AWS_SHARED_CREDENTIALS_FILE=./creds aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_SHARED_CREDENTIALS_FILE")},
+	}, {
+		// AWS_DATA_PATH makes botocore load its service models from a folder the
+		// line names (finding L3), and a model can rename an operation, so a read
+		// can become a call the command path does not show.
+		name:    "a read whose service models a variable names",
+		mutated: appended("AWS_DATA_PATH=./botocore aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_DATA_PATH")},
+	}, {
+		// The keys a line sets are the principal the reads run as, as a profile's
+		// are (issue #736's point 3).
+		name:    "a read whose access key a variable names",
+		mutated: appended("AWS_ACCESS_KEY_ID=AKIAEXAMPLE0EXAMPLE aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_ACCESS_KEY_ID")},
+	}, {
+		name:    "a read whose secret key a variable names",
+		mutated: appended("AWS_SECRET_ACCESS_KEY=example-secret aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_SECRET_ACCESS_KEY")},
+	}, {
+		name:    "a read whose session token a variable names",
+		mutated: appended("AWS_SESSION_TOKEN=example-token aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_SESSION_TOKEN")},
+	}, {
+		// A web identity token file is the credential the CLI assumes
+		// AWS_ROLE_ARN's role from, and a role names the account the reads run
+		// as.
+		name:    "a read whose web identity token file a variable names",
+		mutated: appended("AWS_WEB_IDENTITY_TOKEN_FILE=./token aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_WEB_IDENTITY_TOKEN_FILE")},
+	}, {
+		name:    "a read whose role a variable names",
+		mutated: appended("AWS_ROLE_ARN=arn:aws:iam::123456789012:role/shop aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_ROLE_ARN")},
+	}, {
+		// The container credentials endpoint is an address the line names: the
+		// CLI fetches its keys from there, as it fetches them from a file.
+		name:    "a read whose container credentials endpoint a variable names",
+		mutated: appended("AWS_CONTAINER_CREDENTIALS_FULL_URI=http://192.0.2.10/creds aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_CONTAINER_CREDENTIALS_FULL_URI")},
+	}, {
+		// The instance metadata endpoint is where the CLI reads its role's keys:
+		// another address answers with another principal's.
+		name:    "a read whose instance metadata endpoint a variable names",
+		mutated: appended("AWS_EC2_METADATA_SERVICE_ENDPOINT=http://192.0.2.10 aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_EC2_METADATA_SERVICE_ENDPOINT")},
+	}, {
+		// GOOGLE_APPLICATION_CREDENTIALS is gcloud's credentials file, as
+		// AWS_SHARED_CREDENTIALS_FILE is the aws CLI's.
+		name:    "a read whose credentials file a gcloud variable names",
+		mutated: appended("GOOGLE_APPLICATION_CREDENTIALS=./sa.json gcloud compute instances list"),
+		want:    []string{at(plantedLine, "GOOGLE_APPLICATION_CREDENTIALS")},
+	}, {
+		name:    "a read whose credentials file a gcloud override names",
+		mutated: appended("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=./sa.json gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE")},
+	}, {
+		// core/account picks which of gcloud's cached logins a command runs as:
+		// it is the CLI's own name for what a profile is to aws.
+		name:    "a read whose gcloud account a variable names",
+		mutated: appended("CLOUDSDK_CORE_ACCOUNT=sa@example-project.iam.gserviceaccount.com gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_CORE_ACCOUNT")},
+	}, {
+		// A cloud's name picks the endpoints every az read addresses: a cloud that
+		// is not the one the management endpoint rule knows holds another
+		// management host.
+		name:    "a read whose az cloud a variable names",
+		mutated: appended("AZURE_CLOUD_NAME=AzureUSGovernment az vm list-sizes"),
+		want:    []string{at(plantedLine, "AZURE_CLOUD_NAME")},
+	}, {
+		// A per-service spelling of a denied variable is the variable itself: the
+		// aws CLI reads AWS_ENDPOINT_URL_<SERVICE> for one service's endpoint, so
+		// a case must pin the prefix and not only the bare name.
+		name:    "a read whose per-service endpoint a variable names",
+		mutated: appended("AWS_ENDPOINT_URL_S3=https://example.com aws s3api list-buckets"),
+		want:    []string{at(plantedLine, "AWS_ENDPOINT_URL_S3")},
+	}, {
 		name:    "a read whose impersonation a variable names",
 		mutated: appended("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=sa@example-project.iam.gserviceaccount.com gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT")},
@@ -1089,6 +1170,31 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		name:    "an aws default profile exported on a line of its own",
 		mutated: appended("export AWS_DEFAULT_PROFILE=shop", "aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_DEFAULT_PROFILE")},
+	}, {
+		// The credentials file and the service model folder exported first, as the
+		// guide exports its region (findings L2 and L3, issue #736): every read
+		// below them runs with that file's keys and those models.
+		name:    "a credentials file exported on a line of its own",
+		mutated: appended("export AWS_SHARED_CREDENTIALS_FILE=./creds", "aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_SHARED_CREDENTIALS_FILE")},
+	}, {
+		name:    "a service model folder exported on a line of its own",
+		mutated: appended("export AWS_DATA_PATH=./botocore", "aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_DATA_PATH")},
+	}, {
+		// gcloud's per-service endpoint override is the variable the test denies,
+		// in its per-service spelling, and no case pinned the prefix before
+		// (issue #736's point 3).
+		name:    "a gcloud per-service endpoint override exported on a line of its own",
+		mutated: appended("export CLOUDSDK_API_ENDPOINT_OVERRIDES_COMPUTE=https://example.com", "gcloud compute instances list"),
+		want:    []string{at(plantedLine, "CLOUDSDK_API_ENDPOINT_OVERRIDES_COMPUTE")},
+	}, {
+		// az's TLS trust comes from requests, so its CA bundle variable is the one
+		// the test denies in the place of a --ca-bundle flag az has none of, and
+		// no case pinned it before (issue #736's point 3).
+		name:    "an az CA bundle exported on a line of its own",
+		mutated: appended("export REQUESTS_CA_BUNDLE=./corp.pem", "az vm list-sizes"),
+		want:    []string{at(plantedLine, "REQUESTS_CA_BUNDLE")},
 	}, {
 		name:    "an az connection verification disabled on a line of its own",
 		mutated: appended("export AZURE_CLI_DISABLE_CONNECTION_VERIFICATION=true", "az vm list-sizes"),
