@@ -1097,11 +1097,13 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # MY_GITHUB_TOKEN, and prints only the literal name. Either mode also removes every line of a 1Password variable,
 # any name starting with OP_ (the service account's token and any name a later CLI adds; not OPX_ or MY_OP_), and
 # names each removed variable on stderr, never its value, saying to rotate the service account's token (PRD #730
-# M1, AC2). Unlike the GitHub token's, that name is read only at a line's start (^OP_...=), the anchor the merge's
-# drop uses, so the warning names exactly the OP_ lines the drop removes: a kept line whose value spells a
-# fragment such as abc/OP_x=y is never named, as no value fragment may reach the output nor a removal be claimed
-# that did not happen. A line that is no plain assignment (export OP_X=..., OP_X = ...) is still removed, by the
-# merge's drop of every such line or by the replace, and never named (a merge counts it). The values travel on standard input, never on a
+# M1, AC2). Unlike the GitHub token's, that name is read only from a line-start prefix that never reaches into a
+# value: white space, then at most one of export, declare -x or readonly, then OP_NAME and white space before the
+# first =. So the warning names exactly the OP_ lines either mode removes, a plain line (^OP_X=...) and one a shell
+# wrote (export OP_X=..., an indented OP_X=..., declare -x OP_X=..., readonly OP_X=..., OP_X = ...), which a merge
+# drops as no plain assignment (and counts) and a replace drops with the whole file; a kept line whose value
+# spells a fragment such as abc/OP_x=y is never named, as no value fragment may reach the output nor a removal be
+# claimed that did not happen. The values travel on standard input, never on a
 # command line (only the mode does), and the file is written to a temporary file beside daemon.env and moved
 # into place, mode 0600, so a failure never leaves half a file; a trap removes the temporary file if the
 # VM-side shell is interrupted, and a leftover of a killed run (a regular file) older than a minute or two (find
@@ -1152,8 +1154,8 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		removed= && opremoved= && if [ -f "$$f" ]; then \
 			found=$$(sed -n -E "s/^(.*[^A-Za-z0-9_])?($(github_token_names))[[:space:]]*=.*/\2/p" "$$f") || unreadable; \
 			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; \
-			opfound=$$(grep -a -E "^OP_[A-Za-z0-9_]*=" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
-			opremoved=$$(printf "%s\n" "$$opfound" | sed -n "s/=.*//p" | sort -u | paste -sd " " -) || exit 1; fi && \
+			opfound=$$(grep -a -E "^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?OP_[A-Za-z0-9_]*[[:space:]]*=" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
+			opremoved=$$(printf "%s\n" "$$opfound" | sed -n -E "s/^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\3/p" | sort -u | paste -sd " " -) || exit 1; fi && \
 		dropped=0 && kept= && if [ "$$1" = merge ] && [ -f "$$f" ]; then \
 			total=$$(grep -a -c . "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			plain=$$(grep -a -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \

@@ -83,7 +83,10 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
   credentials are unchanged.
 - **The deny entries.** The agents are refused `op` like `env`: `.claude/settings.json` denies `Bash(op *)`
   and `Bash(*/op *)`, `.pi/deny-env-printing.json` (and its copy in `dev/lima.yaml`) refuses `op` as a
-  command word, and `dev/lima.yaml` installs no `op`.
+  command word, after the wrappers the `env` pattern knows (so `sudo op ...`, `(op ...)` and a shell's
+  argument such as `bash -c 'op ...'` stay refused) and after `find`'s `-exec`, `-execdir`, `-ok` or
+  `-okdir`, while a quoted grep pattern or a test name holding `op` is allowed; `dev/lima.yaml` installs
+  no `op`.
 
 The tester's refusal of `op` takes effect only once the maintainer runs `make vm-pi-tester` after the merge
 (or rebuilds the VM): the tester reads a root-owned installed copy of `.pi/deny-env-printing.json`, never the
@@ -120,8 +123,9 @@ the switch on the host) are milestone 2.
 - `make agents-token` and `make agents-token-refresh` run `dev/agents-app-token.sh` without any `OP_*`
   variable, so the `limactl` the script calls itself gets none either; they keep the App's three variables,
   which the script mints with.
-- The merge's warning reads an `OP_` name only at a line's start, the anchor of its drop, so it names exactly
-  the lines removed and never a fragment of a kept value.
+- The merge's warning reads an `OP_` name only from a line-start prefix that never reaches into a value
+  (white space, at most one `export`, `declare -x` or `readonly`, then the name before the first `=`), so it
+  names every `OP_` line removed, a plain one or one a shell wrote, and never a fragment of a kept value.
 - `VM_START_ENV` names the two default credentials literally and must stay in step with `VM_ENV`'s default.
 - After a long 1Password outage past the Keychain soak, no run of the switch works until 1Password is back;
   the agents keep working, since the VM needs nothing from 1Password (PRD #730, An outage of 1Password).
