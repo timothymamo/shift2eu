@@ -4,13 +4,16 @@
 # provisioning and make deck-restart run that copy, as the VM user (not under sudo: it writes the VM user's
 # drop-in and talks to the VM user's systemd manager). One switch, the Collector's key file:
 #
-#   - the key file is there: start (or restart) the system service otelcol through sudo, wait a moment and ask
-#     systemd whether it still runs, then write the deck daemon's drop-in telemetry.conf, which points the
-#     daemon - and so every agent it starts and Claude Code's and pi's own telemetry - at the local Collector,
-#     and ask the user manager to reload. A Collector that did not come up (a bad key file, a configuration it
-#     refuses) fails the switch: it stops otelcol, so Restart=on-failure does not start it again every
-#     RestartSec, removes the drop-in, so no OTEL_* reaches the agents with nothing behind the loopback
-#     address, and names the journal;
+#   - the key file is there: ask the Collector's own binary to validate its configuration (as the VM user, not
+#     under sudo: the configuration is world-readable and holds no value, and the key's ${env:...} reference
+#     stays unset, which validate accepts), then start (or restart) the system service otelcol through sudo,
+#     wait a moment and ask systemd whether it still runs, then write the deck daemon's drop-in
+#     telemetry.conf, which points the daemon - and so every agent it starts and Claude Code's and pi's own
+#     telemetry - at the local Collector, and ask the user manager to reload. A configuration validate refuses
+#     fails the switch before any restart, with validate's own error and one line naming the configuration; a
+#     Collector that did not come up (a bad key file) fails it after the restart and names the journal. Both
+#     stop otelcol, so Restart=on-failure does not start it again every RestartSec, and remove the drop-in, so
+#     no OTEL_* reaches the agents with nothing behind the loopback address;
 #   - the key file is gone: stop otelcol, remove telemetry.conf, and ask the user manager to reload, so the
 #     daemon and the agents start with no OTEL_* variable at all and nothing leaves the VM.
 #
@@ -19,8 +22,10 @@
 # (the VM user cannot: it is root:otelcol, mode 0640), and the drop-in holds no key, no header and no
 # content switch: the Collector adds the key to what it exports, from its own EnvironmentFile=.
 #
-# Three variables move its paths and its wait, for the tests (test/devenv/telemetryswitch_test.go):
+# Five variables move its paths and its wait, for the tests (test/devenv/telemetryswitch_test.go):
 #   SHIFT2EU_OTELCOL_ENV           the key file (default /etc/shift2eu/otelcol.env)
+#   SHIFT2EU_OTELCOL_BIN           the Collector's binary (default /usr/local/bin/otelcol-contrib)
+#   SHIFT2EU_OTELCOL_CONFIG        the Collector's configuration (default /etc/shift2eu/otelcol.yaml)
 #   SHIFT2EU_TELEMETRY_DROPIN_DIR  the daemon's drop-in folder (default ~/.config/systemd/user/dot-agent-deck.service.d)
 #   SHIFT2EU_OTELCOL_WAIT          seconds to wait after the restart before asking systemd (default 3, 0 = no wait):
 #                                  a Collector that refuses its configuration exits within that time, and
@@ -28,6 +33,8 @@
 set -eu
 
 key_file="${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}"
+otelcol_bin="${SHIFT2EU_OTELCOL_BIN:-/usr/local/bin/otelcol-contrib}"
+otelcol_config="${SHIFT2EU_OTELCOL_CONFIG:-/etc/shift2eu/otelcol.yaml}"
 dropin_dir="${SHIFT2EU_TELEMETRY_DROPIN_DIR:-${HOME:?HOME is not set}/.config/systemd/user/dot-agent-deck.service.d}"
 dropin="${dropin_dir}/telemetry.conf"
 wait_seconds="${SHIFT2EU_OTELCOL_WAIT:-3}"
@@ -48,29 +55,41 @@ reload() {
 }
 
 # fail_off removes the drop-in a Collector that is not running would leave behind, so the deck's next restart
-# starts the agents with no OTEL_* variable, and stops the switch with one line naming the journal.
+# starts the agents with no OTEL_* variable, and stops the switch with one line: $1 says what failed and
+# where to look.
 fail_off() {
   if [ -e "${dropin}" ]; then
     rm -f "${dropin}"
     reload
   fi
-  echo "telemetry-switch: otelcol $1 (sudo journalctl -u otelcol -n 50 shows why); the deck's drop-in is removed, so telemetry stays off" >&2
+  echo "telemetry-switch: $1; the deck's drop-in is removed, so telemetry stays off" >&2
   exit 1
 }
 
 if [ -f "${key_file}" ]; then
   # A Collector that failed is stopped before the switch fails (a failed stop changes nothing), so a
-  # configuration it refuses does not crash-loop under Restart=on-failure.
+  # configuration it refuses does not crash-loop under Restart=on-failure: one a unit of an earlier run
+  # still runs, or one it left failed.
+  #
+  # validate reads the configuration and builds every component's settings without starting any, so it
+  # sends nothing. The VM user has no HONEYCOMB_API_KEY: the env provider resolves an unset variable to an
+  # empty value with a warning, not an error (opentelemetry-collector's confmap/provider/envprovider), so
+  # the missing key alone does not fail it, and its errors can hold no key value. Its own error goes to
+  # standard error as it is.
+  if ! "${otelcol_bin}" validate --config "${otelcol_config}" >&2; then
+    sudo systemctl stop otelcol.service || true
+    fail_off "${otelcol_bin} did not validate ${otelcol_config} (its error is above); otelcol is not restarted"
+  fi
   if ! sudo systemctl restart otelcol.service; then
     sudo systemctl stop otelcol.service || true
-    fail_off "did not start"
+    fail_off "otelcol did not start (sudo journalctl -u otelcol -n 50 shows why)"
   fi
   if [ "${wait_seconds}" -gt 0 ]; then
     sleep "${wait_seconds}"
   fi
   if ! sudo systemctl is-active --quiet otelcol.service; then
     sudo systemctl stop otelcol.service || true
-    fail_off "started and did not stay up"
+    fail_off "otelcol started and did not stay up (sudo journalctl -u otelcol -n 50 shows why)"
   fi
 
   mkdir -p "${dropin_dir}"

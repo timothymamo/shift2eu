@@ -146,14 +146,24 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   It is enabled, so a VM that boots with the key file in place starts the Collector.
 - **The switch** (decision 4c): one switch, the key file. `dev/telemetry-switch.sh`, installed root-owned at
   `/usr/local/lib/shift2eu/telemetry/telemetry-switch.sh` from an inline copy the tests hold byte-identical,
-  runs as the VM user and only tests that the key file exists (it cannot read it). With the file it runs
+  runs as the VM user and only tests that the key file exists (it cannot read it). With the file it first
+  runs the Collector's own `otelcol-contrib validate --config /etc/shift2eu/otelcol.yaml` as the VM user (no
+  sudo; `SHIFT2EU_OTELCOL_BIN` and `SHIFT2EU_OTELCOL_CONFIG` move both paths for the tests). The VM user has
+  no `HONEYCOMB_API_KEY`, and the Collector's env provider resolves an unset `${env:...}` to an empty value
+  with a warning, not an error (`confmap/provider/envprovider` at v0.165.0; checked against the release
+  binary), so the missing key alone does not fail it and its output can hold no key. A refusal fails the
+  switch before any restart: `sudo systemctl stop otelcol.service` (its failure ignored, so a unit left from
+  before does not crash-loop), the drop-in removed, and one line naming the configuration and the validate,
+  below the Collector's own error. Provisioning runs the same validate once after it installs the
+  configuration, as the `otelcol` account, and only warns. After a validate that passes it runs
   `sudo systemctl restart otelcol.service`, waits `SHIFT2EU_OTELCOL_WAIT` seconds (3 by default; the tests set
   0), asks `sudo systemctl is-active --quiet otelcol.service`, as `Type=simple` reports a restart done as soon
   as the process starts, and only then writes the daemon's drop-in `telemetry.conf`
   (`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
   `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`, `OTEL_METRIC_EXPORT_INTERVAL=60000`); without it it stops
   `otelcol` and removes the drop-in, so the daemon and the agents start with no `OTEL_*` variable at all. Both
-  then reload the user manager. A Collector that does not start, or starts and exits, fails the switch: it
+  then reload the user manager. A Collector that does not start, or starts and exits (a bad key file), fails
+  the switch: it
   removes a drop-in left from before (and reloads), so no agent is pointed at a loopback address nothing
   answers, stops `otelcol` first (`sudo systemctl stop otelcol.service`, its failure ignored), so a Collector
   that refuses its configuration does not crash-loop under `Restart=on-failure`, and exits non-zero with one
@@ -219,8 +229,9 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   the receiver listens beyond `127.0.0.1`, the trim loses a name at a level, a content switch or a header value
   appears, the port forward goes, or the deny rules stop covering the key file in either agent.
 - A Collector stopped or misconfigured loses data silently; the runbook's check (`docs/dev-environment.md`,
-  Observability) and milestone 5's trigger cover it. A Collector that does not come up leaves telemetry off:
-  the switch removes the drop-in and points at the journal, and `make deck-restart` reports it and restarts the
+  Observability) and milestone 5's trigger cover it. A configuration the Collector refuses is caught by its
+  own validate before the switch restarts anything; a Collector that does not come up leaves telemetry off:
+  the switch removes the drop-in and points at the validate's error or the journal, and `make deck-restart` reports it and restarts the
   deck all the same.
 - Make's `VM_SHELL_ENV` also unsets `HONEYCOMB_API_KEY`, so no limactl call carries the host's key into the VM;
   `make vm-telemetry-key` reads it before its limactl call and sends it on standard input.

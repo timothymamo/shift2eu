@@ -3702,6 +3702,10 @@ make vm-telemetry-key
 
 make deck-restart
 # PASS: "telemetry-switch: on - otelcol runs and ... points the deck at http://127.0.0.1:4318"
+# FAIL "telemetry-switch: /usr/local/bin/otelcol-contrib did not validate /etc/shift2eu/otelcol.yaml ...",
+#      below the Collector's own "Error: ..." line, then "deck-restart: the telemetry switch failed ...": the
+#      configuration is wrong and otelcol was not restarted (the deck restarted with telemetry off); fix
+#      dev/otelcol.yaml in a PR, rebuild the VM or run its provisioning again, run make deck-restart again
 # FAIL "telemetry-switch: otelcol did not start ..." or "... started and did not stay up ...", then
 #      "deck-restart: the telemetry switch failed ...": the deck restarted with telemetry off; read the
 #      journal (step 4), fix it, run make deck-restart again
