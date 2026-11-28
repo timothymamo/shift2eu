@@ -214,11 +214,14 @@ func TestCatalogPlansAndPrices(t *testing.T) {
 	}
 
 	// planStorageCategories are the categories whose plans come with disk that a
-	// resource may outgrow: a server and a managed cluster, but not a managed
-	// database, whose storage volume is priced on its own offerings already.
+	// resource may outgrow: a server, a managed cluster and an OpenSearch data
+	// node (PRD #571 milestone 6), whose plan includes storage per node, but not a
+	// managed database, whose storage volume is priced on its own offerings
+	// already, and not a managed cache, whose plans include no storage at all.
 	planStorageCategories := []taxonomy.Category{
 		taxonomy.ComputeVM,
 		taxonomy.KubernetesManaged,
+		taxonomy.SearchOpenSearch,
 	}
 
 	// leftOut exempts an offering from the coverage and plan-storage rules, never
@@ -231,15 +234,24 @@ func TestCatalogPlansAndPrices(t *testing.T) {
 	const kubernetesWorkerStorageLeftOut = "UpCloud publishes no per-GiB price for worker-node storage, " +
 		"and its node-group example does not match a Cloud Server storage tier; see SOURCES.md"
 
+	// openSearchNodeStorageLeftOut is why both managed OpenSearch offerings are
+	// waived from the extra-storage rule: the reason is the same for both.
+	const openSearchNodeStorageLeftOut = "additional disk is sold (changelog 2025-05-26) but unpriced on the " +
+		"pricing page; see SOURCES.md"
+
 	// extraStorageLeftOut waives only the extra-storage rule, never the plan rule or
 	// the price rules, and gives the reason. The managed Kubernetes offerings keep
 	// the plans their nodes run on pinned, because the snapshot does price those;
 	// only the storage above what a plan includes has no price the snapshot can
-	// record. It is a finding to explain in this test and in SOURCES.md, not a way
-	// past a refresh.
+	// record. Both managed OpenSearch offerings are waived the same way: their
+	// plans include storage per node, and UpCloud sells additional disk without
+	// pricing it, so the GiB above a plan has no price to record. It is a finding
+	// to explain in this test and in SOURCES.md, not a way past a refresh.
 	extraStorageLeftOut := map[string]string{
 		"Managed Kubernetes":            kubernetesWorkerStorageLeftOut,
 		"Managed Kubernetes Production": kubernetesWorkerStorageLeftOut,
+		managedOpenSearchName:           openSearchNodeStorageLeftOut,
+		openSearchMultiNodeName:         openSearchNodeStorageLeftOut,
 	}
 
 	for _, o := range cat.Offerings() {
@@ -872,9 +884,10 @@ func TestNewCategoryOfferingPrices(t *testing.T) {
 		// instances and backups and hourly and daily backups on every plan, so both
 		// tiers list encryption-at-rest and snapshots; the multi-node tier alone
 		// lists node-high-availability, because UpCloud places its nodes on
-		// physically separated hosts and fails over automatically in "all plans"
-		// whose tier has more than one node. Neither lists point-in-time-restore:
-		// the backups page says there is none.
+		// physically separated hosts and its high-availability page says "In the
+		// event of a node failure, the remaining operational nodes continue to
+		// handle client requests without interruption". Neither lists
+		// point-in-time-restore: the backups page says there is none.
 		tests := []struct {
 			offering string
 			want     []taxonomy.Capability
@@ -1280,10 +1293,10 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 			t.Parallel()
 
 			// Two cores and 8 GiB a data node, which both tiers cover, and 80 GiB
-			// of storage a node, the Development plan's own included figure: no
-			// storage is priced above it, and neither offering has a per-GiB
-			// price to price one with. The cluster needs no capability, so both
-			// tiers are direct candidates.
+			// of storage a node, within both tiers' included storage for 8 GiB
+			// (160 and 80 GiB): no storage is priced above it, and neither
+			// offering has a per-GiB price to price one with. The cluster needs no
+			// capability, so both tiers are direct candidates.
 			r := inventory.Resource{
 				ID:       "search-example",
 				RawType:  "AWS::OpenSearchService::Domain",
@@ -1346,6 +1359,68 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 				t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestOpenSearchExtraStorageIsNotEstimated pins the estimate side of PRD #571
+// milestone 6: an OpenSearch plan's price includes storage per node, and UpCloud
+// sells additional disk (changelog 2025-05-26) but prices none on the pricing
+// page, so a cluster sized above the storage the cheapest covering plan includes
+// must be reported with estimate.NoStoragePrice, never priced from a price the
+// snapshot does not have (ADR 0024, ADR 0027). Two cores and 8 GiB a data node
+// are covered by `3x2xCPU-8GB-240GB`, whose 80 GiB a node the resource's 100 GiB
+// exceed by 20 GiB; neither OpenSearch offering prices a GiB, so there is no
+// storage part.
+func TestOpenSearchExtraStorageIsNotEstimated(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	// The plan the estimate lands on: the cheapest 8 GiB plan of the two tied
+	// tiers, which includes 80 GiB a node. A storage price appearing in the
+	// snapshot would turn the reason below into an estimate, and
+	// TestCatalogPlansAndPrices then fails on the stale waiver for both offerings.
+	const wantPlan = "3x2xCPU-8GB-240GB"
+
+	r := inventory.Resource{
+		ID:       "search-example",
+		RawType:  "AWS::OpenSearchService::Domain",
+		Category: taxonomy.SearchOpenSearch,
+		Region:   "eu-west-1",
+		Size: &inventory.Size{
+			VCPUs:      number(2),
+			MemoryGiB:  number(8),
+			StorageGiB: number(100),
+			Count:      countOf(3),
+		},
+	}
+
+	inv, err := inventory.New("aws", []inventory.Resource{r})
+	if err != nil {
+		t.Fatalf("inventory.New() returned unexpected error: %v", err)
+	}
+
+	got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+	if got.Reason != estimate.NoStoragePrice {
+		t.Errorf("For() reason = %s, want %s: neither OpenSearch offering prices a GiB, so the 20 GiB above plan %s's 80 GiB a node cannot be priced (PRD #571 milestone 6)",
+			text.Quote(string(got.Reason)), text.Quote(string(estimate.NoStoragePrice)), text.Quote(wantPlan))
+	}
+
+	if got.Estimated {
+		t.Errorf("For() Estimated = true with monthly %v, want false: no storage price means no estimate, never one at 0 EUR",
+			got.Monthly)
+	}
+
+	if got.Plan == nil || got.Plan.Name != wantPlan {
+		t.Fatalf("For() Plan = %v, want %s: the cheapest plan covering 2 vCPU and 8 GiB, whose 80 GiB a node the resource's 100 GiB exceed",
+			got.Plan, text.Quote(wantPlan))
+	}
+
+	if got.Offering != openSearchMultiNodeName {
+		t.Errorf("For() Offering = %s, want %s: it holds the cheapest plan of the tied OpenSearch tiers",
+			text.Quote(got.Offering), text.Quote(openSearchMultiNodeName))
 	}
 }
 
