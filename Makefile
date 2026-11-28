@@ -277,8 +277,9 @@ endif
 # The .envrc guard (issue #402). The host targets that load the VM's credentials or the agents App's key -
 # vm-env, its check vm-env-check, the three that run them (vm-up, vm-create, vm-init), the two that mint the
 # agents App's token in the foreground (agents-token, agents-token-refresh), the two that start or install its
-# refresh and vm-notify-key, which carries the notifier's bot token from the shell into the VM (issue #644) - refuse a layout where direnv reads the credentials from anywhere but the host clone's own .envrc: a
-# host clone .envrc that is a symlink to a file outside the clone or hands its lines to another file, or a .envrc
+# refresh and vm-notify-key, which carries the notifier's bot token from the shell into the VM (issue #644) -
+# refuse a layout where direnv reads the credentials from anywhere but the host clone's own .envrc: a host clone
+# .envrc that is a symlink to a file outside the clone or hands its lines to another file, or a .envrc
 # or .env in the workspace or above it - both spellings of it, as WORKSPACE_REPO writes it and with its symlinks
 # resolved - which direnv loads in every Mac shell opened in the workspace (found on the Mac Mini on 2026-11-20).
 # The host clone's .envrc is held strictly, as the guard parses no shell: source_up, source_up_if_exists,
@@ -1908,7 +1909,8 @@ vm-notify: ## Install the dispatcher's root-owned Telegram notifier and its time
 # - and digits), and never shows a value. The values travel on standard input, never on a command line; the VM
 # side refuses a ~/.config/shift2eu-notify that is a symlink or no folder before mkdir, writes a temporary file
 # beside the target with umask 077 and moves it into place, and refuses a target that is a symlink or no regular
-# file. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the bot token. It says which names it wrote; notify.sh test in the VM then checks them.
+# file. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the bot token.
+# It says which names it wrote; notify.sh test in the VM then checks them.
 .PHONY: vm-notify-key
 vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell into the notifier's file in the VM (refuses a missing or malformed one)
 	$(LIMA_INSTANCE_CHECK)
