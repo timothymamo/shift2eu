@@ -29,8 +29,9 @@
 // message (ADR 0036).
 //
 // The trust boundary of the returned object: error and kind are plain text,
-// which the page shows with textContent and never as markup; markdown and json
-// are download blobs, never inserted as HTML; only html is markup, the HTML
+// which the page shows with textContent and never as markup; pdf is the
+// download's bytes, a Uint8Array the page offers as one application/pdf blob,
+// never inserted as HTML; only html is markup, the HTML
 // reporter's fragment. None of this can be tested natively (the package builds
 // only for js && wasm); milestone 2's browser smoke test pins it (ADR 0035).
 package main

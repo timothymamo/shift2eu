@@ -11,7 +11,9 @@ Analyse what you run on a hyperscaler today, and find out what can move to a Eur
 > is not implemented yet.
 
 The same assessment runs in your browser at [https://www.shift2eu.com](https://www.shift2eu.com): the
-inventory never leaves your browser. Type https://www.shift2eu.com yourself rather than following an
+inventory never leaves your browser. The site offers the report as one download, a PDF made in the browser,
+byte for byte what `shift2eu assess --format pdf` writes for the same inventory and options; it offers no
+Markdown or JSON download, which the CLI keeps (`--format markdown`, `--format json`). Type https://www.shift2eu.com yourself rather than following an
 http:// link: on a first visit a network attacker can strip HTTPS and serve a look-alike page. To check
 the page you were served, see [Verify the site](docs/guide/verify-releases.md#verify-the-site).
 

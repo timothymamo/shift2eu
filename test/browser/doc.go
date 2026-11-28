@@ -3,7 +3,7 @@
 // test/site cannot see. It loads the pages of the bundle from a local
 // httptest origin, drives them with the real controls through the DevTools
 // protocol, and pins the criteria the PRD marks *browser*: the assessment and
-// the comparison in the page, the downloads' parity with the CLI, the two trust
+// the comparison in the page, the PDF download's parity with the CLI, the two trust
 // layers (the glue's text-only errors, the Content Security Policy's refusals
 // on the wire, the routes the policy does not govern), the privacy and
 // verification pages, the module's lifecycle and the accessibility of the flow.
