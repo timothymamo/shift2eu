@@ -81,8 +81,8 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
 - **The refusal hint.** The hint for an unset or empty credential names the 1Password cause beside the
   Keychain's: `op run`'s own error, `op user get --me`, `op service-account ratelimit`, and that the VM's
   credentials are unchanged.
-- **The deny entries.** The agents are refused `op` like `env`: `.claude/settings.json` denies `Bash(op *)`
-  and `Bash(*/op *)`, `.pi/deny-env-printing.json` (and its copy in `dev/lima.yaml`) refuses `op` as a
+- **The deny entries.** The agents are refused `op` like `env`: `.claude/settings.json` denies `Bash(op)`,
+  `Bash(op *)` and `Bash(*/op *)`, `.pi/deny-env-printing.json` (and its copy in `dev/lima.yaml`) refuses `op` as a
   command word, after the wrappers the `env` pattern knows at a command's start (so `sudo op ...`,
   `(op ...)` and a shell's argument such as `bash -c 'op ...'` stay refused) and directly after `find`'s
   `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test name holding `op` is

@@ -427,7 +427,8 @@ endif
 # The filter fails closed: when awk cannot run, the expansion would be empty and every OP_ variable would pass,
 # so it prints one line on stderr and expands to `-u =` instead, which both GNU env and macOS env refuse (no
 # variable can be named =) before they run anything: the limactl call, or the script, never starts. Every user
-# runs it as an env argument (VM_SHELL_ENV, the agents-token* targets) or checks it first (the refresh start).
+# runs it as an env argument (VM_SHELL_ENV, the agents-token* targets) or checks it first (the refresh start,
+# before its foreign-jobs check, which runs awk itself where launchctl exists, and before it creates anything).
 OP_UNSET_ARGS := $$(awk 'BEGIN { for (n in ENVIRON) if (n ~ /^OP_[A-Za-z0-9_]*$$/) print "-u", n }' || { echo "make: refused: awk could not list the OP_ variables to drop, so the command that needs them dropped does not run (PRD 730 M1, ADR 0051)" >&2; echo "-u ="; })
 VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE $(OP_UNSET_ARGS)
 # What vm-up puts before $(VM_SHELL_ENV) on the two calls that start the VM, limactl start and limactl shell
@@ -1379,6 +1380,7 @@ agents-token-refresh-start: ## Start the agents App token refresh in the backgro
 		echo "agents-token-refresh-start: set SHIFT2EU_AGENTS_APP_ID, SHIFT2EU_AGENTS_APP_INSTALLATION_ID and SHIFT2EU_AGENTS_APP_KEY_FILE in the host clone's .envrc (docs/dev-environment.md, The host clone)" >&2; \
 		exit 1; \
 	fi; \
+	op_unset="$(OP_UNSET_ARGS)"; case "$$op_unset" in *=*) echo "agents-token-refresh-start: nothing was started" >&2; exit 1 ;; esac; \
 	$(AGENTS_TOKEN_FOREIGN_JOBS_CHECK); \
 	label="$(AGENTS_TOKEN_LAUNCHD_LABEL_PREFIX)$$LIMA_INSTANCE"; \
 	state="$(AGENTS_TOKEN_STATE)"; pid_file="$$state/agents-token-refresh-$$LIMA_INSTANCE.pid"; log="$$state/agents-token-refresh-$$LIMA_INSTANCE.log"; \
@@ -1411,7 +1413,6 @@ agents-token-refresh-start: ## Start the agents App token refresh in the backgro
 	if [ -L "$$pid_file" ] || { [ -e "$$pid_file" ] && [ ! -f "$$pid_file" ]; }; then \
 		rm -f "$$pid_file" || { echo "agents-token-refresh-start: nothing was started: $$pid_file is no regular file and could not be removed; remove it by hand" >&2; exit 1; }; \
 	fi; \
-	op_unset="$(OP_UNSET_ARGS)"; case "$$op_unset" in *=*) echo "agents-token-refresh-start: nothing was started" >&2; exit 1 ;; esac; \
 	env -u CLAUDE_CODE_OAUTH_TOKEN -u DEEPSEEK_API_KEY $$op_unset nohup dev/agents-app-token.sh refresh </dev/null >>"$$log" 2>&1 & \
 	pid="$$!"; \
 	pid_tmp="$$(umask 077 && mktemp "$$state/.agents-token-refresh-$$LIMA_INSTANCE.pid.XXXXXX")" && \
