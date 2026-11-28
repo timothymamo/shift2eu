@@ -25,7 +25,7 @@ import (
 type downloaded struct {
 	Name  string `json:"name"`
 	Type  string `json:"type"`
-	Bytes []int  `json:"bytes"`
+	Bytes []byte `json:"bytes"`
 	URL   string `json:"url"`
 }
 
@@ -177,21 +177,15 @@ const pdfMagic = "%PDF-"
 // prefix returns the download's first n bytes as a string, so a file format is
 // checked on the bytes themselves rather than on a string the page wrote.
 func (d downloaded) prefix(n int) string {
-	out := make([]byte, 0, min(len(d.Bytes), n))
-
-	for _, b := range d.Bytes[:min(len(d.Bytes), n)] {
-		out = append(out, byte(b))
-	}
-
-	return string(out)
+	return string(d.Bytes[:min(len(d.Bytes), n)])
 }
 
 // pdfDifference reports where the CLI's file and the page's bytes differ, and
 // how long each is, so a byte-identity failure names one place. It returns ""
 // when the two are the same bytes.
-func pdfDifference(want []byte, got []int) string {
+func pdfDifference(want []byte, got []byte) string {
 	at := 0
-	for at < len(want) && at < len(got) && int(want[at]) == got[at] {
+	for at < len(want) && at < len(got) && want[at] == got[at] {
 		at++
 	}
 
