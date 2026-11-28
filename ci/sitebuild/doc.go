@@ -3,7 +3,17 @@
 // Go's wasm_exec.js, as the files a static host serves, and the reproducible
 // archive a release attests.
 //
-//	go run ./ci/sitebuild -out <dir> -archive <file.tar.gz> [-version <vX.Y.Z>] [-site <dir>]
+//	go run ./ci/sitebuild -out <dir> -archive <file.tar.gz> [-version <vX.Y.Z> -commit <12 hex> -date <RFC 3339 UTC>] [-site <dir>]
+//
+// A release gives -version, -commit and -date together (PRD #584 milestone 2,
+// ADR 0035): the module is then built with -ldflags setting
+// internal/version's version (the tag without its v), commit (exactly 12
+// lowercase hexadecimal digits, the first of the full hash) and date
+// (2006-01-02T15:04:05Z, RFC 3339 in UTC), the same three variables
+// .goreleaser.yaml sets, so the module's version line, the PDF's included, is
+// the released CLI's. Without all three the module keeps internal/version's
+// development values; a stamp that is partial or malformed is refused before
+// any go command runs.
 //
 // It writes exactly these files into -out, which must be missing or empty:
 // about.html, index.html, inventory.html, privacy.html and verify.html, rendered from the pages of -site
