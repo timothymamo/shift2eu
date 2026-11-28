@@ -164,6 +164,14 @@ import (
 //     custom CA file).
 //   - Left open on purpose, CLOUDSDK_CORE_PROJECT and az's AZURE_SUBSCRIPTION_ID:
 //     each scopes a read as AWS_REGION does and changes no credential or endpoint.
+//   - Left open on purpose, the rest of az's AZURE_<SECTION>_<KEY> config
+//     overrides. Those that change an endpoint, credentials or code are denied by
+//     name (AZURE_CLOUD_NAME, AZURE_EXTENSION_*, AZURE_CONFIG_DIR,
+//     AZURE_CLI_DISABLE_CONNECTION_VERIFICATION); [core] output and behaviour,
+//     [defaults] group and location (scope, as AZURE_SUBSCRIPTION_ID) and
+//     [logging] change no read, and AZURE_STORAGE_* reach only the data-plane
+//     `az storage` commands, which the guide does not run (it runs
+//     `az storage account ...`).
 //   - Left open on purpose, the variables that pick among AWS's own hosts:
 //     AWS_STS_REGIONAL_ENDPOINTS, AWS_USE_FIPS_ENDPOINT, AWS_USE_DUALSTACK_ENDPOINT,
 //     AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, AWS_ACCOUNT_ID and
@@ -348,10 +356,18 @@ var cloudCLIs = []cloudCLI{{
 	// without the denied certificate path. The prefix match never makes
 	// AZURE_CLI_* cover the AZURE_CLIENT_ names, since a denied name matches only
 	// in full or followed by an underscore. AZURE_SUBSCRIPTION_ID stays open: it
-	// scopes a read as CLOUDSDK_CORE_PROJECT does. AZURE_EXTENSION_DIR is az's
-	// extension.dir setting, the folder az loads its Python extensions from, so a
-	// line that sets it makes az run code the line chose before the read runs
-	// (issue #736's review). The variables any of the CLIs
+	// scopes a read as CLOUDSDK_CORE_PROJECT does. AZURE_EXTENSION, by the prefix
+	// match every AZURE_EXTENSION_<KEY>, is az's whole [extension] section: the
+	// folders it loads extensions from (dir, dev_sources), the index it installs
+	// them from (index_url) and whether it installs and runs a missing one on use
+	// (use_dynamic_install, run_after_dynamic_install). The guide runs `az graph
+	// query`, an extension, so a line that sets one makes az fetch or run code the
+	// line chose before the read runs (issue #736's review). The rest of az's
+	// AZURE_<SECTION>_<KEY> overrides stay open: those that change an endpoint,
+	// credentials or code are denied by name, and [core] output and behaviour,
+	// [defaults] group and location (scope, as AZURE_SUBSCRIPTION_ID) and
+	// [logging] change no read; AZURE_STORAGE_* reach only the data-plane
+	// `az storage` commands, which the guide does not run. The variables any of the CLIs
 	// may read, the Python and OpenSSL ones, are in deniedEverywhere.
 	deniedFlags: []string{"--body", "--headers", "--resource"},
 	deniedEnv: []deniedEnv{
@@ -363,7 +379,7 @@ var cloudCLIs = []cloudCLI{{
 		{variable: "AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", standsFor: "the connection verification the CLI otherwise makes"},
 		{variable: "AZURE_CLOUD_NAME", standsFor: "the active cloud, whose endpoints every read addresses"},
 		{variable: "AZURE_CONFIG_DIR", standsFor: "the endpoints and cached login of the config directory it names"},
-		{variable: "AZURE_EXTENSION_DIR", standsFor: "the extension.dir setting: the folder of Python extensions az loads"},
+		{variable: "AZURE_EXTENSION", standsFor: "the [extension] settings: the folders az loads extensions from, the index it installs them from and whether it installs and runs them on use"},
 		{variable: "AZURE_FEDERATED_TOKEN_FILE", standsFor: "the federated token azure-identity, in any program a line runs beside az, signs in with"},
 		{variable: "AZURE_PASSWORD", standsFor: "the password azure-identity, in any program a line runs beside az, signs in with"},
 		{variable: "AZURE_TENANT_ID", standsFor: "the tenant azure-identity, in any program a line runs beside az, signs in to"},

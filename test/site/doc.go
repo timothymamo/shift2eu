@@ -23,7 +23,8 @@
 // file, role and credentials endpoints, AWS_DATA_PATH's service models and its
 // pager; gcloud's credential file override, account, token and auth hosts, login
 // client, universe domain and interpreter; az's cloud definitions, managed
-// identity endpoints and extension folder (AZURE_EXTENSION_DIR); the CA bundles, trust stores, pager and Python variables
+// identity endpoints and [extension] settings (AZURE_EXTENSION_*); the CA
+// bundles, trust stores, pager and Python variables
 // (path, home, user base, inspect, startup file) any of them may read, in one
 // shared list; and, as defence in depth, the credentials the client libraries read
 // in any program a line runs beside a CLI: GOOGLE_APPLICATION_CREDENTIALS and
@@ -32,7 +33,9 @@
 // AZURE_FEDERATED_TOKEN_FILE, AZURE_USERNAME and AZURE_PASSWORD). It leaves open
 // on purpose the proxy variables (gcloud's CLOUDSDK_PROXY_* too), whose traffic the
 // denied CA trust keeps unreadable, the scoping variables CLOUDSDK_CORE_PROJECT and
-// AZURE_SUBSCRIPTION_ID, the variables that pick among AWS's own hosts
+// AZURE_SUBSCRIPTION_ID, the rest of az's AZURE_<SECTION>_<KEY> overrides
+// ([core] output, [defaults] scope, [logging], and AZURE_STORAGE_*, which reach
+// only data-plane commands the guide does not run), the variables that pick among AWS's own hosts
 // (AWS_STS_REGIONAL_ENDPOINTS, AWS_USE_FIPS_ENDPOINT and others),
 // AWS_ROLE_SESSION_NAME, a session's label, AZURE_CLIENT_CERTIFICATE_PASSWORD and
 // AZURE_CLIENT_SEND_CERTIFICATE_CHAIN, which choose no principal without the
