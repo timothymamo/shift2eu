@@ -863,7 +863,6 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 						tc.name, path, statErr)
 				}
 			}
-
 		})
 	}
 }
@@ -918,12 +917,36 @@ func (c limactlCall) isStart() bool {
 	return c.args[0] == "start" || (c.args[0] == "shell" && slices.Contains(c.args, "--start"))
 }
 
-// TestMakeUpAndEnvKeepTheCredentialsOutOfLima pins AC4: the two credentials vm-env copies into the VM are only
+// vmEnvDefaultNames returns the credential names the Makefile's default VM_ENV lists, in its order: the ones
+// make vm-env copies from the shell into the VM when nothing overrides them, read from the Makefile's own text
+// rather than from a list kept here, so a default the Makefile gains reaches the tests that read it without a
+// second place to keep in step (PRD #730 M1, AC4).
+func vmEnvDefaultNames(t *testing.T) []string {
+	t.Helper()
+
+	value, ok := makeVariable(readRepoFile(t, makefilePath), "VM_ENV")
+	if !ok {
+		t.Fatalf("%s has no 'VM_ENV ?=' assignment, so the tests that read its default credentials cannot tell which names make vm-env copies into the VM (PRD #730 M1, AC4)", makefilePath)
+	}
+
+	names := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' })
+	if len(names) == 0 {
+		t.Fatalf("%s's default VM_ENV, %q, lists no credential name: a test that reads it would check nothing (PRD #730 M1, AC4)", makefilePath, value)
+	}
+
+	return names
+}
+
+// TestMakeUpAndEnvKeepTheCredentialsOutOfLima pins AC4: the credentials vm-env copies into the VM are only
 // needed by the write that copies them, so `limactl start` and `limactl shell --start` - the two calls that leave
 // a process behind on the Mac, Lima's long-running host agent - run without them, while make vm-env's write still
-// delivers both into the VM's daemon.env, as it does today: the values travel on its standard input.
+// delivers both into the VM's daemon.env, as it does today: the values travel on its standard input. The names
+// the start calls may not see come from the Makefile's default VM_ENV, so a default credential added there and
+// left out of VM_START_ENV fails this test.
 func TestMakeUpAndEnvKeepTheCredentialsOutOfLima(t *testing.T) {
 	t.Parallel()
+
+	startCredentials := vmEnvDefaultNames(t)
 
 	cases := []struct {
 		name     string
@@ -944,6 +967,13 @@ func TestMakeUpAndEnvKeepTheCredentialsOutOfLima(t *testing.T) {
 				f.writeInstanceLimaYaml(t)
 			}
 
+			// A shell of the maintainer's holds every credential the default VM_ENV names, so the fixture's
+			// environment holds one apiece: a start call may only keep one out by unsaying it, not by the
+			// fixture never setting it (PRD #730 M1, AC4).
+			for _, name := range startCredentials {
+				f.env[name] = fakeEnvValue(name)
+			}
+
 			stdout, stderr, err := f.run(t, "vm-up")
 			if err != nil {
 				t.Fatalf("make vm-up with the default VM_ENV credentials set: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
@@ -959,8 +989,8 @@ func TestMakeUpAndEnvKeepTheCredentialsOutOfLima(t *testing.T) {
 				starts++
 
 				for _, name := range call.names {
-					if slices.Contains(vmEnvCredentials, name) {
-						t.Errorf("limactl %v, one of the calls that start the VM, ran with %s set: the host agent it leaves behind on the Mac needs neither credential - only make vm-env's write does, and its values travel on that write's standard input (PRD #730 M1, AC4)\nstdout: %s\nstderr: %s",
+					if slices.Contains(startCredentials, name) {
+						t.Errorf("limactl %v, one of the calls that start the VM, ran with %s set: the host agent it leaves behind on the Mac needs no default VM_ENV credential - only make vm-env's write does, and its values travel on that write's standard input, so VM_START_ENV must unset every name VM_ENV's default lists (PRD #730 M1, AC4)\nstdout: %s\nstderr: %s",
 							call.args, name, stdout, stderr)
 					}
 				}
