@@ -3711,7 +3711,9 @@ make deck-restart
 #      journal (step 4), fix it, run make deck-restart again
 ```
 
-4. Check that data arrives:
+4. Check that data arrives. The deck switches Claude Code's and pi's telemetry on for each agent it starts
+   (`CLAUDE_CODE_ENABLE_TELEMETRY=1` and the OTLP exporters, pi's through its pi extension, content switches
+   off: its `docs/telemetry.md`, "Agents' own telemetry"), so `telemetry.conf` only gives the endpoint:
 
 ```sh
 # VM (make vm-shell)

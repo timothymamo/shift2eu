@@ -160,7 +160,10 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   0), asks `sudo systemctl is-active --quiet otelcol.service`, as `Type=simple` reports a restart done as soon
   as the process starts, and only then writes the daemon's drop-in `telemetry.conf`
   (`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
-  `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`, `OTEL_METRIC_EXPORT_INTERVAL=60000`); without it it stops
+  `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`, `OTEL_METRIC_EXPORT_INTERVAL=60000`; the deck switches Claude
+  Code's and pi's telemetry on for each agent it starts, `CLAUDE_CODE_ENABLE_TELEMETRY=1` and the OTLP
+  exporters, pi's through its pi extension, content switches off, as its `docs/telemetry.md` says under
+  "Agents' own telemetry", so the drop-in only gives the endpoint); without it it stops
   `otelcol` and removes the drop-in, so the daemon and the agents start with no `OTEL_*` variable at all. Both
   then reload the user manager. A Collector that does not start, or starts and exits (a bad key file), fails
   the switch: it

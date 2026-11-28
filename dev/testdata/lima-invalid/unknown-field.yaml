@@ -2250,7 +2250,9 @@ provision:
         trap 'rm -f "${tmp}"' EXIT
         # The endpoint is the Collector's loopback listener and no secret; the account switch keeps Claude Code's
         # account id out of its metrics (the Collector drops it too), and the protocol and interval are the ones
-        # the deck and Claude Code read.
+        # the deck and Claude Code read. The deck switches Claude Code's and pi's telemetry on for each agent it
+        # starts (CLAUDE_CODE_ENABLE_TELEMETRY=1 and the OTLP exporters, pi's through its pi extension, content
+        # switches off: its docs/telemetry.md, "Agents' own telemetry"), so the drop-in only gives the endpoint.
         printf '%s\n' \
           '[Service]' \
           'Environment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' \
