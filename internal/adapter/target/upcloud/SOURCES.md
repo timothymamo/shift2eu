@@ -11,16 +11,16 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   and every existing price was re-read from the same copy (*Prices*, re-read). None changed, so only the
   date moved. For PRD #571 milestone 6 the OpenSearch prices were read from the maintainer's copy of
   the same page, read 2026-11-27, and every existing price was compared with it again: none changed,
-  so `retrievedOn` stays 2026-11-27. The snapshot's `retrievedOn` and `sourceURL` name the prices, the facts most likely to
-  change. The zones and capabilities were read on 2026-11-11, for PRD #77: every documentation page cited
-  below for them was fetched that day with `curl` (8.18.0), as an unauthenticated HTTP GET, and answered
-  HTTP 200. The documentation pages cited for billing rules were fetched the same way on 2026-11-13, and
-  the pages cited for *File Storage*, *File Storage Encrypted*, *Managed Load Balancer*, *Managed Valkey*
-  and *Managed Valkey Multi-node* on 2026-11-27, with one page of the API reference
-  (<https://developers.upcloud.com/1.3/17-managed-loadbalancer/>), all answering HTTP 200. The pages
-  cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node* were fetched the same way on
-  2026-11-28 (curl 8.18.0), all answering HTTP 200. No UpCloud API was called, and no UpCloud account
-  was used.
+  so `retrievedOn` stays 2026-11-27. The snapshot's `retrievedOn` and `sourceURL` name the prices,
+  the facts most likely to change. The zones and capabilities were read on 2026-11-11, for PRD #77:
+  every documentation page cited below for them was fetched that day with `curl` (8.18.0), as an
+  unauthenticated HTTP GET, and answered HTTP 200. The documentation pages cited for billing rules
+  were fetched the same way on 2026-11-13, and the pages cited for *File Storage*, *File Storage
+  Encrypted*, *Managed Load Balancer*, *Managed Valkey* and *Managed Valkey Multi-node* on 2026-11-27,
+  with one page of the API reference (<https://developers.upcloud.com/1.3/17-managed-loadbalancer/>),
+  all answering HTTP 200. The pages cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node*
+  were fetched the same way on 2026-11-28 (curl 8.18.0), all answering HTTP 200. No UpCloud API was
+  called, and no UpCloud account was used.
 - **`sourceURL`** is UpCloud's pricing page, <https://upcloud.com/pricing/>, in its EUR edition (the page's
   currency switch reads "Currently showing prices in Euros"). Every plan and storage price comes from it
   (*Prices*). `upcloud.com` answers automated clients with HTTP 403 outside `/docs/`, so the prices were
@@ -219,12 +219,12 @@ of the page (its tab or table) a price comes from. The sections of the offerings
 - **Tier-variant zones:** a tier variant lists every zone its product lists. Each of these products'
   availability pages says it is available in all UpCloud locations, with one column per product or per
   storage tier and no column per plan, and the pages that state the plans (the Managed Kubernetes control
-  plane page, the PostgreSQL, MySQL, Valkey and OpenSearch configurations pages, the Block Storage and File Storage
-  encryption pages, the Managed Load Balancer plans and product pages) state them with no location
-  caveat. File Storage is not in every location, so its variant lists exactly the zones of its product.
-  Each variant's section cites those pages. This is looser than the Scaleway snapshot's tier-variant
-  regions rule, which needs a source naming the tier in the region: no UpCloud page names a plan per
-  zone, and UpCloud states the products and their plans without a location limit.
+  plane page, the PostgreSQL, MySQL, Valkey and OpenSearch configurations pages, the Block Storage
+  and File Storage encryption pages, the Managed Load Balancer plans and product pages) state them
+  with no location caveat. File Storage is not in every location, so its variant lists exactly the
+  zones of its product. Each variant's section cites those pages. This is looser than the Scaleway
+  snapshot's tier-variant regions rule, which needs a source naming the tier in the region: no UpCloud
+  page names a plan per zone, and UpCloud states the products and their plans without a location limit.
 - **Scope:** high availability is listed at the level the documentation states in full:
   `node-high-availability` when the offering survives the loss of a node with no manual failover,
   `zone-high-availability` when it keeps serving through the loss of a whole zone. Each UpCloud zone is
@@ -251,12 +251,12 @@ of the page (its tab or table) a price comes from. The sections of the offerings
 none (PRD #190, ADR 0024). Chosen provisionally in milestone 2, it was **confirmed in milestone 5**, when the
 prices were added, because it hosts all ten offerings of the snapshot, and it still hosts all fifteen
 after PRD #552 milestone 7, and all eighteen offerings after PRD #571 milestone 6 (both OpenSearch
-offerings are in every declared zone). Managed Object Storage was the only offering not in every zone (`de-fra1`,
-`dk-cph1`, `fi-hel2` and `se-sto1`); its region `EUROPE-2` is hosted in `de-fra1` (*Managed Object
-Storage*; the availability page's "Physical location" column, checked again on 2026-11-13, still gives
-`DE-FRA1` for `EUROPE-2`). File Storage and its encrypted variant are the second (every zone but
-`es-mad1` and `pl-waw1`, *File Storage*), and `de-fra1` hosts them. So `dk-cph1`, `fi-hel2` and `se-sto1`
-still tie with it on that count.
+offerings are in every declared zone). Managed Object Storage was the only offering not in every zone
+(`de-fra1`, `dk-cph1`, `fi-hel2` and `se-sto1`); its region `EUROPE-2` is hosted in `de-fra1`
+(*Managed Object Storage*; the availability page's "Physical location" column, checked again on
+2026-11-13, still gives `DE-FRA1` for `EUROPE-2`). File Storage and its encrypted variant are the
+second (every zone but `es-mad1` and `pl-waw1`, *File Storage*), and `de-fra1` hosts them. So
+`dk-cph1`, `fi-hel2` and `se-sto1` still tie with it on that count.
 Prices do not separate them: every price in the snapshot is UpCloud's "Global price" and applies in every
 zone (*Prices*), so no zone prices a plan another one does not. `de-fra1` is kept because it was already
 the default and is the first of the snapshot's eight zone codes, kept in code order.
@@ -1026,14 +1026,15 @@ priced on the 3-node Business plans. Pages:
 - **Plans and prices** (saved copy of <https://upcloud.com/pricing/>, read 2026-11-27, *Managed
   Databases*, *Search and analytics*, tab "Business", "Global price"; identifiers from the configurations
   page, table "3-day backups – OpenSearch", without the `-3D` suffix). **Per plan, converted to per node**
-  (PRD #571 milestone 6, decision D1). The tab prices the whole service, and "The Managed Database plans are priced according to
-  the number of nodes and the resources allocated to each node" (configurations page); cores and memory
-  are per node (`3x2xCPU-8GB-240GB` has the cores and memory of `1x2xCPU-8GB-160GB`; the identifier's
-  prefix is the node count) and the storage column is the cluster's total (120, 240, 420 GiB). ADR 0025
-  counts a cluster's nodes in `size.count`, and the estimate multiplies the plan price by it, so a
-  plan's stored price is **one node of a 3-node service**, the page price ÷ 3 × 730 / 720, rounded once,
-  half up, to 4 places, and its included storage the page's storage ÷ 3 (PRD #571, *Estimates*: 240 GiB
-  ÷ 3 = 80 GiB per node). No storage price, as for *Managed OpenSearch*.
+  (PRD #571 milestone 6, decision D1). The tab prices the whole service, and "The Managed Database
+  plans are priced according to the number of nodes and the resources allocated to each node"
+  (configurations page); cores and memory are per node (`3x2xCPU-8GB-240GB` has the cores and
+  memory of `1x2xCPU-8GB-160GB`; the identifier's prefix is the node count) and the storage column
+  is the cluster's total (120, 240, 420 GiB). ADR 0025 counts a cluster's nodes in `size.count`, and
+  the estimate multiplies the plan price by it, so a plan's stored price is **one node of a 3-node
+  service**, the page price ÷ 3 × 730 / 720, rounded once, half up, to 4 places, and its included
+  storage the page's storage ÷ 3 (PRD #571, *Estimates*: 240 GiB ÷ 3 = 80 GiB per node). No storage
+  price, as for *Managed OpenSearch*.
 - **Fixed node counts** (decided question 10 of PRD #552, issue #558): exactly 3, 6, 9, 12 or 15 nodes.
   The 6- to 15-node Business plans are not separate plans of the snapshot (PRD #571 milestone 6,
   decision D2): they are all
@@ -1041,13 +1042,14 @@ priced on the 3-node Business plans. Pages:
   per-node price differs from `3x2xCPU-14GB-420GB`'s by at most 0.6% (table below). A 6- to 15-node
   14 GiB cluster priced at `count` × `196.0185` is right at 6 nodes and 0.3% to 0.6% high at 9, 12 and 15.
   A 2-, 4- or 5-node cluster is priced at its count, which UpCloud does not sell.
-- **The tie under-estimate** (PRD #571 milestone 6, decision D4, the same class as Valkey's decision D6 of PRD #552 milestone 7,
-  accepted until issue #558). A cluster that needs no capability the tiers differ on is `direct` on both;
-  the best offering is *Managed OpenSearch* (ties by name), but the estimate takes the cheapest plan among
-  the tied candidates, and every Business per-node price is below the Development plan of the same memory
-  (4 GiB: `94.6296` against `101.3889`; 8 GiB: `135.1852` against `152.0833`). So a cluster of `count` 1,
-  or none, is priced on the multi-node tier at one node, 6.7% (4 GiB) or 11.1% (8 GiB) below the 1-node
-  plan UpCloud would sell it. Pinned by `TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog`.
+- **The tie under-estimate** (PRD #571 milestone 6, decision D4, the same class as Valkey's decision
+  D6 of PRD #552 milestone 7, accepted until issue #558). A cluster that needs no capability the
+  tiers differ on is `direct` on both; the best offering is *Managed OpenSearch* (ties by name),
+  but the estimate takes the cheapest plan among the tied candidates, and every Business per-node
+  price is below the Development plan of the same memory (4 GiB: `94.6296` against `101.3889`;
+  8 GiB: `135.1852` against `152.0833`). So a cluster of `count` 1, or none, is priced on the
+  multi-node tier at one node, 6.7% (4 GiB) or 11.1% (8 GiB) below the 1-node plan UpCloud would
+  sell it. Pinned by `TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog`.
   Dropping the Business plans would hide real UpCloud prices.
 - **Plan billing cap:** none, as for *Managed OpenSearch*.
 
@@ -1389,11 +1391,12 @@ The 3-node plans, for reference (pricing page, tab "3 Nodes"; configurations pag
   Valkey is no Kafka broker (above). So a Kafka cluster gets fit none on UpCloud.
 - **Other products not in the snapshot:** CDN, GPU Servers (Cloud Servers already serve `compute.vm`),
   NAT Gateway, Private Cloud and VPN Gateway: no matching taxonomy category in scope.
-- **Managed OpenSearch Premium plans (PRD #571 milestone 6, decision D3).** The pricing page's *Search and analytics* tab
-  "Premium" (saved copy of <https://upcloud.com/pricing/>, read 2026-11-27) sells the same nodes as
-  Business (3 to 15 nodes of 2 cores and 4, 8 or 14 GiB) with more bundled storage and 7 backup days:
-  3 × 4 GB with 600 GB "€580/mo", 3 × 8 GB with 1200 GB "€1000/mo", 3 × 14 GB with 2100 GB "€1620/mo",
-  and 6, 9, 12 and 15 × 14 GB at "€3240/mo", "€4860/mo", "€6480/mo" and "€8100/mo" (configurations page,
+- **Managed OpenSearch Premium plans (PRD #571 milestone 6, decision D3).** The pricing page's
+  *Search and analytics* tab "Premium" (saved copy of <https://upcloud.com/pricing/>, read
+  2026-11-27) sells the same nodes as Business (3 to 15 nodes of 2 cores and 4, 8 or 14 GiB)
+  with more bundled storage and 7 backup days: 3 × 4 GB with 600 GB "€580/mo", 3 × 8 GB with
+  1200 GB "€1000/mo", 3 × 14 GB with 2100 GB "€1620/mo", and 6, 9, 12 and 15 × 14 GB at
+  "€3240/mo", "€4860/mo", "€6480/mo" and "€8100/mo" (configurations page,
   "7-day backups – OpenSearch", `3x2xCPU-4GB-600GB-7D` and the rest). They add no capability in the
   vocabulary (longer retention is none), and with no per-GiB storage price the estimate cannot prefer a
   Premium plan for its storage: a plan's included storage does not decide which plan covers a resource
@@ -1401,9 +1404,9 @@ The 3-node plans, for reference (pricing page, tab "3 Nodes"; configurations pag
   the cheaper Business plan of the same flavour (ADR 0011, as OVHcloud's Advanced plans, PRD #571
   milestone 5, decision D1). A search cluster needing more than 140 GiB a node is therefore "not
   estimated: no storage price" on UpCloud rather than priced on Premium.
-- **Managed OpenSearch 6- to 15-node Business plans (PRD #571 milestone 6, decision D2).** The same per-node flavour as
-  `3x2xCPU-14GB-420GB`; listed for reference with their per-node prices under *Managed OpenSearch
-  Multi-node*.
+- **Managed OpenSearch 6- to 15-node Business plans (PRD #571 milestone 6, decision D2).** The
+  same per-node flavour as `3x2xCPU-14GB-420GB`; listed for reference with their per-node prices
+  under *Managed OpenSearch Multi-node*.
 - **Managed OpenSearch additional disk space.** Available in 10 GiB steps (*Managed OpenSearch*, No
   storage price), but unpriced for OpenSearch on the pricing page, so no storage price is recorded.
 - **Managed OpenSearch `point-in-time-restore`.** The OpenSearch backups page says "A restore brings back
@@ -1470,9 +1473,10 @@ The 3-node plans, for reference (pricing page, tab "3 Nodes"; configurations pag
   restore into a new service, not failover without manual action. Managed Valkey's backups are "kept
   off-site, in another location in the same region as the database" (Valkey backups page), the same
   backup durability, and so are Managed OpenSearch's ("backups are kept off-site, in another location in
-  the same region as the database", OpenSearch backups page). Managed Kubernetes documents no cluster spanning zones, Managed Object Storage stores
-  each region's data in one location, a Managed Load Balancer is created in one location, and "All
-  servers accessing a File Storage instance must be in the same location" (File Storage concepts page).
+  the same region as the database", OpenSearch backups page). Managed Kubernetes documents no cluster
+  spanning zones, Managed Object Storage stores each region's data in one location, a Managed Load
+  Balancer is created in one location, and "All servers accessing a File Storage instance must be in
+  the same location" (File Storage concepts page).
 - **Managed Object Storage `node-high-availability`.** No page read describes replication, durability or
   failover for the service. Object Lock and Bucket Replication are listed as unsupported S3 APIs (S3
   compatibility page).
