@@ -832,6 +832,10 @@ they name the operator table (below) or must expect the banner's text where it s
   with no token in its `env`, after the archive is checked against the artifact's `checksums.txt`
   (`sha256sum -c --ignore-missing`), as the `goreleaser` job checks the site bundle. This would hold for every
   option of *Decided, as recommended*, 7, and its step is pinned in `test/architecture` with the others.
+  *Amended 2026-11-29:* from the security audit, the check is now of the archive's one line of
+  `checksums.txt` (`<sha256>  <name>` into `archive.sha256`, then `sha256sum -c archive.sha256`), not
+  `--ignore-missing`, in `verify` and `site-browser` both, and `verify` downloads, checks and runs the
+  archive's binary before its `cosign login`, so no credential is on the runner while it runs.
 - [x] *Static* (`TestReleaseWorkflowIsClosed`, `TestGoReleaserStampsOneCommit`): `test/architecture`'s pins of every step and template that stamps the version, in
   whichever jobs the chosen option uses (the `site` and `image` jobs' steps, `.goreleaser.yaml`'s commit
   template, and a new job's under option (b)), match the chosen option.

@@ -408,4 +408,6 @@ Markdown and JSON downloads. The download keeps the one path Layer 1 allows; whe
   `site`: it downloads this run's `archives` artifact, checks it against its `checksums.txt`, and hands
   the `linux/amd64` binary in as `TEST_BROWSER_CLI`, so the attested bundle's PDF is compared with the
   released CLI's, version line included. The download still works with the network disabled and with the
-  keyboard alone.
+  keyboard alone. *Amended 2026-11-29 (from milestone 2's security audit):* the archive is checked
+  against its own line of `checksums.txt` alone (`sha256sum -c` of that one line, no `--ignore-missing`),
+  so a list without that line fails the job.
