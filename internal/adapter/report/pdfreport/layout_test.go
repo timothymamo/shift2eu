@@ -178,9 +178,10 @@ func pageDrawsTheChain(page []pdfreport.TestRun) bool {
 // checkNoLayoutPageEndsWithAHeading fails the test when the lowest line of a page
 // of the drawn document is a heading that does not carry on at the top of the
 // next page: a heading never ends a page. A heading taller than a page is the one
-// exception the maintainer's decision keeps, and the exception is narrow: the
-// page holds its lines to its foot and the same heading opens the next page, so
-// the heading's last page is still the one its block follows it on.
+// exception the maintainer's decision keeps, and the exception is narrow: the page
+// is filled to its foot but for the lines the heading's last portion moved on to
+// the next page with its block, so the heading's last line is still on the page
+// its block follows it on.
 func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) {
 	t.Helper()
 
@@ -190,30 +191,134 @@ func checkNoLayoutPageEndsWithAHeading(t *testing.T, filler, lines int, pages []
 			continue
 		}
 
-		if index+1 < len(pages) && layoutHeadingCarriesOn(last, highestLine(pages[index+1])) &&
-			layoutHeadingFillsThePageFoot(last, shapes[index]) {
+		if index+1 < len(pages) && layoutHeadingCarriesOn(index, pages, shapes) {
 			continue
 		}
 
-		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page and fill this one to its foot (PRD #584 milestone 1b, decision 6)",
-			filler, lines, len(pages), index+1, shortened(last[0].Text), last[0].Y, last[0].Size)
+		t.Fatalf("layout: %d filler line(s) and a block heading of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, %d pt above the body's foot, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page and whose last line(s) move on with the block it is kept with (PRD #584 milestone 1b, decision 6)",
+			filler, lines, len(pages), index+1, shortened(last[0].Text), last[0].Y, last[0].Size, last[0].Y-pdfreport.BodyBottom())
 	}
 }
 
-// layoutHeadingFillsThePageFoot reports whether the heading line is the lowest
-// line a page's body can hold: its baseline stands within its own leading, the
-// room that leading leaves under the line, and the extra its shape adds, above the
-// document's bottom edge. Only a portion of a heading no page holds whole, whose
-// next line would start the next page, ends a page that close to its foot; a
-// heading that ends a page with room left under it sits the room it keeps
-// (keepWithHeading, 36 pt) above it.
-func layoutHeadingFillsThePageFoot(last []pdfreport.TestRun, shapes []pdfreport.TestShape) bool {
+// layoutHeadingCarriesOn reports whether the page at index may end its body with
+// the heading line it ends with: the heading carries on at the top of the page
+// after it, the heading is one no page holds whole, and this page is filled to its
+// foot but for the lines that moved on to the next page with the block the heading
+// is kept with.
+//
+// A heading no page holds whole is drawn over as many pages as its lines need, so
+// each page but the last ends with one of its lines at the foot of the body. When
+// its last portion's last line does not fit over the block's first piece, the
+// layout moves that line, and as many before it as the block needs, on to the next
+// page with the block (PRD #584 milestone 1b, decision 6). The page before then
+// ends with a heading line and short of its foot by no more than those lines, which
+// is the one case this reports true for:
+//
+//   - the page next opens with lines of that heading, in the same font, at the
+//     same size, in the same ink (layoutHeadingRunOpening);
+//   - the heading is one no page holds whole: its lines that end this page and
+//     those that open the next are together taller than the page's body less the
+//     room it keeps under itself, so two short headings of one kind in a row are no
+//     continuation (layoutHeadingIsOverTall);
+//   - this page is filled to its foot but for the moved lines: the heading line
+//     stands at most those lines, one more leading and the room that leading
+//     leaves under the line, plus the extra its shape adds, above the foot
+//     (layoutHeadingSitsAtTheFoot).
+func layoutHeadingCarriesOn(index int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) bool {
+	last := lowestLine(pages[index])
+
 	leading, ok := headingLeadings[last[0].Size]
 	if !ok {
 		return false
 	}
 
-	tolerance := leading + (leading - last[0].Size) + layoutHeadingExtra(last[0].Y, shapes)
+	opening, followed := layoutHeadingRunOpening(pages[index+1], last)
+	if len(opening) == 0 ||
+		!layoutHeadingIsOverTall(layoutHeadingRunEnding(pages[index], last), opening, leading) {
+		return false
+	}
+
+	moved := 0
+	if followed {
+		// The next page's heading run ends there and its block follows, so
+		// these lines are the ones that moved on with the block; a next page
+		// its heading fills holds no body text after them and moved nothing.
+		moved = len(opening)
+	}
+
+	return layoutHeadingSitsAtTheFoot(last, shapes[index], moved)
+}
+
+// layoutHeadingRunOpening returns the lines of the heading line last that open the
+// page next — its lines drawn alike (layoutHeadingLinesAlike) from the page's first
+// body line down — and whether a line of another kind follows them on that page. An
+// empty run means the next page does not open with that heading.
+func layoutHeadingRunOpening(next, last []pdfreport.TestRun) (opening [][]pdfreport.TestRun, followed bool) {
+	lines := layoutLines(next)
+
+	end := 0
+
+	for end < len(lines) && layoutHeadingLinesAlike(last, lines[end]) {
+		end++
+	}
+
+	return lines[:end], end < len(lines)
+}
+
+// layoutHeadingRunEnding returns the lines of the heading line last that end a
+// page's body: its lines drawn alike without a line of another kind between them
+// and the foot.
+func layoutHeadingRunEnding(page, last []pdfreport.TestRun) [][]pdfreport.TestRun {
+	lines := layoutLines(page)
+
+	start := len(lines)
+
+	for start > 0 && layoutHeadingLinesAlike(last, lines[start-1]) {
+		start--
+	}
+
+	return lines[start:]
+}
+
+// layoutRunHeight returns how tall a run of a heading's lines is, in points: from
+// the top of its first line's slot to the bottom of its last one. A heading that
+// follows another heading of the same style leaves the space its call opened with,
+// so the run's own extent is the only honest measure of how much of the page it
+// holds.
+func layoutRunHeight(lines [][]pdfreport.TestRun, leading int) int {
+	if len(lines) == 0 {
+		return 0
+	}
+
+	return lines[0][0].Y - lines[len(lines)-1][0].Y + leading
+}
+
+// layoutHeadingIsOverTall reports whether the heading is one no page holds whole:
+// its lines that end this page and those that open the next are together taller
+// than a page's body less the room a heading keeps under itself. Two short headings
+// of one kind in a row stay far short of that, however closed to the foot the first
+// of them sits.
+func layoutHeadingIsOverTall(ending, opening [][]pdfreport.TestRun, leading int) bool {
+	height := layoutRunHeight(ending, leading) + layoutRunHeight(opening, leading)
+
+	return height > pdfreport.BodyHeight()-keepWithHeading
+}
+
+// layoutHeadingSitsAtTheFoot reports whether the heading line is as low on the
+// page as the lines that moved on from it leave it: its baseline stands at most
+// moved leadings, one more leading and the room that leading leaves under the
+// line, plus the extra its shape adds, above the document's bottom edge. Only a
+// portion of a heading no page holds whole, or the page before the lines its last
+// portion moved with its block, ends a page that close to its foot; a heading that
+// ends a page with room left under it sits the room it keeps (keepWithHeading,
+// 36 pt) above it.
+func layoutHeadingSitsAtTheFoot(last []pdfreport.TestRun, shapes []pdfreport.TestShape, moved int) bool {
+	leading, ok := headingLeadings[last[0].Size]
+	if !ok {
+		return false
+	}
+
+	tolerance := moved*leading + leading + (leading - last[0].Size) + layoutHeadingExtra(last[0].Y, shapes)
 
 	return last[0].Y-pdfreport.BodyBottom() <= tolerance
 }
@@ -257,11 +362,10 @@ func layoutHeadingRuns(runs []pdfreport.TestRun) bool {
 	return len(runs) > 0
 }
 
-// layoutHeadingCarriesOn reports whether the heading line last runs on as the line
-// first of the next page: the next page opens with a line of the same heading, in
-// the same font, at the same size and in the same ink, so two headings of one kind
-// in a row are no continuation.
-func layoutHeadingCarriesOn(last, first []pdfreport.TestRun) bool {
+// layoutHeadingLinesAlike reports whether the two lines are drawn the same way:
+// as many runs each, in the same font, at the same size and in the same ink, so
+// two headings of one kind in a row are no continuation of one heading.
+func layoutHeadingLinesAlike(last, first []pdfreport.TestRun) bool {
 	if !layoutHeadingRuns(first) || len(first) != len(last) {
 		return false
 	}
@@ -275,26 +379,27 @@ func layoutHeadingCarriesOn(last, first []pdfreport.TestRun) bool {
 	return true
 }
 
-// highestLine returns the runs of a page's highest line, the one drawn first.
-func highestLine(page []pdfreport.TestRun) []pdfreport.TestRun {
-	if len(page) == 0 {
-		return nil
-	}
-
-	highest := page[0].Y
-	for _, run := range page {
-		highest = max(highest, run.Y)
-	}
-
-	var first []pdfreport.TestRun
+// layoutLines returns a page's runs grouped by baseline in drawing order, its
+// highest line first: the page's furniture, under the body's foot, is left out.
+func layoutLines(page []pdfreport.TestRun) [][]pdfreport.TestRun {
+	lines := make([][]pdfreport.TestRun, 0, len(page))
 
 	for _, run := range page {
-		if run.Y == highest {
-			first = append(first, run)
+		if run.Y <= pdfreport.BodyBottom() {
+			// The page's furniture, or an edge no body line reaches.
+			continue
 		}
+
+		if n := len(lines); n > 0 && lines[n-1][0].Y == run.Y {
+			lines[n-1] = append(lines[n-1], run)
+
+			continue
+		}
+
+		lines = append(lines, []pdfreport.TestRun{run})
 	}
 
-	return first
+	return lines
 }
 
 // lowestLine returns the runs of a page's lowest line, the one drawn last.

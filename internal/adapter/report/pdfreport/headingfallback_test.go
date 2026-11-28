@@ -673,8 +673,7 @@ func checkTallHeadingPagesEndWithAContinuation(t *testing.T, block tallHeadingBl
 			continue
 		}
 
-		if index+1 < len(pages) && layoutHeadingCarriesOn(last, highestLine(pages[index+1])) &&
-			layoutHeadingFillsThePageFoot(last, shapes[index]) {
+		if index+1 < len(pages) && layoutHeadingCarriesOn(index, pages, shapes) {
 			continue
 		}
 
