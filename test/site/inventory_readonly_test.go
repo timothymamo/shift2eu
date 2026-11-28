@@ -212,12 +212,18 @@ var cloudCLIs = []cloudCLI{{
 	// AWS, and --cli-input-json and --cli-input-yaml read the call's parameters from
 	// a file: a read that passes any of them reads something else's account. The
 	// variables are what the CLI reads in their place, AWS_CONFIG_FILE's being the
-	// endpoint_url and ca_bundle settings of the config file it names.
-	deniedFlags: []string{"--ca-bundle", "--cli-input-json", "--cli-input-yaml", "--endpoint-url", "--no-verify-ssl"},
+	// endpoint_url and ca_bundle settings of the config file it names. --profile
+	// runs another named profile, as gcloud's --configuration runs another
+	// configuration (issue #728): a profile can carry an endpoint_url, a ca_bundle
+	// and other settings that point the CLI elsewhere. The guide names neither the
+	// flag nor AWS_PROFILE, and the visitor's own default profile is nothing a
+	// check of the guide's text can see.
+	deniedFlags: []string{"--ca-bundle", "--cli-input-json", "--cli-input-yaml", "--endpoint-url", "--no-verify-ssl", "--profile"},
 	deniedEnv: []deniedEnv{
 		{variable: "AWS_CA_BUNDLE", standsFor: "the --ca-bundle flag"},
 		{variable: "AWS_CONFIG_FILE", standsFor: "the endpoint_url and ca_bundle settings of the config file it names"},
 		{variable: "AWS_ENDPOINT_URL", standsFor: "the --endpoint-url flag"},
+		{variable: "AWS_PROFILE", standsFor: "the --profile flag"},
 	},
 }, {
 	name: "az",
@@ -559,6 +565,14 @@ func azRestReads(words []string) (string, bool) {
 			// az rest's short alias of the denied --body, alone or with its value
 			// run on.
 			return azREST + " " + name, false
+		case word == "-" || word == "--":
+			// A bare dash or dash dash, as a pipe after the az rest gives it
+			// (`| jq -`, `| cat --`): a prefix of --method that
+			// isMethodAbbreviation would take, so this branch comes first. It
+			// stays refused, as the sequence runs to the end of its logical line
+			// (fail closed), but is named for the word it is rather than as an
+			// abbreviated method flag.
+			return azREST + " sequence: bare '" + word + "'", false
 		case isMethodAbbreviation(word):
 			// A run-on short form, `-mpost` or an unsplit `-m=post`.
 			return azREST + " " + word, false
@@ -622,6 +636,9 @@ func isURLFlagAbbreviation(name string) bool {
 // parser takes for the flag. `-m`, `--method` and `--method=<value>` are no
 // abbreviations. The `-m=` shape is a defence for reads called on unsplit words:
 // the scan splits `=` into a separator, so it reads `-m=post` as `-m` and `post`.
+// A bare `-` or `--` is a prefix of `--method` too, so this is true for it, but it is
+// no abbreviation az's parser completes: azRestReads takes it first, in a branch of
+// its own that refuses it and names it as the bare dash it is (issue #728).
 func isMethodAbbreviation(word string) bool {
 	if word == "" || word == "-m" || strings.HasPrefix(word, methodFlag) {
 		return false
@@ -775,8 +792,8 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 
 	const awsWrite = "aws ec2 create-tags --resources i-0123456789abcdef0 --tags Key=Name,Value=shop-web"
 
-	fence := func(open, close, command string) string {
-		return guide + "\n\n" + open + "\n" + command + "\n" + close + "\n"
+	fence := func(opening, closing, command string) string {
+		return guide + "\n\n" + opening + "\n" + command + "\n" + closing + "\n"
 	}
 
 	// plantedLine is the line the text appended below starts on, and appended
