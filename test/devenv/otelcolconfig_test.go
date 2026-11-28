@@ -361,6 +361,22 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			want: "127.0.0.10:8888",
 		},
 		{
+			// The name may resolve to ::1 or elsewhere, so the loopback's address is the only host M1 accepts.
+			name: "the Collector's own metrics on localhost",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "service", "telemetry")["metrics"] = map[string]any{
+					"readers": []any{map[string]any{
+						"push": map[string]any{"exporter": map[string]any{
+							"otlp_http": map[string]any{"endpoint": "localhost:8888"},
+						}},
+					}},
+				}
+			},
+			want: "localhost:8888",
+		},
+		{
 			name: "a log level below info",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
@@ -810,7 +826,7 @@ func otelcolConfigFindings(cfg map[string]any, raw string) []string {
 				}
 
 				for _, address := range addresses {
-					if host := otelcolListenHost(address); host != "127.0.0.1" && host != "localhost" {
+					if host := otelcolListenHost(address); host != "127.0.0.1" {
 						add("service.telemetry.metrics listens on %q: the Collector's own metrics stay on 127.0.0.1 only", address)
 					}
 				}
@@ -1492,7 +1508,8 @@ func otelcolListenAddresses(value any) []string {
 
 // otelcolListenHost returns the host an address listens on: the part before the port when the address names one, and
 // the whole address otherwise, as a reader's host key names no port. The comparison is on the whole host, so
-// `127.0.0.10`, which a prefix check takes for the loopback, is another address.
+// `127.0.0.10`, which a prefix check takes for the loopback, is another address, and `localhost` is one too: the
+// name may resolve to `::1` or elsewhere (PRD #646 decision 9).
 func otelcolListenHost(address string) string {
 	if host, _, err := net.SplitHostPort(address); err == nil {
 		return host
