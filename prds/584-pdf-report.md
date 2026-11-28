@@ -774,6 +774,9 @@ they name the operator table (below) or must expect the banner's text where it s
   `internal/version` values, unstamped, and the version lines match with no stamping.
 - [ ] *Native parity:* the option-parity table no longer has a schema-version row for the web adapter.
   Every other row is unchanged.
+- [ ] *Unit:* a layout that would write a negative number makes the web adapter return an error, not
+  panic: `decimal`'s panic is an error, or the adapter's boundary recovers it (*Decided by the maintainer
+  (2026-11-28)*, 10).
 - [ ] *Static:* `go list -deps` of `./cmd/shift2eu-web` with `GOOS=js GOARCH=wasm` holds `pdfreport` and
   `htmlreport`, and neither `markdown` nor `jsonreport`.
 - [ ] *Static:* the assessment page has exactly one download button, `download-pdf`, with the visible
@@ -973,6 +976,9 @@ the content streams' operator set.
    - `internal/web`'s `Deps`, `Options` and `Result`, and `wire` constructing `pdfreport` and
      `htmlreport` only.
    - The glue's `Uint8Array` hand-over.
+   - `decimal`'s panic on a negative number turned into an error, or recovered at the web adapter's
+     boundary, so a layout bug cannot crash the site's download (*Decided by the maintainer
+     (2026-11-28)*, 10).
    - The module stamped with the release's version, commit and date by `ci/sitebuild`, from
      `release.yml`'s `site` job, as *Decided, as recommended*, 7's option (a) says, with the same commit
      string in GoReleaser's binaries and the container image. Under (a), as decided: `.goreleaser.yaml`, the
@@ -1072,6 +1078,22 @@ right after the last of the sections from Summary to Cost estimate that the repo
 sections; once per document, never split across pages. The reason: that is where the site places it,
 right after the results it shows. At the very end it would sit behind pages of resource details,
 how-it-works and about text for a large inventory, where few readers would reach it.
+
+Reviewing milestone 1b's PDFs (PR #726) the same day, the maintainer decided:
+
+6. **A heading keeps its shape whatever its length.** A heading too long to keep above its block still
+   draws its section's ring rule, a target section's gold rule and a *Resource details* ID band, as a
+   short one does. Milestone 1b implements it, test first.
+7. **The blockers box keeps the warning look:** the amber fill and rule and the warning triangle, not the
+   site's red cross, since the cross means the fit "None".
+8. **The gold box holds the address only:** `info@shift2eu.com`, no other words.
+9. **The partial icon stays the half-filled disc.**
+10. **A layout bug cannot crash the site's download.** `decimal`'s panic on a negative number is turned
+    into an error, or recovered at the web adapter's boundary, in milestone 2, so the page reports a
+    failed download instead of the module crashing.
+11. **Milestone 1b's remaining boxes are ticked in PR #726 once the maintainer's four-viewer check
+    passes:** the sizes item and the four-viewer and greyscale look of *The PDF's styling (milestone 1b)*,
+    and milestone 1b's own box. Until then they stay open.
 
 ### Decided in this PRD (the maintainer can overrule them)
 
