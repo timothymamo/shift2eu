@@ -465,7 +465,6 @@ func (d *document) ensure(height int) {
 	}
 
 	d.moveFrom(d.kept.run, d.kept.shape, d.top-d.kept.y, nil)
-	d.kept.y = d.top
 }
 
 // tailLines returns the fewest last lines of the tall heading's last portion
@@ -523,14 +522,13 @@ func (d *document) moveTail(t *tallTail, moved int) {
 		})
 	}
 
-	d.kept.y = d.top
 	d.kept.tail = tail
 }
 
 // moveFrom moves the runs from index fromRun and the shapes from index
 // fromShape of the current page to a new page, up by shift points, lead first
-// when it is given, and leaves the kept chain starting at the first of them;
-// the position moves with them. A tall heading's tail kept among the moved
+// when it is given, and leaves the kept chain starting at the first of them,
+// at the new page's top; the position moves with them. A tall heading's tail kept among the moved
 // shapes and runs moves with them.
 func (d *document) moveFrom(fromRun, fromShape, shift int, lead *shape) {
 	old := d.page()
@@ -597,7 +595,7 @@ func (d *document) moveFrom(fromRun, fromShape, shift int, lead *shape) {
 		}
 	}
 
-	d.kept = keptHeadings{active: true, run: runBase, shape: first, y: d.kept.y, tail: d.kept.tail}
+	d.kept = keptHeadings{active: true, run: runBase, shape: first, y: d.top, tail: d.kept.tail}
 	d.y = y
 	d.atTop = false
 }
@@ -877,6 +875,7 @@ func (d *document) tallHeading(style headingStyle, size, leading, indent int, li
 
 		for _, line := range lines[:fit] {
 			if tail != nil {
+				// The shape index holds because a heading line draws no shape of its own (no badges).
 				tail.lines = append(tail.lines, tailLine{run: len(d.page().runs), shape: len(d.page().shapes), y: d.y})
 			}
 
