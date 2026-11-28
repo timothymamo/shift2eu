@@ -77,6 +77,8 @@
       "Bash(*tail */etc/shift2eu/otelcol.env*)",
       "Bash(*grep */etc/shift2eu/otelcol.env*)",
       "Bash(*sudo */etc/shift2eu/otelcol.env*)",
+      "Bash(*sudo */etc/shift2eu*)",
+      "Bash(*sudo*otelcol.env*)",
       "Bash(*$HONEYCOMB*)",
       "Bash(*${HONEYCOMB*)",
       "Bash(*otelcol* print-config*)",

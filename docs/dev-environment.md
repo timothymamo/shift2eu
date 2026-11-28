@@ -3642,16 +3642,20 @@ Telemetry is **off** until you put the key on the VM. One switch, the key file `
 
 Each `make deck-restart` restarts the daemon and with it every running agent.
 
-What the Collector drops, at the resource and in every span, span event, data point and log record:
-`user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`, and the content
-attributes `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`. It sets
+What the Collector drops, at the resource and in every scope, span, span event, data point and log record:
+`user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`, `user.name`, the content
+attributes `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`, the
+exception's message and stack trace, the process's command, arguments, executable path and owner, `host.id`,
+`host.ip`, `host.mac`, and the GenAI message, instruction, prompt and completion attributes. It replaces a
+home folder path (`/Users/<name>` or `/home/<name>`) in any attribute value and a log record's text body by
+`~`, and clears a span's status message. It sets
 `host.name=vm-shift2eu` and `deployment.environment.name=agents`. The content switches of Claude Code stay
 unset; the drop-in also sets `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`. The configuration is
 `dev/otelcol.yaml` in the repository and `/etc/shift2eu/otelcol.yaml` in the VM.
 
 The key is yours alone: no agent asks for it, reads it or prints it. Both agents' deny rules refuse reading
-`/etc/shift2eu`, the key file's shell reads, `$HONEYCOMB...` expansions, `otelcol-contrib print-config` and
-`systemctl show otelcol` (CLAUDE.md rule 3), but the VM user has sudo, so they are a guard against mistakes,
+`/etc/shift2eu`, the key file's shell reads, any `sudo` on a command naming `/etc/shift2eu`, `$HONEYCOMB...`
+expansions, `otelcol-contrib print-config` and, as a precaution, `systemctl show otelcol` (CLAUDE.md rule 3), but the VM user has sudo, so they are a guard against mistakes,
 not a boundary ([ADR 0031](adr/0031-agents-open-pull-requests-as-a-github-app-with-tokens-minted-on-the-mac.md)).
 An ingest key can only write data, never read it.
 
@@ -3681,7 +3685,9 @@ make vm-telemetry-key
 
 make deck-restart
 # PASS: "telemetry-switch: on - otelcol runs and ... points the deck at http://127.0.0.1:4318"
-# FAIL "telemetry-switch: otelcol did not start ...": read the journal (step 4), fix it, run make deck-restart again
+# FAIL "telemetry-switch: otelcol did not start ..." or "... started and did not stay up ...", then
+#      "deck-restart: the telemetry switch failed ...": the deck restarted with telemetry off; read the
+#      journal (step 4), fix it, run make deck-restart again
 ```
 
 4. Check that data arrives:

@@ -30,7 +30,7 @@ implements.
 
 Run **one local OpenTelemetry Collector** in the VM, `otelcol-contrib`, as the **system** service `otelcol`
 under its own system account `otelcol` (no home, `nologin`), which receives OTLP over HTTP on `127.0.0.1:4318`
-only, trims what must not leave, batches, and exports with `otlphttp` to **Honeycomb's EU region**
+only, trims what must not leave, batches, and exports with `otlp_http` to **Honeycomb's EU region**
 (`https://api.eu1.honeycomb.io`, free plan, one environment for the agents; PRD #646 decisions 1, 2 and 10).
 The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1:4318`: no key, no header.
 
@@ -40,23 +40,69 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   `<asset>.sha256` files (the release publishes no single checksums file for contrib), each with its Renovate
   comment (`github-releases` for the version, `github-release-attachments` with `digestVersion` for the
   digests), as gh's, cosign's and shellcheck's pins are (ADR 0017). Provisioning checks the digest with
-  `check_pinned_sha256` before it extracts the archive, and installs the binary root-owned in `/usr/local/bin`.
+  `check_pinned_sha256`, then the release's keyless signature with the pinned cosign installed before it
+  (`cosign verify-blob --bundle <asset>.sigstore.json`, issuer `https://token.actions.githubusercontent.com`,
+  identity
+  `https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/<version>`,
+  HOME and the TUF cache under the step's temporary folder), before it extracts the archive, and installs the
+  binary root-owned in `/usr/local/bin`. The release publishes a `.sigstore.json` bundle beside every archive;
+  the certificates of v0.160.0, v0.164.0 and v0.165.0 all name that reusable workflow (called from
+  `release-contrib.yaml`) at the release's tag, so the exact identity is built from the version param and a
+  Renovate bump keeps it exact. The digest pins the bytes; the signature names who built them, so a digest
+  bumped to an archive the project's release never built fails provisioning. The v0.165.0 amd64 archive and
+  bundle were verified this way with cosign v3.1.6 when the check was written (an identity naming another tag
+  fails).
 - **The configuration** is `dev/otelcol.yaml`, written as a JSON document (valid YAML, which the Collector
   loads and `test/devenv` decodes), installed root-owned at `/etc/shift2eu/otelcol.yaml` from an inline copy
   in `dev/lima.yaml` that the tests hold byte-identical. One receiver (`otlp`, `http` only, `127.0.0.1:4318`),
   no extension, the Collector's own metrics off (`service.telemetry.metrics.level: none`, so nothing listens on
   `:8888`), its logs at `info`, no `debug` or `logging` exporter, so no exported data or header reaches the
   journal. Three pipelines (traces, metrics, logs): `memory_limiter`, `resource/trim`, `transform/trim`,
-  `batch`, then `otlphttp/honeycomb`.
+  `batch`, then `otlp_http/honeycomb`, the one exporter. `otlp_http` is the type otelcol-contrib v0.165.0's
+  OTLP HTTP exporter names (`exporter/otlphttpexporter/metadata.yaml`: `type: otlp_http`,
+  `deprecated_type: otlphttp`); the deprecated alias is not used, so a later release that drops it changes
+  nothing here.
 - **The trim** (the PRD's Privacy table, M1.3), at every level an attribute can arrive at: the `resource`
   processor deletes `user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`,
-  `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`, and upserts
+  `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error`, `body`, the exception's
+  `exception.stacktrace` and `exception.message`, the process's `process.command_args`,
+  `process.command_line`, `process.command`, `process.executable.path` and `process.owner`, `user.name`,
+  `host.id`, `host.ip`, `host.mac`, and the GenAI content names `gen_ai.input.messages`,
+  `gen_ai.output.messages`, `gen_ai.system_instructions`, `gen_ai.prompt` and `gen_ai.completion`, and upserts
   `host.name=vm-shift2eu` and `deployment.environment.name=agents`; the `transform` processor
   (`error_mode: ignore`) deletes the same names, and `host.name` and `deployment.environment.name`, from the
-  attributes of every span, span event, metric data point and log record. Claude Code's content switches stay
-  unset, so prompts, responses, tool details and raw API bodies are never produced; the trim is the second
-  fence. Branch, repository, skill, role and dispatch names are kept (decision 7: the repository is public),
-  and so are `agent.operation` and `agent.status` (decision 6).
+  attributes of every scope (in each of `trace_statements`, `metric_statements` and `log_statements`), span,
+  span event, metric data point and log record. Claude Code's content switches stay unset, so prompts,
+  responses, tool details and raw API bodies are never produced; the trim is the second fence. Branch,
+  repository, skill, role and dispatch names are kept (decision 7: the repository is public), and so are
+  `agent.operation` and `agent.status` (decision 6).
+- **The path backstop.** The agents work in the maintainer's home folder, and a command line, a file path or an
+  error carries it, and with it the maintainer's user name. In the `resource` and `scope` contexts of all three
+  statement lists and in the `span`, `spanevent`, `datapoint` and `log` contexts, the transform runs
+  `replace_all_patterns(attributes, "value", "/(Users|home)/[^/[:space:]\"'=:;,&|()<>]+", "~")`, so
+  `/Users/<name>/x` and `/home/<name>/x` (a name with dots too) become `~/x`; in the `log` context
+  `replace_pattern(body, ...)` does the same to a string body, and in the `span` context
+  `set(status.message, "")` clears the error message a failed span carries. The pattern and the replacement
+  hold no `$`, so the Collector's `${...}`/`$$` expansion of configuration strings does not touch them, and
+  the class is POSIX `[:space:]`, so no backslash escape has to survive JSON, OTTL's string unquoting and the
+  tests' reading alike.
+- **The statements were checked against v0.165.0's sources** (open-telemetry/opentelemetry-collector-contrib at
+  tag v0.165.0): `processor/transformprocessor/README.md` lists the contexts `resource`, `scope`, `span` and
+  `spanevent` for `trace_statements`, `resource`, `scope`, `metric`, `datapoint` and `exemplar` for
+  `metric_statements`, and `resource`, `scope` and `log` for `log_statements`;
+  `pkg/ottl/ottlfuncs/func_replace_all_patterns.go` takes `(target pcommon.Map, mode "key"|"value", regex,
+  replacement, Optional[function], Optional[format])`; `pkg/ottl/ottlfuncs/func_replace_pattern.go` gets the
+  target, sets it only when the value is a string and returns no error otherwise, so a map body is left as it
+  is; `pkg/ottl/parser.go` unquotes OTTL string literals (`participle.Unquote("String")`);
+  `pkg/ottl/contexts/ottlspan/README.md` lists `span.status.message` (a string) and
+  `pkg/ottl/contexts/ottllog/README.md` `log.body` (any type). `error_mode: ignore` logs and skips a
+  statement that errors at run time.
+- **Known gaps of the trim.** Span links have no context in the v0.165.0 transform processor (the
+  `xspanlink` OTTL context exists in `pkg/ottl/contexts` but the processor does not offer it), so a span
+  link's attributes are neither trimmed nor redacted; nothing the agents emit today sets them. Exemplars'
+  filtered attributes (the `exemplar` context) and a map-valued log body's nested strings (only a string body
+  is redacted) are not covered either. A path under another root than `/Users` or `/home` (a `/tmp` folder
+  named after the user, say) is not redacted. Each of these is a later change if the data shows one.
 - **The key** lives only in `/etc/shift2eu/otelcol.env`, as `HONEYCOMB_API_KEY=<key>`, `root:otelcol`, mode
   0640, in `/etc/shift2eu` (`root:root`, 0755). systemd reads it through the unit's `EnvironmentFile=`, and the
   exporter's one header is `x-honeycomb-team: ${env:HONEYCOMB_API_KEY}`, a reference the Collector resolves
@@ -70,17 +116,32 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
 - **The unit** `otelcol.service` runs `/usr/local/bin/otelcol-contrib --config /etc/shift2eu/otelcol.yaml` as
   `User=otelcol`, with `ConditionPathExists=/etc/shift2eu/otelcol.env`, `Restart=on-failure` and
   `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, an
-  empty capability set and the kernel protections; it is enabled, so a VM that boots with the key file in place
-  starts the Collector.
+  empty capability set and the kernel protections, `SystemCallFilter=@system-service` and
+  `SystemCallArchitectures=native`, `ProtectProc=invisible` and `ProcSubset=pid` (it sees only its own
+  processes in `/proc`, and no system-wide file there: `memory_limiter` with a fixed `limit_mib` never reads
+  the machine's total memory, per `internal/memorylimiter/memorylimiter.go` of the collector at v0.165.0),
+  `UMask=0077`, and the address families `AF_INET`, `AF_INET6` and `AF_UNIX` only. `AF_NETLINK` is not
+  allowed: the configured components (the OTLP receiver on a loopback TCP port, the `otlp_http` exporter over
+  TCP, Go's own DNS resolver over UDP and TCP) list no network interfaces, and the components that do (the
+  `hostmetrics` receiver, resource detection) are not configured; milestone 3's `hostmetrics` may need it back.
+  Memory is capped twice: `MemoryMax=384M` for the unit, `Environment=GOMEMLIMIT=230MiB` for Go's collector,
+  and `memory_limiter`'s 256 MiB limit in between, so the Collector refuses data before the kernel kills it.
+  It is enabled, so a VM that boots with the key file in place starts the Collector.
 - **The switch** (decision 4c): one switch, the key file. `dev/telemetry-switch.sh`, installed root-owned at
   `/usr/local/lib/shift2eu/telemetry/telemetry-switch.sh` from an inline copy the tests hold byte-identical,
   runs as the VM user and only tests that the key file exists (it cannot read it). With the file it runs
-  `sudo systemctl restart otelcol.service` and writes the daemon's drop-in `telemetry.conf`
+  `sudo systemctl restart otelcol.service`, waits `SHIFT2EU_OTELCOL_WAIT` seconds (3 by default; the tests set
+  0), asks `sudo systemctl is-active --quiet otelcol.service`, as `Type=simple` reports a restart done as soon
+  as the process starts, and only then writes the daemon's drop-in `telemetry.conf`
   (`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
   `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`, `OTEL_METRIC_EXPORT_INTERVAL=60000`); without it it stops
   `otelcol` and removes the drop-in, so the daemon and the agents start with no `OTEL_*` variable at all. Both
-  then reload the user manager. The provisioning's user step runs it, and so does `make deck-restart` before
-  its reload and restart, guarded so that a VM without the installed copy restarts as before.
+  then reload the user manager. A Collector that does not start, or starts and exits, fails the switch: it
+  removes a drop-in left from before (and reloads), so no agent is pointed at a loopback address nothing
+  answers, and exits non-zero with one line naming `journalctl -u otelcol`. The provisioning's user step runs
+  it, and so does `make deck-restart` before its reload and restart, guarded so that a VM without the
+  installed copy restarts as before; a failed switch is reported there and the deck still restarts, with
+  telemetry off.
   `ConditionPathExists` only keeps a stopped Collector from starting; the switch is what stops a running one.
 - **The port forward** (decision 9, M1.3a): the first rule of `dev/lima.yaml`'s `portForwards` is
   `guestPort: 4318`, `proto: any`, `ignore: true`. Lima checks the rules in order until the first match and
@@ -90,9 +151,12 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
 - **The deny rules** (M1.5), rule 3's second layer: `.claude/settings.json` and `.pi/deny-env-printing.json`
   refuse reading `/etc/shift2eu` (`Read(//etc/shift2eu/**)`, and pi's extension refuses the folder for every
   file tool, under it and above it for grep and find), the key file's shell reads (`cat`, `less`, `head`,
-  `tail`, `grep`, `sudo` and in pi a longer list of printers and a `<` redirect), the `$HONEYCOMB*` and
-  `${HONEYCOMB*` expansions, the Collector's `print-config` (which resolves the key into its output) and
-  `systemctl show ... otelcol` (which prints the unit's environment). Commands that only name the path, such as
+  `tail`, `grep`, `sudo` and in pi a longer list of printers and a `<` redirect), any `sudo` on a command that
+  names `/etc/shift2eu` (Claude Code `Bash(*sudo */etc/shift2eu*)` and `Bash(*sudo*otelcol.env*)`; pi two
+  patterns, `sudo` before or after `/etc/+shift2eu` on the command, so a copy, an archive, a glob or a `cd`
+  first are refused too), the `$HONEYCOMB*` and `${HONEYCOMB*` expansions, the Collector's `print-config`
+  (which can resolve the key into its output) and `systemctl show ... otelcol`, refused as a precaution: it
+  prints only `EnvironmentFiles=<path>`, not the values. Commands that only name the path, such as
   the tests, `grep -n otelcol.env dev/lima.yaml` and `journalctl -u otelcol`, stay allowed. CLAUDE.md rule 3
   names the file beside `daemon.env`. The pi extension's installed copy changes, so the maintainer runs
   `make vm-pi-tester` after the merge (CLAUDE.md, Multi-agent workflow).
@@ -131,8 +195,11 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   the receiver listens beyond `127.0.0.1`, the trim loses a name at a level, a content switch or a header value
   appears, the port forward goes, or the deny rules stop covering the key file in either agent.
 - A Collector stopped or misconfigured loses data silently; the runbook's check (`docs/dev-environment.md`,
-  Observability) and milestone 5's trigger cover it. A Collector that does not start stops `make deck-restart`
-  before the daemon's restart, with a line that points at its journal.
+  Observability) and milestone 5's trigger cover it. A Collector that does not come up leaves telemetry off:
+  the switch removes the drop-in and points at the journal, and `make deck-restart` reports it and restarts the
+  deck all the same.
+- Make's `VM_SHELL_ENV` also unsets `HONEYCOMB_API_KEY`, so no limactl call carries the host's key into the VM;
+  `make vm-telemetry-key` reads it before its limactl call and sends it on standard input.
 - Honeycomb files OTLP metrics without an `x-honeycomb-dataset` header in its default metrics dataset. The
   exporter carries the one header the tests allow, so a named metrics dataset needs a later change.
 - A VM created before this change has no Collector; it is rebuilt from the new template. The config and the

@@ -419,8 +419,10 @@ endif
 # What every recipe of this Makefile puts before limactl, on every call (test/devenv pins it): the host clone's
 # .envrc holds the agents App's variables, and no limactl call of these recipes needs them, so limactl runs
 # without them (scripts such as dev/agents-app-token.sh call limactl themselves; issues #227 and #326,
-# ADR 0031; defence in depth, as Lima forwards no environment by default). macOS /usr/bin/env has -u too.
-VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE
+# ADR 0031; defence in depth, as Lima forwards no environment by default). The same holds for the Honeycomb ingest
+# key (PRD #646, ADR 0053): make vm-telemetry-key reads HONEYCOMB_API_KEY before its limactl call and hands it over
+# on standard input, so no limactl call carries the name. macOS /usr/bin/env has -u too.
+VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE -u HONEYCOMB_API_KEY
 # Credentials vm-env copies from your shell (e.g. direnv) into the VM, by name. Never add
 # ANTHROPIC_API_KEY: Claude Code prefers it over the subscription token and bills per call. Never add a
 # SHIFT2EU_AGENTS_APP_* variable either: vm-env refuses them, as the agents App's key and its path stay on
@@ -2067,12 +2069,14 @@ deck: ## Open the dot-agent-deck TUI in the VM at WORKSPACE_REPO, attached to th
 # 0053), the installed, root-owned copy of dev/telemetry-switch.sh, run as the VM user, which starts otelcol and
 # writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists and stops it and removes the
 # drop-in while it does not; then the user manager's reload and the daemon's restart, which restarts every agent,
-# so none keeps an old OTEL_* environment. A VM provisioned before the switch existed has no installed copy: the
-# guard then runs nothing and the deck restarts as before.
+# so none keeps an old OTEL_* environment. A failed switch (a Collector that did not come up; the switch then
+# removes the drop-in and names the journal) is reported and does not stop the recipe: the deck still restarts,
+# with telemetry off. A VM provisioned before the switch existed has no installed copy: the guard then runs
+# nothing and the deck restarts as before.
 .PHONY: deck-restart
 deck-restart: ## Apply the telemetry switch, reload the units and restart the deck's daemon service in the VM, e.g. after vm-env or vm-telemetry-key (stops running agents)
 	$(LIMA_INSTANCE_CHECK)
-	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ]; then /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; fi'
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ]; then /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; fi' || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user daemon-reload
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user restart dot-agent-deck.service
 

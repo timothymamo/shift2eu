@@ -4,9 +4,12 @@
 # provisioning and make deck-restart run that copy, as the VM user (not under sudo: it writes the VM user's
 # drop-in and talks to the VM user's systemd manager). One switch, the Collector's key file:
 #
-#   - the key file is there: start (or restart) the system service otelcol through sudo, then write the deck
-#     daemon's drop-in telemetry.conf, which points the daemon - and so every agent it starts and Claude
-#     Code's and pi's own telemetry - at the local Collector, and ask the user manager to reload;
+#   - the key file is there: start (or restart) the system service otelcol through sudo, wait a moment and ask
+#     systemd whether it still runs, then write the deck daemon's drop-in telemetry.conf, which points the
+#     daemon - and so every agent it starts and Claude Code's and pi's own telemetry - at the local Collector,
+#     and ask the user manager to reload. A Collector that did not come up (a bad key file, a configuration it
+#     refuses) fails the switch: it removes the drop-in, so no OTEL_* reaches the agents with nothing behind
+#     the loopback address, and names the journal;
 #   - the key file is gone: stop otelcol, remove telemetry.conf, and ask the user manager to reload, so the
 #     daemon and the agents start with no OTEL_* variable at all and nothing leaves the VM.
 #
@@ -15,14 +18,24 @@
 # (the VM user cannot: it is root:otelcol, mode 0640), and the drop-in holds no key, no header and no
 # content switch: the Collector adds the key to what it exports, from its own EnvironmentFile=.
 #
-# Two variables move its paths, for the tests (test/devenv/telemetryswitch_test.go):
+# Three variables move its paths and its wait, for the tests (test/devenv/telemetryswitch_test.go):
 #   SHIFT2EU_OTELCOL_ENV           the key file (default /etc/shift2eu/otelcol.env)
 #   SHIFT2EU_TELEMETRY_DROPIN_DIR  the daemon's drop-in folder (default ~/.config/systemd/user/dot-agent-deck.service.d)
+#   SHIFT2EU_OTELCOL_WAIT          seconds to wait after the restart before asking systemd (default 3, 0 = no wait):
+#                                  a Collector that refuses its configuration exits within that time, and
+#                                  Type=simple reports a restart as done as soon as the process is started
 set -eu
 
 key_file="${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}"
 dropin_dir="${SHIFT2EU_TELEMETRY_DROPIN_DIR:-${HOME:?HOME is not set}/.config/systemd/user/dot-agent-deck.service.d}"
 dropin="${dropin_dir}/telemetry.conf"
+wait_seconds="${SHIFT2EU_OTELCOL_WAIT:-3}"
+case "${wait_seconds}" in
+  '' | *[!0-9]*)
+    echo "telemetry-switch: SHIFT2EU_OTELCOL_WAIT=${wait_seconds} is no whole number of seconds" >&2
+    exit 2
+    ;;
+esac
 
 # reload asks the VM user's systemd manager to read the daemon's drop-ins again. A manager not reachable yet
 # (the first boot's provisioning) reads them when it starts, and make deck-restart reloads again before its
@@ -33,10 +46,26 @@ reload() {
   fi
 }
 
+# fail_off removes the drop-in a Collector that is not running would leave behind, so the deck's next restart
+# starts the agents with no OTEL_* variable, and stops the switch with one line naming the journal.
+fail_off() {
+  if [ -e "${dropin}" ]; then
+    rm -f "${dropin}"
+    reload
+  fi
+  echo "telemetry-switch: otelcol $1 (sudo journalctl -u otelcol -n 50 shows why); the deck's drop-in is removed, so telemetry stays off" >&2
+  exit 1
+}
+
 if [ -f "${key_file}" ]; then
   if ! sudo systemctl restart otelcol.service; then
-    echo "telemetry-switch: otelcol did not start (sudo journalctl -u otelcol shows why); the deck's drop-in is unchanged" >&2
-    exit 1
+    fail_off "did not start"
+  fi
+  if [ "${wait_seconds}" -gt 0 ]; then
+    sleep "${wait_seconds}"
+  fi
+  if ! sudo systemctl is-active --quiet otelcol.service; then
+    fail_off "started and did not stay up"
   fi
 
   mkdir -p "${dropin_dir}"
