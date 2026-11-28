@@ -22,8 +22,8 @@
 // credentials the visitor did not choose (issue #736: aws's keys, credentials
 // file, role and credentials endpoints, AWS_DATA_PATH's service models and its
 // pager; gcloud's credential file override, account, token and auth hosts, login
-// client, universe domain and interpreter; az's cloud definitions and managed
-// identity endpoints; the CA bundles, trust stores, pager and Python variables
+// client, universe domain and interpreter; az's cloud definitions, managed
+// identity endpoints and extension folder (AZURE_EXTENSION_DIR); the CA bundles, trust stores, pager and Python variables
 // (path, home, user base, inspect, startup file) any of them may read, in one
 // shared list; and, as defence in depth, the credentials the client libraries read
 // in any program a line runs beside a CLI: GOOGLE_APPLICATION_CREDENTIALS and

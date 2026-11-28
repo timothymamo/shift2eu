@@ -348,7 +348,10 @@ var cloudCLIs = []cloudCLI{{
 	// without the denied certificate path. The prefix match never makes
 	// AZURE_CLI_* cover the AZURE_CLIENT_ names, since a denied name matches only
 	// in full or followed by an underscore. AZURE_SUBSCRIPTION_ID stays open: it
-	// scopes a read as CLOUDSDK_CORE_PROJECT does. The variables any of the CLIs
+	// scopes a read as CLOUDSDK_CORE_PROJECT does. AZURE_EXTENSION_DIR is az's
+	// extension.dir setting, the folder az loads its Python extensions from, so a
+	// line that sets it makes az run code the line chose before the read runs
+	// (issue #736's review). The variables any of the CLIs
 	// may read, the Python and OpenSSL ones, are in deniedEverywhere.
 	deniedFlags: []string{"--body", "--headers", "--resource"},
 	deniedEnv: []deniedEnv{
@@ -360,6 +363,7 @@ var cloudCLIs = []cloudCLI{{
 		{variable: "AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", standsFor: "the connection verification the CLI otherwise makes"},
 		{variable: "AZURE_CLOUD_NAME", standsFor: "the active cloud, whose endpoints every read addresses"},
 		{variable: "AZURE_CONFIG_DIR", standsFor: "the endpoints and cached login of the config directory it names"},
+		{variable: "AZURE_EXTENSION_DIR", standsFor: "the extension.dir setting: the folder of Python extensions az loads"},
 		{variable: "AZURE_FEDERATED_TOKEN_FILE", standsFor: "the federated token azure-identity, in any program a line runs beside az, signs in with"},
 		{variable: "AZURE_PASSWORD", standsFor: "the password azure-identity, in any program a line runs beside az, signs in with"},
 		{variable: "AZURE_TENANT_ID", standsFor: "the tenant azure-identity, in any program a line runs beside az, signs in to"},
