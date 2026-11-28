@@ -133,20 +133,29 @@ exit 0
 `
 
 // answerCurl writes the answers every call of the fake curl gives from then on: the exit status and, on each
-// stream, the text to print there. An empty stream prints nothing, as an unset answer variable did before.
-// The answers are files in the record directory the fake curl was written with, never variables of its
-// environment, which the sender allow-lists (issue #743, point 4).
+// stream, the text to print there. An empty stream prints nothing, as an unset answer variable did before: its
+// answer file is removed rather than left alone, so a second call in one test that answers an empty stream does
+// not keep what the first one printed there (a missing file is the usual state of a stream no call has answered
+// yet, so os.ErrNotExist is no error). The status file is written on every call, so a status an earlier call set
+// can never outlive it. The answers are files in the record directory the fake curl was written with, never
+// variables of its environment, which the sender allow-lists (issue #743, point 4).
 func (h *notifyHarness) answerCurl(t *testing.T, status int, stdout, stderr string) {
 	t.Helper()
 
 	writeFileMode(t, filepath.Join(h.curlDir, "answer-status"), []byte(strconv.Itoa(status)), 0o600)
 
 	for name, text := range map[string]string{"answer-stdout": stdout, "answer-stderr": stderr} {
+		path := filepath.Join(h.curlDir, name)
+
 		if text == "" {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("clear the fake curl's stale %s %s: %v", name, path, err)
+			}
+
 			continue
 		}
 
-		writeFileMode(t, filepath.Join(h.curlDir, name), []byte(text+"\n"), 0o600)
+		writeFileMode(t, path, []byte(text+"\n"), 0o600)
 	}
 }
 
@@ -2244,8 +2253,10 @@ var notifyCurlHeldBack = []string{
 	"SHIFT2EU_SENTINEL",
 }
 
-// notifyCurlAllowed are the only names the sender may hand curl: where curl is (PATH) and the byte classification
-// the sender's own output needs (LC_ALL). Everything else, a proxy or a CA bundle included, is left behind.
+// notifyCurlAllowed are the only names the sender may hand curl: where curl is (PATH) and the locale that keeps
+// curl's own messages stable (LC_ALL=C, which the call sets for curl alone and never for its own output, which the
+// sender classifies with the LC_ALL it exports at the top of the script). Everything else, a proxy or a CA bundle
+// included, is left behind.
 var notifyCurlAllowed = []string{"LC_ALL", "PATH"}
 
 // notifyEnvCurlFormat is the fake curl of the environment test, written with the directory it records into for the
@@ -2346,10 +2357,10 @@ func TestNotifyCurlGetsAnAllowListedEnvironment(t *testing.T) {
 			outside, notifyCurlAllowed, names, stdout, stderr)
 	}
 
-	// The one name besides PATH that the sender's own output needs: without it the byte classification of a
-	// moment's text would follow the manager's locale, and a caller that dropped it would go unnoticed.
+	// The one name besides PATH the call carries: LC_ALL=C keeps curl's own messages stable, and a caller that
+	// dropped it would go unnoticed.
 	if !slices.Contains(names, "LC_ALL") {
-		t.Errorf("curl's environment holds no LC_ALL: the sender classifies its own output with LC_ALL=C, and the allow-listed environment it builds carries that one name besides PATH (issue #743)\nnames: %v\nstdout: %s\nstderr: %s",
+		t.Errorf("curl's environment holds no LC_ALL: the sender runs its one call as `env -i PATH=... LC_ALL=C curl`, and LC_ALL=C keeps curl's own messages stable (ADR 0051, issue #743)\nnames: %v\nstdout: %s\nstderr: %s",
 			names, stdout, stderr)
 	}
 }
