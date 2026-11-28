@@ -10,6 +10,7 @@
 package devenv_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -187,18 +188,33 @@ func TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 	// mode, and that it writes a temporary file beside the target and moves it into place.
 	script := telemetryKeyVMScript(t, sb)
 
-	for _, want := range []struct{ fragment, why string }{
-		{fragment: otelcolKeyFilePath, why: "the target the Collector's EnvironmentFile reads"},
-		{fragment: "root", why: "the owner that keeps the key out of the VM user's files"},
-		{fragment: otelcolSystemUser, why: "the group, the account the Collector runs as"},
-		{fragment: "0640", why: "the mode: the owner reads and writes, the group reads, no one else does"},
-		{fragment: "mktemp", why: "the temporary file, so a half-written key file never sits where the Collector reads"},
-		{fragment: "mv ", why: "the move of the temporary file into place"},
+	for _, want := range []struct {
+		fragments []string
+		why       string
+	}{
+		{fragments: []string{otelcolKeyFilePath}, why: "the target the Collector's EnvironmentFile reads"},
+		{
+			fragments: []string{"chown root:" + otelcolSystemUser, "install -o root -g " + otelcolSystemUser},
+			why:       "the owner and the group: root's, and the Collector's, which is what keeps the key out of the VM user's files and readable to the unit",
+		},
+		{
+			fragments: []string{"chmod 0640", "-m 0640"},
+			why:       "the mode: the owner reads and writes, the group reads, no one else does",
+		},
+		{fragments: []string{"mktemp"}, why: "the temporary file, so a half-written key file never sits where the Collector reads"},
 	} {
-		if !strings.Contains(script, want.fragment) {
-			t.Errorf("the script make %s sends the VM holds no %q (%s), so the key would land with the wrong owner, group or mode, or a failed write would leave a broken file where the Collector reads it (PRD #646 decision 5)\n%s",
-				telemetryKeyTarget, want.fragment, want.why, script)
+		if !slices.ContainsFunc(want.fragments, func(fragment string) bool { return strings.Contains(script, fragment) }) {
+			t.Errorf("the script make %s sends the VM holds none of %q (%s), so the key would land with the wrong owner, group or mode, or a failed write would leave a broken file where the Collector reads it (PRD #646 decision 5)\n%s",
+				telemetryKeyTarget, want.fragments, want.why, script)
 		}
+	}
+
+	// The move has to put the temporary file where the Collector reads: its target is the key file's path itself, or
+	// the variable the script assigns that path to. A move whose target is the folder, or another variable, leaves
+	// the key beside the file the unit's EnvironmentFile reads, and the Collector starts without one.
+	if !telemetryKeyMovedIntoPlace(script) {
+		t.Errorf("the script make %s sends the VM runs no `mv` whose target is the key file %s (the path itself, or a variable the script assigns it to), so the temporary file never lands where the Collector reads the key (PRD #646 decision 5)\n%s",
+			telemetryKeyTarget, otelcolKeyFilePath, script)
 	}
 
 	// The symlink refusal has to be a real test of the path, not the two letters in a message: `[ -L `, `[ ! -L `,
@@ -221,6 +237,61 @@ func TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 // `test -L <path>` or `test ! -L <path>`. The two letters alone are no such test: a message that names a symlink,
 // or an `ls -L`, would satisfy a search for them and the refusal would go untested.
 var telemetrySymlinkTest = regexp.MustCompile(`(\[[ \t]+!?[ \t]*-L[ \t]|test[ \t]+(![ \t]+)?-L[ \t])`)
+
+// telemetryKeyMove matches a shell `mv` call in the VM-side script, capturing the file it moves onto: the call's last
+// argument, with whatever quotes the script puts around it.
+var telemetryKeyMove = regexp.MustCompile(`(?:^|[\s;&|(])mv[ \t]+(?:-[A-Za-z]+[ \t]+)*\S+[ \t]+("[^"]+"|'[^']+'|[^ \t;&|)]+)`)
+
+// telemetryKeyAssignment matches a shell assignment in the VM-side script: the variable's name and its value, quoted or
+// bare. The script's own variables are how it spells the key file's path.
+var telemetryKeyAssignment = regexp.MustCompile(`(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^ \t;&|)]*)`)
+
+// telemetryKeyMovedIntoPlace reports whether the VM-side script moves its temporary file onto the key file: an `mv`
+// whose target is the key file's path itself, or a variable the script assigns that path to - `d=/etc/shift2eu` and
+// `f="$d/otelcol.env"` are the spelling the script uses. A target that resolves to anything else is no move into
+// place.
+func telemetryKeyMovedIntoPlace(script string) bool {
+	values := map[string]string{}
+
+	for _, match := range telemetryKeyAssignment.FindAllStringSubmatch(script, -1) {
+		values[match[1]] = match[2]
+	}
+
+	for _, match := range telemetryKeyMove.FindAllStringSubmatch(script, -1) {
+		if telemetryKeyExpanded(match[1], values) == otelcolKeyFilePath {
+			return true
+		}
+	}
+
+	return false
+}
+
+// telemetryKeyExpanded returns value without its quotes and with the variables the script assigns expanded, a few
+// rounds deep: the script spells the key file's path through its folder's variable, as a shell reads it.
+func telemetryKeyExpanded(value string, values map[string]string) string {
+	names := slices.Sorted(maps.Keys(values))
+
+	for range 8 {
+		grown := false
+
+		for _, name := range names {
+			for _, form := range []string{"${" + name + "}", "$" + name} {
+				if !strings.Contains(value, form) {
+					continue
+				}
+
+				value = strings.ReplaceAll(value, form, strings.Trim(values[name], `"'`))
+				grown = true
+			}
+		}
+
+		if !grown {
+			break
+		}
+	}
+
+	return strings.Trim(value, `"'`)
+}
 
 // telemetryKeyVMScript returns the text of the script make vm-telemetry-key hands the VM, from the argv the fake
 // limactl recorded.

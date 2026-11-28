@@ -17,6 +17,7 @@ package devenv_test
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"regexp"
 	"slices"
 	"strconv"
@@ -340,6 +341,24 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 				}
 			},
 			want: "0.0.0.0",
+		},
+		{
+			name: "the Collector's own metrics on an address that only starts like the loopback",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "service", "telemetry")["metrics"] = map[string]any{
+					"readers": []any{
+						map[string]any{"pull": map[string]any{"exporter": map[string]any{
+							"prometheus": map[string]any{"host": "127.0.0.10", "port": json.Number("8888")},
+						}}},
+						map[string]any{"push": map[string]any{"exporter": map[string]any{
+							"otlp_http": map[string]any{"endpoint": "127.0.0.10:8888"},
+						}}},
+					},
+				}
+			},
+			want: "127.0.0.10:8888",
 		},
 		{
 			name: "a log level below info",
@@ -791,7 +810,7 @@ func otelcolConfigFindings(cfg map[string]any, raw string) []string {
 				}
 
 				for _, address := range addresses {
-					if !strings.HasPrefix(address, "127.0.0.1") && address != "localhost" {
+					if host := otelcolListenHost(address); host != "127.0.0.1" && host != "localhost" {
 						add("service.telemetry.metrics listens on %q: the Collector's own metrics stay on 127.0.0.1 only", address)
 					}
 				}
@@ -1469,6 +1488,17 @@ func otelcolListenAddresses(value any) []string {
 	}
 
 	return addresses
+}
+
+// otelcolListenHost returns the host an address listens on: the part before the port when the address names one, and
+// the whole address otherwise, as a reader's host key names no port. The comparison is on the whole host, so
+// `127.0.0.10`, which a prefix check takes for the loopback, is another address.
+func otelcolListenHost(address string) string {
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		return host
+	}
+
+	return address
 }
 
 // otelcolUpsertAction reports whether action sets an attribute, as both the resource processor's upsert and its

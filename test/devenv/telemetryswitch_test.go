@@ -74,12 +74,19 @@ const telemetryJournalHint = "journalctl -u " + telemetryCollectorUnit
 // nothing more, so the marker must never reach its output or a call it makes.
 const telemetryKeyFileMarker = "the-key-files-content-must-never-be-read"
 
-// telemetryDropinForbidden is what the drop-in may never carry: the key, its header, and every content switch,
-// which would put prompts, responses, tool details or raw API bodies in the data Honeycomb receives.
-var telemetryDropinForbidden = []string{
+// telemetryKeyNames is what the drop-in may never carry: the key's variable, its header and the exporter's headers
+// variable. The drop-in is not secret - every agent reads it - so a value under any of these names would hand the key
+// to every agent (CLAUDE.md rule 3, PRD #646 decisions 4 and 5).
+var telemetryKeyNames = []string{
 	"HONEYCOMB",
 	"x-honeycomb-team",
 	"OTEL_EXPORTER_OTLP_HEADERS",
+}
+
+// telemetryContentSwitches is Claude Code's content switches, every one of them off by default: naming one anywhere in
+// the provisioning, the switch or the Collector's configuration sets it, and prompts, responses, tool details or raw
+// API bodies then reach Honeycomb (PRD #646's Privacy section).
+var telemetryContentSwitches = []string{
 	"OTEL_LOG_USER_PROMPTS",
 	"OTEL_LOG_ASSISTANT_RESPONSES",
 	"OTEL_LOG_TOOL_DETAILS",
@@ -87,6 +94,10 @@ var telemetryDropinForbidden = []string{
 	"OTEL_LOG_MANAGED_SETTINGS",
 	"OTEL_LOG_RAW_API_BODIES",
 }
+
+// telemetryDropinForbidden is what the drop-in may never carry: the key, its header, and every content switch,
+// which would put prompts, responses, tool details or raw API bodies in the data Honeycomb receives.
+var telemetryDropinForbidden = slices.Concat(telemetryKeyNames, telemetryContentSwitches)
 
 // telemetryFakeSudo stands in for the VM user's sudo: it records its argv and runs what it was given, so the
 // systemctl the script reaches through it is the fake below.
@@ -475,6 +486,23 @@ func telemetryDropinEnvironment(t *testing.T, body string) map[string]string {
 	return values
 }
 
+// telemetrySwitchFailure names the condition a case expects the switch to fail on, for the message that reports a run
+// which exited zero: the Collector's own validate refused the configuration, the restart that would have started the
+// unit failed, or the restart returned and the is-active after it answered that the Collector is not running. A case
+// that expects a failure names one of them; the last line is the message of a case that names none.
+func telemetrySwitchFailure(validateFails, restartFails, collectorDown bool) string {
+	switch {
+	case validateFails:
+		return "the Collector's own validate refused the configuration"
+	case restartFails:
+		return "the restart that would have started the Collector failed"
+	case collectorDown:
+		return "the Collector did not stay up (the is-active after the restart answered 3)"
+	}
+
+	return "the Collector never came up"
+}
+
 // TestTelemetrySwitchTurnsTheCollectorOnAndOff pins decision 4's one switch (PRD #646 M1.1): the key file's
 // presence starts or stops the Collector, writes or removes the daemon's drop-in, and reloads the user manager;
 // its absence does all of the opposite, so the deck and the agents start with no OTEL_* variable at all.
@@ -580,8 +608,8 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			if tc.wantFailure {
 				if err == nil {
-					t.Errorf("dev/telemetry-switch.sh exited zero although the Collector never came up (its is-active answered 3): %s\nstdout:\n%s\nstderr:\n%s",
-						tc.why, stdout, stderr)
+					t.Errorf("dev/telemetry-switch.sh exited zero although %s: %s\nstdout:\n%s\nstderr:\n%s",
+						telemetrySwitchFailure(tc.validateFails, tc.restartFails, tc.collectorDown), tc.why, stdout, stderr)
 				}
 			} else if err != nil {
 				t.Fatalf("dev/telemetry-switch.sh exited non-zero with %s: %v\n%s\n%s\n%s",
@@ -894,7 +922,7 @@ func TestTelemetryContentSwitchesStayUnset(t *testing.T) {
 	for _, file := range []string{limaTemplateRepoPath, telemetrySwitchScriptPath, otelcolConfigRepoPath} {
 		text := readRepoFile(t, file)
 
-		for _, name := range telemetryDropinForbidden[3:] {
+		for _, name := range telemetryContentSwitches {
 			if strings.Contains(text, name) {
 				t.Errorf("%s names %q: the content switches stay unset, so no prompt, response, tool argument or raw API body leaves the VM; the Collector's trim is the second fence, not a substitute (PRD #646's Privacy section)",
 					file, name)

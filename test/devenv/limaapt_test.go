@@ -234,16 +234,25 @@ func withoutComments(text string) string {
 }
 
 // shellCommentStart returns where the shell's comment on one line begins, or -1 when the line has none: the first #
-// that starts a word, which is what makes the rest of the line a comment. A # inside a word - ${PARAM_x#v}, or a
-// fragment of a URL - is part of the word and hides nothing; so is it after a character that ends the word without
-// whitespace, `;`, `&`, `|`, `(` or `)`, where the shell starts one.
+// that starts a word and stands outside a quoted string, which is what makes the rest of the line a comment. A #
+// inside a word - ${PARAM_x#v}, or a fragment of a URL - is part of the word and hides nothing; so is it after a
+// character that ends the word without whitespace, `;`, `&`, `|`, `(` or `)`, where the shell starts one. A # inside
+// single or double quotes is a character of the string the shell reads, so `echo "a #b"` is all code.
+//
+// A quote that closes on another line is not tracked past the line's end: the caller hands one line at a time, as the
+// provisioning's comments are cut per line too.
 func shellCommentStart(line string) int {
-	for i := 0; i < len(line); i++ {
-		if line[i] != '#' {
-			continue
-		}
+	var quote byte
 
-		if i == 0 || strings.ContainsRune(" \t;&|()", rune(line[i-1])) {
+	for i := 0; i < len(line); i++ {
+		switch {
+		case quote != 0:
+			if line[i] == quote {
+				quote = 0
+			}
+		case line[i] == '\'' || line[i] == '"':
+			quote = line[i]
+		case line[i] == '#' && (i == 0 || strings.ContainsRune(" \t;&|()", rune(line[i-1]))):
 			return i
 		}
 	}
@@ -306,6 +315,26 @@ func TestShellCommentStart(t *testing.T) {
 		{
 			name: "a word holding a #", line: `curl https://example.com/x#fragment`, want: -1,
 			why: "a URL's fragment is no comment",
+		},
+		{
+			name: "a # inside a double-quoted string", line: `echo "a #b"`, want: -1,
+			why: "the shell reads the # of a quoted string as one of its characters, so the line is all code",
+		},
+		{
+			name: "a # inside a single-quoted string", line: `echo 'a #b'`, want: -1,
+			why: "single quotes hold a # as double quotes do",
+		},
+		{
+			name: "a # inside a quoted string that follows a word", line: `echo "a #b" #c`, want: 12,
+			why: "the # of the string stays code, and the # after the closing quote and a space starts a comment",
+		},
+		{
+			name: "a # after a closing double quote and a space", line: `echo "a" #b`, want: 9,
+			why: "the string ends at its closing quote, so the # the space introduces is a comment",
+		},
+		{
+			name: "a # after a closing single quote and a space", line: `echo 'a' #b`, want: 9,
+			why: "single quotes close the way double quotes do, so the comment after them begins at its #",
 		},
 	}
 
