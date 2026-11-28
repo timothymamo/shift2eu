@@ -956,7 +956,10 @@ environment at run time); `make vm-up`'s `limactl start` and `limactl shell --st
 agent running, also run without the default `VM_ENV` credentials. The background refresh
 `make agents-token-refresh-start` starts runs without the default `VM_ENV` credentials,
 `CLAUDE_CODE_OAUTH_TOKEN` and `DEEPSEEK_API_KEY` (a name a custom `VM_ENV` adds is not stripped), and
-without any `OP_*` variable: each process gets only what its work needs.
+without any `OP_*` variable, and so do `make agents-token` and `make agents-token-refresh`, whose script
+calls `limactl` itself and keeps the App's three variables, which it mints with: each process gets only what
+its work needs. When the `OP_` names cannot be read (`awk` fails), none of these commands runs: make says so on
+stderr and exits non-zero.
 
 **The `.envrc` guard** (issue #402). The host targets that load the credentials or the agents App's key,
 `make vm-env`, `vm-env-check`, `vm-up`, `vm-create`, `vm-init`, `agents-token`, `agents-token-refresh`,

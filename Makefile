@@ -424,7 +424,11 @@ endif
 # CLI's other credentials are OP_-prefixed too, and a later release may add a name, so OP_UNSET_ARGS reads the
 # names in the environment at run time (awk's ENVIRON, names only: no value is printed or passed on) and turns
 # each OP_ one into `-u NAME`: a prefix filter, not a fixed list. awk is in every POSIX system and in macOS.
-OP_UNSET_ARGS := $$(awk 'BEGIN { for (n in ENVIRON) if (n ~ /^OP_[A-Za-z0-9_]*$$/) print "-u", n }')
+# The filter fails closed: when awk cannot run, the expansion would be empty and every OP_ variable would pass,
+# so it prints one line on stderr and expands to `-u =` instead, which both GNU env and macOS env refuse (no
+# variable can be named =) before they run anything: the limactl call, or the script, never starts. Every user
+# runs it as an env argument (VM_SHELL_ENV, the agents-token* targets) or checks it first (the refresh start).
+OP_UNSET_ARGS := $$(awk 'BEGIN { for (n in ENVIRON) if (n ~ /^OP_[A-Za-z0-9_]*$$/) print "-u", n }' || { echo "make: refused: awk could not list the OP_ variables to drop, so the command that needs them dropped does not run (PRD 730 M1, ADR 0051)" >&2; echo "-u ="; })
 VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE $(OP_UNSET_ARGS)
 # What vm-up puts before $(VM_SHELL_ENV) on the two calls that start the VM, limactl start and limactl shell
 # --start: they leave Lima's host agent running on the Mac, and it needs neither default VM_ENV credential, which
@@ -1091,9 +1095,13 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # every agent in the VM could read it. The name read errs towards warning: it takes any line that assigns one of
 # those names after a non-name character (`GITHUB_TOKEN = x`, `declare -x GH_TOKEN=x`, a leading tab), but not
 # MY_GITHUB_TOKEN, and prints only the literal name. Either mode also removes every line of a 1Password variable,
-# any name starting with OP_ (the service account's token and any name a later CLI adds; not OPX_ or MY_OP_), read
-# the same way, and names each removed variable on stderr, never its value, saying to rotate the service account's
-# token (PRD #730 M1, AC2). The values travel on standard input, never on a
+# any name starting with OP_ (the service account's token and any name a later CLI adds; not OPX_ or MY_OP_), and
+# names each removed variable on stderr, never its value, saying to rotate the service account's token (PRD #730
+# M1, AC2). Unlike the GitHub token's, that name is read only at a line's start (^OP_...=), the anchor the merge's
+# drop uses, so the warning names exactly the OP_ lines the drop removes: a kept line whose value spells a
+# fragment such as abc/OP_x=y is never named, as no value fragment may reach the output nor a removal be claimed
+# that did not happen. A line that is no plain assignment (export OP_X=..., OP_X = ...) is still removed, by the
+# merge's drop of every such line or by the replace, and never named (a merge counts it). The values travel on standard input, never on a
 # command line (only the mode does), and the file is written to a temporary file beside daemon.env and moved
 # into place, mode 0600, so a failure never leaves half a file; a trap removes the temporary file if the
 # VM-side shell is interrupted, and a leftover of a killed run (a regular file) older than a minute or two (find
@@ -1144,8 +1152,8 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		removed= && opremoved= && if [ -f "$$f" ]; then \
 			found=$$(sed -n -E "s/^(.*[^A-Za-z0-9_])?($(github_token_names))[[:space:]]*=.*/\2/p" "$$f") || unreadable; \
 			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; \
-			opfound=$$(sed -n -E "s/^(.*[^A-Za-z0-9_])?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\2/p" "$$f") || unreadable; \
-			opremoved=$$(printf "%s\n" "$$opfound" | sort -u | paste -sd " " -) || exit 1; fi && \
+			opfound=$$(grep -a -E "^OP_[A-Za-z0-9_]*=" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
+			opremoved=$$(printf "%s\n" "$$opfound" | sed -n "s/=.*//p" | sort -u | paste -sd " " -) || exit 1; fi && \
 		dropped=0 && kept= && if [ "$$1" = merge ] && [ -f "$$f" ]; then \
 			total=$$(grep -a -c . "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			plain=$$(grep -a -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
@@ -1326,17 +1334,20 @@ AGENTS_SSH_CONFIG_USER = vm_user="$${SHIFT2EU_AGENTS_VM_SSH_USER:-$$(id -un)}"; 
 		echo "$@: SHIFT2EU_AGENTS_VM_SSH_USER must be letters, digits, ., _ and -, beginning with a letter, digit or _ (its value is not shown)" >&2; exit 1 ;; \
 	esac
 
+# agents-token and agents-token-refresh run the script without any OP_ variable, $(OP_UNSET_ARGS) (PRD #730 M1,
+# AC3): it calls limactl itself, with the environment it was given. They keep the App's three variables, which
+# the script mints with, so they use env $(OP_UNSET_ARGS), not $(VM_SHELL_ENV); env refuses a failed filter.
 .PHONY: agents-token
 agents-token: ## Mint one agents App installation token on the Mac and write it, and the bot identity, into the VM (host clone)
 	$(LIMA_INSTANCE_CHECK)
 	@$(AGENTS_ACCOUNT_CHECK); $(AGENTS_ACCOUNT_NO_MINT); \
-	exec dev/agents-app-token.sh mint
+	exec env $(OP_UNSET_ARGS) dev/agents-app-token.sh mint
 
 .PHONY: agents-token-refresh
 agents-token-refresh: ## Mint the agents App token now and again before each one expires, in the foreground, until stopped (host clone)
 	$(LIMA_INSTANCE_CHECK)
 	@$(AGENTS_ACCOUNT_CHECK); $(AGENTS_ACCOUNT_NO_MINT); \
-	exec dev/agents-app-token.sh refresh
+	exec env $(OP_UNSET_ARGS) dev/agents-app-token.sh refresh
 
 # Starts the refresh of this VM instance in the background unless one already runs: the one whose pid the
 # instance's lock holds (a refresh started by hand with make agents-token-refresh holds it too), or the one
@@ -1398,7 +1409,8 @@ agents-token-refresh-start: ## Start the agents App token refresh in the backgro
 	if [ -L "$$pid_file" ] || { [ -e "$$pid_file" ] && [ ! -f "$$pid_file" ]; }; then \
 		rm -f "$$pid_file" || { echo "agents-token-refresh-start: nothing was started: $$pid_file is no regular file and could not be removed; remove it by hand" >&2; exit 1; }; \
 	fi; \
-	env -u CLAUDE_CODE_OAUTH_TOKEN -u DEEPSEEK_API_KEY $(OP_UNSET_ARGS) nohup dev/agents-app-token.sh refresh </dev/null >>"$$log" 2>&1 & \
+	op_unset="$(OP_UNSET_ARGS)"; case "$$op_unset" in *=*) echo "agents-token-refresh-start: nothing was started" >&2; exit 1 ;; esac; \
+	env -u CLAUDE_CODE_OAUTH_TOKEN -u DEEPSEEK_API_KEY $$op_unset nohup dev/agents-app-token.sh refresh </dev/null >>"$$log" 2>&1 & \
 	pid="$$!"; \
 	pid_tmp="$$(umask 077 && mktemp "$$state/.agents-token-refresh-$$LIMA_INSTANCE.pid.XXXXXX")" && \
 		echo "$$pid" >"$$pid_tmp" && mv -f "$$pid_tmp" "$$pid_file" || \

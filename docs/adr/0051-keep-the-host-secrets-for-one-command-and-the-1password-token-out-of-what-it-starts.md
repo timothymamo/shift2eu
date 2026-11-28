@@ -114,6 +114,14 @@ the switch on the host) are milestone 2.
   when `op run` passes it on; Lima's host agent no longer holds the Claude token and the DeepSeek key either.
 - A new `OP_*` name needs no Makefile change. A host-side variable that starts with `OP_` but is no
   1Password variable is dropped from `limactl` too; nothing in Lima reads such a name.
+- The `OP_` filter fails closed: when `awk` cannot list the names, `OP_UNSET_ARGS` prints one line on stderr
+  and expands to `-u =`, which GNU and macOS `env` both refuse, so no `limactl` call and no token script runs;
+  `make agents-token-refresh-start` checks the expansion before it starts the refresher.
+- `make agents-token` and `make agents-token-refresh` run `dev/agents-app-token.sh` without any `OP_*`
+  variable, so the `limactl` the script calls itself gets none either; they keep the App's three variables,
+  which the script mints with.
+- The merge's warning reads an `OP_` name only at a line's start, the anchor of its drop, so it names exactly
+  the lines removed and never a fragment of a kept value.
 - `VM_START_ENV` names the two default credentials literally and must stay in step with `VM_ENV`'s default.
 - After a long 1Password outage past the Keychain soak, no run of the switch works until 1Password is back;
   the agents keep working, since the VM needs nothing from 1Password (PRD #730, An outage of 1Password).
