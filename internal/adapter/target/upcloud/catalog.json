@@ -288,6 +288,29 @@
       "storagePrices": [{ "amount": 0.0203, "currency": "EUR", "regions": [] }]
     },
     {
+      "name": "Managed OpenSearch",
+      "categories": ["search.opensearch"],
+      "capabilities": ["encryption-at-rest", "snapshots"],
+      "regions": ["de-fra1", "dk-cph1", "es-mad1", "fi-hel1", "fi-hel2", "nl-ams1", "pl-waw1", "se-sto1"],
+      "plans": [
+        { "name": "1x2xCPU-4GB-80GB", "vcpus": 2, "memoryGiB": 4, "storageGiB": 80, "prices": [{ "amount": 101.3889, "currency": "EUR", "regions": [] }] },
+        { "name": "1x2xCPU-8GB-160GB", "vcpus": 2, "memoryGiB": 8, "storageGiB": 160, "prices": [{ "amount": 152.0833, "currency": "EUR", "regions": [] }] }
+      ],
+      "storagePrices": []
+    },
+    {
+      "name": "Managed OpenSearch Multi-node",
+      "categories": ["search.opensearch"],
+      "capabilities": ["encryption-at-rest", "node-high-availability", "snapshots"],
+      "regions": ["de-fra1", "dk-cph1", "es-mad1", "fi-hel1", "fi-hel2", "nl-ams1", "pl-waw1", "se-sto1"],
+      "plans": [
+        { "name": "3x2xCPU-4GB-120GB", "vcpus": 2, "memoryGiB": 4, "storageGiB": 40, "prices": [{ "amount": 94.6296, "currency": "EUR", "regions": [] }] },
+        { "name": "3x2xCPU-8GB-240GB", "vcpus": 2, "memoryGiB": 8, "storageGiB": 80, "prices": [{ "amount": 135.1852, "currency": "EUR", "regions": [] }] },
+        { "name": "3x2xCPU-14GB-420GB", "vcpus": 2, "memoryGiB": 14, "storageGiB": 140, "prices": [{ "amount": 196.0185, "currency": "EUR", "regions": [] }] }
+      ],
+      "storagePrices": []
+    },
+    {
       "name": "Managed PostgreSQL",
       "categories": ["database.postgresql"],
       "capabilities": ["encryption-at-rest", "point-in-time-restore"],

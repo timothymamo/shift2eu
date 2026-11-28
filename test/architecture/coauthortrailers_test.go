@@ -430,9 +430,11 @@ func coAuthorNameScalar(num int, id, raw string) (string, error) {
 }
 
 // coAuthorQuotedNameScalar returns the name the quoted name: value raw reports,
-// read up to its real closing quote: in a single-quoted scalar ” is an escaped
-// quote, in a double-quoted one a backslash escapes the next character (the
-// caller refuses every backslash first). Nothing but white space may follow the
+// read up to its real closing quote: in a single-quoted scalar a doubled single
+// quote (one ' right after another; spelt out because gofmt turns the pair
+// into a typographic quote in a doc comment) is an escaped quote, in a
+// double-quoted one a backslash escapes the next character (the caller
+// refuses every backslash first). Nothing but white space may follow the
 // closing quote: `name: 'Co-author trailers' # 'x'` reports Co-author trailers,
 // while a reader that strips the first and last quote compares a name holding
 // the comment, which no rule refuses (issue #723, the auditor's finding L1).

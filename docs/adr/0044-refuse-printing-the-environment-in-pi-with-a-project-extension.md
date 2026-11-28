@@ -11,6 +11,8 @@
 - Amended: 2026-11-27, the tester's pi trusts no project and loads no discovered extension: only the
   installed refusal, the deck's own extension and the skills, by explicit paths (issue #702; see
   "Amendment: the tester loads no project extension and applies no trusted project setting")
+- Amended: 2026-11-28, the tester wrapper drops pi 1.7.0's `--agent-dir` as it drops `--session-dir`
+  (issue #732; see "Amendment: the tester's agent directory is the one the wrapper checks")
 
 ## Context
 
@@ -678,3 +680,61 @@ Consequences of this amendment:
   itself, so every pi bump rechecks `getDefaultSessionDirPath` in `dist/core/session-manager.js` against the
   wrapper, and the release that changes it updates the wrapper.
 - After the merge the maintainer runs `make vm-pi-tester` and checks that a tester pane starts and resumes.
+
+## Amendment: the tester's agent directory is the one the wrapper checks
+
+Amended 2026-11-28, issue #732, a follow-up to Renovate's PR #720 (pi 1.6.1 to 1.7.0). The amendments above
+were checked against pi 1.6.1's package. A read-only check of both published packages on 2026-11-28 (pi was
+neither installed nor run for it) found nothing open with 1.7.0 and the wrapper as it is, since the deck's
+tester command passes no `--agent-dir`: `--no-approve`, `--no-extensions`, `--extension`, `--skill` and
+`--session-dir` behave as described above, and
+`getDefaultSessionDirPath` in `dist/core/session-manager.js` builds the same `<agent dir>/sessions/--<P>--`,
+so the pinned session directory is still pi's own default. Where the text above says "pi 1.6.1", it holds for
+1.7.0 as well. The check found one new flag:
+
+- **`--agent-dir <dir>`.** `dist/cli/agent-dir-arg.js` (`takeAgentDirArg`, lines 19-37) reads, before the
+  first `--`, every exact `--agent-dir` with the next argument as its value; the last one wins, and a missing
+  or empty value is the error `--agent-dir requires a directory`, on which `dist/main.js` (lines 488-492)
+  exits 1. The value is then set as `PI_CODING_AGENT_DIR` (line 15, `resolve(expandTildePath(value))`),
+  overriding the environment. `--agent-dir=<dir>` is not recognised there; the main parser
+  (`dist/cli/args.js`, lines 278-281) treats it as an unknown flag.
+- **What it moves.** pi's agent directory, whose content pi always trusts: `settings.json`
+  (`shellCommandPrefix`, `npmCommand`, `packages`), `auth.json`, `models.json`, `SYSTEM.md`, the skills under
+  it, and the trust store (`trust.json`, `dist/core/trust-manager.js` lines 179-180).
+
+The gap: the wrapper's allow list already kept `PI_CODING_AGENT_DIR` out of pi's environment, so the
+environment could not move the agent directory. But a `--agent-dir` among the arguments the wrapper passes on
+would, and pi would then read its settings, auth, models and trust store from a directory the wrapper's
+agent-directory check (a real directory under `HOME`, reached through no link, physically outside the unit
+folder) never saw. The session pin still held, since the wrapper's `--session-dir` is explicit either way.
+
+Decision:
+
+- **A `--agent-dir` among the arguments is dropped, as `--session-dir` is.** `--agent-dir <value>` (both
+  words), `--agent-dir=<value>` and a bare `--agent-dir` as the last argument are removed with one stderr line
+  each (`pi-tester: argument --agent-dir dropped with its value: ...`); the same rule as for `--session-dir`
+  applies after a `--` and to one given as another option's value. The `=` form, which pi 1.7.0 does not read
+  as an agent directory, is dropped too to keep the rule simple, and a bare one, on which pi would exit 1, is
+  dropped alone. Every other argument (`--agent-directory=...` included) passes unchanged and in order. The
+  wrapper passes no `--agent-dir` itself: pi's agent directory stays `${HOME}/.pi/agent`, the one it checks.
+- The exec line is unchanged, so `dev/vm-pi-tester.sh`'s check of it is too.
+
+Alternatives considered for this amendment:
+
+- **Pass an explicit `--agent-dir ${HOME}/.pi/agent` first.** pi keeps the last one, so it would not hold on
+  its own, so the arguments would still have to be dropped, and it would only repeat what `HOME` already
+  gives; pi 1.6.1 has no such flag.
+- **Refuse a `--agent-dir` argument instead of dropping it.** As for `--approve` and `--session-dir`: it would
+  stop the tester for no protection the drop does not give.
+
+Consequences of this amendment:
+
+- Neither the environment nor the deck's command can move the tester's agent directory away from the one the
+  wrapper checks. Today `.dot-agent-deck.toml`'s tester command, pinned word for word by
+  `TestPiTesterCommandRunsTheLaunchWrapper`, is the only source of those arguments and passes no
+  `--agent-dir`, so nothing was open: this is defence in depth.
+- The same-uid limit stated above is unchanged: the agent directory itself stays writable by any process of
+  the VM's one user.
+- Every pi bump rechecks pi's command line for a new flag that sets trust, the agent directory or the session
+  directory, as this one did for 1.7.0.
+- After the merge the maintainer runs `make vm-pi-tester`.
