@@ -449,6 +449,9 @@ var publicVendorHosts = []string{
 	"spdx.dev",
 	"json-schema.org",
 	"claude.ai",
+	// The Telegram Bot API, the one endpoint of the dispatcher's notifier, which
+	// the dev VM's provisioning embeds (issue #644).
+	"api.telegram.org",
 }
 
 // fixtureHostnameProblems returns the problems hostnameProblems reports that

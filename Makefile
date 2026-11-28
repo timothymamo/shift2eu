@@ -168,7 +168,7 @@ REPO_ROOT := $(patsubst %/.git,%,$(shell git rev-parse --path-format=absolute --
 # worktree, git-hooks, ...) is the agents', runs in the workspace inside the VM and never reads these.
 HOST_TARGETS := agents-token agents-token-refresh agents-token-refresh-start agents-token-refresh-install \
 	agents-token-refresh-uninstall deck deck-restart gate-check vm-agents-token-ssh vm-agents-token-ssh-uninstall \
-	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-pi-tester vm-init vm-shell vm-stop vm-up
+	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-notify vm-notify-key vm-pi-tester vm-init vm-shell vm-stop vm-up
 HOST_WORKSPACE_REPO := $(abspath $(WORKSPACE_REPO))
 HOST_WORKSPACE      := $(patsubst %/,%,$(dir $(HOST_WORKSPACE_REPO)))
 HOST_REPO_NAME      := $(notdir $(HOST_WORKSPACE_REPO))
@@ -1877,6 +1877,58 @@ vm-pi-tester: ## Install the tester's root-owned launch wrapper and env-printing
 		echo "vm-pi-tester: the VM never said it installed in /usr/local/lib/shift2eu/pi-tester, so the installation went elsewhere or did not finish; run make vm-pi-tester again" >&2; \
 		exit 1; \
 	fi
+
+# The update step of the dispatcher's Telegram notifier (issue #644, ADR 0051): installs the host clone's
+# dev/notify.sh, root-owned, at /usr/local/lib/shift2eu/notify/notify.sh in the VM and its two user units
+# (shift2eu-notify.service and shift2eu-notify.timer) in /etc/systemd/user, where dev/lima.yaml installs them on a
+# new VM, and enables the timer for the VM user. The maintainer runs it after a merge that changes dev/notify.sh or
+# the units; agents never do. Like vm-pi-tester: the script (dev/vm-notify.sh) is generated first and sent over
+# limactl's standard input only when it is whole, the VM's output goes through $(VM_OUTPUT), and make fails unless
+# it holds "vm-notify: done". Safe to run again.
+.PHONY: vm-notify
+vm-notify: ## Install the dispatcher's root-owned Telegram notifier and its timer in the VM (after a merge that changes them)
+	$(LIMA_INSTANCE_CHECK)
+	@script="$$(dev/vm-notify.sh dev/notify.sh)" || exit 1; \
+	if [ "$$(printf '%s\n' "$$script" | tail -n 1)" != vm_notify ]; then \
+		echo "vm-notify: dev/vm-notify.sh printed no whole script (its last line is not vm_notify); nothing sent to the VM" >&2; \
+		exit 1; \
+	fi; \
+	out="$$(printf '%s\n' "$$script" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -s 2>&1)"; status=$$?; \
+	$(VM_OUTPUT); \
+	if ! printf '%s\n' "$$out" | grep -Fqx 'vm-notify: done'; then \
+		echo "vm-notify: the VM never printed vm-notify: done, so the installation may not have finished; run make vm-notify again" >&2; \
+		exit 1; \
+	fi
+
+# The notifier's Telegram pair (issue #644, ADR 0051): reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from its
+# environment on the Mac (the host clone's .envrc, the Keychain or an export: it only reads the two names) and
+# writes them to ~/.config/shift2eu-notify/telegram.env in the VM, mode 0600, never to daemon.env, which every agent
+# in the VM reads. It refuses, before any limactl call and saying "Nothing was written", a value that is unset,
+# empty or not of the shape the sender accepts (a token <digits>:<letters, digits, _ and ->, a chat id an optional
+# - and digits), and never shows a value. The values travel on standard input, never on a command line; the VM
+# side writes a temporary file beside the target with umask 077 and moves it into place, and refuses a target that
+# is a symlink or no regular file. It says which names it wrote; notify.sh test in the VM then checks them.
+.PHONY: vm-notify-key
+vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell into the notifier's file in the VM (refuses a missing or malformed one)
+	$(LIMA_INSTANCE_CHECK)
+	@token="$$(printenv TELEGRAM_BOT_TOKEN)"; chat="$$(printenv TELEGRAM_CHAT_ID)"; bad=; \
+	case "$$token" in (*[!0-9A-Za-z_:-]* | :* | *: | *:*:*) token=;; (*:*) case "$${token%%:*}" in (*[!0-9]*) token=;; esac;; (*) token=;; esac; \
+	case "$${chat#-}" in ('' | *[!0-9]*) chat=;; esac; \
+	[ -n "$$token" ] || bad=TELEGRAM_BOT_TOKEN; \
+	[ -n "$$chat" ] || bad="$${bad:+$$bad and }TELEGRAM_CHAT_ID"; \
+	if [ -n "$$bad" ]; then \
+		echo "vm-notify-key: $$bad not set, empty or not of its shape (a bot token is <digits>:<letters, digits, _ and ->, a chat id an optional - and digits; the value is not shown). Nothing was written: the VM's telegram.env is unchanged." >&2; \
+		exit 1; \
+	fi; \
+	printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$$token" "$$chat" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" \
+		sh -c 'umask 077 && d="$$HOME/.config/shift2eu-notify" && f="$$d/telegram.env" && \
+		t= && trap "rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
+		notregular() { echo "vm-notify-key: ~/.config/shift2eu-notify/telegram.env in the VM is not a regular file (a directory or a symlink). Nothing was written: remove it and run make vm-notify-key again." >&2; exit 1; } && \
+		mkdir -p "$$d" && if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
+		t="$$(mktemp "$$d/.telegram.env.XXXXXX")" && cat > "$$t" && chmod 600 "$$t" && \
+		if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
+		mv "$$t" "$$f" && t=' || exit 1; \
+	echo "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM (mode 0600, values not shown); check them with /usr/local/lib/shift2eu/notify/notify.sh test in the VM"
 
 # The VM side of the account mode (ADR 0031, update of 2026-11-19, 4): make vm-agents-token-ssh lets the
 # account's SSH key run one root-owned writer in the VM and nothing else, and pins the VM's host key for the
