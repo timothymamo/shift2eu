@@ -96,6 +96,7 @@ supersedes it.
 - [0048. Record global offerings in target snapshot format version 2, add network.dns, and keep every format version](adr/0048-record-global-offerings-in-target-snapshot-format-v2-and-add-network-dns.md)
 - [0049. Write the PDF report with a standard-library writer, the core fonts and visible escapes](adr/0049-write-the-pdf-report-with-a-standard-library-writer.md)
 - [0050. Run the co-author check from the base branch's workflow under pull_request_target](adr/0050-run-the-co-author-check-from-the-base-branch-under-pull-request-target.md)
+- [0051. Read the host's secrets for one command from 1Password and keep its token out of what that command starts](adr/0051-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)
 
 ## Writing a page
 
