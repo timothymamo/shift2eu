@@ -215,13 +215,18 @@ var cloudCLIs = []cloudCLI{{
 	// endpoint_url and ca_bundle settings of the config file it names. --profile
 	// runs another named profile, as gcloud's --configuration runs another
 	// configuration (issue #728): a profile can carry an endpoint_url, a ca_bundle
-	// and other settings that point the CLI elsewhere. The guide names neither the
-	// flag nor AWS_PROFILE, and the visitor's own default profile is nothing a
-	// check of the guide's text can see.
+	// and other settings that point the CLI elsewhere. The CLI reads AWS_PROFILE
+	// and AWS_DEFAULT_PROFILE (v1 documents it, v2 keeps it for compatibility) in
+	// the flag's place, and the prefix match does not make one cover the other.
+	// The inventory guide names neither the flag nor either variable (docker.md's
+	// `-e AWS_PROFILE` is outside this check, which reads only the inventory
+	// guide), and the visitor's own default profile is nothing a check of the
+	// guide's text can see.
 	deniedFlags: []string{"--ca-bundle", "--cli-input-json", "--cli-input-yaml", "--endpoint-url", "--no-verify-ssl", "--profile"},
 	deniedEnv: []deniedEnv{
 		{variable: "AWS_CA_BUNDLE", standsFor: "the --ca-bundle flag"},
 		{variable: "AWS_CONFIG_FILE", standsFor: "the endpoint_url and ca_bundle settings of the config file it names"},
+		{variable: "AWS_DEFAULT_PROFILE", standsFor: "the --profile flag"},
 		{variable: "AWS_ENDPOINT_URL", standsFor: "the --endpoint-url flag"},
 		{variable: "AWS_PROFILE", standsFor: "the --profile flag"},
 	},
