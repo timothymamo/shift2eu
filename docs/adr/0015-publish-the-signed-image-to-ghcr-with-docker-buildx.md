@@ -107,6 +107,21 @@ attestations, pushed to the registry beside the image.
   `.goreleaser.yaml` now stamps `.CommitDate` instead: both builds report the same date, and a rebuild
   of a tag reports the same date too. Tag-derived values reach the `run:` script through the step's
   `env:`, never through `${{ }}` inside the script.
+  *Amended 2026-11-28 (PRD #584 milestone 2, its decision 7, option (a), decided 2026-11-25):* `COMMIT`
+  is now the first 12 hex digits of the full hash, a fixed cut, on all three release binaries:
+  GoReleaser's archives stamp `{{ slice .FullCommit 0 12 }}` in place of `.ShortCommit`, the `image` job
+  computes `git rev-parse HEAD | cut -c1-12`, and the release's `site` job computes the same for the
+  WebAssembly module, which `ci/sitebuild` stamps (ADR 0035). Not `--short`, nor `--short=12`: git
+  treats the length as a minimum and lengthens the abbreviation when the clone holds an object with the
+  same prefix, so the result depends on which objects a clone holds, and the `site` job's depth-1
+  checkout holds far fewer than the `image` job's full clone. A cut of the full hash is the same string
+  in every checkout. The Makefile's `COMMIT` and `ci.yml`'s dry run keep `git rev-parse --short HEAD`:
+  neither builds a release binary, and nothing compares their stamp with a release's. The `verify` job
+  now also runs the `linux/amd64` archive's binary (checked first against the archive artifact's
+  `checksums.txt`, in a step with no token in its `env`) and fails unless its `shift2eu version` line is
+  identical to the signed image's, version, commit and date included; its permissions are unchanged.
+  Visible to users, and for the release notes: from this release on, `shift2eu version` (and the PDF's
+  footer) shows a 12-digit commit where earlier releases showed git's 7-digit abbreviation.
 - **No cache in.** No `cache-from`/`cache-to`: BuildKit on a fresh runner starts empty, as setup-go's
   `cache: false` does for the goreleaser job. The `Dockerfile`'s cache mounts live only for that build.
 - **Labels from the `Dockerfile` only.** `metadata-action`'s labels are not passed, so the
