@@ -136,19 +136,26 @@ import (
 //     AZURE_CLOUD_NAME and ARM_CLOUD_METADATA_URL, gcloud's universe domain), the
 //     CA trust a read checks its answer against (CURL_CA_BUNDLE, SSL_CERT_FILE,
 //     SSL_CERT_DIR), the programs and code a line runs without showing them
-//     (AWS_PAGER, PAGER, CLOUDSDK_PYTHON, PYTHONPATH, PYTHONSTARTUP), aws's
-//     AWS_DATA_PATH, whose service models can rename an operation, and, as defence
-//     in depth, GOOGLE_APPLICATION_CREDENTIALS, the application default credentials
-//     file the Google client libraries, and so any program a line runs beside
-//     gcloud, read (issue #736).
+//     (AWS_PAGER, PAGER, CLOUDSDK_PYTHON, PYTHONPATH, PYTHONHOME, PYTHONUSERBASE,
+//     PYTHONINSPECT, PYTHONSTARTUP), aws's AWS_DATA_PATH, whose service models can
+//     rename an operation, and, as defence in depth, the credentials the client
+//     libraries read in any program a line runs beside a CLI:
+//     GOOGLE_APPLICATION_CREDENTIALS, the Google client libraries' application
+//     default credentials file, and azure-identity's AZURE_AUTHORITY_HOST,
+//     AZURE_CLIENT_*, AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID, AZURE_USERNAME
+//     and AZURE_PASSWORD (issue #736). The variables any of the CLIs may read are
+//     in deniedEverywhere, the rest in their CLI's cloudCLIs entry.
+//   - Process-loader variables in general (LD_PRELOAD, DYLD_INSERT_LIBRARIES,
+//     BASH_ENV and the like) are outside this check, which reads the guide's cloud
+//     CLI lines, not how a shell or the dynamic loader starts a program.
 //   - Left open on purpose, the proxies: HTTPS_PROXY and HTTP_PROXY, and gcloud's
 //     CLOUDSDK_PROXY_* (proxy/address, proxy/type). A proxy cannot turn a read
 //     into a write, the guide's visitors run behind corporate proxies, and the CA
 //     trust a proxy would need to read the traffic is denied (REQUESTS_CA_BUNDLE,
 //     CURL_CA_BUNDLE, AWS_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR and gcloud's
 //     custom CA file).
-//   - Left open on purpose, CLOUDSDK_CORE_PROJECT: it scopes a read as AWS_REGION
-//     does and changes no credential or endpoint.
+//   - Left open on purpose, CLOUDSDK_CORE_PROJECT and az's AZURE_SUBSCRIPTION_ID:
+//     each scopes a read as AWS_REGION does and changes no credential or endpoint.
 //   - Left open on purpose, the variables that pick among AWS's own hosts:
 //     AWS_STS_REGIONAL_ENDPOINTS, AWS_USE_FIPS_ENDPOINT, AWS_USE_DUALSTACK_ENDPOINT,
 //     AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, AWS_ACCOUNT_ID and
@@ -156,10 +163,6 @@ import (
 //     custom endpoints off.
 //   - Left open on purpose, AWS_ROLE_SESSION_NAME: it labels an assumed role's
 //     session and names no principal of its own.
-//   - Left open on purpose, az's AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
-//     AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID and AZURE_FEDERATED_TOKEN_FILE:
-//     azure-identity's EnvironmentCredential reads them, and az's own login does
-//     not.
 //   - A redirect target: `> "$out/x.json"` holds no CLI's name, and a target that
 //     named one is read as a field like any other, not as the file shell writes.
 //   - CommonMark's indentation and info strings, read by the fence label guard: a
@@ -262,8 +265,9 @@ var cloudCLIs = []cloudCLI{{
 	// name credentials the visitor did not choose, so the reads run as another
 	// principal, in another account; AWS_DATA_PATH loads service models from a
 	// folder the line names, and a model can rename an operation, so a read path
-	// can make a call it does not show. AWS_PAGER and PAGER name the program the
-	// CLI pipes its output through, a program the line does not show. The prefix
+	// can make a call it does not show. AWS_PAGER names the program the CLI pipes
+	// its output through, a program the line does not show; PAGER, which the CLI
+	// reads where AWS_PAGER is unset, is in deniedEverywhere. The prefix
 	// match covers AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE and
 	// AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE.
 	deniedFlags: []string{"--ca-bundle", "--cli-input-json", "--cli-input-yaml", "--endpoint-url", "--no-verify-ssl", "--profile"},
@@ -286,7 +290,6 @@ var cloudCLIs = []cloudCLI{{
 		{variable: "AWS_SESSION_TOKEN", standsFor: "the aws_session_token setting of the credentials file"},
 		{variable: "AWS_SHARED_CREDENTIALS_FILE", standsFor: "the keys of the credentials file it names"},
 		{variable: "AWS_WEB_IDENTITY_TOKEN_FILE", standsFor: "the web_identity_token_file setting of a profile, the token the CLI assumes its role with"},
-		{variable: "PAGER", standsFor: "the program the CLI pipes its output through when neither AWS_PAGER nor cli_pager names one"},
 	},
 }, {
 	name: "az",
@@ -326,31 +329,36 @@ var cloudCLIs = []cloudCLI{{
 	// bundle. IDENTITY_ENDPOINT and IDENTITY_HEADER, and their older spellings
 	// MSI_ENDPOINT and MSI_SECRET, are the managed identity endpoint the CLI
 	// fetches its tokens from and the secret it presents there, so the reads run as
-	// that endpoint's principal. Four more hold for every CLI, since the matcher
-	// refuses a denied variable on every line whatever the CLI; they stand here,
-	// beside az's CA bundles, and are denied fail-closed even where a CLI may not
-	// read them: PYTHONPATH and PYTHONSTARTUP load code into a Python-based CLI
-	// before its read, and SSL_CERT_FILE and SSL_CERT_DIR are OpenSSL's default CA
-	// trust store. AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID,
-	// AZURE_SUBSCRIPTION_ID and AZURE_FEDERATED_TOKEN_FILE are left open on
-	// purpose: azure-identity's EnvironmentCredential reads them, and az's own
-	// login does not.
+	// that endpoint's principal. The AZURE_AUTHORITY_HOST, AZURE_CLIENT_*,
+	// AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID, AZURE_USERNAME and
+	// AZURE_PASSWORD set is denied as defence in depth, with
+	// GOOGLE_APPLICATION_CREDENTIALS's reasoning: az's own login does not read
+	// it, but azure-identity's EnvironmentCredential does, and so any program a
+	// line runs beside az. The prefix match never makes AZURE_CLI_* cover
+	// AZURE_CLIENT_*, since a denied name matches only in full or followed by an
+	// underscore. AZURE_SUBSCRIPTION_ID stays open: it scopes a read as
+	// CLOUDSDK_CORE_PROJECT does. The variables any of the CLIs may read, the
+	// Python and OpenSSL ones, are in deniedEverywhere.
 	deniedFlags: []string{"--body", "--headers", "--resource"},
 	deniedEnv: []deniedEnv{
 		{variable: "ARM_CLOUD_METADATA_URL", standsFor: "the cloud definitions the CLI loads, and with them the endpoints every read addresses"},
+		{variable: "AZURE_AUTHORITY_HOST", standsFor: "the login host azure-identity, in any program a line runs beside az, fetches its tokens from"},
+		{variable: "AZURE_CLIENT_CERTIFICATE_PATH", standsFor: "the certificate azure-identity, in any program a line runs beside az, signs in with"},
+		{variable: "AZURE_CLIENT_ID", standsFor: "the application azure-identity, in any program a line runs beside az, signs in as"},
+		{variable: "AZURE_CLIENT_SECRET", standsFor: "the secret azure-identity, in any program a line runs beside az, signs in with"},
 		{variable: "AZURE_CLI_DISABLE_CONNECTION_VERIFICATION", standsFor: "the connection verification the CLI otherwise makes"},
 		{variable: "AZURE_CLOUD_NAME", standsFor: "the active cloud, whose endpoints every read addresses"},
 		{variable: "AZURE_CONFIG_DIR", standsFor: "the endpoints and cached login of the config directory it names"},
+		{variable: "AZURE_FEDERATED_TOKEN_FILE", standsFor: "the federated token azure-identity, in any program a line runs beside az, signs in with"},
+		{variable: "AZURE_PASSWORD", standsFor: "the password azure-identity, in any program a line runs beside az, signs in with"},
+		{variable: "AZURE_TENANT_ID", standsFor: "the tenant azure-identity, in any program a line runs beside az, signs in to"},
+		{variable: "AZURE_USERNAME", standsFor: "the user azure-identity, in any program a line runs beside az, signs in as"},
 		{variable: "CURL_CA_BUNDLE", standsFor: "the CA bundle the CLI otherwise trusts, where REQUESTS_CA_BUNDLE is unset"},
 		{variable: "IDENTITY_ENDPOINT", standsFor: "the managed identity endpoint the CLI fetches its tokens from"},
 		{variable: "IDENTITY_HEADER", standsFor: "the secret the CLI presents to the managed identity endpoint for its tokens"},
 		{variable: "MSI_ENDPOINT", standsFor: "the managed identity endpoint the CLI fetches its tokens from, in its older spelling"},
 		{variable: "MSI_SECRET", standsFor: "the secret the CLI presents to the managed identity endpoint for its tokens, in its older spelling"},
-		{variable: "PYTHONPATH", standsFor: "the module search path of the Python the CLI runs on, whose code loads before the read"},
-		{variable: "PYTHONSTARTUP", standsFor: "the file Python runs at the start of an interactive session"},
 		{variable: "REQUESTS_CA_BUNDLE", standsFor: "the CA bundle the CLI otherwise trusts"},
-		{variable: "SSL_CERT_DIR", standsFor: "the directory of OpenSSL's default CA trust store"},
-		{variable: "SSL_CERT_FILE", standsFor: "the file of OpenSSL's default CA trust store"},
 	},
 }, {
 	name: "gcloud",
@@ -399,8 +407,9 @@ var cloudCLIs = []cloudCLI{{
 	// is built from, auth/token_host and auth/auth_host are where gcloud sends its
 	// refresh token and its login, and auth/client_id and auth/client_secret are
 	// the OAuth client of that login: each one decides whose answer a read trusts.
-	// CLOUDSDK_PYTHON is the interpreter gcloud runs, a program the line names.
-	// GOOGLE_APPLICATION_CREDENTIALS is denied as defence in depth: gcloud's own
+	// CLOUDSDK_PYTHON is the interpreter gcloud runs, a program the line names;
+	// the prefix match covers CLOUDSDK_PYTHON_ARGS and
+	// CLOUDSDK_PYTHON_SITEPACKAGES. GOOGLE_APPLICATION_CREDENTIALS is denied as defence in depth: gcloud's own
 	// commands do not run as application default credentials, but the Google
 	// client libraries, and so any program a line runs beside gcloud, read the
 	// file it names.
@@ -425,6 +434,29 @@ var cloudCLIs = []cloudCLI{{
 		{variable: "GOOGLE_APPLICATION_CREDENTIALS", standsFor: "the application default credentials file the Google client libraries, and so any program a line runs beside gcloud, read"},
 	},
 }}
+
+// deniedEverywhere are the variables no one CLI owns: the cloud CLIs may each read
+// them, and the matcher refuses a denied variable on every line whatever the CLI,
+// so they stand in one list whose refusal names no single CLI. az and gcloud run on
+// Python: PYTHONPATH, PYTHONHOME and PYTHONUSERBASE (whose site-packages' .pth
+// files run at start-up) load code of the line's choosing before the read, and
+// PYTHONINSPECT makes the run interactive, the one session where Python runs
+// PYTHONSTARTUP. No CLI here reads PYTHONSTARTUP on its own; it is denied
+// fail-closed, as the check cannot see from the text whether a session is
+// interactive. SSL_CERT_FILE and SSL_CERT_DIR are OpenSSL's default CA trust
+// store, and PAGER is the program aws, where AWS_PAGER and cli_pager are unset,
+// pipes its output through. Each one's standsFor says what it sets; the prefix
+// match holds here as in cloudCLIs.
+var deniedEverywhere = []deniedEnv{
+	{variable: "PAGER", standsFor: "the program a CLI pipes its output through when it names none of its own"},
+	{variable: "PYTHONHOME", standsFor: "the standard library of the Python a CLI runs on, which loads before the read"},
+	{variable: "PYTHONINSPECT", standsFor: "an interactive session after the Python a CLI runs on, the one session where Python runs PYTHONSTARTUP"},
+	{variable: "PYTHONPATH", standsFor: "the module search path of the Python a CLI runs on, whose code loads before the read"},
+	{variable: "PYTHONSTARTUP", standsFor: "the file Python runs at the start of an interactive session, denied fail-closed"},
+	{variable: "PYTHONUSERBASE", standsFor: "the user site-packages of the Python a CLI runs on, whose .pth files run before the read"},
+	{variable: "SSL_CERT_DIR", standsFor: "the directory of OpenSSL's default CA trust store"},
+	{variable: "SSL_CERT_FILE", standsFor: "the file of OpenSSL's default CA trust store"},
+}
 
 // cloudCLI is one of the cloud CLIs the guide runs.
 type cloudCLI struct {
@@ -459,6 +491,12 @@ type deniedEnv struct {
 	// auth/disable_ssl_validation property`), so the refusal calls nothing a flag
 	// the CLI has none of.
 	standsFor string
+}
+
+// names reports whether a field's name is the variable or one of its per-service
+// spellings: the name in full, or the name and an underscore before more.
+func (d deniedEnv) names(name string) bool {
+	return name == d.variable || strings.HasPrefix(name, d.variable+"_")
 }
 
 // cloudCLIByName returns the CLI the name stands for, and whether there is one. It
@@ -590,9 +628,15 @@ func deniedToken(file string, line logicalLine) (problem string, denied, truncat
 			}
 
 			for _, denied := range cli.deniedEnv {
-				if name == denied.variable || strings.HasPrefix(name, denied.variable+"_") {
+				if denied.names(name) {
 					return environmentRefusal(file, line.number, name, denied.standsFor, line.text, cli), true, false
 				}
+			}
+		}
+
+		for _, denied := range deniedEverywhere {
+			if denied.names(name) {
+				return sharedEnvironmentRefusal(file, line.number, name, denied.standsFor, line.text), true, false
 			}
 		}
 	}
@@ -1900,6 +1944,39 @@ func TestDeniedVariablesNameWhatTheyStandFor(t *testing.T) {
 			}
 		}
 	}
+
+	// The shared list names what each variable sets, calls nothing a flag, names no
+	// single CLI's reference, and holds no variable a CLI's own list holds too, in
+	// full or by the prefix match, so a variable has one refusal.
+	for _, denied := range deniedEverywhere {
+		if denied.standsFor == "" {
+			t.Errorf("deniedEverywhere's %s sets nothing, want what it sets", denied.variable)
+
+			continue
+		}
+
+		message := sharedEnvironmentRefusal(inventoryGuidePath, 1, denied.variable, denied.standsFor, "export "+denied.variable+"=./x")
+
+		if !strings.Contains(message, "sets "+denied.standsFor) {
+			t.Errorf("the refusal of %s is %q, want it to name what the variable sets", denied.variable, message)
+		}
+
+		if strings.Contains(message, "flag") {
+			t.Errorf("the refusal of %s is %q, want it to call nothing a flag", denied.variable, message)
+		}
+
+		for _, cli := range cloudCLIs {
+			if strings.Contains(message, cli.reference) {
+				t.Errorf("the refusal of %s is %q, want no single CLI's reference: %s's is %s", denied.variable, message, cli.name, cli.reference)
+			}
+
+			for _, own := range cli.deniedEnv {
+				if own.names(denied.variable) || denied.names(own.variable) {
+					t.Errorf("deniedEverywhere's %s and %s's %s overlap, want each variable in one list", denied.variable, cli.name, own.variable)
+				}
+			}
+		}
+	}
 }
 
 // TestCloudReadDecisions pins the decision each CLI's read commands decide: the
@@ -2177,6 +2254,14 @@ func deniedFlagRefusal(file string, number int, flag, text string, cli cloudCLI)
 func environmentRefusal(file string, number int, variable, standsFor, text string, cli cloudCLI) string {
 	return fmt.Sprintf("%s:%d: %s is a variable %s reads in the place of %s, and a denied variable is refused wherever it stands, whether or not its line names the CLI, so the line %q is no read the guide may name (CLAUDE.md rule 1); cloudCLIs lists the read commands of %s, the variables it denies and their reference at %s",
 		file, number, variable, cli.name, standsFor, text, cli.name, cli.reference)
+}
+
+// sharedEnvironmentRefusal is the problem a line that sets a variable of
+// deniedEverywhere gets: the cloud CLIs may each read it, so the refusal names no
+// single CLI and no CLI's reference.
+func sharedEnvironmentRefusal(file string, number int, variable, standsFor, text string) string {
+	return fmt.Sprintf("%s:%d: %s is a variable the cloud CLIs may read, and it sets %s; a denied variable is refused wherever it stands, whether or not its line names a CLI, so the line %q is no read the guide may name (CLAUDE.md rule 1); deniedEverywhere lists the variables denied for every CLI and why",
+		file, number, variable, standsFor, text)
 }
 
 // subcommandPath returns the words of a sequence that name its command groups and
