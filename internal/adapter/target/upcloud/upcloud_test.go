@@ -14,7 +14,11 @@
 // 2-node tier), network.loadbalancer (unpriced, with neither udp nor ipv6, and a
 // Production tier that adds node-high-availability) and
 // storage.file (an NFS share and its encrypted variant, priced the GiB-month), and
-// it serves no MongoDB, topic, serverless container or registry. The snapshot document format
+// it serves no MongoDB, topic, serverless container or registry. Since PRD #571
+// milestone 6 it also serves search.opensearch: *Managed OpenSearch*, the 1-node
+// Development plans, and *Managed OpenSearch Multi-node*, the 3-node Business
+// ones, which adds node-high-availability; it still serves no messaging.kafka,
+// because UpCloud runs no Kafka. The snapshot document format
 // itself, its strictness, its errors and the SOURCES.md rule are pinned once, in
 // the shared reader's own tests (internal/adapter/target/snapshot). It is
 // black-box: only the package's exported API is used.
@@ -101,6 +105,7 @@ func TestCatalogContract(t *testing.T) {
 			taxonomy.CacheRedis,
 			taxonomy.NetworkLoadBalancer,
 			taxonomy.StorageFile,
+			taxonomy.SearchOpenSearch,
 		},
 	})
 }
@@ -179,23 +184,27 @@ func TestCatalogPlansAndPrices(t *testing.T) {
 	}
 
 	// planCategories are the categories PRD #190 prices by plan: a server or a
-	// managed cluster runs on one, so does a managed database node, and so does a
-	// cache node (PRD #552, ADR 0046). UpCloud sells no bare metal, so
-	// compute.baremetal is absent (ADR 0023). A database or cache plan's price is
-	// the price of one node, because ADR 0025 counts nodes in size.count and the
-	// estimate multiplies the plan price by it.
+	// managed cluster runs on one, so does a managed database node, so does a
+	// cache node (PRD #552, ADR 0046), and so does an OpenSearch data node (PRD
+	// #571, ADR 0047). UpCloud sells no bare metal, so compute.baremetal is absent
+	// (ADR 0023). A database, cache or search plan's price is the price of one
+	// node, because ADR 0025 counts nodes in size.count and the estimate
+	// multiplies the plan price by it.
 	planCategories := []taxonomy.Category{
 		taxonomy.ComputeVM,
 		taxonomy.KubernetesManaged,
 		taxonomy.DatabasePostgreSQL,
 		taxonomy.DatabaseMySQL,
 		taxonomy.CacheRedis,
+		taxonomy.SearchOpenSearch,
 	}
 
 	// storageCategories are the categories PRD #190 prices per GiB of storage
 	// kept: block volumes, objects, a file share (PRD #552) and the storage a
 	// managed database uses. Valkey sells no storage volume, so its offerings are
-	// not one of them.
+	// not one of them, and neither is OpenSearch's: UpCloud bundles the storage
+	// into each plan and publishes no per-GiB price for more, so an OpenSearch
+	// offering is priced by plan alone (PRD #571 milestone 6).
 	storageCategories := []taxonomy.Category{
 		taxonomy.StorageBlock,
 		taxonomy.StorageObject,
@@ -510,6 +519,13 @@ func fileStorageZones() []string {
 	return []string{"de-fra1", "dk-cph1", "fi-hel1", "fi-hel2", "nl-ams1", "se-sto1"}
 }
 
+// The OpenSearch offerings' names, as the snapshot writes them, shared by the
+// tests PRD #571 milestone 6 adds.
+const (
+	managedOpenSearchName   = "Managed OpenSearch"
+	openSearchMultiNodeName = "Managed OpenSearch Multi-node"
+)
+
 // TestNewCategoryOfferingPrices pins PRD #552 milestone 7 on the embedded
 // snapshot: the offerings the three new categories gain, the zones each is
 // available in, and the plans and prices UpCloud publishes for them.
@@ -527,6 +543,14 @@ func fileStorageZones() []string {
 // high-availability cluster and its rolling updates justify, gives the product a
 // Production tier variant and leaves D4's pricing half alone, so the estimate of
 // a load balancer stays "not priced" rather than zero.
+//
+// PRD #571 milestone 6 adds the two OpenSearch offerings the subtests below pin:
+// the pricing page's "Search and analytics" tabs, read 2026-11-27, with
+// *Managed OpenSearch* selling the Development table's 1-node plans and *Managed
+// OpenSearch Multi-node* the Business table's 3-node ones. The 6- to 15-node
+// Business plans and the Premium tab are not plans of the snapshot: their node
+// counts are not catalog fields a resource could prefer them by (ADR 0011), and
+// SOURCES.md records that.
 func TestNewCategoryOfferingPrices(t *testing.T) {
 	t.Parallel()
 
@@ -538,7 +562,9 @@ func TestNewCategoryOfferingPrices(t *testing.T) {
 		// Both Valkey tiers and both load balancer offerings are available in every
 		// declared EU zone, the Production variant included: a tier adds nodes, not
 		// data centres; File Storage is not in Madrid or Warsaw yet (its
-		// availability page marks those two unavailable).
+		// availability page marks those two unavailable), and both OpenSearch tiers
+		// are in all eight, the availability page listing the product's zones with
+		// no per-plan caveat.
 		tests := []struct {
 			offering string
 			want     []string
@@ -549,6 +575,8 @@ func TestNewCategoryOfferingPrices(t *testing.T) {
 			{offering: loadBalancerProductionName, want: wantRegions()},
 			{offering: fileStorageName, want: fileStorageZones()},
 			{offering: fileEncryptedName, want: fileStorageZones()},
+			{offering: managedOpenSearchName, want: wantRegions()},
+			{offering: openSearchMultiNodeName, want: wantRegions()},
 		}
 
 		for _, tc := range tests {
@@ -640,19 +668,101 @@ func TestNewCategoryOfferingPrices(t *testing.T) {
 		}
 	})
 
-	t.Run("valkey plan counts", func(t *testing.T) {
+	t.Run("opensearch plans", func(t *testing.T) {
 		t.Parallel()
 
-		// The plans subtest walks the plans the table names, so a plan present in
-		// the snapshot and absent here would go unnoticed: pin each offering's
-		// count too, 8 on the 1-node offering and the seven 2-node plans on the
-		// multi-node tier (decision D1).
+		// UpCloud bundles the storage into an OpenSearch plan, so a plan carries the
+		// storage its page price covers, and the page's figure is the tier's total:
+		// 120, 240 and 420 GiB for a three-node Business plan, 40, 80 and 140 GiB a
+		// node. The snapshot records it per node, the way ADR 0025 counts a
+		// cluster's nodes in size.count and the estimate prices the storage above
+		// the included figure per node. Cores and memory are per node, as for
+		// Valkey, and the stored price is the price of one node: the Development
+		// table's monthly price × 730 / 720 for the 1-node tier, the Business
+		// table's whole-service price ÷ 3 × 730 / 720 for the 3-node one, rounded
+		// once (ADR 0024). The plan names are UpCloud's own identifiers, node count
+		// first and the tier's total storage last; the configurations page's
+		// backup-days suffix (`-1D`, `-3D`) is not part of the name, because backup
+		// retention is no catalog field.
+		tests := []struct {
+			name               string
+			offering           string
+			plan               string
+			wantVCPUs          int64
+			wantMemoryMilliGiB int64
+			wantStorageGiB     int64
+			wantAmount         catalog.Amount
+		}{
+			// Managed OpenSearch: the Development table's 1-node monthly price × 730 / 720.
+			{name: "managed-opensearch/1x2xCPU-4GB-80GB", offering: managedOpenSearchName, plan: "1x2xCPU-4GB-80GB", wantVCPUs: 2, wantMemoryMilliGiB: 4_000, wantStorageGiB: 80, wantAmount: catalog.Amount(1_013_889)},
+			{name: "managed-opensearch/1x2xCPU-8GB-160GB", offering: managedOpenSearchName, plan: "1x2xCPU-8GB-160GB", wantVCPUs: 2, wantMemoryMilliGiB: 8_000, wantStorageGiB: 160, wantAmount: catalog.Amount(1_520_833)},
+			// Managed OpenSearch Multi-node: the Business 3-node table's whole-service price ÷ 3 × 730 / 720, per node, rounded once.
+			{name: "managed-opensearch-multi-node/3x2xCPU-4GB-120GB", offering: openSearchMultiNodeName, plan: "3x2xCPU-4GB-120GB", wantVCPUs: 2, wantMemoryMilliGiB: 4_000, wantStorageGiB: 40, wantAmount: catalog.Amount(946_296)},
+			{name: "managed-opensearch-multi-node/3x2xCPU-8GB-240GB", offering: openSearchMultiNodeName, plan: "3x2xCPU-8GB-240GB", wantVCPUs: 2, wantMemoryMilliGiB: 8_000, wantStorageGiB: 80, wantAmount: catalog.Amount(1_351_852)},
+			{name: "managed-opensearch-multi-node/3x2xCPU-14GB-420GB", offering: openSearchMultiNodeName, plan: "3x2xCPU-14GB-420GB", wantVCPUs: 2, wantMemoryMilliGiB: 14_000, wantStorageGiB: 140, wantAmount: catalog.Amount(1_960_185)},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				o := offeringNamed(t, cat, tc.offering)
+				p := planNamed(t, o, tc.plan)
+
+				if p.VCPUs != tc.wantVCPUs {
+					t.Errorf("offering %s plan %s vCPUs = %d, want %d: the pricing page's cores column, per node",
+						text.Quote(o.Name), text.Quote(p.Name), p.VCPUs, tc.wantVCPUs)
+				}
+
+				if p.MemoryMilliGiB != tc.wantMemoryMilliGiB {
+					t.Errorf("offering %s plan %s memory = %d thousandths of a GiB, want %d: the page's memory column, per node",
+						text.Quote(o.Name), text.Quote(p.Name), p.MemoryMilliGiB, tc.wantMemoryMilliGiB)
+				}
+
+				// The page's storage column is the tier's total; per node it is that
+				// figure ÷ the tier's nodes, which is the figure the estimate compares a
+				// resource's per-node storage against.
+				if p.IncludedStorageGiB != tc.wantStorageGiB {
+					t.Errorf("offering %s plan %s included storage = %d GiB, want %d: the page's storage column ÷ the tier's nodes",
+						text.Quote(o.Name), text.Quote(p.Name), p.IncludedStorageGiB, tc.wantStorageGiB)
+				}
+
+				for _, region := range o.Regions {
+					got, ok := o.PlanPrice(tc.plan, region)
+					if !ok {
+						t.Errorf("offering %s lists no price for plan %s in zone %s, want %s a month",
+							text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), tc.wantAmount)
+
+						continue
+					}
+
+					if got != tc.wantAmount {
+						t.Errorf("offering %s plan %s price in zone %s = %s, want %s: the page's monthly price of one node × 730 / 720, the whole-service price ÷ the tier's nodes first for the 3-node one",
+							text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), got, tc.wantAmount)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("plan counts", func(t *testing.T) {
+		t.Parallel()
+
+		// The plans subtests walk the plans their tables name, so a plan present in
+		// the snapshot and absent here would go unnoticed: pin each offering's count
+		// too, 8 on the 1-node Valkey offering and the seven 2-node plans on its
+		// multi-node tier (decision D1), the two Development plans on *Managed
+		// OpenSearch* and the three 3-node Business plans on *Managed OpenSearch
+		// Multi-node* (PRD #571 milestone 6: the 6- to 15-node plans and the
+		// Premium tab are left out).
 		tests := []struct {
 			offering string
 			want     int
 		}{
 			{offering: managedValkeyName, want: 8},
 			{offering: valkeyMultiNodeName, want: 7},
+			{offering: managedOpenSearchName, want: 2},
+			{offering: openSearchMultiNodeName, want: 3},
 		}
 
 		for _, tc := range tests {
@@ -758,6 +868,13 @@ func TestNewCategoryOfferingPrices(t *testing.T) {
 		// runs a high-availability cluster of several nodes and updates it as
 		// rolling updates, so node-high-availability lives on the Production
 		// variant alone (decision D4, reversed by the maintainer on 2026-11-27).
+		// OpenSearch (PRD #571 milestone 6) states encryption at rest with LUKS for
+		// instances and backups and hourly and daily backups on every plan, so both
+		// tiers list encryption-at-rest and snapshots; the multi-node tier alone
+		// lists node-high-availability, because UpCloud places its nodes on
+		// physically separated hosts and fails over automatically in "all plans"
+		// whose tier has more than one node. Neither lists point-in-time-restore:
+		// the backups page says there is none.
 		tests := []struct {
 			offering string
 			want     []taxonomy.Capability
@@ -768,6 +885,8 @@ func TestNewCategoryOfferingPrices(t *testing.T) {
 			{offering: valkeyMultiNodeName, want: []taxonomy.Capability{taxonomy.EncryptionAtRest, taxonomy.NodeHighAvailability, taxonomy.Snapshots}},
 			{offering: fileStorageName, want: nil},
 			{offering: fileEncryptedName, want: []taxonomy.Capability{taxonomy.EncryptionAtRest}},
+			{offering: managedOpenSearchName, want: []taxonomy.Capability{taxonomy.EncryptionAtRest, taxonomy.Snapshots}},
+			{offering: openSearchMultiNodeName, want: []taxonomy.Capability{taxonomy.EncryptionAtRest, taxonomy.NodeHighAvailability, taxonomy.Snapshots}},
 		}
 
 		for _, tc := range tests {
@@ -818,10 +937,10 @@ func planNames(plans []catalog.Plan) string {
 // TestCatalogPlanBillingCapHours pins ADR 0029's data: UpCloud bills Cloud
 // Servers and Kubernetes nodes by the hour, capped at 672 hours (24 h × 28 days)
 // a month, so the three offerings whose plans are server or node plans carry
-// that cap. Its databases, Valkey, block storage, object storage and File Storage
-// are charged by the hour with no cap, their monthly figures being for a 30-day,
-// 730-hour month, so they carry none. The map names every offering, so a refresh
-// that adds one cannot slip past the rule.
+// that cap. Its databases, Valkey, OpenSearch, block storage, object storage and
+// File Storage are charged by the hour with no cap, their monthly figures being
+// for a 30-day, 730-hour month, so they carry none. The map names every offering,
+// so a refresh that adds one cannot slip past the rule.
 func TestCatalogPlanBillingCapHours(t *testing.T) {
 	t.Parallel()
 
@@ -842,6 +961,8 @@ func TestCatalogPlanBillingCapHours(t *testing.T) {
 		"Managed Load Balancer Production": 0,
 		"File Storage":                     0,
 		"File Storage Encrypted":           0,
+		"Managed OpenSearch":               0,
+		"Managed OpenSearch Multi-node":    0,
 	}
 
 	offerings := catalogOf(t).Offerings()
@@ -1079,6 +1200,148 @@ func TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 
 			// The plan is the whole estimate: a Valkey plan includes no storage
 			// and neither tier charges a fixed monthly fee.
+			if diff := cmp.Diff(estimate.Breakdown{Plan: want}, got.Breakdown); diff != "" {
+				t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog pins what PRD #571
+// milestone 6's two OpenSearch tiers do to an estimate on the embedded snapshot,
+// the way TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog pins decision D6
+// for Valkey. A search cluster that needs no capability is direct on both tiers,
+// so mapping names *Managed OpenSearch* as the best offering (the tie breaks by
+// name), while estimate.For prices the cheapest covering plan among all the tied
+// candidates. Every Business plan's per-node price is below the Development
+// plan of the same memory -- 3 x 4 GiB is 280 EUR a month against 100 EUR for
+// one node, and 3 x 8 GiB is 400 against 150 -- so the estimate always lands on
+// *Managed OpenSearch Multi-node* and charges the count at that per-node price:
+// a three-node cluster is priced within a few percent of UpCloud's own figure,
+// but a one-node cluster, or one that gives no count, is priced at a 3-node
+// tier's per-node price, 11.1% below its Development plan (135.1852 against
+// 152.0833 at 8 GiB). The snapshot keeps the real UpCloud prices rather than
+// dropping the Business plans the Development ones undercut at one node, as
+// decision D6 chose for Valkey; changing that needs the maintainer's decision on
+// issue #558, and this test pins the under-estimate rather than a fix.
+func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	// The per-node price of `3x2xCPU-8GB-240GB`: the pricing page's EUR 400 a
+	// month for the whole three-node service / 3 x 730 / 720, rounded once, and
+	// the Development `1x2xCPU-8GB-160GB` plan it undercuts.
+	const (
+		multiNodePlan   = "3x2xCPU-8GB-240GB"
+		singleNodePlan  = "1x2xCPU-8GB-160GB"
+		perNodeAmount   = catalog.Amount(1_351_852)
+		singleNodePrice = catalog.Amount(1_520_833)
+	)
+
+	// The tie is broken by price, not by plan name: the Development plan, which
+	// the tier matching prefers (*Managed OpenSearch* comes first by name), costs
+	// 152.0833 a node against the Business tier's 135.1852. If a refresh flipped
+	// them, the estimates below would move to the Development plan and this test
+	// would read as a wrong expectation rather than a changed tie.
+	singleNode := offeringNamed(t, cat, managedOpenSearchName)
+
+	if got, ok := singleNode.PlanPrice(singleNodePlan, region); !ok || got != singleNodePrice {
+		t.Fatalf("offering %s lists plan %s at %s in zone %s, want %s: the dearer of the two tied 8 GiB candidates",
+			text.Quote(singleNode.Name), text.Quote(singleNodePlan), got, text.Quote(region), singleNodePrice)
+	}
+
+	tests := []struct {
+		name       string
+		count      int
+		wantAmount catalog.Amount
+	}{
+		{
+			// The under-estimate: one data node priced at the per-node price of
+			// the three-node tier, 11.1% below the Development plan UpCloud
+			// would sell a single-node cluster on.
+			name:       "count 1 takes the multi-node per-node price, not the 1-node plan's 152.0833",
+			count:      1,
+			wantAmount: perNodeAmount,
+		},
+		{
+			// ADR 0025's rule: the estimate multiplies the per-node price by the
+			// count, so three nodes cost three times it, which is the Business
+			// plan UpCloud sells them on.
+			name:       "count 3 is three times that per-node price",
+			count:      3,
+			wantAmount: perNodeAmount * 3,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Two cores and 8 GiB a data node, which both tiers cover, and 80 GiB
+			// of storage a node, the Development plan's own included figure: no
+			// storage is priced above it, and neither offering has a per-GiB
+			// price to price one with. The cluster needs no capability, so both
+			// tiers are direct candidates.
+			r := inventory.Resource{
+				ID:       "search-example",
+				RawType:  "AWS::OpenSearchService::Domain",
+				Category: taxonomy.SearchOpenSearch,
+				Region:   "eu-west-1",
+				Size: &inventory.Size{
+					VCPUs:      number(2),
+					MemoryGiB:  number(8),
+					StorageGiB: number(80),
+					Count:      countOf(tc.count),
+				},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			result := mapping.Map(inv.Resources()[0], cat)
+
+			// The tie the estimate then breaks by price: the best offering is the
+			// 1-node tier, not the one the estimate is about to price.
+			if best, ok := result.Best(); !ok || best.Offering.Name != managedOpenSearchName {
+				t.Fatalf("Map() best offering = %v, want %s: the tiers tie, and the name breaks the tie",
+					best.Offering.Name, text.Quote(managedOpenSearchName))
+			}
+
+			got := estimate.For(result, region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate on an OpenSearch plan",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != openSearchMultiNodeName {
+				t.Errorf("For() Offering = %s, want %s: it holds the cheapest plan of the tied candidates",
+					text.Quote(got.Offering), text.Quote(openSearchMultiNodeName))
+			}
+
+			if got.Plan == nil || got.Plan.Name != multiNodePlan {
+				t.Fatalf("For() Plan = %v, want %s: the cheapest 8 GiB plan of the tied candidates",
+					got.Plan, text.Quote(multiNodePlan))
+			}
+
+			if want := estimate.FromAmount(perNodeAmount); !got.Plan.Price.Equal(want) {
+				t.Errorf("For() Plan.Price = %s, want %s a month: the per-node price of the three-node service",
+					got.Plan.Price, want)
+			}
+
+			want := estimate.FromAmount(tc.wantAmount)
+
+			if !got.Monthly.Equal(want) {
+				t.Errorf("For() Monthly = %s, want %s: %d node(s) at the multi-node tier's per-node price, not the 1-node plan's",
+					got.Monthly, want, tc.count)
+			}
+
+			// The plan is the whole estimate: it includes the 80 GiB a node the
+			// resource gives, and neither tier charges a fixed monthly fee.
 			if diff := cmp.Diff(estimate.Breakdown{Plan: want}, got.Breakdown); diff != "" {
 				t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
 			}
@@ -1497,15 +1760,17 @@ const objectStorageName = "Managed Object Storage"
 // FaaS or queue product. Of the categories PRD #552 adds it serves neither a
 // MongoDB-compatible database, nor a publish-subscribe topic, nor a serverless
 // container, nor a container registry, whose open beta PRD #552 leaves out
-// (milestone 7).
+// (milestone 7). Of PRD #571's it serves OpenSearch but not Kafka: its product
+// list has no Kafka, streaming or broker product, its managed databases being
+// MySQL, PostgreSQL, Valkey and OpenSearch (milestone 6).
 func TestNoOfferingForUnservedCategories(t *testing.T) {
 	t.Parallel()
 
 	cat := catalogOf(t)
 
-	// PRD 77 and PRD #552 expect no generally available UpCloud offering to serve
-	// these. A later change that adds one updates the PRD with the snapshot, so
-	// this test fails first and the review sees it.
+	// PRD 77, PRD #552 and PRD #571 expect no generally available UpCloud
+	// offering to serve these. A later change that adds one updates the PRD with
+	// the snapshot, so this test fails first and the review sees it.
 	unserved := []taxonomy.Category{
 		taxonomy.ServerlessFunction,
 		taxonomy.MessagingQueue,
@@ -1513,6 +1778,7 @@ func TestNoOfferingForUnservedCategories(t *testing.T) {
 		taxonomy.MessagingTopic,
 		taxonomy.ServerlessContainer,
 		taxonomy.RegistryContainer,
+		taxonomy.MessagingKafka,
 	}
 
 	for _, o := range cat.Offerings() {
@@ -1663,7 +1929,14 @@ func checkMapping(t *testing.T, got mapping.Result, wantFit mapping.Fit, want []
 // (decision D3), and *Managed Load Balancer Production* adds node-high-availability
 // on the Production plan's high-availability cluster (decision D4, reversed by the
 // maintainer on 2026-11-27). Neither Valkey tier lists sharding, and neither load
-// balancer offering lists udp or ipv6, which UpCloud documents nowhere.
+// balancer offering lists udp or ipv6, which UpCloud documents nowhere. Since
+// PRD #571 milestone 6 the rule is pinned for the search cluster too: *Managed
+// OpenSearch Multi-node* adds node-high-availability on the 3-node Business
+// plans, and a zone-level request is partial on both, because an UpCloud zone is
+// one data centre and no page says an OpenSearch cluster survives the loss of
+// one. A resource that needs point-in-time restore is partial on both as well:
+// the backups page says UpCloud's OpenSearch has hourly and daily backups and no
+// recovery to a moment.
 func TestTierVariantIsBestOffering(t *testing.T) {
 	t.Parallel()
 
@@ -1956,6 +2229,65 @@ func TestTierVariantIsBestOffering(t *testing.T) {
 				{Name: fileEncryptedName, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.Snapshots}},
 			},
 		},
+		{
+			// Both tiers encrypt at rest and back their data up, so neither
+			// capability picks a tier; the base offering wins the tie by name.
+			name:         "opensearch needs encryption at rest and snapshots",
+			category:     taxonomy.SearchOpenSearch,
+			capabilities: []taxonomy.Capability{taxonomy.EncryptionAtRest, taxonomy.Snapshots},
+			wantFit:      mapping.Direct,
+			want: []candidateExpectation{
+				{Name: managedOpenSearchName, Fit: mapping.Direct},
+				{Name: openSearchMultiNodeName, Fit: mapping.Direct},
+			},
+		},
+		{
+			name:     "opensearch needs nothing",
+			category: taxonomy.SearchOpenSearch,
+			wantFit:  mapping.Direct,
+			want: []candidateExpectation{
+				{Name: managedOpenSearchName, Fit: mapping.Direct},
+				{Name: openSearchMultiNodeName, Fit: mapping.Direct},
+			},
+		},
+		{
+			// UpCloud's high-availability page places a cluster's nodes on
+			// physically separated backend hosts and fails a node over
+			// automatically, which a 1-node Development plan cannot do.
+			name:         "opensearch needs node-level high availability",
+			category:     taxonomy.SearchOpenSearch,
+			capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			wantFit:      mapping.Direct,
+			want: []candidateExpectation{
+				{Name: openSearchMultiNodeName, Fit: mapping.Direct},
+				{Name: managedOpenSearchName, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.NodeHighAvailability}},
+			},
+		},
+		{
+			// An UpCloud zone is one data centre and the high-availability page
+			// speaks of hosts, never of zones, so a zone-level request is partial
+			// on both tiers, the base named first.
+			name:         "opensearch needs zone-level high availability",
+			category:     taxonomy.SearchOpenSearch,
+			capabilities: []taxonomy.Capability{taxonomy.ZoneHighAvailability},
+			wantFit:      mapping.Partial,
+			want: []candidateExpectation{
+				{Name: managedOpenSearchName, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability}},
+				{Name: openSearchMultiNodeName, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability}},
+			},
+		},
+		{
+			// The backups page: hourly and daily backups, no point in time
+			// recovery, on either tier.
+			name:         "opensearch needs point-in-time restore",
+			category:     taxonomy.SearchOpenSearch,
+			capabilities: []taxonomy.Capability{taxonomy.PointInTimeRestore},
+			wantFit:      mapping.Partial,
+			want: []candidateExpectation{
+				{Name: managedOpenSearchName, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.PointInTimeRestore}},
+				{Name: openSearchMultiNodeName, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.PointInTimeRestore}},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -2008,6 +2340,10 @@ func TestBaseOfferingsOmitVariantCapabilities(t *testing.T) {
 		{
 			offering:     fileStorageName,
 			capabilities: []taxonomy.Capability{taxonomy.EncryptionAtRest},
+		},
+		{
+			offering:     managedOpenSearchName,
+			capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		},
 	}
 
