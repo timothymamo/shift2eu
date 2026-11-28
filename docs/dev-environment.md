@@ -3658,7 +3658,10 @@ The key is yours alone: no agent asks for it, reads it or prints it. Both agents
 `$HONEYCOMB...` expansions, `otelcol-contrib print-config` and, as a precaution, `systemctl show otelcol`
 (CLAUDE.md rule 3), but the VM user has sudo and the list is not complete, so they are a guard against
 mistakes, not a boundary ([ADR 0031](adr/0031-agents-open-pull-requests-as-a-github-app-with-tokens-minted-on-the-mac.md)).
-An ingest key can only write data, never read it.
+The rules read the command's text, not the commands it runs: any command with the word `sudo` before a path
+naming `shift2e` is refused even when it runs no sudo, and the workspace path (`/Users/.../shift2eu/...`) names
+it, so `grep -n sudo /Users/.../shift2eu/.../dev/lima.yaml` is refused; use the grep tool, or a relative path
+after a `cd`. An ingest key can only write data, never read it.
 
 A VM created before PRD #646 has no Collector: provisioning runs the template the VM was created with, so
 rebuild it (`make vm-delete vm-create`) from a host clone on this `main`. After a merge that changes

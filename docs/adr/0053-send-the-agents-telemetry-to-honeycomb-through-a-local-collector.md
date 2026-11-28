@@ -110,9 +110,14 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   named after the user, say) is not redacted. The backstop over-redacts on the other side: a URL with a
   `/home/` or `/Users/` path segment loses that segment and the one after it
   (`https://example.com/home/page` becomes `https://example.com~`), and so does a value with `-home-` or
-  `-Users-` in it (`my-home-server` becomes `my~`). The deny rules are not complete either: a line
-  continuation (`sudo cat \`, a newline, then the path) splits the command where the rules look for `sudo` and
-  the folder on one line, and passes them. Each of these is a later change if the data shows one.
+  `-Users-` in it (`my-home-server` becomes `my~`, and a flag such as `--home-dir=/x` becomes `-~=/x`). The
+  deny rules are not complete either: a line continuation (`sudo cat \`, a newline, then the path) splits the
+  command where the rules look for `sudo` and the folder on one line, and passes them. They over-refuse on the
+  other side: they read the command's text, not the commands it runs, so any command with the word `sudo`
+  before a path naming `shift2e` is refused even when it runs no sudo, and the workspace path itself
+  (`/Users/.../shift2eu/...`) names it: `grep -n sudo /Users/.../shift2eu/.../dev/lima.yaml` is refused. The
+  workaround is the grep tool, or a relative path after a `cd`. Each of these is a later change if the data
+  shows one.
 - **The key** lives only in `/etc/shift2eu/otelcol.env`, as `HONEYCOMB_API_KEY=<key>`, `root:otelcol`, mode
   0640, in `/etc/shift2eu` (`root:root`, 0755). systemd reads it through the unit's `EnvironmentFile=`, and the
   exporter's one header is `x-honeycomb-team: ${env:HONEYCOMB_API_KEY}`, a reference the Collector resolves
