@@ -752,6 +752,8 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 		{
 			name: "make vm-shell",
 			run: func(t *testing.T) failsClosedRun {
+				t.Helper()
+
 				f := newLimaMakeFixture(t)
 				plantFailingAwk(t, f.sb, f.env)
 
@@ -765,6 +767,8 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 			// unfiltered: the mint's token file is what a started script writes into the VM.
 			name: "make agents-token",
 			run: func(t *testing.T) failsClosedRun {
+				t.Helper()
+
 				f := newLimaMintingTokenFixture(t)
 				plantFailingAwk(t, f.sb, f.env)
 
@@ -788,6 +792,8 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 			// failure the script stops on - and a RED sees the limactl call instead of waiting on a loop.
 			name: "make agents-token-refresh",
 			run: func(t *testing.T) failsClosedRun {
+				t.Helper()
+
 				f := newLimaMintingTokenFixture(t)
 				plantFailingAwk(t, f.sb, f.env)
 
@@ -811,6 +817,8 @@ func TestMakeLimactlFailsClosedWithoutTheFilter(t *testing.T) {
 			// refresh leaves no pid file and an empty log behind: the log is queued before the check.
 			name: "make agents-token-refresh-start",
 			run: func(t *testing.T) failsClosedRun {
+				t.Helper()
+
 				f := newTokenFixture(t, hostTargetInstance)
 				plantFailingAwk(t, f.sb, f.env)
 
