@@ -69,12 +69,25 @@ type TestShape struct {
 	Rects []TestRect
 }
 
+// bodyTop and bodyBottom are the document's own edges, as report.render gives
+// them for a one-line header and a one-line version line: the page furniture is
+// left out, so a page holds body lines only.
+const (
+	bodyTop    = headerTop - furnitureLeading - ruleGap - bodyGap
+	bodyBottom = footerBase + 2*furnitureLeading + ruleGap + bodyGap
+)
+
+// BodyHeight is the room one page has for its body, in points: the distance from
+// the document's top edge to its bottom edge, which is what a heading asks for
+// room in. A heading whose own lines are taller than it, with the room kept under
+// it, is the heading document.heading draws as a paragraph instead.
+func BodyHeight() int { return bodyTop - bodyBottom }
+
 // NewTestDocument returns an empty document whose body has the report's own
 // edges, as report.render gives it for a one-line header and a one-line version
 // line: the page furniture is left out, so a page holds body lines only.
 func NewTestDocument() *TestDocument {
-	return &TestDocument{doc: newDocument(headerTop-furnitureLeading-ruleGap-bodyGap,
-		footerBase+2*furnitureLeading+ruleGap+bodyGap)}
+	return &TestDocument{doc: newDocument(bodyTop, bodyBottom)}
 }
 
 // Body draws a paragraph of the report's own words in the body size.
@@ -88,6 +101,31 @@ func (d *TestDocument) Body(text string) {
 func (d *TestDocument) ValueHeading(level int, raw string) {
 	d.doc.section(level, value(headingSize(level), raw))
 }
+
+// TitleHeading draws a section heading of level 1, 2 or 3 the way report.title
+// draws it: the report's own words in Helvetica-Bold in --accent under a --ring
+// rule.
+func (d *TestDocument) TitleHeading(level int, text string) {
+	d.doc.title(level, text)
+}
+
+// TargetHeading draws a comparison's per-target heading the way comparison.go
+// draws it: one value in --ink with a --gold rule at its left.
+func (d *TestDocument) TargetHeading(raw string) {
+	d.doc.styledSection(headingStyle{ink: inkColour, goldLeft: true}, 1, value(sectionSize, raw))
+}
+
+// IDHeading draws a Resource details block's heading the way details.go draws
+// it: one value in --ink on a --surface-2 band, at the level writeVerdictDetails
+// gives it (the report's level plus one).
+func (d *TestDocument) IDHeading(level int, raw string) {
+	d.doc.styledSection(headingStyle{ink: inkColour, band: true}, level, value(headingSize(level), raw))
+}
+
+// File returns the whole PDF of the pages drawn so far, so a test reads back the
+// bytes the writer wrote, and can draw the same document a second time and
+// compare the two files.
+func (d *TestDocument) File() []byte { return []byte(writeFile(d.doc.pages)) }
 
 // Box draws a boxed section the way report.noticeBox draws the required-changes
 // box: its heading inside the box, kept on the page with its first item, then
