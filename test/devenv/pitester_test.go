@@ -1670,9 +1670,9 @@ func TestPiTesterDropsTheSessionDirArguments(t *testing.T) {
 // TestPiTesterDropsTheAgentDirArguments pins issue #732 after issue #717: `--agent-dir <value>` and
 // `--agent-dir=<value>` among the wrapper's own arguments are dropped the same way, both words for the two-word
 // form and each with one line on stderr, so pi cannot be sent to an agent directory the wrapper never checked - one
-// holding settings, auth or extensions the tester's refuse - from .dot-agent-deck.toml's tester command. A bare
-// `--agent-dir` last is dropped alone, since pi exits with an error on one, and every other argument reaches pi
-// unchanged.
+// holding settings, auth or extensions the wrapper's checks refuse - from .dot-agent-deck.toml's tester command. A
+// bare `--agent-dir` last is dropped alone, since pi exits with an error on one, and every other argument reaches
+// pi unchanged.
 func TestPiTesterDropsTheAgentDirArguments(t *testing.T) {
 	t.Parallel()
 
