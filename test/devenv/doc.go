@@ -87,11 +87,11 @@
 // limactl of every host target runs without any OP_ variable (by prefix: the fake limactl records the OP_ names of
 // its own environment and two controls, OPX_KEEP and MY_OP_KEEP, sandbox_test.go), the limactl that
 // dev/agents-app-token.sh calls for make agents-token and make agents-token-refresh among them, which still gets
-// the agents App's three variables, no limactl runs when the filter's awk cannot run (fail closed), limactl start and limactl shell --start run without the default
-// VM_ENV credentials, the refresh agents-token-refresh-start starts and the plist agents-token-refresh-install
-// renders hold no OP_ variable, no sentinel value reaches any output, recorded environment, daemon.env or plist,
-// and dev/lima.yaml installs no `op`. The refusal hint's 1Password causes are pinned beside the Keychain's
-// (decksetup_test.go, vmcreate_credentials_test.go).
+// the agents App's three variables, no limactl runs when the filter's awk cannot run (fail closed), limactl start
+// and limactl shell --start run without the default VM_ENV credentials, the refresh agents-token-refresh-start
+// starts and the plist agents-token-refresh-install renders hold no OP_ variable, no sentinel value reaches any
+// output, recorded environment, daemon.env or plist, and dev/lima.yaml installs no `op`. The refusal hint's 1Password
+// causes are pinned beside the Keychain's (decksetup_test.go, vmcreate_credentials_test.go).
 //
 // Every test that runs the Makefile runs the make SHIFT2EU_TEST_MAKE names
 // (make_test.go, issue #314), make when it is unset, so the suite can run under
