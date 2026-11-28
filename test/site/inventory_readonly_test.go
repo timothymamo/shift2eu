@@ -1020,6 +1020,14 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		mutated: appended("AWS_PROFILE=shop aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_PROFILE")},
 	}, {
+		// AWS_DEFAULT_PROFILE names the profile of a read that names no profile at
+		// all: the aws CLI reads it in the --profile flag's place, as it reads
+		// AWS_PROFILE, so a read under it reads another account's settings too
+		// (audit finding L1, issue #728).
+		name:    "a read whose default profile a variable names",
+		mutated: appended("AWS_DEFAULT_PROFILE=shop aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_DEFAULT_PROFILE")},
+	}, {
 		name:    "a read whose impersonation a variable names",
 		mutated: appended("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=sa@example-project.iam.gserviceaccount.com gcloud compute instances list"),
 		want:    []string{at(plantedLine, "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT")},
@@ -1070,6 +1078,12 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		name:    "an aws profile exported on a line of its own",
 		mutated: appended("export AWS_PROFILE=shop", "aws ec2 describe-instances"),
 		want:    []string{at(plantedLine, "AWS_PROFILE")},
+	}, {
+		// AWS_DEFAULT_PROFILE is the same profile to the aws CLI as AWS_PROFILE, and
+		// the guide exports neither (audit finding L1, issue #728).
+		name:    "an aws default profile exported on a line of its own",
+		mutated: appended("export AWS_DEFAULT_PROFILE=shop", "aws ec2 describe-instances"),
+		want:    []string{at(plantedLine, "AWS_DEFAULT_PROFILE")},
 	}, {
 		name:    "an az connection verification disabled on a line of its own",
 		mutated: appended("export AZURE_CLI_DISABLE_CONNECTION_VERIFICATION=true", "az vm list-sizes"),
@@ -1587,6 +1601,7 @@ func TestCloudReadDecisions(t *testing.T) {
 		// carry an endpoint_url or a ca_bundle, so a read that runs one is held to
 		// the flag, in full or as the prefix aws's parser completes.
 		{cli: "aws", words: []string{"ec2", "describe-instances", "--profile", "shop"}, verb: "ec2 describe-instances --profile"},
+		{cli: "aws", words: []string{"ec2", "describe-instances", "--prof", "shop"}, verb: "ec2 describe-instances --prof"},
 		// A global flag before the command path is no read on purpose: a parser
 		// that reads the path past a flag could be run past a denied one.
 		{cli: "aws", words: []string{"--output", "json", "ec2", "describe-instances"}, verb: ""},
