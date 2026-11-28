@@ -386,20 +386,79 @@ func TestNotifyServicePinsThePathItRunsWith(t *testing.T) {
 	}
 }
 
-// notifyInstalledRuns returns the lines of docs/dev-environment.md whose first word is the installed copy's path:
-// the commands the page tells the maintainer to run as the VM user, which the sender's own path names.
-func notifyInstalledRuns(page string) []string {
+// notifyInstalledRuns returns the lines of text that run the installed copy: the commands the page tells the
+// maintainer to run as the VM user, which the sender's own path names. A run is a line where the installed path
+// stands as a whitespace-separated field in command position, so either first on the line or right after the env
+// command and its NAME=value assignments - the pinned form the page must keep. Prose that only names the path has
+// another field in front of it and is not a run.
+func notifyInstalledRuns(text string) []string {
 	var runs []string
 
-	for _, line := range strings.Split(page, "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 
-		if fields := strings.Fields(trimmed); len(fields) > 0 && fields[0] == notifyInstalledScript {
+		if notifyRunsTheInstalledCopy(trimmed) {
 			runs = append(runs, trimmed)
 		}
 	}
 
 	return runs
+}
+
+// notifyRunsTheInstalledCopy reports whether one line runs the installed copy: the path is one of its fields and
+// every field in front of it belongs to the env command - the absolute /usr/bin/env of the pinned form, or the bare
+// env of a line that dropped the absolute path - and that command's NAME=value assignments. It selects both
+// spellings on purpose, so a line that reaches the sender through a bare env or with another PATH is selected and
+// then refused by the pinned prefix, instead of being skipped as prose and never looked at.
+func notifyRunsTheInstalledCopy(line string) bool {
+	fields := strings.Fields(line)
+
+	for at, field := range fields {
+		if field == notifyInstalledScript {
+			return notifyEnvOnlyFields(fields[:at])
+		}
+	}
+
+	return false
+}
+
+// notifyEnvOnlyFields reports whether fields are all of what stands in front of the installed path in one of its
+// runs: an optional env command first, then only its NAME=value assignments. A field that is neither makes the path
+// an argument of something else - echo's, or a sentence's - which is not a run of the sender.
+func notifyEnvOnlyFields(fields []string) bool {
+	env := false
+
+	for _, field := range fields {
+		if !env && (field == "/usr/bin/env" || field == "env") {
+			env = true
+
+			continue
+		}
+
+		if !env || !notifyAssignment(field) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// notifyAssignment reports whether field is one NAME=value assignment: a shell name env accepts, then =.
+func notifyAssignment(field string) bool {
+	name, _, ok := strings.Cut(field, "=")
+	if !ok || name == "" {
+		return false
+	}
+
+	for at, r := range name {
+		if r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (at > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+
+		return false
+	}
+
+	return true
 }
 
 // TestDevEnvironmentRunsTheInstalledNotifierOnAPinnedPath pins the page's commands (issue #743, the audit's
@@ -432,6 +491,191 @@ func TestDevEnvironmentRunsTheInstalledNotifierOnAPinnedPath(t *testing.T) {
 	if !slices.ContainsFunc(runs, func(run string) bool { return strings.HasPrefix(run, check) }) {
 		t.Errorf("%s runs no line beginning %q: the setup check is the run that tells a maintainer whether the token and the chat id work, and it is run with the same pinned PATH as the rest (issue #743)\nruns: %v",
 			devEnvironmentPage, check, runs)
+	}
+}
+
+// TestNotifyInstalledRunsFindsTheInstalledCopysRuns pins the selector the page's test above uses (issue #743): a
+// line runs the installed copy when the path is the command there, either first on the line or right after the env
+// command and its assignments; a line that only names the path, as another command's argument or in prose, is not a
+// run. The selector keeps the bare form and the unpinned env spellings in its answer on purpose, so the test above
+// refuses them rather than skipping them; the cases here pin what it selects and what it leaves alone.
+func TestNotifyInstalledRunsFindsTheInstalledCopysRuns(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		text string
+		// run is what the selector must return: the line is one of the installed copy's runs.
+		run bool
+		// pinned is what the page's prefix check must make of the line: it begins the pinned form.
+		pinned bool
+	}{
+		{
+			name:   "the pinned form",
+			text:   notifyPathPinnedPrefix + notifyInstalledScript + " test",
+			run:    true,
+			pinned: true,
+		},
+		{
+			name: "the bare form of a page the pinned prefix is missing from",
+			text: notifyInstalledScript + " test",
+			run:  true,
+		},
+		{
+			name: "a bare env with the pinned PATH, which drops the absolute /usr/bin/env",
+			text: "env PATH=/usr/bin:/bin " + notifyInstalledScript + " on",
+			run:  true,
+		},
+		{
+			name: "another PATH, which puts the agent-writable directory first again",
+			text: "/usr/bin/env PATH=/usr/local/bin:/usr/bin:/bin " + notifyInstalledScript + " status",
+			run:  true,
+		},
+		{
+			name: "an assignment between the env and the path",
+			text: "/usr/bin/env LC_ALL=C PATH=/usr/bin:/bin " + notifyInstalledScript + " status",
+			run:  true,
+		},
+		{
+			name: "an argument of another command",
+			text: "echo " + notifyPathPinnedPrefix + notifyInstalledScript + " test",
+		},
+		{
+			name: "an argument of a command behind an env",
+			text: "/usr/bin/env PATH=/usr/bin:/bin echo " + notifyInstalledScript + " test",
+		},
+		{
+			name: "a prose mention",
+			text: "the root-owned notifier " + notifyInstalledScript + ", and the timer runs its send",
+		},
+		{
+			name: "a mention inside a code span",
+			text: "runs `" + notifyInstalledScript + "` and the timer",
+		},
+		{
+			name: "a line that names something else",
+			text: "make vm-notify",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			runs := notifyInstalledRuns(tc.text)
+
+			if got := len(runs) > 0; got != tc.run {
+				t.Fatalf("notifyInstalledRuns(%q) selected %v, want %v: a line that runs the installed copy must be selected, so the page's pinned path is checked on it, and a line that only names it must not be, so prose is not read as a command (issue #743)",
+					tc.text, runs, tc.run)
+			}
+
+			pinned := slices.ContainsFunc(runs, func(run string) bool { return strings.HasPrefix(run, notifyPathPinnedPrefix) })
+
+			if pinned != tc.pinned {
+				t.Errorf("the pinned prefix %q is found on %v, want %v: only the form the page keeps may pass the check above, and a bare env or another PATH must be refused there (issue #743)",
+					notifyPathPinnedPrefix, pinned, tc.pinned)
+			}
+		})
+	}
+}
+
+// notifierMentions returns what text says about the installed copy outside its comments: the lines that name it,
+// trimmed, and the ones whose mention does not carry the pinned prefix right in front of it. A Makefile comment is
+// skipped, because it is prose the maintainer reads and not a line that runs anything.
+func notifierMentions(text string) (mentions, unpinned []string) {
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+
+		if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, notifyInstalledScript) {
+			continue
+		}
+
+		mentions = append(mentions, trimmed)
+
+		for at := 0; ; {
+			next := strings.Index(trimmed[at:], notifyInstalledScript)
+			if next < 0 {
+				break
+			}
+
+			next += at
+
+			if !strings.HasSuffix(trimmed[:next], notifyPathPinnedPrefix) {
+				unpinned = append(unpinned, trimmed)
+
+				break
+			}
+
+			at = next + len(notifyInstalledScript)
+		}
+	}
+
+	return mentions, unpinned
+}
+
+// TestMakefileRunsTheInstalledNotifierOnThePinnedPath pins the Makefile's own mention of the installed copy (issue
+// #743): make vm-notify-key ends its success message by telling the maintainer to run the setup check, and that
+// instruction is a command the maintainer copies, so the path in it carries the same /usr/bin/env PATH=/usr/bin:/bin
+// the page's runs do. The page's selector does not apply here - make quotes the message inside an echo, so the path
+// is not in command position - and every occurrence of the path outside a Makefile comment must stand behind the
+// pinned prefix instead. The comment above the recipe names the sender by its bare name, so no prose is checked.
+func TestMakefileRunsTheInstalledNotifierOnThePinnedPath(t *testing.T) {
+	t.Parallel()
+
+	mentions, unpinned := notifierMentions(readRepoFile(t, makefilePath))
+
+	if len(mentions) == 0 {
+		t.Fatalf("%s names %s on no line outside a comment: make vm-notify-key ends by telling the maintainer to run the setup check with the installed copy, and this test would otherwise pass without looking at anything (issue #743)",
+			makefilePath, notifyInstalledScript)
+	}
+
+	if diff := cmp.Diff([]string(nil), unpinned); diff != "" {
+		t.Errorf("%s names the installed copy without the pinned prefix %q in front of it on the lines below (-want +got):\n%s\nThe success message tells the maintainer to run the setup check, and the VM user's PATH puts the agent-writable ~/.local/bin first, so a curl an agent planted there could save its standard input, the bot token (issue #743)",
+			makefilePath, notifyPathPinnedPrefix, diff)
+	}
+
+	// The check above is only as good as its reading of the file: planted text pins what it refuses, so a helper that
+	// matched nothing could not pass it for a Makefile whose message lost the pinned PATH.
+	planted := []struct {
+		name     string
+		text     string
+		mentions int
+		unpinned int
+	}{
+		{
+			name:     "the pinned success message",
+			text:     "\techo \"written; check them with " + notifyPathPinnedPrefix + notifyInstalledScript + " test in the VM\"\n",
+			mentions: 1,
+		},
+		{
+			name:     "a message that lost the pinned PATH",
+			text:     "\techo \"written; check them with " + notifyInstalledScript + " test in the VM\"\n",
+			mentions: 1,
+			unpinned: 1,
+		},
+		{
+			name:     "a message that reaches it through a bare env",
+			text:     "\techo \"written; check them with env PATH=/usr/bin:/bin " + notifyInstalledScript + " test in the VM\"\n",
+			mentions: 1,
+			unpinned: 1,
+		},
+		{
+			name: "a comment that names the path, which is prose",
+			text: "# installs it at " + notifyInstalledScript + " in the VM\n",
+		},
+	}
+
+	for _, tc := range planted {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			mentions, unpinned := notifierMentions(tc.text)
+
+			if len(mentions) != tc.mentions || len(unpinned) != tc.unpinned {
+				t.Fatalf("notifierMentions(%q) read %d mentions and %d unpinned, want %d and %d: a planted %s must be read as such, or the check above only looks like it pins the message (issue #743)",
+					tc.text, len(mentions), len(unpinned), tc.mentions, tc.unpinned, tc.name)
+			}
+		})
 	}
 }
 
