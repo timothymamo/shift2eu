@@ -2174,77 +2174,37 @@ old `paths:` filter never started one) and wait on the required check until they
 amended by issue #452): a pull request runs its own copy of the workflow, so it could edit the workflow
 to skip the check; that edit changes a pin path and shows in its diff and its reviews.
 
-**The co-author trailers check** (issue #706,
+**The co-author trailers check** (issues #706 and #723,
 [ADR 0050](adr/0050-run-the-co-author-check-from-the-base-branch-under-pull-request-target.md)). The
-co-author check runs from `.github/workflows/coauthor-trailers.yml` under `pull_request_target`, so GitHub
-reads the workflow, the `test/lint` that runs and the allow list from the base branch, never from the
-pull request; it reports its own check, **Co-author trailers (base)**. The move is a two-step rollout:
-issue #706's pull request adds the workflow and keeps `ci.yml`'s old `coauthor-trailers` job (**Co-author
-trailers**, inside `Lint`), which checks that pull request, since the new workflow first runs on pull
-requests opened or updated after the merge. A follow-up pull request removes the old job once the new
-check is required. **Maintainer steps, once, for issue #706's pull request and its follow-up:**
+co-author check is `.github/workflows/coauthor-trailers.yml`'s alone: it runs under
+`pull_request_target`, so GitHub reads the workflow, the `test/lint` that runs and the allow list from the
+base branch, never from the pull request, and it reports its own required check, **Co-author trailers
+(base)**. `ci.yml` holds no co-author job, and `Lint` does not report one. The one-time rollout is done:
+the maintainer required the check on 2026-11-28, after the probe (PR #722, closed unmerged), and issue
+#723's pull request removed `ci.yml`'s old job; ADR 0050's Maintainer steps keep the record. To confirm
+the ruleset still requires `Co-author trailers (base)` from GitHub Actions (`integration_id` 15368), run
+the `gh api` command of step 3 there. A pull
+request with no run of the check waits on it until a new event starts one: a push, **Update branch**, a
+title edit, or a close and reopen; re-running an old run replays its old event.
 
-1. Before merging issue #706's pull request, check its trailers with `main`'s check, since its only
-   co-author check is the old job its own `ci.yml` defines. In a clean clone, with `<n>` the pull
-   request's number. Fetching does not move the working tree, so `git switch --detach origin/main` makes
-   the `test/lint` that runs `origin/main`'s, never a stale local `main`'s (with local changes, run the
-   same lines in `git worktree add --detach <tmp> origin/main` instead). `git rev-parse` must print the
-   same SHA twice (FAIL: two SHAs; stop). Then the test (PASS: `ok`, and the log line
-   `read <k> commits of origin/main..FETCH_HEAD` names the pull request's commit count,
-   `gh pr view <n> --json commits --jq '.commits | length'`; FAIL: `FAIL`, or another count):
+To check a branch's trailers by hand with `main`'s check, in a clean clone, with `<n>` the pull request's
+number. Fetching does not move the working tree, so `git switch --detach origin/main` makes the
+`test/lint` that runs `origin/main`'s, never a stale local `main`'s (with local changes, run the same
+lines in `git worktree add --detach <tmp> origin/main` instead). `git rev-parse` must print the same SHA
+twice (FAIL: two SHAs; stop). Then the test (PASS: `ok`, and the log line
+`read <k> commits of origin/main..FETCH_HEAD` names the pull request's commit count,
+`gh pr view <n> --json commits --jq '.commits | length'`; FAIL: `FAIL`, or another count):
 
-   ```bash
-   git fetch origin main
-   git fetch origin "pull/<n>/head"
-   git switch --detach origin/main
-   git rev-parse HEAD origin/main
-   SHIFT2EU_COAUTHOR_RANGE=origin/main..FETCH_HEAD SHIFT2EU_COAUTHOR_CHECK=require \
-     go test -count=1 -v -run '^TestBranchCoAuthorTrailers$' ./test/lint/
-   ```
+```bash
+git fetch origin main
+git fetch origin "pull/<n>/head"
+git switch --detach origin/main
+git rev-parse HEAD origin/main
+SHIFT2EU_COAUTHOR_RANGE=origin/main..FETCH_HEAD SHIFT2EU_COAUTHOR_CHECK=require \
+  go test -count=1 -v -run '^TestBranchCoAuthorTrailers$' ./test/lint/
+```
 
-   Then merge it. Before the merge `main` has no `coauthor-trailers.yml`, so no pull request can report
-   the check, and requiring it would block every pull request.
-2. Right after the merge, probe, then close unmerged: a pull request into `main` with one commit that
-   turns the check step of `coauthor-trailers.yml` into `exit 0` (and loosens the pin to match) and one
-   commit carrying a `Co-Authored-By:` trailer with an `example.com` address. The probe comes before the
-   requirement: the check reports whether or not it is required, and its first run makes GitHub offer the
-   name in the ruleset's check list, so step 3 never requires a name that has not reported (a typo there
-   would block every pull request). With `<probe head sha>` the probe's head commit, run the first
-   command (`filter=all` lists every run of the name, not only the latest; `--paginate` every page),
-   then the second for each row's run, `<run id>` the number after `/runs/` in its `details_url` (PASS:
-   at least one row `15368  completed  failure` whose log names the `example.com` trailer, no `success`
-   row, every row's app `15368`, and every run prints
-   `["pull_request_target",".github/workflows/coauthor-trailers.yml","<probe head sha>",["main"]]`;
-   FAIL: the check passes, no row, another app id, or another event, path, head SHA or base). Run these
-   before closing the probe: a run's `pull_requests` lists only the pull requests open with that head
-   when it is read, so once the probe is closed the last list is `[]`:
-
-   ```bash
-   gh api --paginate 'repos/timothymamo/shift2eu/commits/<probe head sha>/check-runs?check_name=Co-author%20trailers%20(base)&filter=all' \
-     --jq '.check_runs[] | [.id,.app.id,.status,.conclusion,.details_url] | @tsv'
-   gh api repos/timothymamo/shift2eu/actions/runs/<run id> \
-     --jq '[.event,.path,.head_sha,[.pull_requests[].base.ref]]'
-   ```
-
-3. Settings → Rules → Rulesets → Protect main → Require status checks to pass → add **Co-author trailers
-   (base)** (the job's name), choose **GitHub Actions** as its expected source, and save. `Lint` stays
-   required. Check it (PASS: `{"context":"Co-author trailers (base)","integration_id":15368}`; FAIL: no
-   row, no `integration_id`, or another one):
-
-   ```bash
-   id=$(gh api repos/timothymamo/shift2eu/rulesets --jq '.[] | select(.name=="Protect main") | .id')
-   gh api "repos/timothymamo/shift2eu/rulesets/$id" \
-     --jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]
-           | select(.context == "Co-author trailers (base)") | tojson'
-   ```
-
-4. Pull requests open at the merge have no run of the new workflow and wait on the required check until
-   a new event starts one: a push, **Update branch**, a title edit, or a close and reopen. Re-running
-   their old jobs cannot help.
-5. Merge the follow-up pull request, which removes the old job and `Lint`'s need of it, only after step
-   3: it is the first pull request checked by `main`'s definition alone.
-
-**Before every merge from step 3 on,** check that the passing **Co-author trailers (base)** came from
+**Before every merge,** check that the passing **Co-author trailers (base)** came from
 `main`'s workflow: the required check matches only the check run's name and the GitHub Actions app,
 never the workflow file or the base branch (ADR 0050, residual risks). With `<head sha>` the pull
 request's head commit and `<n>` its number:
@@ -3310,7 +3270,8 @@ pi, which runs the tester, has no permission prompts at all: it reads, edits and
 asking. The tester's wrapper starts it with `--no-approve --no-extensions` (issue #702): pi trusts no
 project, so it applies no trust-gated setting of `.pi/settings.json` (whose `shellCommandPrefix`, `packages`
 or `npmCommand` could run commands the refusal never sees), and discovers no extension; it still reads that
-file as data before trust (`sessionDir`, the startup UI, first-time setup). It loads exactly the root-owned installed copy
+file as data before trust (the startup UI, first-time setup), though its `sessionDir` no longer counts: the
+wrapper pins `--session-dir` (issue #717). It loads exactly the root-owned installed copy
 of `.pi/extensions/deny-env-printing.ts` and the deck's own extension
 (`~/.pi/agent/extensions/dot-agent-deck`) by `--extension`, and the skills of the unit folder's
 `.claude/skills` by `--skill`. The refusal refuses a bash command that prints the environment (the
@@ -3334,11 +3295,11 @@ shows one line naming the project and installed paths and `make vm-pi-tester`; t
 branch that changes one of the three files. pi loads no extension and no trusted setting of the project
 (`--no-extensions`, `--no-approve`, issue #702); the skills it reads by `--skill` are still the branch's text.
 What stays open (ADR 0044, What is left): pi reads the project's settings as data before trust and runs its
-migrations there (a branch's `.pi/hooks` or `.pi/tools` makes it wait for a key; a follow-up can pin
-`--session-dir`); the user-level config under `~/.pi/agent` (`settings.json`, `models.json`, `SYSTEM.md`,
-`APPEND_SYSTEM.md`, `AGENTS.md`) is always trusted and writable by any process of the same uid, so a write
-there runs at the next tester start; and the deck's tester command in `.dot-agent-deck.toml` controls pi's
-later arguments, pinned word for word by `TestPiTesterCommandRunsTheLaunchWrapper`.
+migrations there (a branch's `.pi/hooks` or `.pi/tools` makes it wait for a key); the user-level config under
+`~/.pi/agent` (`settings.json`, `models.json`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`) is always
+trusted and writable by any process of the same uid, so a write there runs at the next tester start; and the
+deck's tester command in `.dot-agent-deck.toml` controls pi's later arguments, pinned word for word by
+`TestPiTesterCommandRunsTheLaunchWrapper`.
 Lima runs provisioning on every boot, so it installs the three
 files as one set, guarded on the installed wrapper, which both installers write last and which so marks a
 complete installation: with the wrapper there a boot installs nothing and keeps what `make vm-pi-tester`
@@ -3368,6 +3329,9 @@ boundary against the VM user, who has sudo. The script:
   `--no-approve` would win (issue #702). After a `--` pi reads it as message text, so it could not re-trust
   the project there; it is dropped there too only to keep the rule simple, as is a `-a` given as another
   option's value (`--name -a`), which the deck never passes;
+- drops `--session-dir <value>` (both words) and `--session-dir=<value>`, printing one line
+  `pi-tester: argument --session-dir dropped ...` for each, since it pins pi's session directory itself and
+  pi keeps the last one; a bare `--session-dir` as the last argument is dropped alone (issue #717);
 - refuses to start, exiting 1, when `HOME` is not an absolute path, and when pi's agent directory
   `~/.pi/agent`, whose settings pi always trusts, is reached through a symbolic link (`~/.pi` or itself),
   is no directory, or lies physically (`cd -P`, `pwd -P`) in the working directory, so a `HOME` spelled
@@ -3378,8 +3342,17 @@ boundary against the VM user, who has sudo. The script:
   `~/.pi/agent/extensions`), is no directory or holds no `index.ts`, `index.js` or `package.json` that is a
   regular file and no symbolic link; the message names the step that writes it,
   `dot-agent-deck orchestrator setup`, after which the pane is restarted;
-- starts pi as `pi --no-approve --no-extensions --extension <installed refusal> --extension <deck extension>
-  --skill <unit folder>/.claude/skills <the remaining arguments>` under `env -i` with only the variables it lists, each with its reason: `DEEPSEEK_API_KEY`,
+- refuses to start, exiting 1 with `pi-tester: pi's session directory <path> ...`, when
+  `~/.pi/agent/sessions` or the unit's directory in it is a symbolic link, is no directory, or lies
+  physically in the working directory; a missing one is fine, pi creates it. A working directory whose
+  physical path (`pwd -P`) cannot be resolved is refused before that, by the agent directory's check
+  (`pi-tester: pi's agent directory ... lies in the working directory, the unit folder`);
+- starts pi as `pi --no-approve --no-extensions --session-dir ~/.pi/agent/sessions/--<P>-- --extension
+  <installed refusal> --extension <deck extension> --skill <unit folder>/.claude/skills <the remaining
+  arguments>`, where `<P>` is the unit folder's physical path (`pwd -P`) without its leading `/` and with
+  every `/`, `\` and `:` a `-`: pi 1.6.1's own default session directory for that folder, so its sessions
+  stay where they were and `--continue` or `/resume` finds them as before (the deck itself resumes no pi
+  session; ADR 0044, amendment for issue #717), under `env -i` with only the variables it lists, each with its reason: `DEEPSEEK_API_KEY`,
   `HOME`, `PATH`, the terminal, locale, `TMPDIR` and `XDG_*` variables, and the deck's pane variables
   (`DOT_AGENT_DECK_PANE_ID`, `DOT_AGENT_DECK_PANE_CAPABILITY`, the socket and the like) that its pi
   extension and `dot-agent-deck work-done` need, plus the marker `SHIFT2EU_PI_TESTER=1`, which makes
@@ -3421,6 +3394,14 @@ unit cut before the merge. In the window right after the merge, a unit with the 
 `--approve`) run by the old installed wrapper (no `--no-approve`, no `--skill`) leaves pi to a saved trust
 decision or a trust prompt and loads no skills, so an unattended tester pane could stall at the prompt or
 run without skills: run `make vm-pi-tester` right after the merge.
+
+After merging issue #717's change, which changes the wrapper only (the tester command stays the same), the
+maintainer runs `make vm-pi-tester` from the host clone, so the installed wrapper pins `--session-dir`, and
+checks that a tester pane starts and a `pi --continue` in it resumes. Until then the installed wrapper leaves
+the session directory to pi, which a unit folder's `.pi/settings.json` can still choose. The tests pin the
+wrapper's encoding of pi 1.6.1's default session directory, not pi's own function: every pi bump rechecks
+`getDefaultSessionDirPath` in pi's `dist/core/session-manager.js` against the wrapper (ADR 0044, amendment
+for issue #717).
 
 ## Containers and image verification
 
