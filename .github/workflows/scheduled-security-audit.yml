@@ -981,7 +981,7 @@ jobs:
           timeout 30 docker rm "${staging}" > /dev/null || true
           for path in "${stage}"/*; do
             name="$(basename "${path}")"
-            for format in markdown json; do
+            for format in markdown json pdf; do
               # The step's budget: no run starts after 12 minutes of the step, so the last run's 6 minutes
               # of timeouts (create, start, kill, inspect and rm) and the image's removal end within the
               # step's 20.
