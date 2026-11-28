@@ -61,6 +61,8 @@
       "Bash(ps e*)",
       "Bash(*daemon.env*)",
       "Bash(*.config/dot-agent-deck*)",
+      "Bash(*telegram.env*)",
+      "Bash(*shift2eu-notify*)",
       "Bash(*$*API_KEY*)",
       "Bash(*$*TOKEN*)",
       "Bash(gh auth token*)",
@@ -71,7 +73,12 @@
       "Read(//proc)",
       "Read(//proc/**)",
       "Read(//proc/**/environ)",
-      "Read(~/.config/dot-agent-deck/**)"
+      "Read(~/.config/dot-agent-deck/**)",
+      "Read(~/.config/shift2eu-notify/**)",
+      "Edit(~/.config/shift2eu-notify/**)",
+      "Write(~/.config/shift2eu-notify/**)",
+      "Edit(~/.curlrc)",
+      "Write(~/.curlrc)"
     ]
   }
 }

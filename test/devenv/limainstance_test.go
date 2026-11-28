@@ -144,12 +144,17 @@ var limaInstanceFixtures = map[string]struct {
 	"vm-up": {fixture: newLimaVMFixture},
 	// vm-create refuses an invalid name in its own first recipe line, before the vm-env-check sub-make
 	// and so before any limactl call (issues #252, #258).
-	"vm-create":                     {fixture: newLimaVMFixture},
-	"vm-env":                        {fixture: newLimaVMFixture},
-	"vm-shell":                      {fixture: newLimaMakeFixture},
-	"vm-claude-settings":            {fixture: newLimaMakeFixture},
-	"vm-init":                       {fixture: newLimaMakeFixture},
-	"vm-gh-wrapper":                 {fixture: newLimaMakeFixture},
+	"vm-create":          {fixture: newLimaVMFixture},
+	"vm-env":             {fixture: newLimaVMFixture},
+	"vm-shell":           {fixture: newLimaMakeFixture},
+	"vm-claude-settings": {fixture: newLimaMakeFixture},
+	"vm-init":            {fixture: newLimaMakeFixture},
+	"vm-gh-wrapper":      {fixture: newLimaMakeFixture},
+	// The notifier's two targets (issue #644) read the instance as every host target does: make
+	// vm-notify-key hands the Telegram pair to the VM, and make vm-notify reinstalls the root-owned copy
+	// and the units, so both must refuse a name limactl could read as an option or a path.
+	"vm-notify":                     {fixture: newLimaMakeFixture},
+	"vm-notify-key":                 {fixture: newLimaMakeFixture},
 	"vm-pi-tester":                  {fixture: newLimaMakeFixture},
 	"deck":                          {fixture: newLimaMakeFixture},
 	"deck-restart":                  {fixture: newLimaMakeFixture},
