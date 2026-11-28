@@ -10,6 +10,7 @@
 package devenv_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -316,8 +317,9 @@ const notifyPathPinnedPrefix = "/usr/bin/env PATH=/usr/bin:/bin "
 
 // notifyUnitSection returns the code lines of a unit file's [name] section: every line after the header up to the
 // next section's header, trimmed, without the blank lines and the comments. It fails when the section is not there
-// at all, so a test that pins a line of it cannot pass on a unit that lost the section.
-func notifyUnitSection(t *testing.T, unit, name, where string) []string {
+// at all, so a test that pins a line of it cannot pass on a unit that lost the section, and the failure names the
+// unit the caller asked about - unitName - not whichever unit the helper was first written for (issue #743).
+func notifyUnitSection(t *testing.T, unitName, unit, name, where string) []string {
 	t.Helper()
 
 	var lines []string
@@ -341,10 +343,61 @@ func notifyUnitSection(t *testing.T, unit, name, where string) []string {
 	}
 
 	if len(lines) == 0 {
-		t.Fatalf("%s writes %s without a [%s] section, so this test cannot tell what the unit runs with (issue #743)", where, notifyServiceUnit, name)
+		t.Fatal(notifySectionMissing(unitName, name, where))
 	}
 
 	return lines
+}
+
+// notifySectionMissing is the failure notifyUnitSection gives the unit file that has no [name] section: the file it
+// read, the unit the caller asked about, and the section. That unit is part of it, so a call for the timer names the
+// timer (issue #743).
+func notifySectionMissing(unitName, name, where string) string {
+	return fmt.Sprintf("%s writes %s without a [%s] section, so this test cannot tell what the unit runs with (issue #743)", where, unitName, name)
+}
+
+// TestNotifyUnitSectionNamesTheUnitItWasGiven pins what notifyUnitSection says about a unit file that lost the
+// section the caller asked about (issue #743): the failure names the unit the caller asked about, so a call for the
+// timer never blames the service, and the file it read. A test cannot observe a t.Fatalf of a helper it calls from
+// inside, so the message is built by notifySectionMissing, which this test calls on its own.
+func TestNotifyUnitSectionNamesTheUnitItWasGiven(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		unitName string
+		section  string
+		want     string
+	}{
+		{
+			name:     "the service",
+			unitName: notifyServiceUnit,
+			section:  "Service",
+			want:     notifyServiceUnit + " without a [Service] section",
+		},
+		{
+			name:     "the timer",
+			unitName: notifyTimerUnit,
+			section:  "Timer",
+			want:     notifyTimerUnit + " without a [Timer] section",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := notifySectionMissing(tc.unitName, tc.section, vmNotifyGenerator)
+
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("a %s that lost its section fails with %q, which does not say %q (issue #743)", tc.name, got, tc.want)
+			}
+
+			if !strings.Contains(got, vmNotifyGenerator) {
+				t.Errorf("the failure %q does not name the file it read, %s (issue #743)", got, vmNotifyGenerator)
+			}
+		})
+	}
 }
 
 // TestNotifyServicePinsThePathItRunsWith pins the service's environment (issue #743, the audit's finding): the timer
@@ -373,7 +426,7 @@ func TestNotifyServicePinsThePathItRunsWith(t *testing.T) {
 	for _, file := range files {
 		var environment []string
 
-		for _, line := range notifyUnitSection(t, file.units[notifyServiceUnit], "Service", file.where) {
+		for _, line := range notifyUnitSection(t, notifyServiceUnit, file.units[notifyServiceUnit], "Service", file.where) {
 			if strings.HasPrefix(line, "Environment=") || strings.HasPrefix(line, "EnvironmentFile=") {
 				environment = append(environment, line)
 			}
