@@ -1369,7 +1369,10 @@ func staleAllowListEntries(root string, list []allowListEntry) ([]staleAllowList
 // goldens' banner entries excuse the host "shift2eu.com" only as that whole
 // host and only in the golden the entry names, so a subdomain of it, a domain
 // it is a prefix of, a host that merely ends in it, and the same host in
-// another file all still reach the check's report.
+// another file all still reach the check's report. The second table runs the
+// check's own path over a text, sanitisationProblems and the allow list's
+// filter together, so the look-alikes are judged on the values the extraction
+// really reports.
 func TestAllowListExcusesOnlyTheExactValue(t *testing.T) {
 	t.Parallel()
 
@@ -1424,4 +1427,81 @@ func TestAllowListExcusesOnlyTheExactValue(t *testing.T) {
 			}
 		})
 	}
+
+	// The allow list is judged on the values the check itself extracts from a
+	// file's text, so each case below runs the check's own path over a text, as
+	// fixtureProblems runs it over a file: sanitisationProblems, then the allow
+	// list's filter (unexcusedValues). A look-alike must therefore reach the
+	// report as the whole host the extraction found, never shortened to the bare
+	// suffix the entry names, which would excuse it.
+	extracted := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{
+			name: "the banner's own address leaves no problem once the check extracts it",
+			text: "Email info@shift2eu.com.",
+			want: nil,
+		},
+		{
+			name: "a subdomain's address stays a problem, as the whole subdomain",
+			text: "Email info@x.shift2eu.com.",
+			want: []string{"x.shift2eu.com"},
+		},
+		{
+			name: "a host that merely ends in the excused host stays a problem",
+			text: "The dashboard is at mail.shift2eu.com.",
+			want: []string{"mail.shift2eu.com"},
+		},
+		{
+			name: "a host without a dot before the excused host stays a problem",
+			text: "The dashboard is at notshift2eu.com.",
+			want: []string{"notshift2eu.com"},
+		},
+		{
+			name: "a host the excused host is a prefix of stays a problem, as the whole host",
+			text: "The dashboard is at shift2eu.com.evil.net.",
+			want: []string{"shift2eu.com.evil.net"},
+		},
+		{
+			// Any name under the reserved documentation domain .example is no
+			// host to the host rule (hostnameProblems' allowedHostnames), so this
+			// look-alike never reaches the allow list at all: it is neither
+			// excused nor reported.
+			name: "a host under the documentation domain is no host to the rule",
+			text: "The dashboard is at shift2eu.com.evil.example.",
+			want: nil,
+		},
+	}
+
+	for _, test := range extracted {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := unexcusedValues(golden, test.text); !slices.Equal(got, test.want) {
+				t.Errorf("the check reports %v in %q after the allow list, want %v: an entry excuses the value the check extracts, exactly as that whole value, in the file it names and in no other text",
+					got, test.text, test.want)
+			}
+		})
+	}
+}
+
+// unexcusedValues returns the values the real-data check reports in text that
+// the allow list does not excuse in file: the path fixtureProblems takes over a
+// file's text, sanitisationProblems then allowListed, so a case that runs it
+// exercises the extraction and the excuse together rather than the comparison
+// alone.
+func unexcusedValues(file, text string) []string {
+	var values []string
+
+	for _, p := range sanitisationProblems(text) {
+		if allowListed(file, p.value) {
+			continue
+		}
+
+		values = append(values, p.value)
+	}
+
+	return values
 }
