@@ -950,7 +950,8 @@ without the default `VM_ENV` credentials, `CLAUDE_CODE_OAUTH_TOKEN` and `DEEPSEE
 
 **The `.envrc` guard** (issue #402). The host targets that load the credentials or the agents App's key,
 `make vm-env`, `vm-env-check`, `vm-up`, `vm-create`, `vm-init`, `agents-token`, `agents-token-refresh`,
-`agents-token-refresh-install` and `agents-token-refresh-start`, refuse to run, before they run anything (no
+`agents-token-refresh-install`, `agents-token-refresh-start` and `vm-notify-key` (which carries the
+notifier's bot token into the VM, issue #644), refuse to run, before they run anything (no
 prerequisite, no sub-make, no `limactl`, `launchctl` or `sudo`), in two cases. The first is the host clone's
 `.envrc`, refused when it is a symlink that leads outside the clone, when it is a symlink the guard cannot
 resolve (more than 32 links or a loop of them, a link that cannot be read, or one that reads other than the
@@ -3231,7 +3232,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `git branch -D` and `--delete`, see CLAUDE.md rule 8; the commands that print the environment, `env`,
   `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
   `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
-  `$..._TOKEN`, and reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, see CLAUDE.md rule 3 and
+  `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
+  writing `~/.config/shift2eu-notify/` or `~/.curlrc`, see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules that name no path (the fixed `make` targets, `go test/build/vet`,
   `golangci-lint run`, `dot-agent-deck work-done`, web search and the provider documentation sites)
   live here, so every checkout has them, including the dispatch worktrees the deck creates.
@@ -3550,14 +3552,22 @@ Its files, in the VM user's home, outside every workspace:
 | `~/.local/state/shift2eu-notify/queue` | the queued moments, one line each |
 | `~/.local/state/shift2eu-notify/last-send` | the time of the last successful send |
 
-The token and the chat id never go into `daemon.env`, which every agent reads. Agents are denied every
-command naming these files (CLAUDE.md rule 3); they only ever run `notify.sh queue`.
+The token and the chat id never go into `daemon.env`, which every agent reads. Agents only ever run
+`notify.sh queue`. Both agents' deny rules refuse commands naming `telegram.env` or `shift2eu-notify`
+(CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
+([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
+timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
+shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`.
+
+A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
+`and M more` line and dropped from the queue, not carried to the next digest.
 
 1. Create the bot: in Telegram, open a chat with **@BotFather**, send `/newbot`, give it a name and a
    username ending in `bot`. BotFather answers with the token (`<digits>:<letters>`). Store it where the
    host clone's `.envrc` reads your other credentials (the Keychain today), as `TELEGRAM_BOT_TOKEN`.
 2. Find the chat id, by hand and outside the VM (the notifier never reads updates): send your bot any
-   message, then open `https://api.telegram.org/bot<token>/getUpdates` in a browser on the Mac and take
+   message, then open `https://api.telegram.org/bot<token>/getUpdates` in a private window of a browser on
+   the Mac (or clear that history entry afterwards: the URL holds the token) and take
    `result[0].message.chat.id` (a number, negative for a group). Store it as `TELEGRAM_CHAT_ID`.
 3. Deliver both and check them:
 
@@ -3566,7 +3576,7 @@ command naming these files (CLAUDE.md rule 3); they only ever run `notify.sh que
 make vm-notify-key
 # PASS: "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM ..."
 # FAIL "vm-notify-key: <name> not set, empty or not of its shape ... Nothing was written": fix that value (step 1 or 2), run it again
-# FAIL "... is not a regular file ...": remove that path in the VM, run it again
+# FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
 
 # VM (make vm-shell)
 /usr/local/lib/shift2eu/notify/notify.sh test

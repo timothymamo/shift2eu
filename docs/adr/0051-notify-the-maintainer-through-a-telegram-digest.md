@@ -58,11 +58,14 @@ digest.
   `chat_id` and `text` form fields, `--proto =https`, `--max-time 20`. No `getUpdates`, no webhook, no
   inbound path at all. curl's output is discarded.
 - **Token off argv.** The URL and the fields reach curl as its config on standard input (`curl --config -`),
-  written by the shell's builtin `printf`, so the token is on no process's command line.
+  written by the shell's builtin `printf`, so the token is on no process's command line. `--disable` comes
+  first, so curl never reads `~/.curlrc`, where a trace, a proxy or `--insecure` could send the token and
+  the text elsewhere; agents are denied editing that file too.
 - **Failure is quiet and retried.** A missing secrets file, token or chat id, or a failing curl, prints one
   line naming what is missing (never a value), keeps the queue for the next tick and exits 0, so the timer's
   unit never fails. The digest is capped at Telegram's 4096 characters, the oldest moments shown whole and
-  the rest counted in a last `and M more` line.
+  the rest counted in a last `and M more` line. Those M moments leave the queue with the rest: they are
+  dropped, not carried to the next digest.
 - **Delivery of the pair (PRD #730, decision 8 (a)).** A host target, `make vm-notify-key`, reads
   `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from its environment on the Mac (wherever the host clone's
   `.envrc` gets them: the Keychain today, 1Password after PRD #730) and writes the sender's file in the VM
@@ -94,9 +97,13 @@ digest.
   the host clone. After a merge that changes `dev/notify.sh` or the units, the maintainer runs
   `make vm-notify` (or rebuilds the VM); agents never do.
 - Rule 3 has new deny entries: `.claude/settings.json` refuses commands naming `telegram.env` or
-  `shift2eu-notify` and reads under `~/.config/shift2eu-notify/`; pi's list already refuses
-  `~/.config/shift2eu*`, and its test now pins that folder. The deny entries are a guard, not a boundary:
-  agents run as the VM user, who owns the secrets file.
-- `make vm-notify-key` is not yet one of the `.envrc` guard's targets (issue #402); a follow-up may add it
-  with its tests.
+  `shift2eu-notify`, and reads, edits and writes under `~/.config/shift2eu-notify/` and edits and writes of
+  `~/.curlrc`; pi's list refuses commands naming `telegram.env` or `shift2eu-notify` (and, as before,
+  `~/.config/shift2eu*`). The dispatcher's call, `/usr/local/lib/shift2eu/notify/notify.sh queue ...`,
+  names neither and stays allowed. The deny entries are a guard, not a boundary: agents run as the VM user,
+  who owns the secrets file. They also refuse the timer's journal and `systemctl --user status
+  shift2eu-notify.timer`, which are the maintainer's to read.
+- `make vm-notify-key` is one of the `.envrc` guard's targets (issue #402), as it carries the bot token
+  from the maintainer's shell; `make vm-notify` carries no credential and is not. Its VM side also refuses
+  a `~/.config/shift2eu-notify` that is a symlink or no folder, before it creates or writes anything.
 - The dispatch skill gains one call per moment; units still never notify.
