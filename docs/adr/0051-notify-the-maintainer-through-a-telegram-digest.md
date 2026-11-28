@@ -129,4 +129,13 @@ digest.
   `Environment=PATH=/usr/bin:/bin`, and the maintainer's documented commands (and `make vm-notify-key`'s
   hint) run `/usr/bin/env PATH=/usr/bin:/bin .../notify.sh`. `notify.sh` itself keeps the caller's PATH, so
   the tests can supply their fake curl through it. What remains: a run of `notify.sh` by hand without the
-  pin, and the dispatcher's `queue` runs, which never call curl.
+  pin, and the dispatcher's `queue` runs, which never call curl. The pin closes a planted binary on PATH,
+  not these same-user routes, which the deny patterns do not catch either: a user unit or drop-in under
+  `~/.config/systemd/user/` (`shift2eu-notify.service` or `shift2eu-notify.service.d/*.conf`), which takes
+  precedence over `/etc/systemd/user` and can reset PATH or `ExecStart` after a `daemon-reload`;
+  `systemctl --user set-environment` (`LD_PRELOAD`, say), which `Environment=PATH` does not clear, and
+  `/bin/sh` reads `telegram.env` in-process (only curl is behind `env -i`); and the VM user's shell startup
+  files, which can redefine even `/usr/bin/env` as a function in an interactive bash, so the documented
+  pinned command is only as good as the maintainer's shell. Closing them would need deny patterns for
+  `systemctl --user` and for writes under `~/.config/systemd/user/`, or a system service under another
+  user: out of this issue's scope, as the pin is a guard, not a boundary, and a possible follow-up.
