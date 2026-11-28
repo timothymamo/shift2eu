@@ -810,6 +810,14 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		return fmt.Sprintf(":%d: %s", line, holds)
 	}
 
+	// heldBy names a refused line by what its refusal states: the file line, the
+	// command the scan read there, and the string the check held it to. A case
+	// whose point is the held string wants the sentence between the command and
+	// it too, which at alone cannot span.
+	heldBy := func(line int, command, held string) string {
+		return at(line, command+` is not a read the guide may name (CLAUDE.md rule 1): cloudCLIs holds it to "`+held+`"`)
+	}
+
 	tests := []struct {
 		name string
 		// mutated is the guide with the case's plant.
@@ -1259,14 +1267,20 @@ func TestReadOnlyCheckFlagsPlantedWrites(t *testing.T) {
 		// method flag that az's parser would complete (isMethodAbbreviation is true
 		// for `-` and `--`): the sequence still fails closed, refused as no read,
 		// but the refusal names the bare dash word it really is rather than the
-		// `az rest -` an abbreviated method flag reads as (issue #728).
+		// `rest -` an abbreviated method flag reads as (issue #728). The want pins
+		// both of the refusal's statements: the line and the command it read there,
+		// and the string it held the sequence to.
 		name:    "an az rest piped to a bare dash",
 		mutated: fence("```bash", "```", "az rest --method get --url https://management.azure.com/x | jq -"),
-		want:    []string{at(plantedLine+1, "rest sequence: bare '-'")},
+		want: []string{heldBy(plantedLine+1,
+			"az rest --method get --url https://management.azure.com/x jq -",
+			"rest sequence: bare '-'")},
 	}, {
 		name:    "an az rest piped to a bare dash dash",
 		mutated: fence("```bash", "```", "az rest --method get --url https://management.azure.com/x | cat --"),
-		want:    []string{at(plantedLine+1, "rest sequence: bare '--'")},
+		want: []string{heldBy(plantedLine+1,
+			"az rest --method get --url https://management.azure.com/x cat --",
+			"rest sequence: bare '--'")},
 	}, {
 		// A read that points the CLI somewhere else, feeds it input of the
 		// caller's choosing or turns its checks off writes to a cloud even where
