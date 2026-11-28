@@ -3345,6 +3345,10 @@ boundary against the VM user, who has sudo. The script:
 - drops `--session-dir <value>` (both words) and `--session-dir=<value>`, printing one line
   `pi-tester: argument --session-dir dropped ...` for each, since it pins pi's session directory itself and
   pi keeps the last one; a bare `--session-dir` as the last argument is dropped alone (issue #717);
+- drops `--agent-dir <value>` (both words), `--agent-dir=<value>` and a bare `--agent-dir` as the last
+  argument the same way, printing one line `pi-tester: argument --agent-dir dropped ...` for each: pi 1.7.0
+  sets `PI_CODING_AGENT_DIR` from the last `--agent-dir`, which would move the agent directory checked below,
+  with its settings, auth, models and trust store, to one the wrapper never checked (issue #732);
 - refuses to start, exiting 1, when `HOME` is not an absolute path, and when pi's agent directory
   `~/.pi/agent`, whose settings pi always trusts, is reached through a symbolic link (`~/.pi` or itself),
   is no directory, or lies physically (`cd -P`, `pwd -P`) in the working directory, so a `HOME` spelled
@@ -3363,12 +3367,13 @@ boundary against the VM user, who has sudo. The script:
 - starts pi as `pi --no-approve --no-extensions --session-dir ~/.pi/agent/sessions/--<P>-- --extension
   <installed refusal> --extension <deck extension> --skill <unit folder>/.claude/skills <the remaining
   arguments>`, where `<P>` is the unit folder's physical path (`pwd -P`) without its leading `/` and with
-  every `/`, `\` and `:` a `-`: pi 1.6.1's own default session directory for that folder, so its sessions
-  stay where they were and `--continue` or `/resume` finds them as before (the deck itself resumes no pi
-  session; ADR 0044, amendment for issue #717), under `env -i` with only the variables it lists, each with its reason: `DEEPSEEK_API_KEY`,
-  `HOME`, `PATH`, the terminal, locale, `TMPDIR` and `XDG_*` variables, and the deck's pane variables
-  (`DOT_AGENT_DECK_PANE_ID`, `DOT_AGENT_DECK_PANE_CAPABILITY`, the socket and the like) that its pi
-  extension and `dot-agent-deck work-done` need, plus the marker `SHIFT2EU_PI_TESTER=1`, which makes
+  every `/`, `\` and `:` a `-`: pi's own default session directory for that folder (pi 1.6.1 and 1.7.0,
+  rechecked 2026-11-28), so its sessions stay where they were and `--continue` or `/resume` finds them as
+  before (the deck itself resumes no pi session; ADR 0044, amendment for issue #717), under `env -i` with
+  only the variables it lists, each with its reason: `DEEPSEEK_API_KEY`, `HOME`, `PATH`, the terminal,
+  locale, `TMPDIR` and `XDG_*` variables, and the deck's pane variables (`DOT_AGENT_DECK_PANE_ID`,
+  `DOT_AGENT_DECK_PANE_CAPABILITY`, the socket and the like) that its pi extension and
+  `dot-agent-deck work-done` need, plus the marker `SHIFT2EU_PI_TESTER=1`, which makes
   `/etc/profile.d/shift2eu.sh` leave `daemon.env` unsourced in the tester's login shells (from the next VM
   rebuild). The other agents' keys, the GitHub token variables and the telemetry headers are not in pi's
   environment, so printing it shows only the DeepSeek key and the pane variables. They are not out of the
@@ -3412,9 +3417,14 @@ After merging issue #717's change, which changes the wrapper only (the tester co
 maintainer runs `make vm-pi-tester` from the host clone, so the installed wrapper pins `--session-dir`, and
 checks that a tester pane starts and a `pi --continue` in it resumes. Until then the installed wrapper leaves
 the session directory to pi, which a unit folder's `.pi/settings.json` can still choose. The tests pin the
-wrapper's encoding of pi 1.6.1's default session directory, not pi's own function: every pi bump rechecks
-`getDefaultSessionDirPath` in pi's `dist/core/session-manager.js` against the wrapper (ADR 0044, amendment
-for issue #717).
+wrapper's encoding of pi 1.6.1's and 1.7.0's default session directory, not pi's own function: every pi bump
+rechecks `getDefaultSessionDirPath` in pi's `dist/core/session-manager.js` against the wrapper (ADR 0044,
+amendment for issue #717).
+
+After merging issue #732's change, which changes the wrapper only (its exec line and the tester command stay
+the same), the maintainer runs `make vm-pi-tester` from the host clone, so the installed wrapper drops
+`--agent-dir`. Until then the installed wrapper passes a `--agent-dir` on to pi; the tester command passes
+none, so nothing is open in the meantime (ADR 0044, amendment for issue #732).
 
 ## Containers and image verification
 
