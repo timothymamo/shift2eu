@@ -62,14 +62,17 @@ type representative struct {
 //     storage, count 1, 730 hours a month;
 //   - database.mongodb: as a managed database, with 100 GiB of storage and count
 //     3, the number of nodes a MongoDB replica set runs;
-//   - search.opensearch and messaging.kafka: 2 vCPU, 8 GiB of memory and 100 GiB
-//     of storage per node, count 3, the nodes a search or a Kafka cluster runs.
-//     The search row lists node-high-availability, as the cache does: three nodes
-//     are the multi-node tier, and OVHcloud's single-node Discovery plan is no
-//     3-node cluster (PRD #571 milestone 5), so the row is priced on Production.
-//     Every Kafka plan is multi-node, so its row needs no capability. Both read
-//     the 1-AZ tier the default region serves (the 3-AZ variants are in MIL and
-//     PAR only);
+//   - search.opensearch and messaging.kafka: 2 vCPU and 8 GiB of memory per
+//     node, count 3, the nodes a search or a Kafka cluster runs; 80 GiB of
+//     storage per node for search, the storage UpCloud's 3-node 8 GiB plan
+//     includes per node (UpCloud publishes no per-GiB OpenSearch storage price,
+//     so more would be "no storage price" there, PRD #571 milestone 6), and
+//     100 GiB per node for Kafka. The search row lists node-high-availability,
+//     as the cache does: three nodes are the multi-node tier, and OVHcloud's
+//     single-node Discovery plan is no 3-node cluster (PRD #571 milestone 5),
+//     so the row is priced on Production. Every Kafka plan is multi-node, so its
+//     row needs no capability. Both read the 1-AZ tier the default region
+//     serves (the 3-AZ variants are in MIL and PAR only);
 //   - cache.redis: 6 GiB of memory per node, count 2 and 730 hours a month, and
 //     node-high-availability, since a replicated cache is what the tier is for;
 //     no vCPUs, which the category does not take (a cache is matched on memory
@@ -109,7 +112,7 @@ var representatives = map[taxonomy.Category]representative{
 		usage: &inventory.Usage{HoursPerMonth: number(730)},
 	},
 	taxonomy.SearchOpenSearch: {
-		size:         &inventory.Size{VCPUs: number(2), MemoryGiB: number(8), StorageGiB: number(100), Count: count(3)},
+		size:         &inventory.Size{VCPUs: number(2), MemoryGiB: number(8), StorageGiB: number(80), Count: count(3)},
 		capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		usage:        &inventory.Usage{HoursPerMonth: number(730)},
 	},
@@ -169,8 +172,10 @@ func TestEstimatePerTargetAndCategory(t *testing.T) {
 	out.WriteString("volume, object storage 100 GiB stored and a file share 500 GiB provisioned; a function is 1 GiB of\n")
 	out.WriteString("memory; a queue, a topic and a serverless container take no size.\n")
 	out.WriteString("A MongoDB database is 2 vCPU, 8 GiB of memory, 100 GiB of storage and count 3, the nodes of a\n")
-	out.WriteString("replica set; a search cluster and a Kafka cluster are the same size, 2 vCPU, 8 GiB of memory\n")
-	out.WriteString("and 100 GiB of storage per node at count 3, on the 1-AZ tier the default region serves; the\n")
+	out.WriteString("replica set; a search cluster and a Kafka cluster are 2 vCPU and 8 GiB of memory per node at\n")
+	out.WriteString("count 3, with 80 GiB of storage per node for search (what UpCloud's 3-node 8 GiB plan includes\n")
+	out.WriteString("per node; UpCloud publishes no per-GiB OpenSearch storage price) and 100 GiB for Kafka, on the\n")
+	out.WriteString("1-AZ tier the default region serves; the\n")
 	out.WriteString("search cluster also lists `node-high-availability`, as a cache does, because three nodes are\n")
 	out.WriteString("the multi-node tier and OVHcloud's single-node Discovery plan is no 3-node cluster; a cache is\n")
 	out.WriteString("6 GiB of memory per node, count 2 and `node-high-availability`, so it is priced on the\n")

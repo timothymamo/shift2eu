@@ -219,6 +219,17 @@ Managed Object Storage | storage.object | encryption-at-rest, object-versioning 
   plans: -
   fixed fees: -
   storage price: 0.0203 EUR @ -
+Managed OpenSearch | search.opensearch | encryption-at-rest, snapshots | de-fra1, dk-cph1, es-mad1, fi-hel1, fi-hel2, nl-ams1, pl-waw1, se-sto1
+  plan: 1x2xCPU-4GB-80GB | 2 vcpu | 4 GiB | 80 GiB storage | 101.3889 EUR @ -
+  plan: 1x2xCPU-8GB-160GB | 2 vcpu | 8 GiB | 160 GiB storage | 152.0833 EUR @ -
+  fixed fees: -
+  storage prices: -
+Managed OpenSearch Multi-node | search.opensearch | encryption-at-rest, node-high-availability, snapshots | de-fra1, dk-cph1, es-mad1, fi-hel1, fi-hel2, nl-ams1, pl-waw1, se-sto1
+  plan: 3x2xCPU-14GB-420GB | 2 vcpu | 14 GiB | 140 GiB storage | 196.0185 EUR @ -
+  plan: 3x2xCPU-4GB-120GB | 2 vcpu | 4 GiB | 40 GiB storage | 94.6296 EUR @ -
+  plan: 3x2xCPU-8GB-240GB | 2 vcpu | 8 GiB | 80 GiB storage | 135.1852 EUR @ -
+  fixed fees: -
+  storage prices: -
 Managed PostgreSQL | database.postgresql | encryption-at-rest, point-in-time-restore | de-fra1, dk-cph1, es-mad1, fi-hel1, fi-hel2, nl-ams1, pl-waw1, se-sto1
   plan: rdb.memory.12CPU-96GB | 12 vcpu | 96 GiB | 0 GiB storage | 895.2639 EUR @ -
   plan: rdb.memory.16CPU-128GB | 16 vcpu | 128 GiB | 0 GiB storage | 1189.2917 EUR @ -
