@@ -1,6 +1,6 @@
 # PRD #571: OpenSearch and Kafka as taxonomy categories
 
-**Status:** In progress, milestones 1 to 5 and 7 done. The maintainer decided all six questions under *Decisions and
+**Status:** In progress, milestones 1 to 7 done; milestone 8 (comparison, docs and close) remains. The maintainer decided all six questions under *Decisions and
 decided questions* on 2026-11-25, as recommended, and met decided question 2's gate on 2026-11-27 (both
 Scaleway products generally available since June 2026). Milestone 1's ADR is
 [0047](../docs/adr/0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md).
@@ -355,11 +355,11 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 **Mapping and report**
 
-- [ ] Given a `messaging.kafka` resource and UpCloud, its fit is `none`, the reason is "no offering in
+- [x] Given a `messaging.kafka` resource and UpCloud, its fit is `none`, the reason is "no offering in
   the UpCloud catalog for `messaging.kafka`", and it is listed as a blocker; the same for both
   categories on Scaleway while its products' general availability is not confirmed (open
   question 2), and on any target before its catalog milestone lands.
-- [ ] Given a resource of each new category and a target that serves it, the report names the best
+- [x] Given a resource of each new category and a target that serves it, the report names the best
   offering, with fit `direct` when the offering lists every capability the resource lists and `partial`
   naming each missing capability otherwise. A test per target pins the best offering for a resource
   with no capability and for one with each capability a tier variant exists for (for example
@@ -378,7 +378,7 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   as 0 in a total.
 - [x] The storage of a `search.opensearch` or `messaging.kafka` resource is multiplied by `count`, and
   that of a `database.*` resource still is not (a test with the same sizes in both).
-- [ ] The per-category estimate table in `test/examples` has a representative resource for every new
+- [x] The per-category estimate table in `test/examples` has a representative resource for every new
   category each snapshot offers, and pins its plan and amount.
 
 **Inventory guide**
@@ -421,16 +421,16 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 **Catalogs**
 
-- [ ] OVHcloud's catalog serves `search.opensearch` and `messaging.kafka`, UpCloud's
+- [x] OVHcloud's catalog serves `search.opensearch` and `messaging.kafka`, UpCloud's
   `search.opensearch` only, and Scaleway's neither until decided question 2's gate is met; each served
   category with at least one offering (`targettest` *category* check), only in declared EU regions
   (*regions* check). A golden file per target pins the parsed catalog, which is what pins the absence of
   the others.
-- [ ] Every new offering has its own section in its target's `SOURCES.md`, naming the pages it comes
+- [x] Every new offering has its own section in its target's `SOURCES.md`, naming the pages it comes
   from, the fact behind each capability, region and price, and each source's licence. Every capability
   that holds on some plans only is on a tier variant (ADR 0011), and `zone-high-availability` is listed
   only where a quoted source says the service keeps serving through the loss of a zone.
-- [ ] Each target's `SOURCES.md` *Left out on purpose* names every new category it does not serve, with
+- [x] Each target's `SOURCES.md` *Left out on purpose* names every new category it does not serve, with
   the pages checked (UpCloud: no Kafka product; Scaleway: general availability not confirmed), and the
   *Products not in the snapshot* lines of OVHcloud and UpCloud no longer list OpenSearch or Kafka as
   having no category.
@@ -545,7 +545,7 @@ lands, its report shows the new categories as fit `none` with "no offering in th
    - **D5. Five offerings**, named tier variant first, then `3-AZ`: *Analytics for OpenSearch*,
      *Analytics for OpenSearch Multi-node*, *Analytics for OpenSearch Multi-node 3-AZ*, *Analytics
      for Kafka* and *Analytics for Kafka 3-AZ*.
-6. [ ] **UpCloud catalog.** Offerings for `search.opensearch`: Managed OpenSearch (1 node) and a
+6. [x] **UpCloud catalog.** Offerings for `search.opensearch`: Managed OpenSearch (1 node) and a
    multi-node variant with `node-high-availability`, `encryption-at-rest` and `snapshots` (the backups
    page; to be checked that a restorable backup meets the `snapshots` definition, as for OVHcloud), in
    the eight EU zones, with plans and per-node prices. **Gated on the maintainer saving
@@ -553,6 +553,42 @@ lands, its report shows the new categories as fit `none` with "no offering in th
    the repository, never committed (as milestone 7 says):** the Managed Databases tab's OpenSearch
    table. One saved page serves this milestone and PRD #552 milestone 7 (its Valkey table), so the
    maintainer saves it once, for whichever runs first. Depends on 1 and PRD #552 milestone 7.
+   *Done (2026-11-28):* two offerings, *Managed OpenSearch* (the pricing page's *Search and analytics*
+   Development tab: `1x2xCPU-4GB-80GB` and `1x2xCPU-8GB-160GB`, 1 node) and *Managed OpenSearch
+   Multi-node* (the Business tab's 3-node plans `3x2xCPU-4GB-120GB`, `3x2xCPU-8GB-240GB` and
+   `3x2xCPU-14GB-420GB`, per node, with `node-high-availability`), both with `encryption-at-rest` and
+   `snapshots`, in the eight EU zones, no billing cap and no storage price. Plan names are the
+   configurations page's identifiers without the backup-days suffix. Prices from the maintainer's saved
+   copy of <https://upcloud.com/pricing/>, read 2026-11-27; the documentation pages answered an anonymous
+   client on 2026-11-28; no existing price or plan changed, so `retrievedOn` stays 2026-11-27.
+   **To be checked, `snapshots`: met.** "OpenSearch® backups are taken every hour and every day. A
+   restore brings back the data as it was at one of the stored backups, not at any point in time in
+   between." (backups page): each backup is a point-in-time copy of the data set, restorable, as
+   OVHcloud's OpenSearch (milestone 5) and UpCloud's Valkey list it. The same sentence keeps
+   `point-in-time-restore` off both tiers, although the FAQ ("go back to any minute from the last 24
+   hours") and the pricing page ("Backup PTR for 72 hours") say otherwise in generic text; UpCloud's
+   `SOURCES.md` records the conflict. **No storage price:** UpCloud sells additional OpenSearch disk
+   (changelog, 2025-05-26) but the pricing page prices it only for PostgreSQL and MySQL, so a cluster
+   with more storage per node than its plan includes is "not estimated: no storage price". For that
+   reason the AWS sample's `shop-log-search` and the per-category table's search representative now
+   give 80 GiB a node instead of 100 (the 8 GiB 3-node plan's included storage), so the sample shows an
+   UpCloud OpenSearch estimate (`3x2xCPU-8GB-240GB`, €405.56 a month); OVHcloud's and Scaleway's
+   amounts for that resource drop by the 20 GiB a node they price (OVHcloud €503.92 to €482.02).
+   Milestone 6's decisions, which UpCloud's `SOURCES.md` cites as "PRD #571 milestone 6, decision D<n>":
+   - **D1. Development is *Managed OpenSearch*, Business's 3-node plans are *Managed OpenSearch
+     Multi-node*, per node** (the page's whole-service price ÷ 3 × 730 / 720, rounded once; included
+     storage the plan's ÷ 3).
+   - **D2. The 6-, 9-, 12- and 15-node Business plans are not separate plans:** the same 14 GiB per-node
+     flavour, and the catalog has no node-count field (as milestone 5's D1). `SOURCES.md` lists them
+     with their fixed node counts and per-node prices: 196.0185 at 6 nodes, as at 3, and 194.892,
+     195.1736 and 195.3426 at 9, 12 and 15, up to 0.6% below the 3-node figure.
+   - **D3. Premium gets no offering:** it adds only bundled storage and 7-day retention, no capability
+     in the vocabulary, and with no per-GiB storage price the estimate cannot choose it (ADR 0011, as
+     milestone 5's D1). `SOURCES.md` records it under *Left out on purpose*.
+   - **D4. The tier tie is accepted:** a cluster that needs no capability the tiers differ on, with
+     `count` 1 or none, is priced on the multi-node per-node price, 6.7% (4 GiB) or 11.1% (8 GiB) below
+     the 1-node plan, the same class as PRD #552 milestone 7's Valkey decision D6, until issue #558;
+     pinned by `TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog`.
 7. [x] **Scaleway catalog, or its record of absence.** **Gated on decided question 2.** If the maintainer
    confirms general availability: offerings for `search.opensearch` (Standalone, and High Availability
    with `node-high-availability`) and `messaging.kafka` (Single-AZ, and Multi-AZ with
