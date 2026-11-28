@@ -1656,6 +1656,7 @@ provision:
 
       [Service]
       Type=oneshot
+      Environment=PATH=/usr/bin:/bin
       ExecStart=/usr/local/lib/shift2eu/notify/notify.sh send
       NOTIFYSERVICE
         cat >"${tmp}/shift2eu-notify.timer" <<'NOTIFYTIMER'

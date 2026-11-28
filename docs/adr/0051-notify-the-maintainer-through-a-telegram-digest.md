@@ -122,8 +122,11 @@ digest.
   (which would write the TLS session keys, and so the token, to disk) and whatever variables curl reads in a
   later release. It is a guard, not a boundary: the same VM user can read `telegram.env`. PATH is carried so
   curl is found, and LC_ALL=C keeps its messages stable.
-- **Residual: PATH.** Neither `notify.sh` nor `shift2eu-notify.service` pins PATH: the timer runs with the
-  user manager's PATH and `notify.sh test` with the caller's (the VM profile puts `~/.local/bin` first), so a
-  PATH entry ahead of `/usr/bin` that the VM user can write could supply another curl. It stays because whoever
-  can plant that curl is the same user who can read `telegram.env` directly, and the tests supply their fake
-  curl through PATH.
+- **PATH is pinned where the notifier is run, not in `notify.sh`.** `env` and curl are both looked up through
+  PATH, and the VM profile puts the agent-writable `~/.local/bin` first, so a planted `curl` or `env` there
+  would get the token on its standard input. "Same user" does not settle it: an agent's only guard on
+  `telegram.env` is the deny patterns, and a planted binary bypasses them. So `shift2eu-notify.service` sets
+  `Environment=PATH=/usr/bin:/bin`, and the maintainer's documented commands (and `make vm-notify-key`'s
+  hint) run `/usr/bin/env PATH=/usr/bin:/bin .../notify.sh`. `notify.sh` itself keeps the caller's PATH, so
+  the tests can supply their fake curl through it. What remains: a run of `notify.sh` by hand without the
+  pin, and the dispatcher's `queue` runs, which never call curl.
