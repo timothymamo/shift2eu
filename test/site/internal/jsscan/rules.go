@@ -458,7 +458,11 @@ func (s *scanner) checkIdent(i int) {
 		}
 	case "error", "kind":
 		s.checkPlainTextField(i)
-	case "markdown", "json":
+	case "pdf", "markdown", "json":
+		// pdf is the one download (PRD #584). The module answers no markdown
+		// and no json any more, but a read of either stays confined as the
+		// downloads' bytes were, so a page that still reads one never puts it
+		// into the page.
 		s.checkDownloadField(i)
 	case "html":
 		s.checkHTMLField(i)
@@ -716,8 +720,9 @@ func (s *scanner) checkPlainTextField(i int) {
 	s.report(i, "the result's %s is plain text: it is shown only as element.textContent = result.%s; or tested with typeof", field, field)
 }
 
-// checkDownloadField allows result.markdown and result.json only as the one
-// part of a Blob: new Blob([result.markdown], ...).
+// checkDownloadField allows result.pdf, the download's bytes (PRD #584), only
+// as the one part of a Blob: new Blob([result.pdf], ...); the retired fields
+// markdown and json are held the same way.
 func (s *scanner) checkDownloadField(i int) {
 	if !s.isMember(i) {
 		return

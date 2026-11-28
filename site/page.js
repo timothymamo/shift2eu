@@ -149,11 +149,9 @@ function wireControls() {
   const run = byId("run");
   const status = byId("status");
   const report = byId("report");
-  const markdownButton = byId("download-markdown");
-  const jsonButton = byId("download-json");
+  const pdfButton = byId("download-pdf");
   let inventoryName = "";
-  let markdownBlob = null;
-  let jsonBlob = null;
+  let pdfBlob = null;
 
   inventory.addEventListener("input", function () {
     inventoryName = "";
@@ -182,30 +180,21 @@ function wireControls() {
     fileInput.value = "";
   });
 
-  markdownButton.addEventListener("click", function () {
-    if (markdownBlob !== null) {
-      download("shift2eu-report.md", markdownBlob);
-    }
-  });
-
-  jsonButton.addEventListener("click", function () {
-    if (jsonBlob !== null) {
-      download("shift2eu-report.json", jsonBlob);
+  pdfButton.addEventListener("click", function () {
+    if (pdfBlob !== null) {
+      download("shift2eu-report.pdf", pdfBlob);
     }
   });
 
   run.addEventListener("click", function () {
     status.textContent = "";
     report.textContent = "";
-    markdownBlob = null;
-    jsonBlob = null;
-    markdownButton.disabled = true;
-    jsonButton.disabled = true;
+    pdfBlob = null;
+    pdfButton.disabled = true;
     const options = {
       targets: selectedTargets(),
       regions: selectedRegions(),
       estimate: byId("estimate").checked,
-      schemaVersion: "",
       inventoryName: inventoryName,
     };
     let result = null;
@@ -225,11 +214,9 @@ function wireControls() {
       status.textContent = result.error;
       return;
     }
-    markdownBlob = new Blob([result.markdown], { type: "text/markdown;charset=utf-8" });
-    jsonBlob = new Blob([result.json], { type: "application/json" });
+    pdfBlob = new Blob([result.pdf], { type: "application/pdf" });
     insertReport(report, result.html);
-    markdownButton.disabled = false;
-    jsonButton.disabled = false;
+    pdfButton.disabled = false;
     report.focus();
   });
 

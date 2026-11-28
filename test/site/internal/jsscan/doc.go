@@ -57,8 +57,9 @@
 //     ...), its binding never assigned again, and createHTML called only by
 //     insertReport;
 //   - the assessment result's fields: error and kind only as
-//     element.textContent = result.error; or under typeof, markdown and json
-//     only as new Blob([result.markdown], ...), html only as
+//     element.textContent = result.error; or under typeof, pdf (and the
+//     retired markdown and json) only as new Blob([result.pdf], ...), html
+//     only as
 //     insertReport(target, result.html) or under typeof;
 //   - the module global: read once, as const x = globalThis.__shift2euModule;,
 //     checked with typeof x !== "string" and deleted.
