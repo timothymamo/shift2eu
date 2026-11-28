@@ -1554,8 +1554,7 @@ var verifyStepTemplates = []string{
       # temporary directory, so nothing the binary or a library it loads writes
       # under $HOME, a Docker credential helper entry included, is the
       # ~/.docker/config.json the cosign login below writes and the checks after
-      # it read. It runs with that HOME exactly as the release's users run the
-      # binary, and prints the version line the signed image prints: one commit
+      # it read. It prints the version line the signed image prints: one commit
       # string and one date in every binary the release publishes. version.txt
       # is the line the image's check below writes.
       - name: Run the archive's binary
