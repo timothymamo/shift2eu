@@ -73,12 +73,24 @@ type TestShape struct {
 	Rects []TestRect
 }
 
-// bodyTop and bodyBottom are the document's own edges, as report.render gives
-// them for a one-line header and a one-line version line: the page furniture is
-// left out, so a page holds body lines only.
+// headerBottom and footerTop are the page furniture's own edges, as
+// report.render computes them: the header's last line ends at headerBottom and
+// the footer's first line starts at footerTop, one line each in a report of
+// today (report.go's headerBottom and footerTop, headerTop less the header's
+// leadings and footerBase plus the version line's and the page number's).
 const (
-	bodyTop    = headerTop - furnitureLeading - ruleGap - bodyGap
-	bodyBottom = footerBase + 2*furnitureLeading + ruleGap + bodyGap
+	headerBottom = headerTop - furnitureLeading
+	footerTop    = footerBase + 2*furnitureLeading
+)
+
+// bodyTop and bodyBottom are the document's own edges, the document report.render
+// builds for those furniture edges: the rule the header makes sits ruleGap/2
+// below headerBottom and the rule the footer makes sits ruleGap/2 above
+// footerTop, and the body keeps ruleGap/2 and bodyGap from each rule, so a page
+// holds body lines only between them.
+const (
+	bodyTop    = headerBottom - ruleGap - bodyGap
+	bodyBottom = footerTop + ruleGap + bodyGap
 )
 
 // BodyHeight is the room one page has for its body, in points: the distance from
@@ -93,14 +105,17 @@ func BodyHeight() int { return bodyTop - bodyBottom }
 func BodyBottom() int { return bodyBottom }
 
 // BodyFootGap is the distance from a page's footer rule up to the document's
-// bottom edge, in points: half the rule's gap and the body's gap, the room the
-// writer leaves between a furniture rule and the body on either side of the page
-// (layout.go's ruleGap and bodyGap).
-func BodyFootGap() int { return ruleGap/2 + bodyGap }
+// bottom edge, in points, as report.render draws both: the rule sits ruleGap/2
+// above footerTop and the body's edge ruleGap+bodyGap below it, so the gap is
+// the rest of the rule's gap and the body's gap (layout.go's ruleGap and
+// bodyGap). It is 17 pt today, and it follows the layout when either gap changes.
+func BodyFootGap() int { return bodyBottom - (footerTop + ruleGap/2) }
 
 // BodyTopGap is the distance from a page's header rule down to the document's
-// top edge, in points: the same half rule gap and body gap as BodyFootGap.
-func BodyTopGap() int { return ruleGap/2 + bodyGap }
+// top edge, in points, as report.render draws both: the rule sits ruleGap/2
+// below headerBottom and the body's edge ruleGap+bodyGap below that, so the gap
+// is the same rest of the rule's gap and the body's gap as BodyFootGap's.
+func BodyTopGap() int { return (headerBottom - ruleGap/2) - bodyTop }
 
 // KeepWithHeading is the room the writer keeps under a heading for the block
 // that follows it, in points (layout.go's keepWithHeading, three body leadings).
@@ -117,6 +132,13 @@ func HeadingLeadings() map[int]int {
 		blockSize:      blockLeading,
 	}
 }
+
+// HeadingSizes are the type sizes the writer draws a heading's lines at: a
+// level-1 heading at sectionSize, a level-2 heading at subsectionSize and a
+// level-3 heading at blockSize (layout.go). Every other line of a report is
+// smaller, so a test that reads a line's size this way cannot keep a heading
+// size of its own: a change to the layout changes it too.
+func HeadingSizes() []int { return []int{sectionSize, subsectionSize, blockSize} }
 
 // HeadingRuleGap is the gap the writer leaves under a section heading's --ring
 // rule, in points (layout.go's headingRuleGap).
