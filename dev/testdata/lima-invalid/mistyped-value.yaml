@@ -666,8 +666,9 @@ provision:
       # bare --session-dir, with no value after it, is dropped alone; pi would ignore it anyway. Every other argument
       # is kept, unchanged and in order.
       # --agent-dir <value> (both words), --agent-dir=<value> and a trailing bare --agent-dir are dropped the same way,
-      # one line each (issue #732): pi 1.7.0 sets PI_CODING_AGENT_DIR from the last --agent-dir it reads, which would move
-      # the agent directory whose settings, auth, models and trust store pi always trusts away from the one checked below.
+      # one line each (issue #732): pi 1.7.0 sets PI_CODING_AGENT_DIR from the last --agent-dir before the first --, which
+      # would move the agent directory whose settings, auth, models and trust store pi always trusts away from the one
+      # checked below.
       # pi 1.7.0 reads only the two-word form and exits 1 on a bare one; the = form is dropped too to keep the rule simple.
       drop_value=""
       for arg; do
