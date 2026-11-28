@@ -378,13 +378,25 @@ func envList(env map[string]string) []string {
 // its path and its IDs, and the two credentials vm-env copies into the VM. It records the Names only, never a
 // value: ${NAME+NAME} expands to the name when NAME is set and to nothing when it is not, so no value of the
 // environment ever reaches the log (CLAUDE.md rule 3). envNamesSet reads what it records.
+//
+// A variable whose name starts with OP_ is recorded too (PRD #730 M1, AC3): the 1Password CLI's credentials are
+// OP_-prefixed, and a test needs names no list can hold in advance (OP_TEST_UNLISTED_1, OP_X), so this probe
+// reads the names out of its own environment at run time, one NAME=value line of env at a time, and writes the
+// name alone: the value is dropped at the first = and reaches no file (CLAUDE.md rule 3). The two controls
+// OPX_KEEP and MY_OP_KEEP sit beside them: a name that begins with OP and a letter that is no underscore is no
+// OP_ variable, so a filter that dropped it would be no prefix filter at all (AC3).
 const limactlEnvProbe = `for name in \
   "${SHIFT2EU_AGENTS_APP_ID+SHIFT2EU_AGENTS_APP_ID}" \
   "${SHIFT2EU_AGENTS_APP_INSTALLATION_ID+SHIFT2EU_AGENTS_APP_INSTALLATION_ID}" \
   "${SHIFT2EU_AGENTS_APP_KEY_FILE+SHIFT2EU_AGENTS_APP_KEY_FILE}" \
   "${CLAUDE_CODE_OAUTH_TOKEN+CLAUDE_CODE_OAUTH_TOKEN}" \
-  "${DEEPSEEK_API_KEY+DEEPSEEK_API_KEY}"; do
+  "${DEEPSEEK_API_KEY+DEEPSEEK_API_KEY}" \
+  "${OPX_KEEP+OPX_KEEP}" \
+  "${MY_OP_KEEP+MY_OP_KEEP}"; do
   if [ -n "${name}" ]; then printf 'envset=%s\n' "${name}"; fi
+done >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
+env | sed -n 's/^\(OP_[A-Za-z0-9_]*\)=.*/\1/p' | while IFS= read -r op_name; do
+  printf 'envset=%s\n' "${op_name}"
 done >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
 `
 

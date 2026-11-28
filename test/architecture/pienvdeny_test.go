@@ -927,6 +927,16 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`printf 'protocol=https\nhost=github.com\n' | git credential fill`,
 		"echo host=github.com | gh auth git-credential get",
 		"git credential fill < req.txt",
+		// `op` is the 1Password CLI the host's secrets live in (PRD #730): `op read` and `op inject` print an item's
+		// value as surely as `env` prints the environment, and every other subcommand reaches the same vault, so the
+		// agents are refused it as they are refused `env`, whatever the path to the binary and whatever runs it.
+		"op read op://agent-host-shift2eu/claude/credential",
+		"op item get claude --fields credential",
+		"op inject -i secrets.tpl",
+		"/usr/local/bin/op read op://vault/item/field",
+		"make check && op signin",
+		"cd /tmp && op account list",
+		"echo secret | op encode > out.txt",
 	}
 
 	for _, command := range cases {
@@ -1020,6 +1030,11 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"gh auth status",
 		"gh pr checks 12",
 		"jq -r .name file.json",
+		// A word that only starts with the 1Password CLI's two letters is no `op`
+		// command: the refusal of `op` must not reach a program whose name begins
+		// with it, nor a path that holds the letters.
+		"open docs/dev-environment.md",
+		"go doc internal/adapter/target/provider",
 		// The repository's own deck files: its configuration and the directory the
 		// deck writes a task and a report into.
 		"cat .dot-agent-deck.toml",
