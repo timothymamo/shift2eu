@@ -122,7 +122,10 @@ the switch on the host) are milestone 2.
 
 - The host needs no Keychain unlock over SSH, and secrets live in the environment of one command only.
 - The service account's token never reaches the VM, `daemon.env`, Lima's host agent or the refresher, even
-  when `op run` passes it on; Lima's host agent no longer holds the Claude token and the DeepSeek key either.
+  when `op run` passes it on. With the default `VM_ENV`, Lima's host agent no longer holds the Claude token
+  and the DeepSeek key either: `VM_START_ENV` drops exactly those two names. A credential a custom `VM_ENV`
+  adds is not dropped, so when it is in the shell it still reaches `limactl start` (and `limactl shell
+  --start`), and so Lima's host agent.
 - A new `OP_*` name needs no Makefile change. A host-side variable that starts with `OP_` but is no
   1Password variable is dropped from `limactl` too; nothing in Lima reads such a name.
 - The `OP_` filter fails closed: when `awk` cannot list the names, `OP_UNSET_ARGS` prints one line on stderr
