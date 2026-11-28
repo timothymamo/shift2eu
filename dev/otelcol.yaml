@@ -1,0 +1,161 @@
+{
+  "receivers": {
+    "otlp": {
+      "protocols": {
+        "http": {
+          "endpoint": "127.0.0.1:4318"
+        }
+      }
+    }
+  },
+  "processors": {
+    "memory_limiter": {
+      "check_interval": "1s",
+      "limit_mib": 256,
+      "spike_limit_mib": 64
+    },
+    "resource/trim": {
+      "attributes": [
+        {"key": "user.email", "action": "delete"},
+        {"key": "user.account_uuid", "action": "delete"},
+        {"key": "user.account_id", "action": "delete"},
+        {"key": "organization.id", "action": "delete"},
+        {"key": "user.id", "action": "delete"},
+        {"key": "prompt", "action": "delete"},
+        {"key": "prompt_text", "action": "delete"},
+        {"key": "response", "action": "delete"},
+        {"key": "tool_parameters", "action": "delete"},
+        {"key": "tool_input", "action": "delete"},
+        {"key": "error", "action": "delete"},
+        {"key": "body", "action": "delete"},
+        {"key": "host.name", "value": "vm-shift2eu", "action": "upsert"},
+        {"key": "deployment.environment.name", "value": "agents", "action": "upsert"}
+      ]
+    },
+    "transform/trim": {
+      "error_mode": "ignore",
+      "trace_statements": [
+        {
+          "context": "span",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")"
+          ]
+        },
+        {
+          "context": "spanevent",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")"
+          ]
+        }
+      ],
+      "metric_statements": [
+        {
+          "context": "datapoint",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")"
+          ]
+        }
+      ],
+      "log_statements": [
+        {
+          "context": "log",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")"
+          ]
+        }
+      ]
+    },
+    "batch": {
+      "timeout": "5s",
+      "send_batch_size": 8192,
+      "send_batch_max_size": 8192
+    }
+  },
+  "exporters": {
+    "otlphttp/honeycomb": {
+      "endpoint": "https://api.eu1.honeycomb.io",
+      "headers": {
+        "x-honeycomb-team": "${env:HONEYCOMB_API_KEY}"
+      }
+    }
+  },
+  "service": {
+    "telemetry": {
+      "logs": {
+        "level": "info"
+      },
+      "metrics": {
+        "level": "none"
+      }
+    },
+    "pipelines": {
+      "traces": {
+        "receivers": ["otlp"],
+        "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+        "exporters": ["otlphttp/honeycomb"]
+      },
+      "metrics": {
+        "receivers": ["otlp"],
+        "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+        "exporters": ["otlphttp/honeycomb"]
+      },
+      "logs": {
+        "receivers": ["otlp"],
+        "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+        "exporters": ["otlphttp/honeycomb"]
+      }
+    }
+  }
+}

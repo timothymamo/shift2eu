@@ -2,6 +2,7 @@
 
 **Status:** Draft; all 12 decisions accepted by the maintainer, 2026-11-26
 **Issue:** #646
+**ADR:** [0053](../docs/adr/0053-send-the-agents-telemetry-to-honeycomb-through-a-local-collector.md) (milestone 1)
 
 ## Problem
 

@@ -10,8 +10,8 @@
  * - a bash call whose command matches any pattern of ../deny-env-printing.json;
  * - a file-tool call (read, grep, find, ls, edit, write) whose path, normalised as pi normalises it (a
  *   leading `@`, a `file://` URL, Unicode spaces, `~`, `..`) and resolved against the working directory,
- *   is /proc, ~/.config/dot-agent-deck or ~/.config/shift2eu (the agents App's token folder, issue #662)
- *   or lies under one of them, or whose path, glob or pattern names the deck's file of keys, daemon.env,
+ *   is /proc, ~/.config/dot-agent-deck, ~/.config/shift2eu (the agents App's token folder, issue #662) or
+ *   /etc/shift2eu (the local Collector's key file, PRD #646) or lies under one of them, or whose path, glob or pattern names the deck's file of keys, daemon.env,
  *   or its directory, or whose path names the App's folder; a grep or find pattern or glob naming the App's
  *   folder or files (agents-app-*) is allowed, since a pattern is text the walk looks for, a glob only
  *   filters the names the walk reports, and the walk's path is checked (issue #691);
@@ -106,6 +106,14 @@ const appTokenDirectory = ".config/shift2eu";
 // The folder's spellings a path names (`.config//shift2eu`, `.config/./shift2eu`), as the list refuses them
 // in a bash command. `~/.local/state/shift2eu` and a checkout named shift2eu are not it.
 const appTokenDirectorySpelling = /\.config[/.]*\/shift2eu\b/;
+
+// The folder in the VM that holds the local OpenTelemetry Collector's key file, otelcol.env, the Honeycomb
+// ingest key the Collector's EnvironmentFile= reads (PRD #646 decision 5, M1.5): refused whole, by resolved
+// path and as an ancestor of a grep or find, as /proc is. Its configuration otelcol.yaml lies there too and holds
+// no value, but its copy in the repository, dev/otelcol.yaml, is the one to read.
+const collectorKeyDirectory = "/etc/shift2eu";
+
+const collectorKeyReason = `Refused: ${collectorKeyDirectory} holds the Collector's key file otelcol.env, the Honeycomb ingest key; never read it or search under it or above it. Read dev/otelcol.yaml in the repository instead (CLAUDE.md, rule 3, PRD #646).`;
 
 // The Unicode spaces pi maps to a plain space before it reads a path: U+00A0, U+2000 to U+200A, U+202F,
 // U+205F and U+3000. The class is built from their code points so that this file holds only ASCII.
@@ -237,6 +245,10 @@ export default function (pi: ExtensionAPI) {
 							return { block: true, reason: procReason };
 						}
 
+						if (under(absolute, collectorKeyDirectory)) {
+							return { block: true, reason: collectorKeyReason };
+						}
+
 						// A grep or find rooted at an ancestor walks into the refused directory.
 						if (recursiveTools.has(event.toolName)) {
 							if (under(keyDirectory, absolute)) {
@@ -249,6 +261,10 @@ export default function (pi: ExtensionAPI) {
 
 							if (under("/proc", absolute)) {
 								return { block: true, reason: procReason };
+							}
+
+							if (under(collectorKeyDirectory, absolute)) {
+								return { block: true, reason: collectorKeyReason };
 							}
 						}
 					} else if (value.includes("/proc")) {
