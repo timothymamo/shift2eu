@@ -165,11 +165,14 @@ read_secrets() {
 
 # post <escaped text> sends one message to the chat: the URL and both fields reach curl as its config on
 # standard input, the text with the config's escapes (\n) already in it. curl's output is discarded. --disable,
-# first, keeps curl from reading ~/.curlrc, which could add a trace, a proxy or --insecure.
+# first, keeps curl from reading ~/.curlrc, which could add a trace, a proxy or --insecure. curl runs under
+# env -i with an allow list, not a deny list (issue #743): the user manager's environment could carry proxy and
+# CA variables (HTTPS_PROXY, https_proxy, ALL_PROXY, NO_PROXY, CURL_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR,
+# CURL_HOME, SSLKEYLOGFILE, ...). PATH is carried so curl is found, LC_ALL=C keeps its messages stable.
 post() {
   printf 'url = "https://api.telegram.org/bot%s/sendMessage"\ndata-urlencode = "chat_id=%s"\ndata-urlencode = "text=%s"\n' \
     "${token}" "${chat_id}" "$1" |
-    curl --disable --config - --fail --silent --max-time 20 --proto =https --output /dev/null >/dev/null 2>&1
+    env -i PATH="${PATH}" LC_ALL=C curl --disable --config - --fail --silent --max-time 20 --proto =https --output /dev/null >/dev/null 2>&1
 }
 
 # digest prints the queue as one message, its newlines as the config's \n escapes: the count, the counts per

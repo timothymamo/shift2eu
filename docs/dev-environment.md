@@ -3577,7 +3577,8 @@ The token and the chat id never go into `daemon.env`, which every agent reads. A
 (CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
 ([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
-shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`.
+shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`,
+and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
 A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
 `and M more` line and dropped from the queue, not carried to the next digest.

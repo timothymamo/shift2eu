@@ -115,3 +115,15 @@ digest.
   that the pair works, so a missing or malformed token or chat id now exits 1 with a line of its own,
   `notify.sh: test notification not sent: <name> missing or malformed in ...`, naming the variable and
   never its value, and calls no curl. `send` keeps exit 0 and the queue in the same cases, as decided above.
+- **curl gets an allow-listed environment.** The one call that leaves the VM runs as
+  `env -i PATH="${PATH}" LC_ALL=C curl ...`: curl reads proxies, CA bundles, a config directory and a TLS key
+  log from its environment, and the user manager's environment is the VM user's to set. An allow list, not
+  `env -u`, because a deny list misses the lowercase variants (`https_proxy`), `CURL_HOME`, `SSLKEYLOGFILE`
+  (which would write the TLS session keys, and so the token, to disk) and whatever variables curl reads in a
+  later release. It is a guard, not a boundary: the same VM user can read `telegram.env`. PATH is carried so
+  curl is found, and LC_ALL=C keeps its messages stable.
+- **Residual: PATH.** Neither `notify.sh` nor `shift2eu-notify.service` pins PATH: the timer runs with the
+  user manager's PATH and `notify.sh test` with the caller's (the VM profile puts `~/.local/bin` first), so a
+  PATH entry ahead of `/usr/bin` that the VM user can write could supply another curl. It stays because whoever
+  can plant that curl is the same user who can read `telegram.env` directly, and the tests supply their fake
+  curl through PATH.
