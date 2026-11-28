@@ -129,7 +129,11 @@ func (f *pdfFile) stream(num int, data string) {
 // tree, the three fonts, the info dictionary, each page and its content stream,
 // the cross-reference table with its 20-byte entries, the trailer and the
 // end-of-file marker. Every byte is a line feed or printable ASCII.
-func writeFile(pages []*page) string {
+//
+// It is a variable, never reassigned by the package itself, only so a test can
+// make the layout's last step panic and see Report and ReportComparison recover
+// it (export_test.go's PanicInLayout, PRD #584 decision 10).
+var writeFile = func(pages []*page) string {
 	var f pdfFile
 
 	f.b.WriteString(fileHeader)

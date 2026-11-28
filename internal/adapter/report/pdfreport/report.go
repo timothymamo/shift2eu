@@ -38,7 +38,7 @@ func (r *Reporter) Report(ctx context.Context, w io.Writer, a assessment.Assessm
 
 	subject := []seg{value(furnitureSize, a.Target)}
 
-	file := r.render(subject, func(d *document) {
+	file, err := r.render(subject, func(d *document) {
 		writeTitle(d, words(helveticaBold, titleSize, "Migration assessment: "), value(titleSize, a.Target))
 		writeFacts(d, meta, a.Source, []assessment.Assessment{a}, false)
 
@@ -49,6 +49,9 @@ func (r *Reporter) Report(ctx context.Context, w io.Writer, a assessment.Assessm
 		writeHow(d, hasEstimates(a))
 		writeAbout(d, r.versionLine, meta, a.Source, []assessment.Assessment{a})
 	})
+	if err != nil {
+		return fmt.Errorf("render pdf report: %w", err)
+	}
 
 	if _, err := io.WriteString(w, file); err != nil {
 		return fmt.Errorf("write pdf report: %w", err)
@@ -59,8 +62,23 @@ func (r *Reporter) Report(ctx context.Context, w io.Writer, a assessment.Assessm
 
 // render lays the report out with draw, then adds the page header naming
 // subject and the footer with the page number and the version line to every
-// page, and returns the whole file.
-func (r *Reporter) render(subject []seg, draw func(d *document)) string {
+// page, and returns the whole file. A panic of the layout (a bug, such as
+// decimal's on a negative number) is recovered and returned as an error
+// carrying the panic's value, so a layout bug fails the CLI's run and the
+// page's download instead of crashing either (PRD #584, decision 10).
+func (r *Reporter) render(subject []seg, draw func(d *document)) (file string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			file, err = "", fmt.Errorf("layout panic: %v", p)
+		}
+	}()
+
+	return r.layout(subject, draw), nil
+}
+
+// layout is render without the recovery: it lays the report out and returns
+// the whole file.
+func (r *Reporter) layout(subject []seg, draw func(d *document)) string {
 	header := layoutSegs(contentWidth,
 		append([]seg{words(helvetica, furnitureSize, "shift2eu migration assessment: ")}, subject...)...)
 	version := layoutSegs(contentWidth, value(furnitureSize, r.versionLine))
