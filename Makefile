@@ -430,7 +430,7 @@ endif
 # variable can be named =) before they run anything: the limactl call, or the script, never starts. Every user
 # runs it as an env argument (VM_SHELL_ENV, the agents-token* targets) or checks it first (the refresh start,
 # before its foreign-jobs check, which runs awk itself where launchctl exists, and before it creates anything).
-OP_UNSET_ARGS := $$(awk 'BEGIN { for (n in ENVIRON) if (n ~ /^OP_[A-Za-z0-9_]*$$/) print "-u", n }' || { echo "make: refused: awk could not list the OP_ variables to drop, so the command that needs them dropped does not run (PRD 730 M1, ADR 0051)" >&2; echo "-u ="; })
+OP_UNSET_ARGS := $$(awk 'BEGIN { for (n in ENVIRON) if (n ~ /^OP_[A-Za-z0-9_]*$$/) print "-u", n }' || { echo "make: refused: awk could not list the OP_ variables to drop, so the command that needs them dropped does not run (PRD 730 M1, ADR 0052)" >&2; echo "-u ="; })
 VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE $(OP_UNSET_ARGS)
 # What vm-up puts before $(VM_SHELL_ENV) on the two calls that start the VM, limactl start and limactl shell
 # --start: they leave Lima's host agent running on the Mac, and it needs neither default VM_ENV credential, which
