@@ -4,7 +4,10 @@
 // dotAgentDeckVersion moves both (M2.2); the systemd user unit that runs it against the local Collector every
 // 60 s (decision 8), without the flags that would send a worktree's path or every user's processes (M2.1); and
 // the environment file the unit reads, whose only variable is the local Collector's endpoint - no key, no
-// headers.
+// headers - and the variables the unit unsets, so nothing the user manager's environment carries overrides that
+// file. The guard that decides on a reinstall compares the whole version line, as a fixed string, because
+// `--version` prints "<binary> <version>" and a substring match takes an installed 0.51.40 for a pin of 0.51.4.
+// The probe waits for the collector, so a VM that did not get it fails make vm-create rather than the switch.
 //
 // The tests read dev/lima.yaml only: nothing is installed, no release is fetched and no key is read (CLAUDE.md
 // rules 2 and 3).
@@ -12,6 +15,7 @@ package devenv_test
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +35,11 @@ const (
 	// param, without its leading v, as the deck's own install does.
 	deckCollectorVersionMatch = "${PARAM_dotAgentDeckVersion#v}"
 
+	// deckCollectorVersionLine is the whole line the installed collector prints for the pinned release, which is
+	// what the guard has to match: clap's version flag writes "<binary> <version>", and the release's version
+	// carries no leading v (PRD #646 M2.2).
+	deckCollectorVersionLine = deckCollectorBinary + " " + deckCollectorVersionMatch
+
 	// deckCollectorInstalledBinDir is the directory the collector is installed into: the one `dot-agent-deck
 	// upgrade` replaces a collector in, beside the deck's own binary (the collector's documentation, Upgrading).
 	deckCollectorInstalledBinDir = ".local/bin"
@@ -44,6 +53,25 @@ const (
 	deckCollectorUserUnitDirHome = ".config/systemd/user/"
 	deckCollectorUserUnitDirEtc  = "/etc/systemd/user/"
 )
+
+// deckCollectorGrepGuard matches a grep that takes the pinned version line as its pattern, capturing its flags, so
+// the check can demand the two that make the comparison exact: the whole line (-x) and a fixed string (-F).
+var deckCollectorGrepGuard = regexp.MustCompile(`\bgrep((?:\s+-[A-Za-z]+)+)\s+["']` + regexp.QuoteMeta(deckCollectorVersionLine) + `["']`)
+
+// deckCollectorShellGuard matches the other exact form the guard may take: a test of the collector's whole
+// `--version` output against the pinned line, as in `[ "$(... --version)" = "<the pinned line>" ]`.
+var deckCollectorShellGuard = regexp.MustCompile(`\[\s+["']\$\([^()]*` + regexp.QuoteMeta(deckCollectorBinary) +
+	`[^()]*--version[^()]*\)["']\s+(?:=|==|!=)\s+["']` + regexp.QuoteMeta(deckCollectorVersionLine) + `["']\s+\]`)
+
+// deckCollectorUnsetEnvNames are the variables the unit has to unset, so nothing the user manager's environment
+// carries overrides the endpoint-only file the collector reads: another endpoint sends the samples elsewhere, a
+// header holds a key, and a resource attribute would travel with every sample (PRD #646 M2.1, Secrets).
+var deckCollectorUnsetEnvNames = []string{
+	"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_HEADERS",
+	"OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+	"OTEL_RESOURCE_ATTRIBUTES",
+}
 
 // deckCollectorForbiddenFlags are the collector's flags that would send more than PRD #646's Privacy table
 // allows: each worktree's path, every user's processes with their numeric user id, or a sample printed to the
@@ -92,8 +120,9 @@ func TestPerRunCollectorInstallChecksBite(t *testing.T) {
 	t.Parallel()
 
 	// goodInstall is the install as the deck's own binary is installed, with the collector's names: the guard,
-	// the per-architecture asset, the release's checksums, the check, the install and the cleanup.
-	const goodInstall = `if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -q "${PARAM_dotAgentDeckVersion#v}"; then
+	// the per-architecture asset, the release's checksums, the check, the install and the cleanup. The guard
+	// matches the whole version line as a fixed string, because the binary prints "<name> <version>".
+	const goodInstall = `if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -qxF "dot-agent-deck-collector ${PARAM_dotAgentDeckVersion#v}"; then
   arch="$(dpkg --print-architecture)"
   asset="dot-agent-deck-collector-linux-${arch}"
   base="https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"
@@ -129,6 +158,32 @@ fi`
 			want: "before checksums.txt is downloaded",
 		},
 		{
+			name: "the guard tests the whole version line instead of grepping it",
+			code: strings.Replace(goodInstall,
+				`if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -qxF "`+deckCollectorVersionLine+`"; then`,
+				`if [ "$("$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null)" != "`+deckCollectorVersionLine+`" ]; then`, 1),
+		},
+		{
+			name: "the guard greps for the pin anywhere in the version output",
+			code: strings.Replace(goodInstall, "grep -qxF ", "grep -q ", 1),
+			want: "-F",
+		},
+		{
+			name: "the guard matches a substring of the version line",
+			code: strings.Replace(goodInstall, "grep -qxF ", "grep -qF ", 1),
+			want: "-x",
+		},
+		{
+			name: "the guard matches the version line with whole-line and fixed-string flags but only the version as the pattern",
+			code: strings.Replace(goodInstall, "grep -qxF \""+deckCollectorVersionLine+"\"", "grep -qxF \""+deckCollectorVersionMatch+"\"", 1),
+			want: "in no form this test can call exact",
+		},
+		{
+			name: "the release's checksums.txt is never downloaded",
+			code: strings.Replace(goodInstall, "  curl -fsSL -o \"${tmp}/checksums.txt\" \"${base}/checksums.txt\"\n", "", 1),
+			want: "against the release's checksums.txt",
+		},
+		{
 			name: "the download is on another version expression",
 			code: strings.ReplaceAll(goodInstall, deckCollectorReleaseBase,
 				"https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckCollectorVersion}"),
@@ -153,7 +208,7 @@ fi`,
 		},
 		{
 			name: "the guard compares no version with the pinned release",
-			code: strings.Replace(goodInstall, "grep -q \""+deckCollectorVersionMatch+"\"", "true", 1),
+			code: strings.Replace(goodInstall, "grep -qxF \""+deckCollectorVersionLine+"\"", "true", 1),
 			want: "compare its version with " + deckCollectorVersionMatch,
 		},
 	}
@@ -244,6 +299,7 @@ Description=dot-agent-deck per-run resource collector
 [Service]
 ExecStart=%h/.local/bin/dot-agent-deck-collector --interval 60
 EnvironmentFile=%h/.config/dot-agent-deck/collector.env
+UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES
 Nice=10
 Restart=on-failure
 
@@ -294,6 +350,21 @@ WantedBy=default.target
 			name: "the unit reads no environment file",
 			unit: strings.Replace(goodUnit, "EnvironmentFile=%h/.config/dot-agent-deck/collector.env\n", "", 1),
 			want: "EnvironmentFile=",
+		},
+		{
+			name: "the unit leaves the environment it inherits in place",
+			unit: strings.Replace(goodUnit, "UnsetEnvironment="+strings.Join(deckCollectorUnsetEnvNames, " ")+"\n", "", 1),
+			want: "UnsetEnvironment=",
+		},
+		{
+			name: "the unit unsets the endpoint but not every inherited variable",
+			unit: strings.Replace(goodUnit, "OTEL_RESOURCE_ATTRIBUTES\n", "\n", 1),
+			want: "OTEL_RESOURCE_ATTRIBUTES",
+		},
+		{
+			name: "the unit unsets the metrics headers but not the headers themselves",
+			unit: strings.Replace(goodUnit, "OTEL_EXPORTER_OTLP_HEADERS ", "", 1),
+			want: "OTEL_EXPORTER_OTLP_HEADERS",
 		},
 		{
 			name: "the unit starts only with a user logged in",
@@ -380,6 +451,139 @@ func TestPerRunCollectorEnvFileChecksBite(t *testing.T) {
 	}
 }
 
+// TestLimaProbeWaitsForThePerRunCollector pins that make vm-create fails visibly when the collector did not
+// install (PRD #646 M2.2): the probe is what limactl start waits on, so a VM whose collector is missing passes
+// provisioning only if the probe never asks for it, and the user unit the switch enables then has no binary.
+func TestLimaProbeWaitsForThePerRunCollector(t *testing.T) {
+	t.Parallel()
+
+	probe := limaProbeScript(t, readRepoFile(t, limaTemplateRepoPath))
+
+	for _, problem := range perRunCollectorProbeProblems(probe) {
+		t.Errorf("%s's probe %s", limaTemplateRepoPath, problem)
+	}
+}
+
+// TestPerRunCollectorProbeChecksBite proves perRunCollectorProbeProblems on the two forms it accepts and on a
+// probe that waits for the deck alone: a check that accepted any probe would pass a template whose VM never gets
+// the collector.
+func TestPerRunCollectorProbeChecksBite(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		probe []string
+		want  string
+	}{
+		{
+			name:  "the probe the check accepts",
+			probe: []string{"for bin in go " + deckCollectorBinary + " gh; do", "  true", "done"},
+		},
+		{
+			name:  "the probe checks the collector is executable",
+			probe: []string{"for bin in go gh; do", "  true", "done", `test -x "$HOME/` + deckCollectorInstalledBinDir + `/` + deckCollectorBinary + `"`},
+		},
+		{
+			name:  "the probe waits for the deck but not for its collector",
+			probe: []string{"for bin in go dot-agent-deck gh; do", "  true", "done"},
+			want:  "waits for no " + deckCollectorBinary,
+		},
+		{
+			name:  "the probe checks another file is executable",
+			probe: []string{"for bin in go gh; do", "  true", "done", `test -x "$HOME/.local/bin/dot-agent-deck"`},
+			want:  "waits for no " + deckCollectorBinary,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := perRunCollectorProbeProblems(tc.probe)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("perRunCollectorProbeProblems reports %v for a probe that waits for the collector, so the check refuses a correct probe (PRD #646 M2.2)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("perRunCollectorProbeProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646 M2.2): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// perRunCollectorProbeProblems returns what dev/lima.yaml's probe is missing to wait for the per-run resource
+// collector: the binary in the loop that waits for every tool, or a line that checks it is executable. It reports
+// nothing when the probe waits for it.
+func perRunCollectorProbeProblems(probe []string) []string {
+	for _, line := range probe {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "for bin in "); ok && strings.Contains(rest, deckCollectorBinary) {
+			return nil
+		}
+
+		for _, words := range commandWords(line) {
+			if len(words) == 3 && words[0] == "test" && words[1] == "-x" && strings.Contains(words[2], deckCollectorBinary) {
+				return nil
+			}
+		}
+	}
+
+	return []string{fmt.Sprintf("waits for no %s: the loop that waits for the tools names none of it, and no `test -x` line checks ~/%s/%s, so a VM whose collector did not install passes the probe and make vm-create reports success while the switch then enables a unit whose binary is missing (PRD #646 M2.2)",
+		deckCollectorBinary, deckCollectorInstalledBinDir, deckCollectorBinary)}
+}
+
+// perRunCollectorVersionGuardProblems returns what a guard that does compare the installed version with the deck's
+// pin is missing from comparing it exactly, and nothing when it is one of the two exact forms: `grep -qxF` of the
+// whole version line, or a test of the whole `--version` output against that line. Anything looser is not exact:
+// the binary prints "<name> <version>", so an installed 0.51.40 satisfies a substring or regexp match for a pin of
+// 0.51.4 and provisioning skips the reinstall M2.2 exists for.
+func perRunCollectorVersionGuardProblems(line string) []string {
+	if deckCollectorShellGuard.MatchString(line) {
+		return nil
+	}
+
+	guard := deckCollectorGrepGuard.FindStringSubmatch(line)
+	if guard == nil {
+		return []string{fmt.Sprintf("the line that decides whether to (re)install the collector, %q, compares its version with %s in no form this test can call exact: it has to grep the whole version line as a fixed string (`grep -qxF %q`) or test the whole `--version` output against it (`[ \"$(... --version)\" = %q ]`), or an installed 0.51.40 satisfies a pin of 0.51.4 and the reinstall is skipped (PRD #646 M2.2)",
+			line, deckCollectorVersionMatch, deckCollectorVersionLine, deckCollectorVersionLine)}
+	}
+
+	flags := guard[1]
+
+	var problems []string
+
+	if !strings.Contains(flags, "x") {
+		problems = append(problems, fmt.Sprintf("compares the installed version with %s without matching the whole line (-x), so that pin is satisfied by an installed 0.51.40 as well and provisioning skips the reinstall the collector needs (PRD #646 M2.2)",
+			deckCollectorVersionMatch))
+	}
+
+	if !strings.Contains(flags, "F") {
+		problems = append(problems, fmt.Sprintf("compares the installed version with %s as a regular expression (-F is missing), so a version holding a regexp metacharacter matches a line it does not name (PRD #646 M2.2)",
+			deckCollectorVersionMatch))
+	}
+
+	return problems
+}
+
+// perRunCollectorUnsetNames returns the variable names the unit's UnsetEnvironment= lines hold, in the order they
+// name them.
+func perRunCollectorUnsetNames(lines []string) []string {
+	var names []string
+
+	for _, line := range lines {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), "UnsetEnvironment=")
+		if !ok {
+			continue
+		}
+
+		for _, name := range strings.Fields(value) {
+			names = append(names, strings.Trim(name, `"'`))
+		}
+	}
+
+	return names
+}
+
 // perRunCollectorInstallProblems returns what the provisioning's code is missing from the install of the per-run
 // resource collector (M2.2): the guard that asks the installed binary for its version and compares it with the
 // deck's pin, the download of the release's asset and its checksums.txt from that same pin, the SHA-256 check
@@ -401,6 +605,8 @@ func perRunCollectorInstallProblems(code string) []string {
 	if !strings.Contains(lines[guard], deckCollectorVersionMatch) {
 		problems = append(problems, fmt.Sprintf("the line that decides whether to (re)install the collector, %q, does not compare its version with %s - the deck's own pin - so a collector left on an older release when the deck moved is never replaced (PRD #646 M2.2)",
 			strings.TrimSpace(lines[guard]), deckCollectorVersionMatch))
+	} else {
+		problems = append(problems, perRunCollectorVersionGuardProblems(strings.TrimSpace(lines[guard]))...)
 	}
 
 	install := -1
@@ -458,7 +664,7 @@ func perRunCollectorDownloadProblems(block []string) []string {
 		return strings.Contains(line, "checksums.txt") && strings.Contains(line, "curl")
 	})
 	if checksums < 0 {
-		problems = append(problems, "no line downloads the release's checksums.txt, so nothing authenticates the collector's binary (PRD #646 M2.2)")
+		problems = append(problems, "no line downloads the release's checksums.txt, so nothing checks the collector's binary against the release's checksums.txt: the file comes from the same release, so it guards integrity, not authenticity (PRD #646 M2.2)")
 	}
 
 	check := slices.IndexFunc(block, func(line string) bool {
@@ -598,6 +804,18 @@ func perRunCollectorUnitProblems(unit string) []string {
 		if slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, flag) }) {
 			problems = append(problems, fmt.Sprintf("names %s, so it would send more than PRD #646's Privacy table allows: each worktree's path holds the maintainer's user name, every user's processes come with their numeric user id, and a sample in the journal is a sample nobody asked for (M2.1)",
 				flag))
+		}
+	}
+
+	if unset := perRunCollectorUnsetNames(lines); len(unset) == 0 {
+		problems = append(problems, fmt.Sprintf("holds no UnsetEnvironment= line: the unit inherits the VM user manager's environment, and anything it holds under %s - another endpoint, a header with a key, a resource attribute - overrides the endpoint-only environment file the collector reads (PRD #646 M2.1 and its Secrets section)",
+			strings.Join(deckCollectorUnsetEnvNames, ", ")))
+	} else {
+		for _, name := range deckCollectorUnsetEnvNames {
+			if !slices.Contains(unset, name) {
+				problems = append(problems, fmt.Sprintf("names no %s in its UnsetEnvironment= line: a user manager environment that holds it overrides the endpoint-only file, so the samples go elsewhere or carry a header or a resource attribute the file does not hold (PRD #646 M2.1 and its Secrets section)",
+					name))
+			}
 		}
 	}
 

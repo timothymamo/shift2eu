@@ -58,6 +58,11 @@ const (
 	// script reports the failure of.
 	telemetryCollectorFailEnv = "SHIFT2EU_TEST_COLLECTOR_FAIL"
 
+	// telemetryCollectorEnableFailEnv makes the fake systemctl fail `enable` of the per-run resource collector's
+	// user unit, as the user manager does when the unit file is missing: the switch's enable then fails before its
+	// restart runs, which is the other half of the same report.
+	telemetryCollectorEnableFailEnv = "SHIFT2EU_TEST_COLLECTOR_ENABLE_FAIL"
+
 	// telemetryCollectorBinEnv and telemetryCollectorConfigEnv are the variables the switch reads for the
 	// Collector's binary and its configuration, so a run validates a fake binary and a temporary configuration
 	// instead of /usr/local/bin/otelcol-contrib and /etc/shift2eu/otelcol.yaml.
@@ -124,13 +129,26 @@ exec "$@"
 // telemetryFakeSystemctl stands in for systemctl of both managers: it records its argv and succeeds, except for
 // `is-active`, which answers systemd's "not running" (3) when telemetryCollectorDownEnv is set - a Collector that
 // did not come up, without a wait - `restart`, which fails when telemetryRestartFailEnv is set, as it does when
-// systemd cannot start the unit, and `restart` of the per-run resource collector's unit, which fails when
-// telemetryCollectorFailEnv is set, as it does when that unit is not installed or the user manager is not there.
+// systemd cannot start the unit, `restart` of the per-run resource collector's unit, which fails when
+// telemetryCollectorFailEnv is set, as it does when that unit is not installed or the user manager is not there,
+// and `enable` of that unit, which fails when telemetryCollectorEnableFailEnv is set, as it does when the user
+// manager finds no unit file of that name.
 const telemetryFakeSystemctl = `#!/bin/sh
 {
   printf 'tool=systemctl\n'
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
 } >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+if [ -n "${` + telemetryCollectorEnableFailEnv + `:-}" ]; then
+  collector_enable=0
+  collector_unit=0
+  for a in "$@"; do
+    if [ "$a" = enable ]; then collector_enable=1; fi
+    case "$a" in
+      ` + telemetryDeckCollectorUnit + `|dot-agent-deck-collector) collector_unit=1 ;;
+    esac
+  done
+  if [ "$collector_enable" = 1 ] && [ "$collector_unit" = 1 ]; then exit 1; fi
+fi
 if [ -n "${` + telemetryCollectorFailEnv + `:-}" ]; then
   collector_restart=0
   collector_unit=0
@@ -597,6 +615,9 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		// collectorFails makes the fake systemctl fail `restart` of the per-run resource collector's unit, as a user
 		// manager without that unit does.
 		collectorFails bool
+		// collectorEnableFails makes the fake systemctl fail `enable` of that unit, as a user manager that finds no
+		// unit file of that name does: the switch's enable fails before its restart runs.
+		collectorEnableFails bool
 		// priorDropin says whether an earlier run's drop-in is there before the run.
 		priorDropin bool
 		// wantDropin says whether the drop-in is there afterwards.
@@ -670,6 +691,15 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			wantDropin:     true,
 			why:            "the per-run resource collector is a help, not the switch's subject: a user manager that cannot restart its unit - not installed yet, no manager in provisioning - must not turn the deck's telemetry off, and the switch says on standard error that the collector did not start (PRD #646 M2.1, decision 4)",
 		},
+		{
+			name:                 "the key file is there and the per-run resource collector's unit is not enabled",
+			keyFile:              true,
+			startCalled:          true,
+			collectorEnableFails: true,
+			priorDropin:          true,
+			wantDropin:           true,
+			why:                  "the per-run resource collector is a help, not the switch's subject: a user manager that cannot enable its unit - not installed yet, no manager in provisioning - must not turn the deck's telemetry off, so otelcol stays up, the drop-in is written, and the switch says on standard error that the collector did not start (PRD #646 M2.1, decision 4)",
+		},
 	}
 
 	for _, tc := range cases {
@@ -696,6 +726,10 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			if tc.collectorFails {
 				h.extraEnv = map[string]string{telemetryCollectorFailEnv: "1"}
+			}
+
+			if tc.collectorEnableFails {
+				h.extraEnv = map[string]string{telemetryCollectorEnableFailEnv: "1"}
 			}
 
 			// An earlier run's drop-in: the switch either rewrites it or removes it, and a removal that left it
@@ -825,11 +859,8 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 				// The collector is the switch's help, not its subject (the script's header): a user manager that refuses
 				// its unit - the first boot's provisioning, a unit an older release installed - leaves otelcol and the
 				// deck's telemetry on, so a run that failed over it would leave every agent without telemetry, and the
-				// switch reports the failure in one line on standard error instead.
-				if tc.collectorFails && (nonEmptyLines(stderr) != 1 || !strings.Contains(stderr, "per-run resource collector")) {
-					t.Errorf("dev/telemetry-switch.sh exited with the per-run resource collector's own call failing but wrote %d line(s) to standard error, want one naming it: a user manager that cannot run the collector must cost the deck's telemetry nothing, and the maintainer has to read what did not start (PRD #646 M2.1, decision 4)\nstdout:\n%s\nstderr:\n%s",
-						nonEmptyLines(stderr), stdout, stderr)
-				}
+				// switch reports the failure in one line on standard error instead. That line is checked below, for both
+				// halves of the report: an enable that failed and a restart that did.
 			case tc.collectorOff:
 				if !telemetryDeckCollectorCalled(collectorCalls, "disable") {
 					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user disable %s` while it turned telemetry off (the key file is gone, or the Collector did not come up), so the per-run resource collector is started again at the user's next login and keeps sending through a Collector that forwards nothing (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
@@ -844,6 +875,23 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 				if telemetryDeckCollectorCalled(collectorCalls, "start", "restart") {
 					t.Errorf("dev/telemetry-switch.sh (re)started %s although the key file is gone: %s (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
 						telemetryDeckCollectorUnit, tc.why, systemctl)
+				}
+			}
+
+			// The per-run collector's own failure - an enable the user manager refused, or a restart it could not do -
+			// is reported and is no reason for the switch to fail: the collector is the switch's help, not its subject (the
+			// script's header), and a run that stopped over it would leave every agent without telemetry. The switch asks
+			// for the enable before it asks for the restart, so both halves reach the one line naming the collector, while
+			// otelcol keeps running and the drop-in is written.
+			if tc.collectorFails || tc.collectorEnableFails {
+				if !telemetryDeckCollectorCalled(collectorCalls, "enable") {
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user enable %s` although the key file is there and its own call failed: the collector is enabled before it is started, so what the run reports is the enable's failure or the restart's that followed it (PRD #646 M2.1, decision 4)\nsystemctl calls: %v",
+						telemetryDeckCollectorUnit, systemctl)
+				}
+
+				if nonEmptyLines(stderr) != 1 || !strings.Contains(stderr, "per-run resource collector") {
+					t.Errorf("dev/telemetry-switch.sh exited with the per-run resource collector's own call failing but wrote %d line(s) to standard error, want one naming it: a user manager that cannot run the collector must cost the deck's telemetry nothing, and the maintainer has to read what did not start (PRD #646 M2.1, decision 4)\nstdout:\n%s\nstderr:\n%s",
+						nonEmptyLines(stderr), stdout, stderr)
 				}
 			}
 
