@@ -6,8 +6,8 @@
 // file provisioning never writes (decisions 4 and 5), and the port forward that keeps a process on the Mac
 // from writing into the Honeycomb environment through the VM's key (decision 9).
 //
-// The tests read dev/lima.yaml and dev/otelcol.yaml only: no Collector is installed, no Honeycomb account is
-// reached and no key is read (CLAUDE.md rules 2 and 3).
+// The tests read dev/lima.yaml, dev/otelcol.yaml and the runbook's Observability section only: no Collector is
+// installed, no Honeycomb account is reached and no key is read (CLAUDE.md rules 2 and 3).
 package devenv_test
 
 import (
@@ -17,6 +17,9 @@ import (
 	"strings"
 	"testing"
 )
+
+// devEnvironmentDocPath is the runbook whose Observability section holds the filesystem query of PRD #646 M3.2.
+const devEnvironmentDocPath = "docs/dev-environment.md"
 
 // The Collector's paths in the repository and in the VM, as PRD #646's decisions fix them.
 const (
@@ -487,6 +490,8 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 
 	template := readRepoFile(t, limaTemplateRepoPath)
 
+	// The copy has to match byte for byte, so the byte-for-byte compare covers every section of the file, the
+	// hostmetrics receiver of M3 and the mount point label included (PRD #646 milestones 1 and 3).
 	t.Run("the configuration", func(t *testing.T) {
 		t.Parallel()
 
@@ -675,6 +680,91 @@ func otelcolWritesKeyFile(line string) bool {
 	}
 
 	return false
+}
+
+// TestDevEnvironmentShowsTheFilesystemQuery pins PRD #646 M3.2 in the runbook: the Observability section of
+// docs/dev-environment.md holds the query that shows the free space of the root file system over time and the Go
+// build cache's share of the disk, so the maintainer can tell from Honeycomb whether the disk is what blocks a run.
+// The section has to name the metric the filesystem scraper sends, the mount point of the root file system and the
+// cache, whichever way the query spells them.
+func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
+	t.Parallel()
+
+	section := otelcolMarkdownSection(t, readRepoFile(t, devEnvironmentDocPath), "## Observability")
+
+	for _, want := range []struct {
+		name      string
+		fragments []string
+		why       string
+	}{
+		{
+			name:      "the filesystem metric",
+			fragments: []string{"system.filesystem.usage"},
+			why:       "the hostmetrics filesystem scraper sends it, and no other point holds the free space of a file system (PRD #646 M3.1)",
+		},
+		{
+			name:      "the root file system",
+			fragments: []string{"mountpoint", "/"},
+			why:       "the query has to name the mount point of the root file system, whose free space M3.2 asks for, on one line with the attribute it filters (PRD #646 M3.2)",
+		},
+		{
+			name:      "the free space",
+			fragments: []string{"state", "free"},
+			why:       "system.filesystem.usage counts the bytes a file system holds by state, and the free space is its state=free point (PRD #646 M3.2)",
+		},
+		{
+			name:      "the Go build cache",
+			fragments: []string{"Go build cache"},
+			why:       "the cache is what fills the VM's disk between two agent runs, and M3.2 asks for its share of the free space over time (PRD #646 M3.2)",
+		},
+	} {
+		t.Run(want.name, func(t *testing.T) {
+			t.Parallel()
+
+			if !otelcolLineHolds(section, want.fragments...) {
+				t.Errorf("the Observability section of %s holds no line with %s: %s (PRD #646 M3.2)",
+					devEnvironmentDocPath, strings.Join(want.fragments, " and "), want.why)
+			}
+		})
+	}
+}
+
+// otelcolMarkdownSection returns one level-two section of a Markdown document - its heading's line to the next
+// level-two heading - and fails the test when the document has no such heading.
+func otelcolMarkdownSection(t *testing.T, document, heading string) string {
+	t.Helper()
+
+	lines := strings.Split(document, "\n")
+
+	start := slices.Index(lines, heading)
+	if start < 0 {
+		t.Fatalf("the document holds no %q heading, so this test cannot pin what the section says (PRD #646 M3.2)", heading)
+	}
+
+	end := len(lines)
+
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "## ") {
+			end = i
+
+			break
+		}
+	}
+
+	return strings.Join(lines[start:end], "\n")
+}
+
+// otelcolLineHolds reports whether one line of text holds every fragment.
+func otelcolLineHolds(text string, fragments ...string) bool {
+	return slices.ContainsFunc(strings.Split(text, "\n"), func(line string) bool {
+		for _, fragment := range fragments {
+			if !strings.Contains(line, fragment) {
+				return false
+			}
+		}
+
+		return true
+	})
 }
 
 // TestClaudeMdRuleThreeNamesTheCollectorsKeyFile pins CLAUDE.md's rule 3 next to the deny rules (PRD #646

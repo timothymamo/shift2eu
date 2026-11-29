@@ -7,6 +7,12 @@
 // paths the agents' commands carry are redacted in the same contexts, in the log record's body and in the
 // span's status message.
 //
+// Milestone 3 adds the VM's machine metrics (PRD #646 M3): the hostmetrics receiver scrapes every 60 s, with the
+// scrapers the PRD names and no process scraper, its filesystems limited to the root and the workspace mount (whose
+// path holds the maintainer's user name, so the receiver reads it from the environment or matches the mount's type
+// and the data points carry a fixed label instead), its disk and network scrapers limited to the VM's one disk and
+// its main interface, and the metrics pipeline reading both receivers through the same trim.
+//
 // The file is a JSON document, which is valid YAML, so the tests decode it with encoding/json and check its
 // structure, never its text (except the two scans the raw text alone can make: how often the header and the
 // variable's name appear). An OTTL statement's string literals are unquoted the way OTTL unquotes them, so the
@@ -40,6 +46,39 @@ const (
 	// otelcolExporterType or otelcolExporterType/<x>, and the deprecated spelling is no exporter here.
 	otelcolExporterType = "otlp_http"
 )
+
+// otelcolHostmetricsReceiver is the receiver M3 enables beside the OTLP one.
+const otelcolHostmetricsReceiver = "hostmetrics"
+
+// The hostmetrics receiver of PRD #646 M3: one scrape a minute, and the two file systems, the one disk and the one
+// interface the VM's budget counts.
+const (
+	otelcolHostmetricsInterval = "60s"
+	otelcolRootMountPoint      = "/"
+	otelcolRootDiskDevice      = "vda"
+	otelcolMainInterface       = "eth0"
+
+	// otelcolWorkspaceMountReference is how the receiver may name the workspace mount, whose path holds the
+	// maintainer's user name: the Collector resolves it from its own environment, so the path is in no file of this
+	// repository. A configuration may instead include the mount by its type, otelcolWorkspaceFSType, which names no
+	// path at all.
+	otelcolWorkspaceMountReference = "${env:SHIFT2EU_WORKSPACE_MOUNT}"
+	otelcolWorkspaceFSType         = "virtiofs"
+
+	// otelcolWorkspaceMountLabel is what a workspace data point's mountpoint attribute carries instead of its path.
+	otelcolWorkspaceMountLabel = "workspace"
+)
+
+// otelcolHostmetricsScrapers is the scraper set of PRD #646 M3, in the order a failure message reads it: cpu,
+// memory, load, paging, disk, filesystem, network and processes. The process scraper (singular) is not among them:
+// process names and command lines may not leave the VM (the Privacy table), and a command line can hold anything.
+var otelcolHostmetricsScrapers = []string{
+	"cpu", "disk", "filesystem", "load", "memory", "network", "paging", "processes",
+}
+
+// otelcolHostPathLiterals are the path prefixes the hostmetrics section may not spell out: the workspace mount's
+// path holds the maintainer's user name.
+var otelcolHostPathLiterals = []string{"/Users/", "/home/"}
 
 // otelcolTrimmedNames is the trim list of PRD #646's Privacy section: what must not leave the VM, whatever
 // level it arrives at. Milestone 2 adds the two attributes the per-run resource collector (dot-agent-deck-collector)
@@ -210,7 +249,7 @@ func TestOtelcolConfigHoldsTheTrim(t *testing.T) {
 	}
 
 	for _, finding := range findings {
-		t.Errorf("%s: %s (PRD #646 M1.3 and M1.4: the Collector listens on 127.0.0.1 only, exports to Honeycomb's EU region alone, and drops what the Privacy table drops at every level an attribute can arrive at)", otelcolConfigPath, finding)
+		t.Errorf("%s: %s (PRD #646 M1.3, M1.4 and M3.1: the Collector listens on 127.0.0.1 only, exports to Honeycomb's EU region alone, drops what the Privacy table drops at every level an attribute can arrive at, and scrapes the VM's machine metrics with the file systems, the interface and the label M3 names)", otelcolConfigPath, finding)
 	}
 }
 
@@ -245,13 +284,194 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			want: "grpc",
 		},
 		{
-			name: "a second receiver",
+			name: "a third receiver",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
 
-				otelcolTestAt(t, cfg, "receivers")["hostmetrics"] = map[string]any{"collection_interval": "60s"}
+				otelcolTestAt(t, cfg, "receivers")["prometheus"] = map[string]any{"config": map[string]any{}}
 			},
-			want: "hostmetrics",
+			want: "receivers.prometheus",
+		},
+		{
+			name: "no hostmetrics receiver",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				delete(otelcolTestAt(t, cfg, "receivers"), otelcolHostmetricsReceiver)
+			},
+			want: "the configuration holds no hostmetrics receiver",
+		},
+		{
+			name: "the machine metrics scraped every ten seconds",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver)["collection_interval"] = "10s"
+			},
+			want: "collection_interval",
+		},
+		{
+			name: "a scraper the PRD does not name",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers")["swap"] = map[string]any{}
+			},
+			want: "want exactly",
+		},
+		{
+			name: "the process scraper enabled",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers")["process"] = map[string]any{}
+			},
+			want: "scrapers.process",
+		},
+		{
+			name: "a scraper left out",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				delete(otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers"), "paging")
+			},
+			want: "scrapers holds",
+		},
+		{
+			name: "the filesystem scraper includes every mount point",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				delete(otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem"), "include")
+			},
+			want: "includes every file system",
+		},
+		{
+			name: "a filesystem include that matches by pattern",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include")["match_type"] = "regexp"
+			},
+			want: "match_type",
+		},
+		{
+			name: "a workspace mount point named by its path",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetMountPoints(t, cfg, []any{"/Users/someone/agents/shift2eu/shift2eu-ws"})
+			},
+			want: "holds a literal",
+		},
+		{
+			name: "the workspace mount point left out",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetMountPoints(t, cfg, []any{otelcolRootMountPoint})
+			},
+			want: "workspace mount",
+		},
+		{
+			name: "the root file system left out",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetMountPoints(t, cfg, []any{otelcolWorkspaceMountReference})
+			},
+			want: "holds no",
+		},
+		{
+			name: "the workspace mount included by its type",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				// The other half of the rule: the mount's type names no path at all, and then the include list names
+				// the root file system alone.
+				include := otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include")
+				include["mount_points"] = []any{otelcolRootMountPoint}
+				include["fs_types"] = []any{otelcolWorkspaceFSType}
+			},
+			want: "",
+		},
+		{
+			name: "the disk scraper includes every device",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				delete(otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "disk"), "include")
+			},
+			want: "includes every block device",
+		},
+		{
+			name: "a network include that matches by pattern",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "network", "include")["match_type"] = "regexp"
+			},
+			want: "match_type",
+		},
+		{
+			name: "the loopback interface included",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "network", "include")["interfaces"] = []any{otelcolMainInterface, "lo"}
+			},
+			want: "loopback interface",
+		},
+		{
+			name: "the metrics pipeline without the host metrics",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "service", "pipelines", "metrics")["receivers"] = []any{"otlp"}
+			},
+			want: "service.pipelines.metrics.receivers",
+		},
+		{
+			name: "the host metrics in the traces pipeline",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "service", "pipelines", "traces")["receivers"] = []any{"otlp", otelcolHostmetricsReceiver}
+			},
+			want: "service.pipelines.traces.receivers",
+		},
+		{
+			name: "the workspace mount point's path left unlabelled",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestEditStatements(t, cfg, "metric_statements", "datapoint", func(statement string) (string, bool) {
+					if call, ok := otelcolCallArguments(statement, "set"); ok && len(call.args) == 2 && otelcolMountpointTarget(call.args[0]) {
+						return "", false
+					}
+
+					return statement, true
+				})
+			},
+			want: "holds no set(attributes[",
+		},
+		{
+			name: "a fixed label that is not a literal",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetMountpointLabel(t, cfg, `set(attributes["mountpoint"], attributes["mountpoint"]) where attributes["mountpoint"] != "/"`)
+			},
+			want: "want the fixed label",
+		},
+		{
+			name: "a label without the root's own guard",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetMountpointLabel(t, cfg, fmt.Sprintf(`set(attributes["mountpoint"], %q)`, otelcolWorkspaceMountLabel))
+			},
+			want: "without the guard",
 		},
 		{
 			name: "an extension",
@@ -704,6 +924,17 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			want: "host.name at span",
 		},
 		{
+			// The self-check M3 exists for: a data point arrives with a mount point or a device that holds a path,
+			// and the data-point context is where it has to be redacted.
+			name: "a path in a data point's mount point left unredacted",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropPathStatements(t, cfg, "metric_statements", "datapoint")
+			},
+			want: "a path at datapoint",
+		},
+		{
 			name: "the service names no pipelines at all",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
@@ -726,8 +957,13 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			raw := otelcolTestJSON(t, cfg)
 
 			findings := otelcolConfigFindings(cfg, raw)
-			if !slices.ContainsFunc(findings, func(finding string) bool { return strings.Contains(finding, tc.want) }) {
-				t.Errorf("otelcolConfigFindings holds no finding with %q for a configuration with %s, so the check that rule exists for does not bite (PRD #646 M1.3):\n%s",
+
+			switch {
+			case tc.want == "" && len(findings) > 0:
+				t.Errorf("otelcolConfigFindings holds %s for a configuration that breaks no rule, so the check refuses what the rule allows (PRD #646 M3.1):\n%s",
+					tc.name, strings.Join(findings, "\n"))
+			case tc.want != "" && !slices.ContainsFunc(findings, func(finding string) bool { return strings.Contains(finding, tc.want) }):
+				t.Errorf("otelcolConfigFindings holds no finding with %q for a configuration with %s, so the check that rule exists for does not bite (PRD #646 M1.3, M3.1):\n%s",
 					tc.want, tc.name, strings.Join(findings, "\n"))
 			}
 		})
@@ -785,10 +1021,12 @@ func otelcolConfigFindings(cfg map[string]any, raw string) []string {
 	}
 
 	for _, name := range otelcolSortedKeys(receivers) {
-		if name != "otlp" {
-			add("receivers.%s: M1 receives otlp alone, so the Collector takes what the deck, the agents and dot-agent-deck-collector send and nothing else (hostmetrics arrives with M3)", name)
+		if !slices.Contains([]string{"otlp", otelcolHostmetricsReceiver}, otelcolComponentBase(name)) {
+			add("receivers.%s: the Collector receives otlp and hostmetrics alone, so it takes what the deck, the agents and dot-agent-deck-collector send, and the VM's own machine metrics, and nothing else", name)
 		}
 	}
+
+	findings = append(findings, otelcolHostmetricsFindings(otelcolObject(receivers[otelcolHostmetricsReceiver]))...)
 
 	otlp := otelcolObject(receivers["otlp"])
 	if otlp == nil {
@@ -923,8 +1161,16 @@ func otelcolConfigFindings(cfg map[string]any, raw string) []string {
 	for _, signal := range otelcolSortedKeys(pipelines) {
 		pipeline := otelcolObject(pipelines[signal])
 
-		if receivers := otelcolStrings(pipeline["receivers"]); !slices.Equal(receivers, []string{"otlp"}) {
-			add("service.pipelines.%s.receivers = %v, want [otlp]: M1 has one receiver, and a pipeline that reads another reads nothing that runs", signal, receivers)
+		// The metrics pipeline reads the OTLP receiver and the hostmetrics one; the other two read OTLP alone, so
+		// the machine metrics reach no traces or logs pipeline (PRD #646 M3).
+		wantReceivers := []string{"otlp"}
+		if signal == "metrics" {
+			wantReceivers = []string{otelcolHostmetricsReceiver, "otlp"}
+		}
+
+		if receivers := otelcolSortedStrings(otelcolStrings(pipeline["receivers"])); !slices.Equal(receivers, wantReceivers) {
+			add("service.pipelines.%s.receivers = %v, want %v: the metrics pipeline reads the OTLP receiver and the hostmetrics one, and the traces and logs pipelines read OTLP alone, so the machine metrics reach no span or log record and the host name and the trim of the metrics pipeline apply to them (PRD #646 M3)",
+				signal, receivers, wantReceivers)
 		}
 
 		names := otelcolStrings(pipeline["processors"])
@@ -1035,6 +1281,153 @@ func otelcolResourceTrimFindings(name string, processor map[string]any) []string
 	return findings
 }
 
+// otelcolHostmetricsFindings checks the hostmetrics receiver of PRD #646 M3: one scrape a minute, the exact scraper
+// set the PRD names and no process scraper, the two included file systems, the one disk device and the one network
+// interface, and no literal path of a home directory anywhere in it.
+func otelcolHostmetricsFindings(receiver map[string]any) []string {
+	var findings []string
+
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	if receiver == nil {
+		add("receivers.%s: the configuration holds no hostmetrics receiver, so the VM's CPU, memory, load, paging, file system, disk I/O and network points never reach Honeycomb (PRD #646 M3.1)",
+			otelcolHostmetricsReceiver)
+
+		return findings
+	}
+
+	if got, _ := receiver["collection_interval"].(string); got != otelcolHostmetricsInterval {
+		add("receivers.%s.collection_interval = %q, want %q: the data-point budget of PRD #646's \"Metrics data points a day\" counts the machine metrics at one scraped minute, and a shorter interval multiplies them (PRD #646 M3)",
+			otelcolHostmetricsReceiver, got, otelcolHostmetricsInterval)
+	}
+
+	scrapers := otelcolObject(receiver["scrapers"])
+
+	if names := otelcolSortedKeys(scrapers); !slices.Equal(names, otelcolHostmetricsScrapers) {
+		add("receivers.%s.scrapers holds %v, want exactly %v: M3 enables the scrapers the PRD names and no other, so every point that reaches Honeycomb answers a question (PRD #646 M3, Option B)",
+			otelcolHostmetricsReceiver, names, otelcolHostmetricsScrapers)
+	}
+
+	if _, ok := scrapers["process"]; ok {
+		add("receivers.%s.scrapers.process: the process scraper is enabled, so each process's name and command line leave the VM, and a command line can hold anything (PRD #646's Privacy table: process names and command lines are not enabled on the VM)",
+			otelcolHostmetricsReceiver)
+	}
+
+	findings = append(findings, otelcolFilesystemScraperFindings(otelcolObject(scrapers["filesystem"]))...)
+	findings = append(findings, otelcolIncludeFindings(otelcolObject(scrapers["disk"]), "disk", "devices", "block device", []string{otelcolRootDiskDevice})...)
+	findings = append(findings, otelcolIncludeFindings(otelcolObject(scrapers["network"]), "network", "interfaces", "network interface", []string{otelcolMainInterface})...)
+
+	// A literal home-directory path in the receiver names the maintainer's account: the workspace mount is read
+	// from the environment or included by its type, never written out here.
+	if body, err := json.Marshal(receiver); err == nil {
+		for _, literal := range otelcolHostPathLiterals {
+			if strings.Contains(string(body), literal) {
+				add("receivers.%s holds a literal %q path: the workspace mount's path holds the maintainer's user name, so the receiver reads it from its environment (%s) or includes the mount by its type (%s) instead (PRD #646's Privacy table and M3.1)",
+					otelcolHostmetricsReceiver, literal, otelcolWorkspaceMountReference, otelcolWorkspaceFSType)
+			}
+		}
+	}
+
+	return findings
+}
+
+// otelcolFilesystemScraperFindings checks the filesystem scraper: its include filter matches strictly, it holds the
+// root file system and the workspace mount - the second named by an environment reference or by the mount's type -
+// and it holds no other mount point.
+func otelcolFilesystemScraperFindings(scraper map[string]any) []string {
+	var findings []string
+
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	if scraper == nil {
+		return findings
+	}
+
+	include := otelcolObject(scraper["include"])
+	if include == nil {
+		add("receivers.%s.scrapers.filesystem: the scraper includes every file system the VM has, so each mount point's path and device name reach Honeycomb, and one of them holds the maintainer's user name (PRD #646's Privacy table limits the scraped file systems to the root and the workspace mount)",
+			otelcolHostmetricsReceiver)
+
+		return findings
+	}
+
+	if got, _ := include["match_type"].(string); got != "strict" {
+		add("receivers.%s.scrapers.filesystem.include.match_type = %q, want \"strict\": a pattern or glob match widens the included set past the two file systems M3 allows, and a mount point nobody chose reaches Honeycomb (PRD #646 M3)",
+			otelcolHostmetricsReceiver, got)
+	}
+
+	mounts := otelcolStrings(include["mount_points"])
+	workspaceByEnv := false
+
+	for _, mount := range mounts {
+		switch {
+		case mount == otelcolRootMountPoint:
+		case strings.HasPrefix(mount, "${env:") && strings.HasSuffix(mount, "}"):
+			workspaceByEnv = true
+		default:
+			add("receivers.%s.scrapers.filesystem.include.mount_points holds %q, which is neither the root file system's %q nor an environment reference: a mount point written out here is a path of the maintainer's machine (PRD #646's Privacy table)",
+				otelcolHostmetricsReceiver, mount, otelcolRootMountPoint)
+		}
+	}
+
+	if !slices.Contains(mounts, otelcolRootMountPoint) {
+		add("receivers.%s.scrapers.filesystem.include.mount_points = %v holds no %q: the root file system is the one M3.2's query reads, the free space of %s over time (PRD #646 M3)",
+			otelcolHostmetricsReceiver, mounts, otelcolRootMountPoint, otelcolRootMountPoint)
+	}
+
+	workspaceByType := slices.Contains(otelcolStrings(include["fs_types"]), otelcolWorkspaceFSType)
+
+	if !workspaceByEnv && !workspaceByType {
+		add("receivers.%s.scrapers.filesystem.include holds neither a mount point of the ${env:...} form nor %q among its fs_types, so the workspace mount is not scraped: its free space is what keeps an agent run from filling the disk (PRD #646 M3)",
+			otelcolHostmetricsReceiver, otelcolWorkspaceFSType)
+	}
+
+	return findings
+}
+
+// otelcolIncludeFindings checks one scraper's include filter: it matches strictly and it includes exactly the names
+// M3 allows, so no device or interface name the machine carries reaches Honeycomb.
+func otelcolIncludeFindings(scraper map[string]any, name, key, noun string, want []string) []string {
+	var findings []string
+
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	if scraper == nil {
+		return findings
+	}
+
+	include := otelcolObject(scraper["include"])
+	if include == nil {
+		add("receivers.%s.scrapers.%s: the scraper includes every %s the VM has, so a name nobody chose reaches Honeycomb (PRD #646 M3 limits the %s scraper to %v)",
+			otelcolHostmetricsReceiver, name, noun, name, want)
+
+		return findings
+	}
+
+	if got, _ := include["match_type"].(string); got != "strict" {
+		add("receivers.%s.scrapers.%s.include.match_type = %q, want \"strict\": a pattern or glob match widens the %s set past the one M3 allows (PRD #646 M3)",
+			otelcolHostmetricsReceiver, name, got, noun)
+	}
+
+	if names := otelcolSortedStrings(otelcolStrings(include[key])); !slices.Equal(names, want) {
+		add("receivers.%s.scrapers.%s.include.%s = %v, want exactly %v: the %s scraper reads the VM's own %s alone (PRD #646 M3)",
+			otelcolHostmetricsReceiver, name, key, names, want, name, noun)
+	}
+
+	if name == "network" && slices.Contains(otelcolStrings(include[key]), "lo") {
+		add("receivers.%s.scrapers.network.include.interfaces includes the loopback interface \"lo\", whose points describe no traffic of the VM: M3 includes %s alone (PRD #646 M3)",
+			otelcolHostmetricsReceiver, otelcolMainInterface)
+	}
+
+	return findings
+}
+
 // otelcolTransformTrimFindings checks one transform processor: it ignores a statement that fails, it deletes
 // every name of the trim list, and the fixed host name's other value, in each of the contexts, and it redacts the
 // paths the agents' commands carry.
@@ -1075,8 +1468,68 @@ func otelcolTransformTrimFindings(name string, processor map[string]any) []strin
 	}
 
 	findings = append(findings, otelcolTransformPathFindings(name, statements)...)
+	findings = append(findings, otelcolMountpointLabelFindings(name, statements["metric_statements"]["datapoint"])...)
 
 	return findings
+}
+
+// otelcolMountpointLabelFindings checks the rewrite of the workspace mount point before the metrics are exported: a
+// data-point statement that sets attributes["mountpoint"] to a fixed label, guarded so the root file system's own
+// mount point keeps its "/" (PRD #646 M3 and its Privacy table: the workspace mount's path holds the maintainer's
+// user name).
+func otelcolMountpointLabelFindings(name string, statements []string) []string {
+	var findings []string
+
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	var (
+		found   bool
+		label   string
+		guarded bool
+	)
+
+	for _, statement := range statements {
+		call, ok := otelcolCallArguments(statement, "set")
+		if !ok || len(call.args) != 2 || !otelcolMountpointTarget(call.args[0]) {
+			continue
+		}
+
+		found = true
+		label = call.args[1]
+
+		// OTTL's condition clause: the statement labels the mounts that are not the root's.
+		compact := otelcolCompactStatement(statement)
+		if strings.Contains(compact, "where") && strings.Contains(compact, "!=") && strings.Contains(compact, `"/"`) {
+			guarded = true
+		}
+	}
+
+	if !found {
+		add("the workspace mount point: the transform processor %q holds no set(attributes[\"mountpoint\"], ...) statement in the data-point context, so a data point of the workspace file system reaches Honeycomb with the mount's path, and the maintainer's user name in it (PRD #646's Privacy table replaces the workspace mount point by a fixed label)", name)
+
+		return findings
+	}
+
+	if label != otelcolWorkspaceMountLabel {
+		add("the workspace mount point: the transform processor %q sets the data points' mountpoint attribute to %q, want the fixed label %q: a value taken from the mount point carries the workspace's path with it (PRD #646's Privacy table)",
+			name, label, otelcolWorkspaceMountLabel)
+	}
+
+	if !guarded {
+		add("the workspace mount point: the transform processor %q sets the data points' mountpoint attribute without the guard `where attributes[\"mountpoint\"] != \"/\"`, so the root file system's own mount point loses its \"/\" too and the query of PRD #646 M3.2, the free space of the root file system over time, finds no point", name)
+	}
+
+	return findings
+}
+
+// otelcolMountpointTarget reports whether one OTTL argument names the data point's mountpoint attribute, in either
+// spelling OTTL accepts.
+func otelcolMountpointTarget(arg string) bool {
+	compact := strings.ReplaceAll(arg, " ", "")
+
+	return compact == `attributes["mountpoint"]` || compact == "attributes.mountpoint"
 }
 
 // otelcolTransformPathFindings checks the transform's backstop for the paths the agents' commands carry: in each
@@ -1567,6 +2020,16 @@ func otelcolStrings(value any) []string {
 	return list
 }
 
+// otelcolSortedStrings returns a copy of list in a fixed order, so two lists that hold the same names read the
+// same.
+func otelcolSortedStrings(list []string) []string {
+	sorted := slices.Clone(list)
+
+	slices.Sort(sorted)
+
+	return sorted
+}
+
 // otelcolSortedKeys returns an object's keys in a fixed order, so a failure message reads the same twice.
 func otelcolSortedKeys(object map[string]any) []string {
 	keys := make([]string, 0, len(object))
@@ -1621,9 +2084,18 @@ func otelcolTestConfig() map[string]any {
 		return statements
 	}
 
-	pipeline := func() map[string]any {
+	pipeline := func(receivers ...string) map[string]any {
+		if len(receivers) == 0 {
+			receivers = []string{"otlp"}
+		}
+
+		list := make([]any, 0, len(receivers))
+		for _, name := range receivers {
+			list = append(list, name)
+		}
+
 		return map[string]any{
-			"receivers":  []any{"otlp"},
+			"receivers":  list,
 			"processors": []any{"memory_limiter", "resource/trim", "transform/trim", "batch"},
 			"exporters":  []any{otelcolTestExporterName},
 		}
@@ -1651,6 +2123,7 @@ func otelcolTestConfig() map[string]any {
 					"http": map[string]any{"endpoint": otelcolListenAddress},
 				},
 			},
+			otelcolHostmetricsReceiver: otelcolTestHostmetrics(),
 		},
 		"processors": map[string]any{
 			"memory_limiter": map[string]any{"check_interval": "5s", "limit_mib": json.Number("400")},
@@ -1666,7 +2139,7 @@ func otelcolTestConfig() map[string]any {
 				"metric_statements": []any{
 					map[string]any{"context": "resource", "statements": path()},
 					map[string]any{"context": "scope", "statements": withPath(deletions())},
-					map[string]any{"context": "datapoint", "statements": withPath(deletions())},
+					map[string]any{"context": "datapoint", "statements": withPath(append(deletions(), otelcolTestMountpointLabel()...))},
 				},
 				"log_statements": []any{
 					map[string]any{"context": "resource", "statements": path()},
@@ -1689,10 +2162,50 @@ func otelcolTestConfig() map[string]any {
 			},
 			"pipelines": map[string]any{
 				"traces":  pipeline(),
-				"metrics": pipeline(),
+				"metrics": pipeline(otelcolHostmetricsReceiver, "otlp"),
 				"logs":    pipeline(),
 			},
 		},
+	}
+}
+
+// otelcolTestMountpointLabel returns the data-point statement that labels the workspace mount point of the test
+// configuration, guarded so the root file system keeps its own "/".
+func otelcolTestMountpointLabel() []any {
+	return []any{fmt.Sprintf("set(attributes[\"mountpoint\"], %q) where attributes[\"mountpoint\"] != \"/\"", otelcolWorkspaceMountLabel)}
+}
+
+// otelcolTestHostmetrics returns the hostmetrics receiver of the test configuration: one scrape a minute, the
+// scrapers M3 names, the root and the workspace file system, the root disk and the VM's main interface.
+func otelcolTestHostmetrics() map[string]any {
+	scrapers := map[string]any{}
+
+	for _, name := range otelcolHostmetricsScrapers {
+		scrapers[name] = map[string]any{}
+	}
+
+	scrapers["filesystem"] = map[string]any{
+		"include": map[string]any{
+			"match_type":   "strict",
+			"mount_points": []any{otelcolRootMountPoint, otelcolWorkspaceMountReference},
+		},
+	}
+	scrapers["disk"] = map[string]any{
+		"include": map[string]any{
+			"match_type": "strict",
+			"devices":    []any{otelcolRootDiskDevice},
+		},
+	}
+	scrapers["network"] = map[string]any{
+		"include": map[string]any{
+			"match_type": "strict",
+			"interfaces": []any{otelcolMainInterface},
+		},
+	}
+
+	return map[string]any{
+		"collection_interval": otelcolHostmetricsInterval,
+		"scrapers":            scrapers,
 	}
 }
 
@@ -1901,6 +2414,37 @@ func otelcolTestDropStatusClear(t *testing.T, cfg map[string]any) {
 		if strings.Contains(otelcolCompactStatement(statement), `set(status.message,"")`) {
 			return "", false
 		}
+
+		return statement, true
+	})
+}
+
+// otelcolTestSetMountPoints replaces the filesystem scraper's include list of the test configuration with mounts,
+// keeping the include filter's match type.
+func otelcolTestSetMountPoints(t *testing.T, cfg map[string]any, mounts []any) {
+	t.Helper()
+
+	otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include")["mount_points"] = mounts
+}
+
+// otelcolTestSetMountpointLabel puts statement in place of the data-point statement of the test configuration that
+// labels the workspace mount point.
+func otelcolTestSetMountpointLabel(t *testing.T, cfg map[string]any, statement string) {
+	t.Helper()
+
+	replaced := false
+
+	otelcolTestEditStatements(t, cfg, "metric_statements", "datapoint", func(text string) (string, bool) {
+		if replaced {
+			return text, true
+		}
+
+		call, ok := otelcolCallArguments(text, "set")
+		if !ok || len(call.args) != 2 || !otelcolMountpointTarget(call.args[0]) {
+			return text, true
+		}
+
+		replaced = true
 
 		return statement, true
 	})
