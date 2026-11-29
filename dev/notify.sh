@@ -152,6 +152,7 @@ trap 'exit 1' HUP INT TERM
 
 # entry_awk is the awk function every reader of the queue shares: entry() is true for a line of the current
 # <kind><TAB><key><TAB><text> format, and false for any other, the old <epoch><TAB><kind><TAB><text> included.
+# shellcheck disable=SC2016 # awk's own fields, not the shell's
 entry_awk='function entry() {
   if (NF != 3 || $3 == "") return 0
   if ($1 == "pr") return $2 ~ /^[0-9]+$/
@@ -220,6 +221,7 @@ check_text() {
 
 # replace_queue <kind> <key> <text> replaces the entry of that kind and key in place, or appends it.
 replace_queue() {
+  # shellcheck disable=SC2016 # awk's own fields and variables, not the shell's
   rewrite_queue '
     $1 == kind && $2 == key { if (!done) print kind, key, text; done = 1; next }
     { print }
@@ -317,6 +319,7 @@ cmd_resolve() {
     !entry() && $0 != "" { found = 1 }
     $1 == kind && $2 == key { found = 1 }
     END { exit !found }' "${queue}" || exit 0
+  # shellcheck disable=SC2016 # awk's own fields and variables, not the shell's
   rewrite_queue '!($1 == kind && $2 == key)' "${kind}" "${key}" - || exit 1
   exit 0
 }
