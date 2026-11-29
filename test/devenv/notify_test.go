@@ -92,8 +92,9 @@ func notifyAt(t *testing.T, zone, date string, hour, minute int) int64 {
 
 // notifyDigest is the message the design fixes for a slot (issue #763): the header with both counts, then each
 // section that holds something, each with the blank line before it. An empty section is left out with its
-// blank line, so a digest of nothing but decisions opens with the blank line the header gives it.
-func notifyDigest(prs, decisions []string) string {
+// blank line, so a digest of nothing but decisions opens with the blank line the header gives it. A decision
+// is a pair of lines - its numbered target and its text - so the header counts decisions, not lines.
+func notifyDigest(prs []string, decisions [][2]string) string {
 	lines := []string{fmt.Sprintf("There are %d PRs and %d Decisions waiting on you:", len(prs), len(decisions))}
 
 	if len(prs) > 0 {
@@ -103,7 +104,10 @@ func notifyDigest(prs, decisions []string) string {
 
 	if len(decisions) > 0 {
 		lines = append(lines, "")
-		lines = append(lines, decisions...)
+
+		for _, decision := range decisions {
+			lines = append(lines, decision[0], decision[1])
+		}
 	}
 
 	return strings.Join(lines, "\n")
@@ -754,12 +758,12 @@ func TestNotifyQueueAcceptsTheCurrentStateKinds(t *testing.T) {
 		{
 			name: "a decision on a PR",
 			args: []string{"decision", "101", "pr", "Merge before or after the release"},
-			want: notifyDigest(nil, []string{"Decision 1 for PR #101:", "Merge before or after the release"}),
+			want: notifyDigest(nil, [][2]string{{"Decision 1 for PR #101:", "Merge before or after the release"}}),
 		},
 		{
 			name: "a decision on an issue",
 			args: []string{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
-			want: notifyDigest(nil, []string{"Decision 1 for Issue #763:", "Keep digest_minutes as a no-op"}),
+			want: notifyDigest(nil, [][2]string{{"Decision 1 for Issue #763:", "Keep digest_minutes as a no-op"}}),
 		},
 		{
 			name: "a blocker",
@@ -940,11 +944,9 @@ func TestNotifyQueueKeepsOneEntryPerTarget(t *testing.T) {
 
 	want := notifyDigest(
 		[]string{"PR #101 fix the live site check", "PR #102 add the PDF table"},
-		[]string{
-			"Decision 1 for PR #101:",
-			"Merge before the release",
-			"Decision 2 for Issue #763:",
-			"Keep digest_minutes as a no-op",
+		[][2]string{
+			{"Decision 1 for PR #101:", "Merge before the release"},
+			{"Decision 2 for Issue #763:", "Keep digest_minutes as a no-op"},
 		},
 	)
 
@@ -982,7 +984,7 @@ func TestNotifyResolveRemovesTheEntry(t *testing.T) {
 
 	want := notifyDigest(
 		[]string{"PR #102 add the PDF table"},
-		[]string{"Decision 1 for PR #101:", "Merge before or after the release"},
+		[][2]string{{"Decision 1 for PR #101:", "Merge before or after the release"}},
 	)
 
 	if diff := cmp.Diff([]string{want}, h.sentMessages(t)); diff != "" {
@@ -1228,7 +1230,7 @@ func TestNotifySendsOneDigestPerSlot(t *testing.T) {
 	h.mustQueue(t, notifyAt(t, notifyZone, "2026-03-30", 15, 0), "decision", "101", "pr", "Merge before or after the release")
 	h.mustSend(t, notifyAt(t, notifyZone, "2026-03-30", 16, 0), nil)
 
-	want := notifyDigest(nil, []string{"Decision 1 for PR #101:", "Merge before or after the release"})
+	want := notifyDigest(nil, [][2]string{{"Decision 1 for PR #101:", "Merge before or after the release"}})
 	if diff := cmp.Diff([]string{first[0], first[0], want}, h.sentMessages(t)); diff != "" {
 		t.Errorf("the 16:00 slot sent the wrong messages (-want +got):\n%s\nAn open decision is part of the current state the slot sends (issue #763)", diff)
 	}
@@ -2116,8 +2118,13 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 
 		h.mustSend(t, monday+300, nil)
 
-		if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
-			t.Errorf("the tick after the failed curl sent the wrong message(s) (-want +got):\n%s\nA failed send leaves the slot due, because nothing reached the chat (issue #763)", diff)
+		// The fake curl records every call, the refused one too, so the two messages are the digest the sender
+		// built for the failed attempt and the one the retry sends: the tick after the failure sends the same
+		// current state, and nothing else is added to it (issue #763).
+		digest := notifyDigest([]string{"PR #101 fix the site check"}, nil)
+
+		if diff := cmp.Diff([]string{digest, digest}, h.sentMessages(t)); diff != "" {
+			t.Errorf("the refused call and the tick after it sent the wrong message(s) (-want +got):\n%s\nA failed send leaves the slot due, because nothing reached the chat, so the retry sends the same current state (issue #763)", diff)
 		}
 	})
 
