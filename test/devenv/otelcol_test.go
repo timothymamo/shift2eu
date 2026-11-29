@@ -893,6 +893,14 @@ func otelcolWorkspaceDropinProblems(code string) []string {
 		problems = append(problems, "the block accepts a workspace mount under /home, /root or /run/user: ProtectHome=yes hides those trees from the unit, so the scraper's mount point resolves to nothing and the workspace's free space never arrives. The block refuses such a target as it refuses no or several mounts, by `"+otelcolWorkspaceProtectedTrees+"` (PRD #646 M3.1, ADR 0053)")
 	}
 
+	// A target with a `.` or `..` segment names no mount point as it is written: the kernel resolves it, so the
+	// drop-in would carry a path the workspace mount's own does not spell, and the scraper's mount point would
+	// match no mount as surely as an empty one. The block refuses such a target as it refuses no or several
+	// mounts, so the else branch removes the drop-in.
+	if !strings.Contains(block, otelcolWorkspaceDotSegment) {
+		problems = append(problems, "the block accepts a workspace mount whose target holds a `.` or `..` segment: the kernel resolves such a path, so the drop-in names a mount point the workspace mount's own path does not spell and the filesystem scraper reads no workspace file system. The block refuses such a target as it refuses no or several mounts, by `"+otelcolWorkspaceDotSegment+"` (PRD #646 M3.1, ADR 0053)")
+	}
+
 	if _, branch, found := strings.Cut(block, "cmp -s"); !found {
 		problems = append(problems, "the block writes the drop-in on every boot without comparing it to the installed copy first, so each boot rewrites the file and reloads systemd although nothing changed")
 	} else {
@@ -901,12 +909,19 @@ func otelcolWorkspaceDropinProblems(code string) []string {
 		if !strings.Contains(writeBranch, "systemctl daemon-reload") {
 			problems = append(problems, "the branch that writes the drop-in never runs `systemctl daemon-reload`, so systemd keeps the unit it read before the drop-in changed")
 		}
+	}
 
-		// A reload is no restart: the running Collector keeps the mount point it read at its start until the unit
-		// starts again. try-restart starts it only when it is active, so a VM without the key file starts nothing.
-		if !strings.Contains(writeBranch, otelcolTryRestart) {
-			problems = append(problems, "the branch that writes the drop-in never runs `"+otelcolTryRestart+"`, so the running Collector keeps the mount point it read at its start and the new drop-in reaches it only at the next start (a reload tells systemd about the file and starts nothing)")
+	// A change to the drop-in reaches a running Collector through the telemetry switch, which restarts it after
+	// validating the configuration on every provision. The step's own `otelcol-contrib validate` line runs after
+	// this block, so a restart here starts a running Collector on a configuration this boot has not validated,
+	// and under `set -e` a failing try-restart aborts the rest of the system step (its enable line, its validate
+	// and every tool after it).
+	for _, verb := range []string{"try-restart", "restart", "start"} {
+		if !otelcolCollectorStart(verb).MatchString(block) {
+			continue
 		}
+
+		problems = append(problems, "the block runs `systemctl "+verb+" otelcol.service`: the drop-in's change reaches the unit by `systemctl daemon-reload` alone, since the step's own `otelcol-contrib validate` line runs after this block and the telemetry switch restarts the Collector after validate on every provision - a restart or a start here runs the Collector on a configuration this boot has not validated, and under `set -e` a failing try-restart aborts the rest of the step (PRD #646 M3.1, ADR 0053)")
 	}
 
 	if !slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "rm -f") }) {
@@ -922,10 +937,13 @@ func otelcolWorkspaceDropinProblems(code string) []string {
 				problems = append(problems, "the branch that removes the drop-in removes it by spelling its path out instead of `rm -f \"${workspace_dropin}\"`, so the drop-in's path is written twice and the two copies can drift apart")
 			}
 
-			if !strings.Contains(removal, otelcolTryRestart) {
-				problems = append(problems, "the branch that removes the drop-in never runs `"+otelcolTryRestart+"`, so a running Collector keeps scraping a mount point the drop-in no longer names and its exporter fails on every scrape")
+			// A removal is a change of the unit as a write is: without a reload systemd keeps the mount point the
+			// drop-in named until something else reloads it.
+			if !strings.Contains(removal, "systemctl daemon-reload") {
+				problems = append(problems, "the branch that removes the drop-in never runs `systemctl daemon-reload`, so systemd keeps the mount point the removed drop-in named and the scraper fails on a file system the VM no longer mounts")
 			}
 		}
+
 	}
 
 	for _, secret := range []string{otelcolKeyFilePath, "HONEYCOMB_API_KEY"} {
@@ -943,6 +961,7 @@ const otelcolWorkspaceDropinBlock = `workspace_mount="$(findmnt -rn -t virtiofs 
 workspace_dropin=/etc/systemd/system/otelcol.service.d/workspace-mount.conf
 if [ "$(printf '%s' "${workspace_mount}" | grep -c '')" = 1 ] &&
   printf '%s\n' "${workspace_mount}" | grep -Eqx '/[A-Za-z0-9._/-]+' &&
+  ! printf '%s\n' "${workspace_mount}" | grep -Eq '(^|/)\.\.?(/|$)' &&
   ! printf '%s\n' "${workspace_mount}" | grep -Eq '^/(home|root|run/user)/'; then
   printf '[Service]\nEnvironment=SHIFT2EU_WORKSPACE_MOUNT=%s\n' "${workspace_mount}" >"${tmp}/workspace-mount.conf"
   if ! cmp -s "${tmp}/workspace-mount.conf" "${workspace_dropin}"; then
@@ -950,23 +969,23 @@ if [ "$(printf '%s' "${workspace_mount}" | grep -c '')" = 1 ] &&
     install -o root -g root -m 0644 "${tmp}/workspace-mount.conf" "${workspace_dropin}.new"
     mv -f "${workspace_dropin}.new" "${workspace_dropin}"
     systemctl daemon-reload
-    systemctl try-restart otelcol.service
   fi
 else
   echo >&2 "otelcol: found no single virtiofs workspace mount with a plain path outside the home directories; the hostmetrics filesystem scraper reads / alone"
   if [ -e "${workspace_dropin}" ]; then
     rm -f "${workspace_dropin}"
     systemctl daemon-reload
-    systemctl try-restart otelcol.service
   fi
 fi
 systemctl enable otelcol.service
 `
 
 // TestOtelcolWorkspaceDropinProblemsBites pins that the drop-in rule bites: every part M3.1 asks for - the
-// findmnt read, the drop-in's path, the environment line, root ownership with mode 0644, the single line and the
-// plain-path check, the compare, the reload and the removal - is one row that breaks it, and the block as the
-// template should write it passes.
+// findmnt read, the drop-in's path, the environment line, root ownership with mode 0644, the single line, the
+// plain-path and dot-segment checks, the compare, the reload and the removal - is one row that breaks it, and the
+// block as the template should write it passes. The rows that write a restart or a start of the Collector into a
+// branch pin that the block runs none: a change of the drop-in reaches the unit by the reload alone, and the
+// telemetry switch restarts the Collector after validate on every provision (PRD #646 M3.1, ADR 0053).
 func TestOtelcolWorkspaceDropinProblemsBites(t *testing.T) {
 	t.Parallel()
 
@@ -1041,23 +1060,50 @@ func TestOtelcolWorkspaceDropinProblemsBites(t *testing.T) {
 		},
 		{
 			name: "systemd is never told to reload",
-			from: "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload\n    systemctl try-restart otelcol.service",
+			from: "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload",
 			to:   "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl restart otelcol.service",
 			want: "never runs `systemctl daemon-reload`",
 		},
 		{
-			// A reload tells systemd about the file; the running Collector keeps the mount point it read at its
-			// start until the unit starts again.
-			name: "the branch that writes the drop-in starts no Collector",
-			from: "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload\n    systemctl try-restart otelcol.service",
-			to:   "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload",
-			want: "the branch that writes the drop-in never runs",
+			// The step's own validate line runs after this block: a try-restart here runs a running Collector on
+			// a configuration nothing has checked yet.
+			name: "the branch that writes the drop-in restarts the Collector before validate",
+			from: "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload\n",
+			to:   "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload\n    systemctl try-restart otelcol.service\n",
+			want: "systemctl try-restart otelcol.service",
 		},
 		{
-			name: "the branch that removes the drop-in starts no Collector",
-			from: "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload\n    systemctl try-restart otelcol.service",
-			to:   "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload",
+			name: "the branch that removes the drop-in restarts the Collector",
+			from: "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload\n",
+			to:   "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload\n    systemctl try-restart otelcol.service\n",
+			want: "systemctl try-restart otelcol.service",
+		},
+		{
+			name: "a plain restart of the Collector on change",
+			from: "    systemctl daemon-reload\n  fi\nelse",
+			to:   "    systemctl daemon-reload\n    systemctl restart otelcol.service\n  fi\nelse",
+			want: "systemctl restart otelcol.service",
+		},
+		{
+			// A plain start starts a Collector that is not running, which is what the key file's switch decides.
+			name: "the Collector started on change",
+			from: "    systemctl daemon-reload\n  fi\nelse",
+			to:   "    systemctl daemon-reload\n    systemctl start otelcol.service\n  fi\nelse",
+			want: "systemctl start otelcol.service",
+		},
+		{
+			name: "the branch that removes the drop-in never tells systemd to reload",
+			from: "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload",
+			to:   "    rm -f \"${workspace_dropin}\"",
 			want: "the branch that removes the drop-in never runs",
+		},
+		{
+			// A `.` or `..` segment names no mount point as it is written: the kernel resolves the path, so the
+			// drop-in would hold a mount point the workspace mount's own path does not spell.
+			name: "a target with a dot segment is accepted",
+			from: " &&\n  " + otelcolWorkspaceDotSegment,
+			to:   "",
+			want: "`.` or `..` segment",
 		},
 		{
 			name: "the removal spells the drop-in's path out",
@@ -1114,10 +1160,18 @@ func TestOtelcolWorkspaceDropinProblemsBites(t *testing.T) {
 	}
 }
 
-// otelcolTryRestart is what makes a written or removed drop-in reach the running Collector: a reload tells systemd
-// about the file and starts nothing, while try-restart restarts the unit only when it is active, so a VM whose key
-// file is absent starts nothing (PRD #646 M3.1, ADR 0053).
-const otelcolTryRestart = "systemctl try-restart otelcol.service"
+// otelcolWorkspaceDotSegment is the check that refuses a workspace mount's target holding a `.` or `..` segment,
+// which names no mount point as it is spelled: a target that passes it reaches the drop-in, one that fails it
+// reaches the block's else branch, which removes the drop-in (PRD #646 M3.1, ADR 0053).
+const otelcolWorkspaceDotSegment = `! printf '%s\n' "${workspace_mount}" | grep -Eq '(^|/)\.\.?(/|$)'`
+
+// otelcolCollectorStart matches the block starting or restarting the Collector itself, whichever verb it uses:
+// the drop-in's change reaches a running Collector through the telemetry switch, which restarts it after
+// validating the configuration on every provision, and the step's own validate line runs after the block
+// (PRD #646 M3.1, ADR 0053).
+func otelcolCollectorStart(verb string) *regexp.Regexp {
+	return regexp.MustCompile(`systemctl[ \t]+` + regexp.QuoteMeta(verb) + `[ \t]+otelcol\.service`)
+}
 
 // otelcolWorkspaceProtectedTrees is the condition that keeps a findmnt target under a home directory out of the
 // drop-in: ProtectHome=yes hides /home, /root and /run/user from the unit, so a mount point there resolves to

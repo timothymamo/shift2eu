@@ -103,6 +103,16 @@ func otelcolGoBuildCacheProblems(code, user string) []string {
 			add("the %s unit's ExecStart does not run the installed %s: the VM runs the root-owned copy outside the workspace, never a script of the mount an agent writes",
 				otelcolGoBuildCacheServiceUnit, otelcolGoBuildCacheScriptPath)
 		}
+
+		// The one hardening line the VM user's own manager applies without user namespaces: the script needs no
+		// privilege to read the cache and post to the loopback, and a setuid binary it started would inherit the
+		// unit's place in a shell an agent shares.
+		if !slices.ContainsFunc(strings.Split(service, "\n"), func(line string) bool {
+			return strings.TrimSpace(line) == "NoNewPrivileges=yes"
+		}) {
+			add("the %s unit sets no NoNewPrivileges=yes: the script measures a directory and posts to the loopback, which needs no privilege, and the line is the one hardening a user manager applies without user namespaces - without it a setuid binary the script started keeps the privilege it gained (PRD #646 M3.2, ADR 0053)",
+				otelcolGoBuildCacheServiceUnit)
+		}
 	}
 
 	timer, found := otelcolHeredocNamed(code, otelcolGoBuildCacheTimerUnit)
@@ -205,6 +215,8 @@ func otelcolGoBuildCacheScriptFindings(script string) []string {
 	if curl == "" {
 		add("the script runs no curl, so it posts the size nowhere: the point reaches the local Collector over OTLP/HTTP with the tools the VM has (PRD #646 M3.2)")
 	} else {
+		findings = append(findings, otelcolGoBuildCacheCurlFindings(curl)...)
+
 		if !strings.Contains(curl, "--max-time") {
 			add("the script's curl call names no --max-time: a Collector that accepts the connection and never answers would leave the oneshot unit running until systemd kills it (PRD #646 M3.2)")
 		}
@@ -234,7 +246,39 @@ func otelcolGoBuildCacheScriptFindings(script string) []string {
 	return findings
 }
 
-// otelcolGoBuildCachePayloadFindings checks the payload the script posts: one gauge named go.build_cache.size in
+// otelcolGoBuildCacheCurlFindings checks that the script's one curl call is isolated as the notifier's post() is
+// (issue #743): the VM user's own files and environment may neither redirect the point nor read another bundle, so
+// the call runs under env -i with an allow list, --disable, --noproxy '*' and the one protocol it needs.
+func otelcolGoBuildCacheCurlFindings(curl string) []string {
+	var findings []string
+
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	// curl reads the VM user's own ~/.curlrc and the user manager's environment unless it is isolated: a config
+	// there could add a trace, a proxy or --insecure, and HTTPS_PROXY, CURL_CA_BUNDLE, SSL_CERT_FILE and their
+	// kind could send the point elsewhere or read another bundle. The notifier's post() isolates its call the same
+	// way, and the script is run by the VM user's manager, whose environment an agent's shell can change.
+	if !strings.HasPrefix(strings.TrimSpace(curl), "env -i ") {
+		add("the script's curl call does not run under `env -i` (`env -i PATH=/usr/bin:/bin LC_ALL=C curl ...`): the VM user's environment could carry a proxy or a CA variable (HTTPS_PROXY, NO_PROXY, CURL_CA_BUNDLE, SSL_CERT_FILE, ...) that sends the point to another host or reads another bundle, and the notifier's post() already isolates its own call that way (PRD #646 M3.2, issue #743)")
+	}
+
+	for _, want := range []struct{ fragment, why string }{
+		{fragment: "PATH=/usr/bin:/bin", why: "the allow list's PATH, so the call finds the system's curl and no program of the VM user's"},
+		{fragment: "LC_ALL=C", why: "curl's own messages in one locale, as post() sets it"},
+		{fragment: "--disable", why: "curl reads no ~/.curlrc of the VM user's, which could add a trace, a proxy or --insecure"},
+		{fragment: "--noproxy '*'", why: "no proxy takes the loopback send to another host, whatever the environment says"},
+		{fragment: "--proto =http", why: "the point is plain HTTP on the loopback and nothing else, as post() pins =https"},
+	} {
+		if !strings.Contains(curl, want.fragment) {
+			add("the script's curl call names no %s: %s (PRD #646 M3.2, issue #743)", want.fragment, want.why)
+		}
+	}
+
+	return findings
+}
+
 // bytes, one data point, and no attribute anywhere - so neither the cache's path nor the VM user's home reaches
 // Honeycomb with the size.
 func otelcolGoBuildCachePayloadFindings(script string) []string {
@@ -537,8 +581,9 @@ size=0
 if [ -d "${cache}" ]; then
   size="$(du -sb -- "${cache}" | cut -f1)"
 fi
+now="$(date +%s%N)"
 
-curl -fsS --max-time 10 -X POST -H 'Content-Type: application/json' --data-binary "{\"resourceMetrics\":[{\"scopeMetrics\":[{\"metrics\":[{\"name\":\"go.build_cache.size\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"asInt\":\"${size}\"}]}}]}]}]}" http://127.0.0.1:4318/v1/metrics || true
+env -i PATH=/usr/bin:/bin LC_ALL=C curl --disable --noproxy '*' --proto =http -fsS --max-time 10 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary "{\"resourceMetrics\":[{\"scopeMetrics\":[{\"metrics\":[{\"name\":\"go.build_cache.size\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"timeUnixNano\":\"${now}\",\"asInt\":\"${size}\"}]}}]}]}]}" http://127.0.0.1:4318/v1/metrics 2>/dev/null || true
 exit 0
 GOBUILDCACHESIZESH
 cat >"${tmp}/go-build-cache-size.service" <<'GOBUILDCACHESIZESERVICE'
@@ -547,6 +592,9 @@ Description=shift2eu: measure the Go build cache's size and send it to the local
 
 [Service]
 Type=oneshot
+Environment=PATH=/usr/bin:/bin
+Nice=10
+NoNewPrivileges=yes
 ExecStart=/usr/local/lib/shift2eu/go-build-cache-size.sh
 GOBUILDCACHESIZESERVICE
 cat >"${tmp}/go-build-cache-size.timer" <<'GOBUILDCACHESIZETIMER'
@@ -673,6 +721,50 @@ func TestOtelcolGoBuildCacheProblemsBites(t *testing.T) {
 			from: "Type=oneshot",
 			to:   "Type=simple",
 			want: "Type=oneshot",
+		},
+		{
+			// The one hardening a user manager applies without user namespaces.
+			name: "the service keeps the privilege of a setuid binary",
+			from: "NoNewPrivileges=yes\n",
+			to:   "",
+			want: "NoNewPrivileges=yes",
+		},
+		{
+			// The notifier's post() isolates its call the same way (issue #743).
+			name: "the curl runs in the VM user's environment",
+			from: "env -i PATH=/usr/bin:/bin LC_ALL=C curl",
+			to:   "PATH=/usr/bin:/bin LC_ALL=C curl",
+			want: "does not run under `env -i`",
+		},
+		{
+			name: "the allow list holds no PATH",
+			from: "env -i PATH=/usr/bin:/bin LC_ALL=C curl",
+			to:   "env -i LC_ALL=C curl",
+			want: "names no PATH=/usr/bin:/bin",
+		},
+		{
+			name: "no locale for curl",
+			from: " LC_ALL=C",
+			to:   "",
+			want: "names no LC_ALL=C",
+		},
+		{
+			name: "curl reads the VM user's own curlrc",
+			from: "--disable ",
+			to:   "",
+			want: "names no --disable",
+		},
+		{
+			name: "a proxy may take the loopback send elsewhere",
+			from: "--noproxy '*'",
+			to:   "",
+			want: "names no --noproxy '*'",
+		},
+		{
+			name: "another protocol than plain HTTP",
+			from: "--proto =http",
+			to:   "",
+			want: "names no --proto =http",
 		},
 		{
 			name: "the script installed from the workspace",
