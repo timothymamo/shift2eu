@@ -4,6 +4,9 @@
   interim, for milestones 1 and 2; milestone 3 amends this ADR with the final decisions.
   *Amended 2026-11-28 (PRD #584 milestone 1b):* the content streams gain colour and path operators for
   the PDF's styling and the contact banner (*Drawing: the operator set*, below).
+  *Amended 2026-11-29 (PRD #584 milestone 1b, maintainer's review):* the comparison PDF is laid out
+  section by section per target, the contact banner follows *Resource details*, and *How this report is
+  worked out* starts a new page (*The file*, *Layout*, below).
 - Date: 2026-11-26
 
 ## Context
@@ -72,6 +75,15 @@ The file it writes:
   document.
 - **A header and a footer on every page**: "shift2eu migration assessment" and the target or "comparison
   of N targets"; "Page N of M" and the version line.
+- **Layout**: the title block, the body (Summary to Cost estimate), *Resource details*, the contact
+  banner, *How this report is worked out* on a new page, and *About this report*. A comparison names
+  every target in its title and header facts, then holds one section per target with that target's
+  single-target sections one heading level lower, as the site's comparison does, and the banner, How and
+  About once after the last target; it has no combined section (no table with a column per target, no
+  blockers on every target), though the Markdown and JSON comparisons keep theirs. *Amended 2026-11-29
+  (PRD #584 milestone 1b, maintainer's review, decisions 12 to 17):* before, a comparison opened with a
+  *Comparison* section of combined tables, the summary had a total tile, and the banner stood after Cost
+  estimate (in a comparison, after the *Comparison* section).
 - **Tables** that repeat their header row on a new page, keep a row on one page unless it is taller than
   a page (then split at a line), and never end a page with a section heading.
 - **Cross-reference entries of exactly 20 bytes**, each ending in a space and a line feed, the one
