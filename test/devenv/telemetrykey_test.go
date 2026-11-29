@@ -29,6 +29,23 @@ const telemetryKeyTarget = "vm-telemetry-key"
 // G101), and it is no real key (CLAUDE.md rule 3).
 var telemetryFakeKey = "hcaik_" + strings.Repeat("0", 53)
 
+// telemetryKeysOfTheShape are values of every shape a Honeycomb ingest key has (issue #764): Honeycomb spells an
+// ingest key's prefix hc[x]ik_, where the character shown as [x] varies and is assigned at key creation, and then
+// letters and digits (https://docs.honeycomb.io/api/authentication). Each is invented for these tests, built from
+// parts so that no literal here pairs the variable's name with a value (gosec G101), and none is a real key
+// (CLAUDE.md rule 3).
+var telemetryKeysOfTheShape = []string{
+	telemetryFakeKey,                   // the prefix these tests were first written with, hcaik_
+	"hcbik_" + strings.Repeat("0", 53), // the prefix an EU environment's Ingest tab assigned (issue #764)
+	"hczik_" + strings.Repeat("0", 53), // another middle character
+	"hc7ik_" + strings.Repeat("0", 53), // a digit as the middle character
+}
+
+// telemetryKeyMarker is the substring every refused test value of an invented shape carries, so that the check that
+// a refusal never prints the value has something to look for. It is letters alone, so that a value can carry it
+// after its prefix and still be letters and digits there.
+const telemetryKeyMarker = "mistypedkeymarker"
+
 // telemetryKeyNotOfTheShape are values that name the variable but are no ingest key, each with the marker a
 // maintainer's mistyped value could carry: none of them may be printed.
 var telemetryKeyNotOfTheShape = []string{
@@ -38,6 +55,14 @@ var telemetryKeyNotOfTheShape = []string{
 	"hcaik_ab_c-marker",
 	"hcaik_",
 	"hcaik_ab c-marker",
+	// Issue #764: a configuration key (hc[x]lk_) and a management key (hc[x]mk_) are no ingest key, a prefix with no
+	// middle character (hcik_) and one with two (hcabik_) are none either, and an ingest key's prefix alone is
+	// nothing to send.
+	"hcbik_",
+	"hcblk_" + telemetryKeyMarker,
+	"hcbmk_" + telemetryKeyMarker,
+	"hcik_" + telemetryKeyMarker,
+	"hcabik_" + telemetryKeyMarker,
 }
 
 // TestMakeVMTelemetryKeyRefusesWhatTheCollectorCouldNotUse pins the check before the write (PRD #646 decision 5):
@@ -120,21 +145,33 @@ func TestMakeVMTelemetryKeyRefusesWhatTheCollectorCouldNotUse(t *testing.T) {
 func TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 	t.Parallel()
 
-	sb := newSandbox(t)
+	for _, key := range telemetryKeysOfTheShape {
+		t.Run("an ingest key "+key, func(t *testing.T) {
+			t.Parallel()
+
+			telemetryKeyOnStandardInput(t, newSandbox(t), key)
+		})
+	}
+}
+
+// telemetryKeyOnStandardInput drives make vm-telemetry-key with key in sb's sandbox, whose fake limactl records the
+// standard input and runs nothing on this machine, and pins where the key goes and what the run says about it.
+func telemetryKeyOnStandardInput(t *testing.T, sb *sandbox, key string) {
+	t.Helper()
 
 	capture := filepath.Join(sb.root, "lima-capture")
 
 	env := sb.baseEnv()
 	env["PATH"] = sb.binDir + ":/usr/local/bin:/usr/bin:/bin"
-	env["HONEYCOMB_API_KEY"] = telemetryFakeKey
+	env["HONEYCOMB_API_KEY"] = key
 	// The fake limactl records the standard input this recipe sends and runs nothing: the VM's install needs
 	// root, and what it would do is pinned as the script's text below.
 	env["SHIFT2EU_TEST_LIMA_CAPTURE"] = capture
 
 	stdout, stderr, err := runMake(t, []string{telemetryKeyTarget}, env)
 	if err != nil {
-		t.Fatalf("make %s exited non-zero with a key of the ingest key's shape: %v\nstdout: %s\nstderr: %s",
-			telemetryKeyTarget, err, stdout, stderr)
+		t.Fatalf("make %s exited non-zero with %s, a value of the shape a Honeycomb ingest key has (hc[x]ik_ and letters and digits, issue #764): %v\nstdout: %s\nstderr: %s",
+			telemetryKeyTarget, key, err, stdout, stderr)
 	}
 
 	text := stdout + stderr
@@ -153,7 +190,7 @@ func TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 		t.Fatalf("the fake limactl recorded %q, which does not end the way it records a call: this test cannot tell what make %s sent", string(recorded), telemetryKeyTarget)
 	}
 
-	want := "HONEYCOMB_API_KEY=" + telemetryFakeKey + "\n"
+	want := "HONEYCOMB_API_KEY=" + key + "\n"
 	if diff := cmp.Diff(want, sent); diff != "" {
 		t.Errorf("make %s sent the wrong standard input to the VM (-want +got):\n%s\nThe key file holds one HONEYCOMB_API_KEY=<key> line, which the Collector's EnvironmentFile= reads (PRD #646 decision 5)",
 			telemetryKeyTarget, diff)
@@ -162,12 +199,12 @@ func TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 	// The key never reaches a command line, which make prints on a failing line and a log keeps.
 	log := sb.argvLogText(t)
 
-	if strings.Contains(log, telemetryFakeKey) {
+	if strings.Contains(log, key) {
 		t.Errorf("the key reached a command line: make %s handed limactl (or another tool) an argument holding the value. It travels on standard input alone (CLAUDE.md rule 3, PRD #646 decision 5)\n%s",
 			telemetryKeyTarget, log)
 	}
 
-	if strings.Contains(text, telemetryFakeKey) {
+	if strings.Contains(text, key) {
 		t.Errorf("make %s's output holds the key: a value that reaches a pane, a terminal's scrollback or a log has to be rotated (CLAUDE.md rule 3)\nstdout: %s\nstderr: %s",
 			telemetryKeyTarget, stdout, stderr)
 	}
