@@ -3592,7 +3592,8 @@ The token and the chat id never go into `daemon.env`, which every agent reads. A
 (CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
 ([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
-shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`.
+shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`,
+and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
 A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
 `and M more` line and dropped from the queue, not carried to the next digest.
@@ -3604,7 +3605,9 @@ A digest holds at most Telegram's 4096 characters: the moments that do not fit a
    message, then open `https://api.telegram.org/bot<token>/getUpdates` in a private window of a browser on
    the Mac (or clear that history entry afterwards: the URL holds the token) and take
    `result[0].message.chat.id` (a number, negative for a group). Store it as `TELEGRAM_CHAT_ID`.
-3. Deliver both and check them:
+3. Deliver both and check them. Run the installed `notify.sh` through `/usr/bin/env PATH=/usr/bin:/bin`,
+   as its timer's unit does: the VM profile puts `~/.local/bin`, which agents can write, ahead of
+   `/usr/bin`, so a `curl` or `env` planted there would otherwise receive the bot token (issue #743):
 
 ```sh
 # Mac, host clone (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID set by its .envrc)
@@ -3614,9 +3617,9 @@ make vm-notify-key
 # FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
 
 # VM (make vm-shell)
-/usr/local/lib/shift2eu/notify/notify.sh test
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh test
 # PASS: "notify.sh: test notification sent", and the message "shift2eu: test notification" on your phone
-# FAIL "notify.sh: not sent: <name> missing or malformed ...": run make vm-notify-key again
+# FAIL (exit 1) "notify.sh: test notification not sent: <name> missing or malformed ...": run make vm-notify-key again
 # FAIL "notify.sh: test notification not sent: curl failed": check the token (step 1) and the chat id (step 2)
 ```
 
@@ -3624,8 +3627,8 @@ make vm-notify-key
 
 ```sh
 # VM
-/usr/local/lib/shift2eu/notify/notify.sh on       # or off
-/usr/local/lib/shift2eu/notify/notify.sh status
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh on       # or off
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh status
 # PASS: enabled, digest_minutes, queued and last_send lines (never a moment's text or a secret)
 systemctl --user list-timers shift2eu-notify.timer
 # PASS: the timer is listed with its next run

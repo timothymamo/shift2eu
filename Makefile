@@ -1975,7 +1975,8 @@ vm-notify: ## Install the dispatcher's root-owned Telegram notifier and its time
 # side refuses a ~/.config/shift2eu-notify that is a symlink or no folder before mkdir, writes a temporary file
 # beside the target with umask 077 and moves it into place, and refuses a target that is a symlink or no regular
 # file. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the bot token.
-# It says which names it wrote; notify.sh test in the VM then checks them.
+# It says which names it wrote; notify.sh test in the VM, run on the pinned PATH it prints (issue #743), then
+# checks them.
 .PHONY: vm-notify-key
 vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell into the notifier's file in the VM (refuses a missing or malformed one)
 	$(LIMA_INSTANCE_CHECK)
@@ -1997,7 +1998,7 @@ vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell i
 		t="$$(mktemp "$$d/.telegram.env.XXXXXX")" && cat > "$$t" && chmod 600 "$$t" && \
 		if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
 		mv "$$t" "$$f" && t=' || exit 1; \
-	echo "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM (mode 0600, values not shown); check them with /usr/local/lib/shift2eu/notify/notify.sh test in the VM"
+	echo "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM (mode 0600, values not shown); check them with /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh test in the VM"
 
 # The local OpenTelemetry Collector's Honeycomb ingest key (PRD #646 decision 5, ADR 0053): reads HONEYCOMB_API_KEY
 # from its environment on the Mac (the host clone's .envrc, the Keychain or an export: it only reads that name) and

@@ -1504,8 +1504,9 @@ provision:
         fi
       }
 
-      # read_secrets sets token and chat_id from the secrets file, or prints one line naming what is missing or
-      # malformed (never a value) and returns 1. A value of the wrong shape counts as missing.
+      # read_secrets sets token and chat_id from the secrets file, or sets missing to the names of what is missing
+      # or malformed (never a value) and returns 1; the caller prints its own line. A value of the wrong shape counts
+      # as missing.
       read_secrets() {
         token=
         chat_id=
@@ -1528,19 +1529,19 @@ provision:
         missing=
         [ -n "${token}" ] || missing="TELEGRAM_BOT_TOKEN"
         [ -n "${chat_id}" ] || missing="${missing:+${missing} and }TELEGRAM_CHAT_ID"
-        if [ -n "${missing}" ]; then
-          echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
-          return 1
-        fi
+        [ -z "${missing}" ]
       }
 
       # post <escaped text> sends one message to the chat: the URL and both fields reach curl as its config on
       # standard input, the text with the config's escapes (\n) already in it. curl's output is discarded. --disable,
-      # first, keeps curl from reading ~/.curlrc, which could add a trace, a proxy or --insecure.
+      # first, keeps curl from reading ~/.curlrc, which could add a trace, a proxy or --insecure. curl runs under
+      # env -i with an allow list, not a deny list (issue #743): the user manager's environment could carry proxy and
+      # CA variables (HTTPS_PROXY, https_proxy, ALL_PROXY, NO_PROXY, CURL_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR,
+      # CURL_HOME, SSLKEYLOGFILE, ...). PATH is carried so curl is found, LC_ALL=C keeps its messages stable.
       post() {
         printf 'url = "https://api.telegram.org/bot%s/sendMessage"\ndata-urlencode = "chat_id=%s"\ndata-urlencode = "text=%s"\n' \
           "${token}" "${chat_id}" "$1" |
-          curl --disable --config - --fail --silent --max-time 20 --proto =https --output /dev/null >/dev/null 2>&1
+          env -i PATH="${PATH}" LC_ALL=C curl --disable --config - --fail --silent --max-time 20 --proto =https --output /dev/null >/dev/null 2>&1
       }
 
       # digest prints the queue as one message, its newlines as the config's \n escapes: the count, the counts per
@@ -1634,7 +1635,10 @@ provision:
           *) [ $((at - last)) -ge $((digest_minutes * 60)) ] || exit 0 ;;
           esac
         fi
-        read_secrets || exit 0
+        if ! read_secrets; then
+          echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
+          exit 0
+        fi
         sent="$(wc -l <"${queue}" | tr -d ' ')"
         if ! message="$(digest)"; then
           : >"${queue}"
@@ -1661,8 +1665,13 @@ provision:
           "${enabled}" "${digest_minutes}" "$(queued_count)" "${last}"
       }
 
+      # cmd_test is the maintainer's setup check after make vm-notify-key, so a secret it cannot use fails it loudly
+      # (exit 1, issue #743), unlike send, which the timer runs and which keeps exit 0 and the queue (ADR 0051).
       cmd_test() {
-        read_secrets || exit 0
+        if ! read_secrets; then
+          echo "${me}: test notification not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it)" >&2
+          exit 1
+        fi
         if post "shift2eu: test notification"; then
           echo "${me}: test notification sent"
         else
@@ -1694,6 +1703,7 @@ provision:
 
       [Service]
       Type=oneshot
+      Environment=PATH=/usr/bin:/bin
       ExecStart=/usr/local/lib/shift2eu/notify/notify.sh send
       NOTIFYSERVICE
         cat >"${tmp}/shift2eu-notify.timer" <<'NOTIFYTIMER'
