@@ -130,7 +130,10 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
     Code may split a compound command before it matches, which is not relied on): a rule across words
     (`* op *`) would refuse `grep -n op Makefile`; pi refuses it;
   - `-exec sudo op ...` and `-exec timeout 5 op ...`: a rule for a wrapper followed by any words collides
-    with `find . -exec timeout 5 grep op {} \;`.
+    with `find . -exec timeout 5 grep op {} \;`;
+  - the quoted spellings `o""p`, `"op"` and `'op'` anywhere but as the command's first word
+    (`make check && "op" whoami`, `/usr/local/bin/"op" x`): they match no rule's text, as only `o''p` has
+    rules behind a path and after other words; pi refuses both.
 
   The deny entries are a second layer; the control is the VM's boundary: no `OP_*` variable enters the VM
   (the drops above) and the VM installs no `op`, so a command that gets past the patterns finds neither a
@@ -174,9 +177,16 @@ the switch on the host) are milestone 2.
 - `make agents-token` and `make agents-token-refresh` run `dev/agents-app-token.sh` without any `OP_*`
   variable, so the `limactl` the script calls itself gets none either; they keep the App's three variables,
   which the script mints with.
-- The merge's warning reads an `OP_` name only from a line-start prefix that never reaches into a value
-  (white space, at most one `export`, `declare -x` or `readonly`, then the name before the first `=`), so it
-  names every `OP_` line removed, a plain one or one a shell wrote, and never a fragment of a kept value.
+- The merge's warning reads an `OP_` name only behind a declaration prefix that never reaches into a value
+  (white space, at most one `export`, `declare`, `typeset`, `readonly` or `local` with its options, then the
+  name), so it names the `OP_` lines a plain file or a shell writes, and never a fragment of a value, kept or
+  dropped (a line of a value that spans lines, `-OP_abc="`, is not named). Every other dropped line that
+  spells an `OP_` assignment anywhere (`export A=1 OP_X=y`, `A=1 OP_X=y`, `OP_X+=y`) still gets the rotate
+  warning, once and without a name; no part of the line is shown.
+- A GitHub token's name is a fixed literal, so it is read anywhere on a dropped line, every one the line
+  assigns (`export GITHUB_TOKEN=a GH_TOKEN=b` names both). The line of a hand-edited value that spans lines,
+  or a comment line (`# GITHUB_TOKEN=...`), may therefore still be named: no value is printed, and a removal
+  may be claimed for a variable never set, the safe direction.
 - `VM_START_ENV` names the two default credentials literally and must stay in step with `VM_ENV`'s default.
 - After a long 1Password outage past the Keychain soak, no run of the switch works until 1Password is back;
   the agents keep working, since the VM needs nothing from 1Password (PRD #730, An outage of 1Password).

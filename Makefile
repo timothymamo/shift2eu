@@ -1100,18 +1100,24 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # Every other line is dropped by both modes, so it is read broadly: the name anywhere after the line start or a
 # character no name holds, then white space and an = (`GITHUB_TOKEN = x`, a leading tab, `declare -rx GH_TOKEN=x`,
 # `typeset -x`, `export A=1 GH_TOKEN=x`, `export --`, `X=1 GITHUB_TOKEN=x`, `local`), never MY_GITHUB_TOKEN: no
-# fixed list of prefixes can follow every shape a shell or a hand edit writes, and the read prints only one of
-# the literal names of github_token_names, never a piece of the line. A replace reads the file the same way
+# fixed list of prefixes can follow every shape a shell or a hand edit writes, and the read prints only the
+# literal names of github_token_names, never a piece of the line, and every one a line assigns (export
+# GITHUB_TOKEN=a GH_TOKEN=b names both). So the line of a hand-edited value that spans lines, or a comment line
+# (# GITHUB_TOKEN=...), may still be named: the name is a fixed literal, so no value is printed, and a removal
+# may be claimed for a variable never set, the safe direction. A replace reads the file the same way
 # though it removes every line: a plain line that only spells a name in its value holds no such variable, so
 # naming it would send the maintainer to revoke a token the VM never had. Either mode also removes every line of
 # a 1Password variable, any name starting with OP_ (the service account's token and any name a later CLI adds;
 # not OPX_ or MY_OP_), and names each removed variable on stderr, never its value, saying to rotate the service
 # account's token (PRD #730 M1, AC2). That name is read the same two ways: a plain line from the line start only
-# (^OP_X=...), so a kept line whose value spells abc/OP_x=y is never named; any other line broadly, but before
-# its first = only (export OP_X=..., an indented OP_X=..., declare -rx OP_X=..., typeset -x OP_X=..., readonly
-# OP_X=..., OP_X = ...), as an OP_ name is no literal of a fixed list and text after the first = may be a value,
-# whose fragment must never reach the output. A dropped line that assigns an OP_ variable only after another
-# assignment (export A=1 OP_X=y) is therefore not named, only counted by a merge's dropped-lines warning. The
+# (^OP_X=...), so a kept line whose value spells abc/OP_x=y is never named; any other line only behind a
+# declaration prefix: white space, then at most one export, declare, typeset, readonly or local with its
+# options, then the name (export OP_X=..., an indented OP_X=..., declare -rx OP_X=..., typeset -x OP_X=...,
+# readonly OP_X=..., OP_X = ...), as an OP_ name is no literal of a fixed list and any other text may be a
+# value, a line of a value that spans lines (X="first, then -OP_abc="), whose fragment must never reach the
+# output. Every other dropped line that spells an OP_ assignment anywhere (export A=1 OP_X=y, A=1 OP_X=y,
+# OP_X+=y, such a continuation line) sets a nameless marker (vm-env-op-suspect), and the host prints the
+# rotate warning once without a name, unless a named one already gave it; no part of the line is shown. The
 # values travel on standard input, never on a
 # command line (only the mode does), and the file is written to a temporary file beside daemon.env and moved
 # into place, mode 0600, so a failure never leaves half a file; a trap removes the temporary file if the
@@ -1161,15 +1167,17 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		find "$$d" -maxdepth 1 -type f -name ".daemon.env.??????" -mmin +1 -exec rm -f {} + && \
 		new="$$(cat)" && safe="$(vm_env_safe_line)" && \
 		names="$$(printf "%s\n" "$$new" | sed -n "s/=.*//p" | paste -sd "|" -)" && \
-		removed= && opremoved= && plain= && if [ -f "$$f" ]; then \
+		removed= && opremoved= && opsuspect= && plain= && if [ -f "$$f" ]; then \
 			plain=$$(grep -a -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			other=$$(grep -a -v -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			found=$$(printf "%s\n" "$$plain" | sed -n -E "s/^($(github_token_names))=.*/\1/p" && \
-				printf "%s\n" "$$other" | sed -n -E "s/^(.*[^A-Za-z0-9_])?($(github_token_names))[[:space:]]*=.*/\2/p") || exit 1; \
+				printf "%s\n" "$$other" | grep -a -o -E "(^|[^A-Za-z0-9_])($(github_token_names))[[:space:]]*=" | \
+					sed -n -E "s/^[^A-Za-z0-9_]?($(github_token_names))[[:space:]]*=\$$/\1/p") || exit 1; \
 			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; \
 			opfound=$$(printf "%s\n" "$$plain" | sed -n -E "s/^(OP_[A-Za-z0-9_]*)=.*/\1/p" && \
-				printf "%s\n" "$$other" | sed -n -E "s/^([^=]*[^A-Za-z0-9_=])?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\2/p") || exit 1; \
-			opremoved=$$(printf "%s\n" "$$opfound" | sort -u | paste -sd " " -) || exit 1; fi && \
+				printf "%s\n" "$$other" | sed -n -E "s/^[[:space:]]*((export|declare|typeset|readonly|local)([[:space:]]+-[A-Za-z-]*)*[[:space:]]+)?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\4/p") || exit 1; \
+			opremoved=$$(printf "%s\n" "$$opfound" | sort -u | paste -sd " " -) || exit 1; \
+			if printf "%s\n" "$$other" | grep -a -q -E "(^|[^A-Za-z0-9_])OP_[A-Za-z0-9_]*[[:space:]]*\+?="; then opsuspect=1; fi; fi && \
 		dropped=0 && kept= && if [ "$$1" = merge ] && [ -f "$$f" ]; then \
 			total=$$(grep -a -c . "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			nplain=$$(printf "%s" "$$plain" | grep -a -c .) || [ "$$?" -eq 1 ] || exit 1; \
@@ -1182,7 +1190,8 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		if [ "$$1" = merge ]; then printf "vm-env-dropped:%s\n" "$$dropped" && \
 			printf "vm-env-kept:%s\n" "$$(sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" "$$f" | grep -v -E "^($$names)\$$" | paste -sd " " -)"; fi && \
 		if [ -n "$$removed" ]; then printf "vm-env-removed:%s\n" "$$removed"; fi && \
-		if [ -n "$$opremoved" ]; then printf "vm-env-op-removed:%s\n" "$$opremoved"; fi' sh $(vm_env_mode))" && \
+		if [ -n "$$opremoved" ]; then printf "vm-env-op-removed:%s\n" "$$opremoved"; fi && \
+		if [ -n "$$opsuspect" ]; then printf "vm-env-op-suspect:1\n"; fi' sh $(vm_env_mode))" && \
 	written= && hidden= && for entry in $(vm_env_names); do \
 		$(vm_env_entry); $(vm_env_label); written="$$written $$label"; [ -z "$$ehidden" ] || hidden=1; \
 	done && \
@@ -1203,7 +1212,9 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		echo "vm-env: warning: removed $$removed from the VM's daemon.env: every agent in the VM could read it, so revoke that token at GitHub (its value is not shown)" >&2; fi && \
 	opremoved="$$(printf '%s\n' "$$out" | sed -n 's/^vm-env-op-removed:\(OP_[A-Za-z0-9_ ]*\)$$/\1/p')" && \
 	if [ -n "$$opremoved" ]; then \
-		echo "vm-env: warning: removed $$opremoved from the VM's daemon.env: a 1Password variable never enters the VM and every agent in the VM could read it, so rotate the service account's token (its value is not shown)" >&2; fi
+		echo "vm-env: warning: removed $$opremoved from the VM's daemon.env: a 1Password variable never enters the VM and every agent in the VM could read it, so rotate the service account's token (its value is not shown)" >&2; \
+	elif printf '%s\n' "$$out" | grep -q -x 'vm-env-op-suspect:1'; then \
+		echo "vm-env: warning: removed a line that assigns a 1Password variable (OP_*) from the VM's daemon.env: a 1Password variable never enters the VM and every agent in the VM could read it, so rotate the service account's token (the line's name and value are not shown)" >&2; fi
 
 .PHONY: vm-claude-settings
 vm-claude-settings: ## Merge dev/claude-user-settings.json into Claude Code's user settings in the VM
