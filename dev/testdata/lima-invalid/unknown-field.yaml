@@ -2477,8 +2477,9 @@ provision:
         # standard error as it is.
         #
         # The configuration validated is the one rendered from the template per the machine metrics' setting (PRD
-        # #646 M3): installed as ${otelcol_config}.new beside the live one when it differs from it, validated there,
-        # and moved into place only once validate accepts it.
+        # #646 M3): installed beside the live one under a unique name (sudo mktemp) when it differs from it, validated
+        # there, and moved into place only once validate accepts it, so an overlapping make vm-machine-metrics never
+        # has its staged file moved by this run, nor this run's by it. The staged file is removed on every failure.
         machine_metrics="$(machine_metrics_setting "${setting_file}")"
         if [ "${machine_metrics}" = unknown ]; then
           echo "telemetry-switch: unknown setting in ${setting_file}; the machine metrics stay on, the default (make vm-machine-metrics MACHINE_METRICS=on or off writes a good one)" >&2
@@ -2492,8 +2493,12 @@ provision:
         fi
         candidate="${otelcol_config}"
         if ! cmp -s "${render_dir}/otelcol.yaml" "${otelcol_config}"; then
-          candidate="${otelcol_config}.new"
+          if ! candidate="$(sudo mktemp "${otelcol_config}.XXXXXX")"; then
+            sudo systemctl stop otelcol.service || true
+            fail_off "no file could be staged beside ${otelcol_config} (above); otelcol is not restarted"
+          fi
           if ! sudo install -o root -g root -m 0644 "${render_dir}/otelcol.yaml" "${candidate}"; then
+            sudo rm -f "${candidate}" || true
             sudo systemctl stop otelcol.service || true
             fail_off "the rendered configuration could not be installed as ${candidate} (above); otelcol is not restarted"
           fi
@@ -2508,6 +2513,7 @@ provision:
           fail_off "${otelcol_bin} did not validate ${candidate} (its error is above); otelcol is not restarted"
         fi
         if [ "${candidate}" != "${otelcol_config}" ] && ! sudo mv -f "${candidate}" "${otelcol_config}"; then
+          sudo rm -f "${candidate}" || true
           sudo systemctl stop otelcol.service || true
           fail_off "the validated configuration could not be moved to ${otelcol_config} (above); otelcol is not restarted"
         fi
@@ -2575,22 +2581,25 @@ provision:
       #   on|off  renders the Collector's configuration from the template, the installed copy of dev/otelcol.yaml
       #           (off: hostmetrics removed from the metrics pipeline's receivers, nothing else changed; on: the
       #           template as it is), asks the Collector's own binary to validate it as the VM user, and only then
-      #           installs it as the live configuration and records the setting (both root-owned, through a
-      #           temporary file and a move), disables (off) or enables (on) go-build-cache-size.timer with --now, and
-      #           restarts otelcol while the key file is there. Without the key file telemetry is off: otelcol stays
-      #           stopped, and the setting applies when the telemetry switch starts it. A configuration validate
-      #           refuses changes nothing - no setting, no configuration, no timer, no restart - and says so.
+      #           records the setting and installs the configuration as the live one, in that order (both
+      #           root-owned, each through a file of a unique name in its folder and a move), restarts otelcol while
+      #           the key file is there and checks it still runs after SHIFT2EU_OTELCOL_WAIT seconds, and last
+      #           disables (off) or enables (on) go-build-cache-size.timer with --now. Without the key file telemetry
+      #           is off: otelcol stays stopped, and the setting applies when the telemetry switch starts it. A
+      #           configuration validate refuses changes nothing - no setting, no configuration, no timer, no
+      #           restart - and says so; a later step that fails says what did apply and exits 1.
       #
       # The setting persists: provisioning (dev/lima.yaml) and the telemetry switch read it and never write it, so a
       # reboot, a re-provision and make deck-restart keep it. The script only tests that the key file exists; it never
       # reads it.
       #
-      # Five variables move its paths, for the tests (test/devenv/machinemetrics_test.go):
+      # Six variables move its paths and its wait, for the tests (test/devenv/machinemetrics_test.go):
       #   SHIFT2EU_MACHINE_METRICS_SETTING  the setting (default /etc/shift2eu/machine-metrics)
       #   SHIFT2EU_OTELCOL_TEMPLATE         the full configuration (default /usr/local/lib/shift2eu/telemetry/otelcol.yaml)
       #   SHIFT2EU_OTELCOL_CONFIG           the live configuration (default /etc/shift2eu/otelcol.yaml)
       #   SHIFT2EU_OTELCOL_BIN              the Collector's binary (default /usr/local/bin/otelcol-contrib)
       #   SHIFT2EU_OTELCOL_ENV              the key file (default /etc/shift2eu/otelcol.env)
+      #   SHIFT2EU_OTELCOL_WAIT             seconds to wait after the restart before asking systemd (default 3, 0 = no wait)
       set -eu
 
       setting_file="${SHIFT2EU_MACHINE_METRICS_SETTING:-/etc/shift2eu/machine-metrics}"
@@ -2653,6 +2662,14 @@ provision:
         *) usage ;;
       esac
 
+      wait_seconds="${SHIFT2EU_OTELCOL_WAIT:-3}"
+      case "${wait_seconds}" in
+        '' | *[!0-9]*)
+          echo "machine-metrics: SHIFT2EU_OTELCOL_WAIT=${wait_seconds} is no whole number of seconds" >&2
+          exit 2
+          ;;
+      esac
+
       tmp="$(mktemp -d "${TMPDIR:-/tmp}/machine-metrics.XXXXXX")"
       trap 'rm -rf "${tmp}"' EXIT
 
@@ -2670,16 +2687,31 @@ provision:
         exit 1
       fi
 
+      # install_staged <source> <destination> installs <source> root-owned as <destination>: into a file of a unique
+      # name in the destination's folder, then moved into place, so two overlapping runs (this one during make
+      # deck-restart or a re-provision) never move each other's file. The staged file is removed when a step fails.
+      install_staged() {
+        if ! staged="$(sudo mktemp "$2.XXXXXX")"; then
+          return 1
+        fi
+        if ! sudo install -o root -g root -m 0644 "$1" "${staged}" || ! sudo mv -f "${staged}" "$2"; then
+          sudo rm -f "${staged}" || true
+          return 1
+        fi
+      }
+
+      # The setting is recorded first, the live configuration second: a failure between the two leaves the setting
+      # saying what the maintainer asked for, and the next run, telemetry switch or provisioning converges on it.
       printf '%s\n' "${want}" >"${tmp}/setting"
-      if ! sudo install -o root -g root -m 0644 "${tmp}/otelcol.yaml" "${otelcol_config}.new" ||
-        ! sudo mv -f "${otelcol_config}.new" "${otelcol_config}" ||
-        ! sudo install -o root -g root -m 0644 "${tmp}/setting" "${setting_file}.new" ||
-        ! sudo mv -f "${setting_file}.new" "${setting_file}"; then
-        echo "machine-metrics: could not install ${otelcol_config} or ${setting_file} (sudo's error is above); run make vm-machine-metrics MACHINE_METRICS=${want} again" >&2
+      if ! install_staged "${tmp}/setting" "${setting_file}"; then
+        echo "machine-metrics: could not record the setting in ${setting_file} (sudo's error is above); nothing was changed, the previous state keeps running" >&2
+        exit 1
+      fi
+      if ! install_staged "${tmp}/otelcol.yaml" "${otelcol_config}"; then
+        echo "machine-metrics: the setting ${want} is recorded in ${setting_file}, but the live configuration ${otelcol_config} is unchanged (sudo's error is above); run make vm-machine-metrics MACHINE_METRICS=${want} again (or make deck-restart)" >&2
         exit 1
       fi
 
-      failed=0
       if [ "${want}" = off ]; then
         timer_verb=disable
         timer_done="go-build-cache-size.timer stopped and disabled"
@@ -2689,25 +2721,34 @@ provision:
         timer_done="go-build-cache-size.timer enabled"
         pipeline="hostmetrics back in the Collector's metrics pipeline"
       fi
-      if ! systemctl --user "${timer_verb}" --now go-build-cache-size.timer; then
-        echo "machine-metrics: go-build-cache-size.timer did not ${timer_verb} (systemctl --user status go-build-cache-size.timer shows why)" >&2
-        failed=1
-      fi
 
+      # otelcol restarts only while the key file is there; a Collector that refuses its configuration starts and
+      # exits while systemd reports the restart as done, so the run waits and asks whether it still runs. A failure
+      # leaves the setting and the configuration installed: the maintainer fixes the Collector and runs again.
       if [ -f "${key_file}" ]; then
-        if sudo systemctl restart otelcol.service; then
-          collector="otelcol restarted"
-        else
-          echo "machine-metrics: otelcol did not restart (sudo journalctl -u otelcol -n 50 shows why); run make deck-restart" >&2
+        if ! sudo systemctl restart otelcol.service; then
+          echo "machine-metrics: otelcol did not restart (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed, run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
           exit 1
         fi
+        if [ "${wait_seconds}" -gt 0 ]; then
+          sleep "${wait_seconds}"
+        fi
+        if ! sudo systemctl is-active --quiet otelcol.service; then
+          echo "machine-metrics: otelcol started and did not stay up (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed, run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
+          exit 1
+        fi
+        collector="otelcol restarted"
       else
         collector="no key file, so otelcol stays stopped and the setting applies when telemetry is turned on"
       fi
 
-      if [ "${failed}" -ne 0 ]; then
+      # The timer is the last step: when it fails, the setting, the configuration and otelcol are already applied.
+      if ! systemctl --user "${timer_verb}" --now go-build-cache-size.timer; then
+        echo "machine-metrics: go-build-cache-size.timer did not ${timer_verb} (systemctl --user status go-build-cache-size.timer shows why)" >&2
+        echo "machine-metrics: applied: the setting ${want} and the Collector's configuration (${pipeline}), ${collector}; not applied: the timer; run make vm-machine-metrics MACHINE_METRICS=${want} again" >&2
         exit 1
       fi
+
       echo "machine-metrics: ${want} - ${pipeline}, ${timer_done}, ${collector}"
       MACHINEMETRICS
         # The Collector's unit (ADR 0053). Its /proc is the machine's (PRD #646 M3): no ProcSubset=pid, which drops
@@ -2810,7 +2851,11 @@ provision:
         # choice. No file or `on` is on, the default; another word is read as on, with one warning. The template
         # is the configuration with the machine metrics, the live one its render for the setting: for off, the
         # same sed as render_otelcol_config in dev/machine-metrics.sh and dev/telemetry-switch.sh (keep the three
-        # identical), and a template it does not change keeps the machine metrics on, with a warning.
+        # identical). A template it does not change is no configuration for off: the boot installs no live
+        # configuration (the previous one, or none, stays), never one that sends the machine metrics against an
+        # off setting, and warns that the telemetry switch refuses it too. The live configuration is staged under
+        # a unique name beside it (mktemp) and moved into place, so an overlapping make vm-machine-metrics or
+        # telemetry switch never has its staged file moved by the boot.
         machine_metrics=on
         if [ -e /etc/shift2eu/machine-metrics ]; then
           case "$(cat /etc/shift2eu/machine-metrics 2>/dev/null || true)" in
@@ -2819,17 +2864,26 @@ provision:
           *) echo >&2 "machine-metrics: unknown setting in /etc/shift2eu/machine-metrics; the machine metrics stay on, the default" ;;
           esac
         fi
+        live_config=install
         cat "${tmp}/otelcol.yaml" >"${tmp}/otelcol.live.yaml"
         if [ "${machine_metrics}" = off ]; then
           sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "${tmp}/otelcol.yaml" >"${tmp}/otelcol.live.yaml"
           if cmp -s "${tmp}/otelcol.yaml" "${tmp}/otelcol.live.yaml"; then
-            echo >&2 "machine-metrics: the template holds no metrics pipeline line with hostmetrics to remove; the machine metrics stay on"
+            live_config=keep
+            echo >&2 "machine-metrics: the setting is off and dev/otelcol.yaml holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from; no configuration with hostmetrics is installed, the previous /etc/shift2eu/otelcol.yaml stays, and the telemetry switch refuses to start otelcol until dev/otelcol.yaml has the line again"
           fi
         fi
         install -o root -g root -m 0644 "${tmp}/otelcol.yaml" /usr/local/lib/shift2eu/telemetry/otelcol.yaml.new
         mv -f /usr/local/lib/shift2eu/telemetry/otelcol.yaml.new /usr/local/lib/shift2eu/telemetry/otelcol.yaml
-        install -o root -g root -m 0644 "${tmp}/otelcol.live.yaml" /etc/shift2eu/otelcol.yaml.new
-        mv -f /etc/shift2eu/otelcol.yaml.new /etc/shift2eu/otelcol.yaml
+        if [ "${live_config}" = install ]; then
+          # The install names the live path with mktemp's unique suffix, the file mktemp created.
+          staged="$(mktemp /etc/shift2eu/otelcol.yaml.XXXXXX)"
+          if ! install -o root -g root -m 0644 "${tmp}/otelcol.live.yaml" "/etc/shift2eu/otelcol.yaml.${staged##*.}"; then
+            rm -f "${staged}"
+            exit 1
+          fi
+          mv -f "${staged}" /etc/shift2eu/otelcol.yaml || { rm -f "${staged}"; exit 1; }
+        fi
         install -o root -g root -m 0755 "${tmp}/telemetry-switch.sh" /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh.new
         mv -f /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh.new /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
         install -o root -g root -m 0755 "${tmp}/machine-metrics.sh" /usr/local/lib/shift2eu/telemetry/machine-metrics.sh.new

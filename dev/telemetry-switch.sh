@@ -160,8 +160,9 @@ if [ -f "${key_file}" ]; then
   # standard error as it is.
   #
   # The configuration validated is the one rendered from the template per the machine metrics' setting (PRD
-  # #646 M3): installed as ${otelcol_config}.new beside the live one when it differs from it, validated there,
-  # and moved into place only once validate accepts it.
+  # #646 M3): installed beside the live one under a unique name (sudo mktemp) when it differs from it, validated
+  # there, and moved into place only once validate accepts it, so an overlapping make vm-machine-metrics never
+  # has its staged file moved by this run, nor this run's by it. The staged file is removed on every failure.
   machine_metrics="$(machine_metrics_setting "${setting_file}")"
   if [ "${machine_metrics}" = unknown ]; then
     echo "telemetry-switch: unknown setting in ${setting_file}; the machine metrics stay on, the default (make vm-machine-metrics MACHINE_METRICS=on or off writes a good one)" >&2
@@ -175,8 +176,12 @@ if [ -f "${key_file}" ]; then
   fi
   candidate="${otelcol_config}"
   if ! cmp -s "${render_dir}/otelcol.yaml" "${otelcol_config}"; then
-    candidate="${otelcol_config}.new"
+    if ! candidate="$(sudo mktemp "${otelcol_config}.XXXXXX")"; then
+      sudo systemctl stop otelcol.service || true
+      fail_off "no file could be staged beside ${otelcol_config} (above); otelcol is not restarted"
+    fi
     if ! sudo install -o root -g root -m 0644 "${render_dir}/otelcol.yaml" "${candidate}"; then
+      sudo rm -f "${candidate}" || true
       sudo systemctl stop otelcol.service || true
       fail_off "the rendered configuration could not be installed as ${candidate} (above); otelcol is not restarted"
     fi
@@ -191,6 +196,7 @@ if [ -f "${key_file}" ]; then
     fail_off "${otelcol_bin} did not validate ${candidate} (its error is above); otelcol is not restarted"
   fi
   if [ "${candidate}" != "${otelcol_config}" ] && ! sudo mv -f "${candidate}" "${otelcol_config}"; then
+    sudo rm -f "${candidate}" || true
     sudo systemctl stop otelcol.service || true
     fail_off "the validated configuration could not be moved to ${otelcol_config} (above); otelcol is not restarted"
   fi

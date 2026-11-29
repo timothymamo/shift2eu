@@ -2095,7 +2095,7 @@ MACHINE_METRICS_VALID = $(and $(filter xonx xoffx xx,x$(MACHINE_METRICS)x),$(if 
 vm-machine-metrics: ## Show the VM's machine metrics setting, or switch them with MACHINE_METRICS=on or off (hostmetrics and go-build-cache-size.timer)
 	$(LIMA_INSTANCE_CHECK)
 	$(if $(MACHINE_METRICS_VALID),,$(error vm-machine-metrics: MACHINE_METRICS must be on or off (or empty to show the setting); nothing was changed))
-	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -f "$$1" ] && [ -x "$$1" ]; then exec "$$1" "$$2"; fi; echo "vm-machine-metrics: $$1 is not installed in the VM; restart the VM (make vm-stop vm-up) so its provisioning installs it" >&2; exit 1' sh /usr/local/lib/shift2eu/telemetry/machine-metrics.sh $(if $(MACHINE_METRICS),$(MACHINE_METRICS),status)
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -f "$$1" ] && [ -x "$$1" ]; then exec "$$1" "$$2"; fi; echo "vm-machine-metrics: $$1 is not installed in the VM, which was created before it; rebuild the VM (make vm-delete vm-create) from a host clone on main" >&2; exit 1' sh /usr/local/lib/shift2eu/telemetry/machine-metrics.sh $(if $(MACHINE_METRICS),$(MACHINE_METRICS),status)
 
 # The VM side of the account mode (ADR 0031, update of 2026-11-19, 4): make vm-agents-token-ssh lets the
 # account's SSH key run one root-owned writer in the VM and nothing else, and pins the VM's host key for the

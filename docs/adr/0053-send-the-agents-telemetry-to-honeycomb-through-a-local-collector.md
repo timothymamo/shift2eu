@@ -343,7 +343,15 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   `otelcol-contrib validate` refuses it, saying the previous state keeps running; the telemetry switch validates
   its render beside the live file before it moves it into place and restarts; and the machine-metrics switch
   restarts `otelcol` only while the key file is there, so with telemetry off its setting waits for the next
-  telemetry switch run.
+  telemetry switch run. After its restart the machine-metrics switch waits `SHIFT2EU_OTELCOL_WAIT` seconds and
+  asks `systemctl is-active`, as the telemetry switch does, and fails naming the journal. It records the
+  setting before the live configuration and touches the timer last, so a failure part-way leaves the setting
+  saying what the maintainer asked for, every later writer converges on it, and the run says what did apply.
+  Every writer stages a root-owned file under a unique name in its folder (`mktemp`) and moves it into place,
+  never at a fixed `.new` name two overlapping runs (a `make vm-machine-metrics` during `make deck-restart` or a
+  boot) would share. With the setting off, a template the render cannot change installs nothing anywhere:
+  provisioning keeps the previous live configuration and warns, and the telemetry switch refuses and leaves
+  telemetry off, so no writer sends the machine metrics against an off setting.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.

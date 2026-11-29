@@ -13,22 +13,25 @@
 #   on|off  renders the Collector's configuration from the template, the installed copy of dev/otelcol.yaml
 #           (off: hostmetrics removed from the metrics pipeline's receivers, nothing else changed; on: the
 #           template as it is), asks the Collector's own binary to validate it as the VM user, and only then
-#           installs it as the live configuration and records the setting (both root-owned, through a
-#           temporary file and a move), disables (off) or enables (on) go-build-cache-size.timer with --now, and
-#           restarts otelcol while the key file is there. Without the key file telemetry is off: otelcol stays
-#           stopped, and the setting applies when the telemetry switch starts it. A configuration validate
-#           refuses changes nothing - no setting, no configuration, no timer, no restart - and says so.
+#           records the setting and installs the configuration as the live one, in that order (both
+#           root-owned, each through a file of a unique name in its folder and a move), restarts otelcol while
+#           the key file is there and checks it still runs after SHIFT2EU_OTELCOL_WAIT seconds, and last
+#           disables (off) or enables (on) go-build-cache-size.timer with --now. Without the key file telemetry
+#           is off: otelcol stays stopped, and the setting applies when the telemetry switch starts it. A
+#           configuration validate refuses changes nothing - no setting, no configuration, no timer, no
+#           restart - and says so; a later step that fails says what did apply and exits 1.
 #
 # The setting persists: provisioning (dev/lima.yaml) and the telemetry switch read it and never write it, so a
 # reboot, a re-provision and make deck-restart keep it. The script only tests that the key file exists; it never
 # reads it.
 #
-# Five variables move its paths, for the tests (test/devenv/machinemetrics_test.go):
+# Six variables move its paths and its wait, for the tests (test/devenv/machinemetrics_test.go):
 #   SHIFT2EU_MACHINE_METRICS_SETTING  the setting (default /etc/shift2eu/machine-metrics)
 #   SHIFT2EU_OTELCOL_TEMPLATE         the full configuration (default /usr/local/lib/shift2eu/telemetry/otelcol.yaml)
 #   SHIFT2EU_OTELCOL_CONFIG           the live configuration (default /etc/shift2eu/otelcol.yaml)
 #   SHIFT2EU_OTELCOL_BIN              the Collector's binary (default /usr/local/bin/otelcol-contrib)
 #   SHIFT2EU_OTELCOL_ENV              the key file (default /etc/shift2eu/otelcol.env)
+#   SHIFT2EU_OTELCOL_WAIT             seconds to wait after the restart before asking systemd (default 3, 0 = no wait)
 set -eu
 
 setting_file="${SHIFT2EU_MACHINE_METRICS_SETTING:-/etc/shift2eu/machine-metrics}"
@@ -91,6 +94,14 @@ case "$1" in
   *) usage ;;
 esac
 
+wait_seconds="${SHIFT2EU_OTELCOL_WAIT:-3}"
+case "${wait_seconds}" in
+  '' | *[!0-9]*)
+    echo "machine-metrics: SHIFT2EU_OTELCOL_WAIT=${wait_seconds} is no whole number of seconds" >&2
+    exit 2
+    ;;
+esac
+
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/machine-metrics.XXXXXX")"
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -108,16 +119,31 @@ if ! out="$("${otelcol_bin}" validate --config "${tmp}/otelcol.yaml" 2>&1)"; the
   exit 1
 fi
 
+# install_staged <source> <destination> installs <source> root-owned as <destination>: into a file of a unique
+# name in the destination's folder, then moved into place, so two overlapping runs (this one during make
+# deck-restart or a re-provision) never move each other's file. The staged file is removed when a step fails.
+install_staged() {
+  if ! staged="$(sudo mktemp "$2.XXXXXX")"; then
+    return 1
+  fi
+  if ! sudo install -o root -g root -m 0644 "$1" "${staged}" || ! sudo mv -f "${staged}" "$2"; then
+    sudo rm -f "${staged}" || true
+    return 1
+  fi
+}
+
+# The setting is recorded first, the live configuration second: a failure between the two leaves the setting
+# saying what the maintainer asked for, and the next run, telemetry switch or provisioning converges on it.
 printf '%s\n' "${want}" >"${tmp}/setting"
-if ! sudo install -o root -g root -m 0644 "${tmp}/otelcol.yaml" "${otelcol_config}.new" ||
-  ! sudo mv -f "${otelcol_config}.new" "${otelcol_config}" ||
-  ! sudo install -o root -g root -m 0644 "${tmp}/setting" "${setting_file}.new" ||
-  ! sudo mv -f "${setting_file}.new" "${setting_file}"; then
-  echo "machine-metrics: could not install ${otelcol_config} or ${setting_file} (sudo's error is above); run make vm-machine-metrics MACHINE_METRICS=${want} again" >&2
+if ! install_staged "${tmp}/setting" "${setting_file}"; then
+  echo "machine-metrics: could not record the setting in ${setting_file} (sudo's error is above); nothing was changed, the previous state keeps running" >&2
+  exit 1
+fi
+if ! install_staged "${tmp}/otelcol.yaml" "${otelcol_config}"; then
+  echo "machine-metrics: the setting ${want} is recorded in ${setting_file}, but the live configuration ${otelcol_config} is unchanged (sudo's error is above); run make vm-machine-metrics MACHINE_METRICS=${want} again (or make deck-restart)" >&2
   exit 1
 fi
 
-failed=0
 if [ "${want}" = off ]; then
   timer_verb=disable
   timer_done="go-build-cache-size.timer stopped and disabled"
@@ -127,23 +153,32 @@ else
   timer_done="go-build-cache-size.timer enabled"
   pipeline="hostmetrics back in the Collector's metrics pipeline"
 fi
-if ! systemctl --user "${timer_verb}" --now go-build-cache-size.timer; then
-  echo "machine-metrics: go-build-cache-size.timer did not ${timer_verb} (systemctl --user status go-build-cache-size.timer shows why)" >&2
-  failed=1
-fi
 
+# otelcol restarts only while the key file is there; a Collector that refuses its configuration starts and
+# exits while systemd reports the restart as done, so the run waits and asks whether it still runs. A failure
+# leaves the setting and the configuration installed: the maintainer fixes the Collector and runs again.
 if [ -f "${key_file}" ]; then
-  if sudo systemctl restart otelcol.service; then
-    collector="otelcol restarted"
-  else
-    echo "machine-metrics: otelcol did not restart (sudo journalctl -u otelcol -n 50 shows why); run make deck-restart" >&2
+  if ! sudo systemctl restart otelcol.service; then
+    echo "machine-metrics: otelcol did not restart (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed, run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
     exit 1
   fi
+  if [ "${wait_seconds}" -gt 0 ]; then
+    sleep "${wait_seconds}"
+  fi
+  if ! sudo systemctl is-active --quiet otelcol.service; then
+    echo "machine-metrics: otelcol started and did not stay up (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed, run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
+    exit 1
+  fi
+  collector="otelcol restarted"
 else
   collector="no key file, so otelcol stays stopped and the setting applies when telemetry is turned on"
 fi
 
-if [ "${failed}" -ne 0 ]; then
+# The timer is the last step: when it fails, the setting, the configuration and otelcol are already applied.
+if ! systemctl --user "${timer_verb}" --now go-build-cache-size.timer; then
+  echo "machine-metrics: go-build-cache-size.timer did not ${timer_verb} (systemctl --user status go-build-cache-size.timer shows why)" >&2
+  echo "machine-metrics: applied: the setting ${want} and the Collector's configuration (${pipeline}), ${collector}; not applied: the timer; run make vm-machine-metrics MACHINE_METRICS=${want} again" >&2
   exit 1
 fi
+
 echo "machine-metrics: ${want} - ${pipeline}, ${timer_done}, ${collector}"

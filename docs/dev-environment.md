@@ -3861,7 +3861,13 @@ systemctl --user start go-build-cache-size.service && systemctl --user is-failed
    `go-build-cache-size.timer`; the deck's spans, Claude Code's and pi's events and metrics and the per-run
    collector keep flowing). The setting is `/etc/shift2eu/machine-metrics` in the VM, default on, and it
    persists: a reboot, a re-provision and `make deck-restart` keep it. A configuration the Collector refuses
-   changes nothing and says so (`previous state`).
+   changes nothing and says so (`previous state`). The command records the setting first, then the live
+   configuration, restarts otelcol (with the key file) and checks it still runs, and touches the timer last; a
+   step that fails exits 1 with one line saying what did apply, and running the command again converges. With
+   the setting off and a `dev/otelcol.yaml` whose metrics pipeline line no longer reads
+   `"receivers": ["otlp", "hostmetrics"],`, a boot keeps the previous live configuration and warns, and the
+   telemetry switch refuses until the line is back. A VM created before this command has no
+   `machine-metrics.sh`: rebuild it (`make vm-delete vm-create`).
 
 ```sh
 # Mac, host clone
