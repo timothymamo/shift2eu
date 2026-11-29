@@ -63,9 +63,10 @@ digest.
   the text elsewhere; agents are denied editing that file too.
 - **Failure is quiet and retried.** A missing secrets file, token or chat id, or a failing curl, prints one
   line naming what is missing (never a value), keeps the queue for the next tick and exits 0, so the timer's
-  unit never fails. The digest is capped at Telegram's 4096 characters, the oldest moments shown whole and
-  the rest counted in a last `and M more` line. Those M moments leave the queue with the rest: they are
-  dropped, not carried to the next digest.
+  unit never fails. This holds for `send`, the timer's run; `test`, the maintainer's setup check, fails
+  loudly instead (amendment of 2026-11-28 below). The digest is capped at Telegram's 4096 characters, the
+  oldest moments shown whole and the rest counted in a last `and M more` line. Those M moments leave the
+  queue with the rest: they are dropped, not carried to the next digest.
 - **Delivery of the pair (PRD #730, decision 8 (a)).** A host target, `make vm-notify-key`, reads
   `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from its environment on the Mac (wherever the host clone's
   `.envrc` gets them: the Keychain today, 1Password after PRD #730) and writes the sender's file in the VM
@@ -107,3 +108,35 @@ digest.
   from the maintainer's shell; `make vm-notify` carries no credential and is not. Its VM side also refuses
   a `~/.config/shift2eu-notify` that is a symlink or no folder, before it creates or writes anything.
 - The dispatch skill gains one call per moment; units still never notify.
+
+## Amendment (2026-11-28, issue #743)
+
+- **`notify.sh test` fails loudly.** `test` is the run a maintainer makes after `make vm-notify-key` to see
+  that the pair works, so a missing or malformed token or chat id now exits 1 with a line of its own,
+  `notify.sh: test notification not sent: <name> missing or malformed in ...`, naming the variable and
+  never its value, and calls no curl. `send` keeps exit 0 and the queue in the same cases, as decided above.
+- **curl gets an allow-listed environment.** The one call that leaves the VM runs as
+  `env -i PATH="${PATH}" LC_ALL=C curl ...`: curl reads proxies, CA bundles, a config directory and a TLS
+  key log from its environment, and the user manager's environment is the VM user's to set. An allow list,
+  not `env -u`, because a deny list misses the lowercase variants (`https_proxy`), `CURL_HOME`,
+  `SSLKEYLOGFILE` (which would write the TLS session keys, and so the token, to disk) and whatever variables
+  curl reads in a later release. It is a guard, not a boundary: the same VM user can read `telegram.env`.
+  PATH is carried so curl is found, and LC_ALL=C keeps its messages stable.
+- **PATH is pinned where the notifier is run, not in `notify.sh`.** `env` and curl are both looked up
+  through PATH, and the VM profile puts the agent-writable `~/.local/bin` first, so a planted `curl` or
+  `env` there would get the token on its standard input. "Same user" does not settle it: an agent's only
+  guard on `telegram.env` is the deny patterns, and a planted binary bypasses them. So
+  `shift2eu-notify.service` sets `Environment=PATH=/usr/bin:/bin`, and the maintainer's documented commands
+  (and `make vm-notify-key`'s hint) run `/usr/bin/env PATH=/usr/bin:/bin .../notify.sh`. `notify.sh` itself
+  keeps the caller's PATH, so the tests can supply their fake curl through it. What remains: a run of
+  `notify.sh` by hand without the pin, and the dispatcher's `queue` runs, which never call curl. The pin
+  closes a planted binary on PATH, not these same-user routes, which the deny patterns do not catch either:
+  a user unit or drop-in under `~/.config/systemd/user/` (`shift2eu-notify.service` or
+  `shift2eu-notify.service.d/*.conf`), which takes precedence over `/etc/systemd/user` and can reset PATH or
+  `ExecStart` after a `daemon-reload`; `systemctl --user set-environment` (`LD_PRELOAD`, say), which
+  `Environment=PATH` does not clear, and `/bin/sh` reads `telegram.env` in-process (only curl is behind
+  `env -i`); and the VM user's shell startup files, which can redefine even `/usr/bin/env` as a function in
+  an interactive bash, so the documented pinned command is only as good as the maintainer's shell. Closing
+  them would need deny patterns for `systemctl --user` and for writes under `~/.config/systemd/user/`, or a
+  system service under another user: out of this issue's scope, as the pin is a guard, not a boundary, and a
+  possible follow-up.
