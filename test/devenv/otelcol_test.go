@@ -16,6 +16,8 @@ package devenv_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -630,6 +632,48 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 		if !first.ignore {
 			t.Errorf("%s's first portForwards rule for guest port %q has no `ignore: true`: without it Lima forwards the Collector's port to the Mac, and a process there spends the maintainer's key on the free plan (PRD #646 decision 9, M1.3a)",
 				limaTemplateRepoPath, first.guestPort)
+		}
+	})
+
+	// The machine-metrics switch of PR #768 (PRD #646 M3): the script and the template it renders the live
+	// configuration from are root-owned copies of the repository's files, as the telemetry switch and the
+	// configuration are, and the setting file is the maintainer's alone - provisioning never writes it, so a reboot
+	// or a re-provision honours it - and never enables go-build-cache-size.timer for a VM whose setting is off.
+	t.Run("the machine-metrics switch", func(t *testing.T) {
+		t.Parallel()
+
+		code := strings.Join(limaProvisionCodeLines(t, template), "\n")
+
+		for _, installed := range []struct{ path, mode, why string }{
+			{
+				path: machineMetricsInstalled,
+				mode: "0755",
+				why:  "the switch the VM runs: installed from the workspace, an agent could change what the maintainer's command does",
+			},
+			{
+				path: machineMetricsInstalledTemplate,
+				mode: "0644",
+				why:  "the template the live configuration is rendered from: the live configuration is rewritten by the switch, so the file with hostmetrics in it has to be a root-owned copy of dev/otelcol.yaml",
+			},
+		} {
+			if !otelcolInstalls(code, installed.path, installed.mode) {
+				t.Errorf("%s's provisioning installs no %s root-owned with mode %s (`install -o root -g root -m %s ... %s`): %s (PR #768, PRD #646 M3)",
+					limaTemplateRepoPath, installed.path, installed.mode, installed.mode, installed.path, installed.why)
+			}
+		}
+
+		body, readErr := os.ReadFile(filepath.Join(moduleRoot, machineMetricsScriptPath))
+		switch {
+		case readErr != nil:
+			t.Errorf("%s does not exist yet: dev/lima.yaml installs a root-owned copy of it as %s (PR #768, PRD #646 M3): %v",
+				machineMetricsScriptPath, machineMetricsInstalled, readErr)
+		case !limaHereDocumentBodyThatIs(t, template, string(body)):
+			t.Errorf("%s embeds no heredoc that is %s byte for byte: the VM runs the root-owned copy, which no agent can write, and these tests run the file - so change both together (PR #768, PRD #646 M3)",
+				limaTemplateRepoPath, machineMetricsScriptPath)
+		}
+
+		for _, problem := range machineMetricsProvisioningProblems(t, template) {
+			t.Errorf("%s's provisioning: %s", limaTemplateRepoPath, problem)
 		}
 	})
 }
