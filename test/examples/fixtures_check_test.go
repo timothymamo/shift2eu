@@ -1489,7 +1489,7 @@ func TestAllowListExcusesOnlyTheExactValue(t *testing.T) {
 			want: []string{"x.shift2eu.com"},
 		},
 		{
-			name: "a host that merely ends in the excused host stays a problem",
+			name: "a subdomain outside an address stays a problem, as the whole subdomain",
 			text: "The dashboard is at mail.shift2eu.com.",
 			want: []string{"mail.shift2eu.com"},
 		},

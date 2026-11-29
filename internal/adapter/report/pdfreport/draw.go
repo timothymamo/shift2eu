@@ -358,8 +358,8 @@ func headingLeading(level int) int {
 }
 
 // tile is one tile of the summary's row: its label (a fit's badge, or the
-// total's or the estimate's words), its figure, the colour of its figure and
-// top rule, and its caption.
+// estimate's words), its figure, the colour of its figure and top rule, and
+// its caption.
 type tile struct {
 	label   seg
 	figure  string
