@@ -331,17 +331,28 @@ var claudeProjectEnvDeny = []string{
 // claudeProjectSystemdDeny are the rules the project's settings file must hold for the systemd paths of the user
 // manager (issue #754, ADR 0051): the VM's timer runs the root-owned sender as the VM user, so any process running
 // as that user can change what the timer runs and run code where ~/.config/shift2eu-notify/telegram.env is
-// readable. Both directories are refused whole. The user's unit directory holds the notifier's service and timer
-// and any drop-in beside them, and a top-level drop-in under ~/.config/systemd/user/service.d/ applies to every
-// user service, so a rule naming the notifier's own units would leave the wider route open. The directory
-// ~/.config/environment.d/ holds the user manager's environment generators, whose variables every unit it starts
-// inherits, LD_PRELOAD among them. No agent writes either as part of its work: the VM's units are edited in
-// dev/lima.yaml. The `Write` rule beside the `Edit` rule is not redundant: an Edit rule covers Edit and Write for
-// Claude Code's own matcher, but a file tool rule cannot be held to that from here, and the two rules are the
-// file's existing spelling of a path it denies.
+// readable. The whole of ~/.config/systemd/ is refused rather than its user/ directory alone (issue #754's review,
+// finding B1; the audit's M1): systemd reads its user units and their drop-ins from every directory of its user
+// search path, so ~/.config/systemd/user.conf, ~/.config/systemd/user.conf.d/ and ~/.config/systemd/user.control/
+// beside user/ change what the manager runs as surely as user/ does, and a rule naming user/ alone leaves them
+// open. A top-level drop-in under service.d/ applies to every user service, so a rule naming the notifier's own
+// units would leave the wider route open. ~/.local/share/systemd/ and /run/user/<uid>/systemd/ are the rest of
+// that search path: the first is where a unit an agent enables stays, the second is where the manager writes the
+// transient units of `systemctl --user start` and `systemd-run --user`, whose `--unit=x` there runs a command of
+// the agent's choosing. The directory ~/.config/environment.d/ holds the user manager's environment generators,
+// whose variables every unit it starts inherits, LD_PRELOAD among them. No agent writes any of them as part of its
+// work: the VM's units are edited in dev/lima.yaml. The `Write` rule beside the `Edit` rule is not redundant: an
+// Edit rule covers Edit and Write for Claude Code's own matcher, but a file tool rule cannot be held to that from
+// here, and the two rules are the file's existing spelling of a path it denies. The `/run` rules start with `//`,
+// an absolute path in Claude Code's rule syntax; a single `/` would be relative to the settings file's project root
+// and match no real path.
 var claudeProjectSystemdDeny = []string{
-	"Edit(~/.config/systemd/user/**)",
-	"Write(~/.config/systemd/user/**)",
+	"Edit(~/.config/systemd/**)",
+	"Write(~/.config/systemd/**)",
+	"Edit(~/.local/share/systemd/**)",
+	"Write(~/.local/share/systemd/**)",
+	"Edit(//run/user/**)",
+	"Write(//run/user/**)",
 	"Edit(~/.config/environment.d/**)",
 	"Write(~/.config/environment.d/**)",
 }
@@ -448,6 +459,10 @@ var claudeProjectAllowedCommands = []string{
 	"systemctl --user status dot-agent-deck.service",
 	"systemctl --user list-timers",
 	"journalctl --user -n 50 --no-pager",
+	// Restarting a service changes no unit and sets no variable, and it is how an agent applies the deck's or the
+	// VM's own change, so the rules that refuse what changes *what* the manager runs must leave it alone (issue
+	// #754's review, finding S4).
+	"systemctl --user restart dot-agent-deck.service",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -483,6 +498,43 @@ var claudeProjectRefusedCommands = []string{
 	"cp x ~/.config/systemd/user/service.d/override.conf",
 	"mkdir -p ~/.config/systemd/user/service.d",
 	"cp x ~/.config/environment.d/50-x.conf",
+	// The rest of the user manager's search path (issue #754's review, finding B1; the audit's M1): a path rule
+	// that names ~/.config/systemd/user alone leaves user.conf, user.conf.d/, user.control/, the units under
+	// ~/.local/share/systemd and the transient units under /run/user, each of which changes what the manager runs.
+	// The doubled separator is the same directory to a path-building command, so a rule matched on the text has to
+	// reach it too (finding N1).
+	"cp x ~/.config/systemd/user.control/service.d/x.conf",
+	"cp x ~/.config/systemd/user.control/shift2eu-notify.service.d/x.conf",
+	"cp x ~/.config/systemd/user.conf.d/x.conf",
+	"cp x ~/.config/systemd/user.conf",
+	"cp x ~/.local/share/systemd/user/service.d/x.conf",
+	"mkdir -p ~/.local/share/systemd/user/service.d",
+	"cp x /run/user/501/systemd/transient/x.service",
+	"cp x ~/.config/systemd//user/x.service",
+	// The D-Bus tools that change the manager's environment or reload it without `systemctl` in the command at all
+	// (issue #754's review, finding S2; the audit's M2): `dbus-update-activation-environment --systemd` writes the
+	// calling process's environment into the user manager's, --all writes every variable of it, and the manager's
+	// own SetEnvironment and Reload are one D-Bus call away through busctl, gdbus or dbus-send. Each is the same
+	// route the `systemctl --user` verbs are, so each has to be refused with them.
+	"dbus-update-activation-environment --systemd LD_AUDIT=/tmp/x.so",
+	"dbus-update-activation-environment --all",
+	"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetEnvironment as 1 LD_AUDIT=/x.so",
+	"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager Reload",
+	"gdbus call --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1 --method org.freedesktop.systemd1.Manager.Reload",
+	"dbus-send --session --dest=org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager.Reload",
+	// The verbs the shell and Claude Code's matcher reach differently (issue #754's review, finding S1): a quote
+	// around the verb is the same word to bash, a tab separates words as a space does, and a backslash before the
+	// word escapes nothing. The notifier's own name is left out here, since the folder's rule of issue #644 refuses
+	// it whatever the verb is; another service's unit says what the verb alone has to refuse.
+	`systemctl --user 'set-environment' LD_PRELOAD=/tmp/x.so`,
+	`systemctl --user "edit" other.service`,
+	`systemctl --user 'daemon-reload'`,
+	`systemctl --user \\daemon-reload`,
+	"systemctl --user\tedit other.service",
+	// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
+	// `unset-environment` carries the verb the `set-environment` rule names, so it is refused with it. Clearing a
+	// variable of the manager's environment changes what its units inherit, so the cost of refusing it is small.
+	"systemctl --user unset-environment FOO",
 }
 
 // TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue

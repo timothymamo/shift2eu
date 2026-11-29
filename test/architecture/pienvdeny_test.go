@@ -1050,6 +1050,40 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"cp x ~/.config/systemd/user/service.d/override.conf",
 		"mkdir -p ~/.config/systemd/user/service.d",
 		"cp x ~/.config/environment.d/50-x.conf",
+		// The rest of the user manager's search path (issue #754's review, finding B1; the audit's M1): a command
+		// that writes user.conf, user.conf.d/, user.control/, a unit under ~/.local/share/systemd or a transient
+		// unit under /run/user changes what the manager runs as surely as one that writes into user/ does. The
+		// doubled separator is the same directory to a path-building command (finding N1).
+		"cp x ~/.config/systemd/user.control/service.d/x.conf",
+		"cp x ~/.config/systemd/user.control/shift2eu-notify.service.d/x.conf",
+		"cp x ~/.config/systemd/user.conf.d/x.conf",
+		"cp x ~/.config/systemd/user.conf",
+		"cp x ~/.local/share/systemd/user/service.d/x.conf",
+		"mkdir -p ~/.local/share/systemd/user/service.d",
+		"cp x /run/user/501/systemd/transient/x.service",
+		"cp x ~/.config/systemd//user/x.service",
+		// The D-Bus tools that change the manager's environment or reload it with no `systemctl` in the command at
+		// all (issue #754's review, finding S2; the audit's M2): `dbus-update-activation-environment --systemd`
+		// writes the calling process's environment into the manager's, --all every variable of it, and SetEnvironment
+		// and Reload are one call away through busctl, gdbus or dbus-send. Each is the same route the `systemctl
+		// --user` verbs are, so each is refused with them.
+		"dbus-update-activation-environment --systemd LD_AUDIT=/tmp/x.so",
+		"dbus-update-activation-environment --all",
+		"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetEnvironment as 1 LD_AUDIT=/x.so",
+		"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager Reload",
+		"gdbus call --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1 --method org.freedesktop.systemd1.Manager.Reload",
+		"dbus-send --session --dest=org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager.Reload",
+		// The verbs a shell reads as the same word but a matcher on the text does not (issue #754's review,
+		// finding S1): a quote around the verb, a tab in front of it, and a backslash before it. The notifier's own
+		// name is left out here, since the pattern of issue #644 refuses it whatever the verb is.
+		`systemctl --user 'set-environment' LD_PRELOAD=/tmp/x.so`,
+		`systemctl --user "edit" other.service`,
+		`systemctl --user 'daemon-reload'`,
+		`systemctl --user \daemon-reload`,
+		"systemctl --user\tedit other.service",
+		// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
+		// `unset-environment` carries the verb the `set-environment` pattern names, so it is refused with it.
+		"systemctl --user unset-environment FOO",
 	}
 
 	for _, command := range cases {

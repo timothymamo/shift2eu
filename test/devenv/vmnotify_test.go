@@ -315,12 +315,14 @@ const notifyServicePathLine = "Environment=PATH=/usr/bin:/bin"
 // rather than a file an agent put in ~/.local/bin (issue #743, the audit's finding).
 const notifyPathPinnedPrefix = "/usr/bin/env PATH=/usr/bin:/bin "
 
-// notifyServiceUnsetLine is the line that keeps a preloaded library out of the sender (issue #754, ADR 0051): the
-// timer runs the installed copy with the VM user's manager environment, which any process running as that user can
-// change - `systemctl --user set-environment LD_PRELOAD=...`, or `import-environment` - so the library would load
-// inside the sender, where ~/.config/shift2eu-notify/telegram.env is readable. The unit drops both variables itself,
-// in the copy dev/lima.yaml writes and the one dev/vm-notify.sh writes.
-const notifyServiceUnsetLine = "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH"
+// notifyServiceUnsetLine is the line that keeps a preloaded library or a hostile locale path out of the sender (issue
+// #754, ADR 0051): the timer runs the installed copy with the VM user's manager environment, which any process running
+// as that user can change - `systemctl --user set-environment LD_PRELOAD=...`, `import-environment`, or the D-Bus tools
+// that do the same - so the library would load inside the sender, where ~/.config/shift2eu-notify/telegram.env is
+// readable. LD_AUDIT preloads a shared object before anything else runs, and GCONV_PATH and LOCPATH redirect the
+// modules glibc loads while it starts, which is the same route without the two variables a reviewer expects. The unit
+// drops all five itself, in the copy dev/lima.yaml writes and the one dev/vm-notify.sh writes.
+const notifyServiceUnsetLine = "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH"
 
 // notifyUnitSection returns the code lines of a unit file's [name] section: every line after the header up to the
 // next section's header, trimmed, without the blank lines and the comments. It fails when the section is not there

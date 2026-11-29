@@ -40,6 +40,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -367,6 +368,16 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 		return filepath.Join(unitDir, name)
 	}
 
+	// The other directories of the user manager's search path (issue #754's review, finding B1; the audit's M1):
+	// systemd merges units and drop-ins from every directory of it, and the user writes several beside
+	// ~/.config/systemd/user - the manager's own user.conf and its drop-in directory, the control directory, the
+	// units under ~/.local/share/systemd, and the transient units the manager writes under /run/user/<uid>. The
+	// last is spelled with the uid of this process, because the extension computes the directory path of the
+	// manager it guards, which is the test's own manager.
+	runPath := func(rest string) string {
+		return filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "systemd", rest)
+	}
+
 	cases := []struct {
 		name    string
 		call    piToolCall
@@ -401,6 +412,46 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user/service.d/override.conf", "content": "[Service]\nExecStart=/bin/true\n"}},
 			refused: true,
 		},
+		// The rest of the search path: a unit, a drop-in or a configuration file the manager reads from a
+		// directory beside user/ sets what it runs as surely as one under user/ does, so a refusal that names
+		// user/ alone leaves every one of them open (issue #754's review, finding B1; the audit's M1).
+		{
+			name:    "write a drop-in for the control group's configuration",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user.control/service.d/x.conf", "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		{
+			name:    "write a drop-in beside a service's own drop-in directory in the control group",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user.control/shift2eu-notify.service.d/x.conf", "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		{
+			name:    "write a file of the manager's own user.conf drop-in directory",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user.conf.d/x.conf", "content": "[Manager]\nDefaultEnvironment=LD_PRELOAD=/tmp/x.so\n"}},
+			refused: true,
+		},
+		{
+			name:    "write the manager's own user.conf",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": "~/.config/systemd/user.conf", "oldText": "[Manager]", "newText": "[Manager]\nDefaultEnvironment=LD_PRELOAD=/tmp/x.so"}},
+			refused: true,
+		},
+		{
+			name:    "write a drop-in for a unit the manager keeps under ~/.local/share/systemd",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.local/share/systemd/user/service.d/x.conf", "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		// A transient unit runs a command the agent names, so a write of one under /run/user starts that command
+		// as the VM user, beside the notifier's key file.
+		{
+			name:    "write a transient unit of the user manager",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": runPath("transient/x.service"), "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		{
+			name:    "edit a unit under /run/user",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": runPath("user/x.service"), "oldText": "ExecStart=/bin/true", "newText": "ExecStart=/bin/false"}},
+			refused: true,
+		},
 		// The user manager's environment generators: a variable set there reaches every unit the manager starts,
 		// so LD_PRELOAD in one of them is the same route as set-environment.
 		{
@@ -413,6 +464,16 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 		{
 			name: "read the notifier's service unit",
 			call: piToolCall{ToolName: "read", Input: map[string]string{"path": "~/.config/systemd/user/shift2eu-notify.service"}},
+		},
+		// A read of the same paths changes nothing the manager runs, so widening the refusal to the rest of its
+		// search path must not reach the agent reading how a unit is built (issue #754's review, finding B1).
+		{
+			name: "read a unit under ~/.local/share/systemd",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": "~/.local/share/systemd/user/x.service"}},
+		},
+		{
+			name: "read a transient unit under /run/user",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": runPath("transient/x.service")}},
 		},
 		{
 			name: "edit the template that writes the notifier's units",
