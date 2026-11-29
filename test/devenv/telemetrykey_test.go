@@ -63,6 +63,10 @@ var telemetryKeyNotOfTheShape = []string{
 	"hcbmk_" + telemetryKeyMarker,
 	"hcik_" + telemetryKeyMarker,
 	"hcabik_" + telemetryKeyMarker,
+	// Issue #764: the middle character is one of the letters and digits the shape names, so a middle character
+	// outside them - here a non-ASCII letter, which no character class a shell writes as a range may match by
+	// accident - is no ingest key.
+	"hc\u00e9ik_" + telemetryKeyMarker,
 }
 
 // TestMakeVMTelemetryKeyRefusesWhatTheCollectorCouldNotUse pins the check before the write (PRD #646 decision 5):
