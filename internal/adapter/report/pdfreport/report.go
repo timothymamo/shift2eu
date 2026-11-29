@@ -9,6 +9,7 @@ import (
 
 	"github.com/timothymamo/shift2eu/internal/app/analysis"
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
+	"github.com/timothymamo/shift2eu/internal/domain/estimate"
 	"github.com/timothymamo/shift2eu/internal/domain/mapping"
 )
 
@@ -44,8 +45,9 @@ func (r *Reporter) Report(ctx context.Context, w io.Writer, a assessment.Assessm
 
 		noted := new(bool)
 		writeBody(d, a, 1, noted)
-		d.banner()
 		writeDetails(d, a, 1)
+		d.banner()
+		d.freshPage()
 		writeHow(d, hasEstimates(a))
 		writeAbout(d, r.versionLine, meta, a.Source, []assessment.Assessment{a})
 	})
@@ -187,36 +189,9 @@ func writeBody(d *document, a assessment.Assessment, level int, noted *bool) {
 	}
 }
 
-// fitCount is one row of a summary: a fit and its count, or, with total set,
-// the number of resources in total and no fit.
-type fitCount struct {
-	fit   mapping.Fit
-	total bool
-	count string
-}
-
-// label returns the row's label: the fit's badge, or the plain word "total".
-func (c fitCount) label() seg {
-	if c.total {
-		return words(helvetica, tableSize, "total")
-	}
-
-	return badge(c.fit, "")
-}
-
-// fitCounts are a summary's rows: each fit with its count, then the total.
-func fitCounts(s assessment.Summary) []fitCount {
-	return []fitCount{
-		{fit: mapping.Direct, count: strconv.Itoa(s.Direct)},
-		{fit: mapping.Partial, count: strconv.Itoa(s.Partial)},
-		{fit: mapping.None, count: strconv.Itoa(s.None)},
-		{total: true, count: strconv.Itoa(s.Total)},
-	}
-}
-
-// writeSummary writes the number of resources per fit and in total as a row of
-// tiles, with estimates on a tile of the monthly total, and then the monthly
-// total in words.
+// writeSummary writes the number of resources per fit as a row of tiles, with
+// estimates on a tile of the monthly total, and then the monthly total in
+// words. No tile counts the resources in total: each fit's caption does.
 func writeSummary(d *document, a assessment.Assessment, level int) {
 	d.title(level, "Summary")
 
@@ -224,10 +199,7 @@ func writeSummary(d *document, a assessment.Assessment, level int) {
 	tiles := fitTiles(s.Direct, s.Partial, s.None, s.Total)
 
 	if hasEstimates(a) {
-		tiles = append(tiles, tile{
-			label: tileLabel("Estimate"), figure: euros(a.Total.Monthly), ink: accentColour,
-			caption: "per month, estimated",
-		})
+		tiles = append(tiles, estimateTile(*a.Total))
 	}
 
 	d.tileRow(tiles)
@@ -237,6 +209,25 @@ func writeSummary(d *document, a assessment.Assessment, level int) {
 		d.body(append([]seg{words(helvetica, bodySize, "Monthly estimate: ")},
 			totalSegs(bodySize, *a.Total, estimatesOf(a.Verdicts))...)...)
 	}
+}
+
+// estimateTile returns the summary's tile of the monthly total: its amount,
+// "per month, estimated" when every resource is priced and "per month, M of N
+// priced" when only some are; when none is, an em dash instead of an amount
+// and "none of N estimated", so the summary never shows €0.00 for resources it
+// did not price.
+func estimateTile(t estimate.Total) tile {
+	e := tile{label: tileLabel("Estimate"), figure: euros(t.Monthly), ink: accentColour, caption: "per month, estimated"}
+
+	switch {
+	case t.Estimated == 0:
+		e.figure = noAmount
+		e.caption = "none of " + strconv.Itoa(t.Resources) + " estimated"
+	case t.Estimated < t.Resources:
+		e.caption = "per month, " + strconv.Itoa(t.Estimated) + " of " + strconv.Itoa(t.Resources) + " priced"
+	}
+
+	return e
 }
 
 // writeResources writes one table row per verdict, in the assessment's order:

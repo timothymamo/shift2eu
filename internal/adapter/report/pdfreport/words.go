@@ -24,6 +24,10 @@ const (
 		" hours for a resource that gives none"
 )
 
+// noAmount is the Estimate tile's figure when the report prices none of its
+// resources: an em dash, never €0.00 (PRD #584 milestone 1b, decision 15).
+const noAmount = "—"
+
 // nameSeparator joins names in one line or cell.
 const nameSeparator = ", "
 

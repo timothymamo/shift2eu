@@ -1,6 +1,9 @@
 package pdfreport
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+)
 
 // The escaper and the literal string form are unexported: only the writer uses
 // them, and no reporter port opens them. The black-box tests reach them through
@@ -297,13 +300,22 @@ func (d *TestDocument) Tiles() {
 	d.doc.tileRow(fitTiles(1, 2, 3, 6))
 }
 
+// fiveTileTotal is the tile the summary drew for the resources in total before
+// PRD #584 milestone 1b's decision 13 removed it. TilesWithEstimate and
+// TilesWithEstimateAndCounts keep it so the layout tests that pin a five-tile
+// row, narrower than any row a report draws now, keep their geometry; a
+// report's Summary draws no such tile.
+func fiveTileTotal(total int) tile {
+	return tile{label: tileLabel("Total"), figure: strconv.Itoa(total), ink: inkColour, caption: "resources in total"}
+}
+
 // TilesWithEstimateAndCounts draws the summary's tile row of an assessment with
 // estimates and the counts given: one tile per fit, the total, then the
 // estimate's tile holding figure, as report.writeSummary draws it. A layout test
 // can then give the row a caption longer than any real inventory holds, "of N
 // resources" with an N of as many digits as it likes, beside an estimate.
 func (d *TestDocument) TilesWithEstimateAndCounts(direct, partial, none, total int, figure string) {
-	d.doc.tileRow(append(fitTiles(direct, partial, none, total), tile{
+	d.doc.tileRow(append(fitTiles(direct, partial, none, total), fiveTileTotal(total), tile{
 		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: "per month, estimated",
 	}))
 }
@@ -314,7 +326,7 @@ func (d *TestDocument) TilesWithEstimateAndCounts(direct, partial, none, total i
 // figure longer than any real one, which no other hook reaches: the report takes
 // it from the assessment's monthly total.
 func (d *TestDocument) TilesWithEstimate(figure string) {
-	d.doc.tileRow(append(fitTiles(1, 2, 3, 6), tile{
+	d.doc.tileRow(append(fitTiles(1, 2, 3, 6), fiveTileTotal(6), tile{
 		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: "per month, estimated",
 	}))
 }

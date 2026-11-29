@@ -498,7 +498,8 @@ func colourLine(line textLine, c colour) textLine {
 }
 
 // fitTiles returns the summary's tiles: one per fit with its badge and count
-// "of N resources", then the total.
+// "of N resources", N the resources in total. No tile of its own counts them
+// (PRD #584 milestone 1b, decision 13).
 func fitTiles(direct, partial, none, total int) []tile {
 	of := "of " + strconv.Itoa(total) + " resources"
 
@@ -506,7 +507,6 @@ func fitTiles(direct, partial, none, total int) []tile {
 		{label: badge(mapping.Direct, ""), figure: strconv.Itoa(direct), ink: directInkColour, caption: of},
 		{label: badge(mapping.Partial, ""), figure: strconv.Itoa(partial), ink: partialInkColour, caption: of},
 		{label: badge(mapping.None, ""), figure: strconv.Itoa(none), ink: noneInkColour, caption: of},
-		{label: tileLabel("Total"), figure: strconv.Itoa(total), ink: inkColour, caption: "resources in total"},
 	}
 }
 
@@ -592,7 +592,7 @@ func (d *document) banner() {
 	d.y = top - height
 }
 
-// tileLabel returns the label of the total's or the estimate's tile.
+// tileLabel returns the label of the estimate's tile.
 func tileLabel(text string) seg {
 	return seg{font: helveticaBold, size: badgeSize, text: text, colour: inkColour}
 }
