@@ -168,7 +168,7 @@ REPO_ROOT := $(patsubst %/.git,%,$(shell git rev-parse --path-format=absolute --
 # worktree, git-hooks, ...) is the agents', runs in the workspace inside the VM and never reads these.
 HOST_TARGETS := agents-token agents-token-refresh agents-token-refresh-start agents-token-refresh-install \
 	agents-token-refresh-uninstall deck deck-restart gate-check vm-agents-token-ssh vm-agents-token-ssh-uninstall \
-	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-notify vm-notify-key vm-pi-tester vm-init vm-shell vm-stop vm-up
+	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-notify vm-notify-key vm-pi-tester vm-init vm-shell vm-stop vm-telemetry-key vm-up
 HOST_WORKSPACE_REPO := $(abspath $(WORKSPACE_REPO))
 HOST_WORKSPACE      := $(patsubst %/,%,$(dir $(HOST_WORKSPACE_REPO)))
 HOST_REPO_NAME      := $(notdir $(HOST_WORKSPACE_REPO))
@@ -277,7 +277,8 @@ endif
 # The .envrc guard (issue #402). The host targets that load the VM's credentials or the agents App's key -
 # vm-env, its check vm-env-check, the three that run them (vm-up, vm-create, vm-init), the two that mint the
 # agents App's token in the foreground (agents-token, agents-token-refresh), the two that start or install its
-# refresh and vm-notify-key, which carries the notifier's bot token from the shell into the VM (issue #644) -
+# refresh, vm-notify-key, which carries the notifier's bot token from the shell into the VM (issue #644), and
+# vm-telemetry-key, which carries the Collector's Honeycomb ingest key the same way (PRD #646) -
 # refuse a layout where direnv reads the credentials from anywhere but the host clone's own .envrc: a host clone
 # .envrc that is a symlink to a file outside the clone or hands its lines to another file, or a .envrc
 # or .env in the workspace or above it - both spellings of it, as WORKSPACE_REPO writes it and with its symlinks
@@ -309,7 +310,7 @@ endif
 # (docs/dev-environment.md, The host clone). vm-boot-install is not one of them: its LaunchDaemon starts the VM
 # and holds no credential (its plist names only limactl, LIMA_INSTANCE and LIMA_HOME).
 ENVRC_GUARD_TARGETS := agents-token agents-token-refresh agents-token-refresh-install agents-token-refresh-start \
-	vm-create vm-env vm-env-check vm-init vm-notify-key vm-up
+	vm-create vm-env vm-env-check vm-init vm-notify-key vm-telemetry-key vm-up
 envrc_guard_goals := $(filter $(ENVRC_GUARD_TARGETS),$(MAKECMDGOALS))
 # A directive the guard reads: the word, alone (no letter, digit, _ or . before it, so a backtick may; a space, a
 # separator, a quote, a backslash, <, >, a backtick or the end after it), with the one word after it, which stops
@@ -418,7 +419,9 @@ endif
 # What every recipe of this Makefile puts before limactl, on every call (test/devenv pins it): the host clone's
 # .envrc holds the agents App's variables, and no limactl call of these recipes needs them, so limactl runs
 # without them (scripts such as dev/agents-app-token.sh call limactl themselves; issues #227 and #326,
-# ADR 0031; defence in depth, as Lima forwards no environment by default). macOS /usr/bin/env has -u too.
+# ADR 0031; defence in depth, as Lima forwards no environment by default). The same holds for the Honeycomb ingest
+# key (PRD #646, ADR 0053): make vm-telemetry-key reads HONEYCOMB_API_KEY before its limactl call and hands it over
+# on standard input, so no limactl call carries the name. macOS /usr/bin/env has -u too.
 # It also drops every variable whose name starts with OP_ (PRD #730 M1, ADR 0052): `op run` hands make its own
 # environment, so the 1Password service account's token OP_SERVICE_ACCOUNT_TOKEN, which reads every item of its
 # vault from any machine until it is rotated, would otherwise reach Lima and its long-running host agent. The
@@ -431,7 +434,7 @@ endif
 # runs it as an env argument (VM_SHELL_ENV, the agents-token* targets) or checks it first (the refresh start,
 # before its foreign-jobs check, which runs awk itself where launchctl exists, and before it creates anything).
 OP_UNSET_ARGS := $$(awk 'BEGIN { for (n in ENVIRON) if (n ~ /^OP_[A-Za-z0-9_]*$$/) print "-u", n }' || { echo "make: refused: awk could not list the OP_ variables to drop, so the command that needs them dropped does not run (PRD 730 M1, ADR 0052)" >&2; echo "-u ="; })
-VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE $(OP_UNSET_ARGS)
+VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE -u HONEYCOMB_API_KEY $(OP_UNSET_ARGS)
 # What vm-up puts before $(VM_SHELL_ENV) on the two calls that start the VM, limactl start and limactl shell
 # --start: they leave Lima's host agent running on the Mac, and it needs neither default VM_ENV credential, which
 # only vm-env's write needs and which travel on that write's standard input (PRD #730 M1, AC4). Keep the names in
@@ -1998,7 +2001,8 @@ vm-notify: ## Install the dispatcher's root-owned Telegram notifier and its time
 # side refuses a ~/.config/shift2eu-notify that is a symlink or no folder before mkdir, writes a temporary file
 # beside the target with umask 077 and moves it into place, and refuses a target that is a symlink or no regular
 # file. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the bot token.
-# It says which names it wrote; notify.sh test in the VM then checks them.
+# It says which names it wrote; notify.sh test in the VM, run on the pinned PATH it prints (issue #743), then
+# checks them.
 .PHONY: vm-notify-key
 vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell into the notifier's file in the VM (refuses a missing or malformed one)
 	$(LIMA_INSTANCE_CHECK)
@@ -2020,7 +2024,42 @@ vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell i
 		t="$$(mktemp "$$d/.telegram.env.XXXXXX")" && cat > "$$t" && chmod 600 "$$t" && \
 		if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
 		mv "$$t" "$$f" && t=' || exit 1; \
-	echo "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM (mode 0600, values not shown); check them with /usr/local/lib/shift2eu/notify/notify.sh test in the VM"
+	echo "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM (mode 0600, values not shown); check them with /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh test in the VM"
+
+# The local OpenTelemetry Collector's Honeycomb ingest key (PRD #646 decision 5, ADR 0053): reads HONEYCOMB_API_KEY
+# from its environment on the Mac (the host clone's .envrc, the Keychain or an export: it only reads that name) and
+# writes it as the one line HONEYCOMB_API_KEY=<key> to /etc/shift2eu/otelcol.env in the VM, root:otelcol, mode
+# 0640, which the otelcol system service's EnvironmentFile= reads - never to daemon.env, which every agent and every
+# login shell in the VM reads. It refuses, before any limactl call and saying "Nothing was written", a value that is
+# unset, empty or not of an ingest key's shape (hcaik_ and letters and digits), and never shows the value. The value
+# travels on standard input, never on a command line; the VM side refuses an /etc/shift2eu that is a symlink or no
+# folder and a VM without the otelcol group (provisioning has not run), writes a temporary file beside the target
+# with umask 077 through sudo, gives it its owner, group and mode, refuses a target that is a symlink or no regular
+# file, and moves it into place. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the
+# key. make deck-restart then starts otelcol and points the deck at it (decision 4). The VM side is a variable, so
+# make joins its lines into the one line limactl hands sh -c.
+VM_TELEMETRY_KEY_SCRIPT = umask 077 && d=/etc/shift2eu && f="$$d/otelcol.env" && \
+	t= && trap "[ -z \"\$$t\" ] || sudo rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
+	refuse() { echo "vm-telemetry-key: $$1. Nothing was written." >&2; exit 1; } && \
+	if [ -L "$$d" ] || ! [ -d "$$d" ]; then refuse "/etc/shift2eu in the VM is not a folder (missing, a file or a symlink): provision the VM, or remove it and provision again"; fi && \
+	{ getent group otelcol >/dev/null || refuse "the VM has no otelcol group, so provisioning has not installed the Collector: rebuild the VM from this dev/lima.yaml first"; } && \
+	if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then refuse "/etc/shift2eu/otelcol.env in the VM is not a regular file (a directory or a symlink): remove it and run make vm-telemetry-key again"; fi && \
+	t="$$(sudo mktemp "$$d/.otelcol.env.XXXXXX")" && sudo sh -c "umask 077 && cat > \"\$$1\"" sh "$$t" && \
+	sudo chown root:otelcol "$$t" && sudo chmod 0640 "$$t" && \
+	if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then refuse "/etc/shift2eu/otelcol.env in the VM is not a regular file (a directory or a symlink): remove it and run make vm-telemetry-key again"; fi && \
+	sudo mv -f "$$t" "$$f" && t=
+.PHONY: vm-telemetry-key
+vm-telemetry-key: ## Copy HONEYCOMB_API_KEY from your shell into the Collector's key file in the VM (refuses a missing or malformed one)
+	$(LIMA_INSTANCE_CHECK)
+	@key="$$(printenv HONEYCOMB_API_KEY)"; \
+	case "$$key" in (hcaik_*) case "$${key#hcaik_}" in ('' | *[!0-9A-Za-z]*) key=;; esac;; (*) key=;; esac; \
+	if [ -z "$$key" ]; then \
+		echo "vm-telemetry-key: HONEYCOMB_API_KEY not set, empty or not of its shape (an ingest key is Honeycomb's ingest prefix followed by letters and digits; the value is not shown). Nothing was written: the VM's otelcol.env is unchanged." >&2; \
+		exit 1; \
+	fi; \
+	printf 'HONEYCOMB_API_KEY=%s\n' "$$key" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" \
+		sh -c '$(VM_TELEMETRY_KEY_SCRIPT)' || exit 1; \
+	echo "vm-telemetry-key: HONEYCOMB_API_KEY written to /etc/shift2eu/otelcol.env in the VM (root:otelcol, mode 0640, value not shown); run make deck-restart to start the Collector and point the deck at it"
 
 # The VM side of the account mode (ADR 0031, update of 2026-11-19, 4): make vm-agents-token-ssh lets the
 # account's SSH key run one root-owned writer in the VM and nothing else, and pins the VM's host key for the
@@ -2115,9 +2154,18 @@ deck: ## Open the dot-agent-deck TUI in the VM at WORKSPACE_REPO, attached to th
 	$(LIMA_INSTANCE_CHECK)
 	$(VM_SHELL_ENV) limactl shell --workdir "$(HOST_WORKSPACE_REPO)" "$$LIMA_INSTANCE" dot-agent-deck
 
+# deck-restart applies what the daemon reads when it starts: first the telemetry switch (PRD #646 decision 4, ADR
+# 0053), the installed, root-owned copy of dev/telemetry-switch.sh, run as the VM user, which starts otelcol and
+# writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists and stops it and removes the
+# drop-in while it does not; then the user manager's reload and the daemon's restart, which restarts every agent,
+# so none keeps an old OTEL_* environment. A failed switch (a Collector that did not come up; the switch then
+# removes the drop-in and names the journal) is reported and does not stop the recipe: the deck still restarts,
+# with telemetry off. A VM provisioned before the switch existed has no installed copy: the guard then runs
+# nothing and the deck restarts as before.
 .PHONY: deck-restart
-deck-restart: ## Reload the units and restart the deck's daemon service in the VM, e.g. after vm-env (stops running agents)
+deck-restart: ## Apply the telemetry switch, reload the units and restart the deck's daemon service in the VM, e.g. after vm-env or vm-telemetry-key (stops running agents)
 	$(LIMA_INSTANCE_CHECK)
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ]; then /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; fi' || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user daemon-reload
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user restart dot-agent-deck.service
 

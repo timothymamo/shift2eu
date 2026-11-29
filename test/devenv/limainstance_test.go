@@ -153,8 +153,12 @@ var limaInstanceFixtures = map[string]struct {
 	// The notifier's two targets (issue #644) read the instance as every host target does: make
 	// vm-notify-key hands the Telegram pair to the VM, and make vm-notify reinstalls the root-owned copy
 	// and the units, so both must refuse a name limactl could read as an option or a path.
-	"vm-notify":                     {fixture: newLimaMakeFixture},
-	"vm-notify-key":                 {fixture: newLimaMakeFixture},
+	"vm-notify":     {fixture: newLimaMakeFixture},
+	"vm-notify-key": {fixture: newLimaMakeFixture},
+	// The Collector's ingest key (PRD #646 decision 5): like vm-notify-key, the target reads the instance
+	// for the limactl call that carries the key, so it has to refuse a name limactl could read as an option
+	// or a path before it reads anything.
+	"vm-telemetry-key":              {fixture: newLimaMakeFixture},
 	"vm-pi-tester":                  {fixture: newLimaMakeFixture},
 	"deck":                          {fixture: newLimaMakeFixture},
 	"deck-restart":                  {fixture: newLimaMakeFixture},

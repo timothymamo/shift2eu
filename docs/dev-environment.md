@@ -3562,7 +3562,9 @@ real cloud accounts outside the repository, and use only sanitised fixtures insi
 the environment: an agent that prints it sends the API keys and tokens above to its provider, which is
 why `CLAUDE.md` forbids printing it. When notifications are on, the notifier sends the dispatcher's
 moment lines (PR numbers, short SHAs, fixed phrases) to Telegram, and nothing else
-([Telegram notifications](#telegram-notifications)).
+([Telegram notifications](#telegram-notifications)). When telemetry is on, the local OpenTelemetry Collector
+sends the deck's traces and warning logs and Claude Code's and pi's own telemetry to Honeycomb's EU region,
+with no prompt, file content, tool argument, e-mail address or account id ([Observability](#observability)).
 
 ## Telegram notifications
 
@@ -3590,7 +3592,8 @@ The token and the chat id never go into `daemon.env`, which every agent reads. A
 (CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
 ([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
-shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`.
+shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`,
+and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
 A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
 `and M more` line and dropped from the queue, not carried to the next digest.
@@ -3602,7 +3605,9 @@ A digest holds at most Telegram's 4096 characters: the moments that do not fit a
    message, then open `https://api.telegram.org/bot<token>/getUpdates` in a private window of a browser on
    the Mac (or clear that history entry afterwards: the URL holds the token) and take
    `result[0].message.chat.id` (a number, negative for a group). Store it as `TELEGRAM_CHAT_ID`.
-3. Deliver both and check them:
+3. Deliver both and check them. Run the installed `notify.sh` through `/usr/bin/env PATH=/usr/bin:/bin`,
+   as its timer's unit does: the VM profile puts `~/.local/bin`, which agents can write, ahead of
+   `/usr/bin`, so a `curl` or `env` planted there would otherwise receive the bot token (issue #743):
 
 ```sh
 # Mac, host clone (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID set by its .envrc)
@@ -3612,9 +3617,9 @@ make vm-notify-key
 # FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
 
 # VM (make vm-shell)
-/usr/local/lib/shift2eu/notify/notify.sh test
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh test
 # PASS: "notify.sh: test notification sent", and the message "shift2eu: test notification" on your phone
-# FAIL "notify.sh: not sent: <name> missing or malformed ...": run make vm-notify-key again
+# FAIL (exit 1) "notify.sh: test notification not sent: <name> missing or malformed ...": run make vm-notify-key again
 # FAIL "notify.sh: test notification not sent: curl failed": check the token (step 1) and the chat id (step 2)
 ```
 
@@ -3622,8 +3627,8 @@ make vm-notify-key
 
 ```sh
 # VM
-/usr/local/lib/shift2eu/notify/notify.sh on       # or off
-/usr/local/lib/shift2eu/notify/notify.sh status
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh on       # or off
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh status
 # PASS: enabled, digest_minutes, queued and last_send lines (never a moment's text or a secret)
 systemctl --user list-timers shift2eu-notify.timer
 # PASS: the timer is listed with its next run
@@ -3632,6 +3637,131 @@ systemctl --user list-timers shift2eu-notify.timer
 To change the window, edit `digest_minutes=` in `~/.config/shift2eu-notify/notify.conf` (1 to 1440). A
 VM created before issue #644 gets the notifier and its timer with `make vm-notify` from the host clone; run
 it again after every merge that changes `dev/notify.sh` or the units (agents never do).
+
+## Observability
+
+The deck, its agents and Claude Code's and pi's own telemetry can report to one Honeycomb environment
+(PRD #646 milestone 1, [ADR 0053](adr/0053-send-the-agents-telemetry-to-honeycomb-through-a-local-collector.md)).
+Everything goes through the **local OpenTelemetry Collector** in the VM, the system service `otelcol`
+(`otelcol-contrib`, pinned in `dev/lima.yaml`), which runs as its own account `otelcol`, listens on
+`127.0.0.1:4318` only (Lima does not forward that port to the Mac), drops what must not leave and holds the
+only copy of the ingest key. The daemon and the agents get only the endpoint `http://127.0.0.1:4318`,
+through the daemon's drop-in `telemetry.conf`: no key, no header.
+
+Telemetry is **off** until you put the key on the VM. One switch, the key file `/etc/shift2eu/otelcol.env`
+(`root:otelcol`, mode 0640), decides; `make deck-restart` applies it, and so does every boot:
+
+| The key file | `make deck-restart` (and provisioning) |
+|---|---|
+| there | starts `otelcol`, writes `~/.config/systemd/user/dot-agent-deck.service.d/telemetry.conf`, restarts the deck |
+| absent | stops `otelcol`, removes `telemetry.conf`, restarts the deck: nothing leaves the VM |
+
+Each `make deck-restart` restarts the daemon and with it every running agent.
+
+What the Collector drops, at the resource and in every scope, span, span event, data point and log record:
+`user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`, `user.name`, the content
+attributes `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`, the
+exception's message and stack trace, the process's command, arguments, executable path and owner, `host.id`,
+`host.ip`, `host.mac`, and the GenAI message, instruction, prompt and completion attributes. It replaces a
+home folder path (`/Users/<name>` or `/home/<name>`) in any attribute value and a log record's text body by
+`~`, and clears a span's status message. It sets
+`host.name=vm-shift2eu` and `deployment.environment.name=agents`. The content switches of Claude Code stay
+unset; the drop-in also sets `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`. The configuration is
+`dev/otelcol.yaml` in the repository and `/etc/shift2eu/otelcol.yaml` in the VM.
+
+The key is yours alone: no agent asks for it, reads it or prints it. Both agents' deny rules refuse reading
+`/etc/shift2eu`, the key file's shell reads, any `sudo` on a command naming `/etc/shift2eu` or `shift2e`,
+`$HONEYCOMB...` expansions, `otelcol-contrib print-config` and, as a precaution, `systemctl show otelcol`
+(CLAUDE.md rule 3), but the VM user has sudo and the list is not complete, so they are a guard against
+mistakes, not a boundary ([ADR 0031](adr/0031-agents-open-pull-requests-as-a-github-app-with-tokens-minted-on-the-mac.md)).
+The rules read the command's text, not the commands it runs: any command with the word `sudo` before a path
+naming `shift2e` is refused even when it runs no sudo, and the workspace path (`/Users/.../shift2eu/...`) names
+it, so `grep -n sudo /Users/.../shift2eu/.../dev/lima.yaml` is refused; use the grep tool, or a relative path
+after a `cd`. An ingest key can only write data, never read it.
+
+A VM created before PRD #646 has no Collector: provisioning runs the template the VM was created with, so
+rebuild it (`make vm-delete vm-create`) from a host clone on this `main`. After a merge that changes
+`.pi/deny-env-printing.json` or `.pi/extensions/deny-env-printing.ts`, as this one does, run
+`make vm-pi-tester` too.
+
+1. Create the account and the key (once, in a browser on the Mac):
+   - sign up at `https://ui.eu1.honeycomb.io/signup`, in the **EU** region (a team cannot change region
+     later), on the free plan;
+   - create one environment for the agents (for example `agents`);
+   - in that environment, create an **ingest** key (Environment settings, API keys, Ingest). Not a
+     configuration or management key. It starts with `hcaik_`.
+2. Store it where the host clone's `.envrc` reads your other credentials, as `HONEYCOMB_API_KEY` (the
+   Keychain today, like the Telegram pair; PRD #730 milestone 3 moves it to 1Password, with this target
+   unchanged).
+3. Put it on the VM and turn telemetry on:
+
+```sh
+# Mac, host clone (HONEYCOMB_API_KEY set by its .envrc)
+make vm-telemetry-key
+# PASS: "vm-telemetry-key: HONEYCOMB_API_KEY written to /etc/shift2eu/otelcol.env in the VM (root:otelcol, mode 0640, value not shown) ..."
+# FAIL "vm-telemetry-key: HONEYCOMB_API_KEY not set, empty or not of its shape ... Nothing was written": fix the value (step 2), run it again
+# FAIL "... the VM has no otelcol group ...": the VM predates PRD #646; rebuild it (above), run it again
+# FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
+
+make deck-restart
+# PASS: "telemetry-switch: on - otelcol runs and ... points the deck at http://127.0.0.1:4318"
+# FAIL "telemetry-switch: /usr/local/bin/otelcol-contrib did not validate /etc/shift2eu/otelcol.yaml ...",
+#      below the Collector's own "Error: ..." line, then "deck-restart: the telemetry switch failed ...": the
+#      configuration is wrong and otelcol was not restarted (the deck restarted with telemetry off); fix
+#      dev/otelcol.yaml in a PR, rebuild the VM or run its provisioning again, run make deck-restart again
+# FAIL "telemetry-switch: otelcol did not start ..." or "... started and did not stay up ...", then
+#      "deck-restart: the telemetry switch failed ...": the deck restarted with telemetry off; read the
+#      journal (step 4), fix it, run make deck-restart again
+```
+
+4. Check that data arrives. The deck switches Claude Code's and pi's telemetry on for each agent it starts
+   (`CLAUDE_CODE_ENABLE_TELEMETRY=1` and the OTLP exporters, pi's through its pi extension, content switches
+   off: its `docs/telemetry.md`, "Agents' own telemetry"), so `telemetry.conf` only gives the endpoint:
+
+```sh
+# VM (make vm-shell)
+systemctl is-active otelcol
+# PASS: active
+sudo journalctl -u otelcol -n 50 --no-pager
+# PASS: "Everything is ready. Begin running and processing data." and no "Exporting failed" line
+# FAIL "Exporting failed ... 401" or "403": the key is wrong or not an ingest key of this environment (step 1)
+journalctl --user -u dot-agent-deck.service -n 200 --no-pager | grep -F 'telemetry: exporting agent-run traces over OTLP'
+# PASS: one line naming 127.0.0.1 (the deck's log must be on: its docs, "Enabling Debug Logs")
+# FAIL no line: telemetry.conf is missing; run make deck-restart again
+```
+
+   Then, in Honeycomb's EU UI, in the agents environment, after an agent has run for a few minutes:
+   - dataset `dot-agent-deck`: an `agent.run` span (PASS), with `host.name` = `vm-shift2eu` and no
+     `user.email` (PASS);
+   - dataset `claude-code`: `claude_code.api_request` events (PASS) without `user.email` or
+     `user.account_uuid` (PASS);
+   - the metrics: `claude_code.token.usage` and `claude_code.cost.usage` (PASS; the Collector sends no
+     dataset header, so Honeycomb files OTLP metrics in its default metrics dataset);
+   - pi's records (`pi.model_usage`) joined to their run by `deck.run.id` (PASS once a tester has run).
+5. Watch the usage: Honeycomb's **Usage** page (Team settings) shows the events and metrics data points a
+   day against the free plan's daily targets (about 658,000 events and 3.29M data points); the plan throttles
+   after ten days above them (PRD #646, "Honeycomb's free plan").
+6. Rotate the key: create a new ingest key in Honeycomb, store it as `HONEYCOMB_API_KEY` (step 2), then run
+   `make vm-telemetry-key` and `make deck-restart`, check (step 4), and delete the old key in Honeycomb.
+7. Turn it all off:
+
+```sh
+# VM (make vm-shell)
+sudo rm /etc/shift2eu/otelcol.env
+
+# Mac, host clone
+make deck-restart
+# PASS: "telemetry-switch: off - no key file, otelcol stopped and ... removed"
+
+# VM
+systemctl is-active otelcol
+# PASS: inactive
+test ! -e ~/.config/systemd/user/dot-agent-deck.service.d/telemetry.conf && echo PASS
+# PASS: PASS
+```
+
+   Nothing leaves the VM after that, and the agents start without `OTEL_*` variables. To delete the data
+   too, delete the environment (or the team) in Honeycomb.
 
 ## Stronger isolation: sync instead of mount
 

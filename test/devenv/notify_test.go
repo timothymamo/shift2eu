@@ -104,28 +104,60 @@ func newNotifyHarness(t *testing.T) *notifyHarness {
 		script:  scriptPath(t, notifyScriptPath),
 	}
 
-	writeFileMode(t, filepath.Join(h.binDir, "curl"), []byte(notifyFakeCurl), 0o700)
+	writeFileMode(t, filepath.Join(h.binDir, "curl"), []byte(fmt.Sprintf(notifyFakeCurlFormat, shQuote(h.curlDir))), 0o700)
 
 	return h
 }
 
-// notifyFakeCurl stands in for curl (issue #644): it records its argv and the standard input it reads into
-// the directory SHIFT2EU_NOTIFY_TEST_CURL names, one numbered pair per call, prints what the case asks for,
-// and exits with the status the case asks for. No test reaches api.telegram.org.
-const notifyFakeCurl = `#!/bin/sh
-# Records one call of curl and answers it as the case says: the status in SHIFT2EU_NOTIFY_TEST_CURL_STATUS
-# and, on each stream, the line in SHIFT2EU_NOTIFY_TEST_CURL_STDOUT and _STDERR.
-dir="${SHIFT2EU_NOTIFY_TEST_CURL:?set SHIFT2EU_NOTIFY_TEST_CURL}"
+// notifyFakeCurlFormat stands in for curl (issue #644): it records its argv and the standard input it reads
+// into the directory the harness bakes into it, one numbered pair per call, prints what the case asks for,
+// and exits with the status the case asks for. No test reaches api.telegram.org. Its record directory and its
+// answers are written into the script and into files there rather than handed over in its environment: the
+// sender hands curl an allow-listed environment (issue #743, point 4), so the fake curl reads nothing of its
+// own from it.
+const notifyFakeCurlFormat = `#!/bin/sh
+# Records one call of curl and answers it as the case says: the status in answer-status and, on each stream,
+# the text in answer-stdout and answer-stderr, all three written by answerCurl. No answer file means the
+# status 0 and nothing printed.
+dir=%s
 n=0
 while [ -e "${dir}/argv-${n}" ]; do n=$((n + 1)); done
 {
-  for a in "$@"; do printf 'arg=%s\n' "$a"; done
+  for a in "$@"; do printf 'arg=%%s\n' "$a"; done
 } > "${dir}/argv-${n}" || exit 99
 cat > "${dir}/stdin-${n}" || exit 99
-[ -z "${SHIFT2EU_NOTIFY_TEST_CURL_STDOUT:-}" ] || printf '%s\n' "${SHIFT2EU_NOTIFY_TEST_CURL_STDOUT}"
-[ -z "${SHIFT2EU_NOTIFY_TEST_CURL_STDERR:-}" ] || printf '%s\n' "${SHIFT2EU_NOTIFY_TEST_CURL_STDERR}" >&2
-exit "${SHIFT2EU_NOTIFY_TEST_CURL_STATUS:-0}"
+[ ! -e "${dir}/answer-stdout" ] || cat "${dir}/answer-stdout"
+[ ! -e "${dir}/answer-stderr" ] || cat "${dir}/answer-stderr" >&2
+[ ! -e "${dir}/answer-status" ] || exit "$(cat "${dir}/answer-status")"
+exit 0
 `
+
+// answerCurl writes the answers every call of the fake curl gives from then on: the exit status and, on each
+// stream, the text to print there. An empty stream prints nothing, as an unset answer variable did before: its
+// answer file is removed rather than left alone, so a second call in one test that answers an empty stream does
+// not keep what the first one printed there (a missing file is the usual state of a stream no call has answered
+// yet, so os.ErrNotExist is no error). The status file is written on every call, so a status an earlier call set
+// can never outlive it. The answers are files in the record directory the fake curl was written with, never
+// variables of its environment, which the sender allow-lists (issue #743, point 4).
+func (h *notifyHarness) answerCurl(t *testing.T, status int, stdout, stderr string) {
+	t.Helper()
+
+	writeFileMode(t, filepath.Join(h.curlDir, "answer-status"), []byte(strconv.Itoa(status)), 0o600)
+
+	for name, text := range map[string]string{"answer-stdout": stdout, "answer-stderr": stderr} {
+		path := filepath.Join(h.curlDir, name)
+
+		if text == "" {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("clear the fake curl's stale %s %s: %v", name, path, err)
+			}
+
+			continue
+		}
+
+		writeFileMode(t, path, []byte(text+"\n"), 0o600)
+	}
+}
 
 // notifyConfigDir is the directory the sender's settings and secrets live in:
 // ${XDG_CONFIG_HOME}/shift2eu-notify, the ~/.config/shift2eu-notify of the design.
@@ -191,16 +223,17 @@ exit 0
 
 // env is the environment one run gets: the fake curl's PATH first, the harness's own HOME and XDG
 // directories, the fixed clock, and the case's extras. No variable of the test process's own environment is
-// passed on, so the maintainer's settings and credentials can never reach the sender (CLAUDE.md rule 3).
+// passed on, so the maintainer's settings and credentials can never reach the sender (CLAUDE.md rule 3). The
+// fake curl needs nothing here: its record directory and its answers reach it through files (notifyFakeCurlFormat,
+// answerCurl).
 func (h *notifyHarness) env(now int64, extra map[string]string) map[string]string {
 	env := map[string]string{
-		"PATH":                      h.binDir + ":/usr/local/bin:/usr/bin:/bin",
-		"HOME":                      h.home,
-		"XDG_CONFIG_HOME":           h.config,
-		"XDG_STATE_HOME":            h.state,
-		"TMPDIR":                    h.t.TempDir(),
-		"SHIFT2EU_NOTIFY_NOW":       strconv.FormatInt(now, 10),
-		"SHIFT2EU_NOTIFY_TEST_CURL": h.curlDir,
+		"PATH":                h.binDir + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME":                h.home,
+		"XDG_CONFIG_HOME":     h.config,
+		"XDG_STATE_HOME":      h.state,
+		"TMPDIR":              h.t.TempDir(),
+		"SHIFT2EU_NOTIFY_NOW": strconv.FormatInt(now, 10),
 	}
 
 	for name, value := range extra {
@@ -1461,11 +1494,9 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 
 		const marker = "curl printed this sentence"
 
-		stdout, stderr, err := h.run(t, notifyNow, map[string]string{
-			"SHIFT2EU_NOTIFY_TEST_CURL_STATUS": "7",
-			"SHIFT2EU_NOTIFY_TEST_CURL_STDOUT": marker,
-			"SHIFT2EU_NOTIFY_TEST_CURL_STDERR": marker,
-		}, "send")
+		h.answerCurl(t, 7, marker, marker)
+
+		stdout, stderr, err := h.run(t, notifyNow, nil, "send")
 		if err != nil {
 			t.Fatalf("dev/notify.sh send exited non-zero when curl failed: a failed send is retried at the next tick, so it exits 0 (issue #644)\n%v\nstdout: %s\nstderr: %s",
 				err, stdout, stderr)
@@ -2094,5 +2125,242 @@ func TestMakeReinstallsTheNotifier(t *testing.T) {
 	if !strings.Contains(recipes[notifyUpdateTarget], "limactl") {
 		t.Errorf("make %s's recipe runs no limactl, so it cannot reinstall anything in the VM (issue #644):\n%s",
 			notifyUpdateTarget, recipes[notifyUpdateTarget])
+	}
+}
+
+// TestNotifyTestRefusesUnusableSecretsLoudly pins `test`'s loud refusal (issue #743, point 3, ADR 0051): `test` is
+// the run a maintainer makes after make vm-notify-key to see that the token and the chat id work, so a missing or
+// malformed secret exits 1 and says in a line of its own that the test notification was not sent and which name to
+// fix - never a value. `send`, which the timer runs, keeps exit 0 in the same cases: a missing secret must not fail
+// the timer's unit on every tick (ADR 0051).
+func TestNotifyTestRefusesUnusableSecretsLoudly(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		secrets []string // nil leaves the secrets file out entirely
+		named   []string // the names the refusal must carry
+		values  []string // the values no output may carry
+	}{
+		{
+			name:   "no secrets file",
+			named:  []string{"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"},
+			values: []string{notifyFakeToken, notifyFakeChatID},
+		},
+		{
+			name:    "no token line",
+			secrets: []string{"TELEGRAM_CHAT_ID=" + notifyFakeChatID},
+			named:   []string{"TELEGRAM_BOT_TOKEN"},
+			values:  []string{notifyFakeChatID},
+		},
+		{
+			name:    "no chat id line",
+			secrets: []string{"TELEGRAM_BOT_TOKEN=" + notifyFakeToken},
+			named:   []string{"TELEGRAM_CHAT_ID"},
+			values:  []string{notifyFakeToken},
+		},
+		{
+			name:    "a malformed token",
+			secrets: []string{"TELEGRAM_BOT_TOKEN=" + notifyNotAToken, "TELEGRAM_CHAT_ID=" + notifyFakeChatID},
+			named:   []string{"TELEGRAM_BOT_TOKEN"},
+			values:  []string{notifyNotAToken, notifyFakeChatID},
+		},
+		{
+			name:    "a malformed chat id",
+			secrets: []string{"TELEGRAM_BOT_TOKEN=" + notifyFakeToken, "TELEGRAM_CHAT_ID=the-chat"},
+			named:   []string{"TELEGRAM_CHAT_ID"},
+			values:  []string{notifyFakeToken, "the-chat"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t, notifyDigestMinutes)
+			h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+
+			if tc.secrets != nil {
+				h.writeSecrets(t, tc.secrets...)
+			}
+
+			stdout, stderr, err := h.run(t, notifyNow, nil, "test")
+			if got := exitStatusOf(t, err); got != 1 {
+				t.Errorf("dev/notify.sh test exited %d with %s, want 1: the setup check is the run that tells a maintainer whether the pair make vm-notify-key wrote works, so a secret it cannot use must fail loudly instead of reading as success (issue #743)\nstdout: %s\nstderr: %s",
+					got, tc.name, stdout, stderr)
+			}
+
+			out := stdout + stderr
+
+			// The message is the test subcommand's own: a maintainer reads the timer's journal for the digest's
+			// failures, so the setup check says which run failed, not only that something was not sent.
+			if !strings.Contains(out, "test notification") {
+				t.Errorf("dev/notify.sh test's output with %s does not say that the test notification was not sent, so the refusal reads as the digest's and a maintainer cannot tell the setup check from the timer's send (issue #743)\nstdout: %s\nstderr: %s",
+					tc.name, stdout, stderr)
+			}
+
+			for _, name := range tc.named {
+				if !strings.Contains(out, name) {
+					t.Errorf("dev/notify.sh test's refusal does not name %s with %s, so a maintainer cannot tell which line of telegram.env to fix (issue #743)\nstdout: %s\nstderr: %s",
+						name, tc.name, stdout, stderr)
+				}
+			}
+
+			if calls := h.curlCalls(t); len(calls) != 0 {
+				t.Errorf("dev/notify.sh test called curl %d time(s) with %s: without a token and a chat id there is no message to send (issue #743)",
+					len(calls), tc.name)
+			}
+
+			secrets := make([]secret, 0, len(tc.values))
+			for _, value := range tc.values {
+				secrets = append(secrets, secret{kind: "value the secrets file holds", value: value})
+			}
+
+			assertNoSecrets(t, "dev/notify.sh test's output", out, secrets)
+
+			// The timer's send keeps ADR 0051's rule for the same cases.
+			before := h.queueText(t)
+
+			stdout, stderr, sendErr := h.run(t, notifyNow, nil, "send")
+			if sendErr != nil {
+				t.Errorf("dev/notify.sh send exited non-zero with %s: a missing or malformed secret is no error for the timer's run, which retries at its next tick (ADR 0051, issue #743)\n%v\nstdout: %s\nstderr: %s",
+					tc.name, sendErr, stdout, stderr)
+			}
+
+			if calls := h.curlCalls(t); len(calls) != 0 {
+				t.Errorf("dev/notify.sh send called curl %d time(s) with %s: without a token and a chat id there is no message to send (ADR 0051, issue #743)",
+					len(calls), tc.name)
+			}
+
+			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
+				t.Errorf("dev/notify.sh send changed the queue with %s (-want +got):\n%s\nThe moments stay queued for the tick that finds the secrets in place (ADR 0051, issue #743)",
+					tc.name, diff)
+			}
+		})
+	}
+}
+
+// notifyCurlHeldBack are the variables the VM user's manager environment could hold and curl reads: a proxy, a CA
+// bundle, a certificate directory, an extra config file or the TLS key log. The notifier's one way out is the bot's
+// sendMessage over https, and the same VM user can set them, so none may reach curl (issue #743, point 4). The last
+// one is not curl's: it stands for any variable the sender did not name, which an allow-listed environment holds no
+// more than it holds these (CLAUDE.md rule 3's guard, ADR 0051).
+var notifyCurlHeldBack = []string{
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+	"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+	"CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_HOME", "SSLKEYLOGFILE",
+	"SHIFT2EU_SENTINEL",
+}
+
+// notifyCurlAllowed are the only names the sender may hand curl: where curl is (PATH) and the locale that keeps
+// curl's own messages stable (LC_ALL=C, which the call sets for curl alone and never for its own output, which the
+// sender classifies with the LC_ALL it exports at the top of the script). Everything else, a proxy or a CA bundle
+// included, is left behind.
+var notifyCurlAllowed = []string{"LC_ALL", "PATH"}
+
+// notifyEnvCurlFormat is the fake curl of the environment test, written with the directory it records into for the
+// reason the test exists: the sender hands curl an allow-listed environment, so a record directory that reached it
+// through its own environment would be one of the variables the test says does not reach it. It records the names
+// of the variables it got, never a value - the harness builds that environment itself and it holds no real
+// credential, and a name is all this test needs, as the sandbox's fake limactl records names only - and it reads
+// curl's config from standard input the way the real curl does, so the sender's pipe sees no early end.
+const notifyEnvCurlFormat = `#!/bin/sh
+# Records the names of the variables in the environment this curl got, never a value.
+# The shell that runs this script sets PWD itself, bash adds SHLVL and exports _, so all three are dropped before
+# the record: what is left is the environment the sender handed curl, not what the shell put around it.
+unset PWD SHLVL
+dir=%s
+n=0
+while [ -e "${dir}/names-${n}" ]; do n=$((n + 1)); done
+/usr/bin/env | while IFS= read -r line; do
+  case "${line}" in _=*) continue ;; esac
+  printf '%%s\n' "${line%%%%=*}"
+done > "${dir}/names-${n}"
+while IFS= read -r line || [ -n "${line}" ]; do :; done
+exit 0
+`
+
+// recordCurlEnv replaces the harness's fake curl with the one that records the names of its environment.
+func (h *notifyHarness) recordCurlEnv(t *testing.T) {
+	t.Helper()
+
+	writeFileMode(t, filepath.Join(h.binDir, "curl"), []byte(fmt.Sprintf(notifyEnvCurlFormat, shQuote(h.curlDir))), 0o700)
+}
+
+// curlEnvNames returns the names of the variables the first call of the fake curl got, sorted: the names only,
+// never a value.
+func (h *notifyHarness) curlEnvNames(t *testing.T) []string {
+	t.Helper()
+
+	body, err := os.ReadFile(filepath.Join(h.curlDir, "names-0"))
+	if err != nil {
+		t.Fatalf("the fake curl recorded no call: the send never reached curl, so this test would pass without looking at anything (issue #743). The fake curl is first on the harness's PATH, so the sender hands curl a PATH: %v", err)
+	}
+
+	var names []string
+
+	for _, line := range strings.Split(string(body), "\n") {
+		if name := strings.TrimSpace(line); name != "" {
+			names = append(names, name)
+		}
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
+// TestNotifyCurlGetsAnAllowListedEnvironment pins the environment of the one call that leaves the VM (issue #743,
+// point 4): curl reads a proxy, a CA bundle, a certificate directory, an extra config file and the TLS key log from
+// its environment, and the VM user's manager environment is the same user's, so a variable set there would redirect
+// or decrypt what the sender posts. The curl call runs with an allow-listed environment (`env -i` with the few
+// names it needs), and a planted variable of no meaning to curl reaches it no more than these do.
+func TestNotifyCurlGetsAnAllowListedEnvironment(t *testing.T) {
+	t.Parallel()
+
+	h := newNotifyHarness(t)
+	h.recordCurlEnv(t)
+	h.enable(t, notifyDigestMinutes)
+	h.writeValidSecrets(t)
+	h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+
+	extra := make(map[string]string, len(notifyCurlHeldBack))
+	for _, name := range notifyCurlHeldBack {
+		extra[name] = "sentinel-" + name
+	}
+
+	stdout, stderr, err := h.run(t, notifyNow, extra, "send")
+	if err != nil {
+		t.Fatalf("dev/notify.sh send exited non-zero with the environment the case sets: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+	}
+
+	names := h.curlEnvNames(t)
+
+	for _, held := range notifyCurlHeldBack {
+		if slices.Contains(names, held) {
+			t.Errorf("curl's environment holds %s: the VM user's manager environment could set it, and curl would then send the digest through a proxy or trust another CA bundle, so the sender clears these for its one call (issue #743)\nnames: %v",
+				held, names)
+		}
+	}
+
+	var outside []string
+
+	for _, name := range names {
+		if !slices.Contains(notifyCurlAllowed, name) {
+			outside = append(outside, name)
+		}
+	}
+
+	if len(outside) != 0 {
+		t.Errorf("curl's environment holds %v, which is not on the allow list %v: the call runs with `env -i` and only the names it needs, so a variable the sender did not name cannot reach it (issue #743)\nnames: %v\nstdout: %s\nstderr: %s",
+			outside, notifyCurlAllowed, names, stdout, stderr)
+	}
+
+	// The one name besides PATH the call carries: LC_ALL=C keeps curl's own messages stable, and a caller that
+	// dropped it would go unnoticed.
+	if !slices.Contains(names, "LC_ALL") {
+		t.Errorf("curl's environment holds no LC_ALL: the sender runs its one call as `env -i PATH=... LC_ALL=C curl`, and LC_ALL=C keeps curl's own messages stable (ADR 0051, issue #743)\nnames: %v\nstdout: %s\nstderr: %s",
+			names, stdout, stderr)
 	}
 }

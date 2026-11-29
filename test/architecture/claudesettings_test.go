@@ -224,6 +224,43 @@ var claudeProjectEnvDeny = []string{
 	// commands that only read configuration or push a branch stay allowed.
 	"Bash(*git credential fill*)",
 	"Bash(*gh auth git-credential*)",
+	// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): it lives in
+	// /etc/shift2eu/otelcol.env on the VM, one process reads it, and every agent runs the trim list without it.
+	// The directory is refused whole, as /proc is, because a walk of it reads whichever file is there now; the
+	// shell verbs that print a file are refused on the file itself, while a command that only names the path
+	// (grep of dev/lima.yaml, the tests, provisioning) stays allowed, as do journalctl and a test run naming
+	// the Collector. `$HONEYCOMB*` is the variable's expansion, and the Collector's own subcommands are refused
+	// with it as a precaution: print-config resolves the key into the output, and `systemctl show` prints
+	// `EnvironmentFiles=<path>` - no value today, but it is one flag away from printing the file's contents.
+	// A sudo reads the folder's every file without asking, and `otelcol.e*` names the key file as surely as its
+	// full name does, so both are refused whatever the verb and the spelling behind them.
+	"Read(//etc/shift2eu/**)",
+	"Bash(*cat */etc/shift2eu/otelcol.env*)",
+	"Bash(*less */etc/shift2eu/otelcol.env*)",
+	"Bash(*head */etc/shift2eu/otelcol.env*)",
+	"Bash(*tail */etc/shift2eu/otelcol.env*)",
+	"Bash(*grep */etc/shift2eu/otelcol.env*)",
+	"Bash(*sudo */etc/shift2eu/otelcol.env*)",
+	// The whole folder behind a sudo, whatever the verb: a sudo that does not ask reads any file under it, and
+	// one of them is the ingest key.
+	"Bash(*sudo */etc/shift2eu*)",
+	// The same pair of words the other way round. Claude Code checks each part of a compound command on its own,
+	// so `cat /etc/shift2eu/otelcol.env && sudo id` is refused by the `cat` rule above, part by part: this rule is
+	// defence in depth for a single command that names the folder before a `sudo`, as in
+	// `f=/etc/shift2eu/otelcol.env sudo cat "$f"`, which a matcher reading only `sudo` before `/etc/shift2eu`
+	// misses. The pair below covers the short spellings: a matcher reading only `/etc/shift2eu` misses a `sudo`
+	// that names the folder as `/etc/shift2e*` or `/e*/shift2eu`.
+	"Bash(*/etc/shift2eu*sudo*)",
+	"Bash(*sudo*shift2e*)",
+	// The key file's name, whatever the spelling and the path in front of it: a wildcard in the last segment
+	// (`otelcol.e*`) reads the same file, and `cd /etc/shift2eu && sudo cat otelcol.env` names it without the
+	// folder in the same word.
+	"Bash(*sudo*otelcol.env*)",
+	"Bash(*$HONEYCOMB*)",
+	"Bash(*${HONEYCOMB*)",
+	"Bash(*otelcol* print-config*)",
+	"Bash(*systemctl show otelcol*)",
+	"Bash(*systemctl show *otelcol*)",
 	// `op` is the 1Password CLI the host's secrets live in (PRD #730): `op read`
 	// and `op inject` print an item's value, and every other subcommand reaches
 	// the vault, so the CLI is refused whole - bare, with an argument, and under

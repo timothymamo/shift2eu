@@ -178,6 +178,39 @@ var realDataAllowList = []allowListEntry{
 		value: "github.com/example",
 		why:   "the run URL of the audit fixtures' documented dummy repository, example/shift2eu, in the report the publish core renders; no account is named example, so it names no one's repository",
 	},
+	// The broken Lima templates are dev/lima.yaml with one breakage each (test/devenv holds them equal), so they
+	// carry the local OpenTelemetry Collector's loopback listener and Honeycomb's public EU ingest endpoint
+	// (PRD #646, ADR 0053): no one's host or address.
+	{
+		file:  "dev/testdata/lima-invalid/mistyped-value.yaml",
+		value: "127.0.0.1",
+		why:   "the loopback address the VM's Collector listens on and the deck is pointed at, in this copy of dev/lima.yaml",
+	},
+	{
+		file:  "dev/testdata/lima-invalid/mistyped-value.yaml",
+		value: "api.eu1.honeycomb.io",
+		why:   "Honeycomb's public EU ingest endpoint the Collector exports to, in this copy of dev/lima.yaml",
+	},
+	{
+		file:  "dev/testdata/lima-invalid/param-read-indirectly.yaml",
+		value: "127.0.0.1",
+		why:   "the loopback address the VM's Collector listens on and the deck is pointed at, in this copy of dev/lima.yaml",
+	},
+	{
+		file:  "dev/testdata/lima-invalid/param-read-indirectly.yaml",
+		value: "api.eu1.honeycomb.io",
+		why:   "Honeycomb's public EU ingest endpoint the Collector exports to, in this copy of dev/lima.yaml",
+	},
+	{
+		file:  "dev/testdata/lima-invalid/unknown-field.yaml",
+		value: "127.0.0.1",
+		why:   "the loopback address the VM's Collector listens on and the deck is pointed at, in this copy of dev/lima.yaml",
+	},
+	{
+		file:  "dev/testdata/lima-invalid/unknown-field.yaml",
+		value: "api.eu1.honeycomb.io",
+		why:   "Honeycomb's public EU ingest endpoint the Collector exports to, in this copy of dev/lima.yaml",
+	},
 }
 
 // checkedFiles returns every file the real-data check reads, sorted by path:
@@ -616,6 +649,9 @@ var publicOpenSourceOwners = []string{
 	// the audit workflow's accepted shape downloads: gitleaks, zizmor, age
 	// (FiloSottile) and actionlint (rhysd).
 	"gitleaks", "zizmorcore", "FiloSottile", "rhysd",
+	// The OpenTelemetry project, whose Collector release (otelcol-contrib) the
+	// dev VM installs (PRD #646, ADR 0053).
+	"open-telemetry",
 }
 
 // vendorPathProblems returns a problem for every owner a path names after a
