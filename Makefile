@@ -2008,13 +2008,12 @@ vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell i
 # unset, empty or not of an ingest key's shape (hc, one letter or digit, ik_, then letters and digits: Honeycomb
 # assigns the middle character at key creation, https://docs.honeycomb.io/api/authentication, issue #764; the
 # letters and digits are spelt out in HONEYCOMB_KEY_CHARS, as a range like [0-9A-Za-z] can match other characters
-# in some locales), and never shows the value. The value
-# travels on standard input, never on a command line; the VM side refuses an /etc/shift2eu that is a symlink or no
-# folder and a VM without the otelcol group (provisioning has not run), writes a temporary file beside the target
-# with umask 077 through sudo, gives it its owner, group and mode, refuses a target that is a symlink or no regular
-# file, and moves it into place. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the
-# key. make deck-restart then starts otelcol and points the deck at it (decision 4). The VM side is a variable, so
-# make joins its lines into the one line limactl hands sh -c.
+# in some locales), and never shows the value. The value travels on standard input, never on a command line; the VM
+# side refuses an /etc/shift2eu that is a symlink or no folder and a VM without the otelcol group (provisioning has
+# not run), writes a temporary file beside the target with umask 077 through sudo, gives it its owner, group and
+# mode, refuses a target that is a symlink or no regular file, and moves it into place. It is one of the .envrc
+# guard's targets (ENVRC_GUARD_TARGETS), as it carries the key. make deck-restart then starts otelcol and points the
+# deck at it (decision 4). The VM side is a variable, so make joins its lines into the one line limactl hands sh -c.
 VM_TELEMETRY_KEY_SCRIPT = umask 077 && d=/etc/shift2eu && f="$$d/otelcol.env" && \
 	t= && trap "[ -z \"\$$t\" ] || sudo rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
 	refuse() { echo "vm-telemetry-key: $$1. Nothing was written." >&2; exit 1; } && \
