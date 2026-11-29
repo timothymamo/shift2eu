@@ -3258,9 +3258,13 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
   writing `~/.config/shift2eu-notify/` or `~/.curlrc`; and, for the notifier's timer (issue #754),
   `systemctl` `set-environment`, `unset-environment`, `import-environment`, `edit`, `daemon-reload` and
-  `daemon-reexec` (quoted too), `dbus-update-activation-environment`, any command naming
-  `org.freedesktop.systemd1`, `systemd/user`, `/run/user/<uid>/systemd` or `environment.d`, and editing or
-  writing `~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/` or `~/.config/environment.d/`, see
+  `daemon-reexec` and the symlink-writing `link`, `enable`, `reenable`, `add-wants`, `add-requires`,
+  `preset`, `preset-all` and `mask`, which write into `~/.config/systemd/user` and reload the manager
+  implicitly (quoted too; `is-enabled` and `list-unit-files` stay allowed), `dbus-update-activation-environment`,
+  any command naming `org.freedesktop.systemd1`, `systemd/user`, `/run/user/<uid>/systemd` (any spelling of the
+  uid), `$XDG_RUNTIME_DIR/systemd` or `environment.d`, and editing or writing `~/.config/systemd/`,
+  `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (the same directory through the `/var/run`
+  symlink) or `~/.config/environment.d/`, see
   CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules that name no path (the fixed `make` targets, `go test/build/vet`,
   `golangci-lint run`, `dot-agent-deck work-done`, web search and the provider documentation sites)
@@ -3599,11 +3603,15 @@ The token and the chat id never go into `daemon.env`, which every agent reads. A
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
 shift2eu-notify.timer`: those are yours to read. They also refuse the routes into what the timer runs
 (issue #754): `systemctl --user set-environment`, `unset-environment`, `import-environment`, `edit`,
-`daemon-reload` and `daemon-reexec`, `dbus-update-activation-environment` and the D-Bus CLIs naming
-`org.freedesktop.systemd1`, and writes under `~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`
-and `~/.config/environment.d/`; the service itself sets
+`daemon-reload` and `daemon-reexec`, the verbs that write a unit symlink into `~/.config/systemd/user` and
+reload the manager implicitly (`link`, `enable`, `reenable`, `add-wants`, `add-requires`, `preset`,
+`preset-all`, `mask`), `dbus-update-activation-environment` and the D-Bus CLIs naming
+`org.freedesktop.systemd1`, commands naming `$XDG_RUNTIME_DIR/systemd`, and writes under
+`~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (a symlink to it) and
+`~/.config/environment.d/`; the service itself sets
 `UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH`. A program that calls D-Bus itself
-is not refused, and a drop-in written anyway takes effect at the user manager's next start. curl runs with `--disable`, so it ignores `~/.curlrc`,
+is not refused, nor a spelling the rules do not name (`$XDG_CONFIG_HOME`, a verb quoted inside the word such
+as `ed''it` or `ed"it"`), and a drop-in written anyway takes effect at the user manager's next start. curl runs with `--disable`, so it ignores `~/.curlrc`,
 and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
 A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
