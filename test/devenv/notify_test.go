@@ -2240,6 +2240,20 @@ func TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock(t *testing.T) {
 					h.lockDir(), statErr)
 			}
 
+			entries, readErr := os.ReadDir(h.notifyStateDir())
+			if readErr != nil {
+				t.Fatalf("read %s after a run cleared the stale lock: %v", h.notifyStateDir(), readErr)
+			}
+
+			for _, entry := range entries {
+				// The holder the clearing move makes: it goes away with the stale lock it carried, so a run that
+				// clears a lock leaves the state directory as it found it (issue #763).
+				if strings.HasPrefix(entry.Name(), ".lock.stale.") {
+					t.Errorf("dev/notify.sh send left the holder %s in %s after clearing the stale lock: the directory's own move and removal take it away, apart from a run killed mid-way (issue #763)",
+						entry.Name(), h.notifyStateDir())
+				}
+			}
+
 			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
 				t.Errorf("the run that cleared the stale lock sent the wrong message (-want +got):\n%s\nThe cleared lock releases the digest the killed run never sent (issue #644, issue #763)", diff)
 			}
