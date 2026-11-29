@@ -2131,27 +2131,41 @@ deck: ## Open the dot-agent-deck TUI in the VM at WORKSPACE_REPO, attached to th
 	$(LIMA_INSTANCE_CHECK)
 	$(VM_SHELL_ENV) limactl shell --workdir "$(HOST_WORKSPACE_REPO)" "$$LIMA_INSTANCE" dot-agent-deck
 
-# TELEMETRY_SWITCH is the telemetry switch make deck-restart runs in the VM: by default the installed, root-owned
-# copy of dev/telemetry-switch.sh. The recipe names the switch through this variable alone because the devenv tests
-# fake limactl, so a deck-restart run executes the VM's command on the machine the tests run on; they point the
-# variable at a path inside their sandbox, and a VM that has the switch installed then runs nothing of it under
-# make check (issue #766). The value goes double-quoted into the single-quoted sh -c the VM runs, so it holds no
-# single quote.
-TELEMETRY_SWITCH ?= /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
+# DECK_TELEMETRY_SWITCH is the telemetry switch make deck-restart runs in the VM: by default the installed,
+# root-owned copy of dev/telemetry-switch.sh. The recipe names the switch through this variable alone because the
+# devenv tests fake limactl, so a deck-restart run executes the VM's command on the machine the tests run on; they
+# point the variable at a path inside their sandbox, and a VM that has the switch installed then runs nothing of it
+# under make check (issue #766). The maintainer never sets it. It carries the deck's prefix because make reads it
+# from the environment too, and a bare TELEMETRY_SWITCH is a name another tool may set for itself. It is read raw
+# like LIMA_INSTANCE, so make expands nothing in it before the check, and deck-restart starts its recipe with
+# $(DECK_TELEMETRY_SWITCH_CHECK), make code like $(LIMA_INSTANCE_CHECK), which refuses any value that is not an
+# absolute path of letters, digits, '.', '_', '-' and '/' (the empty value too) before any of the recipe's commands
+# runs. The recipe hands the value to the VM's sh as the positional argument of its sh -c script, never as text in
+# the script (issue #766's review and audit).
+DECK_TELEMETRY_SWITCH ?= /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
+override DECK_TELEMETRY_SWITCH := $(value DECK_TELEMETRY_SWITCH)
+DECK_TELEMETRY_SWITCH_RULE = a telemetry switch path is an absolute path of letters, digits and '.', '_', '-' and '/' only
+# Non-empty when DECK_TELEMETRY_SWITCH follows the rule: it is set, nothing is left once the allowed characters are
+# removed (the same whitespace-safe x<remainder>x test as LIMA_INSTANCE_VALID's), and, being one word by then, it
+# starts with '/'.
+DECK_TELEMETRY_SWITCH_VALID = $(and $(DECK_TELEMETRY_SWITCH),$(if $(subst xx,,x$(call lima_instance_strip,$(LIMA_INSTANCE_CHARS) /,$(DECK_TELEMETRY_SWITCH))x),,ok),$(filter /%,$(DECK_TELEMETRY_SWITCH)))
+DECK_TELEMETRY_SWITCH_CHECK = $(if $(DECK_TELEMETRY_SWITCH_VALID),,$(error $@: invalid DECK_TELEMETRY_SWITCH '$(DECK_TELEMETRY_SWITCH)': $(DECK_TELEMETRY_SWITCH_RULE)))
 
 # deck-restart applies what the daemon reads when it starts: first the telemetry switch (PRD #646 decision 4, ADR
-# 0053), $(TELEMETRY_SWITCH), the installed, root-owned copy of dev/telemetry-switch.sh by default, run as the VM
+# 0053), $(DECK_TELEMETRY_SWITCH), the installed, root-owned copy of dev/telemetry-switch.sh by default, run as the VM
 # user, which starts otelcol and writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists
 # and stops it and removes the drop-in while it does not; then the user manager's reload and the daemon's restart,
 # which restarts every agent, so none keeps an old OTEL_* environment. A failed switch (a Collector that did not
 # come up; the switch then removes the drop-in and names the journal) is reported and does not stop the recipe:
 # the deck still restarts, with telemetry off. A VM provisioned before the switch existed has no installed copy:
-# the guard then runs nothing and the deck restarts as before. The tests point TELEMETRY_SWITCH inside their
-# sandbox, so they never run the VM's copy (issue #766).
+# the guard then runs nothing and the deck restarts as before. The tests point DECK_TELEMETRY_SWITCH inside their
+# sandbox, so they never run the VM's copy (issue #766); its check runs first, and the path reaches the VM as the
+# script's argument "$$1", so the VM's sh never parses it (issue #766's review and audit).
 .PHONY: deck-restart
 deck-restart: ## Apply the telemetry switch, reload the units and restart the deck's daemon service in the VM, e.g. after vm-env or vm-telemetry-key (stops running agents)
 	$(LIMA_INSTANCE_CHECK)
-	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x "$(TELEMETRY_SWITCH)" ]; then "$(TELEMETRY_SWITCH)"; fi' || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
+	$(DECK_TELEMETRY_SWITCH_CHECK)
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x "$$1" ]; then "$$1"; fi' sh "$(DECK_TELEMETRY_SWITCH)" || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user daemon-reload
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user restart dot-agent-deck.service
 

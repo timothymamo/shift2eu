@@ -196,6 +196,10 @@ It never prints a credential: the checks show only the field they test.
   `systemctl --user restart dot-agent-deck.service`, so a changed drop-in takes effect at that restart
   and systemd never warns that the unit changed on disk. `dev/lima.yaml`'s provisioning rewrites a
   drop-in only when its content differs, and then reloads the user manager when it is reachable.
+  The telemetry switch it runs first is named by `DECK_TELEMETRY_SWITCH`, which exists for the tests
+  (they point it inside their sandbox, issue #766): the maintainer never sets it, and an exported one
+  changes which switch runs; `make deck-restart` refuses any value that is not an absolute path of
+  letters, digits, `.`, `_`, `-` and `/`.
 
 ### Every day
 
