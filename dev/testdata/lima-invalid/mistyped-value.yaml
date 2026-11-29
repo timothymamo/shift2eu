@@ -2370,11 +2370,20 @@ provision:
       WantedBy=multi-user.target
       OTELCOLUNIT
         # The per-run resource collector (PRD #646 milestone 2, docs/telemetry.md at v0.51.4, "Turn it on"): a
-        # systemd user unit of the VM user, root-owned in /etc/systemd/user like the notifier's, so no agent can
-        # add a flag to it. It samples every 60 s (decision 8; the disk keeps its default --disk-interval of 300 s)
-        # and passes none of --send-worktree-paths (a worktree's path holds the user name), --all-users (needs
-        # root, adds a numeric user id) or --stdout (prints samples to the journal); the Collector trims
-        # deck.worktree.path and deck.run.uid all the same. Its environment file holds the Collector's loopback
+        # systemd user unit of the VM user, root-owned in /etc/systemd/user like the notifier's, so a branch's
+        # edit of this template changes nothing it runs until the VM is provisioned again; plumbing, not a
+        # security boundary: the VM user can override it with a unit or drop-in in ~/.config/systemd/user, the
+        # binary sits in ~/.local/bin, which the VM user writes, and the VM user has sudo (the same trust as the
+        # deck's own binary). What keeps a path or a user id from leaving is the root-owned Collector: its trim
+        # of deck.worktree.path and deck.run.uid and its /(Users|home)/ backstop. It samples every 60 s (decision
+        # 8; the disk keeps its default --disk-interval of 300 s) and passes none of --send-worktree-paths (a
+        # worktree's path holds the user name), --all-users (needs root, adds a numeric user id) or --stdout
+        # (prints samples to the journal). UnsetEnvironment= drops what the user manager's environment could
+        # pass it under the OTLP variables the file does not set (another metrics endpoint, a header with a
+        # key, a resource attribute, a protocol): systemd applies it as the final step, after EnvironmentFile=
+        # (systemd.exec(5)), so it removes those names from every source, and the file's
+        # OTEL_EXPORTER_OTLP_ENDPOINT, which it does not name, stays and overrides an inherited one. Its
+        # environment file holds the Collector's loopback
         # endpoint and nothing else: it sends to the local Collector, which holds the key, so the file is no
         # secret and lives beside the switch, root-owned and world-readable, outside ~/.config/dot-agent-deck and
         # /etc/shift2eu, which hold secrets. Provisioning does not enable the unit: the switch enables and
@@ -2387,6 +2396,7 @@ provision:
       [Service]
       ExecStart=%h/.local/bin/dot-agent-deck-collector --interval 60
       EnvironmentFile=/usr/local/lib/shift2eu/telemetry/collector.env
+      UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL
       Nice=10
       Restart=on-failure
       RestartSec=30s
@@ -2615,8 +2625,11 @@ provision:
       # upgrades it to the deck's new release and restarts its user service (docs/telemetry.md at v0.51.4,
       # "Upgrading"). The release publishes no signature file for it, only GitHub's build attestation, as for the
       # deck: `gh attestation verify` needs a trusted gh and a token, which provisioning does not have (see the gh
-      # step above), so the checksum is the check here too. The switch at the end of this step starts it.
-      if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -q "${PARAM_dotAgentDeckVersion#v}"; then
+      # step above), so the checksum is the check here too: integrity, not authenticity, as both files come from
+      # the same release. The guard compares the whole version line (clap prints "dot-agent-deck-collector
+      # <version>") as a fixed string, so an installed 0.51.40 does not pass for a pin of 0.51.4. The switch at
+      # the end of this step starts it.
+      if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -qxF "dot-agent-deck-collector ${PARAM_dotAgentDeckVersion#v}"; then
         arch="$(dpkg --print-architecture)"
         asset="dot-agent-deck-collector-linux-${arch}"
         base="https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"
@@ -2667,7 +2680,7 @@ probes:
       #!/bin/bash
       set -eux -o pipefail
       export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/node/bin:/usr/local/nerdctl/bin:$PATH"
-      for bin in go golangci-lint govulncheck shellcheck node claude pi dot-agent-deck gh cosign crane nerdctl; do
+      for bin in go golangci-lint govulncheck shellcheck node claude pi dot-agent-deck dot-agent-deck-collector gh cosign crane nerdctl; do
         if ! timeout 300s bash -c "until command -v ${bin} >/dev/null 2>&1; do sleep 5; done"; then
           echo >&2 "${bin} is not installed yet"
           exit 1

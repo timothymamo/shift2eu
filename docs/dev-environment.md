@@ -3656,17 +3656,24 @@ Telemetry is **off** until you put the key on the VM. One switch, the key file `
 Each `make deck-restart` restarts the daemon and with it every running agent.
 
 **The per-run resource collector** (PRD #646 milestone 2), `dot-agent-deck-collector`, comes with the deck's
-release (the same `dotAgentDeckVersion` pin, checked against the release's `checksums.txt`, installed beside
-the deck in `~/.local/bin`, where `dot-agent-deck upgrade` moves it with the deck). Its systemd user unit,
-`/etc/systemd/user/dot-agent-deck-collector.service` (root-owned), samples every 60 s each run's CPU time
+release (the same `dotAgentDeckVersion` pin, checked against the release's `checksums.txt`, which guards
+integrity, not authenticity, as both files come from the same release; installed beside the deck in
+`~/.local/bin`, where `dot-agent-deck upgrade` moves it with the deck). Its systemd user unit,
+`/etc/systemd/user/dot-agent-deck-collector.service`, is root-owned so that a branch's edit changes nothing it
+runs; that is plumbing, not a security boundary: the VM user can override it from `~/.config/systemd/user`,
+writes the binary's `~/.local/bin` and has sudo, the same trust as the deck's own binary. What keeps a path or
+a user id from leaving is the root-owned Collector's trim of `deck.worktree.path` and `deck.run.uid` and its
+`/(Users|home)/` backstop. The unit samples every 60 s each run's CPU time
 (`deck.run.cpu.time`), proportional memory (`deck.run.memory.pss`), process count (`deck.run.processes`)
 and, where the run has its own cgroup, `deck.run.cgroup.*`, and every 5 minutes each worktree's disk
 (`deck.worktree.disk.usage`). Each run's figures carry its `deck.run.id`, the worktree's a hash of its path,
-`deck.worktree.id`; never a path, a process name, a command line or a user id (the unit passes none of
+`deck.worktree.id` (a SHA-256 of the path, not a secret: a guessed path can be checked against it, which the
+PRD's Privacy table accepts); never a path, a process name, a command line or a user id (the unit passes none of
 `--send-worktree-paths`, `--all-users`, `--stdout`, and the Collector drops `deck.worktree.path` and
 `deck.run.uid` all the same). It sends to the local Collector only: its environment file,
 `/usr/local/lib/shift2eu/telemetry/collector.env` (root-owned, no secret), holds
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and nothing else. The switch alone turns it on and off
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and nothing else, and the unit's `UnsetEnvironment=`
+drops the other OTLP endpoint, header, protocol and resource-attribute variables the user manager could pass it. The switch alone turns it on and off
 (table above); a failure to start or stop it is reported and does not fail the switch. Its log:
 `journalctl --user -u dot-agent-deck-collector`.
 

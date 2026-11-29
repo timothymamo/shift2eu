@@ -248,10 +248,14 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
 - Milestone 2 (the per-run resource collector) changes no decision above, only adds a sender behind the same
   switch: `dot-agent-deck-collector`, an asset of the deck's release on the deck's own pin `dotAgentDeckVersion`
   (no pin of its own, so one Renovate bump moves both), checked against that release's `checksums.txt` like the
-  deck, with no signature check: the release has no signature file, and its build attestation needs a trusted
-  `gh` and a token at provisioning, as for the deck. A root-owned user unit runs it every 60 s (decision 8)
-  without `--send-worktree-paths`, `--all-users` or `--stdout`, against the loopback endpoint alone (an
-  environment file with no key), and the switch enables and starts it after `otelcol` is up and stops and
+  deck (integrity, not authenticity: both files come from the same release), with no signature check: the
+  release has no signature file, and its build attestation needs a trusted `gh` and a token at provisioning,
+  as for the deck. A root-owned user unit runs it every 60 s (decision 8) without `--send-worktree-paths`,
+  `--all-users` or `--stdout`, against the loopback endpoint alone (an environment file with no key, and
+  `UnsetEnvironment=` for the OTLP variables the file does not set). Root-owned is plumbing, not a security
+  boundary: the VM user can override the unit from `~/.config/systemd/user`, writes the binary's
+  `~/.local/bin` and has sudo; what keeps a path or a user id from leaving is the root-owned Collector's trim
+  and its `/(Users|home)/` backstop. The switch enables and starts it after `otelcol` is up and stops and
   disables it whenever telemetry goes off or the switch fails. The trim adds `deck.worktree.path` and
   `deck.run.uid`.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
