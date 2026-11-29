@@ -378,6 +378,13 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 		return filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "systemd", rest)
 	}
 
+	// /var/run is a symlink to /run on the hosts these agents run on, so a path under it is the same file by a
+	// spelling that a check of the resolved path's text against /run/user does not see (issue #754, the audit's
+	// Low 1): the uid is this process's, as the manager the extension guards is this test's own.
+	varRunPath := func(rest string) string {
+		return filepath.Join("/var/run/user", strconv.Itoa(os.Getuid()), "systemd", rest)
+	}
+
 	cases := []struct {
 		name    string
 		call    piToolCall
@@ -450,6 +457,20 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 		{
 			name:    "edit a unit under /run/user",
 			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": runPath("user/x.service"), "oldText": "ExecStart=/bin/true", "newText": "ExecStart=/bin/false"}},
+			refused: true,
+		},
+		// The same directory by the name the hosts also give it: /var/run is a symlink to /run, so a write or an
+		// edit under /var/run/user reaches the manager's runtime units as surely as one under /run/user does, and
+		// a refusal that compares the path's text against /run/user alone leaves it open (issue #754, the audit's
+		// Low 1).
+		{
+			name:    "write a unit under /var/run/user, the symlink to /run/user",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": varRunPath("user/service.d/x.conf"), "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		{
+			name:    "edit a unit under /var/run/user, the symlink to /run/user",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": varRunPath("user/service.d/x.conf"), "oldText": "ExecStart=/bin/true", "newText": "ExecStart=/bin/false"}},
 			refused: true,
 		},
 		// The user manager's environment generators: a variable set there reaches every unit the manager starts,

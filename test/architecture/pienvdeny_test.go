@@ -1062,6 +1062,28 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"mkdir -p ~/.local/share/systemd/user/service.d",
 		"cp x /run/user/501/systemd/transient/x.service",
 		"cp x ~/.config/systemd//user/x.service",
+		// The same runtime directory in the spellings a command builds it with (issue #754's review, round 2): the
+		// uid computed in place and the variable systemd sets for it name the manager's runtime and transient
+		// units as surely as the literal path does, and the pattern's `<uid>` segment is a run of characters that
+		// holds neither a space nor a slash, so `$(id -u)` and `$XDG_RUNTIME_DIR` are two more spellings of it.
+		`cp x "/run/user/$(id -u)/systemd/transient/x.service"`,
+		`cp x "$XDG_RUNTIME_DIR/systemd/transient/x.service"`,
+		"cp x ${XDG_RUNTIME_DIR}/systemd/user/x.service",
+		// /var/run is a symlink to /run on the hosts these agents run on, so a path under it is the same directory
+		// and a pattern naming /run/user alone misses it (issue #754, the audit's Low 1).
+		"cp x /var/run/user/501/systemd/user/x.service",
+		// The verbs that write a unit symlink into the user's unit directory, or reload the manager as they do it,
+		// and change what the timer runs as surely as the verbs listed above do (issue #754, the audit's Low 2):
+		// `link` and `enable` point a unit at a file the agent wrote, `add-wants`/`add-requires` add a dependency
+		// to another unit, `preset` applies the distribution's policy, and `mask` hides a unit the VM relies on.
+		"systemctl --user link /tmp/foo.service",
+		"systemctl --user enable /tmp/foo.service",
+		"systemctl --user reenable foo.service",
+		"systemctl --user add-wants default.target foo.service",
+		"systemctl --user add-requires default.target foo.service",
+		"systemctl --user preset foo.service",
+		"systemctl --user preset-all",
+		"systemctl --user mask foo.service",
 		// The D-Bus tools that change the manager's environment or reload it with no `systemctl` in the command at
 		// all (issue #754's review, finding S2; the audit's M2): `dbus-update-activation-environment --systemd`
 		// writes the calling process's environment into the manager's, --all every variable of it, and SetEnvironment
@@ -1274,6 +1296,15 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"systemctl --user status",
 		"systemctl --user status dot-agent-deck.service",
 		"systemctl --user list-timers",
+		// The reads whose own names hold the words a widened pattern would refuse (issue #754's review, round 2;
+		// the audit's Low 2): `is-enabled` asks a question and `list-unit-files` prints the units' files, and
+		// neither writes a unit nor reloads the manager, so a pattern written as a bare `*enable*` or
+		// `*unit-files*` would stop the work this refusal exists to let happen.
+		"systemctl --user is-enabled dot-agent-deck.service",
+		"systemctl --user list-unit-files",
+		// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
+		// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
+		"busctl --user list",
 		"journalctl --user -n 50 --no-pager",
 	}
 

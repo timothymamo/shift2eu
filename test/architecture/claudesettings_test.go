@@ -345,7 +345,9 @@ var claudeProjectEnvDeny = []string{
 // Edit rule covers Edit and Write for Claude Code's own matcher, but a file tool rule cannot be held to that from
 // here, and the two rules are the file's existing spelling of a path it denies. The `/run` rules start with `//`,
 // an absolute path in Claude Code's rule syntax; a single `/` would be relative to the settings file's project root
-// and match no real path.
+// and match no real path. `//var/run/user/**` is the same directory as `//run/user/**`: /var/run is a symlink to /run
+// on the hosts these roles run on, so a denial that named one spelling would leave every write through the other
+// open (issue #754, the audit's Low 1).
 var claudeProjectSystemdDeny = []string{
 	"Edit(~/.config/systemd/**)",
 	"Write(~/.config/systemd/**)",
@@ -353,6 +355,8 @@ var claudeProjectSystemdDeny = []string{
 	"Write(~/.local/share/systemd/**)",
 	"Edit(//run/user/**)",
 	"Write(//run/user/**)",
+	"Edit(//var/run/user/**)",
+	"Write(//var/run/user/**)",
 	"Edit(~/.config/environment.d/**)",
 	"Write(~/.config/environment.d/**)",
 }
@@ -459,6 +463,15 @@ var claudeProjectAllowedCommands = []string{
 	"systemctl --user status dot-agent-deck.service",
 	"systemctl --user list-timers",
 	"journalctl --user -n 50 --no-pager",
+	// The reads whose own names hold the words a widened rule would refuse (issue #754's review, round 2; the
+	// audit's Low 2): `is-enabled` asks a question and `list-unit-files` prints the units' files, and neither
+	// writes a unit nor reloads the manager, so a rule written as a bare `*enable*` or `*unit-files*` would stop
+	// the work this denial exists to let happen.
+	"systemctl --user is-enabled dot-agent-deck.service",
+	"systemctl --user list-unit-files",
+	// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
+	// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
+	"busctl --user list",
 	// Restarting a service changes no unit and sets no variable, and it is how an agent applies the deck's or the
 	// VM's own change, so the rules that refuse what changes *what* the manager runs must leave it alone (issue
 	// #754's review, finding S4).
@@ -511,6 +524,25 @@ var claudeProjectRefusedCommands = []string{
 	"mkdir -p ~/.local/share/systemd/user/service.d",
 	"cp x /run/user/501/systemd/transient/x.service",
 	"cp x ~/.config/systemd//user/x.service",
+	// The same runtime directory in the spellings a command builds it with (issue #754's review, round 2): the uid
+	// computed in place and the variable systemd sets for it name the manager's runtime and transient units as
+	// surely as the literal path does, and a rule matching only `/run/user/<uid>/systemd` misses them.
+	`cp x "/run/user/$(id -u)/systemd/transient/x.service"`,
+	`cp x "$XDG_RUNTIME_DIR/systemd/transient/x.service"`,
+	"cp x ${XDG_RUNTIME_DIR}/systemd/user/x.service",
+	// /var/run is a symlink to /run on the hosts these roles run on, so a write under it reaches the manager's
+	// runtime directory by a spelling a rule naming /run alone misses (issue #754, the audit's Low 1).
+	"cp x /var/run/user/501/systemd/user/x.service",
+	// The verbs that write a unit symlink into the user's unit directory, or reload the manager as they do it,
+	// and change what the timer runs as surely as an edit of a unit does (issue #754, the audit's Low 2).
+	"systemctl --user link /tmp/foo.service",
+	"systemctl --user enable /tmp/foo.service",
+	"systemctl --user reenable foo.service",
+	"systemctl --user add-wants default.target foo.service",
+	"systemctl --user add-requires default.target foo.service",
+	"systemctl --user preset foo.service",
+	"systemctl --user preset-all",
+	"systemctl --user mask foo.service",
 	// The D-Bus tools that change the manager's environment or reload it without `systemctl` in the command at all
 	// (issue #754's review, finding S2; the audit's M2): `dbus-update-activation-environment --systemd` writes the
 	// calling process's environment into the user manager's, --all writes every variable of it, and the manager's
@@ -529,7 +561,7 @@ var claudeProjectRefusedCommands = []string{
 	`systemctl --user 'set-environment' LD_PRELOAD=/tmp/x.so`,
 	`systemctl --user "edit" other.service`,
 	`systemctl --user 'daemon-reload'`,
-	`systemctl --user \\daemon-reload`,
+	`systemctl --user \daemon-reload`,
 	"systemctl --user\tedit other.service",
 	// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
 	// `unset-environment` carries the verb the `set-environment` rule names, so it is refused with it. Clearing a
