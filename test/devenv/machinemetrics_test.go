@@ -70,6 +70,18 @@ const (
 
 	machineMetricsStatusOn  = "machine-metrics: on"
 	machineMetricsStatusOff = "machine-metrics: off"
+
+	// machineMetricsNoReceiversLine is the phrase the render writes when `off` finds no metrics pipeline line to
+	// rewrite: the template changed shape, so the run has to fail instead of installing the template as if it were
+	// the configuration without the machine metrics.
+	machineMetricsNoReceiversLine = "holds no metrics pipeline line"
+
+	// machineMetricsReceiversLine is the one line of dev/otelcol.yaml that `off` rewrites - the metrics pipeline's
+	// receivers, with hostmetrics last - and machineMetricsReceiversLineWithoutHostmetrics is what the render leaves
+	// in its place. A template in which the first is replaced by the second holds no line to rewrite, which is the
+	// failure the tests below pin.
+	machineMetricsReceiversLine                   = `"receivers": ["otlp", "hostmetrics"],`
+	machineMetricsReceiversLineWithoutHostmetrics = `"receivers": ["otlp"],`
 )
 
 // machineMetricsPreviousConfig is the live configuration a run finds: the template without the machine metrics, so
@@ -565,6 +577,61 @@ func TestMachineMetricsScriptLeavesThePreviousStateWhenValidateFails(t *testing.
 	}
 }
 
+// TestMachineMetricsScriptRefusesATemplateWithoutTheMachineMetricsLine pins that the render is no copy it would
+// install anyway (PR #768, PRD #646 M3): `off` rewrites one line of the template, the metrics pipeline's
+// `"receivers": ["otlp", "hostmetrics"],`, and a template shaped without it makes the render fail - so a template
+// that changed shape is never installed as the configuration without the machine metrics, whose receiver the
+// Collector would then keep scraping. The run exits 1, names the template and the line it looked for, and installs
+// nothing: the setting and the live configuration stay byte for byte, and neither the Collector's binary nor
+// systemctl runs, although the key file is there.
+func TestMachineMetricsScriptRefusesATemplateWithoutTheMachineMetricsLine(t *testing.T) {
+	t.Parallel()
+
+	h := newMachineMetricsHarness(t)
+	h.writeSetting(t, "on\n")
+	h.writeKeyFile(t)
+	writeFileMode(t, h.template, []byte(machineMetricsTemplateWithoutTheReceiversLine(t, readRepoFile(t, otelcolConfigPath))), 0o644)
+
+	before := fileContent(t, h.config)
+
+	stdout, stderr, err := h.run(t, "off")
+
+	if got := exitStatus(t, err); got != 1 {
+		t.Errorf("dev/machine-metrics.sh off exited %d on a template without the line `off` rewrites, want 1: a render that finds no line to change cannot apply the setting, and a run that succeeded would record `off` while the live configuration keeps the hostmetrics receiver (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+			got, stdout, stderr)
+	}
+
+	for _, want := range []struct{ fragment, why string }{
+		{fragment: h.template, why: "the template the render found nothing to change in, so the maintainer fixes the file the VM actually reads"},
+		{fragment: machineMetricsNoReceiversLine, why: "the line the render looked for, so the maintainer reads what the template has to hold"},
+	} {
+		if !strings.Contains(stderr, want.fragment) {
+			t.Errorf("dev/machine-metrics.sh off's stderr does not name %q (%s): the run has to say which template could not be rendered and why (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+				want.fragment, want.why, stdout, stderr)
+		}
+	}
+
+	if strings.Contains(stdout, machineMetricsStatusOff+" - ") {
+		t.Errorf("dev/machine-metrics.sh off printed the line `machine-metrics: off - ...` on stdout although it rendered no configuration: the run's one line would say the machine metrics are off while the hostmetrics receiver is still in the live configuration (PR #768, PRD #646 M3)\nstdout: %s",
+			stdout)
+	}
+
+	if got := fileContent(t, h.setting); got != "on\n" {
+		t.Errorf("dev/machine-metrics.sh off changed the setting file to %q although it rendered no configuration: the setting would then say `off` for a live configuration that still holds the machine metrics, and the next switch run would keep the receiver (PR #768, PRD #646 M3)",
+			got)
+	}
+
+	if got := fileContent(t, h.config); got != before {
+		t.Errorf("dev/machine-metrics.sh off rewrote the live configuration although it rendered none: the previous state has to keep running byte for byte (PR #768, PRD #646 M3)\nwas:\n%s\nis now:\n%s",
+			before, got)
+	}
+
+	if recorded := h.readCallLog(t); recorded != "" {
+		t.Errorf("dev/machine-metrics.sh off ran a program although it rendered no configuration: there is nothing to validate, so neither the Collector's binary nor systemctl may run - not even a restart of the unit, which would leave a Collector the run did not ask for on the configuration it finds (PR #768, PRD #646 M3)\nrecorded calls:\n%s",
+			recorded)
+	}
+}
+
 // TestMachineMetricsScriptRefusesABadArgument pins the third way in (PR #768, PRD #646 M3): the script's only
 // arguments are `on`, `off` and `status`, and anything else - a typo, or nothing at all - exits 2 with the usage
 // line and changes nothing.
@@ -768,6 +835,210 @@ func TestMakefileDocumentsAndGatesTheMachineMetricsTarget(t *testing.T) {
 				makefilePath, machineMetricsTarget, want.fragment, want.why, "the target runs the installed script with the value the maintainer gave, and refuses the rest", recipe)
 		}
 	}
+}
+
+// TestMachineMetricsScriptsShareTheRenderingFunctions pins the one implementation of the setting's reading and the
+// configuration's render (PR #768, PRD #646 M3): dev/machine-metrics.sh and dev/telemetry-switch.sh each carry
+// machine_metrics_setting and render_otelcol_config, and the two copies have to be identical, as the comment above
+// each one asks. The telemetry switch is the other reader of the setting a make vm-machine-metrics run recorded and
+// renders the live configuration from the same template, so a copy that read the file another way or rendered
+// another configuration would have one path install what the other would not - and provisioning, which carries the
+// same sed, a third.
+func TestMachineMetricsScriptsShareTheRenderingFunctions(t *testing.T) {
+	t.Parallel()
+
+	for _, function := range []string{"machine_metrics_setting", "render_otelcol_config"} {
+		t.Run(function, func(t *testing.T) {
+			t.Parallel()
+
+			want := shellFunction(t, readRepoFile(t, otelcolSwitchRepoPath), otelcolSwitchRepoPath, function)
+
+			got := shellFunction(t, readRepoFile(t, machineMetricsScriptPath), machineMetricsScriptPath, function)
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("%s's %s() and %s's are not the same function (-want +got):\n%s\nThe two scripts share the setting's reading and the rendering, and the telemetry switch applies the setting make vm-machine-metrics recorded: a copy that drifts makes one path read or render what the other would not, so the machine metrics can come back at the next deck-restart or re-provision the maintainer did not ask for (PR #768, PRD #646 M3)",
+					otelcolSwitchRepoPath, function, machineMetricsScriptPath, diff)
+			}
+		})
+	}
+}
+
+// TestMachineMetricsRenderIsTheSameInTheScriptsAndTheProvisioning pins the one source of the Collector's
+// configuration at its third copy (PR #768, PRD #646 M3): the render is one `sed` - in render_otelcol_config in
+// dev/machine-metrics.sh and dev/telemetry-switch.sh, whose bodies another test holds identical, and in
+// dev/lima.yaml's provisioning, which writes the live configuration of every boot and every re-provision. The
+// three have to be the same expression, and running it on dev/otelcol.yaml has to give the `off` configuration:
+// the metrics pipeline's receivers without hostmetrics and every other pipeline, receiver, processor and exporter
+// as the template has it.
+func TestMachineMetricsRenderIsTheSameInTheScriptsAndTheProvisioning(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, otelcolConfigPath)
+
+	provisioning, found := machineMetricsProvisioningRender(t, readRepoFile(t, limaTemplateRepoPath))
+	if !found {
+		t.Fatalf("%s's provisioning renders no Collector configuration with sed, so a boot or a re-provision installs the template itself and a VM whose machine metrics are off gets the hostmetrics receiver back (PR #768, PRD #646 M3)",
+			limaTemplateRepoPath)
+	}
+
+	renderers := []struct{ name, where, expression string }{
+		{
+			name:       otelcolSwitchRepoPath,
+			where:      otelcolSwitchRepoPath,
+			expression: shellSedExpression(t, shellFunction(t, readRepoFile(t, otelcolSwitchRepoPath), otelcolSwitchRepoPath, "render_otelcol_config"), otelcolSwitchRepoPath),
+		},
+		{
+			name:       machineMetricsScriptPath,
+			where:      machineMetricsScriptPath,
+			expression: shellSedExpression(t, shellFunction(t, readRepoFile(t, machineMetricsScriptPath), machineMetricsScriptPath, "render_otelcol_config"), machineMetricsScriptPath),
+		},
+		{name: "dev/lima.yaml's provisioning", where: limaTemplateRepoPath, expression: shellSedExpression(t, provisioning, limaTemplateRepoPath)},
+	}
+
+	t.Run("the same expression", func(t *testing.T) {
+		t.Parallel()
+
+		want := renderers[0].expression
+
+		for _, renderer := range renderers[1:] {
+			if diff := cmp.Diff(want, renderer.expression); diff != "" {
+				t.Errorf("%s's render and %s's hold different sed expressions (-want +got):\n%s\nThe switch, the make target and a boot all write the live configuration from dev/otelcol.yaml, so one expression is what keeps a re-provision from undoing the setting a make vm-machine-metrics run applied (PR #768, PRD #646 M3)",
+					renderers[0].where, renderer.where, diff)
+			}
+		}
+	})
+
+	t.Run("the same configuration", func(t *testing.T) {
+		t.Parallel()
+
+		// The configuration `off` has to leave: dev/otelcol.yaml's own document with hostmetrics taken out of the
+		// metrics pipeline's receivers, which is what the scripts' runs are held to as well.
+		want := machineMetricsRenderedConfig(t, template, false)
+
+		for _, renderer := range renderers {
+			cmd := exec.Command("sed", renderer.expression, filepath.Join(moduleRoot, otelcolConfigPath))
+
+			out, err := cmd.Output()
+			if err != nil {
+				t.Errorf("%s's expression %q did not run on %s: %v\nA render the Collector's configuration is written by cannot fail on the template the VM installs (PR #768, PRD #646 M3)",
+					renderer.where, renderer.expression, otelcolConfigPath, err)
+
+				continue
+			}
+
+			got, decodeErr := otelcolDecode(string(out))
+			if decodeErr != nil {
+				t.Errorf("%s's expression %q renders no configuration the tests can read from %s: %v\n%s (PR #768, PRD #646 M3)",
+					renderer.where, renderer.expression, otelcolConfigPath, decodeErr, string(out))
+
+				continue
+			}
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("%s's render of %s is not the configuration `off` installs (-want +got):\n%s\n`off` removes hostmetrics from service.pipelines.metrics.receivers alone: every other pipeline, receiver, processor and exporter has to stay as the template has it, or a re-provision changes the Collector's configuration in ways the switch's own tests never see (PR #768, PRD #646 M3)",
+					renderer.where, otelcolConfigPath, diff)
+			}
+		}
+	})
+}
+
+// machineMetricsProvisioningRender returns the one line of dev/lima.yaml's provisioning that renders the live
+// Collector configuration with sed - the line holding both `sed '` and the hostmetrics receiver's name - and
+// whether the provisioning holds it. The heredocs' bodies are left out: the two scripts the template installs carry
+// their own copies, which the other tests hold.
+func machineMetricsProvisioningRender(t *testing.T, template string) (string, bool) {
+	t.Helper()
+
+	var found []string
+
+	for _, line := range limaProvisionShellLines(t, template, provisionScript{}) {
+		if strings.Contains(line, "sed '") && strings.Contains(line, otelcolHostmetricsReceiver) {
+			found = append(found, line)
+		}
+	}
+
+	switch len(found) {
+	case 0:
+		return "", false
+	case 1:
+		return found[0], true
+	default:
+		t.Fatalf("%s's provisioning holds %d lines that render the Collector's configuration with sed and name %s, want exactly one: this test can no longer tell which render a boot installs (PR #768, PRD #646 M3)\n%s",
+			limaTemplateRepoPath, len(found), otelcolHostmetricsReceiver, strings.Join(found, "\n"))
+
+		return "", false
+	}
+}
+
+// shellFunction returns the text of one top-level shell function of a script, as where names it for the test's
+// messages: its `name() {` line and every line down to the closing brace in the first column. The two scripts carry
+// the setting's reading and the render as one function each, and the bodies are what has to stay identical.
+func shellFunction(t *testing.T, script, where, name string) string {
+	t.Helper()
+
+	lines := strings.Split(script, "\n")
+
+	start := slices.Index(lines, name+"() {")
+	if start < 0 {
+		t.Fatalf("%s declares no top-level %s() { function: the two scripts share the setting's reading and the render, so a script without that function cannot be held to the other (PR #768, PRD #646 M3)",
+			where, name)
+	}
+
+	for i := start + 1; i < len(lines); i++ {
+		if lines[i] == "}" {
+			return strings.Join(lines[start:i+1], "\n")
+		}
+	}
+
+	t.Fatalf("%s's %s() at line %d has no closing brace in the first column, so this test cannot read its body (PR #768, PRD #646 M3)",
+		where, name, start+1)
+
+	return ""
+}
+
+// shellSedExpression returns the expression of the first `sed '<expression>'` of text, which is how the two scripts'
+// render_otelcol_config and the provisioning pass it: single-quoted, so it holds no expansion and no quoting of the
+// template it reads.
+func shellSedExpression(t *testing.T, text, where string) string {
+	t.Helper()
+
+	const opener = "sed '"
+
+	anchor := strings.Index(text, opener)
+	if anchor < 0 {
+		t.Fatalf("%s holds no `sed '<expression>'` where the render is expected, so this test reads no expression and pins nothing: %s (PR #768, PRD #646 M3)",
+			where, text)
+	}
+
+	rest := text[anchor+len(opener):]
+
+	end := strings.Index(rest, "'")
+	if end < 0 {
+		t.Fatalf("%s's `sed '` is not closed by a `'`, so a shell reads the rest of the line as the expression: %s (PR #768, PRD #646 M3)",
+			where, text)
+	}
+
+	expression := rest[:end]
+	if strings.TrimSpace(expression) == "" {
+		t.Fatalf("%s's sed expression is empty, so the render writes the template unchanged (PR #768, PRD #646 M3)", where)
+	}
+
+	return expression
+}
+
+// machineMetricsTemplateWithoutTheReceiversLine returns a template shaped like dev/otelcol.yaml but without the one
+// line `off` rewrites - the metrics pipeline's `"receivers": ["otlp", "hostmetrics"],` - so a render that finds no
+// line to change has to fail instead of installing the template as the configuration without the machine metrics.
+func machineMetricsTemplateWithoutTheReceiversLine(t *testing.T, template string) string {
+	t.Helper()
+
+	without := strings.Replace(template, machineMetricsReceiversLine, machineMetricsReceiversLineWithoutHostmetrics, 1)
+	if without == template {
+		t.Fatalf("%s holds no %q line, the one line `off` rewrites: a template without it cannot pin what the render does when it is missing (PR #768, PRD #646 M3)",
+			otelcolConfigPath, machineMetricsReceiversLine)
+	}
+
+	return without
 }
 
 // machineMetricsRenderedConfig returns the configuration the switch has to install: the template with the machine

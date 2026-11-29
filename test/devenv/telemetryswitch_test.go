@@ -1924,3 +1924,79 @@ func TestTelemetrySwitchHonoursTheMachineMetricsSetting(t *testing.T) {
 		})
 	}
 }
+
+// TestTelemetrySwitchRefusesATemplateWithoutTheMachineMetricsLine pins the switch's half of the render that is no
+// copy it would install anyway (PR #768, PRD #646 M3): with the setting off it renders the live configuration from the
+// template, and a template without the metrics pipeline's `"receivers": ["otlp", "hostmetrics"],` - the one line
+// `off` rewrites - makes that render fail. The switch then stops the Collector and takes telemetry off as it does on
+// every failure that would leave nothing on the loopback: it exits 1, says which template it could not render, removes
+// an earlier run's drop-in, installs no configuration (the live one stays byte for byte), runs no validate and no
+// restart, and starts no timer. A switch that installed the template anyway would record a setting it did not apply
+// and send the machine metrics the maintainer turned off.
+func TestTelemetrySwitchRefusesATemplateWithoutTheMachineMetricsLine(t *testing.T) {
+	t.Parallel()
+
+	h := newTelemetrySwitchHarness(t)
+	writeFileMode(t, h.machineMetricsSetting, []byte("off\n"), 0o644)
+	writeFileMode(t, h.keyFile, []byte(telemetryKeyFileMarker+"\n"), 0o640)
+	writeFileMode(t, h.otelcolTemplate, []byte(machineMetricsTemplateWithoutTheReceiversLine(t, readRepoFile(t, otelcolConfigPath))), 0o644)
+	// An earlier run's drop-in, which the failure has to remove: a drop-in left behind points the deck and every agent
+	// at a Collector this run does not run.
+	writeFileMode(t, h.dropin, []byte(telemetryDropinService+"\n"), 0o644)
+
+	before := fileContent(t, h.otelcolConfig)
+
+	stdout, stderr, err := h.run(t)
+
+	if got := exitStatus(t, err); got != 1 {
+		t.Errorf("dev/telemetry-switch.sh exited %d on a template without the line the render of the machine-metrics setting `off` rewrites, want 1: the switch cannot install the configuration the setting asks for, and a run that succeeded would leave the hostmetrics receiver in the live configuration while the setting says off (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+			got, stdout, stderr)
+	}
+
+	for _, want := range []struct{ fragment, why string }{
+		{fragment: h.otelcolTemplate, why: "the template the switch could not render, so the maintainer fixes the file the VM reads"},
+		{fragment: machineMetricsNoReceiversLine, why: "the line the render looked for, so the maintainer reads what the template has to hold"},
+	} {
+		if !strings.Contains(stdout+stderr, want.fragment) {
+			t.Errorf("dev/telemetry-switch.sh's output does not name %q (%s): the run has to say which template could not be rendered and why (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+				want.fragment, want.why, stdout, stderr)
+		}
+	}
+
+	if got := fileContent(t, h.otelcolConfig); got != before {
+		t.Errorf("dev/telemetry-switch.sh rewrote the live configuration although it rendered none: the previous state has to keep running byte for byte (PR #768, PRD #646 M3)\nwas:\n%s\nis now:\n%s",
+			before, got)
+	}
+
+	if body, statErr := os.ReadFile(h.dropin); statErr == nil {
+		t.Errorf("dev/telemetry-switch.sh left %s in place although it could not render the configuration: %q. The drop-in points the deck and every agent at a Collector this run does not run (PR #768, PRD #646 M3)",
+			h.dropin, string(body))
+	}
+
+	calls := telemetryRecordedCalls(t, h.callLog(t))
+
+	for _, call := range calls {
+		if call.tool == telemetryCollectorBinName {
+			t.Errorf("dev/telemetry-switch.sh ran `%s %v` although the render failed: there is no configuration to validate, so the Collector's binary runs nothing (PR #768, PRD #646 M3)\nrecorded calls: %v",
+				call.tool, call.args, calls)
+		}
+
+		if call.tool != "systemctl" {
+			continue
+		}
+
+		if slices.Contains(call.args, "restart") && slices.Contains(call.args, otelcolServiceUnit) {
+			t.Errorf("dev/telemetry-switch.sh restarted %s although it rendered no configuration: systemd would then run the Collector on the configuration the run did not choose (PR #768, PRD #646 M3)\nrecorded calls: %v",
+				otelcolServiceUnit, calls)
+		}
+	}
+
+	if machineMetricsTimerCalled(machineMetricsTimerCalls(calls), "enable") {
+		t.Errorf("dev/telemetry-switch.sh enabled %s although the machine metrics could not be turned off: the timer then keeps measuring a build cache whose point the maintainer asked to stop (PR #768, PRD #646 M3)\nrecorded calls: %v",
+			otelcolGoBuildCacheTimerUnit, calls)
+	}
+
+	if strings.Contains(stdout+stderr, telemetryKeyFileMarker) {
+		t.Errorf("dev/telemetry-switch.sh's output holds the key file's content: it only tests that the file exists (CLAUDE.md rule 3, PRD #646 decision 5)")
+	}
+}
