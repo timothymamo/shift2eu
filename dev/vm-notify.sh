@@ -52,6 +52,7 @@ Description=shift2eu: send the dispatcher's Telegram digest when it is due (issu
 [Service]
 Type=oneshot
 Environment=PATH=/usr/bin:/bin
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH
 ExecStart=/usr/local/lib/shift2eu/notify/notify.sh send
 SHIFT2EU_NOTIFY_SERVICE
   cat >"${tmp}/shift2eu-notify.timer" <<'SHIFT2EU_NOTIFY_TIMER'
