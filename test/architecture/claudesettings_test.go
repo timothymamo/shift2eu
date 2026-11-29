@@ -319,9 +319,13 @@ var claudeProjectEnvDeny = []string{
 	"Bash(*-okdir op *)",
 	// A wrapper between the predicate and the CLI does not move the CLI, so the one
 	// wrapper whose own word cannot be another command's argument is named: `env`
-	// followed by `op` (issue #746). A rule that spanned words there (`*-exec *op *`)
-	// would refuse `find . -exec grep -l op {} \;`, which reads the word, not the vault.
+	// followed by `op`, after each of the four predicates (issue #746). A rule that
+	// spanned words there (`*-exec *op *`) would refuse
+	// `find . -exec grep -l op {} \;`, which reads the word, not the vault.
 	"Bash(*-exec env op *)",
+	"Bash(*-execdir env op *)",
+	"Bash(*-ok env op *)",
+	"Bash(*-okdir env op *)",
 	"Read(//proc)",
 	"Read(//proc/**)",
 	"Read(//proc/**/environ)",
