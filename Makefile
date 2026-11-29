@@ -2131,18 +2131,27 @@ deck: ## Open the dot-agent-deck TUI in the VM at WORKSPACE_REPO, attached to th
 	$(LIMA_INSTANCE_CHECK)
 	$(VM_SHELL_ENV) limactl shell --workdir "$(HOST_WORKSPACE_REPO)" "$$LIMA_INSTANCE" dot-agent-deck
 
+# TELEMETRY_SWITCH is the telemetry switch make deck-restart runs in the VM: by default the installed, root-owned
+# copy of dev/telemetry-switch.sh. The recipe names the switch through this variable alone because the devenv tests
+# fake limactl, so a deck-restart run executes the VM's command on the machine the tests run on; they point the
+# variable at a path inside their sandbox, and a VM that has the switch installed then runs nothing of it under
+# make check (issue #766). The value goes double-quoted into the single-quoted sh -c the VM runs, so it holds no
+# single quote.
+TELEMETRY_SWITCH ?= /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
+
 # deck-restart applies what the daemon reads when it starts: first the telemetry switch (PRD #646 decision 4, ADR
-# 0053), the installed, root-owned copy of dev/telemetry-switch.sh, run as the VM user, which starts otelcol and
-# writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists and stops it and removes the
-# drop-in while it does not; then the user manager's reload and the daemon's restart, which restarts every agent,
-# so none keeps an old OTEL_* environment. A failed switch (a Collector that did not come up; the switch then
-# removes the drop-in and names the journal) is reported and does not stop the recipe: the deck still restarts,
-# with telemetry off. A VM provisioned before the switch existed has no installed copy: the guard then runs
-# nothing and the deck restarts as before.
+# 0053), $(TELEMETRY_SWITCH), the installed, root-owned copy of dev/telemetry-switch.sh by default, run as the VM
+# user, which starts otelcol and writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists
+# and stops it and removes the drop-in while it does not; then the user manager's reload and the daemon's restart,
+# which restarts every agent, so none keeps an old OTEL_* environment. A failed switch (a Collector that did not
+# come up; the switch then removes the drop-in and names the journal) is reported and does not stop the recipe:
+# the deck still restarts, with telemetry off. A VM provisioned before the switch existed has no installed copy:
+# the guard then runs nothing and the deck restarts as before. The tests point TELEMETRY_SWITCH inside their
+# sandbox, so they never run the VM's copy (issue #766).
 .PHONY: deck-restart
 deck-restart: ## Apply the telemetry switch, reload the units and restart the deck's daemon service in the VM, e.g. after vm-env or vm-telemetry-key (stops running agents)
 	$(LIMA_INSTANCE_CHECK)
-	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ]; then /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; fi' || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x "$(TELEMETRY_SWITCH)" ]; then "$(TELEMETRY_SWITCH)"; fi' || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user daemon-reload
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user restart dot-agent-deck.service
 
