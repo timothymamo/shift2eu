@@ -3653,19 +3653,46 @@ Telemetry is **off** until you put the key on the VM. One switch, the key file `
 
 | The key file | `make deck-restart` (and provisioning) |
 |---|---|
-| there | starts `otelcol`, writes `~/.config/systemd/user/dot-agent-deck.service.d/telemetry.conf`, restarts the deck |
-| absent | stops `otelcol`, removes `telemetry.conf`, restarts the deck: nothing leaves the VM |
+| there | starts `otelcol`, writes `~/.config/systemd/user/dot-agent-deck.service.d/telemetry.conf`, enables and starts the per-run collector, restarts the deck |
+| absent | stops `otelcol`, removes `telemetry.conf`, stops and disables the per-run collector, restarts the deck: nothing leaves the VM |
 
 Each `make deck-restart` restarts the daemon and with it every running agent.
+
+**The per-run resource collector** (PRD #646 milestone 2), `dot-agent-deck-collector`, comes with the deck's
+release (the same `dotAgentDeckVersion` pin, checked against the release's `checksums.txt`, which guards
+integrity, not authenticity, as both files come from the same release; installed beside the deck in
+`~/.local/bin`, where `dot-agent-deck upgrade` moves it with the deck). Its systemd user unit,
+`/etc/systemd/user/dot-agent-deck-collector.service`, is root-owned so that a branch's edit changes nothing it
+runs; that is plumbing, not a security boundary: the VM user can override it from `~/.config/systemd/user`,
+writes the binary's `~/.local/bin` and has sudo, the same trust as the deck's own binary. What keeps a path or
+a user id from leaving is the root-owned Collector's trim of `deck.worktree.path` and `deck.run.uid` and its
+`/(Users|home)/` backstop. The unit samples every 60 s each run's CPU time
+(`deck.run.cpu.time`), proportional memory (`deck.run.memory.pss`), process count (`deck.run.processes`)
+and, where the run has its own cgroup, `deck.run.cgroup.*`, and every 5 minutes each worktree's disk
+(`deck.worktree.disk.usage`). Each run's figures carry its `deck.run.id`, the worktree's a hash of its path,
+`deck.worktree.id` (a SHA-256 of the path, not a secret: a guessed path can be checked against it, which the
+PRD's Privacy table accepts); never a path, a process name, a command line or a user id (the unit passes none of
+`--send-worktree-paths`, `--all-users`, `--stdout`, and the Collector drops `deck.worktree.path` and
+`deck.run.uid` all the same). It sends to the local Collector only: its environment file,
+`/usr/local/lib/shift2eu/telemetry/collector.env` (root-owned, no secret), holds
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and nothing else, and the unit's `UnsetEnvironment=`
+drops the other OTLP endpoint, header, protocol and resource-attribute variables the user manager could pass it,
+and `OTEL_SDK_DISABLED`, `OTEL_METRICS_EXPORTER` and `OTEL_SERVICE_NAME`: either of the first two, inherited,
+would turn the export off while the switch reads on, and the third would reach Honeycomb as a free-form
+`service.name` instead of the default `dot-agent-deck-collector` the runbook queries. The switch alone turns it on and off
+(table above); a failure to start or stop it is reported and does not fail the switch. Its log:
+`journalctl --user -u dot-agent-deck-collector`.
 
 What the Collector drops, at the resource and in every scope, span, span event, data point and log record:
 `user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`, `user.name`, the content
 attributes `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`, the
 exception's message and stack trace, the process's command, arguments, executable path and owner, `host.id`,
-`host.ip`, `host.mac`, and the GenAI message, instruction, prompt and completion attributes. It replaces a
+`host.ip`, `host.mac`, the GenAI message, instruction, prompt and completion attributes, and the per-run
+collector's `deck.worktree.path` and `deck.run.uid`. It replaces a
 home folder path (`/Users/<name>` or `/home/<name>`) in any attribute value and a log record's text body by
 `~`, and clears a span's status message. It sets
-`host.name=vm-shift2eu` and `deployment.environment.name=agents`. The content switches of Claude Code stay
+`host.name=vm-shift2eu` (on the per-run collector's metrics too, which carry their own host name) and
+`deployment.environment.name=agents`. The content switches of Claude Code stay
 unset; the drop-in also sets `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`. The configuration is
 `dev/otelcol.yaml` in the repository and `/etc/shift2eu/otelcol.yaml` in the VM.
 
@@ -3679,8 +3706,9 @@ naming `shift2e` is refused even when it runs no sudo, and the workspace path (`
 it, so `grep -n sudo /Users/.../shift2eu/.../dev/lima.yaml` is refused; use the grep tool, or a relative path
 after a `cd`. An ingest key can only write data, never read it.
 
-A VM created before PRD #646 has no Collector: provisioning runs the template the VM was created with, so
-rebuild it (`make vm-delete vm-create`) from a host clone on this `main`. After a merge that changes
+A VM created before PRD #646 has no Collector, and one created before its milestone 2 no per-run collector:
+provisioning runs the template the VM was created with, so rebuild it (`make vm-delete vm-create`) from a
+host clone on this `main`. After a merge that changes
 `.pi/deny-env-printing.json` or `.pi/extensions/deny-env-printing.ts`, as this one does, run
 `make vm-pi-tester` too.
 
@@ -3704,7 +3732,9 @@ make vm-telemetry-key
 # FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
 
 make deck-restart
-# PASS: "telemetry-switch: on - otelcol runs and ... points the deck at http://127.0.0.1:4318"
+# PASS: "telemetry-switch: on - otelcol runs, ... points the deck at http://127.0.0.1:4318 and the per-run resource collector sends there"
+# FAIL "telemetry-switch: the per-run resource collector did not start ...": telemetry is on without the
+#      per-run figures; read journalctl --user -u dot-agent-deck-collector -n 50 in the VM, fix it, run make deck-restart again
 # FAIL "telemetry-switch: /usr/local/bin/otelcol-contrib did not validate /etc/shift2eu/otelcol.yaml ...",
 #      below the Collector's own "Error: ..." line, then "deck-restart: the telemetry switch failed ...": the
 #      configuration is wrong and otelcol was not restarted (the deck restarted with telemetry off); fix
@@ -3728,6 +3758,11 @@ sudo journalctl -u otelcol -n 50 --no-pager
 journalctl --user -u dot-agent-deck.service -n 200 --no-pager | grep -F 'telemetry: exporting agent-run traces over OTLP'
 # PASS: one line naming 127.0.0.1 (the deck's log must be on: its docs, "Enabling Debug Logs")
 # FAIL no line: telemetry.conf is missing; run make deck-restart again
+systemctl --user is-active dot-agent-deck-collector
+# PASS: active
+journalctl --user -u dot-agent-deck-collector -n 20 --no-pager
+# PASS: a first line naming the host 127.0.0.1 and no "dropped" or "rejected" line after it
+# FAIL "only Linux is supported", "No such file" or a restart loop: the binary is missing or wrong; rebuild the VM
 ```
 
    Then, in Honeycomb's EU UI, in the agents environment, after an agent has run for a few minutes:
@@ -3737,7 +3772,11 @@ journalctl --user -u dot-agent-deck.service -n 200 --no-pager | grep -F 'telemet
      `user.account_uuid` (PASS);
    - the metrics: `claude_code.token.usage` and `claude_code.cost.usage` (PASS; the Collector sends no
      dataset header, so Honeycomb files OTLP metrics in its default metrics dataset);
-   - pi's records (`pi.model_usage`) joined to their run by `deck.run.id` (PASS once a tester has run).
+   - pi's records (`pi.model_usage`) joined to their run by `deck.run.id` (PASS once a tester has run);
+   - the per-run collector's metrics (service `dot-agent-deck-collector`): a `deck.run.cpu.time` point whose
+     `deck.run.id` is that of an `agent.run` span in `dot-agent-deck` (PASS), with `host.name` = `vm-shift2eu`
+     and no `deck.worktree.path` or `deck.run.uid` (PASS), and a `deck.worktree.disk.usage` point within 5
+     minutes of the run's start (PASS).
 5. Watch the usage: Honeycomb's **Usage** page (Team settings) shows the events and metrics data points a
    day against the free plan's daily targets (about 658,000 events and 3.29M data points); the plan throttles
    after ten days above them (PRD #646, "Honeycomb's free plan").
@@ -3751,11 +3790,15 @@ sudo rm /etc/shift2eu/otelcol.env
 
 # Mac, host clone
 make deck-restart
-# PASS: "telemetry-switch: off - no key file, otelcol stopped and ... removed"
+# PASS: "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ... removed"
 
 # VM
 systemctl is-active otelcol
 # PASS: inactive
+systemctl --user is-active dot-agent-deck-collector
+# PASS: inactive
+systemctl --user is-enabled dot-agent-deck-collector
+# PASS: disabled
 test ! -e ~/.config/systemd/user/dot-agent-deck.service.d/telemetry.conf && echo PASS
 # PASS: PASS
 ```

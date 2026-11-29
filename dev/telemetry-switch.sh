@@ -9,13 +9,21 @@
 #     stays unset, which validate accepts), then start (or restart) the system service otelcol through sudo,
 #     wait a moment and ask systemd whether it still runs, then write the deck daemon's drop-in
 #     telemetry.conf, which points the daemon - and so every agent it starts and Claude Code's and pi's own
-#     telemetry - at the local Collector, and ask the user manager to reload. A configuration validate refuses
-#     fails the switch before any restart, with validate's own error and one line naming the configuration; a
-#     Collector that did not come up (a bad key file) fails it after the restart and names the journal. Both
-#     stop otelcol, so Restart=on-failure does not start it again every RestartSec, and remove the drop-in, so
-#     no OTEL_* reaches the agents with nothing behind the loopback address;
-#   - the key file is gone: stop otelcol, remove telemetry.conf, and ask the user manager to reload, so the
-#     daemon and the agents start with no OTEL_* variable at all and nothing leaves the VM.
+#     telemetry - at the local Collector, and ask the user manager to reload; last, enable and (re)start the
+#     per-run resource collector's user service, dot-agent-deck-collector.service (PRD #646 milestone 2), which
+#     sends each run's CPU, memory and worktree disk to the Collector now running. A configuration validate
+#     refuses fails the switch before any restart, with validate's own error and one line naming the
+#     configuration; a Collector that did not come up (a bad key file) fails it after the restart and names
+#     the journal. Each of them stops otelcol, so Restart=on-failure does not start it again every RestartSec,
+#     removes the drop-in, so no OTEL_* reaches the agents with nothing behind the loopback address, and stops
+#     and disables the per-run collector, so nothing samples the runs for a Collector that is down;
+#   - the key file is gone: stop otelcol, remove telemetry.conf, ask the user manager to reload, and stop and
+#     disable the per-run collector, so the daemon and the agents start with no OTEL_* variable at all,
+#     nothing samples the runs, and nothing leaves the VM.
+#
+# The per-run collector is a help, not the switch's subject: a failure to enable, start, stop or disable it
+# (its unit not installed yet, a user manager not reachable) is reported on standard error and does not fail
+# the switch. Its journal: journalctl --user -u dot-agent-deck-collector.
 #
 # The daemon reads its environment once, so the change reaches it at its next restart: make deck-restart
 # restarts it right after this script. The switch only tests that the key file exists; it never reads it
@@ -54,14 +62,33 @@ reload() {
   fi
 }
 
+# collector_on enables the per-run resource collector's user service, so the user manager starts it again at
+# boot, and restarts it, so a unit or a binary changed since its last start takes effect. Run only once
+# otelcol is up, so its first samples have somewhere to go.
+collector_on() {
+  if ! systemctl --user enable dot-agent-deck-collector.service ||
+    ! systemctl --user restart dot-agent-deck-collector.service; then
+    echo "telemetry-switch: the per-run resource collector did not start (journalctl --user -u dot-agent-deck-collector shows why); otelcol and the deck's telemetry are on all the same" >&2
+  fi
+}
+
+# collector_off stops and disables the per-run resource collector's user service, so it samples nothing and
+# does not come back at the next boot while no Collector forwards what it sends.
+collector_off() {
+  if ! systemctl --user disable --now dot-agent-deck-collector.service; then
+    echo "telemetry-switch: the per-run resource collector did not stop (systemctl --user status dot-agent-deck-collector shows why)" >&2
+  fi
+}
+
 # fail_off removes the drop-in a Collector that is not running would leave behind, so the deck's next restart
-# starts the agents with no OTEL_* variable, and stops the switch with one line: $1 says what failed and
-# where to look.
+# starts the agents with no OTEL_* variable, stops the per-run collector, which would send into a Collector
+# that is down, and stops the switch with one line: $1 says what failed and where to look.
 fail_off() {
   if [ -e "${dropin}" ]; then
     rm -f "${dropin}"
     reload
   fi
+  collector_off
   echo "telemetry-switch: $1; the deck's drop-in is removed, so telemetry stays off" >&2
   exit 1
 }
@@ -114,7 +141,8 @@ if [ -f "${key_file}" ]; then
   fi
   trap - EXIT
   reload
-  echo "telemetry-switch: on - otelcol runs and ${dropin} points the deck at http://127.0.0.1:4318"
+  collector_on
+  echo "telemetry-switch: on - otelcol runs, ${dropin} points the deck at http://127.0.0.1:4318 and the per-run resource collector sends there"
 else
   if ! sudo systemctl stop otelcol.service; then
     echo "telemetry-switch: otelcol did not stop; the deck's drop-in is removed all the same" >&2
@@ -122,5 +150,6 @@ else
 
   rm -f "${dropin}"
   reload
-  echo "telemetry-switch: off - no key file, otelcol stopped and ${dropin} removed"
+  collector_off
+  echo "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ${dropin} removed"
 fi
