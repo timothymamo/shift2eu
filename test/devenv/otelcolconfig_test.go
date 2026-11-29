@@ -13,6 +13,8 @@
 // environment and the data points carry a fixed label instead, and the scraper keeps the virtual file systems, so
 // the workspace's own mount survives the default that drops them), its disk and network scrapers limited to the VM's
 // one disk and its main interface, and the metrics pipeline reading both receivers through the same trim.
+// A workspace data point's mount point and device carry the fixed label, and the mount point's statement is guarded
+// against a data point that carries no mount point at all, which OTTL reads as nil.
 //
 // The file is a JSON document, which is valid YAML, so the tests decode it with encoding/json and check its
 // structure, never its text (except the two scans the raw text alone can make: how often the header and the
@@ -530,6 +532,44 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 				otelcolTestSetMountpointLabel(t, cfg, fmt.Sprintf(`set(attributes["mountpoint"], %q)`, otelcolWorkspaceMountLabel))
 			},
 			want: "without the guard",
+		},
+		{
+			// OTTL reads an attribute a data point does not carry as nil, and `nil != "/"` is true: the form that
+			// guards only against the root file system labels every point that has no mount point.
+			name: "a label guarded only against the root file system",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetMountpointLabel(t, cfg, fmt.Sprintf(`set(attributes["mountpoint"], %q) where attributes["mountpoint"] != "/"`, otelcolWorkspaceMountLabel))
+			},
+			want: "without the guard",
+		},
+		{
+			name: "a label whose condition no data point can fail",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestSetMountpointLabel(t, cfg, fmt.Sprintf(`set(attributes["mountpoint"], %q) where "/" != "x"`, otelcolWorkspaceMountLabel))
+			},
+			want: "without the guard",
+		},
+		{
+			name: "no device label",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestDropDeviceLabel(t, cfg)
+			},
+			want: `holds no set(attributes["device"]`,
+		},
+		{
+			name: "the device label before the mount point's",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestPutDeviceLabelBeforeMountpoint(t, cfg)
+			},
+			want: "before the mount point label",
 		},
 		{
 			name: "an extension",
@@ -1554,10 +1594,12 @@ func otelcolTransformTrimFindings(name string, processor map[string]any) []strin
 	return findings
 }
 
-// otelcolMountpointLabelFindings checks the rewrite of the workspace mount point before the metrics are exported: a
-// data-point statement that sets attributes["mountpoint"] to a fixed label, guarded so the root file system's own
-// mount point keeps its "/" (PRD #646 M3 and its Privacy table: the workspace mount's path holds the maintainer's
-// user name).
+// otelcolMountpointLabelFindings checks the two rewrites a data point of the workspace file system gets before it
+// is exported, both in the data-point context and in this order: the mount point becomes the fixed label, guarded so
+// the root file system's own mount point keeps its "/" and so a data point that carries no mount point at all keeps
+// none, and then the device becomes the same label, so the virtiofs mount's own name, which holds the workspace's
+// path on the Mac, never reaches Honeycomb (PRD #646 M3 and its Privacy table: the workspace mount's path holds the
+// maintainer's user name).
 func otelcolMountpointLabelFindings(name string, statements []string) []string {
 	var findings []string
 
@@ -1566,51 +1608,129 @@ func otelcolMountpointLabelFindings(name string, statements []string) []string {
 	}
 
 	var (
-		found   bool
-		label   string
-		guarded bool
+		mountpointAt  = -1
+		label         string
+		guarded       bool
+		deviceAt      = -1
+		deviceLabel   string
+		deviceGuarded bool
 	)
 
-	for _, statement := range statements {
+	for at, statement := range statements {
 		call, ok := otelcolCallArguments(statement, "set")
-		if !ok || len(call.args) != 2 || !otelcolMountpointTarget(call.args[0]) {
+		if !ok || len(call.args) != 2 {
 			continue
 		}
 
-		found = true
-		label = call.args[1]
+		switch {
+		case otelcolMountpointTarget(call.args[0]):
+			if mountpointAt >= 0 {
+				continue
+			}
 
-		// OTTL's condition clause: the statement labels the mounts that are not the root's.
-		compact := otelcolCompactStatement(statement)
-		if strings.Contains(compact, "where") && strings.Contains(compact, "!=") && strings.Contains(compact, `"/"`) {
-			guarded = true
+			mountpointAt, label, guarded = at, call.args[1], otelcolMountpointGuarded(statement)
+		case otelcolDeviceTarget(call.args[0]):
+			if deviceAt >= 0 {
+				continue
+			}
+
+			deviceAt, deviceLabel, deviceGuarded = at, call.args[1], otelcolDeviceGuarded(statement)
 		}
 	}
 
-	if !found {
+	if mountpointAt < 0 {
 		add("the workspace mount point: the transform processor %q holds no set(attributes[\"mountpoint\"], ...) statement in the data-point context, so a data point of the workspace file system reaches Honeycomb with the mount's path, and the maintainer's user name in it (PRD #646's Privacy table replaces the workspace mount point by a fixed label)", name)
+	} else {
+		if label != otelcolWorkspaceMountLabel {
+			add("the workspace mount point: the transform processor %q sets the data points' mountpoint attribute to %q, want the fixed label %q: a value taken from the mount point carries the workspace's path with it (PRD #646's Privacy table)",
+				name, label, otelcolWorkspaceMountLabel)
+		}
 
-		return findings
+		if !guarded {
+			add("the workspace mount point: the transform processor %q sets the data points' mountpoint attribute without the guard `where attributes[\"mountpoint\"] != nil and attributes[\"mountpoint\"] != \"/\"`: OTTL reads an attribute a data point does not carry as nil, and `nil != \"/\"` is true, so the unguarded form labels every data point that has no mount point at all - the cpu, memory, load, paging, disk and network points of the hostmetrics receiver, and every metric the agents and the per-run collector send - %q, and the root file system's own free space reads as the workspace's (PRD #646 M3 and its Privacy table)",
+				name, otelcolWorkspaceMountLabel)
+		}
 	}
 
-	if label != otelcolWorkspaceMountLabel {
-		add("the workspace mount point: the transform processor %q sets the data points' mountpoint attribute to %q, want the fixed label %q: a value taken from the mount point carries the workspace's path with it (PRD #646's Privacy table)",
-			name, label, otelcolWorkspaceMountLabel)
-	}
-
-	if !guarded {
-		add("the workspace mount point: the transform processor %q sets the data points' mountpoint attribute without the guard `where attributes[\"mountpoint\"] != \"/\"`, so the root file system's own mount point loses its \"/\" too and the query of PRD #646 M3.2, the free space of the root file system over time, finds no point", name)
+	switch {
+	case deviceAt < 0:
+		add("the workspace device label: the transform processor %q holds no set(attributes[\"device\"], %q) statement in the data-point context, so a workspace data point reaches Honeycomb with the virtiofs mount's own name as its device, and that name is the workspace's path on the Mac (PRD #646's Privacy table gives the workspace's points the fixed label)",
+			name, otelcolWorkspaceMountLabel)
+	case deviceAt >= 0 && deviceLabel != otelcolWorkspaceMountLabel:
+		add("the workspace device label: the transform processor %q sets the data points' device attribute to %q, want the fixed label %q: the virtiofs mount's own name carries the workspace's path (PRD #646's Privacy table)",
+			name, deviceLabel, otelcolWorkspaceMountLabel)
+	case !deviceGuarded:
+		add("the workspace device label: the transform processor %q sets the data points' device attribute without the condition `where attributes[\"mountpoint\"] == %q`, so it rewrites the device of every data point, the root file system's and the agents' own points with it (PRD #646 M3)",
+			name, otelcolWorkspaceMountLabel)
+	case mountpointAt >= 0 && deviceAt < mountpointAt:
+		add("the workspace device label: the transform processor %q holds the set(attributes[\"device\"], ...) statement before the mount point label, so it reads a mountpoint the label has not rewritten yet and labels no workspace data point at all: the device label comes after the mount point's (PRD #646 M3)",
+			name)
 	}
 
 	return findings
 }
 
+// The two conditions of the workspace mount point's guard, as OTTL writes them once the statement's spaces are gone:
+// the data point carries a mount point at all, and it is not the root file system's. The unguarded form labels every
+// point without a mount point, because OTTL reads an absent attribute as nil and `nil != "/"` is true.
+const (
+	otelcolMountpointNotNil  = `attributes["mountpoint"]!=nil`
+	otelcolMountpointNotRoot = `attributes["mountpoint"]!="/"`
+)
+
+// otelcolMountpointGuarded reports whether one OTTL statement guards the workspace label with both conditions, joined
+// by `and`, in whichever order the statement writes them.
+func otelcolMountpointGuarded(statement string) bool {
+	_, condition, ok := strings.Cut(otelcolCompactStatement(statement), "where")
+	if !ok {
+		return false
+	}
+
+	condition = strings.ReplaceAll(condition, "attributes.mountpoint", `attributes["mountpoint"]`)
+
+	notNil, notRoot := strings.Index(condition, otelcolMountpointNotNil), strings.Index(condition, otelcolMountpointNotRoot)
+	if notNil < 0 || notRoot < 0 {
+		return false
+	}
+
+	if notNil < notRoot {
+		return strings.Contains(condition[notNil+len(otelcolMountpointNotNil):notRoot], "and")
+	}
+
+	return strings.Contains(condition[notRoot+len(otelcolMountpointNotRoot):notNil], "and")
+}
+
+// otelcolDeviceGuarded reports whether one OTTL statement ties the device label to the data points whose mount point
+// the label has already rewritten: `where attributes["mountpoint"] == "workspace"`.
+func otelcolDeviceGuarded(statement string) bool {
+	_, condition, ok := strings.Cut(otelcolCompactStatement(statement), "where")
+	if !ok {
+		return false
+	}
+
+	condition = strings.ReplaceAll(condition, "attributes.mountpoint", `attributes["mountpoint"]`)
+
+	return strings.Contains(condition, fmt.Sprintf(`attributes["mountpoint"]==%q`, otelcolWorkspaceMountLabel))
+}
+
 // otelcolMountpointTarget reports whether one OTTL argument names the data point's mountpoint attribute, in either
 // spelling OTTL accepts.
 func otelcolMountpointTarget(arg string) bool {
+	return otelcolNamesAttribute(arg, "mountpoint")
+}
+
+// otelcolDeviceTarget reports whether one OTTL argument names the data point's device attribute, in either spelling
+// OTTL accepts.
+func otelcolDeviceTarget(arg string) bool {
+	return otelcolNamesAttribute(arg, "device")
+}
+
+// otelcolNamesAttribute reports whether one OTTL argument names the data point's attribute of that name, in either
+// spelling OTTL accepts.
+func otelcolNamesAttribute(arg, name string) bool {
 	compact := strings.ReplaceAll(arg, " ", "")
 
-	return compact == `attributes["mountpoint"]` || compact == "attributes.mountpoint"
+	return compact == `attributes["`+name+`"]` || compact == "attributes."+name
 }
 
 // otelcolTransformPathFindings checks the transform's backstop for the paths the agents' commands carry: in each
@@ -2250,10 +2370,14 @@ func otelcolTestConfig() map[string]any {
 	}
 }
 
-// otelcolTestMountpointLabel returns the data-point statement that labels the workspace mount point of the test
-// configuration, guarded so the root file system keeps its own "/".
+// otelcolTestMountpointLabel returns the data-point statements that label the workspace's mount point and its
+// device in the test configuration: the mount point guarded so the root file system keeps its own "/" and a data
+// point without a mount point keeps none, and the device tied to the mount point the label has rewritten.
 func otelcolTestMountpointLabel() []any {
-	return []any{fmt.Sprintf("set(attributes[\"mountpoint\"], %q) where attributes[\"mountpoint\"] != \"/\"", otelcolWorkspaceMountLabel)}
+	return []any{
+		fmt.Sprintf("set(attributes[\"mountpoint\"], %q) where attributes[\"mountpoint\"] != nil and attributes[\"mountpoint\"] != \"/\"", otelcolWorkspaceMountLabel),
+		fmt.Sprintf("set(attributes[\"device\"], %q) where attributes[\"mountpoint\"] == %q", otelcolWorkspaceMountLabel, otelcolWorkspaceMountLabel),
+	}
 }
 
 // otelcolTestHostmetrics returns the hostmetrics receiver of the test configuration: one scrape a minute, the
@@ -2507,6 +2631,91 @@ func otelcolTestSetMountPoints(t *testing.T, cfg map[string]any, mounts []any) {
 	t.Helper()
 
 	otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include_mount_points")["mount_points"] = mounts
+}
+
+// otelcolTestDropDeviceLabel removes the data-point statement that labels the workspace's device.
+func otelcolTestDropDeviceLabel(t *testing.T, cfg map[string]any) {
+	t.Helper()
+
+	otelcolTestEditStatements(t, cfg, "metric_statements", "datapoint", func(statement string) (string, bool) {
+		if otelcolTestSetsAttribute(statement, otelcolDeviceTarget) {
+			return "", false
+		}
+
+		return statement, true
+	})
+}
+
+// otelcolTestPutDeviceLabelBeforeMountpoint moves the device label of the test configuration's data-point block
+// ahead of the mount point label: the device label then reads a mount point no statement has rewritten, so a check
+// that reads the order has something to refuse.
+func otelcolTestPutDeviceLabelBeforeMountpoint(t *testing.T, cfg map[string]any) {
+	t.Helper()
+
+	transform := otelcolTestAt(t, cfg, "processors", "transform/trim")
+
+	reordered := false
+
+	blocks := make([]any, 0, len(otelcolArray(transform["metric_statements"])))
+
+	for _, entry := range otelcolArray(transform["metric_statements"]) {
+		block := otelcolObject(entry)
+
+		if block["context"] != "datapoint" {
+			blocks = append(blocks, entry)
+
+			continue
+		}
+
+		var device any
+
+		kept := make([]any, 0, len(otelcolArray(block["statements"])))
+
+		for _, statement := range otelcolArray(block["statements"]) {
+			text, ok := statement.(string)
+			if ok && otelcolTestSetsAttribute(text, otelcolDeviceTarget) {
+				device = statement
+
+				continue
+			}
+
+			kept = append(kept, statement)
+		}
+
+		if device == nil {
+			t.Fatalf("the test configuration's data-point block holds no set(attributes[\"device\"], ...) statement: the case cannot reorder what is not there")
+		}
+
+		statements := make([]any, 0, len(kept)+1)
+
+		for _, statement := range kept {
+			if !reordered {
+				if text, ok := statement.(string); ok && otelcolTestSetsAttribute(text, otelcolMountpointTarget) {
+					statements = append(statements, device)
+
+					reordered = true
+				}
+			}
+
+			statements = append(statements, statement)
+		}
+
+		block["statements"] = statements
+		blocks = append(blocks, entry)
+	}
+
+	if !reordered {
+		t.Fatalf("the test configuration's data-point block holds no set(attributes[\"mountpoint\"], ...) statement: the case cannot reorder what is not there")
+	}
+
+	transform["metric_statements"] = blocks
+}
+
+// otelcolTestSetsAttribute reports whether one OTTL statement is a `set` of the attribute the target names.
+func otelcolTestSetsAttribute(statement string, target func(string) bool) bool {
+	call, ok := otelcolCallArguments(statement, "set")
+
+	return ok && len(call.args) == 2 && target(call.args[0])
 }
 
 // otelcolTestSetMountpointLabel puts statement in place of the data-point statement of the test configuration that
