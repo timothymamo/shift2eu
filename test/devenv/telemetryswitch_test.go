@@ -52,6 +52,12 @@ const (
 	// unit at all.
 	telemetryRestartFailEnv = "SHIFT2EU_TEST_RESTART_FAIL"
 
+	// telemetryCollectorFailEnv makes the fake systemctl fail `restart` of the per-run resource collector's user
+	// unit, as the user manager does when the unit is not installed yet or not reachable (the first boot's
+	// provisioning). The switch's enable of that unit comes first and succeeds, so the run reaches the restart the
+	// script reports the failure of.
+	telemetryCollectorFailEnv = "SHIFT2EU_TEST_COLLECTOR_FAIL"
+
 	// telemetryCollectorBinEnv and telemetryCollectorConfigEnv are the variables the switch reads for the
 	// Collector's binary and its configuration, so a run validates a fake binary and a temporary configuration
 	// instead of /usr/local/bin/otelcol-contrib and /etc/shift2eu/otelcol.yaml.
@@ -117,13 +123,25 @@ exec "$@"
 
 // telemetryFakeSystemctl stands in for systemctl of both managers: it records its argv and succeeds, except for
 // `is-active`, which answers systemd's "not running" (3) when telemetryCollectorDownEnv is set - a Collector that
-// did not come up, without a wait - and `restart`, which fails when telemetryRestartFailEnv is set, as it does when
-// systemd cannot start the unit.
+// did not come up, without a wait - `restart`, which fails when telemetryRestartFailEnv is set, as it does when
+// systemd cannot start the unit, and `restart` of the per-run resource collector's unit, which fails when
+// telemetryCollectorFailEnv is set, as it does when that unit is not installed or the user manager is not there.
 const telemetryFakeSystemctl = `#!/bin/sh
 {
   printf 'tool=systemctl\n'
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
 } >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+if [ -n "${` + telemetryCollectorFailEnv + `:-}" ]; then
+  collector_restart=0
+  collector_unit=0
+  for a in "$@"; do
+    if [ "$a" = restart ]; then collector_restart=1; fi
+    case "$a" in
+      ` + telemetryDeckCollectorUnit + `|dot-agent-deck-collector) collector_unit=1 ;;
+    esac
+  done
+  if [ "$collector_restart" = 1 ] && [ "$collector_unit" = 1 ]; then exit 1; fi
+fi
 if [ -n "${` + telemetryRestartFailEnv + `:-}" ]; then
   for a in "$@"; do
     if [ "$a" = restart ]; then exit 1; fi
@@ -571,10 +589,14 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		startCalled bool
 		stopCalled  bool
 		// collectorOn and collectorOff are what the run asks the user manager for about the per-run resource
-		// collector: enabled and started once the system Collector is up, or stopped and disabled. A case that
-		// names neither leaves the switch's choice about it open.
+		// collector: enabled and started once the system Collector is up, or stopped and disabled on either off
+		// path - the key file gone, or a failure that leaves the Collector down. A case that names neither leaves
+		// the switch's choice about it open.
 		collectorOn  bool
 		collectorOff bool
+		// collectorFails makes the fake systemctl fail `restart` of the per-run resource collector's unit, as a user
+		// manager without that unit does.
+		collectorFails bool
 		// priorDropin says whether an earlier run's drop-in is there before the run.
 		priorDropin bool
 		// wantDropin says whether the drop-in is there afterwards.
@@ -610,6 +632,7 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			name:          "the key file is there and the Collector does not stay up",
 			keyFile:       true,
 			startCalled:   true,
+			collectorOff:  true,
 			priorDropin:   true,
 			collectorDown: true,
 			wantFailure:   true,
@@ -620,6 +643,7 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			name:         "the key file is there and the Collector's restart fails",
 			keyFile:      true,
 			startCalled:  true,
+			collectorOff: true,
 			priorDropin:  true,
 			restartFails: true,
 			wantFailure:  true,
@@ -629,11 +653,22 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		{
 			name:          "the key file is there and the Collector's own validate refuses the configuration",
 			keyFile:       true,
+			collectorOff:  true,
 			priorDropin:   true,
 			validateFails: true,
 			wantFailure:   true,
 			wantDropin:    false,
 			why:           "a configuration the Collector itself refuses leaves nothing that could run on the loopback, so the switch must fail before it restarts the unit, remove the drop-in an earlier run left, say which check refused it and leave telemetry.conf unwritten: a restart would only leave the unit failed, and the deck's drop-in then points at an address that answers nothing (PRD #646 decision 4, M1.1)",
+		},
+		{
+			name:           "the key file is there and the per-run resource collector's own call fails",
+			keyFile:        true,
+			startCalled:    true,
+			collectorOn:    true,
+			collectorFails: true,
+			priorDropin:    true,
+			wantDropin:     true,
+			why:            "the per-run resource collector is a help, not the switch's subject: a user manager that cannot restart its unit - not installed yet, no manager in provisioning - must not turn the deck's telemetry off, and the switch says on standard error that the collector did not start (PRD #646 M2.1, decision 4)",
 		},
 	}
 
@@ -657,6 +692,10 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			if tc.validateFails {
 				h.extraEnv = map[string]string{telemetryValidateFailEnv: "1"}
+			}
+
+			if tc.collectorFails {
+				h.extraEnv = map[string]string{telemetryCollectorFailEnv: "1"}
 			}
 
 			// An earlier run's drop-in: the switch either rewrites it or removes it, and a removal that left it
@@ -761,9 +800,9 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 
 			// The per-run resource collector (PRD #646 M2.1) samples each run's CPU, memory and disk and sends to the
 			// local Collector, so the one switch turns it on and off with the system Collector: with the key file it is
-			// enabled and started once the Collector is up, and without it it is stopped and disabled, so nothing is
-			// sampled for a backend that nothing forwards to (decision 4, acceptance criterion 1). The cases that
-			// expect a failure leave the switch's choice about it open.
+			// enabled and started once the Collector is up, and on each of the switch's off paths - the key file gone,
+			// and every failure that leaves the Collector down - it is stopped and disabled, so nothing is sampled for
+			// a Collector that forwards nothing (decision 4, acceptance criterion 1).
 			collectorCalls := telemetryDeckCollectorUserCalls(systemctl)
 
 			switch {
@@ -782,14 +821,23 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 					t.Errorf("dev/telemetry-switch.sh asked the user manager for %s at call %d, before it (re)started the system Collector at call %d: the per-run collector's first samples then go to an address that answers nothing, and what it sends in the meantime is dropped (PRD #646 M2.1, decision 4)\nrecorded calls: %v",
 						telemetryDeckCollectorUnit, startedAt, restartedAt, calls)
 				}
+
+				// The collector is the switch's help, not its subject (the script's header): a user manager that refuses
+				// its unit - the first boot's provisioning, a unit an older release installed - leaves otelcol and the
+				// deck's telemetry on, so a run that failed over it would leave every agent without telemetry, and the
+				// switch reports the failure in one line on standard error instead.
+				if tc.collectorFails && (nonEmptyLines(stderr) != 1 || !strings.Contains(stderr, "per-run resource collector")) {
+					t.Errorf("dev/telemetry-switch.sh exited with the per-run resource collector's own call failing but wrote %d line(s) to standard error, want one naming it: a user manager that cannot run the collector must cost the deck's telemetry nothing, and the maintainer has to read what did not start (PRD #646 M2.1, decision 4)\nstdout:\n%s\nstderr:\n%s",
+						nonEmptyLines(stderr), stdout, stderr)
+				}
 			case tc.collectorOff:
 				if !telemetryDeckCollectorCalled(collectorCalls, "disable") {
-					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user disable %s` although the key file is gone, so the per-run resource collector is started again at the user's next login and keeps sending through a Collector that has no key (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user disable %s` while it turned telemetry off (the key file is gone, or the Collector did not come up), so the per-run resource collector is started again at the user's next login and keeps sending through a Collector that forwards nothing (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
 						telemetryDeckCollectorUnit, systemctl)
 				}
 
 				if !telemetryDeckCollectorCalled(collectorCalls, "stop", "--now") {
-					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user stop %s` (or disable --now) although the key file is gone, so the running per-run resource collector keeps sampling runs and sending them to a Collector that exports nothing (PRD #646 M2.1, decision 4, acceptance criterion 1)\nsystemctl calls: %v",
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user stop %s` (or disable --now) while it turned telemetry off (the key file is gone, or the Collector did not come up), so the running per-run resource collector keeps sampling runs and sending them into a Collector that is down: what it samples for the minutes it runs is dropped, and the sample-and-send load of a run nothing forwards stays (PRD #646 M2.1 decision 4, acceptance criterion 1)\nsystemctl calls: %v",
 						telemetryDeckCollectorUnit, systemctl)
 				}
 
