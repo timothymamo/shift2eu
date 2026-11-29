@@ -618,15 +618,24 @@ func comparisonFixtureCatalog(tb testing.TB, key string) catalog.Catalog {
 	}
 }
 
-// assessTargets assesses inv against the fixture catalog of each key.
+// assessTargets assesses inv against the fixture catalog of each key, without
+// estimates.
 func assessTargets(tb testing.TB, inv inventory.Inventory, keys []string) []assessment.TargetAssessment {
+	tb.Helper()
+
+	return assessTargetsWith(tb, inv, keys, assessment.Options{})
+}
+
+// assessTargetsWith assesses inv against the fixture catalog of each key with
+// opts, so a test can turn estimates on for every target.
+func assessTargetsWith(tb testing.TB, inv inventory.Inventory, keys []string, opts assessment.Options) []assessment.TargetAssessment {
 	tb.Helper()
 
 	targets := make([]assessment.TargetAssessment, 0, len(keys))
 	for _, key := range keys {
 		targets = append(targets, assessment.TargetAssessment{
 			Key:        key,
-			Assessment: assessment.Assess(inv, comparisonFixtureCatalog(tb, key)),
+			Assessment: assessment.AssessWith(inv, comparisonFixtureCatalog(tb, key), opts),
 		})
 	}
 

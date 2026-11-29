@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1440,11 +1441,11 @@ func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 
 	// figure is an amount of more digits than the domain's Money holds, written
 	// the way words.euros writes an amount with cents: at the smallest size
-	// tileRow shrinks a figure to it is 122 pt wide, past the 107 pt inside a tile
-	// of the row of three fits and an estimate, so it wraps onto two lines and the
-	// sweep reaches the overflow this test is about. No report draws it: every
-	// amount a report can draw fits its tile on one line there, and the hook is
-	// what lets the sweep give the row a longer figure.
+	// tileRow shrinks a figure to, it is wider than a tile's inside at
+	// tileFigureMin, so it wraps onto two lines and the sweep reaches the overflow
+	// this test is about. No report draws it: every amount a report can draw fits
+	// its tile on one line there, and the hook is what lets the sweep give the row
+	// a longer figure.
 	const figure = "\u20ac922,337,203,685,477,580,700.00"
 
 	d := pdfreport.NewTestDocument()
@@ -1526,10 +1527,14 @@ func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 	t.Parallel()
 
 	// sixteenDigits is a resource count whose caption takes two lines: "of
-	// 9999999999999999 resources" is 117 pt wide, wider than the 107 pt inside a
-	// tile of the row of three fits and an estimate, and its second line is the
-	// one a row grown for the figures alone would leave on the tile's outline.
+	// 9999999999999999 resources" is wider than a tile's inside at
+	// tileFigureMin, and its second line is the one a row grown for the figures
+	// alone would leave on the tile's outline.
 	const sixteenDigits = 9_999_999_999_999_999
+
+	// longestCount is the longest count a tile's caption can carry, written the
+	// way the report words it.
+	longestCount := strconv.Itoa(math.MaxInt)
 
 	tests := []struct {
 		name     string
@@ -1561,16 +1566,17 @@ func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 			name: "the longest count, none priced",
 			draw: func(d *pdfreport.TestDocument) {
 				// The estimate's caption takes three lines here: "none of", the count
-				// of nineteen digits, and "estimated" are 150 pt wide together, so the
-				// row grows by two caption leadings rather than one, and the em dash
-				// stands where the amount would be (report.estimateTile).
-				d.TilesWithEstimateAndCounts(1, 2, 3, math.MaxInt, "\u2014", "none of 9223372036854775807 estimated")
+				// of nineteen digits, and "estimated" are wider together than a tile's
+				// inside at tileFigureMin, so the row grows by two caption leadings
+				// rather than one, and the em dash stands where the amount would be
+				// (report.estimateTile).
+				d.TilesWithEstimateAndCounts(1, 2, 3, math.MaxInt, "\u2014", "none of "+longestCount+" estimated")
 			},
 			captions: []string{
-				"of 9223372036854775807 resources",
-				"of 9223372036854775807 resources",
-				"of 9223372036854775807 resources",
-				"none of 9223372036854775807 estimated",
+				"of " + longestCount + " resources",
+				"of " + longestCount + " resources",
+				"of " + longestCount + " resources",
+				"none of " + longestCount + " estimated",
 			},
 		},
 	}

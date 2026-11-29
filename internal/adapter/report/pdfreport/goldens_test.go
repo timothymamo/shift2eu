@@ -26,9 +26,9 @@ const e2eGoldenDir = "../../../../test/e2e/testdata"
 var e2eGoldens = []string{"assess-all.pdf.golden", "assess-ovhcloud.pdf.golden"}
 
 // TestGoldenPDFsOpen parses every committed golden PDF through the tests'
-// reader and checks the writer's structural invariants on it: the ten of the
-// reporter's own tests (report_test.go, comparison_test.go and hostile_test.go)
-// and the two the binary's end-to-end test writes.
+// reader and checks the writer's structural invariants on it: the reporter's own
+// goldens (report_test.go, comparison_test.go and hostile_test.go) and the ones
+// the binary's end-to-end test writes.
 func TestGoldenPDFsOpen(t *testing.T) {
 	t.Parallel()
 

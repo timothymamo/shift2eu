@@ -1184,9 +1184,8 @@ func TestContactBannerPlacement(t *testing.T) {
 						at, how)
 				}
 
-				// Every target's section ends before the banner: the last line of
-				// each target's own section, its Resource details, stands on it or
-				// before it.
+				// Every target's section starts before the banner: each target's own
+				// heading stands before it, so the banner follows every target's section.
 				for _, target := range c.Targets {
 					heading := assertLine(t, lines, pdfreport.EscapeValue(target.Assessment.Target))
 					if heading >= at {
@@ -1457,7 +1456,9 @@ const estimateDash = "\u2014"
 // TestSummaryEstimateTileWithoutAnAmount pins the Estimate tile of a report with
 // estimates on: the dash instead of an amount when no resource is priced, with
 // the caption "none of N estimated", and the amount with how many of how many
-// resources are priced for a partial total. No report shows "€0.00"
+// resources are priced for a partial total. When the report prices nothing, the
+// tile alone says it: the Summary draws no words line under the tiles, and the
+// Cost estimate's total names no amount either. No report shows "€0.00"
 // (PRD #584 milestone 1b, F4).
 func TestSummaryEstimateTileWithoutAnAmount(t *testing.T) {
 	t.Parallel()
@@ -1468,6 +1469,7 @@ func TestSummaryEstimateTileWithoutAnAmount(t *testing.T) {
 		estimated int
 	}{
 		{name: "no resource priced", resources: nonePricedResources(), estimated: 0},
+		{name: "an empty inventory", resources: nil, estimated: 0},
 		{name: "some resources priced", resources: partlyPricedResources(), estimated: 1},
 	}
 
@@ -1492,7 +1494,8 @@ func TestSummaryEstimateTileWithoutAnAmount(t *testing.T) {
 			// No amount stands in the Summary when the report prices none of its
 			// resources; the estimate's breakdown in Resource details keeps its own
 			// zero parts, which are amounts of a resource it did not price.
-			if summary := sectionText(t, file, "Summary", "Resources"); strings.Contains(summary, "\u20ac0.00") {
+			summary := sectionText(t, file, "Summary", "Resources")
+			if strings.Contains(summary, "\u20ac0.00") {
 				t.Errorf("the Summary shows the amount €0.00; the section is:\n%s", summary)
 			}
 
@@ -1507,6 +1510,25 @@ func TestSummaryEstimateTileWithoutAnAmount(t *testing.T) {
 				if want := "none of " + strconv.Itoa(a.Total.Resources) + " estimated"; caption != want {
 					t.Errorf("the Estimate tile's caption is %q, want %q: it says how many resources the report priced",
 						caption, want)
+				}
+
+				// The tile alone says that nothing is priced: the Summary draws no
+				// words line repeating the estimate under it, and the Cost estimate's
+				// total names no amount either, but says that none of the resources
+				// could be estimated (PRD #584 milestone 1b, F4).
+				if strings.Contains(summary, "Monthly estimate") {
+					t.Errorf("the Summary draws a Monthly estimate line although the report prices none of its %d resources; the section is:\n%s",
+						a.Total.Resources, summary)
+				}
+
+				cost := sectionText(t, file, "Cost estimate", "Resource details")
+
+				if strings.Contains(cost, "\u20ac0.00") {
+					t.Errorf("the Cost estimate shows the amount €0.00; the section is:\n%s", cost)
+				}
+
+				if total := "none of " + strconv.Itoa(a.Total.Resources) + " resources could be estimated"; !strings.Contains(cost, total) {
+					t.Errorf("the Cost estimate's total does not say %q; the section is:\n%s", total, cost)
 				}
 
 				return

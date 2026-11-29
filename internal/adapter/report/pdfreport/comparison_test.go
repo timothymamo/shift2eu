@@ -33,13 +33,13 @@ func TestReportComparison(t *testing.T) {
 		golden    string
 	}{
 		{
-			name:      "three targets with blockers every target shares",
+			name:      "three targets",
 			inventory: newInventory(t, sourceName, comparisonResources()),
 			keys:      threeTargetKeys(),
 			golden:    "testdata/comparison-three.golden.pdf",
 		},
 		{
-			name:      "two targets without a shared blocker",
+			name:      "two targets",
 			inventory: newInventory(t, sourceName, twoTargetResources()),
 			keys:      []string{ovhcloudKey, scalewayKey},
 			golden:    "testdata/comparison-two.golden.pdf",
@@ -300,6 +300,7 @@ func TestComparisonPerTargetSummary(t *testing.T) {
 		name      string
 		inventory inventory.Inventory
 		keys      []string
+		estimates bool
 	}{
 		{
 			name:      "two targets",
@@ -311,6 +312,12 @@ func TestComparisonPerTargetSummary(t *testing.T) {
 			inventory: newInventory(t, sourceName, comparisonResources()),
 			keys:      threeTargetKeys(),
 		},
+		{
+			name:      "three targets with estimates",
+			inventory: newInventory(t, sourceName, comparisonResources()),
+			keys:      threeTargetKeys(),
+			estimates: true,
+		},
 	}
 
 	meta := analysis.ReportMeta{InventoryName: inventoryFileName}
@@ -319,7 +326,7 @@ func TestComparisonPerTargetSummary(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			c := assessment.Compare(assessTargets(t, test.inventory, test.keys))
+			c := assessment.Compare(assessTargetsWith(t, test.inventory, test.keys, assessment.Options{Estimate: test.estimates}))
 			file := checkPDFStructure(t, renderComparison(t, c, meta))
 
 			lines := file.lines()
@@ -331,7 +338,7 @@ func TestComparisonPerTargetSummary(t *testing.T) {
 				resources := assertLineAfter(t, lines, summary, "Resources")
 
 				assertTargetSummary(t, runsBetween(file, lines, summary, resources), target.Assessment)
-				assertTargetResourcesTable(t, file, lines, resources)
+				assertTargetResourcesTable(t, file, lines, resources, test.estimates)
 
 				from = resources
 			}
@@ -400,9 +407,10 @@ func runsBetween(file *testPDF, lines []pdfLine, from, to int) []pdfTextRun {
 
 // assertTargetResourcesTable checks that the table under a target's Resources
 // heading is a single-target report's own: its header row is the ID, the category,
-// the fit and the best offering, with no column per target, so the comparison
-// draws no resources table of its own (PRD #584 milestone 1b, F1).
-func assertTargetResourcesTable(tb testing.TB, file *testPDF, lines []pdfLine, resources int) {
+// the fit and the best offering, then with estimates the plan and the monthly
+// estimate, with no column per target, so the comparison draws no resources table
+// of its own (PRD #584 milestone 1b, F1).
+func assertTargetResourcesTable(tb testing.TB, file *testPDF, lines []pdfLine, resources int, estimates bool) {
 	tb.Helper()
 
 	if resources+1 >= len(lines) {
@@ -411,12 +419,16 @@ func assertTargetResourcesTable(tb testing.TB, file *testPDF, lines []pdfLine, r
 
 	header := lines[resources+1]
 
-	cells := make([]string, 0, 4)
+	cells := make([]string, 0, 6)
 	for _, run := range runsOn(file, header.Page, header.Y) {
 		cells = append(cells, squash(run.Text))
 	}
 
 	want := []string{"ID", "Category", "Fit", "Best offering"}
+	if estimates {
+		want = append(want, "Plan", "Monthly estimate")
+	}
+
 	if !slices.Equal(cells, want) {
 		tb.Errorf("the table under the Resources heading on line %d draws the header row %q, want %q: each target's own resources table, with no column per target",
 			resources, cells, want)
