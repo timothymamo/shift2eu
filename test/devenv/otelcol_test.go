@@ -649,9 +649,11 @@ func otelcolUnitBody(t *testing.T, template string) (string, bool) {
 //     /proc/stat (cpu and processes), /proc/meminfo, /proc/loadavg, /proc/vmstat and /proc/swaps (paging),
 //     /proc/diskstats, /proc/net/dev and /proc/net/*. The cpu, memory, load, paging, disk, network and processes
 //     scrapers read those files through gopsutil, so each of them fails while it is set.
-//   - ProtectProc=invisible, and noaccess with it, hides /proc/1/mountinfo, the file gopsutil lists the machine's
-//     partitions and their mount points from, so the filesystem scraper fails as well. `default`, `ptraceable` or
-//     no setting at all leave it readable.
+//   - ProtectProc=invisible, noaccess and ptraceable hide /proc/1/mountinfo, the file gopsutil lists the machine's
+//     partitions and their mount points from, so the filesystem scraper fails as well. hidepid=ptraceable shows a
+//     process's files only to a reader that can ptrace it (PTRACE_MODE_READ), and the unprivileged otelcol user
+//     cannot ptrace PID 1, so /proc/1 stays hidden as under the other two. `default` or no setting at all leave it
+//     readable.
 //
 // The rest of the unit's sandbox stays as it is: the scrapers read files, not other processes, so NoNewPrivileges,
 // ProtectSystem, ProtectHome, the dedicated user, the system-call filter and the address families all hold.
@@ -671,8 +673,8 @@ func otelcolUnitSandboxProblems(unit string) []string {
 					subset))
 			}
 		case "ProtectProc":
-			if hiding := strings.TrimSpace(value); hiding == "invisible" || hiding == "noaccess" {
-				problems = append(problems, fmt.Sprintf("the unit sets ProtectProc=%s, which hides /proc/1/mountinfo: gopsutil lists the machine's partitions and their mount points from that file, so the filesystem scraper fails too (PRD #646 M3.1, ADR 0053; `default`, `ptraceable` or no setting at all leave it readable)",
+			if hiding := strings.TrimSpace(value); hiding != "default" && hiding != "" {
+				problems = append(problems, fmt.Sprintf("the unit sets ProtectProc=%s, which hides /proc/1/mountinfo: gopsutil lists the machine's partitions and their mount points from that file, so the filesystem scraper fails too. hidepid=ptraceable shows a process's files only to a reader that can ptrace it (PTRACE_MODE_READ), and the unprivileged otelcol user cannot ptrace PID 1, so /proc/1 stays hidden as under invisible and noaccess (PRD #646 M3.1, ADR 0053; `default` or no setting at all leave it readable)",
 					hiding))
 			}
 		}
@@ -719,6 +721,11 @@ func TestOtelcolUnitSandboxProblemsBites(t *testing.T) {
 		{
 			name: "the process-filesystem hiding is noaccess",
 			unit: unit + "ProtectProc = noaccess\n",
+			want: "/proc/1/mountinfo",
+		},
+		{
+			name: "the process-filesystem hiding is ptraceable",
+			unit: unit + "ProtectProc=ptraceable\n",
 			want: "/proc/1/mountinfo",
 		},
 		{
@@ -813,9 +820,9 @@ func otelcolWorkspaceDropinProblems(code string) []string {
 		problems = append(problems, "the block does not hold the target to a plain path with `grep -Eqx '/[A-Za-z0-9._/-]+'`, so a path with a space, a quote or a newline would reach the unit's environment and could break it")
 	}
 
-	if !strings.Contains(block, "cmp -s") {
+	if _, branch, found := strings.Cut(block, "cmp -s"); !found {
 		problems = append(problems, "the block writes the drop-in on every boot without comparing it to the installed copy first, so each boot rewrites the file and reloads systemd although nothing changed")
-	} else if branch := block[strings.Index(block, "cmp -s"):]; !strings.Contains(otelcolBeforeElse(branch), "systemctl daemon-reload") {
+	} else if !strings.Contains(otelcolBeforeElse(branch), "systemctl daemon-reload") {
 		problems = append(problems, "the branch that writes the drop-in never runs `systemctl daemon-reload`, so systemd keeps the unit it read before the drop-in changed")
 	}
 
