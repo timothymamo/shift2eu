@@ -63,14 +63,38 @@ var deckCollectorGrepGuard = regexp.MustCompile(`\bgrep((?:\s+-[A-Za-z]+)+)\s+["
 var deckCollectorShellGuard = regexp.MustCompile(`\[\s+["']\$\([^()]*` + regexp.QuoteMeta(deckCollectorBinary) +
 	`[^()]*--version[^()]*\)["']\s+(?:=|==|!=)\s+["']` + regexp.QuoteMeta(deckCollectorVersionLine) + `["']\s+\]`)
 
-// deckCollectorUnsetEnvNames are the variables the unit has to unset, so nothing the user manager's environment
-// carries overrides the endpoint-only file the collector reads: another endpoint sends the samples elsewhere, a
-// header holds a key, and a resource attribute would travel with every sample (PRD #646 M2.1, Secrets).
-var deckCollectorUnsetEnvNames = []string{
-	"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-	"OTEL_EXPORTER_OTLP_HEADERS",
-	"OTEL_EXPORTER_OTLP_METRICS_HEADERS",
-	"OTEL_RESOURCE_ATTRIBUTES",
+// deckCollectorUnsetEnv is one variable the unit has to unset, with the reason a user manager's copy of it
+// breaks the collector: systemd applies UnsetEnvironment= after EnvironmentFile= (systemd.exec(5)), so the
+// unit is what keeps every source but that file from reaching the collector (PRD #646 M2.1, Secrets).
+type deckCollectorUnsetEnv struct {
+	name string
+	why  string
+}
+
+// deckCollectorUnsetEnvNames are the variables the unit has to unset: the endpoint-only file it reads is the one
+// switch (decision 4), and nothing the user manager's environment carries may send the samples elsewhere, hold a
+// key, add a resource attribute, change the protocol or turn the export off.
+var deckCollectorUnsetEnvNames = []deckCollectorUnsetEnv{
+	{name: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", why: "an inherited metrics endpoint sends the samples somewhere other than the local Collector"},
+	{name: "OTEL_EXPORTER_OTLP_HEADERS", why: "an inherited header carries a key the unit's file must not hold"},
+	{name: "OTEL_EXPORTER_OTLP_METRICS_HEADERS", why: "an inherited metrics header carries a key the unit's file must not hold"},
+	{name: "OTEL_RESOURCE_ATTRIBUTES", why: "an inherited resource attribute travels with every sample the Collector forwards"},
+	{name: "OTEL_EXPORTER_OTLP_PROTOCOL", why: "an inherited protocol such as grpc makes the collector refuse to start (upstream returns UnsupportedProtocol for it)"},
+	{name: "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", why: "an inherited metrics protocol such as grpc makes the collector refuse to start (upstream returns UnsupportedProtocol for it)"},
+	{name: "OTEL_SDK_DISABLED", why: "an inherited true turns the export off while the switch reads on, and the key file is the one switch"},
+	{name: "OTEL_METRICS_EXPORTER", why: "an inherited value such as none drops every sample while the switch reads on, and the key file is the one switch"},
+	{name: "OTEL_SERVICE_NAME", why: "an inherited free-form value becomes service.name on every sample and reaches Honeycomb, and the runbook queries the default dot-agent-deck-collector"},
+}
+
+// deckCollectorUnsetEnvList returns the names of deckCollectorUnsetEnvNames, in the order the unit is to name them.
+func deckCollectorUnsetEnvList() []string {
+	names := make([]string, 0, len(deckCollectorUnsetEnvNames))
+
+	for _, env := range deckCollectorUnsetEnvNames {
+		names = append(names, env.name)
+	}
+
+	return names
 }
 
 // deckCollectorForbiddenFlags are the collector's flags that would send more than PRD #646's Privacy table
@@ -299,7 +323,7 @@ Description=dot-agent-deck per-run resource collector
 [Service]
 ExecStart=%h/.local/bin/dot-agent-deck-collector --interval 60
 EnvironmentFile=%h/.config/dot-agent-deck/collector.env
-UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES
+UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL OTEL_SDK_DISABLED OTEL_METRICS_EXPORTER OTEL_SERVICE_NAME
 Nice=10
 Restart=on-failure
 
@@ -353,13 +377,18 @@ WantedBy=default.target
 		},
 		{
 			name: "the unit leaves the environment it inherits in place",
-			unit: strings.Replace(goodUnit, "UnsetEnvironment="+strings.Join(deckCollectorUnsetEnvNames, " ")+"\n", "", 1),
+			unit: strings.Replace(goodUnit, "UnsetEnvironment="+strings.Join(deckCollectorUnsetEnvList(), " ")+"\n", "", 1),
 			want: "UnsetEnvironment=",
 		},
 		{
 			name: "the unit unsets the endpoint but not every inherited variable",
-			unit: strings.Replace(goodUnit, "OTEL_RESOURCE_ATTRIBUTES\n", "\n", 1),
+			unit: strings.Replace(goodUnit, " OTEL_RESOURCE_ATTRIBUTES", "", 1),
 			want: "OTEL_RESOURCE_ATTRIBUTES",
+		},
+		{
+			name: "the unit lets an inherited OTEL_SDK_DISABLED switch the export off",
+			unit: strings.Replace(goodUnit, " OTEL_SDK_DISABLED", "", 1),
+			want: "OTEL_SDK_DISABLED",
 		},
 		{
 			name: "the unit unsets the metrics headers but not the headers themselves",
@@ -808,13 +837,13 @@ func perRunCollectorUnitProblems(unit string) []string {
 	}
 
 	if unset := perRunCollectorUnsetNames(lines); len(unset) == 0 {
-		problems = append(problems, fmt.Sprintf("holds no UnsetEnvironment= line: the unit inherits the VM user manager's environment, and anything it holds under %s - another endpoint, a header with a key, a resource attribute - overrides the endpoint-only environment file the collector reads (PRD #646 M2.1 and its Secrets section)",
-			strings.Join(deckCollectorUnsetEnvNames, ", ")))
+		problems = append(problems, fmt.Sprintf("holds no UnsetEnvironment= line: the unit inherits the VM user manager's environment, and anything it holds under %s overrides the endpoint-only environment file the collector reads (PRD #646 M2.1 and its Secrets section)",
+			strings.Join(deckCollectorUnsetEnvList(), ", ")))
 	} else {
-		for _, name := range deckCollectorUnsetEnvNames {
-			if !slices.Contains(unset, name) {
-				problems = append(problems, fmt.Sprintf("names no %s in its UnsetEnvironment= line: a user manager environment that holds it overrides the endpoint-only file, so the samples go elsewhere or carry a header or a resource attribute the file does not hold (PRD #646 M2.1 and its Secrets section)",
-					name))
+		for _, env := range deckCollectorUnsetEnvNames {
+			if !slices.Contains(unset, env.name) {
+				problems = append(problems, fmt.Sprintf("names no %s in its UnsetEnvironment= line: %s (decision 4)",
+					env.name, env.why))
 			}
 		}
 	}
