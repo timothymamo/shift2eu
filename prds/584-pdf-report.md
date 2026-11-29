@@ -193,7 +193,7 @@ corners.
   left edge, as the site's `.notice`.
 - **Blockers box:** the section on a `--warn-bg` fill with a 4 pt `--warn-rule` rule at its left edge,
   as the site's `.notice.warn`, its heading in `--warn-ink` after the warning icon. The "affected by a
-  blocker on" notes stay inside it. The comparison's blockers on every target use the same box.
+  blocker on" notes stay inside it.
 - **Workload cards:** one card per workload, the text width wide, stacked: a `--bg` fill with a 0.5 pt
   `--ring` outline, the workload's name in Courier, then its fit counts as badges, its estimate total and
   source cost, and its blockers, as today's lines.
@@ -338,7 +338,8 @@ section says so in one sentence, and explains the fits instead (*Decided, as rec
 
 ### Comparison report (several targets)
 
-The comparison follows the Markdown comparison report's order:
+The comparison follows the site's comparison (`htmlreport`) order (decision 12, F1; it followed the
+Markdown comparison report's order before):
 
 1. The title block naming every target, with one catalog line and one region line per target.
 2. One section per target, headed by its display name, holding that target's single-target sections
@@ -714,8 +715,8 @@ they name the operator table (below) or must expect the banner's text where it s
 - [x] *Unit:* badge words: in every golden, every rectangle filled in a fit's `-bg` colour is a badge,
   holding one icon path and one text run, both in that fit's `-ink` colour, the text being the fit's word
   ("Direct", "Partial", "None"), alone or after a count. Every fit the page shows as a word in a Fit cell,
-  a stacked comparison cell, a candidate table, a tile or a workload card is in such a badge. No `-bg`
-  fill holds another fit's word.
+  a candidate table, a tile or a workload card is in such a badge. No `-bg` fill holds another fit's
+  word. (*Amended 2026-11-29*, decision 12, F1: the stacked comparison cell it named is gone.)
 - [x] *Unit:* icons: each badge's icon is its fit's shape: three points stroked for direct; a 16-sided
   closed polygon stroked plus a filled half for partial; two separate stroked lines for none. The
   blockers box's heading carries the filled triangle. No icon is a font glyph.
@@ -739,7 +740,7 @@ they name the operator table (below) or must expect the banner's text where it s
   1's text tests check, in the same order. The only changes to the text are: the banner's text; the
   summary table's "Fit" and "Resources" header replaced by the tiles, which show the same counts, with
   their labels "Total" and "Estimate" and their captions "of N resources", "resources in total" and "per
-  month, estimated"; the fit words capitalised in their badges (Direct, Partial, None); and the workload
+  month, estimated" (before decision 13); the fit words capitalised in their badges (Direct, Partial, None); and the workload
   line's badges ("Fit: " then "1 Direct" and so on). Milestone 1's text tests, unchanged, and the
   banner's test hold the first sentence; they check that text is shown, not that no other text is.
   The reviewer held the second once: the text the test-only reader extracts from each of the 10
@@ -960,7 +961,7 @@ the content streams' operator set.
      `RG` take three-place decimals.
    - The vector icons: check mark, half-filled disc, cross, and the blockers' warning triangle.
    - Fit badges that always carry their word beside colour and icon.
-   - The summary tiles with the big fit counts, the total and the estimate.
+   - The summary tiles with the big fit counts and the estimate (no total tile, decision 13).
    - The required-changes box, the blockers box with the warning rule, and the workload cards.
    - The title band, section headings, table header shading and row rules, and the *Resource details*
      ID bands.
@@ -1006,7 +1007,7 @@ the content streams' operator set.
    milestone 4.
    - The maintainer reviews the PDFs of the bundled examples and of a large inventory, and their
      feedback on layout, typography, the detail sections' order and wording, and the comparison's
-     stacked cells is applied.
+     layout is applied (the comparison's stacked cells are gone: *superseded* by decision 12, F1).
    - The goldens are updated, and the parity holds.
    - The questions this PRD defers are decided and done or filed: compression (5), tagged PDF (9).
      Milestone 3's PR amends milestone 1's ADR with both final decisions, in place of their interim
@@ -1073,7 +1074,8 @@ decided:
    colour and icon, and the PDF reads the same printed in greyscale.
 5. **Not a copy of the site:** the PDF keeps every section and detail it has today (the detail sections,
    *How this report is worked out*, the escapes, the header and footer, the comparison tables), in the
-   new styling. Nothing is dropped.
+   new styling. Nothing is dropped. (*Superseded in part by decision 12*, F1: the comparison tables and
+   *Blockers on every target* are gone from the PDF.)
 
 **The banner's placement** (decided by the orchestrator, within decision 2; *superseded 2026-11-29* by
 the maintainer's decision 17, F6, below: the banner now follows *Resource details*): in a single-target report,
@@ -1116,7 +1118,11 @@ Markdown and JSON reports keep their combined sections):
 15. **An estimate of nothing shows no amount (F4).** With estimates on and no resource priced, the
     Estimate tile's figure is an em dash (U+2014) and its caption "none of N estimated", N the resources;
     a partial total keeps its amount and its caption says "per month, M of N priced". No summary shows
-    €0.00.
+    €0.00. *The orchestrator's reading of F4 (2026-11-29; the maintainer can overrule it):* neither the
+    Summary nor the Cost estimate ever shows €0.00 when nothing was estimated, an empty inventory (N is
+    0) included: the Summary then draws no "Monthly estimate" words line (the tile says it), and the Cost
+    estimate's total reads "none of N resources could be estimated" instead of an amount. The Markdown
+    and JSON reports keep their wording (issue #246).
 16. **report-long and report-workloads keep estimates off (F5).** No change: those goldens are assessed
     with estimates off on purpose.
 17. **The banner moves to after Resource details (F6):** body, Resource details, banner, How this report
@@ -1135,7 +1141,8 @@ Markdown and JSON reports keep their combined sections):
   code spans do, and a fixed-width font makes escapes and look-alike values easier to compare.
 - **The resources overview drops raw type, relations and reasons to *Resource details*, and the
   comparison stacks each target's fit, best offering and estimate in one cell.** Otherwise the tables do
-  not fit A4 portrait with three targets.
+  not fit A4 portrait with three targets. (*Superseded 2026-11-29* for the comparison by decision 12,
+  F1: it has no combined table; each target's Resources table is a single-target one.)
 - **The file is printable ASCII plus line feeds,** so writing it to a terminal is harmless and
   `--format pdf` behaves like the other formats on standard output, with no terminal check.
 - **The glue hands the PDF over as a `Uint8Array`,** so byte-exactness does not rest on string
