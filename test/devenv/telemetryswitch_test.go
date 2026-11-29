@@ -1273,6 +1273,9 @@ var invalidDeckTelemetrySwitches = []struct {
 	{name: "a path with a double quote", value: `/x"y`},
 	{name: "a path with a semicolon", value: "/x;id"},
 	{name: "a path with a space", value: "/a b"},
+	// A tab is whitespace like the space above, and make splits words on blanks: the strip test has to refuse it
+	// for the check to keep one word the VM's sh runs as one argument (issue #766's review).
+	{name: "a path with a tab", value: "/a\tb"},
 	{name: "a relative path", value: "telemetry-switch.sh"},
 	{name: "an empty path", value: ""},
 }
@@ -1343,6 +1346,173 @@ func TestMakeDeckRestartRefusesAnUnsafeTelemetrySwitch(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestMakeDeckRestartReadsTheTelemetrySwitchRawBeforeTheFirstShell pins the reading the refusal above rests on
+// (issue #766's audit, LOW): make hands every exported variable - a command-line one included - to each $(shell ...)
+// it runs while it parses, expanding it there, so a value that is make code runs before the check can refuse it
+// unless make has already collapsed it to its raw text. LIMA_INSTANCE is fixed in the Makefile's first block, ahead
+// of the first $(shell ...), for that reason; DECK_TELEMETRY_SWITCH has to be read raw before that same point.
+func TestMakeDeckRestartReadsTheTelemetrySwitchRawBeforeTheFirstShell(t *testing.T) {
+	t.Parallel()
+
+	body := readRepoFile(t, makefilePath)
+
+	rawRead := "override " + telemetrySwitchMakeVar + " := $(value " + telemetrySwitchMakeVar + ")"
+	rawAt := strings.Index(body, rawRead)
+	if rawAt < 0 {
+		t.Fatalf("%s holds no %q line, so make keeps expanding the value wherever it is named - a value of make code then runs as make code before the deck-restart check sees it (issue #766's audit):\n%s",
+			makefilePath, rawRead, body[:min(len(body), 4000)])
+	}
+
+	shellAt := firstShellCall(body)
+	if shellAt < 0 {
+		t.Fatalf("%s runs no $(shell ...) at all, which no make that reads go.mod, the git identity or the version does: the check this test rests on would pass for a file it never read (issue #766's audit)",
+			makefilePath)
+	}
+
+	if shellAt < rawAt {
+		t.Errorf("%s reads %s raw at byte %d, after its first $(shell ...) at byte %d (line %d): make exports a command-line variable to every $(shell ...) it runs while it parses, expanding its value to do so, so a value such as '/x$(shell touch <path>)' runs that shell before the deck-restart check refuses it - the value has to be read raw in the Makefile's first block, where LIMA_INSTANCE's is, so no make code in it runs at all (issue #766's audit, LOW)\nfirst $(shell ...):\n%s",
+			makefilePath, telemetrySwitchMakeVar, rawAt, shellAt, lineOf(body, shellAt), strings.TrimSpace(lineAt(body, shellAt)))
+	}
+}
+
+// TestMakeDeckRestartRunsNoShellCodeFromTheTelemetrySwitch pins the same finding where a maintainer sees it: a
+// DECK_TELEMETRY_SWITCH set on make's command line to make code that does something visible - here a $(shell touch)
+// that writes a marker inside the sandbox - must neither run that code nor be accepted, so the run writes no marker
+// and still stops with the refusal. The value arrives on the command line alone, not in the environment: a
+// command-line variable is what make exports on its own (issue #766's audit, LOW).
+func TestMakeDeckRestartRunsNoShellCodeFromTheTelemetrySwitch(t *testing.T) {
+	t.Parallel()
+
+	sb := newSandbox(t)
+	sb.useFakeSystemctl(t)
+
+	marker := filepath.Join(sb.root, "expanded")
+	value := "/x$(shell touch " + marker + ")"
+
+	stdout, stderr, err := runMake(t, []string{telemetrySwitchMakeVar + "=" + value, "deck-restart"}, sb.baseEnv())
+
+	// The marker is what the value's make code would leave behind: the run either ran it or did not, and an error
+	// reading the marker's place is no answer either way.
+	switch _, statErr := os.Stat(marker); {
+	case statErr == nil:
+		t.Errorf("make deck-restart with %s set on its command line to %q wrote the marker %s, so the value's $(shell touch) ran as make code: make hands a command-line variable to every $(shell ...) it runs while it parses, expanding the still-recursive value to do so, and %s is read raw only after all of them - a value of make code has to run nothing at all, which reading it raw in the Makefile's first block gives (issue #766's audit, LOW)\nstdout: %s\nstderr: %s",
+			telemetrySwitchMakeVar, value, marker, telemetrySwitchMakeVar, stdout, stderr)
+	case !errors.Is(statErr, fs.ErrNotExist):
+		t.Fatalf("stat %s: %v", marker, statErr)
+	}
+
+	if err == nil {
+		t.Errorf("make deck-restart with %s set on its command line to %q exited 0: its value is no absolute path of letters, digits and . _ - /, so it must be refused before any of the recipe's commands runs (issue #766's review and audit)\nstdout: %s\nstderr: %s",
+			telemetrySwitchMakeVar, value, stdout, stderr)
+	}
+
+	for _, want := range []string{deckTelemetrySwitchMarker, deckTelemetrySwitchRule} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("make deck-restart with %s set on its command line to %q does not say %q on stderr, so a maintainer cannot tell which variable to fix nor what a telemetry switch path may hold (issue #766's review and audit)\nstdout: %s\nstderr: %s",
+				telemetrySwitchMakeVar, value, want, stdout, stderr)
+		}
+	}
+
+	if recorded := sb.argvLogText(t); strings.Contains(recorded, "tool=") {
+		t.Errorf("make deck-restart with %s set on its command line to %q ran a command although it must refuse the value first: the reload and the restart of a refused run go nowhere, and a value that reached limactl is a value in the VM (issue #766's review and audit)\nrecorded commands:\n%s",
+			telemetrySwitchMakeVar, value, recorded)
+	}
+}
+
+// TestMakeDeckRestartRunsNoDirectoryAsTheTelemetrySwitch pins issue #766's directory finding: the recipe runs the
+// switch only while the path is executable, and `[ -x <path> ]` is true for a directory, so a value that names one
+// hands the VM's sh a directory to run - which fails, and the recipe then reports "the telemetry switch failed" for
+// a switch that does not exist. A directory is no switch: the run has to skip it silently and still reload the units
+// and restart dot-agent-deck.service, so a path that is no switch file at all costs the restart nothing (issue
+// #766's review).
+func TestMakeDeckRestartRunsNoDirectoryAsTheTelemetrySwitch(t *testing.T) {
+	t.Parallel()
+
+	sb := newSandbox(t)
+	sb.useFakeSystemctl(t)
+
+	switchPath := sb.telemetrySwitchPath()
+	if err := os.MkdirAll(switchPath, 0o700); err != nil {
+		t.Fatalf("create the directory %s: %v", switchPath, err)
+	}
+
+	stdout, stderr, err := runMake(t, []string{"deck-restart"}, sb.baseEnv())
+	if err != nil {
+		t.Fatalf("make deck-restart with %s naming the directory %s: %v\nstdout: %s\nstderr: %s",
+			telemetrySwitchMakeVar, switchPath, err, stdout, stderr)
+	}
+
+	if strings.Contains(stderr, deckTelemetrySwitchFailedMarker) {
+		t.Errorf("make deck-restart with %s naming the directory %s reports %q: the recipe runs the switch only when the path is executable, and `[ -x` is true for a directory, so the VM's sh was handed a directory to run and failed - a directory is no switch, so the run has to skip it as it skips a missing one, and the failure line is for a switch that ran and failed (issue #766's review)\nstdout: %s\nstderr: %s",
+			telemetrySwitchMakeVar, switchPath, deckTelemetrySwitchFailedMarker, stdout, stderr)
+	}
+
+	log := sb.argvLogText(t)
+
+	if calls := invocations(log, "telemetry-switch"); len(calls) != 0 {
+		t.Errorf("make deck-restart with %s naming the directory %s ran the switch %d time(s), want 0: a directory is no switch to run (issue #766's review)\nargv log:\n%s",
+			telemetrySwitchMakeVar, switchPath, len(calls), log)
+	}
+
+	var got []string
+
+	for _, args := range invocations(log, "systemctl") {
+		got = append(got, "systemctl "+strings.Join(args, " "))
+	}
+
+	want := []string{
+		"systemctl --user daemon-reload",
+		"systemctl --user restart dot-agent-deck.service",
+	}
+
+	if !slices.Equal(want, got) {
+		t.Errorf("make deck-restart with %s naming the directory %s asks the VM's user manager for %v, want %v: a path that is no switch file must cost the run nothing - the units are reloaded and the daemon restarts, or a maintainer whose DECK_TELEMETRY_SWITCH names a directory never gets the new environment (issue #766's review)\nargv log:\n%s",
+			telemetrySwitchMakeVar, switchPath, got, want, log)
+	}
+}
+
+// deckTelemetrySwitchFailedMarker is what the deck-restart recipe says when the switch it ran failed: the line a run
+// whose path is no switch at all may not print, because nothing failed (issue #766's review).
+const deckTelemetrySwitchFailedMarker = "the telemetry switch failed"
+
+// firstShellCall returns where in a Makefile's text the first $(shell ...) of a line that is no comment starts, and
+// -1 when the file runs none. A commented mention runs nothing, and the Makefile's header explains the rule in
+// three of them, so a check that matched the text alone would refuse a file whose first real call comes much later
+// (issue #766's audit).
+func firstShellCall(body string) int {
+	offset := 0
+
+	for _, line := range strings.SplitAfter(body, "\n") {
+		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") {
+			if at := strings.Index(line, "$(shell"); at >= 0 {
+				return offset + at
+			}
+		}
+
+		offset += len(line)
+	}
+
+	return -1
+}
+
+// lineOf returns the 1-based number of the line that holds the byte at, for a message that names where the first
+// $(shell ...) is (issue #766's audit).
+func lineOf(body string, at int) int {
+	return strings.Count(body[:min(at, len(body))], "\n") + 1
+}
+
+// lineAt returns the text of the line that holds the byte at, for the same message.
+func lineAt(body string, at int) string {
+	start := strings.LastIndex(body[:min(at, len(body))], "\n") + 1
+
+	rest := body[start:]
+	if end := strings.Index(rest, "\n"); end >= 0 {
+		return rest[:end]
+	}
+
+	return rest
 }
 
 // TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart pins the other half of decision 4: make deck-restart is
