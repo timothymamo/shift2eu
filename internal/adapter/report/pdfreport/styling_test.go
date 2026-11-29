@@ -159,10 +159,10 @@ func TestPaletteIsTheIntegerConversion(t *testing.T) {
 type stylingVariant struct {
 	name   string
 	render func(tb testing.TB) []byte
-	// placement says the fixture holds both a results section and Resource
-	// details, the two headings the contact banner's placement is measured
-	// between; an empty report holds neither.
-	placement bool
+	// single says the fixture is a single-target report, not a comparison: it
+	// holds the Resource details section the contact banner follows and the How
+	// section the banner precedes.
+	single bool
 }
 
 // stylingVariants returns the ten milestone-1 fixtures, rendered the way the
@@ -172,8 +172,8 @@ func stylingVariants() []stylingVariant {
 
 	return []stylingVariant{
 		{
-			name:      "report with estimates on",
-			placement: true,
+			name:   "report with estimates on",
+			single: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -181,8 +181,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:      "report with estimates off",
-			placement: true,
+			name:   "report with estimates off",
+			single: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -190,8 +190,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:      "report with a region chosen",
-			placement: true,
+			name:   "report with a region chosen",
+			single: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -199,8 +199,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:      "report with workloads",
-			placement: true,
+			name:   "report with workloads",
+			single: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -210,7 +210,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "empty report",
+			name:   "empty report",
+			single: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -221,7 +222,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "long report",
+			name:   "long report",
+			single: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -231,7 +233,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "hostile report",
+			name:   "hostile report",
+			single: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -1071,33 +1074,6 @@ func assertBannerOnOnePage(tb testing.TB, banner pdfBanner) {
 	}
 }
 
-// resultsHeadings are the sections from Summary to Cost estimate (PRD,
-// Single-target report).
-var resultsHeadings = []string{"Summary", "Resources", "Required changes", "Blockers", "Workloads", "Cost estimate"}
-
-// lastResultsSection returns the index among the document's lines of the last of
-// the results headings it shows.
-func lastResultsSection(tb testing.TB, file *testPDF) int {
-	tb.Helper()
-
-	lines := file.lines()
-	last := -1
-
-	for _, heading := range resultsHeadings {
-		for index, line := range lines {
-			if squash(line.Text) == heading && index > last {
-				last = index
-			}
-		}
-	}
-
-	if last < 0 {
-		tb.Fatalf("the report holds none of the sections from Summary to Cost estimate")
-	}
-
-	return last
-}
-
 // bannerLine returns the index among the document's lines of the banner's first
 // line.
 func bannerLine(tb testing.TB, file *testPDF, banner pdfBanner) int {
@@ -1118,13 +1094,14 @@ func bannerLine(tb testing.TB, file *testPDF, banner pdfBanner) int {
 }
 
 // TestContactBannerPlacement pins where the banner sits: in a single-target
-// report after the last of the sections from Summary to Cost estimate and before
-// Resource details, and in a comparison after the Comparison section and before
-// the first per-target section.
+// report after Resource details and before How this report is worked out, and in
+// a comparison after the last target's Resource details and before How this
+// report is worked out, which follows every target. The banner once, whole and on
+// one page is TestContactBanner's check.
 //
 // Criterion (PRD #584 milestone 1b, Unit): the banner's placement, with and
-// without estimates, with --region, and for a comparison of two and of three
-// targets (PRD, Look, The contact banner, Where it sits).
+// without estimates, with --region, for a report with no resources and a long or
+// hostile one, and for a comparison of two and of three targets.
 func TestContactBannerPlacement(t *testing.T) {
 	t.Parallel()
 
@@ -1132,7 +1109,7 @@ func TestContactBannerPlacement(t *testing.T) {
 		t.Parallel()
 
 		for _, variant := range stylingVariants() {
-			if !variant.placement {
+			if !variant.single {
 				continue
 			}
 
@@ -1146,20 +1123,19 @@ func TestContactBannerPlacement(t *testing.T) {
 					t.Fatalf("the report holds no contact banner")
 				}
 
-				at := bannerLine(t, file, banner)
 				lines := file.lines()
+				at := bannerLine(t, file, banner)
+				details := lastLine(t, lines, "Resource details")
+				how := assertLine(t, lines, "How this report is worked out")
 
-				last := lastResultsSection(t, file)
-				details := assertLine(t, lines, "Resource details")
-
-				if at <= last {
-					t.Errorf("the banner is on line %d of the document, at or before the last of the sections from Summary to Cost estimate (line %d): it follows them",
-						at, last)
+				if at <= details {
+					t.Errorf("the banner is on line %d of the document, at or before the Resource details heading (line %d): it follows Resource details",
+						at, details)
 				}
 
-				if at >= details {
-					t.Errorf("the banner is on line %d of the document, at or after the Resource details heading (line %d): it precedes Resource details",
-						at, details)
+				if at >= how {
+					t.Errorf("the banner is on line %d of the document, at or after the How this report is worked out heading (line %d): it precedes How",
+						at, how)
 				}
 			})
 		}
@@ -1193,31 +1169,29 @@ func TestContactBannerPlacement(t *testing.T) {
 				lines := file.lines()
 				at := bannerLine(t, file, banner)
 
-				comparison := assertLine(t, lines, "Comparison")
-				firstTarget := assertLine(t, lines, pdfreport.EscapeValue(c.Targets[0].Assessment.Target))
+				// The last target's Resource details is the end of the last target's
+				// section, and How this report is worked out follows every target.
+				details := lastLine(t, lines, "Resource details")
+				how := assertLine(t, lines, "How this report is worked out")
 
-				if at <= comparison {
-					t.Errorf("the banner is on line %d of the comparison, at or before the Comparison heading (line %d)",
-						at, comparison)
+				if at <= details {
+					t.Errorf("the banner is on line %d of the comparison, at or before the last target's Resource details heading (line %d): it follows every target's section",
+						at, details)
 				}
 
-				if at >= firstTarget {
-					t.Errorf("the banner is on line %d of the comparison, at or after the first per-target section (line %d): it precedes every per-target section",
-						at, firstTarget)
+				if at >= how {
+					t.Errorf("the banner is on line %d of the comparison, at or after the How this report is worked out heading (line %d): it precedes How",
+						at, how)
 				}
 
-				// Nothing of the Comparison section's own tables stands after the
-				// banner: the banner follows the section whole.
-				for index := at + 1; index < firstTarget; index++ {
-					if isPageFurniture(file, lines[index]) {
-						continue
-					}
-
-					if !bannerLineHolds(banner, lines[index]) {
-						t.Errorf("the line %q stands after the banner but before the first per-target section (line %d), so the banner is not after the Comparison section",
-							squash(lines[index].Text), index)
-
-						break
+				// Every target's section ends before the banner: the last line of
+				// each target's own section, its Resource details, stands on it or
+				// before it.
+				for _, target := range c.Targets {
+					heading := assertLine(t, lines, pdfreport.EscapeValue(target.Assessment.Target))
+					if heading >= at {
+						t.Errorf("the target %s's section starts on line %d, at or after the banner (line %d): the banner follows every target's section",
+							shortened(pdfreport.EscapeValue(target.Assessment.Target)), heading, at)
 					}
 				}
 			})
@@ -1225,19 +1199,30 @@ func TestContactBannerPlacement(t *testing.T) {
 	})
 }
 
-// bannerLineHolds reports whether one of the banner's runs is drawn on the line.
-func bannerLineHolds(banner pdfBanner, line pdfLine) bool {
-	for _, run := range banner.Runs {
-		if run.Page != line.Page || strings.TrimSpace(run.Text) == "" {
-			continue
-		}
+// lastLine returns the index among the lines of the last line holding want, and
+// fails the test when the document holds none: a comparison's section headings
+// repeat once per target, and the last one is the last target's.
+func lastLine(tb testing.TB, lines []pdfLine, want string) int {
+	tb.Helper()
 
-		if strings.Contains(squash(line.Text), squash(run.Text)) {
-			return true
+	found := -1
+
+	for index, line := range lines {
+		if squash(line.Text) == squash(want) {
+			found = index
 		}
 	}
 
-	return false
+	if found < 0 {
+		rendered := make([]string, 0, len(lines))
+		for _, line := range lines {
+			rendered = append(rendered, squash(line.Text))
+		}
+
+		tb.Fatalf("the PDF holds no line %q; its lines are:\n%s", want, strings.Join(rendered, "\n"))
+	}
+
+	return found
 }
 
 // isPageFurniture reports whether the line is one of its page's furniture lines:
@@ -1262,6 +1247,12 @@ func isPageFurniture(file *testPDF, line pdfLine) bool {
 // never split: a report whose content is filled so the banner would straddle a
 // page break shows it whole on the next page.
 //
+// The sweep counts the steps that reached the break, not the steps whose banner
+// merely starts a page: a step counts when the banner stands on the page after
+// the last body line before it, and the page before it left more room under that
+// line than nothing and less than the banner is tall, so the banner is on the next
+// page because it did not fit in what was left of the page before.
+//
 // Criterion (PRD #584 milestone 1b, Unit): boxes across pages — the banner is
 // never split: when it does not fit in the space left, it moves whole to the next
 // page.
@@ -1284,23 +1275,59 @@ func TestContactBannerMovesWholeToTheNextPage(t *testing.T) {
 		// The banner is whole on one page in every case of the sweep.
 		assertBannerOnOnePage(t, banner)
 
-		// The banner follows the last section the report shows, Workloads here.
+		// The banner follows Resource details, the section it is placed after.
 		lines := file.lines()
-		workloads := assertLineWithin(t, lines, "Workloads", banner.Page)
+		at := bannerLine(t, file, banner)
 
-		if at := bannerLine(t, file, banner); at <= workloads {
-			t.Errorf("the report of %d resources draws the banner on line %d, at or before the Workloads heading (line %d)", step, at, workloads)
+		if details := lastLine(t, lines, "Resource details"); at <= details {
+			t.Errorf("the report of %d resources draws the banner on line %d, at or before the Resource details heading (line %d)",
+				step, at, details)
 		}
 
-		if linePage(t, lines, workloads) < banner.Page {
+		before := lastBodyLine(t, file, lines, at)
+		if before.Page == banner.Page {
+			continue
+		}
+
+		if before.Page+1 != banner.Page {
+			t.Errorf("the report of %d resources draws the banner on page %d, which does not follow page %d of the last body line before it",
+				step, banner.Page+1, before.Page+1)
+
+			continue
+		}
+
+		// The room page before the banner left under its last body line, from
+		// that line's baseline down to the body's foot, against the height of
+		// the banner's own band.
+		room, height := before.Y-pdfreport.BodyBottom(), banner.Fill.Rects[0].H
+		if room > 0 && room < height {
 			moved++
 		}
 	}
 
 	if moved == 0 {
-		t.Fatalf("no report of the sweep of %d resource counts moved the banner to a page after the last results section, so the sweep never reached the page break this test is about",
+		t.Fatalf("no report of the sweep of %d resource counts moved the banner to the page after its last body line with room left under that line and less than the banner's height, so the sweep never reached the page break this test is about",
 			bannerSweepCount)
 	}
+}
+
+// lastBodyLine returns the last body line before the line at index at: the line
+// the banner follows, passing over the page furniture the writer draws after a
+// page's body.
+func lastBodyLine(tb testing.TB, file *testPDF, lines []pdfLine, at int) pdfLine {
+	tb.Helper()
+
+	for index := at - 1; index >= 0; index-- {
+		if isPageFurniture(file, lines[index]) {
+			continue
+		}
+
+		return lines[index]
+	}
+
+	tb.Fatalf("the document draws no body line before line %d", at)
+
+	return pdfLine{}
 }
 
 // bannerSweepCount is how many resource counts the banner's page-break sweep
@@ -1309,45 +1336,263 @@ func TestContactBannerMovesWholeToTheNextPage(t *testing.T) {
 // above a page's bottom margin.
 const bannerSweepCount = 40
 
-// assertLineWithin returns the index among the lines of the last line holding want
-// up to the banner's page.
-func assertLineWithin(tb testing.TB, lines []pdfLine, want string, page int) int {
-	tb.Helper()
+// TestSummaryTilesAreTheFitsWithoutATotal pins the summary's tiles in every PDF,
+// a single-target report's and each comparison target's alike: the labels of the
+// tile row between a Summary heading and its Resources heading are the three
+// fits' and, with estimates, the estimate's, and no tile shows the resources in
+// total (PRD #584 milestone 1b, F2).
+func TestSummaryTilesAreTheFitsWithoutATotal(t *testing.T) {
+	t.Parallel()
 
-	found := -1
+	fits := []string{"Direct", "Partial", "None"}
 
-	for index, line := range lines {
-		if line.Page > page {
-			break
-		}
+	for _, variant := range stylingVariants() {
+		t.Run(variant.name, func(t *testing.T) {
+			t.Parallel()
 
-		if squash(line.Text) == squash(want) {
-			found = index
-		}
+			file := checkPDFStructure(t, variant.render(t))
+			lines := file.lines()
+
+			assertNotShown(t, file, "resources in total")
+
+			summaries := 0
+
+			for index, line := range lines {
+				if squash(line.Text) != "Summary" {
+					continue
+				}
+
+				summaries++
+
+				resources := assertLineAfter(t, lines, index, "Resources")
+
+				labels := tileLabels(runsBetween(file, lines, index, resources))
+				if !slices.Equal(labels, fits) && !slices.Equal(labels, append(slices.Clone(fits), "Estimate")) {
+					t.Errorf("the Summary heading on line %d draws the tile labels %q, want %q, or %q with estimates: one tile per fit and no total tile",
+						index, labels, fits, append(slices.Clone(fits), "Estimate"))
+				}
+			}
+
+			if summaries == 0 {
+				t.Fatalf("the report draws no Summary heading, so the sweep never reached a tile row")
+			}
+		})
 	}
-
-	if found < 0 {
-		rendered := make([]string, 0, len(lines))
-		for _, line := range lines {
-			rendered = append(rendered, squash(line.Text))
-		}
-
-		tb.Fatalf("the PDF holds no line %q on or before page %d; its lines are:\n%s",
-			want, page+1, strings.Join(rendered, "\n"))
-	}
-
-	return found
 }
 
-// linePage returns the page of the line at index among the document's lines.
-func linePage(tb testing.TB, lines []pdfLine, index int) int {
-	tb.Helper()
+// tileLabelWords are the words a summary tile's label is drawn as: one of the
+// three fits', the total's and the estimate's.
+var tileLabelWords = []string{"Direct", "Partial", "None", "Total", "Estimate"}
 
-	if index < 0 || index >= len(lines) {
-		tb.Fatalf("the document holds no line %d", index)
+// tileLabels returns the tile labels among the runs, in the order the writer drew
+// them: every run holding exactly one of tileLabelWords, which a figure and a
+// caption never do.
+func tileLabels(runs []pdfTextRun) []string {
+	var labels []string
+
+	for _, run := range runs {
+		if text := squash(run.Text); slices.Contains(tileLabelWords, text) {
+			labels = append(labels, text)
+		}
 	}
 
-	return lines[index].Page
+	return labels
+}
+
+// tileFigures returns the figures among the runs, in the order the writer drew
+// them: every run in Helvetica-Bold that is no tile label, which a tile's figure
+// alone is.
+func tileFigures(runs []pdfTextRun) []string {
+	var figures []string
+
+	for _, run := range runs {
+		if run.Font != "F2" || slices.Contains(tileLabelWords, squash(run.Text)) {
+			continue
+		}
+
+		figures = append(figures, squash(run.Text))
+	}
+
+	return figures
+}
+
+// TestHowStartsANewPage pins that the section "How this report is worked out"
+// starts a new page in every PDF, a single-target report's and a comparison's
+// alike: its heading is the first body line of its page, after the page's header
+// furniture (PRD #584 milestone 1b, F3).
+func TestHowStartsANewPage(t *testing.T) {
+	t.Parallel()
+
+	for _, variant := range stylingVariants() {
+		t.Run(variant.name, func(t *testing.T) {
+			t.Parallel()
+
+			file := checkPDFStructure(t, variant.render(t))
+			lines := file.lines()
+
+			how := assertLine(t, lines, "How this report is worked out")
+			page := lines[how].Page
+
+			for index, line := range lines {
+				if line.Page != page || isPageFurniture(file, line) {
+					continue
+				}
+
+				if index != how {
+					t.Errorf("page %d's body begins with the line %q (line %d), not with the How this report is worked out heading (line %d): the section starts a new page",
+						page+1, squash(line.Text), index, how)
+				}
+
+				break
+			}
+		})
+	}
+}
+
+// estimateDash is the figure the Estimate tile shows when estimates are on and
+// the report prices none of its resources: an em dash (U+2014), the dash the PDF
+// shows for an amount there is none of (PRD #584 milestone 1b, F4).
+const estimateDash = "\u2014"
+
+// TestSummaryEstimateTileWithoutAnAmount pins the Estimate tile of a report with
+// estimates on: the dash instead of an amount when no resource is priced, with
+// the caption "none of N estimated", and the amount with how many of how many
+// resources are priced for a partial total. No report shows "€0.00"
+// (PRD #584 milestone 1b, F4).
+func TestSummaryEstimateTileWithoutAnAmount(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		resources []inventory.Resource
+		estimated int
+	}{
+		{name: "no resource priced", resources: nonePricedResources(), estimated: 0},
+		{name: "some resources priced", resources: partlyPricedResources(), estimated: 1},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			a := assessment.AssessWith(newInventory(t, sourceName, test.resources), testutil.ReportCatalog(t),
+				assessment.Options{Estimate: true})
+
+			if a.Total == nil {
+				t.Fatalf("the assessment with estimates on holds no total")
+			}
+
+			if a.Total.Estimated != test.estimated {
+				t.Fatalf("the fixture's monthly total prices %d of %d resources, want %d: the fixture does not reach the case it is about",
+					a.Total.Estimated, a.Total.Resources, test.estimated)
+			}
+
+			file := checkPDFStructure(t, renderReport(t, a, analysis.ReportMeta{InventoryName: inventoryFileName}))
+
+			// No amount stands in the Summary when the report prices none of its
+			// resources; the estimate's breakdown in Resource details keeps its own
+			// zero parts, which are amounts of a resource it did not price.
+			if summary := sectionText(t, file, "Summary", "Resources"); strings.Contains(summary, "\u20ac0.00") {
+				t.Errorf("the Summary shows the amount €0.00; the section is:\n%s", summary)
+			}
+
+			figure, caption := estimateTileText(t, file)
+
+			if a.Total.Estimated == 0 {
+				if figure != estimateDash {
+					t.Errorf("the Estimate tile's figure is %q, want the dash %q: a report that prices none of its resources shows no amount",
+						figure, estimateDash)
+				}
+
+				if want := "none of " + strconv.Itoa(a.Total.Resources) + " estimated"; caption != want {
+					t.Errorf("the Estimate tile's caption is %q, want %q: it says how many resources the report priced",
+						caption, want)
+				}
+
+				return
+			}
+
+			if want := euros(a.Total.Monthly); figure != want {
+				t.Errorf("the Estimate tile's figure is %q, want the monthly total %q: a partial total keeps its amount",
+					figure, want)
+			}
+
+			if want := strconv.Itoa(a.Total.Estimated) + " of " + strconv.Itoa(a.Total.Resources) + " priced"; !strings.Contains(caption, want) {
+				t.Errorf("the Estimate tile's caption is %q, want it to say %q: a partial total says how many of how many are priced",
+					caption, want)
+			}
+		})
+	}
+}
+
+// estimateTileText returns the figure and the caption of the Estimate tile: the
+// runs inside the tile's outline, the figure's in Helvetica-Bold, the caption's
+// in Helvetica, the caption's lines joined with a space.
+func estimateTileText(tb testing.TB, file *testPDF) (string, string) {
+	tb.Helper()
+
+	for _, page := range file.pages {
+		for _, run := range page.runs {
+			if squash(run.Text) != "Estimate" {
+				continue
+			}
+
+			for _, shape := range page.shapes {
+				if shape.Op != "S" || len(shape.Rects) != 1 {
+					continue
+				}
+
+				tile := shape.Rects[0]
+				if run.X < tile.X || run.X > tile.X+tile.W || run.Y < tile.Y || run.Y > tile.Y+tile.H {
+					continue
+				}
+
+				return runsInTile(page, run, tile)
+			}
+		}
+	}
+
+	tb.Fatalf("the report draws no Estimate tile: no tile outline holds the label %q", "Estimate")
+
+	return "", ""
+}
+
+// runsInTile returns the figure and the caption of the tile outline tile on page:
+// every run inside the outline but the label, the figure in Helvetica-Bold and
+// the caption in Helvetica, each line of the caption a space apart.
+func runsInTile(page *pdfPage, label pdfTextRun, tile pdfRule) (string, string) {
+	var figure strings.Builder
+
+	var caption, line []string
+
+	baseline := -1
+
+	for _, run := range page.runs {
+		if run.X < tile.X || run.X > tile.X+tile.W || run.Y < tile.Y || run.Y > tile.Y+tile.H {
+			continue
+		}
+
+		if run.X == label.X && run.Y == label.Y {
+			continue
+		}
+
+		switch run.Font {
+		case "F2":
+			figure.WriteString(run.Text)
+		case "F1":
+			if baseline >= 0 && run.Y != baseline {
+				caption = append(caption, strings.Join(line, ""))
+				line = nil
+			}
+
+			baseline = run.Y
+			line = append(line, run.Text)
+		}
+	}
+
+	caption = append(caption, strings.Join(line, ""))
+
+	return figure.String(), strings.TrimSpace(strings.Join(caption, " "))
 }
 
 // blockerResources is an inventory whose every resource is blocked: a messaging
@@ -1474,7 +1719,7 @@ func lineIsInsideAFill(file *testPDF, line pdfLine, colour pdfRGB) bool {
 		}
 
 		rect := shape.Rects[0]
-		if rect.W != boxBodyWidth {
+		if _, boxWidth := boxBodyStart(); rect.W != boxWidth {
 			// A badge's fill, a box's left rule or a top rule: narrower than the
 			// box.
 			continue

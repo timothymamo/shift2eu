@@ -188,8 +188,10 @@ func TestLongHeadingKeepsItsShapeAndSize(t *testing.T) {
 }
 
 // TestLongHostileHeadingKeepsItsShapeAndSize pins the same four things for a long
-// heading made of hostile text, and that the file still parses with the test
-// reader: a heading's length is no reason for a value to become PDF syntax.
+// heading made of hostile text — its whole text in order, its own type size, its
+// kind's shape on every page its lines touch, and the same bytes for the same
+// document — and that the file still parses with the test reader: a heading's
+// length is no reason for a value to become PDF syntax.
 func TestLongHostileHeadingKeepsItsShapeAndSize(t *testing.T) {
 	t.Parallel()
 
@@ -925,11 +927,17 @@ func tallHeadingShapesOn(file *testPDF, page int, reference shortHeading, low, h
 
 // tallHeadingShortPage is the body height of TestTallHeadingFinishesOnAShortPage,
 // in points: one short of the room a page must have for a single line of the
-// sweep's per-target heading and the room kept under it, 0 for its --gold rule,
-// its 17 pt leading and keepWithHeading (36 pt). On such a page a heading's one
+// sweep's per-target heading and the room kept under it, read from the layout —
+// the heading's own leading and keepWithHeading, since the --gold rule at its left
+// stands beside its lines and adds nothing. On such a page a heading's one
 // remaining line is always one point short of the room it asks for, so a layout
 // that keeps asking for it never finishes.
-const tallHeadingShortPage = 17 + 36 - 1
+var tallHeadingShortPage = pdfreport.HeadingLeading(1) + pdfreport.KeepWithHeading() - 1
+
+// tallHeadingShortLeading is a body height shorter than one line of the heading:
+// on such a page the room left for a line never reaches the heading's leading, so
+// every page takes the one line document.tallHeading always draws.
+var tallHeadingShortLeading = pdfreport.HeadingLeading(1) - 1
 
 // tallHeadingShortPageLimit is how many pages TestTallHeadingFinishesOnAShortPage
 // lets the document draw before it reports the layout stuck: the sweep's heading
@@ -944,13 +952,40 @@ const tallHeadingShortPageLimit = 400
 //
 // The heading keeps its own size and shape whatever the page's geometry, and no
 // character of it is lost: the text the document draws is the heading's escaped
-// form and the block after it, once each and in order.
+// form and the block after it, once each and in order. A page the heading asks for
+// more room than it has takes the one line tallHeading always draws all the same,
+// and that line lands at the top of the page's body, its baseline the body's top
+// edge less the line's own size, whether or not its leading fits under it: only
+// the line's leading, never its ink, runs below the body's foot, and never below
+// the page.
 func TestTallHeadingFinishesOnAShortPage(t *testing.T) {
 	t.Parallel()
 
+	for _, test := range []struct {
+		name   string
+		height int
+	}{
+		{name: "one point short of a line and the room kept under it", height: tallHeadingShortPage},
+		{name: "a page shorter than one leading is tall", height: tallHeadingShortLeading},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			checkTallHeadingFinishes(t, test.height)
+		})
+	}
+}
+
+// checkTallHeadingFinishes draws the per-target heading and the body line after it
+// into a document whose body is height points tall, and pins that the layout
+// finishes, that the text is whole, and where the line a page shorter than the
+// heading's leading takes lands: at the top of the page's body.
+func checkTallHeadingFinishes(t *testing.T, height int) {
+	t.Helper()
+
 	heading := strings.Repeat(tallValueChunk, tallHeadingRepeatsFirst)
 
-	d := pdfreport.NewTestDocumentWithBody(tallHeadingShortPage)
+	d := pdfreport.NewTestDocumentWithBody(height)
 	d.StopAfterPages(tallHeadingShortPageLimit)
 
 	var panicked any
@@ -964,12 +999,15 @@ func TestTallHeadingFinishesOnAShortPage(t *testing.T) {
 
 	if panicked != nil {
 		t.Fatalf("a per-target heading of %d repeats on a page whose body is %d pt, one point short of a line of it (%d pt) and the room kept under it (%d pt), has still not finished after %d pages: the layout starts a page for each line it cannot draw and never stops, which freezes the site's tab that renders it: %v",
-			tallHeadingRepeatsFirst, tallHeadingShortPage, 17, 36, tallHeadingShortPageLimit, panicked)
+			tallHeadingRepeatsFirst, height, pdfreport.HeadingLeading(1), pdfreport.KeepWithHeading(),
+			tallHeadingShortPageLimit, panicked)
 	}
+
+	pages := d.Pages()
 
 	var drawn strings.Builder
 
-	for _, page := range d.Pages() {
+	for _, page := range pages {
 		for _, run := range page {
 			drawn.WriteString(run.Text)
 		}
@@ -979,7 +1017,28 @@ func TestTallHeadingFinishesOnAShortPage(t *testing.T) {
 
 	if got := drawn.String(); got != want {
 		t.Errorf("the document on a %d pt page draws %d characters, want the heading's %d and the block after it: %s",
-			tallHeadingShortPage, len(got), len(want), textDifference(want, got))
+			height, len(got), len(want), textDifference(want, got))
+	}
+
+	// The line a fresh page takes, however little room the page has, lands at
+	// the top of the page's body: its baseline is the body's top edge less its
+	// own size, the slot document.drawLineAt draws a line in. A page shorter than
+	// the heading's leading holds that one line and no other.
+	for index, page := range pages {
+		if len(page) == 0 {
+			t.Fatalf("page %d of the %d pt page's document draws no line", index+1, height)
+		}
+
+		first := page[0]
+		if want := pdfreport.BodyTop() - first.Size; first.Y != want {
+			t.Errorf("page %d draws the heading's first line on the baseline %d pt, want %d: a fresh page takes its line at the top of the body, however little room the page has",
+				index+1, first.Y, want)
+		}
+
+		if height < pdfreport.HeadingLeading(1) && len(page) > 1 {
+			t.Errorf("page %d of a page %d pt tall, shorter than the heading's %d pt leading, draws %d line(s), want the one line document.tallHeading always draws",
+				index+1, height, pdfreport.HeadingLeading(1), len(page))
+		}
 	}
 }
 

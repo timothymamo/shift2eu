@@ -30,15 +30,11 @@ import (
 const (
 	// chainHeadings is how many headings the test draws with no body line
 	// between them: four headings of two lines each, in any of the sweep's styles,
-	// hold several times keepWithHeading (36 pt), so the chain is what the block
-	// after it has to fit under.
+	// hold several times keepWithHeading, so the chain is what the block after it
+	// has to fit under.
 	chainHeadings = 4
 	// chainLines is how many lines each heading of the chain holds.
 	chainLines = 2
-	// headingLineChars is how many characters of a value one line of a
-	// block-size heading holds: Courier's fixed advance of 6 pt at 10 pt over
-	// the 495 pt content width, 82 characters.
-	headingLineChars = 82
 	// fillerLines is how many body lines the sweep draws before the chain: it
 	// walks the chain from just under the top of the page down to its foot. The
 	// sweep counts from one line, because a chain that starts at the very top of
@@ -594,33 +590,23 @@ func checkLayoutDrawsItsTextOnce(t *testing.T, style layoutHeadingStyle, filler,
 	}
 }
 
-// The block heading styles the sweep draws after its chain, in points (layout.go's
-// marginLeft, contentWidth, goldRuleWidth, bandBelow and headingRuleGap), and how
-// much of the heading's own text one of its lines holds: a value's Courier advance
-// is 0.6 of the type size over the content width, and a section heading's own word
-// is drawn in Helvetica-Bold at that size.
-const (
-	layoutHeadingLeft    = 50
-	layoutHeadingWidth   = 495
-	layoutGoldWidth      = 4
-	layoutValueSize      = 10
-	layoutValueLeading   = 13
-	layoutGoldSize       = 13
-	layoutGoldLeading    = 17
-	layoutBandSize       = 11
-	layoutBandLeading    = 14
-	layoutSectionSize    = 13
-	layoutSectionLeading = 17
-	// layoutGoldChars, layoutBandChars and layoutSectionChars are how many
-	// characters of each style's text one line holds: Courier's advance of 7.8 pt at
-	// 13 pt and 6.6 pt at 11 pt over the width a per-target heading's 10 pt gold rule
-	// offset or a Resource details ID heading's 4 pt band padding leaves of the 495 pt
-	// content width, and Helvetica-Bold's "x" at 13 pt, which a long word wraps
-	// between.
-	layoutGoldChars    = 62
-	layoutBandChars    = 74
-	layoutSectionChars = 68
-)
+// layoutHeadingChars returns how many characters of letter one line of a heading
+// in font at size holds over the report's content width, less indent points the
+// heading's shape stands its text in from the column's left edge (layout.go's
+// marginLeft, contentWidth, goldRuleOffset and bandPad). A heading's value wraps
+// at the boundaries of its escaped form, one character at a time, so the count
+// follows from the font's advance at that size and the column the heading draws
+// in, and it changes with either: a style's text is one character repeated.
+func layoutHeadingChars(font string, size, indent int, letter string) int {
+	width := (pdfreport.ContentWidth() - indent) * milli
+
+	chars := 1
+	for pdfreport.TextWidth(font, size, strings.Repeat(letter, chars+1)) <= width {
+		chars++
+	}
+
+	return chars
+}
 
 // layoutHeadingStyle is the style of the block heading the sweep draws after its
 // chain, and of the chain itself: the heading no page holds whole whose last
@@ -657,70 +643,79 @@ func (s layoutHeadingStyle) text(lines int) string {
 // it first, and the three headings whose kind the report marks with a shape — a
 // comparison's per-target heading with its --gold rule, a Resource details ID
 // heading on its --surface-2 band, and a section heading under its --ring rule
-// (PRD #584 milestone 1b, decision 6).
+// (PRD #584 milestone 1b, decision 6). Every value is the layout's own: the type
+// size and leading of the heading's level, the text's offset after its shape and
+// how many characters of its text one line holds.
 func layoutHeadingStyles() []layoutHeadingStyle {
+	width := pdfreport.ContentWidth()
+
+	valueSize, valueLeading := pdfreport.HeadingSize(3), pdfreport.HeadingLeading(3)
+	goldSize, goldLeading := pdfreport.HeadingSize(1), pdfreport.HeadingLeading(1)
+	bandSize, bandLeading := pdfreport.HeadingSize(2), pdfreport.HeadingLeading(2)
+	sectionSize, sectionLeading := pdfreport.HeadingSize(1), pdfreport.HeadingLeading(1)
+
 	return []layoutHeadingStyle{
 		{
 			name:    "a value heading without a shape",
 			font:    "F3",
-			size:    layoutValueSize,
-			leading: layoutValueLeading,
-			chars:   headingLineChars,
+			size:    valueSize,
+			leading: valueLeading,
+			chars:   layoutHeadingChars("F3", valueSize, 0, "a"),
 			letter:  "a",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.ValueHeading(3, text) },
 		},
 		{
 			name:    "a per-target heading with its gold rule",
 			font:    "F3",
-			size:    layoutGoldSize,
-			leading: layoutGoldLeading,
-			chars:   layoutGoldChars,
+			size:    goldSize,
+			leading: goldLeading,
+			chars:   layoutHeadingChars("F3", goldSize, pdfreport.GoldRuleOffset(), "g"),
 			letter:  "g",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.TargetHeading(text) },
 			shape: func(first, last pdfreport.TestRun) (pdfreport.TestShape, bool) {
 				// The gold rule stands at the heading's left, from the first line's
 				// slot top down to the last line's slot bottom.
-				top := first.Y + layoutGoldSize
-				bottom := last.Y + layoutGoldSize - layoutGoldLeading
+				top := first.Y + goldSize
+				bottom := last.Y + goldSize - goldLeading
 
 				return pdfreport.TestShape{Op: "f", Rects: []pdfreport.TestRect{
-					{X: layoutHeadingLeft, Y: bottom, W: layoutGoldWidth, H: top - bottom},
+					{X: pdfreport.MarginLeft(), Y: bottom, W: pdfreport.GoldRuleWidth(), H: top - bottom},
 				}}, true
 			},
 		},
 		{
 			name:    "a resource ID heading with its band",
 			font:    "F3",
-			size:    layoutBandSize,
-			leading: layoutBandLeading,
-			chars:   layoutBandChars,
+			size:    bandSize,
+			leading: bandLeading,
+			chars:   layoutHeadingChars("F3", bandSize, pdfreport.BandPad(), "b"),
 			letter:  "b",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.IDHeading(2, text) },
 			shape: func(first, last pdfreport.TestRun) (pdfreport.TestShape, bool) {
 				// The band lies behind the lines, from the first line's slot top down
 				// to the last line's slot bottom, and its foot reaches bandBelow under
 				// them.
-				top := first.Y + layoutBandSize
-				bottom := last.Y + layoutBandSize - layoutBandLeading - headingBandExtra
+				top := first.Y + bandSize
+				bottom := last.Y + bandSize - bandLeading - headingBandExtra
 
 				return pdfreport.TestShape{Op: "f", Rects: []pdfreport.TestRect{
-					{X: layoutHeadingLeft, Y: bottom, W: layoutHeadingWidth, H: top - bottom},
+					{X: pdfreport.MarginLeft(), Y: bottom, W: width, H: top - bottom},
 				}}, true
 			},
 		},
 		{
 			name:    "a section heading with its ring rule",
 			font:    "F2",
-			size:    layoutSectionSize,
-			leading: layoutSectionLeading,
-			chars:   layoutSectionChars,
+			size:    sectionSize,
+			leading: sectionLeading,
+			chars:   layoutHeadingChars("F2", sectionSize, 0, "x"),
 			letter:  "x",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.TitleHeading(1, text) },
 			shape: func(first, _ pdfreport.TestRun) (pdfreport.TestShape, bool) {
 				// The ring rule runs above the portion's first line, headingRuleGap
 				// over the line's own top.
 				return pdfreport.TestShape{Op: "S", Rects: []pdfreport.TestRect{
-					{X: layoutHeadingLeft, Y: first.Y + layoutSectionSize + headingRuleExtra, W: layoutHeadingWidth, H: 0},
+					{X: pdfreport.MarginLeft(), Y: first.Y + sectionSize + headingRuleExtra, W: width, H: 0},
 				}}, true
 			},
 		},
@@ -891,12 +886,12 @@ func boxItemText(index int) string {
 	return fmt.Sprintf("Box line %d.", index+1)
 }
 
-// The box's fill is the report's own content area (layout.go's marginLeft and
-// contentWidth), which the sweep's document draws the box across.
-const (
-	boxBodyLeft  = 50
-	boxBodyWidth = 495
-)
+// boxBodyStart returns the box's fill: the report's own content area, which the
+// sweep's document draws the box across (layout.go's marginLeft and
+// contentWidth).
+func boxBodyStart() (left, width int) {
+	return pdfreport.MarginLeft(), pdfreport.ContentWidth()
+}
 
 // TestLayoutKeepsABoxHeaderOffTheFootOfAPage pins the layout's box rule at the
 // level that can put a box's header at the foot of a page: a box's heading is
@@ -990,6 +985,8 @@ func isBoxRun(run pdfreport.TestRun) bool {
 // insideTheBoxFrame reports whether the run starts inside a fill of the box's
 // own width on the run's page.
 func insideTheBoxFrame(shapes []pdfreport.TestShape, run pdfreport.TestRun) bool {
+	boxBodyLeft, boxBodyWidth := boxBodyStart()
+
 	for _, shape := range shapes {
 		if shape.Op != "f" {
 			continue
@@ -1645,4 +1642,6 @@ func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 // isCaptionRun reports whether the run is one line of a tile's caption: the
 // report's own words in the furniture size, which a tile's label and figure, in
 // Helvetica-Bold, are not.
-func isCaptionRun(run pdfreport.TestRun) bool { return run.Font == "F1" && run.Size == 8 }
+func isCaptionRun(run pdfreport.TestRun) bool {
+	return run.Font == "F1" && run.Size == pdfreport.FurnitureSize()
+}

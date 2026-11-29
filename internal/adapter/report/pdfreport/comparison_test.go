@@ -17,7 +17,6 @@ import (
 	"github.com/timothymamo/shift2eu/internal/app/analysis"
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
 	"github.com/timothymamo/shift2eu/internal/domain/inventory"
-	"github.com/timothymamo/shift2eu/internal/domain/mapping"
 	"github.com/timothymamo/shift2eu/internal/testutil"
 )
 
@@ -89,27 +88,76 @@ func assertComparisonTitle(tb testing.TB, file *testPDF, c assessment.Comparison
 	}
 }
 
-// assertComparisonSections checks the order of a comparison's sections: the
-// comparison first, then one section per target in the comparison's order, then
-// How this report is worked out and About this report once, covering every
-// target.
+// assertComparisonSections checks the order of a comparison's sections: one
+// section per target, in the comparison's order, headed by its display name and
+// holding that target's single-target sections from Summary to Resource details
+// one level lower, then How this report is worked out and About this report once,
+// covering every target. The comparison combines no target: it has no section of
+// its own, no table with a column per target and no list of blockers on every
+// target (PRD #584 milestone 1b, F1).
 func assertComparisonSections(tb testing.TB, file *testPDF, c assessment.Comparison) {
 	tb.Helper()
 
-	wants := []string{"Comparison", "Summary", "Resources", "Blockers on every target"}
+	var wants []string
+
 	for _, target := range c.Targets {
-		wants = append(wants, pdfreport.EscapeValue(target.Assessment.Target))
+		wants = append(wants, pdfreport.EscapeValue(target.Assessment.Target),
+			"Summary", "Resources", "Required changes", "Blockers", "Resource details")
 	}
 
 	wants = append(wants, "How this report is worked out", "About this report")
 
 	assertOrder(tb, file, wants...)
+
+	// The title and the header facts name every target, and the facts do it
+	// before the first target's section.
+	lines := file.lines()
+	firstTarget := assertLine(tb, lines, pdfreport.EscapeValue(c.Targets[0].Assessment.Target))
+
+	for _, target := range c.Targets {
+		name := pdfreport.EscapeValue(target.Assessment.Target)
+		if !strings.Contains(squash(strings.Join(lineTexts(lines[:firstTarget]), " ")), squash("Catalog: "+name)) {
+			tb.Errorf("the header facts before the first target's section do not name the target %q on its catalog line", name)
+		}
+	}
+
+	// Nothing combines the targets: no section of its own, no column per
+	// target and no blockers on every target.
+	assertNotShown(tb, file, "Comparison", "Blockers on every target")
+
+	// How this report is worked out and About this report stand once, covering
+	// every target.
+	for _, heading := range []string{"How this report is worked out", "About this report"} {
+		count := 0
+
+		for _, line := range lines {
+			if squash(line.Text) == heading {
+				count++
+			}
+		}
+
+		if count != 1 {
+			tb.Errorf("the comparison draws the %q heading %d time(s), want once at the end of every target's section",
+				heading, count)
+		}
+	}
 }
 
-// TestReportComparisonText checks the text extracted from the comparison: the
-// summary table, the resources table with each target's fit and best offering,
-// the blockers on every target, each target's own sections with that target's
-// candidates, and About this report naming every target's snapshot.
+// lineTexts returns the text of the lines, one per line.
+func lineTexts(lines []pdfLine) []string {
+	texts := make([]string, 0, len(lines))
+
+	for _, line := range lines {
+		texts = append(texts, squash(line.Text))
+	}
+
+	return texts
+}
+
+// TestReportComparisonText checks the text extracted from the comparison: each
+// resource's ID and category, each target's own sections with that target's fits,
+// best offerings, candidates and blockers, and About this report naming every
+// target's snapshot.
 func TestReportComparisonText(t *testing.T) {
 	t.Parallel()
 
@@ -145,24 +193,10 @@ func TestReportComparisonText(t *testing.T) {
 		}
 	}
 
-	// The shared blockers: the resources blocked on every target, between the
-	// resources table and the per-target sections.
-	comparison := sectionText(t, file, "Comparison", c.Targets[0].Assessment.Target)
-	for _, blocker := range c.SharedBlockers {
-		if !strings.Contains(comparison, squash(blocker.ResourceID)) {
-			t.Errorf("the comparison does not name the shared blocker %q; the section is:\n%s",
-				blocker.ResourceID, comparison)
-		}
-
-		for _, target := range blocker.Targets {
-			for _, reason := range target.Reasons {
-				if !strings.Contains(comparison, squash(reason.String())) {
-					t.Errorf("the comparison does not give %q's reason on %q; the section is:\n%s",
-						blocker.ResourceID, target.Key, comparison)
-				}
-			}
-		}
-	}
+	// The comparison combines no target: no shared-blocker section, no table
+	// with a column per target and no summary of the targets (PRD #584
+	// milestone 1b, F1).
+	assertNotShown(t, file, "Blockers on every target")
 
 	// About this report once, covering every target: the version line, each
 	// target's source URL and retrieval date, and the options.
@@ -253,15 +287,13 @@ func TestReportComparisonErrors(t *testing.T) {
 	}
 }
 
-// TestComparisonSummaryPairsEachRowWithItsFit pins the comparison's summary
-// table row by row: each fit's row carries that fit's badge word and, in every
-// target's column, the number of that target's resources whose fit it is, and the
-// total row carries the plain word "total" with every resource counted.
-//
-// Each row takes its label from its own fit (report.go, fitCount and its label
-// method), so a row given another fit's count, an added row, or a reordering of
-// the rows must not leave a row labelled with a word its cells do not count.
-func TestComparisonSummaryPairsEachRowWithItsFit(t *testing.T) {
+// TestComparisonPerTargetSummary pins each target's own Summary section in a
+// comparison: the tiles between that target's Summary and Resources headings are
+// the three fits' and, with estimates, the estimate's, each target's row carries
+// that target's own counts, and no tile is a total. The comparison's combined
+// summary table, with a column per target and a total row, is gone (PRD #584
+// milestone 1b, F1 and F2).
+func TestComparisonPerTargetSummary(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -290,109 +322,125 @@ func TestComparisonSummaryPairsEachRowWithItsFit(t *testing.T) {
 			c := assessment.Compare(assessTargets(t, test.inventory, test.keys))
 			file := checkPDFStructure(t, renderComparison(t, c, meta))
 
-			assertComparisonSummary(t, file, c)
+			lines := file.lines()
+			from := 0
+
+			for _, target := range c.Targets {
+				heading := assertLineAfter(t, lines, from, pdfreport.EscapeValue(target.Assessment.Target))
+				summary := assertLineAfter(t, lines, heading, "Summary")
+				resources := assertLineAfter(t, lines, summary, "Resources")
+
+				assertTargetSummary(t, runsBetween(file, lines, summary, resources), target.Assessment)
+				assertTargetResourcesTable(t, file, lines, resources)
+
+				from = resources
+			}
+
+			assertNotShown(t, file, "resources in total")
 		})
 	}
 }
 
-// assertComparisonSummary checks every row of the comparison's summary table
-// against the targets' own assessments: the header names the fit column and every
-// target in the comparison's order, then one row per fit, then the total.
-func assertComparisonSummary(tb testing.TB, file *testPDF, c assessment.Comparison) {
+// assertTargetSummary checks one target's Summary tiles against that target's own
+// assessment: one tile per fit with that fit's count, then, with estimates, the
+// estimate's tile, and no tile of the resources in total.
+func assertTargetSummary(tb testing.TB, runs []pdfTextRun, a assessment.Assessment) {
 	tb.Helper()
 
-	rows := summaryRows(tb, file)
-
-	targets := make([]string, 0, len(c.Targets))
-	for _, target := range c.Targets {
-		targets = append(targets, pdfreport.EscapeValue(target.Assessment.Target))
+	want := []string{"Direct", "Partial", "None"}
+	if a.Total != nil {
+		want = append(want, "Estimate")
 	}
 
-	wantHeader := append([]string{"Fit"}, targets...)
-	if len(rows) == 0 {
-		tb.Fatalf("the comparison's summary draws no row, want the header %q", wantHeader)
+	if got := tileLabels(runs); !slices.Equal(got, want) {
+		tb.Errorf("the target %s's Summary draws the tile labels %q, want %q: one tile per fit, the estimate's with estimates, and no total",
+			a.Target, got, want)
 	}
 
-	if got := rowText(rows[0]); !slices.Equal(got, wantHeader) {
-		tb.Fatalf("the summary's header row reads %q, want %q", got, wantHeader)
+	counts := []struct{ fit, count string }{
+		{fit: "Direct", count: strconv.Itoa(a.Summary.Direct)},
+		{fit: "Partial", count: strconv.Itoa(a.Summary.Partial)},
+		{fit: "None", count: strconv.Itoa(a.Summary.None)},
 	}
 
-	want := []struct {
-		word    string
-		counted func(assessment.Verdict) bool
-	}{
-		{word: "Direct", counted: func(v assessment.Verdict) bool { return v.Fit == mapping.Direct }},
-		{word: "Partial", counted: func(v assessment.Verdict) bool { return v.Fit == mapping.Partial }},
-		{word: "None", counted: func(v assessment.Verdict) bool { return v.Fit == mapping.None }},
-		{word: "total", counted: func(assessment.Verdict) bool { return true }},
+	figures := tileFigures(runs)
+	if len(figures) < len(counts) {
+		tb.Fatalf("the target %s's Summary draws %d figure(s) %q, want one per fit: %d, %d and %d",
+			a.Target, len(figures), figures, a.Summary.Direct, a.Summary.Partial, a.Summary.None)
 	}
 
-	if got := len(rows) - 1; got != len(want) {
-		tb.Fatalf("the summary draws %d row(s) under its header, want %d: one per fit with its badge word, then the total row",
-			got, len(want))
-	}
-
-	for i, row := range want {
-		assertSummaryRow(tb, rows[i+1], row.word, assessmentCounts(c, row.counted))
+	for i, count := range counts {
+		if got := figures[i]; got != count.count {
+			tb.Errorf("the target %s's Summary draws the figure %q over its %s tile, want %q: each target's tiles count that target's resources",
+				a.Target, got, count.fit, count.count)
+		}
 	}
 }
 
-// assertSummaryRow checks one summary row: its label, then one count per target,
-// in the header's column order.
-func assertSummaryRow(tb testing.TB, row []pdfTextRun, label string, counts []string) {
-	tb.Helper()
+// runsBetween returns the runs of the baselines the lines after the line at from
+// up to the line at to draw, each baseline once and its runs in x order: a tile
+// row draws one tile's label, figure and caption before the next tile's, so a
+// baseline repeats among those lines and its runs are taken once.
+func runsBetween(file *testPDF, lines []pdfLine, from, to int) []pdfTextRun {
+	seen := make(map[[2]int]bool, to-from)
+	runs := make([]pdfTextRun, 0, to-from)
 
-	want := append([]string{label}, counts...)
-	if got := rowText(row); !slices.Equal(got, want) {
-		tb.Errorf("the summary row labelled %q reads %q, want %q: each row's label must name the fit whose counts its cells hold, one cell per target",
-			label, got, want)
-	}
-}
-
-// assessmentCounts returns, per target in the comparison's order, how many of
-// that target's verdicts counted passes, as the report writes a count.
-func assessmentCounts(c assessment.Comparison, counted func(assessment.Verdict) bool) []string {
-	counts := make([]string, 0, len(c.Targets))
-
-	for _, target := range c.Targets {
-		n := 0
-
-		for _, verdict := range target.Assessment.Verdicts {
-			if counted(verdict) {
-				n++
-			}
+	for index := from + 1; index < to; index++ {
+		baseline := [2]int{lines[index].Page, lines[index].Y}
+		if seen[baseline] {
+			continue
 		}
 
-		counts = append(counts, strconv.Itoa(n))
+		seen[baseline] = true
+		runs = append(runs, runsOn(file, lines[index].Page, lines[index].Y)...)
 	}
 
-	return counts
+	return runs
 }
 
-// summaryRows returns the rows of the comparison's summary table in the order the
-// report draws them, each row's runs in x order: the lines between the Summary
-// heading and the Resources heading.
-func summaryRows(tb testing.TB, file *testPDF) [][]pdfTextRun {
+// assertTargetResourcesTable checks that the table under a target's Resources
+// heading is a single-target report's own: its header row is the ID, the category,
+// the fit and the best offering, with no column per target, so the comparison
+// draws no resources table of its own (PRD #584 milestone 1b, F1).
+func assertTargetResourcesTable(tb testing.TB, file *testPDF, lines []pdfLine, resources int) {
 	tb.Helper()
 
-	lines := file.lines()
-	start := assertLine(tb, lines, "Summary")
-	stop := assertLine(tb, lines, "Resources")
-
-	if stop <= start {
-		tb.Fatalf("the Resources heading is not after the Summary heading")
+	if resources+1 >= len(lines) {
+		tb.Fatalf("the Resources heading on line %d is the document's last line", resources)
 	}
 
-	rows := make([][]pdfTextRun, 0, stop-start-1)
-	for _, line := range lines[start+1 : stop] {
-		rows = append(rows, runsOn(file, line.Page, line.Y))
+	header := lines[resources+1]
+
+	cells := make([]string, 0, 4)
+	for _, run := range runsOn(file, header.Page, header.Y) {
+		cells = append(cells, squash(run.Text))
 	}
 
-	return rows
+	want := []string{"ID", "Category", "Fit", "Best offering"}
+	if !slices.Equal(cells, want) {
+		tb.Errorf("the table under the Resources heading on line %d draws the header row %q, want %q: each target's own resources table, with no column per target",
+			resources, cells, want)
+	}
+}
+
+// assertLineAfter returns the index among the lines of the first line holding want
+// after the line at from.
+func assertLineAfter(tb testing.TB, lines []pdfLine, from int, want string) int {
+	tb.Helper()
+
+	for index := from + 1; index < len(lines); index++ {
+		if squash(lines[index].Text) == squash(want) {
+			return index
+		}
+	}
+
+	tb.Fatalf("the PDF holds no line %q after line %d; its lines are:\n%s", want, from, strings.Join(lineTexts(lines), "\n"))
+
+	return -1
 }
 
 // runsOn returns the runs one page draws on the baseline y, in x order: one table
-// row's cells.
+// row's cells, or one tile row's labels and figures.
 func runsOn(file *testPDF, page, y int) []pdfTextRun {
 	var runs []pdfTextRun
 
@@ -405,15 +453,4 @@ func runsOn(file *testPDF, page, y int) []pdfTextRun {
 	slices.SortStableFunc(runs, func(a, b pdfTextRun) int { return a.X - b.X })
 
 	return runs
-}
-
-// rowText returns one row's cells' text, in x order.
-func rowText(row []pdfTextRun) []string {
-	texts := make([]string, 0, len(row))
-
-	for _, run := range row {
-		texts = append(texts, squash(run.Text))
-	}
-
-	return texts
 }
