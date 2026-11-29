@@ -245,6 +245,15 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   version at its next start.
 - Turning it off is removing the key file and `make deck-restart`; deleting the data is deleting the
   environment in Honeycomb.
+- Milestone 2 (the per-run resource collector) changes no decision above, only adds a sender behind the same
+  switch: `dot-agent-deck-collector`, an asset of the deck's release on the deck's own pin `dotAgentDeckVersion`
+  (no pin of its own, so one Renovate bump moves both), checked against that release's `checksums.txt` like the
+  deck, with no signature check: the release has no signature file, and its build attestation needs a trusted
+  `gh` and a token at provisioning, as for the deck. A root-owned user unit runs it every 60 s (decision 8)
+  without `--send-worktree-paths`, `--all-users` or `--stdout`, against the loopback endpoint alone (an
+  environment file with no key), and the switch enables and starts it after `otelcol` is up and stops and
+  disables it whenever telemetry goes off or the switch fails. The trim adds `deck.worktree.path` and
+  `deck.run.uid`.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.
