@@ -88,27 +88,49 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
   refused) and after `find`'s `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test
   name holding `op` is allowed; `dev/lima.yaml` installs no `op`.
 - **The bypasses it refuses since issue #746.** Both agents now refuse a bare path with no argument
-  (`/usr/local/bin/op`), the command word split by empty quotes (`o''p ...`, `/usr/local/bin/o''p ...`,
-  `make check && o''p whoami`), `op` after a second `-exec` behind a first one's `\;` or `';'`
-  (`find . -exec true {} \; -exec op read x`) and `-exec env op ...`. pi's pattern reads the word as
-  `o`, at most two quotes, `p`, lets `find`'s branch run to the end of the line (so a `\;` no longer ends
-  it), and accepts the wrapper list of its command-start prefix after the predicate, so it also refuses
-  `-exec sh -c 'op ...'`, `-exec sudo op ...` and `-exec timeout 5 op ...`. Claude Code's new rules are
-  `Bash(o''p)`, `Bash(o''p *)`, `Bash(*/o''p)`, `Bash(*/o''p *)`, `Bash(*o''p *)`, `Bash(*-exec op *)`,
-  `Bash(*-execdir op *)`, `Bash(*-ok op *)`, `Bash(*-okdir op *)` and `Bash(*-exec env op *)`. Both sides
-  are pinned: the refused forms and the commands that must stay allowed (`opam`, `open`, `git log
+  (`/usr/local/bin/op`), `op` after a second `-exec` behind a first one's `\;` or `';'`
+  (`find . -exec true {} \; -exec op read x`) and `-exec env op ...`. They refuse a quoted spelling of the
+  word differently:
+  - Claude Code refuses the literal spellings `o''p`, `o""p`, `"op"` and `'op'`, each alone and followed by
+    arguments (`o''p whoami`, `"op" whoami`), and `o''p` behind a path or after other words
+    (`/usr/local/bin/o''p ...`, `make check && o''p whoami`). Its new rules are `Bash(o''p)`,
+    `Bash(o''p *)`, `Bash(*/o''p)`, `Bash(*/o''p *)`, `Bash(*o''p *)`, `Bash(o""p)`, `Bash(o""p *)`,
+    `Bash("op")`, `Bash("op" *)`, `Bash('op')`, `Bash('op' *)`, `Bash(*-exec op *)`,
+    `Bash(*-execdir op *)`, `Bash(*-ok op *)`, `Bash(*-okdir op *)` and `Bash(*-exec env op *)`.
+  - pi reads the word as `o`, then any mix of up to two quotes or backslashes, then `p` (`o''p`, `o"p`,
+    `o\p`, after an optional leading quote or backslash), lets `find`'s branch run to the end of the line (so
+    a `\;` no longer ends it), and accepts the wrapper list of its command-start prefix after the predicate,
+    so it also refuses `-exec o\p ...`, `-exec sh -c 'op ...'`, `-exec sudo op ...` and
+    `-exec timeout 5 op ...`.
+
+  Both sides are pinned: the refused forms and the commands that must stay allowed (`opam`, `open`, `git log
   --oneline`, `make stop`, `ls /usr/local/bin`, `grep -n op Makefile`, `./scripts/loop.sh`, a grep for
-  `'o''p'`, a find that runs `grep -l op` or `bash -n`).
-- **The bypasses it accepts.** Each refusal is a pattern over the command line, not a parser, and these
-  known forms stay allowed, because the widening that would refuse them refuses harmless work too:
-  - a variable holding `op` (`$CLI whoami`), in both agents: no pattern knows a variable's value, and
-    refusing `$NAME` in command position would refuse `$EDITOR file` and `"$(go env GOPATH)"/bin/...`;
-  - `-exec sh -c 'op ...'` in Claude Code: a glob that reaches the quoted word (`*-exec sh -c *op *`)
-    also refuses `find . -exec sh -c 'grep op f' \;`;
-  - `op` after a separator with no path (`cd /tmp && op whoami`) in Claude Code: a rule across words
-    (`* op *`) refuses `grep -n op Makefile`; pi refuses it;
-  - `-exec sudo op ...` and `-exec timeout 5 op ...` in Claude Code: a rule for a wrapper followed by any
-    words collides with `find . -exec timeout 5 grep op {} \;`.
+  `'o''p'` or `"op"`, a find that runs `grep -l op` or `bash -n`).
+- **The false refusals it accepts.** A refusal wider than the command costs harmless work, and these are
+  accepted, as each is rare and the agent can spell the work differently:
+  - pi reads a shell's or a wrapper's argument that holds the word `op` as the command, so it refuses
+    `find . -exec sh -c 'grep op f' \;` and `bash -c 'grep op f'` (pinned on purpose);
+  - Claude Code's `Bash(*/op)` also refuses a command that ends in a path named `op`
+    (`ls -l /usr/local/bin/op`), which pi allows;
+  - Claude Code's `Bash(*o''p *)` also refuses a quoted search such as `grep -rn "o''p " docs`.
+- **The bypasses it accepts.** Each refusal is a pattern over the command line, not a parser, and no glob
+  or regular expression can follow what a shell evaluates before it runs a word. So this class stays
+  allowed in both agents:
+  - more than two quotes inside the word (`o''''p`), ANSI-C quoting (`$'op'`), an expansion that yields the
+    word (`o$''p`, `{op,}`), a variable holding `op` (`$CLI whoami`) and a command substitution
+    (`$(echo op)`, backticks): refusing `$NAME` or `$(...)` in command position would refuse `$EDITOR file`
+    and `"$(go env GOPATH)"/bin/...`;
+  - in Claude Code also a backslash in the word (`\op`, `o\p`), which pi refuses.
+
+  Claude Code also leaves these known forms allowed, because the widening that would refuse them refuses
+  harmless work too:
+  - `-exec sh -c 'op ...'`: a glob that reaches the quoted word (`*-exec sh -c *op *`) would also refuse
+    `find . -exec sh -c 'grep op f' \;`, which Claude Code allows (pi refuses both, above);
+  - `op` after a separator with no path (`cd /tmp && op whoami`) is not covered by any rule's text (Claude
+    Code may split a compound command before it matches, which is not relied on): a rule across words
+    (`* op *`) would refuse `grep -n op Makefile`; pi refuses it;
+  - `-exec sudo op ...` and `-exec timeout 5 op ...`: a rule for a wrapper followed by any words collides
+    with `find . -exec timeout 5 grep op {} \;`.
 
   The deny entries are a second layer; the control is the VM's boundary: no `OP_*` variable enters the VM
   (the drops above) and the VM installs no `op`, so a command that gets past the patterns finds neither a
