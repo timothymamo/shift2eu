@@ -567,6 +567,71 @@ func TestMakeVMEnvMergeCountsAnOPLineItCannotName(t *testing.T) {
 	}
 }
 
+// TestMakeVMEnvReplaceWarnsNamelessOfAnOPLineItCannotName pins the same advice in the mode the default VM_ENV runs: a
+// replace drops the VM's whole daemon.env, and the OP_ read cannot name a line that assigns the OP_ variable after
+// another assignment (`export A=1 OP_X=y`). The line leaves the VM either way, so the run must still say to rotate the
+// service account's token - without a name, and without printing any part of the line, which may hold a credential
+// (issue #746, ADR 0052, PRD #730 M1, AC2 and AC8). No VM_ENV is given on the command line, so this is the default
+// replace a maintainer runs.
+func TestMakeVMEnvReplaceWarnsNamelessOfAnOPLineItCannotName(t *testing.T) {
+	t.Parallel()
+
+	// The stale line, spelled as a shell writes an export that also assigns another variable, with the obviously
+	// invented sentinel of the OP_ variable it assigns: no literal here is a credential (gosec G101, CLAUDE.md
+	// rule 3).
+	line := "export A=1 OP_X=" + sentinelValue("OP_X")
+
+	sb := newSandbox(t)
+	sb.seedDaemonEnvWith(t, line, "OPX_KEEP=keep", "MY_OP_KEEP=keep")
+
+	stdout, stderr, err := runMake(t, []string{"vm-env"}, sb.vmEnvEnv())
+	if err != nil {
+		t.Fatalf("make vm-env with the stale line %q in the VM's daemon.env: %v\nstdout: %s\nstderr: %s",
+			line, err, stdout, stderr)
+	}
+
+	body, readErr := os.ReadFile(sb.daemonEnvPath())
+	if readErr != nil {
+		t.Fatalf("read the VM's daemon.env after make vm-env: %v", readErr)
+	}
+
+	lines := sortedEnvLines(string(body))
+
+	// The replace wrote the credentials it names and none of the earlier file's lines, the stale one among them:
+	// the 1Password variable left the VM, which is what the advice is about.
+	for _, stale := range []string{line, "OPX_KEEP=keep", "MY_OP_KEEP=keep"} {
+		if slices.Contains(lines, stale) {
+			t.Errorf("the VM's daemon.env after make vm-env still holds %q (the lines it holds: %v): a replace writes the whole file from the credentials VM_ENV names, so no line of the earlier one survives (PRD #730 M1, AC2)",
+				stale, lines)
+		}
+	}
+
+	for _, name := range vmEnvDefaultNames(t) {
+		if want := name + "=" + fakeEnvValue(name); !slices.Contains(lines, want) {
+			t.Errorf("the VM's daemon.env after make vm-env holds no %s: a replace writes exactly the credentials the default VM_ENV names (PRD #730 M1, AC4). The lines it wrote: %v",
+				name, lines)
+		}
+	}
+
+	text := stdout + stderr
+
+	// The advice: a dropped line that spells an OP_ assignment may hold the service account's token, and a
+	// maintainer told nothing never rotates it (issue #746, ADR 0052).
+	if !strings.Contains(stderr, "rotate the service account's token") {
+		t.Errorf("make vm-env dropped the line %q, which spells an OP_ assignment, without the advice to rotate the service account's token: a 1Password variable sat where every agent in the VM could read it, and the warning must say what to do with it even when it cannot name it (PRD #730 M1, AC2, issue #746)\nstdout: %s\nstderr: %s",
+			line, stdout, stderr)
+	}
+
+	// No name, no fragment: naming the variable needs a read past the line's first `=`, where the rest of the
+	// line is a value that may hold a credential, so the run prints neither the name nor the value (ADR 0052, AC8).
+	if strings.Contains(text, "OP_X") {
+		t.Errorf("make vm-env's output prints OP_X, the name of the variable the dropped line assigns: the OP_ read stops at the line's first `=`, so a line of this shape is never named - and the name is a literal that mode could only reach past a value (PRD #730 M1, AC8, issue #746)\nstdout: %s\nstderr: %s",
+			stdout, stderr)
+	}
+
+	assertNoSecrets(t, "make vm-env's output", text, opSecrets())
+}
+
 // TestMakeVMEnvMergeNeverNamesAFragmentOfADroppedValue pins the OP_ read's other boundary: a line a shell wrote as
 // the continuation of a multi-line quoted value can read as an assignment of an OP_ variable although it is a piece of
 // the value the line above it opened. The merge drops it - it is no plain NAME=value assignment - and its warning
