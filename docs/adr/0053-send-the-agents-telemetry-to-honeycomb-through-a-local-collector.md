@@ -270,25 +270,50 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   `virtiofs` mount, which the default drops as nodev). The workspace's path holds the maintainer's user name, so
   no file holds it: provisioning writes it on every boot into a root-owned drop-in of the unit,
   `otelcol.service.d/workspace-mount.conf`, from the VM's one `virtiofs` mount, and removes the drop-in when
-  there is not exactly one with a plain path; the reference then resolves to an empty string, which no mount
-  matches, and `/` alone is scraped. A data-point statement sets `mountpoint` to the label `workspace` wherever
-  it is not `/`, before the `/(Users|home)/` backstop. About 95 to 125 points a scrape (four CPUs), 140,000 to
-  180,000 a day, inside the PRD's estimate. The Go build cache's share of `/` has no point of its own: it is
-  part of the root file system's `used` state, and `deck.worktree.disk.usage` counts the worktrees alone; a
-  signal for the cache is left to a later milestone. The unit's `/proc` is now the machine's: `ProcSubset=pid`
-  is gone, since it hides the system-wide `/proc` files the scrapers read through gopsutil (`stat`, `meminfo`,
-  `loadavg`, `vmstat`, `swaps`, `diskstats`, `net/dev`), and `ProtectProc=invisible` became `ProtectProc=default`,
-  since gopsutil lists the machine's partitions from `/proc/1/mountinfo` (PID 1's mount namespace, not the
-  unit's sandboxed one). `ptraceable` would not do: the unprivileged `otelcol` user, with no capabilities,
-  cannot ptrace root's PID 1, so `/proc/1` stays hidden under it as under `invisible` and `noaccess`. The cost:
-  the Collector can now read other processes' world-readable `/proc` entries, such as their command lines and
-  mount tables (never their `environ`, which stays owner-only); it sends none of them, as no `process` scraper
-  is configured and the trim drops the process attributes all the same. Every other line of the sandbox stays:
-  the user, the key file's `EnvironmentFile=` and `ConditionPathExists=`, `NoNewPrivileges=`, the system-call
-  filter, `UMask=`, the memory caps, `ProtectSystem=strict`, `ProtectHome=yes` and the three address families.
-  `AF_NETLINK` stays out: the configured scrapers read files only (`network` reads `/proc/net/dev` and, for
-  its connection counts, `/proc/net/tcp` and `tcp6`; `processes` reads `/proc/stat` and the `/proc/<pid>`
-  directories), and none lists interfaces through a netlink socket.
+  there is not exactly one with a plain path, or when that path lies under `/home`, `/root` or `/run/user`,
+  which `ProtectHome=yes` hides from the unit; the reference then resolves to an empty string, which no mount
+  matches, and `/` alone is scraped. A reload tells systemd about a written or removed drop-in but changes
+  nothing a running Collector already read, so both branches follow it with `systemctl try-restart
+  otelcol.service`, which restarts the unit only when it is active and so starts nothing on a VM without the
+  key file. Two data-point statements, before the `/(Users|home)/` backstop, set `mountpoint` to the label
+  `workspace` where it is set and not `/` (`attributes["mountpoint"] != nil and ... != "/"`: OTTL reads an
+  absent attribute as nil, and `nil != "/"` is true, so the unguarded form labelled every cpu, memory, agent
+  and per-run point `workspace`), and then `device` to `workspace` on those points, since the `virtiofs`
+  mount's device name is the workspace's path on the Mac. About 95 to 125 points a scrape (four CPUs), 140,000
+  to 180,000 a day, inside the PRD's estimate.
+
+  The Go build cache's size (M3.2) is a point of its own: the cache is part of the root file system's `used`
+  state, and `deck.worktree.disk.usage` counts the worktrees alone. Every five minutes the VM user's
+  `go-build-cache-size.timer` runs a oneshot service whose `ExecStart` is the root-owned
+  `/usr/local/lib/shift2eu/go-build-cache-size.sh` (units root-owned in `/etc/systemd/user`, like the
+  notifier's). The script measures `${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}` with `du -sb` (no
+  agent sets `GOCACHE`, so it is Go's default under the user manager's `HOME`, the cache the builds fill) and
+  posts one OTLP/HTTP JSON gauge, `go.build_cache.size`, unit `By`, with one data point holding the time and
+  the size and no attribute, to `http://127.0.0.1:4318/v1/metrics` alone, with `curl --max-time 10`. The
+  payload holds no path and no home directory, the script reads no key and sends no header but its content
+  type, and a Collector that is off or a cache that does not exist yet sends nothing and exits 0. The Collector
+  adds `host.name` and the trim as for every point: 288 data points a day, so the milestone's total stays
+  140,000 to 180,000 a day.
+
+  The unit's `/proc` is now the machine's system-wide files and no more: `ProcSubset=pid` is gone, since it
+  hides the system-wide `/proc` files the scrapers read through gopsutil (`stat`, `meminfo`, `loadavg`,
+  `vmstat`, `swaps`, `diskstats`, `net/dev`), and `ProtectProc=invisible` stays, so the process that holds the
+  ingest key sees no other process's `/proc` entry (its command line, mount table or status). `invisible`
+  also hides `/proc/1/mountinfo`, gopsutil's default mount table (PID 1's), so the unit sets
+  `Environment=HOST_PROC_MOUNTINFO=/proc/self/mountinfo`, the variable gopsutil reads that path from: the
+  unit's own mount table, which still holds `/` and the workspace mount (`ProtectSystem=strict` remounts them
+  read-only, it does not drop them). `default` or `ptraceable` would also have kept the scraper working, at the
+  cost of every other process's world-readable `/proc` entries. This is unverified until the first VM boot with
+  it: should the pinned Collector's gopsutil ignore the variable, the filesystem scraper fails, no filesystem
+  point arrives (the runbook's disk query shows nothing) and nothing leaks; the fix is then a decision of its
+  own. Every other line of the sandbox stays: the user, the key file's `EnvironmentFile=` and
+  `ConditionPathExists=`, `NoNewPrivileges=`, the system-call filter, `UMask=`, the memory caps,
+  `ProtectSystem=strict`, `ProtectHome=yes` and the three address families. `AF_NETLINK` stays out: the
+  configured scrapers read files only (`network` reads `/proc/net/dev` and, for its connection counts,
+  `/proc/net/tcp` and `tcp6` and also tries `/proc/<pid>/fd` to tie sockets to processes, which `invisible`
+  and the unprivileged user deny for every other user's process; it exports only each count's protocol and
+  state; `processes` reads `/proc/stat` and the `/proc/<pid>` directories it can see), and none lists
+  interfaces through a netlink socket.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.

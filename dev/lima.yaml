@@ -1730,6 +1730,68 @@ provision:
         done
       )
 
+      # The Go build cache's size point (PRD #646 M3.2, ADR 0053): every five minutes the VM user's
+      # go-build-cache-size.timer (enabled in the user step below) runs a root-owned script outside the workspace
+      # mount, which measures the cache with du and posts one OTLP/HTTP JSON gauge, go.build_cache.size in bytes,
+      # with one data point and no attribute, to the local Collector's loopback receiver. The Collector adds the
+      # fixed host name and sends it on with the machine metrics; the script holds no key and names no path in
+      # what it sends. The cache is the one the agents' Go commands fill: none of them sets GOCACHE (neither this
+      # template nor the agents' shells do), so it is Go's default ${XDG_CACHE_HOME:-$HOME/.cache}/go-build, and
+      # the user manager starts the service with the same HOME. A Collector that is off (no key file) or a cache
+      # that does not exist yet sends nothing and leaves the unit succeeded. Installed on every boot, like the
+      # telemetry switch: plumbing, not a security boundary, as the VM user has sudo.
+      (
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "${tmp}"' EXIT
+        cat >"${tmp}/go-build-cache-size.sh" <<'GOBUILDCACHESIZESH'
+      #!/bin/bash
+      # The Go build cache's size point (PRD #646 M3.2, ADR 0053), run by the VM user's go-build-cache-size.timer:
+      # one gauge, go.build_cache.size in bytes, posted to the local Collector's receiver. The payload carries the
+      # number and its time alone, never the cache's directory.
+      set -euo pipefail
+
+      cache="${GOCACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/go-build}"
+      if [ ! -d "${cache}" ]; then
+        exit 0
+      fi
+      size="$(du -sb -- "${cache}" 2>/dev/null | cut -f1 || true)"
+      case "${size}" in
+      '' | *[!0-9]*) exit 0 ;;
+      esac
+      now="$(date +%s%N)"
+
+      curl -fsS --max-time 10 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary "{\"resourceMetrics\":[{\"scopeMetrics\":[{\"metrics\":[{\"name\":\"go.build_cache.size\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"timeUnixNano\":\"${now}\",\"asInt\":\"${size}\"}]}}]}]}]}" http://127.0.0.1:4318/v1/metrics 2>/dev/null || true
+      exit 0
+      GOBUILDCACHESIZESH
+        cat >"${tmp}/go-build-cache-size.service" <<'GOBUILDCACHESIZESERVICE'
+      [Unit]
+      Description=shift2eu: measure the Go build cache's size and send it to the local Collector (PRD #646)
+
+      [Service]
+      Type=oneshot
+      Environment=PATH=/usr/bin:/bin
+      Nice=10
+      ExecStart=/usr/local/lib/shift2eu/go-build-cache-size.sh
+      GOBUILDCACHESIZESERVICE
+        cat >"${tmp}/go-build-cache-size.timer" <<'GOBUILDCACHESIZETIMER'
+      [Unit]
+      Description=shift2eu: run the Go build cache's size point every five minutes (PRD #646)
+
+      [Timer]
+      OnCalendar=*:0/5
+
+      [Install]
+      WantedBy=timers.target
+      GOBUILDCACHESIZETIMER
+        install -d -o root -g root -m 0755 /usr/local/lib/shift2eu /etc/systemd/user
+        install -o root -g root -m 0755 "${tmp}/go-build-cache-size.sh" /usr/local/lib/shift2eu/go-build-cache-size.sh.new
+        mv -f /usr/local/lib/shift2eu/go-build-cache-size.sh.new /usr/local/lib/shift2eu/go-build-cache-size.sh
+        install -o root -g root -m 0644 "${tmp}/go-build-cache-size.service" /etc/systemd/user/go-build-cache-size.service.new
+        mv -f /etc/systemd/user/go-build-cache-size.service.new /etc/systemd/user/go-build-cache-size.service
+        install -o root -g root -m 0644 "${tmp}/go-build-cache-size.timer" /etc/systemd/user/go-build-cache-size.timer.new
+        mv -f /etc/systemd/user/go-build-cache-size.timer.new /etc/systemd/user/go-build-cache-size.timer
+      )
+
       # The local OpenTelemetry Collector (PRD #646 milestone 1, ADR 0053): otelcol-contrib's release archive,
       # pinned by its SHA-256 above and checked before it is extracted, root-owned in /usr/local/bin like gh.
       # After the digest, the pinned cosign installed above checks the release's keyless signature: the
@@ -2067,7 +2129,8 @@ provision:
                   "delete_key(attributes, \"deck.run.uid\")",
                   "delete_key(attributes, \"host.name\")",
                   "delete_key(attributes, \"deployment.environment.name\")",
-                  "set(attributes[\"mountpoint\"], \"workspace\") where attributes[\"mountpoint\"] != \"/\"",
+                  "set(attributes[\"mountpoint\"], \"workspace\") where attributes[\"mountpoint\"] != nil and attributes[\"mountpoint\"] != \"/\"",
+                  "set(attributes[\"device\"], \"workspace\") where attributes[\"mountpoint\"] == \"workspace\"",
                   "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
                   "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
                 ]
@@ -2365,9 +2428,11 @@ provision:
       TELEMETRYSWITCH
         # The Collector's unit (ADR 0053). Its /proc is the machine's (PRD #646 M3): no ProcSubset=pid, which drops
         # the system-wide files the hostmetrics scrapers read (stat, meminfo, loadavg, vmstat, swaps, diskstats,
-        # net/dev), and ProtectProc=default, since invisible, noaccess and ptraceable all hide /proc/1 from the
-        # unprivileged otelcol user, and gopsutil lists the machine's mounts from /proc/1/mountinfo. It can now read
-        # other processes' world-readable /proc entries, such as their command lines; no process scraper sends them.
+        # net/dev), and ProtectProc=invisible, which hides every other process's /proc entries, so the unit that
+        # holds the ingest key cannot read another process's command line or environment. invisible also hides
+        # /proc/1/mountinfo, gopsutil's default mount table, so HOST_PROC_MOUNTINFO points it at the unit's own
+        # /proc/self/mountinfo, which holds / and the workspace mount all the same (unverified until the first
+        # boot: should gopsutil ignore the variable, the filesystem scraper fails and sends nothing).
         cat >"${tmp}/otelcol.service" <<'OTELCOLUNIT'
       [Unit]
       Description=shift2eu: the local OpenTelemetry Collector that sends the agents' telemetry to Honeycomb (PRD #646)
@@ -2405,7 +2470,8 @@ provision:
       SystemCallFilter=@system-service
       SystemCallArchitectures=native
       SystemCallErrorNumber=EPERM
-      ProtectProc=default
+      ProtectProc=invisible
+      Environment=HOST_PROC_MOUNTINFO=/proc/self/mountinfo
       UMask=0077
       MemoryMax=384M
       Environment=GOMEMLIMIT=230MiB
@@ -2473,24 +2539,30 @@ provision:
         # this root-owned drop-in sets it from the one virtiofs mount the VM has, the --mount-only workspace of
         # make vm-up (mounts: is empty above). It holds no secret and is never read from the key file. Written
         # on every boot, so a VM created from another workspace gets its own path. When there is not exactly
-        # one virtiofs mount, or its path holds a character outside [A-Za-z0-9._/-], the drop-in is removed:
-        # the reference then resolves to an empty mount point, which no mount matches strictly, so the scraper
-        # reads / alone and the Collector starts as before (the key file is still its one switch).
+        # one virtiofs mount, its path holds a character outside [A-Za-z0-9._/-] or it lies under /home, /root or
+        # /run/user (which ProtectHome=yes hides from the unit), the drop-in is removed: the reference then
+        # resolves to an empty mount point, which no mount matches strictly, so the scraper reads / alone and the
+        # Collector starts as before (the key file is still its one switch). A written or removed drop-in reaches
+        # a running Collector through try-restart, which starts nothing that is not running.
         workspace_mount="$(findmnt -rn -t virtiofs -o TARGET 2>/dev/null || true)"
         workspace_dropin=/etc/systemd/system/otelcol.service.d/workspace-mount.conf
-        if [ "$(printf '%s' "${workspace_mount}" | grep -c '')" = 1 ] && printf '%s\n' "${workspace_mount}" | grep -Eqx '/[A-Za-z0-9._/-]+'; then
+        if [ "$(printf '%s' "${workspace_mount}" | grep -c '')" = 1 ] &&
+          printf '%s\n' "${workspace_mount}" | grep -Eqx '/[A-Za-z0-9._/-]+' &&
+          ! printf '%s\n' "${workspace_mount}" | grep -Eq '^/(home|root|run/user)/'; then
           printf '[Service]\nEnvironment=SHIFT2EU_WORKSPACE_MOUNT=%s\n' "${workspace_mount}" >"${tmp}/workspace-mount.conf"
           if ! cmp -s "${tmp}/workspace-mount.conf" "${workspace_dropin}"; then
             install -d -o root -g root -m 0755 /etc/systemd/system/otelcol.service.d
             install -o root -g root -m 0644 "${tmp}/workspace-mount.conf" "${workspace_dropin}.new"
             mv -f "${workspace_dropin}.new" "${workspace_dropin}"
             systemctl daemon-reload
+            systemctl try-restart otelcol.service
           fi
         else
-          echo >&2 "otelcol: found no single virtiofs workspace mount with a plain path; the hostmetrics filesystem scraper reads / alone"
-          if [ -e /etc/systemd/system/otelcol.service.d/workspace-mount.conf ]; then
-            rm -f /etc/systemd/system/otelcol.service.d/workspace-mount.conf
+          echo >&2 "otelcol: found no single virtiofs workspace mount with a plain path outside the home directories; the hostmetrics filesystem scraper reads / alone"
+          if [ -e "${workspace_dropin}" ]; then
+            rm -f "${workspace_dropin}"
             systemctl daemon-reload
+            systemctl try-restart otelcol.service
           fi
         fi
         systemctl enable otelcol.service
@@ -2739,6 +2811,10 @@ provision:
       # Notifications stay off until the maintainer runs notify.sh on, so the timer's sends do nothing until then.
       systemctl --user daemon-reload
       systemctl --user enable --now shift2eu-notify.timer
+
+      # The Go build cache's size point (PRD #646 M3.2, ADR 0053): the system step above installs the root-owned
+      # script and units; the timer's sends reach nothing until the telemetry switch starts the Collector.
+      systemctl --user enable --now go-build-cache-size.timer
 
       # The telemetry switch (PRD #646 decision 4, ADR 0053), the root-owned copy the system step installed: with
       # /etc/shift2eu/otelcol.env in place it starts otelcol and writes the daemon's telemetry.conf drop-in, without
