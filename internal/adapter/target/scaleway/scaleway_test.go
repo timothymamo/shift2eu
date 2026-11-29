@@ -143,9 +143,9 @@ func TestCatalogSnapshotHeader(t *testing.T) {
 // include no storage prices the storage beyond the plan, every price is a positive
 // monthly amount in EUR, and every offering available in the default region can be
 // priced there, so an estimate for that region never borrows another region's price
-// and never reads a missing price as zero. leftOut names the offerings the coverage
-// rules below are waived for, with the reason, because Scaleway publishes no price
-// for them.
+// and never reads a missing price as zero. noStoragePrice names the offerings the
+// two storage-price rules below are waived for, with the reason, because Scaleway
+// publishes no storage price for them; the plan rule holds for every offering.
 func TestCatalogPlansAndPrices(t *testing.T) {
 	t.Parallel()
 
@@ -185,26 +185,25 @@ func TestCatalogPlansAndPrices(t *testing.T) {
 		taxonomy.MessagingKafka,
 	}
 
-	// leftOut exempts an offering from the two coverage rules, never from the
-	// price rules, and gives the reason. An entry is a finding to explain in this
-	// test and in SOURCES.md, not a way past a refresh.
+	// noStoragePrice exempts an offering from the two storage-price rules alone,
+	// never from the plan rule or the price rules, and gives the reason. An entry
+	// is a finding to explain in this test, not a way past a refresh.
 	// Redis bills no storage volume: its data lives on the node's local SSD,
 	// which the price page prices in no column, so the snapshot records no
 	// per-GiB storage price and the offering has none to cover the rule with. Its
-	// plans are pinned by TestNewCategoryOfferingsAndPrices, which is what makes
-	// the exemption harmless here.
-	leftOut := map[string]string{
+	// plans are still held to the plan rule below (issue #690).
+	noStoragePrice := map[string]string{
 		"Managed Database for Redis":         "Scaleway bills no storage volume for Redis: the local SSD is priced in no column",
 		"Managed Database for Redis Cluster": "Scaleway bills no storage volume for Redis: the local SSD is priced in no column",
 	}
 
 	for _, o := range cat.Offerings() {
-		reason, exempt := leftOut[o.Name]
+		reason, exempt := noStoragePrice[o.Name]
 		if exempt {
-			t.Logf("offering %s is left out of the plan and storage-price rules: %s", text.Quote(o.Name), reason)
+			t.Logf("offering %s is left out of the storage-price rules: %s", text.Quote(o.Name), reason)
 		}
 
-		if !exempt && servesAny(o, planCategories) && len(o.Plans) == 0 {
+		if servesAny(o, planCategories) && len(o.Plans) == 0 {
 			t.Errorf("offering %s serves a category priced by plan but lists no plan, want at least one",
 				text.Quote(o.Name))
 		}
