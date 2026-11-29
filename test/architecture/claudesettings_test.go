@@ -196,9 +196,15 @@ var claudeProjectEnvDeny = []string{
 	// dispatcher's sender reads, written by `make vm-notify-key`. A command that
 	// names the file, or the folder beside the deck's key directory, could print
 	// the pair and take the bot over, so both spellings are refused, as
-	// daemon.env's are above.
+	// daemon.env's are above. The folder's three rules name the folder as a word of
+	// its own - bare, followed by an argument, or with a file under it - and not the
+	// unit names the agents debug the notifier by, `systemctl --user status
+	// shift2eu-notify.timer` and `journalctl --user -u shift2eu-notify.service`
+	// among them, which read no value of the pair (issue #754).
 	"Bash(*telegram.env*)",
-	"Bash(*shift2eu-notify*)",
+	"Bash(*shift2eu-notify)",
+	"Bash(*shift2eu-notify *)",
+	"Bash(*shift2eu-notify/*)",
 	"Read(~/.config/shift2eu-notify/**)",
 	// The notifier's own files and curl's settings file: the sender the VM's timer runs is root-owned, so an
 	// agent that wrote the sender's settings or its secrets would change what the maintainer receives, and an
@@ -325,6 +331,45 @@ var claudeProjectEnvDeny = []string{
 	"Read(~/.config/dot-agent-deck/**)",
 }
 
+// claudeProjectSystemdDeny are the rules the project's settings file must hold for the notifier's systemd user
+// units (issue #754, ADR 0051): the timer runs the root-owned sender as the VM user, so any process running as that
+// user can change what the timer runs - a drop-in under `shift2eu-notify.service.d/`, an edited unit, another unit
+// of the same name - and run code where ~/.config/shift2eu-notify/telegram.env is readable. The patterns name the
+// notifier's own units under the user's unit directory, so writing another user unit or reading either one stays
+// allowed. The `Write` rule beside the `Edit` rule is not redundant: an Edit rule covers Edit and Write for
+// Claude Code's own matcher, but a file tool rule cannot be held to that from here, and the two rules are the file's
+// existing spelling of a path it denies.
+var claudeProjectSystemdDeny = []string{
+	"Edit(~/.config/systemd/user/shift2eu-notify*)",
+	"Write(~/.config/systemd/user/shift2eu-notify*)",
+}
+
+// TestProjectClaudeSettingsDeniesWritingTheNotifiersUnits pins the path half of issue #754's denial: a write or an
+// edit of the notifier's systemd user units, by the path the VM's timer reads them from, is refused, and no rule
+// that refuses one is handed back by permissions.allow.
+func TestProjectClaudeSettingsDeniesWritingTheNotifiersUnits(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	allow, deny := projectPermissionRules(t, doc)
+
+	for _, rule := range claudeProjectSystemdDeny {
+		if _, ok := deny[rule]; !ok {
+			t.Errorf("%s: permissions.deny does not hold %q, so a role can write the notifier's systemd user unit, or a drop-in beside it, and change what the VM's timer runs, where ~/.config/shift2eu-notify/telegram.env is readable (issue #754, CLAUDE.md rule 3)", claudeProjectSettingsPath, rule)
+		}
+
+		if _, ok := allow[rule]; ok {
+			t.Errorf("%s: permissions.allow holds %q, which permissions.deny refuses and must not be handed back (issue #754)", claudeProjectSettingsPath, rule)
+		}
+	}
+}
+
 // claudeProjectEnvDenyDead is the rule the settings file must not hold: a path
 // that starts with a single `/` is relative to the settings file's project root
 // in Claude Code, so `Read(/proc/*/environ)` never matches the real /proc and
@@ -366,11 +411,12 @@ func TestProjectClaudeSettingsDenyPrintingTheEnvironment(t *testing.T) {
 }
 
 // claudeProjectAllowedCommands are the commands the deny list must leave alone, and the ones a rule written for the
-// `op` of issue #746 has to tell from the CLI: a program whose name only starts with its two letters (`opam`,
-// `open`), a word that spells them inside a longer one (`oneline`, `stop`, `loop`, `operations`), a path that ends
-// in one of those (`ls /usr/local/bin`), the CLI's name as an option, a pattern or a test's name, and a find that
-// runs another command on what it walks. Refusing one of them stops the work CLAUDE.md rule 3's denial exists to
-// let happen, so none may match a rule.
+// `op` of issue #746 or the notifier's systemd user units of issue #754 has to tell from what it refuses: a program
+// whose name only starts with its two letters (`opam`, `open`), a word that spells them inside a longer one
+// (`oneline`, `stop`, `loop`, `operations`), a path that ends in one of those (`ls /usr/local/bin`), the CLI's name
+// as an option, a pattern or a test's name, a find that runs another command on what it walks, and the status and
+// the journal of the notifier's units, which run nothing and print no value. Refusing one of them stops the work
+// CLAUDE.md rule 3's denial exists to let happen, so none may match a rule.
 var claudeProjectAllowedCommands = []string{
 	"opam --version",
 	"open docs/dev-environment.md",
@@ -392,13 +438,24 @@ var claudeProjectAllowedCommands = []string{
 	"find . -name '*.go' -exec grep -l op {} \\;",
 	"find . -name '*.go' -exec gofumpt -l {} \\;",
 	"find . -exec bash -n {} \\;",
+	// The notifier's own two units, read the way a maintainer debugs them (issue #754): the status and the journal
+	// of the units, and the timer's next run, execute nothing and print no value, so a rule that refuses them
+	// stops the agents mid-task. They name a unit rather than the folder of the Telegram pair, which stays refused.
+	"systemctl --user status shift2eu-notify.timer",
+	"systemctl --user status shift2eu-notify.service",
+	"systemctl --user list-timers",
+	"journalctl --user -u shift2eu-notify.service",
+	"journalctl --user -u shift2eu-notify.timer -n 50 --no-pager",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
 // that splits its word or the command it sits behind: the first six are the spellings issue #746's review found
-// refused, and the last three are the ones the same review found refused by nothing - the word split by two double
+// refused, and the next three are the ones the same review found refused by nothing - the word split by two double
 // quotes, and the word quoted whole with a double or a single quote - each of which bash runs as `op` (ADR 0052,
-// CLAUDE.md rule 3).
+// CLAUDE.md rule 3). The last seven are the routes into the notifier's systemd user units (issue #754, ADR 0051):
+// the timer runs the root-owned sender as the VM user, so any process as that user can preload a library into the
+// user manager, edit the unit or write one of the same name or a drop-in, and run code where
+// ~/.config/shift2eu-notify/telegram.env is readable.
 var claudeProjectRefusedCommands = []string{
 	"/usr/local/bin/op",
 	"op whoami",
@@ -410,11 +467,19 @@ var claudeProjectRefusedCommands = []string{
 	`o""p whoami`,
 	`"op" whoami`,
 	`'op' whoami`,
+	// The routes into the notifier's units (issue #754): each changes what the VM's timer runs, so each is a way to
+	// run code where the Telegram pair is readable, whatever the verb in front of it.
+	"systemctl --user set-environment LD_PRELOAD=/tmp/x.so",
+	"systemctl --user import-environment LD_PRELOAD",
+	"systemctl --user edit shift2eu-notify.service",
+	"systemctl --user daemon-reload",
+	"cp x ~/.config/systemd/user/shift2eu-notify.service",
 }
 
-// TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widening issue #746 asks for: no
-// `Bash` rule of the project's settings file may reach a command of the table above, so a rule widened until it
-// refuses `make stop` or `./scripts/loop.sh` fails here instead of stopping the agents mid-task.
+// TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue
+// #754 ask for: no `Bash` rule of the project's settings file may reach a command of the table above, so a rule
+// widened until it refuses `make stop`, `./scripts/loop.sh` or `systemctl --user status shift2eu-notify.timer`
+// fails here instead of stopping the agents mid-task.
 //
 // Each rule is read as Claude Code reads it: a `Bash` rule is a whole-command pattern whose `*` matches any run of
 // characters and whose `?` one character, which is the reading the file's own rules are written for (`Bash(env)`
@@ -457,19 +522,19 @@ func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 					continue
 				}
 
-				t.Errorf("%s: the deny rule %q refuses the command %q, which reads no value of the environment and reaches no vault: a rule widened for the CLI of issue #746 must name the CLI's word alone, so this rule stops the agents' work (CLAUDE.md rule 3, issue #746)",
+				t.Errorf("%s: the deny rule %q refuses the command %q, which changes nothing about what the notifier's timer runs and reaches no vault: a rule widened for the CLI of issue #746 or the notifier's units of issue #754 must name what it refuses alone, so this rule stops the agents' work (CLAUDE.md rule 3, issue #746, issue #754)",
 					claudeProjectSettingsPath, rule, command)
 			}
 		})
 	}
 }
 
-// TestProjectClaudeSettingsRefusesTheOpSpellings pins the other side of the same table: each command above has to
-// match at least one `Bash` rule of permissions.deny, read with the same whole-command pattern as the allowed
-// commands are, so a rule that a later change narrows fails here instead of letting the vault back into a pane.
-// The settings file is read as a set of rules, not as a whole list: the file has other rules, and a command may be
-// refused by more than one of them, which is no failure.
-func TestProjectClaudeSettingsRefusesTheOpSpellings(t *testing.T) {
+// TestProjectClaudeSettingsRefusesTheUnwantedCommands pins the other side of the same table: each command above has
+// to match at least one `Bash` rule of permissions.deny, read with the same whole-command pattern as the allowed
+// commands are, so a rule that a later change narrows fails here instead of letting the vault, or the notifier's
+// timer, back into a pane. The settings file is read as a set of rules, not as a whole list: the file has other
+// rules, and a command may be refused by more than one of them, which is no failure.
+func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 	t.Parallel()
 
 	data := readRepositoryFile(t, claudeProjectSettingsPath)
@@ -508,7 +573,7 @@ func TestProjectClaudeSettingsRefusesTheOpSpellings(t *testing.T) {
 			}
 
 			if !matched {
-				t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs the 1Password CLI and so reaches every item of the vault (CLAUDE.md rule 3, issue #746)",
+				t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs the 1Password CLI or changes what the notifier's timer runs, and so reaches every item of the vault or the folder of the Telegram pair (CLAUDE.md rule 3, issue #746, issue #754)",
 					claudeProjectSettingsPath, command)
 			}
 		})

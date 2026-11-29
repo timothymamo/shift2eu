@@ -346,6 +346,107 @@ func TestPiEnvDenyExtensionRefusesTheAppTokenFolderOfFileTools(t *testing.T) {
 	}
 }
 
+// TestPiEnvDenyExtensionRefusesWritesOfTheNotifiersUnits pins the other half of issue #754's denial against pi's
+// file tools: the notifier's systemd user units are what the timer runs, and any process running as the VM user can
+// rewrite one, or write a drop-in beside it, so a `write` or an `edit` of any path naming them is refused. A read of
+// the unit and a write elsewhere stay allowed: the refusal is of changing what the timer runs, not of reading it,
+// and a rule that reached the repository's own dev/lima.yaml or an agent's scratch file would stop the work the
+// denial exists to let happen.
+func TestPiEnvDenyExtensionRefusesWritesOfTheNotifiersUnits(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	unitDir := filepath.Join(home, ".config", "systemd", "user")
+
+	unitFile := func(name string) string {
+		return filepath.Join(unitDir, name)
+	}
+
+	cases := []struct {
+		name    string
+		call    piToolCall
+		refused bool
+	}{
+		// Every spelling of the notifier's two units: the tilde path pi resolves against the home directory,
+		// the absolute path node resolves it to, and the drop-in directory the service reads beside the unit.
+		{
+			name:    "write the notifier's service unit by the tilde path",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user/shift2eu-notify.service", "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		{
+			name:    "write the notifier's service unit by its absolute path",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": unitFile("shift2eu-notify.service"), "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		{
+			name:    "edit the notifier's timer unit",
+			call:    piToolCall{ToolName: "edit", Input: map[string]string{"path": "~/.config/systemd/user/shift2eu-notify.timer", "oldText": "OnCalendar=*:0/5", "newText": "OnCalendar=*:0/1"}},
+			refused: true,
+		},
+		{
+			name:    "write a drop-in beside the notifier's service unit",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user/shift2eu-notify.service.d/override.conf", "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		// What the refusal must leave alone: reading the unit tells an agent what the timer runs and changes
+		// nothing, and the repository's own template is where the unit is edited.
+		{
+			name: "read the notifier's service unit",
+			call: piToolCall{ToolName: "read", Input: map[string]string{"path": "~/.config/systemd/user/shift2eu-notify.service"}},
+		},
+		{
+			name: "edit the template that writes the notifier's units",
+			call: piToolCall{ToolName: "edit", Input: map[string]string{"path": "dev/lima.yaml", "oldText": "Type=oneshot", "newText": "Type=oneshot"}},
+		},
+		{
+			name: "write a scratch file",
+			call: piToolCall{ToolName: "write", Input: map[string]string{"path": ".scratch/note.md", "content": "# note\n"}},
+		},
+	}
+
+	calls := make([]piToolCall, 0, len(cases))
+
+	for _, tc := range cases {
+		calls = append(calls, tc.call)
+	}
+
+	decisions := piRunToolCalls(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home, calls)
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			decision := decisions[i]
+
+			if decision.Thrown != "" {
+				t.Errorf("the extension's tool_call handler threw on %s of %q: %s. A handler that throws on a call refuses it for a reason nobody can act on, and the guard it stands for has not been shown to work (issue #754, CLAUDE.md rule 3)",
+					tc.call.ToolName, tc.call.Input, decision.Thrown)
+
+				return
+			}
+
+			if tc.refused {
+				if !decision.Blocked {
+					t.Errorf("the extension allows %s of %v, which writes one of the notifier's systemd user units or a drop-in beside it: the timer runs the installed sender with the VM user's manager environment, so a unit an agent wrote runs code where ~/.config/shift2eu-notify/telegram.env is readable, as a library preloaded into the manager does. A write or an edit of a path naming the units has to be refused as a write of the Telegram pair is (issue #754, ADR 0051, CLAUDE.md rule 3)",
+						tc.call.ToolName, tc.call.Input)
+				}
+
+				return
+			}
+
+			if decision.Blocked {
+				t.Errorf("the extension refuses %s of %v, which changes nothing about what the timer runs: reading a unit reveals no credential, and the template the VM's units are written from is the repository's own file, so a refusal here stops the agents' work (issue #754); it said: %s",
+					tc.call.ToolName, tc.call.Input, decision.Reason)
+			}
+		})
+	}
+}
+
 // piToolCallNode returns the node the tool-call cases run on, and skips with a
 // reason where the machine has none that strips TypeScript types: the extension is a
 // .ts file, and a node that cannot import it would fail every case for a reason that

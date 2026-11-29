@@ -696,7 +696,8 @@ func piFunctionBody(text, signature string) string {
 // TestPiEnvDenyListRefusesPrintingTheEnvironment pins what the patterns refuse:
 // every form here prints, or reads as a file, values CLAUDE.md rule 3 keeps out
 // of a pane, whatever the command does around it (a pipeline, a separator, a
-// subshell, an absolute path to the binary).
+// subshell, an absolute path to the binary), and the forms at the end of the
+// table change what the notifier's timer runs instead (issue #754).
 func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 	t.Parallel()
 
@@ -1029,6 +1030,19 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// reads the word - is refused, and ADR 0052 records that as a cost of the widened refusal the project
 		// accepts (issue #746, review round 1).
 		"find . -exec sh -c 'grep op f' \\;",
+		// The notifier's systemd user units (issue #754, ADR 0051): the timer runs the root-owned sender as the
+		// VM user, so any process running as that user can change what the timer runs - a library preloaded into
+		// the user manager, an edited unit, a unit or a drop-in of the same name in the user's unit directory, a
+		// reload - and run code where ~/.config/shift2eu-notify/telegram.env is readable. Each route is refused
+		// whatever the verb or the spelling in front of it.
+		"systemctl --user set-environment LD_PRELOAD=/tmp/x.so",
+		"systemctl --user set-environment PATH=/tmp/bin:/usr/bin:/bin",
+		"systemctl --user import-environment LD_PRELOAD",
+		"systemctl --user edit shift2eu-notify.service",
+		"systemctl --user edit shift2eu-notify.timer",
+		"systemctl --user daemon-reload",
+		"cp x ~/.config/systemd/user/shift2eu-notify.service",
+		"printf '[Service]\\nExecStart=/bin/true\\n' > ~/.config/systemd/user/shift2eu-notify.service.d/override.conf",
 	}
 
 	for _, command := range cases {
@@ -1036,17 +1050,18 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 			t.Parallel()
 
 			if matched := piEnvDenyMatches(patterns, command); len(matched) == 0 {
-				t.Errorf("no pattern of %s refuses the command %q, which prints values CLAUDE.md rule 3 keeps out of a pane (issue #540)", piEnvDenyListPath, command)
+				t.Errorf("no pattern of %s refuses the command %q, which prints a value CLAUDE.md rule 3 keeps out of a pane, or changes what the notifier's timer runs (issue #540, issue #754)", piEnvDenyListPath, command)
 			}
 		})
 	}
 }
 
 // TestPiEnvDenyListAllowsTheWork pins what the patterns must leave alone: each
-// command here reads no value of the environment, and a refusal of one of them
-// would stop the agents' work. `env VAR=value cmd` is the case the patterns have
-// to tell from bare `env`, and the assignments, options and arguments of `set`,
-// `export` and `go env` are the cases they have to tell from the printing forms.
+// command here reads no value of the environment and changes nothing about what
+// the notifier's timer runs, and a refusal of one of them would stop the agents'
+// work. `env VAR=value cmd` is the case the patterns have to tell from bare
+// `env`, and the assignments, options and arguments of `set`, `export` and
+// `go env` are the cases they have to tell from the printing forms.
 func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 	t.Parallel()
 
@@ -1211,6 +1226,15 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// of a sudo that names the workspace, or of /etc/shift2eu, must not reach them.
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && grep -n sudo dev/lima.yaml",
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && go test ./test/devenv",
+		// The notifier's own two units, read the way a maintainer debugs them (issue #754, ADR 0051): the status
+		// and the journal of the units, and the timer's next run, execute nothing and print no value of the
+		// environment, so refusing them would stop the work the denial of the timer's other systemd routes exists
+		// to let happen. They name a unit rather than the folder of the Telegram pair, which stays refused.
+		"systemctl --user status shift2eu-notify.timer",
+		"systemctl --user status shift2eu-notify.service",
+		"systemctl --user list-timers",
+		"journalctl --user -u shift2eu-notify.service",
+		"journalctl --user -u shift2eu-notify.timer -n 50 --no-pager",
 	}
 
 	for _, command := range cases {
@@ -1218,7 +1242,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 			t.Parallel()
 
 			for _, matched := range piEnvDenyMatches(patterns, command) {
-				t.Errorf("the pattern %q of %s refuses the command %q, which reads no value of the environment, so the refusal would stop the agents' work (issue #540)", matched, piEnvDenyListPath, command)
+				t.Errorf("the pattern %q of %s refuses the command %q, which reads no value of the environment and changes nothing about what the notifier's timer runs, so the refusal would stop the agents' work (issue #540, issue #754)", matched, piEnvDenyListPath, command)
 			}
 		})
 	}
