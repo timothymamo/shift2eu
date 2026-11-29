@@ -1760,7 +1760,9 @@ provision:
       esac
       now="$(date +%s%N)"
 
-      curl -fsS --max-time 10 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary "{\"resourceMetrics\":[{\"scopeMetrics\":[{\"metrics\":[{\"name\":\"go.build_cache.size\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"timeUnixNano\":\"${now}\",\"asInt\":\"${size}\"}]}}]}]}]}" http://127.0.0.1:4318/v1/metrics 2>/dev/null || true
+      # Isolated as the notifier's post() is (issue #743): no environment of the VM user's, no ~/.curlrc, no
+      # proxy, plain HTTP to the loopback and nothing else.
+      env -i PATH=/usr/bin:/bin LC_ALL=C curl --disable --noproxy '*' --proto =http -fsS --max-time 10 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary "{\"resourceMetrics\":[{\"scopeMetrics\":[{\"metrics\":[{\"name\":\"go.build_cache.size\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"timeUnixNano\":\"${now}\",\"asInt\":\"${size}\"}]}}]}]}]}" http://127.0.0.1:4318/v1/metrics 2>/dev/null || true
       exit 0
       GOBUILDCACHESIZESH
         cat >"${tmp}/go-build-cache-size.service" <<'GOBUILDCACHESIZESERVICE'
@@ -1771,6 +1773,8 @@ provision:
       Type=oneshot
       Environment=PATH=/usr/bin:/bin
       Nice=10
+      # ProtectSystem=, PrivateTmp= and RestrictAddressFamilies= need unprivileged user namespaces in a user manager, which Ubuntu restricts.
+      NoNewPrivileges=yes
       ExecStart=/usr/local/lib/shift2eu/go-build-cache-size.sh
       GOBUILDCACHESIZESERVICE
         cat >"${tmp}/go-build-cache-size.timer" <<'GOBUILDCACHESIZETIMER'
@@ -2539,15 +2543,18 @@ provision:
         # this root-owned drop-in sets it from the one virtiofs mount the VM has, the --mount-only workspace of
         # make vm-up (mounts: is empty above). It holds no secret and is never read from the key file. Written
         # on every boot, so a VM created from another workspace gets its own path. When there is not exactly
-        # one virtiofs mount, its path holds a character outside [A-Za-z0-9._/-] or it lies under /home, /root or
-        # /run/user (which ProtectHome=yes hides from the unit), the drop-in is removed: the reference then
-        # resolves to an empty mount point, which no mount matches strictly, so the scraper reads / alone and the
-        # Collector starts as before (the key file is still its one switch). A written or removed drop-in reaches
-        # a running Collector through try-restart, which starts nothing that is not running.
+        # one virtiofs mount, its path holds a character outside [A-Za-z0-9._/-] or a `.` or `..` segment, or it
+        # lies under /home, /root or /run/user (which ProtectHome=yes hides from the unit), the drop-in is removed:
+        # the reference then resolves to an empty mount point, which no mount matches strictly, so the scraper
+        # reads / alone and the Collector starts as before (the key file is still its one switch). A written or
+        # removed drop-in is only loaded here by daemon-reload: it reaches the Collector through the telemetry
+        # switch's restart, which runs after validate on every provision, so no restart here runs the Collector
+        # on a configuration this boot has not validated yet.
         workspace_mount="$(findmnt -rn -t virtiofs -o TARGET 2>/dev/null || true)"
         workspace_dropin=/etc/systemd/system/otelcol.service.d/workspace-mount.conf
         if [ "$(printf '%s' "${workspace_mount}" | grep -c '')" = 1 ] &&
           printf '%s\n' "${workspace_mount}" | grep -Eqx '/[A-Za-z0-9._/-]+' &&
+          ! printf '%s\n' "${workspace_mount}" | grep -Eq '(^|/)\.\.?(/|$)' &&
           ! printf '%s\n' "${workspace_mount}" | grep -Eq '^/(home|root|run/user)/'; then
           printf '[Service]\nEnvironment=SHIFT2EU_WORKSPACE_MOUNT=%s\n' "${workspace_mount}" >"${tmp}/workspace-mount.conf"
           if ! cmp -s "${tmp}/workspace-mount.conf" "${workspace_dropin}"; then
@@ -2555,14 +2562,12 @@ provision:
             install -o root -g root -m 0644 "${tmp}/workspace-mount.conf" "${workspace_dropin}.new"
             mv -f "${workspace_dropin}.new" "${workspace_dropin}"
             systemctl daemon-reload
-            systemctl try-restart otelcol.service
           fi
         else
           echo >&2 "otelcol: found no single virtiofs workspace mount with a plain path outside the home directories; the hostmetrics filesystem scraper reads / alone"
           if [ -e "${workspace_dropin}" ]; then
             rm -f "${workspace_dropin}"
             systemctl daemon-reload
-            systemctl try-restart otelcol.service
           fi
         fi
         systemctl enable otelcol.service

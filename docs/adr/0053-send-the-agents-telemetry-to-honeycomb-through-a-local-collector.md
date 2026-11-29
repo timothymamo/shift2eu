@@ -141,7 +141,7 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   allowed: the configured components (the OTLP receiver on a loopback TCP port, the `otlp_http` exporter over
   TCP, Go's own DNS resolver over UDP and TCP) list no network interfaces, and the components that do (the
   `hostmetrics` receiver, resource detection) are not configured; milestone 3's `hostmetrics` did not need it
-  back, and milestone 3 lifts the two `/proc` settings (below).
+  back, and milestone 3 lifts `ProcSubset=pid` and keeps `ProtectProc=invisible` (below).
   Memory is capped twice: `MemoryMax=384M` for the unit, `Environment=GOMEMLIMIT=230MiB` for Go's collector,
   and `memory_limiter`'s 256 MiB limit in between, so the Collector refuses data before the kernel kills it.
   It is enabled, so a VM that boots with the key file in place starts the Collector.
@@ -270,12 +270,13 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   `virtiofs` mount, which the default drops as nodev). The workspace's path holds the maintainer's user name, so
   no file holds it: provisioning writes it on every boot into a root-owned drop-in of the unit,
   `otelcol.service.d/workspace-mount.conf`, from the VM's one `virtiofs` mount, and removes the drop-in when
-  there is not exactly one with a plain path, or when that path lies under `/home`, `/root` or `/run/user`,
-  which `ProtectHome=yes` hides from the unit; the reference then resolves to an empty string, which no mount
-  matches, and `/` alone is scraped. A reload tells systemd about a written or removed drop-in but changes
-  nothing a running Collector already read, so both branches follow it with `systemctl try-restart
-  otelcol.service`, which restarts the unit only when it is active and so starts nothing on a VM without the
-  key file. Two data-point statements, before the `/(Users|home)/` backstop, set `mountpoint` to the label
+  there is not exactly one with a plain path (no `.` or `..` segment either), or when that path lies under
+  `/home`, `/root` or `/run/user`, which `ProtectHome=yes` hides from the unit; the reference then resolves to
+  an empty string, which no mount matches, and `/` alone is scraped. Both branches run `systemctl
+  daemon-reload` on a change and restart nothing: the drop-in reaches the Collector through the telemetry
+  switch's restart, which runs after `otelcol-contrib validate` on every provision. A restart in the block
+  would run the Collector on a configuration this boot has not validated yet, and under `set -e` a failing
+  one would abort the rest of the step. Two data-point statements, before the `/(Users|home)/` backstop, set `mountpoint` to the label
   `workspace` where it is set and not `/` (`attributes["mountpoint"] != nil and ... != "/"`: OTTL reads an
   absent attribute as nil, and `nil != "/"` is true, so the unguarded form labelled every cpu, memory, agent
   and per-run point `workspace`), and then `device` to `workspace` on those points, since the `virtiofs`
@@ -289,7 +290,11 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   notifier's). The script measures `${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}` with `du -sb` (no
   agent sets `GOCACHE`, so it is Go's default under the user manager's `HOME`, the cache the builds fill) and
   posts one OTLP/HTTP JSON gauge, `go.build_cache.size`, unit `By`, with one data point holding the time and
-  the size and no attribute, to `http://127.0.0.1:4318/v1/metrics` alone, with `curl --max-time 10`. The
+  the size and no attribute, to `http://127.0.0.1:4318/v1/metrics` alone, with a curl isolated as the
+  notifier's `post()` is (issue #743): `env -i PATH=/usr/bin:/bin LC_ALL=C curl --disable --noproxy '*'
+  --proto =http --max-time 10`, so no proxy or CA variable and no `~/.curlrc` of the VM user's reaches it. The
+  service sets `NoNewPrivileges=yes`, the one hardening a user manager applies without unprivileged user
+  namespaces, which Ubuntu restricts (so no `ProtectSystem=`, `PrivateTmp=` or `RestrictAddressFamilies=`). The
   payload holds no path and no home directory, the script reads no key and sends no header but its content
   type, and a Collector that is off or a cache that does not exist yet sends nothing and exits 0. The Collector
   adds `host.name` and the trim as for every point: 288 data points a day, so the milestone's total stays
@@ -302,7 +307,9 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   also hides `/proc/1/mountinfo`, gopsutil's default mount table (PID 1's), so the unit sets
   `Environment=HOST_PROC_MOUNTINFO=/proc/self/mountinfo`, the variable gopsutil reads that path from: the
   unit's own mount table, which still holds `/` and the workspace mount (`ProtectSystem=strict` remounts them
-  read-only, it does not drop them). `default` or `ptraceable` would also have kept the scraper working, at the
+  read-only, it does not drop them). The audit traced that gopsutil already falls back to `/proc/self` when
+  `/proc/1` is unreadable, so the variable is belt and braces: it names the table the scraper reads instead of
+  relying on that fallback. `default` or `ptraceable` would also have kept the scraper working, at the
   cost of every other process's world-readable `/proc` entries. This is unverified until the first VM boot with
   it: should the pinned Collector's gopsutil ignore the variable, the filesystem scraper fails, no filesystem
   point arrives (the runbook's disk query shows nothing) and nothing leaks; the fix is then a decision of its

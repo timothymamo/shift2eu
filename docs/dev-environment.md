@@ -3692,8 +3692,10 @@ mount. The workspace's path holds your user name, so the configuration names it 
 `${env:SHIFT2EU_WORKSPACE_MOUNT}`: provisioning sets that variable on every boot in the root-owned drop-in
 `/etc/systemd/system/otelcol.service.d/workspace-mount.conf`, from the VM's one `virtiofs` mount (no secret,
 never from the key file), and removes the drop-in when there is not exactly one such mount with a plain path
-outside `/home`, `/root` and `/run/user` (which the unit's `ProtectHome=yes` hides); the scraper then reads `/`
-alone. A written or removed drop-in reaches a running Collector through `systemctl try-restart`. Every workspace
+outside `/home`, `/root` and `/run/user` (which the unit's `ProtectHome=yes` hides) and with no `.` or `..`
+segment; the scraper then reads `/` alone. A written or removed drop-in is loaded by `systemctl daemon-reload`
+alone and reaches the Collector through the telemetry switch's restart, which runs after `otelcol-contrib
+validate` on every provision. Every workspace
 data point reaches Honeycomb with `mountpoint` = `workspace` and `device` = `workspace`, never the path. About
 95 to 125 points a scrape, so 140,000 to 180,000 data points a day.
 
@@ -3809,7 +3811,11 @@ systemctl --user start go-build-cache-size.service && systemctl --user is-failed
      `/Users/` or `/home/` (PASS: the workspace's points carry `mountpoint` = `workspace` and `device` =
      `workspace`, and a cpu or memory point carries no `mountpoint`);
    - the Go build cache's size: a `go.build_cache.size` point every five minutes with `host.name` =
-     `vm-shift2eu` and no other attribute (PASS).
+     `vm-shift2eu`, `deployment.environment.name` = `agents` and no other attribute (PASS);
+   - on the first boot with M3: `system.filesystem.usage` points with `mountpoint` = `/` (PASS when they
+     arrive, FAIL when none do). `/` may report `mode` = `ro`, since `ProtectSystem=strict` remounts it
+     read-only in the unit's view, or appear twice; note either, but judge only the points' presence, not
+     their `mode`.
 
    The disk query (PRD #646 M3.2), in the metrics dataset, over the last 7 days:
    - metric: `system.filesystem.usage`, MAX, grouped by `state`, as a line graph;
