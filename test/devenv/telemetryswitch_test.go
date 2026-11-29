@@ -1133,23 +1133,105 @@ func TestTelemetryContentSwitchesStayUnset(t *testing.T) {
 	}
 }
 
+// TestMakeDeckRestartRunsTheSandboxsTelemetrySwitch pins issue #766: make deck-restart runs the switch the
+// Makefile's TELEMETRY_SWITCH variable names, never the installed, root-owned copy at a path of its own. The tests
+// fake limactl, so a deck-restart run executes the VM's command on the machine the tests run on: while the recipe
+// named the installed path itself, the VM - where provisioning installs that switch - ran the real switch, whose
+// systemctl calls landed in a test that pins the reload and the restart alone, and CI, where the file is absent,
+// passed. The sandbox hands make a path inside the sandbox (baseEnv), so neither case depends on the machine any
+// more, and a test can put a switch of its own there to pin the switch branch.
+func TestMakeDeckRestartRunsTheSandboxsTelemetrySwitch(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// writeSwitch puts the fake switch at the path TELEMETRY_SWITCH names; without it, that path holds nothing,
+		// as it does in a VM provisioned before the switch existed.
+		writeSwitch bool
+		wantSwitch  int
+	}{
+		{name: "the sandbox's switch is there", writeSwitch: true, wantSwitch: 1},
+		{name: "the sandbox's switch is missing", writeSwitch: false, wantSwitch: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			sb := newSandbox(t)
+			sb.useFakeSystemctl(t)
+
+			switchPath := sb.telemetrySwitchPath()
+
+			if tc.writeSwitch {
+				switchPath = sb.writeFakeTelemetrySwitch(t)
+			}
+
+			stdout, stderr, err := runMake(t, []string{"deck-restart"}, sb.baseEnv())
+			if err != nil {
+				t.Fatalf("make deck-restart: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+			}
+
+			log := sb.argvLogText(t)
+
+			if calls := invocations(log, "telemetry-switch"); len(calls) != tc.wantSwitch {
+				t.Errorf("make deck-restart ran the switch %s names (%s) %d time(s), want %d: the recipe must run the switch that variable names, so the sandbox points it at a path of its own and no deck-restart test runs whatever the machine the tests run on has installed (issue #766)\nargv log:\n%s",
+					telemetrySwitchMakeVar, switchPath, len(calls), tc.wantSwitch, log)
+			}
+
+			// Whatever the switch branch did, the reload and the restart are the whole of what the user manager is
+			// asked for: the installed switch asks for more (it disables, enables and restarts the per-run resource
+			// collector too), so a run that reached it is caught here as well (issues #234 and #766).
+			var got []string
+
+			for _, args := range invocations(log, "systemctl") {
+				got = append(got, "systemctl "+strings.Join(args, " "))
+			}
+
+			want := []string{
+				"systemctl --user daemon-reload",
+				"systemctl --user restart dot-agent-deck.service",
+			}
+
+			if !slices.Equal(want, got) {
+				t.Errorf("make deck-restart asks the VM's user manager for %v, want %v: it runs the switch %s names and then reloads the units before it restarts dot-agent-deck.service, and the installed switch, which asks the user manager for more, never runs (issues #234 and #766)",
+					got, want, telemetrySwitchMakeVar)
+			}
+		})
+	}
+}
+
 // TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart pins the other half of decision 4: make deck-restart is
-// what applies a new key file or its removal, so its recipe runs the installed switch in the VM before it
-// restarts the daemon (and so every agent, which must not keep an old OTEL_* environment).
+// what applies a new key file or its removal, so its recipe runs the switch in the VM before it restarts the
+// daemon (and so every agent, which must not keep an old OTEL_* environment). The recipe reaches the switch through
+// the TELEMETRY_SWITCH variable alone, whose default is the installed copy: a path written into the recipe itself
+// would be a path no test can point inside its sandbox (issue #766).
 func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 	t.Parallel()
 
-	recipes := makeRecipes(t, readRepoFile(t, makefilePath))
+	body := readRepoFile(t, makefilePath)
+	recipes := makeRecipes(t, body)
 
 	recipe, ok := recipes["deck-restart"]
 	if !ok {
 		t.Fatalf("%s declares no deck-restart target, which PRD #646 decision 4 names as the step that applies the key file: %v", makefilePath, ok)
 	}
 
-	switchAt := strings.Index(recipe, otelcolInstalledSwitch)
-	if switchAt < 0 {
-		t.Fatalf("%s's deck-restart recipe runs no %s: the switch it runs is the installed, root-owned copy, which no agent can edit, never the workspace's dev/telemetry-switch.sh (PRD #646 decision 4):\n%s",
-			makefilePath, otelcolInstalledSwitch, recipe)
+	switchRef := "$(" + telemetrySwitchMakeVar + ")"
+
+	if !strings.Contains(recipe, switchRef) {
+		t.Fatalf("%s's deck-restart recipe runs no %s: the switch's path is the variable %s, whose default is the installed copy, so a test points it inside its sandbox instead of running whatever the machine it runs on has installed (PRD #646 decision 4, issue #766):\n%s",
+			makefilePath, switchRef, telemetrySwitchMakeVar, recipe)
+	}
+
+	if strings.Contains(recipe, otelcolInstalledSwitch) {
+		t.Errorf("%s's deck-restart recipe names %s itself: the recipe runs the switch %s names, so the installed path lives in that variable's default alone and a test that points the variable elsewhere never runs the installed copy (issue #766):\n%s",
+			makefilePath, otelcolInstalledSwitch, telemetrySwitchMakeVar, recipe)
+	}
+
+	if def, ok := makeVariable(body, telemetrySwitchMakeVar); !ok || def != otelcolInstalledSwitch {
+		t.Errorf("%s's default of %s is %q (declared: %t), want %q: the VM runs the installed, root-owned copy of %s, whose header says why (PRD #646 decision 4, ADR 0053)",
+			makefilePath, telemetrySwitchMakeVar, def, ok, otelcolInstalledSwitch, telemetrySwitchMakeVar)
 	}
 
 	restartAt := strings.Index(recipe, "restart dot-agent-deck.service")
@@ -1158,7 +1240,7 @@ func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 			makefilePath, recipe)
 	}
 
-	if switchAt > restartAt {
+	if switchAt := strings.Index(recipe, switchRef); switchAt > restartAt {
 		t.Errorf("%s's deck-restart recipe runs the telemetry switch after it restarts dot-agent-deck.service: the daemon that comes back then keeps the old environment, and the agents it starts the same (PRD #646 decision 4):\n%s",
 			makefilePath, recipe)
 	}
@@ -1168,7 +1250,7 @@ func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 	switchLine := ""
 
 	for _, line := range strings.Split(recipe, "\n") {
-		if strings.Contains(line, otelcolInstalledSwitch) {
+		if strings.Contains(line, switchRef) {
 			switchLine = line
 
 			break
@@ -1176,8 +1258,8 @@ func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 	}
 
 	if switchLine == "" {
-		t.Fatalf("%s's deck-restart recipe runs no %s: the switch it runs is the installed, root-owned copy, which no agent can edit, never the workspace's dev/telemetry-switch.sh (PRD #646 decision 4):\n%s",
-			makefilePath, otelcolInstalledSwitch, recipe)
+		t.Fatalf("%s's deck-restart recipe runs no %s: it must run the switch before it restarts dot-agent-deck.service (PRD #646 decision 4, issue #766):\n%s",
+			makefilePath, switchRef, recipe)
 	}
 
 	if !strings.Contains(switchLine, "||") || !strings.Contains(switchLine, "echo") || !strings.Contains(switchLine, ">&2") {

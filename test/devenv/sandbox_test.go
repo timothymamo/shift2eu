@@ -289,7 +289,43 @@ func (sb *sandbox) baseEnv() map[string]string {
 		"XDG_STATE_HOME": filepath.Join(sb.root, "state"),
 		"LIMA_INSTANCE":  "shift2eu",
 		"LIMACTL":        filepath.Join(sb.binDir, "limactl"),
+		// The telemetry switch make deck-restart runs, named through the Makefile's variable: a path inside the
+		// sandbox, and a file no test writes unless it means to, so no deck-restart test runs the switch the
+		// machine the tests run on has installed (issue #766).
+		telemetrySwitchMakeVar: sb.telemetrySwitchPath(),
 	}
+}
+
+// telemetrySwitchMakeVar is the Makefile variable that names the telemetry switch make deck-restart runs: the
+// installed, root-owned copy of dev/telemetry-switch.sh in the VM by default, and a path inside the sandbox in
+// these tests (PRD #646 decision 4, issue #766).
+const telemetrySwitchMakeVar = "TELEMETRY_SWITCH"
+
+// telemetrySwitchPath is the path baseEnv hands make as the telemetry switch: a file inside the sandbox, laid out
+// like the installed one and never the installed one, /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh, which
+// the machine the tests run on may hold. The recipe runs the switch only while that path is executable, so baseEnv
+// alone already keeps a deck-restart test from running the installed copy, whose systemctl calls a test that pins
+// the reload and the restart alone used to record (issue #766); writeFakeTelemetrySwitch puts a switch there for a
+// test that pins the switch branch itself.
+func (sb *sandbox) telemetrySwitchPath() string {
+	return filepath.Join(sb.root, "vm", "usr", "local", "lib", "shift2eu", "telemetry", "telemetry-switch.sh")
+}
+
+// writeFakeTelemetrySwitch writes an executable switch at telemetrySwitchPath, the path baseEnv names in
+// telemetrySwitchMakeVar, and returns it: it records that it ran and with which arguments, and changes nothing else,
+// so a test pins that make deck-restart ran the switch its variable names without running a telemetry switch at all.
+func (sb *sandbox) writeFakeTelemetrySwitch(t *testing.T) string {
+	t.Helper()
+
+	path := sb.telemetrySwitchPath()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("create %s: %v", filepath.Dir(path), err)
+	}
+
+	writeFileMode(t, path, []byte(fakeTelemetrySwitch), 0o700)
+
+	return path
 }
 
 // vmPath is a path inside the fake VM user's home, such as agentsTokenFile.
@@ -997,6 +1033,17 @@ func (sb *sandbox) useFakeSystemctl(t *testing.T) {
 
 	writeFileMode(t, path, []byte(fakeSystemctl), 0o700)
 }
+
+// fakeTelemetrySwitch is the switch a test puts at telemetrySwitchPath: it records that it ran and its argv and
+// exits 0, so a test proves that make deck-restart ran the switch its variable names without a Collector, a unit
+// or a key file of the machine the tests run on.
+const fakeTelemetrySwitch = `#!/bin/sh
+{
+  printf 'tool=telemetry-switch\n'
+  for a in "$@"; do printf 'arg=%s\n' "$a"; done
+} >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
+exit 0
+`
 
 // fakeLaunchctl stands in for launchctl in the devenv tests: it records its argv, answers `print` with
 // SHIFT2EU_TEST_LAUNCHCTL_STATUS (0 stands for a loaded job) and every other verb with status 113, which is
