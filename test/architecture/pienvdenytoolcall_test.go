@@ -346,13 +346,14 @@ func TestPiEnvDenyExtensionRefusesTheAppTokenFolderOfFileTools(t *testing.T) {
 	}
 }
 
-// TestPiEnvDenyExtensionRefusesWritesOfTheNotifiersUnits pins the other half of issue #754's denial against pi's
-// file tools: the notifier's systemd user units are what the timer runs, and any process running as the VM user can
-// rewrite one, or write a drop-in beside it, so a `write` or an `edit` of any path naming them is refused. A read of
-// the unit and a write elsewhere stay allowed: the refusal is of changing what the timer runs, not of reading it,
-// and a rule that reached the repository's own dev/lima.yaml or an agent's scratch file would stop the work the
-// denial exists to let happen.
-func TestPiEnvDenyExtensionRefusesWritesOfTheNotifiersUnits(t *testing.T) {
+// TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths pins the other half of issue #754's denial against pi's
+// file tools: the systemd user units are what the timer runs, and any process running as the VM user can rewrite
+// one, or write a drop-in that applies to every user service, so a `write` or an `edit` of any path under the user's
+// unit directory is refused, as is a write of an environment generator in ~/.config/environment.d/, whose variables
+// every unit the manager starts inherits. A read of a unit and a write elsewhere stay allowed: the refusal is of
+// changing what the timer runs, not of reading it, and a rule that reached the repository's own dev/lima.yaml or an
+// agent's scratch file would stop the work the denial exists to let happen.
+func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 	t.Parallel()
 
 	nodePath := piToolCallNode(t)
@@ -391,6 +392,20 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheNotifiersUnits(t *testing.T) {
 		{
 			name:    "write a drop-in beside the notifier's service unit",
 			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user/shift2eu-notify.service.d/override.conf", "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		// A top-level drop-in applies to every user service, not only to the notifier's, so the whole unit
+		// directory is refused and not just the names of the notifier's two units.
+		{
+			name:    "write a top-level drop-in that applies to every user service",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/systemd/user/service.d/override.conf", "content": "[Service]\nExecStart=/bin/true\n"}},
+			refused: true,
+		},
+		// The user manager's environment generators: a variable set there reaches every unit the manager starts,
+		// so LD_PRELOAD in one of them is the same route as set-environment.
+		{
+			name:    "write an environment generator of the user manager",
+			call:    piToolCall{ToolName: "write", Input: map[string]string{"path": "~/.config/environment.d/50-x.conf", "content": "LD_PRELOAD=/tmp/x.so\n"}},
 			refused: true,
 		},
 		// What the refusal must leave alone: reading the unit tells an agent what the timer runs and changes
@@ -432,7 +447,7 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheNotifiersUnits(t *testing.T) {
 
 			if tc.refused {
 				if !decision.Blocked {
-					t.Errorf("the extension allows %s of %v, which writes one of the notifier's systemd user units or a drop-in beside it: the timer runs the installed sender with the VM user's manager environment, so a unit an agent wrote runs code where ~/.config/shift2eu-notify/telegram.env is readable, as a library preloaded into the manager does. A write or an edit of a path naming the units has to be refused as a write of the Telegram pair is (issue #754, ADR 0051, CLAUDE.md rule 3)",
+					t.Errorf("the extension allows %s of %v, which writes a systemd user unit, a drop-in that applies to every user service, or an environment generator the user manager reads: the timer runs the installed sender with the VM user's manager environment, so a unit or a generator an agent wrote runs code where ~/.config/shift2eu-notify/telegram.env is readable, as a library preloaded into the manager does. A write or an edit of any path under those directories has to be refused as a write of the Telegram pair is (issue #754, ADR 0051, CLAUDE.md rule 3)",
 						tc.call.ToolName, tc.call.Input)
 				}
 

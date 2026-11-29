@@ -1030,19 +1030,26 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// reads the word - is refused, and ADR 0052 records that as a cost of the widened refusal the project
 		// accepts (issue #746, review round 1).
 		"find . -exec sh -c 'grep op f' \\;",
-		// The notifier's systemd user units (issue #754, ADR 0051): the timer runs the root-owned sender as the
-		// VM user, so any process running as that user can change what the timer runs - a library preloaded into
-		// the user manager, an edited unit, a unit or a drop-in of the same name in the user's unit directory, a
-		// reload - and run code where ~/.config/shift2eu-notify/telegram.env is readable. Each route is refused
-		// whatever the verb or the spelling in front of it.
+		// The notifier's systemd user units and the user manager's environment (issue #754, ADR 0051): the timer
+		// runs the root-owned sender as the VM user, so any process running as that user can change what the timer
+		// runs - a library preloaded into the user manager, an edited unit, a unit or a drop-in of the same name in
+		// the user's unit directory, a reload or a re-exec - and run code where
+		// ~/.config/shift2eu-notify/telegram.env is readable. A top-level drop-in under
+		// ~/.config/systemd/user/service.d/ applies to every user service, and a generator in
+		// ~/.config/environment.d/ sets a variable for every unit the manager starts, so both directories are
+		// refused whole. Each route is refused whatever the verb or the spelling in front of it.
 		"systemctl --user set-environment LD_PRELOAD=/tmp/x.so",
 		"systemctl --user set-environment PATH=/tmp/bin:/usr/bin:/bin",
 		"systemctl --user import-environment LD_PRELOAD",
 		"systemctl --user edit shift2eu-notify.service",
 		"systemctl --user edit shift2eu-notify.timer",
 		"systemctl --user daemon-reload",
+		"systemctl --user daemon-reexec",
 		"cp x ~/.config/systemd/user/shift2eu-notify.service",
 		"printf '[Service]\\nExecStart=/bin/true\\n' > ~/.config/systemd/user/shift2eu-notify.service.d/override.conf",
+		"cp x ~/.config/systemd/user/service.d/override.conf",
+		"mkdir -p ~/.config/systemd/user/service.d",
+		"cp x ~/.config/environment.d/50-x.conf",
 	}
 
 	for _, command := range cases {
@@ -1226,15 +1233,14 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// of a sudo that names the workspace, or of /etc/shift2eu, must not reach them.
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && grep -n sudo dev/lima.yaml",
 		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && go test ./test/devenv",
-		// The notifier's own two units, read the way a maintainer debugs them (issue #754, ADR 0051): the status
-		// and the journal of the units, and the timer's next run, execute nothing and print no value of the
-		// environment, so refusing them would stop the work the denial of the timer's other systemd routes exists
-		// to let happen. They name a unit rather than the folder of the Telegram pair, which stays refused.
-		"systemctl --user status shift2eu-notify.timer",
-		"systemctl --user status shift2eu-notify.service",
+		// Routine reads of the user manager (issue #754, ADR 0051): the services' status, the timers' next run,
+		// one service by name and the journal execute nothing and print no value of the environment, so refusing
+		// them would stop the work the denial of the timer's other systemd routes exists to let happen. None of
+		// them names the notifier or its folder, whose broad rule of issue #644 stays as it is.
+		"systemctl --user status",
+		"systemctl --user status dot-agent-deck.service",
 		"systemctl --user list-timers",
-		"journalctl --user -u shift2eu-notify.service",
-		"journalctl --user -u shift2eu-notify.timer -n 50 --no-pager",
+		"journalctl --user -n 50 --no-pager",
 	}
 
 	for _, command := range cases {
