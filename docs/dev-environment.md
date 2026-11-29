@@ -196,6 +196,10 @@ It never prints a credential: the checks show only the field they test.
   `systemctl --user restart dot-agent-deck.service`, so a changed drop-in takes effect at that restart
   and systemd never warns that the unit changed on disk. `dev/lima.yaml`'s provisioning rewrites a
   drop-in only when its content differs, and then reloads the user manager when it is reachable.
+  The telemetry switch it runs first is named by `DECK_TELEMETRY_SWITCH`, which exists for the tests
+  (they point it inside their sandbox, issue #766): the maintainer never sets it, and an exported one
+  changes which switch runs; `make deck-restart` refuses any value that is not an absolute path of
+  letters, digits, `.`, `_`, `-` and `/`.
 
 ### Every day
 
@@ -3256,7 +3260,17 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
   `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
   `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
-  writing `~/.config/shift2eu-notify/` or `~/.curlrc`, see CLAUDE.md rule 3 and
+  writing `~/.config/shift2eu-notify/` or `~/.curlrc`; and, for the notifier's timer (issue #754),
+  `systemctl` `set-environment`, `unset-environment`, `import-environment`, `edit`, `daemon-reload` and
+  `daemon-reexec` and the symlink-writing `link`, `enable`, `reenable`, `add-wants`, `add-requires`,
+  `preset`, `preset-all` and `mask`, which write into `~/.config/systemd/user` and reload the manager
+  implicitly (quoted too; `is-enabled` and `list-unit-files` stay allowed), `dbus-update-activation-environment`,
+  any command naming `org.freedesktop.systemd1`, `systemd/user`, `/run/user/<uid>/systemd` (any spelling of the
+  uid), `$XDG_RUNTIME_DIR/systemd` (also `"$XDG_RUNTIME_DIR"/systemd`, a quote before the slash: Claude Code by its glob, pi by its pattern) or
+  `environment.d`, and editing or writing `~/.config/systemd/`,
+  `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (the same directory through the `/var/run`
+  symlink) or `~/.config/environment.d/`, see
+  CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules that name no path (the fixed `make` targets, `go test/build/vet`,
   `golangci-lint run`, `dot-agent-deck work-done`, web search and the provider documentation sites)
   live here, so every checkout has them, including the dispatch worktrees the deck creates.
@@ -3592,7 +3606,17 @@ The token and the chat id never go into `daemon.env`, which every agent reads. A
 (CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
 ([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
-shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`,
+shift2eu-notify.timer`: those are yours to read. They also refuse the routes into what the timer runs
+(issue #754): `systemctl --user set-environment`, `unset-environment`, `import-environment`, `edit`,
+`daemon-reload` and `daemon-reexec`, the verbs that write a unit symlink into `~/.config/systemd/user` and
+reload the manager implicitly (`link`, `enable`, `reenable`, `add-wants`, `add-requires`, `preset`,
+`preset-all`, `mask`), `dbus-update-activation-environment` and the D-Bus CLIs naming
+`org.freedesktop.systemd1`, commands naming `$XDG_RUNTIME_DIR/systemd`, and writes under
+`~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (a symlink to it) and
+`~/.config/environment.d/`; the service itself sets
+`UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH`. A program that calls D-Bus itself
+is not refused, nor a spelling the rules do not name (`$XDG_CONFIG_HOME`, a verb quoted inside the word such
+as `ed''it` or `ed"it"`), and a drop-in written anyway takes effect at the user manager's next start. curl runs with `--disable`, so it ignores `~/.curlrc`,
 and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
 A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
@@ -3739,7 +3763,9 @@ host clone on this `main`. After a merge that changes
      later), on the free plan;
    - create one environment for the agents (for example `agents`);
    - in that environment, create an **ingest** key (Environment settings, API keys, Ingest). Not a
-     configuration or management key. It starts with `hcaik_`.
+     configuration or management key. It starts with `hc`, one letter or digit and `ik_` (Honeycomb assigns
+     the middle character when it creates the key, for example `hcaik_` or `hcbik_`;
+     `https://docs.honeycomb.io/api/authentication`), then letters and digits.
 2. Store it where the host clone's `.envrc` reads your other credentials, as `HONEYCOMB_API_KEY` (the
    Keychain today, like the Telegram pair; PRD #730 milestone 3 moves it to 1Password, with this target
    unchanged).

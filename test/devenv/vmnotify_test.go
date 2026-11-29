@@ -315,6 +315,15 @@ const notifyServicePathLine = "Environment=PATH=/usr/bin:/bin"
 // rather than a file an agent put in ~/.local/bin (issue #743, the audit's finding).
 const notifyPathPinnedPrefix = "/usr/bin/env PATH=/usr/bin:/bin "
 
+// notifyServiceUnsetLine is the line that keeps a preloaded library or a hostile locale path out of the sender (issue
+// #754, ADR 0051): the timer runs the installed copy with the VM user's manager environment, which any process running
+// as that user can change - `systemctl --user set-environment LD_PRELOAD=...`, `import-environment`, or the D-Bus tools
+// that do the same - so the library would load inside the sender, where ~/.config/shift2eu-notify/telegram.env is
+// readable. LD_AUDIT preloads a shared object before anything else runs, and GCONV_PATH and LOCPATH redirect the
+// modules glibc loads while it starts, which is the same route without the two variables a reviewer expects. The unit
+// drops all five itself, in the copy dev/lima.yaml writes and the one dev/vm-notify.sh writes.
+const notifyServiceUnsetLine = "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH"
+
 // notifyUnitSection returns the code lines of a unit file's [name] section: every line after the header up to the
 // next section's header, trimmed, without the blank lines and the comments. It fails when the section is not there
 // at all, so a test that pins a line of it cannot pass on a unit that lost the section, and the failure names the
@@ -405,7 +414,8 @@ func TestNotifyUnitSectionNamesTheUnitItWasGiven(t *testing.T) {
 // ~/.local/bin first, so an agent could plant ~/.local/bin/curl that saves its standard input - the bot token -
 // and match no deny pattern. The unit pins PATH to the system directories, in the one copy dev/lima.yaml writes and
 // the one dev/vm-notify.sh writes, and sets nothing else: an extra Environment line would be a second way into the
-// sender's environment.
+// sender's environment. The same section has to drop the two variables the same manager environment can carry into
+// the sender, LD_PRELOAD and LD_LIBRARY_PATH (issue #754).
 func TestNotifyServicePinsThePathItRunsWith(t *testing.T) {
 	t.Parallel()
 
@@ -424,12 +434,22 @@ func TestNotifyServicePinsThePathItRunsWith(t *testing.T) {
 	}
 
 	for _, file := range files {
+		section := notifyUnitSection(t, notifyServiceUnit, file.units[notifyServiceUnit], "Service", file.where)
+
 		var environment []string
 
-		for _, line := range notifyUnitSection(t, notifyServiceUnit, file.units[notifyServiceUnit], "Service", file.where) {
+		for _, line := range section {
 			if strings.HasPrefix(line, "Environment=") || strings.HasPrefix(line, "EnvironmentFile=") {
 				environment = append(environment, line)
 			}
+		}
+
+		// The variables the manager's environment can carry into the sender: any process running as the VM
+		// user sets them with `systemctl --user set-environment`, and the library they name then loads
+		// inside the sender, where the bot token is readable (issue #754).
+		if !slices.Contains(section, notifyServiceUnsetLine) {
+			t.Errorf("%s writes %s's [Service] without %q: the timer runs the installed copy with the VM user's manager environment, which any process running as that user can change with `systemctl --user set-environment` or `import-environment`, and a preloaded library then runs inside the sender, where ~/.config/shift2eu-notify/telegram.env is readable; the unit has to drop both variables itself (issue #754, ADR 0051)\n%s",
+				file.where, notifyServiceUnit, notifyServiceUnsetLine, file.units[notifyServiceUnit])
 		}
 
 		if diff := cmp.Diff([]string{notifyServicePathLine}, environment); diff != "" {

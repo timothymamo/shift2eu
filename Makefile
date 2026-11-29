@@ -90,6 +90,16 @@ TEST_BROWSER_BUNDLE ?=
 override TEST_BROWSER_BUNDLE := $(value TEST_BROWSER_BUNDLE)
 export TEST_BROWSER_BUNDLE
 
+# The telemetry switch make deck-restart runs in the VM (issue #766): by default the installed, root-owned copy of
+# dev/telemetry-switch.sh. The maintainer never sets it; the devenv tests point it inside their sandbox. Read raw
+# like LIMA_INSTANCE, and for the same reason in this first block: make hands a command-line variable to every
+# $(shell ...) it runs while it parses, expanding it there, so a value such as '/x$(shell touch <path>)' read any
+# later would run that shell before deck-restart's $(DECK_TELEMETRY_SWITCH_CHECK) refuses it (issue #766's audit).
+# It is not exported: the recipe hands the value to the VM's sh as an argument. Its rule and check are next to
+# deck-restart.
+DECK_TELEMETRY_SWITCH ?= /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
+override DECK_TELEMETRY_SWITCH := $(value DECK_TELEMETRY_SWITCH)
+
 # The Go toolchain every go command make runs builds with (issue #347, docs/adr/0035): go.mod's exact go line
 # is the pin, and GOTOOLCHAIN=go<go line> makes the go command run exactly that release, the one on PATH when
 # it is that release, never a newer local Go (a go line alone admits any newer one). When the local Go is not
@@ -1097,18 +1107,35 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # keep blank lines either, and does not count them in that warning, as they held nothing (issue #259), and
 # prints the names (never the values) of the lines it kept. Either mode removes a GitHub token line
 # (one of github_token_names above) and names the variable on stderr, never its value, saying to revoke that token:
-# every agent in the VM could read it. The name read errs towards warning: it takes any line that assigns one of
-# those names after a non-name character (`GITHUB_TOKEN = x`, `declare -x GH_TOKEN=x`, a leading tab), but not
-# MY_GITHUB_TOKEN, and prints only the literal name. Either mode also removes every line of a 1Password variable,
-# any name starting with OP_ (the service account's token and any name a later CLI adds; not OPX_ or MY_OP_), and
-# names each removed variable on stderr, never its value, saying to rotate the service account's token (PRD #730
-# M1, AC2). Unlike the GitHub token's, that name is read only from a line-start prefix that never reaches into a
-# value: white space, then at most one of export, declare -x or readonly, then OP_NAME and white space before the
-# first =. So the warning names exactly the OP_ lines either mode removes, a plain line (^OP_X=...) and one a shell
-# wrote (export OP_X=..., an indented OP_X=..., declare -x OP_X=..., readonly OP_X=..., OP_X = ...), which a merge
-# drops as no plain assignment (and counts) and a replace drops with the whole file; a kept line whose value
-# spells a fragment such as abc/OP_x=y is never named, as no value fragment may reach the output nor a removal be
-# claimed that did not happen. The values travel on standard input, never on a
+# every agent in the VM could read it. The name is read in two ways, by the line's kind (vm_env_safe_line, the
+# only lines a merge keeps). A plain line is read from the line start only (^GITHUB_TOKEN=), so a kept line whose
+# value spells abc/GITHUB_TOKEN=y is never named, as no removal may be claimed that did not happen (issue #746).
+# Every other line is dropped by both modes, so it is read broadly: the name anywhere after the line start or a
+# character no name holds, then an optional subscript, white space and an = or += (`GITHUB_TOKEN = x`,
+# `GH_TOKEN+=x`, `GH_TOKEN[0]=x`, a leading tab, `declare -rx GH_TOKEN=x`,
+# `typeset -x`, `export A=1 GH_TOKEN=x`, `export --`, `X=1 GITHUB_TOKEN=x`, `local`), never MY_GITHUB_TOKEN: no
+# fixed list of prefixes can follow every shape a shell or a hand edit writes, and the read prints only the
+# literal names of github_token_names, never a piece of the line, and every one a line assigns (export
+# GITHUB_TOKEN=a GH_TOKEN=b names both). So the line of a hand-edited value that spans lines, or a comment line
+# (# GITHUB_TOKEN=...), may still be named: the name is a fixed literal, so no value is printed, and a removal
+# may be claimed for a variable never set, the safe direction. A replace reads the file the same way
+# though it removes every line: a plain line that only spells a name in its value holds no such variable, so
+# naming it would send the maintainer to revoke a token the VM never had. Either mode also removes every line of
+# a 1Password variable, any name starting with OP_ (the service account's token and any name a later CLI adds;
+# not OPX_ or MY_OP_), and names each removed variable on stderr, never its value, saying to rotate the service
+# account's token (PRD #730 M1, AC2). That name is read the same two ways: a plain line from the line start only
+# (^OP_X=...), so a kept line whose value spells abc/OP_x=y is never named; any other line only behind a
+# declaration prefix: white space, then at most one export, declare, typeset, readonly or local with its
+# options, then the name (export OP_X=..., an indented OP_X=..., declare -rx OP_X=..., typeset -x OP_X=...,
+# readonly OP_X=..., OP_X = ...), as an OP_ name is no literal of a fixed list and any other text may be a
+# value, a line of a value that spans lines (X="first, then -OP_abc="), whose fragment from inside the line
+# must never reach the output. A line of a multi-line value that itself begins like an OP_ assignment
+# (optionally behind a declaration word) is named like one, as no reader can tell it from a real assignment;
+# the printed text is limited to OP_[A-Za-z0-9_]*, and vm-env itself never writes such a file. Every other
+# dropped line that spells an OP_ assignment anywhere (export A=1 OP_X=y, A=1 OP_X=y, OP_X+=y, OP_X[0]=y,
+# such a continuation line) sets a nameless marker (vm-env-op-suspect), and the host prints the
+# rotate warning once without a name, unless a named one already gave it; no part of the line is shown. The
+# values travel on standard input, never on a
 # command line (only the mode does), and the file is written to a temporary file beside daemon.env and moved
 # into place, mode 0600, so a failure never leaves half a file; a trap removes the temporary file if the
 # VM-side shell is interrupted, and a leftover of a killed run (a regular file) older than a minute or two (find
@@ -1119,7 +1146,8 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # tests' fake limactl runs this script on the host, which may be macOS without GNU mv). The small window left is
 # accepted: only the VM user's own account can race it, and that account can read daemon.env anyway. It also
 # refuses a daemon.env that exists but cannot be read, as it could not check it for a GitHub token; the token
-# read fails on sed's own status (not a pipeline's), and a merge's greps accept only status 1 (no match), so a
+# read's two greps (the plain lines and the others, read straight from the file, not through a pipeline) and a
+# merge's line count accept only status 1 (no match), so a
 # read error is never taken for an empty file. Their status-2 branch is defence in depth: the -r pre-check
 # refuses an unreadable file first, so it is reached only if the file turns unreadable between the two, a race
 # no fake reaches deterministically. The write step refuses itself, before it calls limactl, a VM_ENV that
@@ -1156,14 +1184,19 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		find "$$d" -maxdepth 1 -type f -name ".daemon.env.??????" -mmin +1 -exec rm -f {} + && \
 		new="$$(cat)" && safe="$(vm_env_safe_line)" && \
 		names="$$(printf "%s\n" "$$new" | sed -n "s/=.*//p" | paste -sd "|" -)" && \
-		removed= && opremoved= && if [ -f "$$f" ]; then \
-			found=$$(sed -n -E "s/^(.*[^A-Za-z0-9_])?($(github_token_names))[[:space:]]*=.*/\2/p" "$$f") || unreadable; \
+		removed= && opremoved= && opsuspect= && plain= && if [ -f "$$f" ]; then \
+			plain=$$(grep -a -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
+			other=$$(grep -a -v -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
+			found=$$(printf "%s\n" "$$plain" | sed -n -E "s/^($(github_token_names))=.*/\1/p" && \
+				printf "%s\n" "$$other" | grep -a -o -E "(^|[^A-Za-z0-9_])($(github_token_names))(\[[^]]*\])?[[:space:]]*\+?=" | \
+					sed -n -E "s/^[^A-Za-z0-9_]?($(github_token_names))(\[[^]]*\])?[[:space:]]*\+?=\$$/\1/p") || exit 1; \
 			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; \
-			opfound=$$(grep -a -E "^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?OP_[A-Za-z0-9_]*[[:space:]]*=" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
-			opremoved=$$(printf "%s\n" "$$opfound" | sed -n -E "s/^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\3/p" | sort -u | paste -sd " " -) || exit 1; fi && \
+			opfound=$$(printf "%s\n" "$$plain" | sed -n -E "s/^(OP_[A-Za-z0-9_]*)=.*/\1/p" && \
+				printf "%s\n" "$$other" | sed -n -E "s/^[[:space:]]*((export|declare|typeset|readonly|local)([[:space:]]+-[A-Za-z-]*)*[[:space:]]+)?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\4/p") || exit 1; \
+			opremoved=$$(printf "%s\n" "$$opfound" | sort -u | paste -sd " " -) || exit 1; \
+			if printf "%s\n" "$$other" | grep -a -q -E "(^|[^A-Za-z0-9_])OP_[A-Za-z0-9_]*(\[[^]]*\])?[[:space:]]*\+?="; then opsuspect=1; fi; fi && \
 		dropped=0 && kept= && if [ "$$1" = merge ] && [ -f "$$f" ]; then \
 			total=$$(grep -a -c . "$$f") || [ "$$?" -eq 1 ] || unreadable; \
-			plain=$$(grep -a -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			nplain=$$(printf "%s" "$$plain" | grep -a -c .) || [ "$$?" -eq 1 ] || exit 1; \
 			dropped=$$(( total - nplain )); \
 			kept=$$(printf "%s\n" "$$plain" | grep -a -v -E "^($$names|$(github_token_names)|OP_[A-Za-z0-9_]*)=") || [ "$$?" -eq 1 ] || exit 1; fi && \
@@ -1174,7 +1207,8 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		if [ "$$1" = merge ]; then printf "vm-env-dropped:%s\n" "$$dropped" && \
 			printf "vm-env-kept:%s\n" "$$(sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" "$$f" | grep -v -E "^($$names)\$$" | paste -sd " " -)"; fi && \
 		if [ -n "$$removed" ]; then printf "vm-env-removed:%s\n" "$$removed"; fi && \
-		if [ -n "$$opremoved" ]; then printf "vm-env-op-removed:%s\n" "$$opremoved"; fi' sh $(vm_env_mode))" && \
+		if [ -n "$$opremoved" ]; then printf "vm-env-op-removed:%s\n" "$$opremoved"; fi && \
+		if [ -n "$$opsuspect" ]; then printf "vm-env-op-suspect:1\n"; fi' sh $(vm_env_mode))" && \
 	written= && hidden= && for entry in $(vm_env_names); do \
 		$(vm_env_entry); $(vm_env_label); written="$$written $$label"; [ -z "$$ehidden" ] || hidden=1; \
 	done && \
@@ -1195,7 +1229,9 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		echo "vm-env: warning: removed $$removed from the VM's daemon.env: every agent in the VM could read it, so revoke that token at GitHub (its value is not shown)" >&2; fi && \
 	opremoved="$$(printf '%s\n' "$$out" | sed -n 's/^vm-env-op-removed:\(OP_[A-Za-z0-9_ ]*\)$$/\1/p')" && \
 	if [ -n "$$opremoved" ]; then \
-		echo "vm-env: warning: removed $$opremoved from the VM's daemon.env: a 1Password variable never enters the VM and every agent in the VM could read it, so rotate the service account's token (its value is not shown)" >&2; fi
+		echo "vm-env: warning: removed $$opremoved from the VM's daemon.env: a 1Password variable never enters the VM and every agent in the VM could read it, so rotate the service account's token (its value is not shown)" >&2; \
+	elif printf '%s\n' "$$out" | grep -q -x 'vm-env-op-suspect:1'; then \
+		echo "vm-env: warning: removed a line that assigns a 1Password variable (OP_*) from the VM's daemon.env: a 1Password variable never enters the VM and every agent in the VM could read it, so rotate the service account's token (the line's name and value are not shown)" >&2; fi
 
 .PHONY: vm-claude-settings
 vm-claude-settings: ## Merge dev/claude-user-settings.json into Claude Code's user settings in the VM
@@ -2005,13 +2041,15 @@ vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell i
 # writes it as the one line HONEYCOMB_API_KEY=<key> to /etc/shift2eu/otelcol.env in the VM, root:otelcol, mode
 # 0640, which the otelcol system service's EnvironmentFile= reads - never to daemon.env, which every agent and every
 # login shell in the VM reads. It refuses, before any limactl call and saying "Nothing was written", a value that is
-# unset, empty or not of an ingest key's shape (hcaik_ and letters and digits), and never shows the value. The value
-# travels on standard input, never on a command line; the VM side refuses an /etc/shift2eu that is a symlink or no
-# folder and a VM without the otelcol group (provisioning has not run), writes a temporary file beside the target
-# with umask 077 through sudo, gives it its owner, group and mode, refuses a target that is a symlink or no regular
-# file, and moves it into place. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the
-# key. make deck-restart then starts otelcol and points the deck at it (decision 4). The VM side is a variable, so
-# make joins its lines into the one line limactl hands sh -c.
+# unset, empty or not of an ingest key's shape (hc, one letter or digit, ik_, then letters and digits: Honeycomb
+# assigns the middle character at key creation, https://docs.honeycomb.io/api/authentication, issue #764; the
+# letters and digits are spelt out in HONEYCOMB_KEY_CHARS, as a range like [0-9A-Za-z] can match other characters
+# in some locales), and never shows the value. The value travels on standard input, never on a command line; the VM
+# side refuses an /etc/shift2eu that is a symlink or no folder and a VM without the otelcol group (provisioning has
+# not run), writes a temporary file beside the target with umask 077 through sudo, gives it its owner, group and
+# mode, refuses a target that is a symlink or no regular file, and moves it into place. It is one of the .envrc
+# guard's targets (ENVRC_GUARD_TARGETS), as it carries the key. make deck-restart then starts otelcol and points the
+# deck at it (decision 4). The VM side is a variable, so make joins its lines into the one line limactl hands sh -c.
 VM_TELEMETRY_KEY_SCRIPT = umask 077 && d=/etc/shift2eu && f="$$d/otelcol.env" && \
 	t= && trap "[ -z \"\$$t\" ] || sudo rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
 	refuse() { echo "vm-telemetry-key: $$1. Nothing was written." >&2; exit 1; } && \
@@ -2022,11 +2060,12 @@ VM_TELEMETRY_KEY_SCRIPT = umask 077 && d=/etc/shift2eu && f="$$d/otelcol.env" &&
 	sudo chown root:otelcol "$$t" && sudo chmod 0640 "$$t" && \
 	if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then refuse "/etc/shift2eu/otelcol.env in the VM is not a regular file (a directory or a symlink): remove it and run make vm-telemetry-key again"; fi && \
 	sudo mv -f "$$t" "$$f" && t=
+HONEYCOMB_KEY_CHARS = 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 .PHONY: vm-telemetry-key
 vm-telemetry-key: ## Copy HONEYCOMB_API_KEY from your shell into the Collector's key file in the VM (refuses a missing or malformed one)
 	$(LIMA_INSTANCE_CHECK)
 	@key="$$(printenv HONEYCOMB_API_KEY)"; \
-	case "$$key" in (hcaik_*) case "$${key#hcaik_}" in ('' | *[!0-9A-Za-z]*) key=;; esac;; (*) key=;; esac; \
+	case "$$key" in (hc[$(HONEYCOMB_KEY_CHARS)]ik_*) case "$${key#hc?ik_}" in ('' | *[!$(HONEYCOMB_KEY_CHARS)]*) key=;; esac;; (*) key=;; esac; \
 	if [ -z "$$key" ]; then \
 		echo "vm-telemetry-key: HONEYCOMB_API_KEY not set, empty or not of its shape (an ingest key is Honeycomb's ingest prefix followed by letters and digits; the value is not shown). Nothing was written: the VM's otelcol.env is unchanged." >&2; \
 		exit 1; \
@@ -2128,18 +2167,40 @@ deck: ## Open the dot-agent-deck TUI in the VM at WORKSPACE_REPO, attached to th
 	$(LIMA_INSTANCE_CHECK)
 	$(VM_SHELL_ENV) limactl shell --workdir "$(HOST_WORKSPACE_REPO)" "$$LIMA_INSTANCE" dot-agent-deck
 
+# DECK_TELEMETRY_SWITCH is the telemetry switch make deck-restart runs in the VM: by default the installed,
+# root-owned copy of dev/telemetry-switch.sh. The recipe names the switch through this variable alone because the
+# devenv tests fake limactl, so a deck-restart run executes the VM's command on the machine the tests run on; they
+# point the variable at a path inside their sandbox, and a VM that has the switch installed then runs nothing of it
+# under make check (issue #766). The maintainer never sets it. It carries the deck's prefix because make reads it
+# from the environment too, and a bare TELEMETRY_SWITCH is a name another tool may set for itself. It is read raw
+# in the Makefile's first block (see there), so make expands nothing in it before the check, and deck-restart
+# starts its recipe with $(DECK_TELEMETRY_SWITCH_CHECK), make code like $(LIMA_INSTANCE_CHECK), which refuses any
+# value that is not an absolute path of letters, digits, '.', '_', '-' and '/' (the empty value too) before any of
+# the recipe's commands runs. The recipe hands the value to the VM's sh as the positional argument of its sh -c
+# script, never as text in the script (issue #766's review and audit).
+DECK_TELEMETRY_SWITCH_RULE = a telemetry switch path is an absolute path of letters, digits and '.', '_', '-' and '/' only
+# Non-empty when DECK_TELEMETRY_SWITCH follows the rule: it is set, nothing is left once the allowed characters are
+# removed (the same whitespace-safe x<remainder>x test as LIMA_INSTANCE_VALID's), and, being one word by then, it
+# starts with '/'.
+DECK_TELEMETRY_SWITCH_VALID = $(and $(DECK_TELEMETRY_SWITCH),$(if $(subst xx,,x$(call lima_instance_strip,$(LIMA_INSTANCE_CHARS) /,$(DECK_TELEMETRY_SWITCH))x),,ok),$(filter /%,$(DECK_TELEMETRY_SWITCH)))
+DECK_TELEMETRY_SWITCH_CHECK = $(if $(DECK_TELEMETRY_SWITCH_VALID),,$(error $@: invalid DECK_TELEMETRY_SWITCH '$(DECK_TELEMETRY_SWITCH)': $(DECK_TELEMETRY_SWITCH_RULE)))
+
 # deck-restart applies what the daemon reads when it starts: first the telemetry switch (PRD #646 decision 4, ADR
-# 0053), the installed, root-owned copy of dev/telemetry-switch.sh, run as the VM user, which starts otelcol and
-# writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists and stops it and removes the
-# drop-in while it does not; then the user manager's reload and the daemon's restart, which restarts every agent,
-# so none keeps an old OTEL_* environment. A failed switch (a Collector that did not come up; the switch then
-# removes the drop-in and names the journal) is reported and does not stop the recipe: the deck still restarts,
-# with telemetry off. A VM provisioned before the switch existed has no installed copy: the guard then runs
-# nothing and the deck restarts as before.
+# 0053), $(DECK_TELEMETRY_SWITCH), the installed, root-owned copy of dev/telemetry-switch.sh by default, run as the VM
+# user, which starts otelcol and writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists
+# and stops it and removes the drop-in while it does not; then the user manager's reload and the daemon's restart,
+# which restarts every agent, so none keeps an old OTEL_* environment. A failed switch (a Collector that did not
+# come up; the switch then removes the drop-in and names the journal) is reported and does not stop the recipe:
+# the deck still restarts, with telemetry off. A VM provisioned before the switch existed has no installed copy:
+# the guard then runs nothing and the deck restarts as before, and so it does for a path that is no regular,
+# executable file (a directory passes [ -x ] alone, hence [ -f ] too). The tests point DECK_TELEMETRY_SWITCH inside their
+# sandbox, so they never run the VM's copy (issue #766); its check runs first, and the path reaches the VM as the
+# script's argument "$$1", so the VM's sh never parses it (issue #766's review and audit).
 .PHONY: deck-restart
 deck-restart: ## Apply the telemetry switch, reload the units and restart the deck's daemon service in the VM, e.g. after vm-env or vm-telemetry-key (stops running agents)
 	$(LIMA_INSTANCE_CHECK)
-	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ]; then /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; fi' || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
+	$(DECK_TELEMETRY_SWITCH_CHECK)
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -f "$$1" ] && [ -x "$$1" ]; then "$$1"; fi' sh "$(DECK_TELEMETRY_SWITCH)" || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user daemon-reload
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user restart dot-agent-deck.service
 

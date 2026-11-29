@@ -136,7 +136,53 @@ digest.
   `ExecStart` after a `daemon-reload`; `systemctl --user set-environment` (`LD_PRELOAD`, say), which
   `Environment=PATH` does not clear, and `/bin/sh` reads `telegram.env` in-process (only curl is behind
   `env -i`); and the VM user's shell startup files, which can redefine even `/usr/bin/env` as a function in
-  an interactive bash, so the documented pinned command is only as good as the maintainer's shell. Closing
-  them would need deny patterns for `systemctl --user` and for writes under `~/.config/systemd/user/`, or a
-  system service under another user: out of this issue's scope, as the pin is a guard, not a boundary, and a
-  possible follow-up.
+  an interactive bash, so the documented pinned command is only as good as the maintainer's shell. The
+  first two are now denied (amendment of issue #754, below).
+
+## Amendment (2026-11-29, issue #754)
+
+- **The systemd routes into the timer are denied.** Both agents refuse, as commands, `systemctl`
+  `set-environment`, `unset-environment`, `import-environment`, `edit`, `daemon-reload` and `daemon-reexec`
+  (matched on the verb, so `systemctl --no-pager --user set-environment` is refused too, and so is a verb in
+  quotes, after a tab or, in pi, after a backslash); the verbs that write a unit symlink into
+  `~/.config/systemd/user` and reload the manager implicitly as they do it, `link`, `enable`, `reenable`,
+  `add-wants`, `add-requires`, `preset`, `preset-all` and `mask`, matched the same way, while `is-enabled`
+  and `list-unit-files` stay allowed (Claude Code's rules spell `enable`, `link` and `mask` with the
+  separator before them, so `is-enabled` is not caught); `dbus-update-activation-environment` anywhere in a
+  command and any command naming `org.freedesktop.systemd1`, which covers `busctl`, `gdbus` and `dbus-send`
+  calling the manager's `SetEnvironment` or `Reload`; and any command naming `systemd/user` (also with a
+  doubled separator), the manager's directory under `/run/user/<uid>/systemd` (the uid spelled in any way,
+  `$(id -u)` too) or `$XDG_RUNTIME_DIR/systemd` (also with a brace or a quote before the slash,
+  `"$XDG_RUNTIME_DIR"/systemd`: Claude Code by its glob, pi by its pattern, issue #754), or `environment.d`. As
+  file-tool calls, both refuse an edit or a write under the whole of `~/.config/systemd/` (not `user/` alone:
+  `user.conf`, `user.conf.d/` and `user.control/` sit beside it), `~/.local/share/systemd/`, `/run/user/`
+  and `/var/run/user/` (`/var/run` is a symlink to `/run`, and both checks compare spellings), and
+  `~/.config/environment.d/` (Claude Code's `Edit`/`Write` rules, `//run/user/**` and `//var/run/user/**` for
+  the absolute paths; pi's extension, by resolved path, `~` and absolute alike, `/run/user` and
+  `/var/run/user` whole so that no uid is looked up).
+  The whole of each directory is refused, not the notifier's unit names: a top-level drop-in under
+  `service.d/` applies to every user service, and a file in `~/.config/environment.d/`, configuration the
+  user manager's environment generator reads, sets a variable for every unit the manager starts.
+  `unset-environment` is refused on purpose with `set-environment`: losing it costs nothing. Reading a unit
+  stays allowed to pi's read tool, and `systemctl --user status`, `list-timers`, `restart` of another unit
+  (pinned by the tests), `busctl --user list` and `journalctl --user` stay allowed to both agents. The broad
+  `shift2eu-notify` rule of issue #644 is kept as it is: a security fix does not narrow a deny.
+- **The service drops the loader's and glibc's variables.** `shift2eu-notify.service` sets
+  `UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH` in both copies (`dev/lima.yaml`,
+  `dev/vm-notify.sh`), so a value an earlier `set-environment` left in the user manager's environment does
+  not reach the sender: `LD_AUDIT` loads a shared object as `LD_PRELOAD` does, and `GCONV_PATH` and
+  `LOCPATH` point glibc at modules it loads. `Environment=PATH=/usr/bin:/bin` stays its only `Environment=`
+  line. Not taken: wrapping `ExecStart` in `env -i` would not help against `LD_AUDIT`, since `/usr/bin/env` is
+  itself dynamically linked and the variable takes effect before it runs.
+- **What still stays open.** The agents run as the same user as the timer, so all of this guards an agent's
+  ordinary tool calls; it is not a boundary. The stock D-Bus CLIs are refused, but a program or an
+  interpreter that calls the user manager's D-Bus API itself (`SetEnvironment`, `Reload`) is not, nor one
+  that writes the unit files directly, and a spelling the patterns do not name (`$XDG_CONFIG_HOME`, where
+  `$XDG_RUNTIME_DIR` is now refused; a verb quoted inside the word, `ed''it` or `ed"it"`; a path built at run
+  time) slips them. pi's path check is lexical (`path.resolve`), not symlink-resolving: a
+  symlink made earlier to a systemd directory under a name the list misses gets past it. Refusing
+  `daemon-reload` delays a drop-in, it does not close it: one written anyway takes effect at the next start
+  of the user manager (a VM restart). The shell startup files of the amendment above stay open; `BASH_ENV`
+  is no route here, as `notify.sh` runs under `/bin/sh` (dash), which ignores it and reads `ENV` only when
+  interactive. A boundary would need the sender to run under another user, as a system service: a possible
+  follow-up.

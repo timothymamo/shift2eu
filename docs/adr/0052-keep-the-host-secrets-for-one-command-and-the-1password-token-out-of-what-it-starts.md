@@ -82,19 +82,63 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
   Keychain's: `op run`'s own error, `op user get --me`, `op service-account ratelimit`, and that the VM's
   credentials are unchanged.
 - **The deny entries.** The agents are refused `op` like `env`: `.claude/settings.json` denies `Bash(op)`,
-  `Bash(op *)` and `Bash(*/op *)`, `.pi/deny-env-printing.json` (and its copy in `dev/lima.yaml`) refuses `op` as a
-  command word, after the wrappers the `env` pattern knows at a command's start (so `sudo op ...`,
-  `(op ...)` and a shell's argument such as `bash -c 'op ...'` stay refused) and directly after `find`'s
-  `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test name holding `op` is
-  allowed; `dev/lima.yaml` installs no `op`.
-- **The bypasses it accepts.** The pi refusal is a pattern over the command line, not a parser, and it
-  leaves these known forms allowed: quote splitting (`o''p`), a variable holding `op`, and, after `find`, a
-  second `-exec` after a first one's `\;` or `';'` (`find . -exec true {} \; -exec op read x \;`) and a
-  wrapper after `-exec` (`find . -exec sudo op x \;`, `-exec env op ...`, `-exec bash -c 'op ...'`,
-  `-exec timeout 5 op ...`). The pattern is not widened for them: each widening adds another form of the
-  same class and more false refusals of harmless commands. The deny entries are a second layer; the control
-  is the VM's boundary: no `OP_*` variable enters the VM (the drops above) and the VM installs no `op`, so a
-  command that gets past the pattern finds neither a token nor the CLI.
+  `Bash(op *)`, `Bash(*/op *)` and `Bash(*/op)`, `.pi/deny-env-printing.json` (and the root-owned copy
+  `dev/lima.yaml` installs) refuses `op` as a command word, after the wrappers the `env` pattern knows at a
+  command's start (so `sudo op ...`, `(op ...)` and a shell's argument such as `bash -c 'op ...'` stay
+  refused) and after `find`'s `-exec`, `-execdir`, `-ok` or `-okdir`, while a quoted grep pattern or a test
+  name holding `op` is allowed; `dev/lima.yaml` installs no `op`.
+- **The bypasses it refuses since issue #746.** Both agents now refuse a bare path with no argument
+  (`/usr/local/bin/op`), `op` after a second `-exec` behind a first one's `\;` or `';'`
+  (`find . -exec true {} \; -exec op read x`) and `env op ...` after `-exec`, `-execdir`, `-ok` or
+  `-okdir`. They refuse a quoted spelling of the word differently:
+  - Claude Code refuses the literal spellings `o''p`, `o""p`, `"op"` and `'op'`, each alone and followed by
+    arguments (`o''p whoami`, `"op" whoami`), and `o''p` behind a path or after other words
+    (`/usr/local/bin/o''p ...`, `make check && o''p whoami`). Its new rules are `Bash(o''p)`,
+    `Bash(o''p *)`, `Bash(*/o''p)`, `Bash(*/o''p *)`, `Bash(*o''p *)`, `Bash(o""p)`, `Bash(o""p *)`,
+    `Bash("op")`, `Bash("op" *)`, `Bash('op')`, `Bash('op' *)`, `Bash(*-exec op *)`,
+    `Bash(*-execdir op *)`, `Bash(*-ok op *)`, `Bash(*-okdir op *)`, `Bash(*-exec env op *)`,
+    `Bash(*-execdir env op *)`, `Bash(*-ok env op *)` and `Bash(*-okdir env op *)`.
+  - pi reads the word as `o`, then any mix of up to two quotes or backslashes, then `p` (`o''p`, `o"p`,
+    `o\p`, after an optional leading quote or backslash), lets `find`'s branch run to the end of the line (so
+    a `\;` no longer ends it), and accepts the wrapper list of its command-start prefix after the predicate,
+    so it also refuses `-exec o\p ...`, `-exec sh -c 'op ...'`, `-exec sudo op ...` and
+    `-exec timeout 5 op ...`.
+
+  Both sides are pinned: the refused forms and the commands that must stay allowed (`opam`, `open`, `git log
+  --oneline`, `make stop`, `ls /usr/local/bin`, `grep -n op Makefile`, `./scripts/loop.sh`, a grep for
+  `'o''p'` or `"op"`, a find that runs `grep -l op` or `bash -n`).
+- **The false refusals it accepts.** A refusal wider than the command costs harmless work, and these are
+  accepted, as each is rare and the agent can spell the work differently:
+  - pi reads a shell's or a wrapper's argument that holds the word `op` as the command, so it refuses
+    `find . -exec sh -c 'grep op f' \;` and `bash -c 'grep op f'` (pinned on purpose);
+  - Claude Code's `Bash(*/op)` also refuses a command that ends in a path named `op`
+    (`ls -l /usr/local/bin/op`), which pi allows;
+  - Claude Code's `Bash(*o''p *)` also refuses a quoted search such as `grep -rn "o''p " docs`.
+- **The bypasses it accepts.** Each refusal is a pattern over the command line, not a parser, and no glob
+  or regular expression can follow what a shell evaluates before it runs a word. So this class stays
+  allowed in both agents:
+  - more than two quotes inside the word (`o''''p`), ANSI-C quoting (`$'op'`), an expansion that yields the
+    word (`o$''p`, `{op,}`), a variable holding `op` (`$CLI whoami`) and a command substitution
+    (`$(echo op)`, backticks): refusing `$NAME` or `$(...)` in command position would refuse `$EDITOR file`
+    and `"$(go env GOPATH)"/bin/...`;
+  - in Claude Code also a backslash in the word (`\op`, `o\p`), which pi refuses.
+
+  Claude Code also leaves these known forms allowed, because the widening that would refuse them refuses
+  harmless work too:
+  - `-exec sh -c 'op ...'`: a glob that reaches the quoted word (`*-exec sh -c *op *`) would also refuse
+    `find . -exec sh -c 'grep op f' \;`, which Claude Code allows (pi refuses both, above);
+  - `op` after a separator with no path (`cd /tmp && op whoami`) is not covered by any rule's text (Claude
+    Code may split a compound command before it matches, which is not relied on): a rule across words
+    (`* op *`) would refuse `grep -n op Makefile`; pi refuses it;
+  - `-exec sudo op ...` and `-exec timeout 5 op ...`: a rule for a wrapper followed by any words collides
+    with `find . -exec timeout 5 grep op {} \;`;
+  - the quoted spellings `o""p`, `"op"` and `'op'` anywhere but as the command's first word
+    (`make check && "op" whoami`, `/usr/local/bin/"op" x`): they match no rule's text, as only `o''p` has
+    rules behind a path and after other words; pi refuses both.
+
+  The deny entries are a second layer; the control is the VM's boundary: no `OP_*` variable enters the VM
+  (the drops above) and the VM installs no `op`, so a command that gets past the patterns finds neither a
+  token nor the CLI.
 
 The tester's refusal of `op` takes effect only once the maintainer runs `make vm-pi-tester` after the merge
 (or rebuilds the VM): the tester reads a root-owned installed copy of `.pi/deny-env-printing.json`, never the
@@ -122,7 +166,10 @@ the switch on the host) are milestone 2.
 
 - The host needs no Keychain unlock over SSH, and secrets live in the environment of one command only.
 - The service account's token never reaches the VM, `daemon.env`, Lima's host agent or the refresher, even
-  when `op run` passes it on; Lima's host agent no longer holds the Claude token and the DeepSeek key either.
+  when `op run` passes it on. With the default `VM_ENV`, Lima's host agent no longer holds the Claude token
+  and the DeepSeek key either: `VM_START_ENV` drops exactly those two names. A credential a custom `VM_ENV`
+  adds is not dropped, so when it is in the shell it still reaches `limactl start` (and `limactl shell
+  --start`), and so Lima's host agent.
 - A new `OP_*` name needs no Makefile change. A host-side variable that starts with `OP_` but is no
   1Password variable is dropped from `limactl` too; nothing in Lima reads such a name.
 - The `OP_` filter fails closed: when `awk` cannot list the names, `OP_UNSET_ARGS` prints one line on stderr
@@ -131,9 +178,20 @@ the switch on the host) are milestone 2.
 - `make agents-token` and `make agents-token-refresh` run `dev/agents-app-token.sh` without any `OP_*`
   variable, so the `limactl` the script calls itself gets none either; they keep the App's three variables,
   which the script mints with.
-- The merge's warning reads an `OP_` name only from a line-start prefix that never reaches into a value
-  (white space, at most one `export`, `declare -x` or `readonly`, then the name before the first `=`), so it
-  names every `OP_` line removed, a plain one or one a shell wrote, and never a fragment of a kept value.
+- The merge's warning reads an `OP_` name only behind a declaration prefix that never reaches into a value
+  (white space, at most one `export`, `declare`, `typeset`, `readonly` or `local` with its options, then the
+  name), so it names the `OP_` lines a plain file or a shell writes, and no fragment from inside a value,
+  kept or dropped (a line of a value that spans lines, `-OP_abc="`, is not named). A line of a multi-line
+  value that itself begins like an `OP_` assignment (optionally behind a declaration word) is named like
+  one, as no reader can tell it from a real assignment; the printed text is limited to `OP_[A-Za-z0-9_]*`,
+  and `vm-env` itself never writes such a file. Every other dropped line that spells an `OP_` assignment
+  anywhere (`export A=1 OP_X=y`, `A=1 OP_X=y`, `OP_X+=y`, `OP_X[0]=y`) still gets the rotate warning, once
+  and without a name; no part of the line is shown.
+- A GitHub token's name is a fixed literal, so it is read anywhere on a dropped line, every one the line
+  assigns (`export GITHUB_TOKEN=a GH_TOKEN=b` names both), also appended to or subscripted
+  (`GH_TOKEN+=x`, `GH_TOKEN[0]=x`), printing only the literal name. The line of a hand-edited value that spans lines,
+  or a comment line (`# GITHUB_TOKEN=...`), may therefore still be named: no value is printed, and a removal
+  may be claimed for a variable never set, the safe direction.
 - `VM_START_ENV` names the two default credentials literally and must stay in step with `VM_ENV`'s default.
 - After a long 1Password outage past the Keychain soak, no run of the switch works until 1Password is back;
   the agents keep working, since the VM needs nothing from 1Password (PRD #730, An outage of 1Password).
