@@ -3683,6 +3683,18 @@ would turn the export off while the switch reads on, and the third would reach H
 (table above); a failure to start or stop it is reported and does not fail the switch. Its log:
 `journalctl --user -u dot-agent-deck-collector`.
 
+**The VM's machine metrics** (PRD #646 milestone 3): the Collector's own `hostmetrics` receiver scrapes the VM
+every 60 s with the `cpu`, `memory`, `load`, `paging`, `disk`, `filesystem`, `network` and `processes`
+scrapers (never `process`, whose process names and command lines may not leave the VM), and sends the points
+through the same metrics pipeline and trim, under `host.name=vm-shift2eu`. The disk scraper reads `vda` alone,
+the network scraper `eth0` alone, and the filesystem scraper two mount points, strictly: `/` and the workspace
+mount. The workspace's path holds your user name, so the configuration names it only as
+`${env:SHIFT2EU_WORKSPACE_MOUNT}`: provisioning sets that variable on every boot in the root-owned drop-in
+`/etc/systemd/system/otelcol.service.d/workspace-mount.conf`, from the VM's one `virtiofs` mount (no secret,
+never from the key file), and removes the drop-in when there is not exactly one such mount with a plain path;
+the scraper then reads `/` alone. Every workspace data point reaches Honeycomb with `mountpoint` = `workspace`,
+never the path. About 95 to 125 points a scrape, so 140,000 to 180,000 data points a day.
+
 What the Collector drops, at the resource and in every scope, span, span event, data point and log record:
 `user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`, `user.name`, the content
 attributes `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`, the
@@ -3776,7 +3788,20 @@ journalctl --user -u dot-agent-deck-collector -n 20 --no-pager
    - the per-run collector's metrics (service `dot-agent-deck-collector`): a `deck.run.cpu.time` point whose
      `deck.run.id` is that of an `agent.run` span in `dot-agent-deck` (PASS), with `host.name` = `vm-shift2eu`
      and no `deck.worktree.path` or `deck.run.uid` (PASS), and a `deck.worktree.disk.usage` point within 5
-     minutes of the run's start (PASS).
+     minutes of the run's start (PASS);
+   - the VM's machine metrics: `system.cpu.time`, `system.memory.usage`, `system.cpu.load_average.1m`,
+     `system.paging.operations`, `system.disk.io`, `system.network.io` and `system.processes.count` points
+     with `host.name` = `vm-shift2eu` (PASS), and no `mountpoint`, `device` or other value that holds
+     `/Users/` or `/home/` (PASS: the workspace's points carry `mountpoint` = `workspace`).
+
+   The disk query (PRD #646 M3.2), in the metrics dataset, over the last 7 days:
+   - metric: `system.filesystem.usage`, MAX, grouped by `state`, as a line graph;
+   - where: `mountpoint` = `/` (the root file system; `workspace` is the Mac's disk, shared, not the VM's);
+   - and `state` = `free` for the free space of `/` over time (PASS: one line, falling as the caches grow);
+   - the Go build cache: no point measures it on its own. It lives in `~/.cache/go-build` on `/`, so it is
+     part of the `used` state of `/`, and `deck.worktree.disk.usage` counts the worktrees only, not the
+     cache. Its share shows as the step in `free` at a `go clean -cache` (the cache's size at that moment);
+     a size of the cache itself over time needs a further signal, left to a later milestone.
 5. Watch the usage: Honeycomb's **Usage** page (Team settings) shows the events and metrics data points a
    day against the free plan's daily targets (about 658,000 events and 3.29M data points); the plan throttles
    after ten days above them (PRD #646, "Honeycomb's free plan").

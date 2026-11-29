@@ -1783,6 +1783,35 @@ provision:
                 "endpoint": "127.0.0.1:4318"
               }
             }
+          },
+          "hostmetrics": {
+            "collection_interval": "60s",
+            "scrapers": {
+              "cpu": {},
+              "disk": {
+                "include": {
+                  "match_type": "strict",
+                  "devices": ["vda"]
+                }
+              },
+              "filesystem": {
+                "include_mount_points": {
+                  "match_type": "strict",
+                  "mount_points": ["/", "${env:SHIFT2EU_WORKSPACE_MOUNT}"]
+                },
+                "include_virtual_filesystems": true
+              },
+              "load": {},
+              "memory": {},
+              "network": {
+                "include": {
+                  "match_type": "strict",
+                  "interfaces": ["eth0"]
+                }
+              },
+              "paging": {},
+              "processes": {}
+            }
           }
         },
         "processors": {
@@ -2038,6 +2067,7 @@ provision:
                   "delete_key(attributes, \"deck.run.uid\")",
                   "delete_key(attributes, \"host.name\")",
                   "delete_key(attributes, \"deployment.environment.name\")",
+                  "set(attributes[\"mountpoint\"], \"workspace\") where attributes[\"mountpoint\"] != \"/\"",
                   "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
                   "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
                 ]
@@ -2163,7 +2193,7 @@ provision:
               "exporters": ["otlp_http/honeycomb"]
             },
             "metrics": {
-              "receivers": ["otlp"],
+              "receivers": ["otlp", "hostmetrics"],
               "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
               "exporters": ["otlp_http/honeycomb"]
             },
@@ -2433,6 +2463,31 @@ provision:
           install -o root -g root -m 0644 "${tmp}/otelcol.service" /etc/systemd/system/otelcol.service.new
           mv -f /etc/systemd/system/otelcol.service.new /etc/systemd/system/otelcol.service
           systemctl daemon-reload
+        fi
+        # The workspace mount's path for the hostmetrics filesystem scraper (PRD #646 M3.1): the configuration
+        # names it only as ${env:SHIFT2EU_WORKSPACE_MOUNT}, since the path holds the maintainer's user name, and
+        # this root-owned drop-in sets it from the one virtiofs mount the VM has, the --mount-only workspace of
+        # make vm-up (mounts: is empty above). It holds no secret and is never read from the key file. Written
+        # on every boot, so a VM created from another workspace gets its own path. When there is not exactly
+        # one virtiofs mount, or its path holds a character outside [A-Za-z0-9._/-], the drop-in is removed:
+        # the reference then resolves to an empty mount point, which no mount matches strictly, so the scraper
+        # reads / alone and the Collector starts as before (the key file is still its one switch).
+        workspace_mount="$(findmnt -rn -t virtiofs -o TARGET 2>/dev/null || true)"
+        workspace_dropin=/etc/systemd/system/otelcol.service.d/workspace-mount.conf
+        if [ "$(printf '%s' "${workspace_mount}" | grep -c '')" = 1 ] && printf '%s\n' "${workspace_mount}" | grep -Eqx '/[A-Za-z0-9._/-]+'; then
+          printf '[Service]\nEnvironment=SHIFT2EU_WORKSPACE_MOUNT=%s\n' "${workspace_mount}" >"${tmp}/workspace-mount.conf"
+          if ! cmp -s "${tmp}/workspace-mount.conf" "${workspace_dropin}"; then
+            install -d -o root -g root -m 0755 /etc/systemd/system/otelcol.service.d
+            install -o root -g root -m 0644 "${tmp}/workspace-mount.conf" "${workspace_dropin}.new"
+            mv -f "${workspace_dropin}.new" "${workspace_dropin}"
+            systemctl daemon-reload
+          fi
+        else
+          echo >&2 "otelcol: found no single virtiofs workspace mount with a plain path; the hostmetrics filesystem scraper reads / alone"
+          if [ -e /etc/systemd/system/otelcol.service.d/workspace-mount.conf ]; then
+            rm -f /etc/systemd/system/otelcol.service.d/workspace-mount.conf
+            systemctl daemon-reload
+          fi
         fi
         systemctl enable otelcol.service
         # The Collector's own check of the configuration just installed, as its own account, without the key

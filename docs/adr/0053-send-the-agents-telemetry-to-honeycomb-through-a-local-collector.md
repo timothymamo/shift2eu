@@ -260,6 +260,24 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   and its `/(Users|home)/` backstop. The switch enables and starts it after `otelcol` is up and stops and
   disables it whenever telemetry goes off or the switch fails. The trim adds `deck.worktree.path` and
   `deck.run.uid`.
+- Milestone 3 (the VM's machine metrics) adds the `hostmetrics` receiver to the Collector and to the metrics
+  pipeline alone, behind the same trim and switch: a scrape every 60 s with the `cpu`, `disk`, `filesystem`,
+  `load`, `memory`, `network`, `paging` and `processes` scrapers (never `process`), the disk scraper limited to
+  `vda` and the network scraper to `eth0`, strictly, and the filesystem scraper to the mount points `/` and
+  `${env:SHIFT2EU_WORKSPACE_MOUNT}`, strictly (`include_mount_points`; v0.165.0's filesystem scraper has no
+  `include` key, its filters are ANDed, and `include_virtual_filesystems: true` keeps the workspace's
+  `virtiofs` mount, which the default drops as nodev). The workspace's path holds the maintainer's user name, so
+  no file holds it: provisioning writes it on every boot into a root-owned drop-in of the unit,
+  `otelcol.service.d/workspace-mount.conf`, from the VM's one `virtiofs` mount, and removes the drop-in when
+  there is not exactly one with a plain path; the reference then resolves to an empty string, which no mount
+  matches, and `/` alone is scraped. A data-point statement sets `mountpoint` to the label `workspace` wherever
+  it is not `/`, before the `/(Users|home)/` backstop. About 95 to 125 points a scrape (four CPUs), 140,000 to
+  180,000 a day, inside the PRD's estimate. The Go build cache's share of `/` has no point of its own: it is
+  part of the root file system's `used` state, and `deck.worktree.disk.usage` counts the worktrees alone; a
+  signal for the cache is left to a later milestone. Open with this milestone: the unit's `ProcSubset=pid`
+  hides the system-wide `/proc` files (`stat`, `meminfo`, `loadavg`, `vmstat`, `diskstats`, `net/dev`) the
+  scrapers read, and `ProtectProc=invisible` hides `/proc/1/mountinfo`; the sandbox has to give those back
+  before the points arrive (M3.1), a change the tests pin and that comes with them.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.
