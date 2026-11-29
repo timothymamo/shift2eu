@@ -82,6 +82,11 @@ const (
 	// failure the tests below pin.
 	machineMetricsReceiversLine                   = `"receivers": ["otlp", "hostmetrics"],`
 	machineMetricsReceiversLineWithoutHostmetrics = `"receivers": ["otlp"],`
+
+	// machineMetricsStagedPlant is what the tests plant at `<live config>.new` and `<setting>.new` as another
+	// writer's staged file: a fixed staging name is one two overlapping runs share, and the planted file has to stay
+	// where it is, byte for byte (PR #768, PRD #646 M3, fix round F2).
+	machineMetricsStagedPlant = "# another writer's staged file: a fixed `.new` name is one two runs share\n"
 )
 
 // machineMetricsPreviousConfig is the live configuration a run finds: the template without the machine metrics, so
@@ -156,13 +161,16 @@ func newMachineMetricsHarness(t *testing.T) *machineMetricsHarness {
 }
 
 // env is the environment one run gets: the fakes first on PATH, the harness's HOME and temporary directory, the
-// two paths the script documents for its tests, the key file, the fake Collector, and the fakes' switches.
+// two paths the script documents for its tests, the key file, the fake Collector, and the fakes' switches. The
+// wait for the Collector is 0, so a run whose Collector never comes up fails at the check once instead of
+// waiting the switch's default (PR #768, PRD #646 M3).
 func (h *machineMetricsHarness) env() map[string]string {
 	env := map[string]string{
 		"PATH":                      h.bin + ":/usr/local/bin:/usr/bin:/bin",
 		"HOME":                      h.home,
 		"TMPDIR":                    filepath.Join(h.root, "tmp"),
 		telemetryKeyFileEnv:         h.keyFile,
+		telemetryCollectorWaitEnv:   "0",
 		telemetryCollectorBinEnv:    h.otelcolBin,
 		telemetryCollectorConfigEnv: h.config,
 		machineMetricsSettingEnv:    h.setting,
@@ -686,6 +694,497 @@ func TestMachineMetricsScriptRefusesABadArgument(t *testing.T) {
 	}
 }
 
+// TestMachineMetricsScriptChecksTheCollectorIsStillRunning pins the check that follows the restart (PR #768, PRD
+// #646 M3, fix round F1): like the telemetry switch, `on` and `off` wait SHIFT2EU_OTELCOL_WAIT seconds (the tests
+// set 0) and then ask systemd whether otelcol is still active, because a Collector that refuses its configuration
+// starts and exits while systemd still reports the restart as done. A unit that is not active fails the run - exit
+// 1, one line naming `sudo journalctl -u otelcol -n 50`, and no success line - and what the run installed before the
+// restart, the setting and the live configuration, stays: the maintainer fixes the Collector and runs the command
+// again, and a rollback would leave the setting and the configuration disagreeing.
+func TestMachineMetricsScriptChecksTheCollectorIsStillRunning(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// down says the fake systemctl answers systemd's "not running" (3) to is-active.
+		down bool
+		why  string
+	}{
+		{
+			name: "the Collector stayed up",
+			why:  "a Collector that runs is what the switch waits for: the run prints its one success line, as it did before the check",
+		},
+		{
+			name: "the Collector did not stay up",
+			down: true,
+			why:  "a unit that is not active is the failure the wait exists for: the run reports it and names the journal, instead of printing a success for a Collector that started and exited",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMachineMetricsHarness(t)
+			h.writeSetting(t, "on\n")
+			h.writeKeyFile(t)
+
+			if tc.down {
+				h.extraEnv = map[string]string{telemetryCollectorDownEnv: "1"}
+			}
+
+			stdout, stderr, err := h.run(t, "off")
+
+			calls := h.calls(t)
+
+			restartAt := telemetryCollectorRestartedAt(calls)
+			if restartAt < 0 {
+				t.Fatalf("dev/machine-metrics.sh off ran no `sudo systemctl restart %s` although the key file is there: %s (PR #768, PRD #646 M3)\nrecorded calls: %v",
+					telemetryCollectorUnit, tc.why, calls)
+			}
+
+			statusAt := machineMetricsCollectorStatusCheckedAt(calls)
+
+			switch {
+			case statusAt < 0:
+				t.Errorf("dev/machine-metrics.sh off never asked systemd whether %s is still active after the restart, so a Collector that started and exited is reported as a success: %s (PR #768, PRD #646 M3, fix round F1)\nrecorded calls: %v",
+					telemetryCollectorUnit, tc.why, calls)
+			case statusAt < restartAt:
+				t.Errorf("dev/machine-metrics.sh off asked `is-active` at call %d, before it restarted the unit at call %d: that answer is the state of the Collector the run replaced (PR #768, PRD #646 M3, fix round F1)\nrecorded calls: %v",
+					statusAt, restartAt, calls)
+			}
+
+			if tc.down {
+				if got := exitStatus(t, err); got != 1 {
+					t.Errorf("dev/machine-metrics.sh off exited %d although the Collector is not active after the restart, want 1: %s (PR #768, PRD #646 M3, fix round F1)\nstdout: %s\nstderr: %s",
+						got, tc.why, stdout, stderr)
+				}
+
+				if !strings.Contains(stdout+stderr, telemetryJournalHint) {
+					t.Errorf("dev/machine-metrics.sh off's output does not name %q, so the maintainer reads no reason and no place to look for a Collector that did not stay up: %s (PR #768, PRD #646 M3, fix round F1)\nstdout: %s\nstderr: %s",
+						telemetryJournalHint, tc.why, stdout, stderr)
+				}
+
+				if strings.Contains(stdout+stderr, machineMetricsStatusOff+" - ") {
+					t.Errorf("dev/machine-metrics.sh off printed the line %q although the Collector is not running: that line reports a success the run did not have (PR #768, PRD #646 M3, fix round F1)\nstdout: %s\nstderr: %s",
+						machineMetricsStatusOff+" - ", stdout, stderr)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("dev/machine-metrics.sh off exited non-zero although the fake systemctl reports the unit active: %v. %s (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+						err, tc.why, stdout, stderr)
+				}
+
+				if !strings.Contains(stdout+stderr, machineMetricsStatusOff+" - ") {
+					t.Errorf("dev/machine-metrics.sh off printed no line %q although it applied the setting and the Collector is active: a run has to say what the setting now is (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+						machineMetricsStatusOff+" - ", stdout, stderr)
+				}
+			}
+
+			// What the run installed before the check stays: the setting says what the maintainer asked for, and the
+			// live configuration is the render for it, so the next run or the telemetry switch picks up from there.
+			if got := strings.TrimSpace(fileContent(t, h.setting)); got != "off" {
+				t.Errorf("dev/machine-metrics.sh off left the setting file holding %q, want off: the setting was recorded before the restart, and a run that failed the check leaves it for the maintainer's next run and for the telemetry switch (PR #768, PRD #646 M3, fix round F1)",
+					got)
+			}
+
+			live := machineMetricsLiveConfig(t, h.config, tc.why)
+
+			if diff := cmp.Diff(machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), false), live); diff != "" {
+				t.Errorf("dev/machine-metrics.sh off's live configuration after the check (-want +got):\n%s\nThe run installed its render before it restarted the unit, and a failed check leaves that configuration in place (PR #768, PRD #646 M3, fix round F1)",
+					diff)
+			}
+		})
+	}
+}
+
+// TestMachineMetricsScriptRefusesANonNumericWait pins the wait's check (PR #768, PRD #646 M3, fix round F1): like
+// the telemetry switch, the machine-metrics script reads SHIFT2EU_OTELCOL_WAIT as a whole number of seconds, and any
+// other value - a unit, a fraction, a word - is refused before anything is rendered, installed or restarted.
+func TestMachineMetricsScriptRefusesANonNumericWait(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"3s", "two", "2.5", "-1", "1 2"} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMachineMetricsHarness(t)
+			h.writeSetting(t, "on\n")
+			h.writeKeyFile(t)
+			h.extraEnv = map[string]string{telemetryCollectorWaitEnv: value}
+
+			before := fileContent(t, h.config)
+
+			stdout, stderr, err := h.run(t, "off")
+
+			if got := exitStatus(t, err); got != 2 {
+				t.Errorf("dev/machine-metrics.sh off with %s=%q exited %d, want 2: the wait is a whole number of seconds, and a value that is none cannot make the run wait (PR #768, PRD #646 M3, fix round F1)\nstdout: %s\nstderr: %s",
+					telemetryCollectorWaitEnv, value, got, stdout, stderr)
+			}
+
+			for _, want := range []string{telemetryCollectorWaitEnv, value, "whole number"} {
+				if !strings.Contains(stdout+stderr, want) {
+					t.Errorf("dev/machine-metrics.sh off with %s=%q does not say %q: the maintainer has to read which variable holds what value that is no whole number of seconds (PR #768, PRD #646 M3, fix round F1)\nstdout: %s\nstderr: %s",
+						telemetryCollectorWaitEnv, value, want, stdout, stderr)
+				}
+			}
+
+			if got := fileContent(t, h.setting); got != "on\n" {
+				t.Errorf("dev/machine-metrics.sh off with %s=%q changed the setting file to %q although it refused the wait: the refusal comes before anything is written (PR #768, PRD #646 M3, fix round F1)",
+					telemetryCollectorWaitEnv, value, got)
+			}
+
+			if got := fileContent(t, h.config); got != before {
+				t.Errorf("dev/machine-metrics.sh off with %s=%q rewrote the live configuration although it refused the wait: the refusal comes before anything is rendered or installed (PR #768, PRD #646 M3, fix round F1)\nwas:\n%s\nis now:\n%s",
+					telemetryCollectorWaitEnv, value, before, got)
+			}
+
+			if recorded := h.readCallLog(t); recorded != "" {
+				t.Errorf("dev/machine-metrics.sh off with %s=%q ran a program although it refused the wait: neither systemctl, sudo nor the Collector may run for a wait the script cannot read (PR #768, PRD #646 M3, fix round F1)\nrecorded calls:\n%s",
+					telemetryCollectorWaitEnv, value, recorded)
+			}
+		})
+	}
+}
+
+// TestMachineMetricsScriptLeavesAnotherWritersStagedFiles pins the staging the two scripts share (PR #768, PRD #646
+// M3, fix round F2): the live configuration and the setting are written under a unique name in their own folder and
+// moved into place, so a file another writer staged at the fixed `<path>.new` name - a make vm-machine-metrics that
+// overlaps a make deck-restart or a re-provision - is never installed as anybody's configuration. The run succeeds
+// with its own render, and the planted file stays where it is, byte for byte: a fixed name is one two runs share,
+// and moving it into place would install what nobody validated.
+func TestMachineMetricsScriptLeavesAnotherWritersStagedFiles(t *testing.T) {
+	t.Parallel()
+
+	for _, arg := range []string{"on", "off"} {
+		t.Run(arg, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMachineMetricsHarness(t)
+			h.writeSetting(t, "on\n")
+			h.writeKeyFile(t)
+
+			plantedConfig := machineMetricsStagedPlant + "config=" + arg + "\n"
+			plantedSetting := machineMetricsStagedPlant + "setting=" + arg + "\n"
+			writeFileMode(t, h.config+".new", []byte(plantedConfig), 0o644)
+			writeFileMode(t, h.setting+".new", []byte(plantedSetting), 0o644)
+
+			stdout, stderr, err := h.run(t, arg)
+			if err != nil {
+				t.Fatalf("dev/machine-metrics.sh %s exited non-zero with another writer's %s.new and %s.new in place: %v (PR #768, PRD #646 M3, fix round F2)\nstdout: %s\nstderr: %s",
+					arg, h.config, h.setting, err, stdout, stderr)
+			}
+
+			if got := fileContent(t, h.config+".new"); got != plantedConfig {
+				t.Errorf("dev/machine-metrics.sh %s left %q at %s.new, want the planted content byte for byte: that file is another writer's, staged under the fixed name two overlapping runs share, and a run that installs at that name overwrites it or moves it into place unvalidated (PR #768, PRD #646 M3, fix round F2)\nwas:\n%s\nis now:\n%s",
+					arg, got, h.config, plantedConfig, got)
+			}
+
+			if got := fileContent(t, h.setting+".new"); got != plantedSetting {
+				t.Errorf("dev/machine-metrics.sh %s left %q at %s.new, want the planted content byte for byte: the setting is staged the same way, and a fixed name is what lets a run move another writer's unvalidated setting into place (PR #768, PRD #646 M3, fix round F2)\nwas:\n%s\nis now:\n%s",
+					arg, got, h.setting, plantedSetting, got)
+			}
+
+			// The run's own state: its render in the live configuration, its setting in the setting file, and
+			// nothing of the planted files.
+			if got := strings.TrimSpace(fileContent(t, h.setting)); got != arg {
+				t.Errorf("dev/machine-metrics.sh %s left the setting file holding %q, want %q: the run records its own setting, not another writer's staged one (PR #768, PRD #646 M3, fix round F2)",
+					arg, got, arg)
+			}
+
+			live := machineMetricsLiveConfig(t, h.config, "the run installs the render for "+arg)
+
+			if diff := cmp.Diff(machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), arg == "on"), live); diff != "" {
+				t.Errorf("dev/machine-metrics.sh %s's live configuration (-want +got):\n%s\nThe run installs the render it validated, never another writer's staged file (PR #768, PRD #646 M3, fix round F2)",
+					arg, diff)
+			}
+		})
+	}
+}
+
+// TestMachineMetricsStagingUsesNoFixedName pins the other half of the staging (PR #768, PRD #646 M3, fix round F2):
+// no code line of dev/machine-metrics.sh, dev/telemetry-switch.sh or dev/lima.yaml's provisioning stages the live
+// configuration or the setting at a fixed `<path>.new` name. A unique name in the same folder - `mktemp
+// <dir>/.otelcol.yaml.XXXXXX`, installed into and moved into place - is what keeps two overlapping runs - a make
+// vm-machine-metrics during a make deck-restart or a re-provision - from moving each other's file into place. The
+// provisioning's `.new` names for the scripts, the units and the other root-owned files it installs are its own and
+// are left alone.
+func TestMachineMetricsStagingUsesNoFixedName(t *testing.T) {
+	t.Parallel()
+
+	sources := []struct {
+		where string
+		lines []string
+	}{
+		{where: machineMetricsScriptPath, lines: shellCodeLines(readRepoFile(t, machineMetricsScriptPath))},
+		{where: otelcolSwitchRepoPath, lines: shellCodeLines(readRepoFile(t, otelcolSwitchRepoPath))},
+		{where: limaTemplateRepoPath, lines: limaProvisionShellLines(t, readRepoFile(t, limaTemplateRepoPath), provisionScript{})},
+	}
+
+	for _, source := range sources {
+		for _, line := range source.lines {
+			if !strings.Contains(line, ".new") {
+				continue
+			}
+
+			if !machineMetricsNamesLiveConfig(line) && !machineMetricsNamesSetting(line, nil) {
+				continue
+			}
+
+			t.Errorf("%s holds %q, which stages the live configuration or the setting at a fixed `.new` name: two overlapping runs share that file, and the slower one moves the other's unvalidated file into place (PR #768, PRD #646 M3, fix round F2)\nStage it under a unique name in the same folder (`mktemp <dir>/.otelcol.yaml.XXXXXX`), install into it, validate it, move it, and remove it on every failure path",
+				source.where, line)
+		}
+	}
+}
+
+// TestMachineMetricsScriptRecordsTheSettingBeforeTheLiveConfig pins the order of the two root-owned writes (PR #768,
+// PRD #646 M3, fix round F3): the setting is recorded first and the live configuration second, so a run that fails
+// between them leaves the setting saying what the maintainer asked for and the next telemetry switch, provisioning
+// run or machine-metrics run converges on it. The second case fails the write of the live configuration itself: the
+// run exits 1, the setting already holds the new value, the live configuration is byte for byte what it was, and
+// one line says the setting is recorded, the configuration is unchanged, and to run the command again.
+func TestMachineMetricsScriptRecordsTheSettingBeforeTheLiveConfig(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the setting is installed before the live configuration", func(t *testing.T) {
+		t.Parallel()
+
+		h := newMachineMetricsHarness(t)
+		h.writeSetting(t, "on\n")
+		h.writeKeyFile(t)
+
+		stdout, stderr, err := h.run(t, "off")
+		if err != nil {
+			t.Fatalf("dev/machine-metrics.sh off exited non-zero: %v (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s", err, stdout, stderr)
+		}
+
+		calls := h.calls(t)
+		settingAt := machineMetricsNamingAt(calls, h.setting)
+		configAt := machineMetricsNamingAt(calls, h.config)
+
+		if settingAt < 0 || configAt < 0 {
+			t.Fatalf("dev/machine-metrics.sh off wrote neither %s nor %s through sudo: the setting is recorded and the live configuration installed, both root-owned (PR #768, PRD #646 M3)\nrecorded calls: %v",
+				h.setting, h.config, calls)
+		}
+
+		if settingAt > configAt {
+			t.Errorf("dev/machine-metrics.sh off records the setting at call %d, after it installs the live configuration at call %d: a failure between the two then leaves the setting saying the old value while the configuration holds the new one, and the next telemetry switch or re-provision turns the machine metrics back to what the maintainer did not ask for. Record the setting first, so every later run converges on it (PR #768, PRD #646 M3, fix round F3)\nrecorded calls: %v",
+				settingAt, configAt, calls)
+		}
+	})
+
+	t.Run("a failed write of the live configuration keeps the recorded setting", func(t *testing.T) {
+		t.Parallel()
+
+		h := newMachineMetricsHarness(t)
+		h.writeSetting(t, "on\n")
+		h.writeKeyFile(t)
+		// The live configuration cannot be replaced, as a root-owned file the run cannot write fails: by then
+		// the setting is already recorded.
+		h.extraEnv = map[string]string{telemetrySudoWriteFailEnv: h.config}
+
+		before := fileContent(t, h.config)
+
+		stdout, stderr, err := h.run(t, "off")
+
+		if got := exitStatus(t, err); got != 1 {
+			t.Errorf("dev/machine-metrics.sh off exited %d although the live configuration could not be written, want 1 (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+				got, stdout, stderr)
+		}
+
+		if got := strings.TrimSpace(fileContent(t, h.setting)); got != "off" {
+			t.Errorf("dev/machine-metrics.sh off left the setting file holding %q although the setting is recorded before the live configuration: a failure between the two writes has to leave the setting saying what the maintainer asked for, so the next run or the telemetry switch converges on it (PR #768, PRD #646 M3, fix round F3)",
+				got)
+		}
+
+		if got := fileContent(t, h.config); got != before {
+			t.Errorf("dev/machine-metrics.sh off rewrote the live configuration although the fake sudo refused the write: the previous state has to keep running byte for byte (PR #768, PRD #646 M3, fix round F3)\nwas:\n%s\nis now:\n%s",
+				before, got)
+		}
+
+		if strings.Contains(stdout+stderr, machineMetricsStatusOff+" - ") {
+			t.Errorf("dev/machine-metrics.sh off printed the line %q although the live configuration was not installed: that line reports a success the run did not have (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+				machineMetricsStatusOff+" - ", stdout, stderr)
+		}
+
+		if _, ok := machineMetricsSaysRunAgain(stdout + stderr); !ok {
+			t.Errorf("dev/machine-metrics.sh off's output holds no line telling the maintainer that the setting is recorded, the live configuration is unchanged and to run the command again: the setting and the configuration disagree until the next run, and the maintainer reads nowhere what to do about it (PR #768, PRD #646 M3, fix round F3). The line has to name the setting and the configuration (their paths or their words) and say to run again:\nstdout: %s\nstderr: %s",
+				stdout, stderr)
+		}
+	})
+}
+
+// TestMachineMetricsScriptSaysWhatAppliedWhenTheTimerStepFails pins the timer's failure (PR #768, PRD #646 M3, fix
+// round F4): the timer is the last step a run takes, and by the time its `systemctl --user` call fails the setting
+// and the live configuration are installed and otelcol is restarted (or not, without a key file). The run exits 1,
+// prints no success line, and says in one line what did apply - the setting, the configuration and what became of
+// otelcol - so the maintainer knows what state the VM is in without asking for it a second time.
+func TestMachineMetricsScriptSaysWhatAppliedWhenTheTimerStepFails(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// keyFile says whether the run restarts otelcol before the timer's check.
+		keyFile bool
+		why     string
+	}{
+		{
+			name:    "the Collector's key file is there",
+			keyFile: true,
+			why:     "the setting and the configuration are installed and otelcol restarted, and only the timer is left where it was",
+		},
+		{
+			name: "the key file is gone",
+			why:  "the setting and the configuration are installed and otelcol stayed stopped, which the line has to say just as clearly",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMachineMetricsHarness(t)
+			h.writeSetting(t, "on\n")
+
+			if tc.keyFile {
+				h.writeKeyFile(t)
+			}
+
+			h.extraEnv = map[string]string{telemetryTimerFailEnv: "1"}
+
+			stdout, stderr, err := h.run(t, "off")
+
+			if got := exitStatus(t, err); got != 1 {
+				t.Errorf("dev/machine-metrics.sh off exited %d although the timer step failed, want 1: %s (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+					got, tc.why, stdout, stderr)
+			}
+
+			if strings.Contains(stdout+stderr, machineMetricsStatusOff+" - ") {
+				t.Errorf("dev/machine-metrics.sh off printed the line %q although go-build-cache-size.timer was not disabled: that line reports the whole run as applied (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+					machineMetricsStatusOff+" - ", stdout, stderr)
+			}
+
+			if line, ok := machineMetricsSaysWhatApplied(stdout + stderr); !ok {
+				t.Errorf("dev/machine-metrics.sh off's output holds no line saying what did apply after the timer step failed: %s, and the maintainer has to read that the setting and the configuration are installed and what became of otelcol, before reading what to fix (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+					tc.why, stdout, stderr)
+			} else if strings.Contains(line, telemetryKeyFileMarker) {
+				t.Errorf("dev/machine-metrics.sh off's line %q holds the key file's content: the script only tests that the file exists (CLAUDE.md rule 3)", line)
+			}
+
+			if got := strings.TrimSpace(fileContent(t, h.setting)); got != "off" {
+				t.Errorf("dev/machine-metrics.sh off left the setting file holding %q although it applied the setting before the timer step: %s (PR #768, PRD #646 M3, fix round F4)",
+					got, tc.why)
+			}
+
+			live := machineMetricsLiveConfig(t, h.config, tc.why)
+
+			if diff := cmp.Diff(machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), false), live); diff != "" {
+				t.Errorf("dev/machine-metrics.sh off's live configuration after the timer step failed (-want +got):\n%s\nThe configuration is installed before the timer is touched, and a failed timer step leaves it in place (PR #768, PRD #646 M3, fix round F4)",
+					diff)
+			}
+		})
+	}
+}
+
+// TestMachineMetricsProvisioningInstallsNoConfigWithHostmetricsWhenTheRenderFails pins the provisioning's half of
+// the agreement with the telemetry switch (PR #768, PRD #646 M3, fix round F5): with the setting `off` and a template
+// whose metrics pipeline line changed shape, a boot must install no configuration that still sends the machine
+// metrics. The provisioning renders the live configuration through the same sed as the two scripts; when it changes
+// nothing, the boot leaves the previous live configuration as it is and warns that the telemetry switch refuses
+// until dev/otelcol.yaml has the line again, which is what the switch's own refusal test pins. Before the fix it
+// installed the template with hostmetrics and warned that the machine metrics stay on, while the switch then refused
+// that template and took all telemetry off.
+//
+// This test runs the block that chooses the configuration, as a boot runs it, rather than checking that its install
+// is guarded: the render, the warning and the install are one decision, and a static check of the guard would pin
+// the shape of the code instead of what a re-provision leaves in /etc/shift2eu. It runs the block's own lines with
+// only its three fixed paths moved into a sandbox, and with a fake install that drops the ownership an unprivileged
+// run may not set.
+func TestMachineMetricsProvisioningInstallsNoConfigWithHostmetricsWhenTheRenderFails(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, otelcolConfigPath)
+
+	cases := []struct {
+		name string
+		// template is what the provisioning's heredoc writes into the VM, which its live configuration is rendered
+		// from.
+		template string
+		// hostmetrics says whether the live configuration a boot installs keeps the machine metrics, and unchanged
+		// that the previous live configuration has to stay byte for byte.
+		hostmetrics bool
+		unchanged   bool
+		why         string
+	}{
+		{
+			name:     "the template holds the machine metrics' line",
+			template: template,
+			why:      "off renders the template without the hostmetrics receiver, and that is what a boot installs",
+		},
+		{
+			name:      "the template's receivers line changed shape",
+			template:  machineMetricsTemplateWithHostmetricsFirst(t, template),
+			unchanged: true,
+			why:       "a template whose metrics pipeline line the render cannot rewrite is no configuration for off: installing it as it is sends the machine metrics the setting turns off, and the telemetry switch refuses that template, so a boot installs nothing and says why",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMachineMetricsHarness(t)
+			h.writeSetting(t, "off\n")
+			writeFileMode(t, h.template, []byte(tc.template), 0o644)
+
+			before := fileContent(t, h.config)
+
+			block := machineMetricsProvisioningLiveConfigBlock(t, readRepoFile(t, limaTemplateRepoPath))
+
+			stdout, stderr, err := machineMetricsProvisioningLiveConfig(t, h, block)
+			if err != nil {
+				t.Fatalf("the provisioning block that chooses the live configuration exited non-zero: %v. A boot's provisioning runs under `set -eu`, so the block may not fail whatever the template holds: %s (PR #768, PRD #646 M3, fix round F5)\nblock:\n%s\nstdout:\n%s\nstderr:\n%s",
+					err, tc.why, strings.Join(block, "\n"), stdout, stderr)
+			}
+
+			if tc.unchanged {
+				if got := fileContent(t, h.config); got != before {
+					t.Errorf("the provisioning rewrote the live configuration (%d bytes before, %d after) although the setting is off and the template cannot be rendered without the machine metrics: it has to leave the previous configuration, or none, in place: %s (PR #768, PRD #646 M3, fix round F5)\nfirst line now: %q",
+						len(before), len(got), tc.why, firstLineOf(got))
+				}
+
+				receivers := machineMetricsMetricsReceivers(t, h.config)
+				if slices.Contains(receivers, otelcolHostmetricsReceiver) {
+					t.Errorf("the live configuration's metrics pipeline holds the receivers %v after the boot, which still scrape the machine's metrics although the setting is off and the render could not remove them: an unrenderable template is no configuration for off, so a boot installs none (PR #768, PRD #646 M3, fix round F5)",
+						receivers)
+				}
+
+				line, ok := machineMetricsProvisioningRefusalWarning(stderr)
+				if !ok {
+					t.Errorf("the provisioning says nothing about %s and the telemetry switch when the setting is off and the template cannot be rendered: %s. The boot has to warn that the switch refuses until dev/otelcol.yaml has the machine metrics' line again, which is what its own refusal test pins (PR #768, PRD #646 M3, fix round F5)\nstdout:\n%s\nstderr:\n%s",
+						otelcolConfigPath, tc.why, stdout, stderr)
+				} else if strings.Contains(line, telemetryKeyFileMarker) {
+					t.Errorf("the provisioning's warning %q holds the key file's content: provisioning never reads the key (CLAUDE.md rule 3)", line)
+				}
+
+				return
+			}
+
+			live := machineMetricsLiveConfig(t, h.config, tc.why)
+
+			if diff := cmp.Diff(machineMetricsRenderedConfig(t, template, tc.hostmetrics), live); diff != "" {
+				t.Errorf("the provisioning installed the live configuration (-want +got):\n%s\nThe boot renders it from the template per the setting, as the two scripts do (PR #768, PRD #646 M3, fix round F5)",
+					diff)
+			}
+
+			if line, ok := machineMetricsProvisioningRefusalWarning(stderr); ok {
+				t.Errorf("the provisioning warns %q although the template holds the machine metrics' line and rendered: a warning nobody has to act on hides the one that matters (PR #768, PRD #646 M3, fix round F5)",
+					line)
+			}
+		})
+	}
+}
+
 // TestMakeVMMachineMetrics pins the host side (PR #768, PRD #646 M3, decision: one command from the host clone):
 // make vm-machine-metrics with no value runs the installed script's `status` in the VM, and `on` or `off` runs the
 // same script with that argument - through limactl, as the other vm- targets reach the VM, so the tests' fake
@@ -1026,6 +1525,24 @@ func shellSedExpression(t *testing.T, text, where string) string {
 	return expression
 }
 
+// machineMetricsTemplateWithHostmetricsFirst returns a template whose metrics pipeline names the same receivers in
+// another order: the render, which rewrites the one line with hostmetrics last, changes nothing in it, so a boot faces
+// a template it cannot render for `off` while the receiver the setting turns off is still in the pipeline - the case
+// in which installing the template as it is sends what the maintainer turned off.
+func machineMetricsTemplateWithHostmetricsFirst(t *testing.T, template string) string {
+	t.Helper()
+
+	reordered := `"receivers": ["hostmetrics", "otlp"],`
+
+	changed := strings.Replace(template, machineMetricsReceiversLine, reordered, 1)
+	if changed == template {
+		t.Fatalf("%s holds no %q line, the one line the render rewrites: a template without it cannot pin what a boot does when the render changes nothing (PR #768, PRD #646 M3)",
+			otelcolConfigPath, machineMetricsReceiversLine)
+	}
+
+	return changed
+}
+
 // machineMetricsTemplateWithoutTheReceiversLine returns a template shaped like dev/otelcol.yaml but without the one
 // line `off` rewrites - the metrics pipeline's `"receivers": ["otlp", "hostmetrics"],` - so a render that finds no
 // line to change has to fail instead of installing the template as the configuration without the machine metrics.
@@ -1078,6 +1595,328 @@ func machineMetricsRenderedConfig(t *testing.T, template string, hostmetrics boo
 	pipeline["receivers"] = kept
 
 	return cfg
+}
+
+// machineMetricsFakeInstall stands in for install when the provisioning block runs as the tests' unprivileged user:
+// it drops the -o and -g ownership, which only root may set, and runs the real install with the -d and -m the line
+// asked for, so the file the block installs is the one the tests read. The absolute path keeps it from reaching
+// itself, and the fake sudo's own `exec install` (which resolves through PATH) never meets it: the block runs with a
+// PATH of its own.
+const machineMetricsFakeInstall = `#!/bin/sh
+mode= src= dst= directory=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o | -g | --owner | --group) shift 2 ;;
+    -o* | -g* | --owner=* | --group=*) shift ;;
+    -m) mode=$2; shift 2 ;;
+    -m*) mode=${1#-m}; shift ;;
+    -d) directory=1; shift ;;
+    --) shift ;;
+    *) if [ -z "${src}" ]; then src=$1; else dst=$1; fi; shift ;;
+  esac
+done
+if [ "${directory}" = 1 ]; then exec /usr/bin/install -d "${src}"; fi
+if [ -n "${mode}" ]; then exec /usr/bin/install -m "${mode}" "${src}" "${dst}"; fi
+exec /usr/bin/install "${src}" "${dst}"
+`
+
+// firstLineOf returns the first line of text, for a failure message about a file the test never wants to print
+// whole.
+func firstLineOf(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+
+	return line
+}
+
+// machineMetricsMetricsReceivers returns the receivers of a configuration's metrics pipeline, and fails the test
+// when the file is no document the tests can read.
+func machineMetricsMetricsReceivers(t *testing.T, path string) []string {
+	t.Helper()
+
+	cfg := machineMetricsLiveConfig(t, path, "the live configuration's metrics pipeline")
+
+	return otelcolStrings(otelcolObject(otelcolObject(otelcolObject(cfg["service"])["pipelines"])["metrics"])["receivers"])
+}
+
+// shellCodeLines returns the code lines of a shell script: neither blank nor a comment. A comment that describes an
+// install site is text about the code and not the staging the tests hold.
+func shellCodeLines(script string) []string {
+	var lines []string
+
+	for _, line := range strings.Split(script, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		lines = append(lines, trimmed)
+	}
+
+	return lines
+}
+
+// machineMetricsLiveConfig returns the configuration at path as the tests compare it, and fails the test when the
+// file is not there or is no document they can read.
+func machineMetricsLiveConfig(t *testing.T, path, why string) map[string]any {
+	t.Helper()
+
+	body := fileContent(t, path)
+
+	cfg, err := otelcolDecode(body)
+	if err != nil {
+		t.Fatalf("there is no configuration the tests can read at %s: %v. %s (PR #768, PRD #646 M3)\n%s",
+			path, err, why, body)
+	}
+
+	return cfg
+}
+
+// machineMetricsCollectorStatusCheckedAt returns where in the run the script asked the system manager whether the
+// Collector is still active - `is-active` on otelcol.service, through sudo - and -1 when it never did.
+func machineMetricsCollectorStatusCheckedAt(calls []telemetryRecordedCall) int {
+	for i, call := range calls {
+		if !slices.Contains(call.args, "is-active") {
+			continue
+		}
+
+		if slices.Contains(call.args, telemetryCollectorUnit) || slices.Contains(call.args, telemetryCollectorUnit+".service") {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// machineMetricsNamingAt returns where in the run the first recorded call names path in its argv - the write that
+// installs it or the move that puts it in place - and -1 when no call names it.
+func machineMetricsNamingAt(calls []telemetryRecordedCall, path string) int {
+	for i, call := range calls {
+		if slices.ContainsFunc(call.args, func(arg string) bool { return strings.Contains(arg, path) }) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// machineMetricsSaysRunAgain returns the line that tells the maintainer the setting is recorded, the live
+// configuration is unchanged, and to run the command again: the line names the setting and the configuration - by
+// their paths or their words - and says to run again. It fails the test's expectation when there is no such line,
+// so a run that leaves the two files disagreeing says what to do about it.
+func machineMetricsSaysRunAgain(output string) (string, bool) {
+	return machineMetricsAppliedLine(output, func(lower, _ string) bool {
+		return strings.Contains(lower, "again") &&
+			(strings.Contains(lower, "setting") || strings.Contains(lower, machineMetricsSettingPath)) &&
+			(strings.Contains(lower, "config") || strings.Contains(lower, otelcolInstalledConfig))
+	})
+}
+
+// machineMetricsSaysWhatApplied returns the line that says what a failed timer step left: the setting, the live
+// configuration and what became of otelcol - restarted or not - so the maintainer reads the VM's state without a
+// second command.
+func machineMetricsSaysWhatApplied(output string) (string, bool) {
+	return machineMetricsAppliedLine(output, func(lower, _ string) bool {
+		return strings.Contains(lower, "setting") && strings.Contains(lower, "config") && strings.Contains(lower, telemetryCollectorUnit)
+	})
+}
+
+// machineMetricsAppliedLine returns the first line of output that matches, with the line and the line lower-cased,
+// and whether there is one.
+func machineMetricsAppliedLine(output string, matches func(lower, line string) bool) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if line == "" {
+			continue
+		}
+
+		if matches(strings.ToLower(line), line) {
+			return line, true
+		}
+	}
+
+	return "", false
+}
+
+// machineMetricsNamesLiveConfig reports whether the line names the live configuration, through one of the script's
+// own spellings or the path the VM installs it at.
+func machineMetricsNamesLiveConfig(line string) bool {
+	return strings.Contains(line, "${otelcol_config}") ||
+		strings.Contains(line, "${"+telemetryCollectorConfigEnv) ||
+		strings.Contains(line, otelcolInstalledConfig)
+}
+
+// provisionCodeLines returns the code lines of one provisioning script, without the comments and without the
+// heredocs' bodies: what the provisioning runs, as opposed to the files it installs, whose own text other tests
+// read and run.
+func provisionCodeLines(script provisionScript) []string {
+	var lines []string
+
+	marker := ""
+
+	for _, line := range script.script {
+		trimmed := strings.TrimSpace(line)
+
+		if marker != "" {
+			if trimmed == marker {
+				marker = ""
+			}
+
+			continue
+		}
+
+		if at := strings.Index(trimmed, "<<'"); at >= 0 {
+			if end := strings.Index(trimmed[at+3:], "'"); end >= 0 {
+				marker = trimmed[at+3 : at+3+end]
+			}
+		}
+
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		lines = append(lines, trimmed)
+	}
+
+	return lines
+}
+
+// provisionBlockDepthDelta returns how much one provisioning line changes the `if`/`case`/`while`/`for` nesting a
+// block reader tracks: +1 for the line that opens one, -1 for the line that closes it, 0 for every other line. The
+// block a call reads has to end with every one of them closed, or the shell reads an unfinished block.
+func provisionBlockDepthDelta(line string) int {
+	first := line
+
+	if at := strings.IndexAny(line, " \t;"); at >= 0 {
+		first = line[:at]
+	}
+
+	switch first {
+	case "if", "case", "while", "for":
+		return 1
+	case "fi", "done", "esac":
+		return -1
+	}
+
+	return 0
+}
+
+// machineMetricsProvisioningLiveConfigBlock returns the provisioning lines that read the machine-metrics setting and
+// choose the Collector configuration a boot installs: from the assignment that starts the setting at its default down
+// to the move that puts the live configuration in place, with every `if`/`case` those lines open closed. The heredocs'
+// bodies are left out: the two scripts the template installs carry their own copies, which other tests hold.
+func machineMetricsProvisioningLiveConfigBlock(t *testing.T, template string) []string {
+	t.Helper()
+
+	for _, script := range provisionScripts(t, template) {
+		lines := provisionCodeLines(script)
+
+		renderAt := slices.IndexFunc(lines, func(line string) bool {
+			return strings.Contains(line, "sed '") && strings.Contains(line, otelcolHostmetricsReceiver)
+		})
+		if renderAt < 0 {
+			continue
+		}
+
+		start := -1
+
+		for i := renderAt; i >= 0; i-- {
+			if strings.HasPrefix(lines[i], "machine_metrics=") {
+				start = i
+
+				break
+			}
+		}
+
+		if start < 0 {
+			t.Fatalf("%s's provisioning renders the live configuration with sed at %q but sets no `machine_metrics=` before it, so this test cannot read the block that chooses the configuration a boot installs (PR #768, PRD #646 M3)\n%s",
+				limaTemplateRepoPath, lines[renderAt], strings.Join(lines, "\n"))
+		}
+
+		var block []string
+
+		depth, moved := 0, false
+
+		for i := start; i < len(lines); i++ {
+			block = append(block, lines[i])
+
+			depth += provisionBlockDepthDelta(lines[i])
+
+			if strings.HasPrefix(lines[i], "mv ") && strings.Contains(lines[i], otelcolInstalledConfig) {
+				moved = true
+			}
+
+			if moved && depth == 0 {
+				return block
+			}
+		}
+
+		t.Fatalf("%s's provisioning never moves a rendered configuration to %s inside the block that reads the machine-metrics setting, so this test reads no block a boot runs (PR #768, PRD #646 M3)\n%s",
+			limaTemplateRepoPath, otelcolInstalledConfig, strings.Join(block, "\n"))
+	}
+
+	t.Fatalf("%s's provisioning holds no line that renders the Collector's configuration with sed and names %s, so a boot installs the template itself whatever the setting says (PR #768, PRD #646 M3)",
+		limaTemplateRepoPath, otelcolHostmetricsReceiver)
+
+	return nil
+}
+
+// machineMetricsProvisioningLiveConfig runs the block that chooses the live configuration as a boot runs it, in the
+// sandbox: the block's three fixed paths - the setting, the template the boot installed and the live configuration -
+// are the harness's, ${tmp} holds the template the provisioning's heredoc wrote, a fake install drops the ownership an
+// unprivileged run may not set, and the block runs under `set -eu` as the provisioning script does. The block's text
+// is otherwise as the template holds it.
+func machineMetricsProvisioningLiveConfig(t *testing.T, h *machineMetricsHarness, block []string) (string, string, error) {
+	t.Helper()
+
+	provTmp := filepath.Join(h.root, "provisioning")
+	provBin := filepath.Join(h.root, "provisioning-bin")
+
+	for _, dir := range []string{provTmp, provBin} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("create %s: %v", dir, err)
+		}
+	}
+
+	writeFileMode(t, filepath.Join(provBin, "install"), []byte(machineMetricsFakeInstall), 0o700)
+	// The provisioning's own heredoc writes the template it installs to ${tmp}/otelcol.yaml before the block runs.
+	writeFileMode(t, filepath.Join(provTmp, "otelcol.yaml"), []byte(fileContent(t, h.template)), 0o644)
+
+	substituted := make([]string, 0, len(block))
+
+	for _, line := range block {
+		line = strings.ReplaceAll(line, machineMetricsSettingPath, h.setting)
+		line = strings.ReplaceAll(line, machineMetricsInstalledTemplate, h.template)
+		line = strings.ReplaceAll(line, otelcolInstalledConfig, h.config)
+
+		substituted = append(substituted, line)
+	}
+
+	script := "tmp=" + shQuote(provTmp) + "\n" + strings.Join(substituted, "\n") + "\n"
+
+	cmd := exec.Command("sh", "-eu", "-c", script)
+	cmd.Dir = provTmp
+	cmd.Env = envList(map[string]string{
+		"PATH":   provBin + ":/usr/local/bin:/usr/bin:/bin",
+		"HOME":   h.home,
+		"TMPDIR": filepath.Join(h.root, "tmp"),
+	})
+
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+
+	return stdout.String(), stderr.String(), err
+}
+
+// machineMetricsProvisioningRefusalWarning returns the line that warns what an unrenderable template leaves: that the
+// telemetry switch refuses until dev/otelcol.yaml has the machine metrics' line again.
+func machineMetricsProvisioningRefusalWarning(output string) (string, bool) {
+	return machineMetricsAppliedLine(output, func(lower, line string) bool {
+		return strings.Contains(line, otelcolConfigPath) &&
+			strings.Contains(lower, "refus") &&
+			strings.Contains(lower, "switch")
+	})
 }
 
 // machineMetricsValidatedAt returns where in the run the machine-metrics switch asked the Collector's own binary
@@ -1318,31 +2157,7 @@ func limaProvisionShellLines(t *testing.T, template string, only provisionScript
 			continue
 		}
 
-		marker := ""
-
-		for _, line := range script.script {
-			trimmed := strings.TrimSpace(line)
-
-			if marker != "" {
-				if trimmed == marker {
-					marker = ""
-				}
-
-				continue
-			}
-
-			if at := strings.Index(trimmed, "<<'"); at >= 0 {
-				if end := strings.Index(trimmed[at+3:], "'"); end >= 0 {
-					marker = trimmed[at+3 : at+3+end]
-				}
-			}
-
-			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-				continue
-			}
-
-			lines = append(lines, trimmed)
-		}
+		lines = append(lines, provisionCodeLines(script)...)
 	}
 
 	return lines

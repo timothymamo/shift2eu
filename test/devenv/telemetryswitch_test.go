@@ -65,6 +65,17 @@ const (
 	// restart runs, which is the other half of the same report.
 	telemetryCollectorEnableFailEnv = "SHIFT2EU_TEST_COLLECTOR_ENABLE_FAIL"
 
+	// telemetryTimerFailEnv makes the fake systemctl fail the `--user` call that names
+	// go-build-cache-size.timer, as the user manager does when the timer's unit is not there: the
+	// machine-metrics switch's run then applies the setting and the configuration but not the timer, which is
+	// what it has to report (PR #768, PRD #646 M3).
+	telemetryTimerFailEnv = "SHIFT2EU_TEST_TIMER_FAIL"
+
+	// telemetrySudoWriteFailEnv makes the fake sudo fail a write - install, mv or cp - whose destination is the
+	// path it names, as replacing that root-owned file fails: a machine-metrics run has then recorded the setting
+	// and not installed the live configuration (PR #768, PRD #646 M3).
+	telemetrySudoWriteFailEnv = "SHIFT2EU_TEST_SUDO_WRITE_FAIL"
+
 	// telemetryCollectorBinEnv and telemetryCollectorConfigEnv are the variables the switch reads for the
 	// Collector's binary and its configuration, so a run validates a fake binary and a temporary configuration
 	// instead of /usr/local/bin/otelcol-contrib and /etc/shift2eu/otelcol.yaml.
@@ -139,6 +150,23 @@ done
 case "$1" in
   chown | chgrp) exit 0 ;;
 esac
+if [ -n "${` + telemetrySudoWriteFailEnv + `:-}" ]; then
+  case "$1" in
+    install | mv | cp)
+      dst=""
+      for a in "$@"; do
+        case "$a" in
+          -*) ;;
+          *) dst="$a" ;;
+        esac
+      done
+      if [ "${dst}" = "${` + telemetrySudoWriteFailEnv + `}" ]; then
+        echo "sudo: cannot write ${dst}" >&2
+        exit 1
+      fi
+      ;;
+  esac
+fi
 if [ "$1" = install ]; then
   shift
   mode= src= dst= directory=0
@@ -166,12 +194,20 @@ exec "$@"
 // systemd cannot start the unit, `restart` of the per-run resource collector's unit, which fails when
 // telemetryCollectorFailEnv is set, as it does when that unit is not installed or the user manager is not there,
 // and `enable` of that unit, which fails when telemetryCollectorEnableFailEnv is set, as it does when the user
-// manager finds no unit file of that name.
+// manager finds no unit file of that name, and the `--user` call that names go-build-cache-size.timer, which fails
+// when telemetryTimerFailEnv is set.
 const telemetryFakeSystemctl = `#!/bin/sh
 {
   printf 'tool=systemctl\n'
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
 } >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+if [ -n "${` + telemetryTimerFailEnv + `:-}" ]; then
+  timer=0
+  for a in "$@"; do
+    if [ "$a" = "` + otelcolGoBuildCacheTimerUnit + `" ]; then timer=1; fi
+  done
+  if [ "$timer" = 1 ]; then exit 1; fi
+fi
 if [ -n "${` + telemetryCollectorEnableFailEnv + `:-}" ]; then
   collector_enable=0
   collector_unit=0
@@ -1922,6 +1958,47 @@ func TestTelemetrySwitchHonoursTheMachineMetricsSetting(t *testing.T) {
 				t.Errorf("dev/telemetry-switch.sh's output holds the key file's content: it only tests that the file exists (CLAUDE.md rule 3, PRD #646 decision 5)")
 			}
 		})
+	}
+}
+
+// TestTelemetrySwitchLeavesAnotherWritersStagedConfig pins the telemetry switch's half of the staging the two
+// scripts share (PR #768, PRD #646 M3, fix round F2): the live configuration is rendered into a file under a unique
+// name in its own folder and moved into place only once validate accepts it, so a file another writer staged at the
+// fixed `<live config>.new` name - a make vm-machine-metrics that overlaps a make deck-restart - is never validated
+// as this run's configuration and never moved into place. The switch succeeds with its own render, and the planted
+// file stays where it is, byte for byte: a fixed name is one two runs share, and the slower run would move the
+// other's unvalidated file into place.
+func TestTelemetrySwitchLeavesAnotherWritersStagedConfig(t *testing.T) {
+	t.Parallel()
+
+	h := newTelemetrySwitchHarness(t)
+	writeFileMode(t, h.machineMetricsSetting, []byte("off\n"), 0o644)
+	writeFileMode(t, h.keyFile, []byte(telemetryKeyFileMarker+"\n"), 0o640)
+
+	planted := machineMetricsStagedPlant + "config=off\n"
+	writeFileMode(t, h.otelcolConfig+".new", []byte(planted), 0o644)
+
+	stdout, stderr, err := h.run(t)
+	if err != nil {
+		t.Fatalf("dev/telemetry-switch.sh exited non-zero with another writer's %s.new in place: %v (PR #768, PRD #646 M3, fix round F2)\nstdout: %s\nstderr: %s",
+			h.otelcolConfig, err, stdout, stderr)
+	}
+
+	if got := fileContent(t, h.otelcolConfig+".new"); got != planted {
+		t.Errorf("dev/telemetry-switch.sh left %q at %s.new, want the planted content byte for byte: that file is another writer's, staged under the fixed name two overlapping runs share, and a switch that installs at that name overwrites it or validates and moves it into place as its own (PR #768, PRD #646 M3, fix round F2)\nwas:\n%s\nis now:\n%s",
+			got, h.otelcolConfig, planted, got)
+	}
+
+	live := machineMetricsLiveConfig(t, h.otelcolConfig, "the switch installs its render of the template for the setting off")
+
+	if diff := cmp.Diff(machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), false), live); diff != "" {
+		t.Errorf("dev/telemetry-switch.sh's live configuration (-want +got):\n%s\nThe switch installs the render it validated, never another writer's staged file (PR #768, PRD #646 M3, fix round F2)",
+			diff)
+	}
+
+	if calls := telemetryRecordedCalls(t, h.callLog(t)); telemetryCollectorValidatedAt(calls, h.otelcolConfig) < 0 {
+		t.Errorf("dev/telemetry-switch.sh ran no `%s validate --config ...` on a file in %s's folder although the key file is there: the staged configuration is what the Collector has to accept before it is moved into place (PR #768, PRD #646 M3)\nrecorded calls: %v",
+			h.otelcolBin, filepath.Dir(h.otelcolConfig), calls)
 	}
 }
 
