@@ -186,3 +186,47 @@ digest.
   is no route here, as `notify.sh` runs under `/bin/sh` (dash), which ignores it and reads `ENV` only when
   interactive. A boundary would need the sender to run under another user, as a system service: a possible
   follow-up.
+
+## Amendment (2026-11-29, issue #763)
+
+The maintainer's redesign: the digest is the current state at fixed weekday slots, not a log of moments
+every `digest_minutes`. It replaces the decision's `digest_minutes`, `urgent` kind, eight fixed moments and
+the cap that dropped what it left out; everything else above (the installed copy, the files' parsing, the
+switch, the one way out, the token off argv, the allow-listed curl, the PATH pin, quiet failure) stands.
+
+- **When.** Monday to Friday, 10:00 to 18:00, in the zone `notify.conf` names with `tz=` (Europe/Amsterdam
+  when absent or not a zone the VM's zoneinfo holds; never the VM's clock zone, so the sender runs `date`
+  under its own `TZ`). The timer fires `OnCalendar=Mon..Fri *-*-* 10..18:00/5:00 Europe/Amsterdam` in both
+  copies of the unit (`dev/lima.yaml`, `dev/vm-notify.sh`), and the sender decides which tick is a slot:
+  10:00, 12:00, 14:00, 16:00 and 18:00, each due for its first ten minutes, so the window closes at 18:10.
+  A slot goes out once (`last-slot` under the state directory holds the last one sent); a send that fails,
+  for curl or for a missing secret, does not mark it, so the slot's next tick tries again.
+- **What.** One entry per target: `queue pr <n> "<at most six words>"` and
+  `queue decision <n> <pr|issue> "<one short sentence>"`; queuing the same target again replaces its text and
+  keeps its position, and `resolve pr <n>` / `resolve decision <n> <pr|issue>` removes it (exit 0 when there
+  is none). A slot sends the open entries in a fixed format, with no time and no date:
+  `There are P PRs and D Decisions waiting on you:`, then each non-empty section after a blank line, the
+  PRs as `PR #<n> <text>` and the decisions as `Decision <i> for PR #<n>:` (or `Issue #<n>`) with the text on
+  the next line, both in first-queued order, the counts and the numbers computed at send time. With nothing
+  open, nothing is sent. Entries stay open until resolved, so every slot sends them again.
+- **Immediate kinds.** `queue blocker "<text>"` (a CI job that failed again after its re-run, a unit stuck
+  on something only the maintainer can fix, the audit's publish failing twice, a full disk; never a
+  decision) and `queue restart-ready`. Inside the window, between slots, each goes out at once as one line,
+  `Blocker: <text>` or `Ready for restart`, and is removed once sent; the same blocker text or a second
+  restart-ready is one entry. Outside the window they wait and lead the next slot's message, their lines, a
+  blank line, then the digest (just their lines when nothing else is open), and that send removes them.
+- **The cap.** A message stays within Telegram's 4096 characters: the header keeps the full counts, the
+  oldest entries are shown whole and a last `and N more` line counts the rest. Unlike the decision above,
+  the cap consumes nothing: what it left out stays open for the next slot.
+- **Dropped.** Unit restarts, CI moments other than blockers, the audit's and releases' outcomes and the
+  brief file no longer go to Telegram; `ready`, `restart`, `ci`, `audit`, `release`, `brief` and `urgent`
+  are refused with exit 2, so a dispatcher still on the old table hears it. Every other shape (a number
+  that is not 1 to 9 digits, a target that is neither `pr` nor `issue`, a PR text of more than six words, a
+  text outside the character set or over 200 characters) is refused the same way, and a refused text is
+  never printed.
+- **`digest_minutes` is removed.** An installed `notify.conf` that still holds the line keeps working: the
+  sender ignores it, and `on` and `off`, which write `enabled=` and keep `tz=`, drop it. No migration step.
+- **Not taken.** Systemd's own calendar for the slots (`Mon..Fri 10..18/2:00`) alone: it would leave the
+  window, the once-per-slot check and the immediate kinds between slots to a second timer, and the sender
+  would still need the zone to tell a slot from a retry. One timer every five minutes keeps every rule in
+  the sender, where the tests run it against a fixed clock.

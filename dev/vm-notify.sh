@@ -57,10 +57,10 @@ ExecStart=/usr/local/lib/shift2eu/notify/notify.sh send
 SHIFT2EU_NOTIFY_SERVICE
   cat >"${tmp}/shift2eu-notify.timer" <<'SHIFT2EU_NOTIFY_TIMER'
 [Unit]
-Description=shift2eu: run the Telegram digest sender every five minutes (issue #644)
+Description=shift2eu: run the Telegram digest sender every five minutes on weekdays 10:00 to 18:00 (issues #644, #763)
 
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=Mon..Fri *-*-* 10..18:00/5:00 Europe/Amsterdam
 Persistent=true
 
 [Install]

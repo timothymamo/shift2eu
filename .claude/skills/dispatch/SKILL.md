@@ -31,8 +31,8 @@ These names come from the work itself:
 | `<repo>` | The repository root's directory name |
 | `<name>`, `<unit>` | The name a unit was dispatched under |
 | `<unit dir>` | The unit's dispatch worktree, `<repo>-dispatch-<name>` |
-| `<subject>` | A notification's subject: a few words naming a decision or an urgent matter, never its detail (Notify the maintainer) |
-| `<outcome>` | How the scheduled audit or a release ended: `success`, `failed` or the audit's refusal class (Notify the maintainer) |
+| `<overview>` | A PR's overview in the Telegram digest: at most six words, never its detail (Notify the maintainer) |
+| `<sentence>` | A decision's or a blocker's overview in the Telegram digest: one short sentence, never its detail (Notify the maintainer) |
 
 ## Rules
 
@@ -188,28 +188,35 @@ Everything the maintainer needs to read (runbooks, reviews, branch lists, issue 
 
 ## Notify the maintainer
 
-Queue a moment for the maintainer's Telegram digest (issue #644, ADR 0051) at each of these, with exactly
-one call of the installed notifier and the text in the shape shown:
+The maintainer's Telegram digest (issues #644 and #763, ADR 0051) is the current state of what waits on
+them, not a log: one entry per PR waiting to be merged and one per open decision, which the notifier sends at
+the weekday slots 10:00, 12:00, 14:00, 16:00 and 18:00 Europe/Amsterdam, plus the immediate entries, sent
+at once inside that window and leading the next slot's message outside it. Keep it current with exactly one
+call of the installed notifier at each of these, the text in the shape shown:
 
-| Moment | Call |
+| When | Call |
 |---|---|
-| A PR verified and reported ready for merge | `/usr/local/lib/shift2eu/notify/notify.sh queue ready "PR #<n> <sha7> ready for merge"` |
-| A decision the maintainer must make | `/usr/local/lib/shift2eu/notify/notify.sh queue decision "<subject>"` |
-| A unit restarted | `/usr/local/lib/shift2eu/notify/notify.sh queue restart "unit restarted for issue #<n>"` |
-| A CI job that failed again after its one re-run | `/usr/local/lib/shift2eu/notify/notify.sh queue ci "PR #<n> job failed after re-run"` |
-| The scheduled audit finished | `/usr/local/lib/shift2eu/notify/notify.sh queue audit "scheduled audit <outcome>"` |
-| A release finished | `/usr/local/lib/shift2eu/notify/notify.sh queue release "vX.Y.Z <outcome>"` |
-| The brief file written while the maintainer is away | `/usr/local/lib/shift2eu/notify/notify.sh queue brief "brief file written"` |
-| The audit's publish failed twice, or a unit stalled for more than an hour | `/usr/local/lib/shift2eu/notify/notify.sh queue urgent "<subject>"` |
+| A PR verified and reported ready for merge | `/usr/local/lib/shift2eu/notify/notify.sh queue pr <n> "<overview>"` |
+| A decision the maintainer must make, on a PR or an issue | `/usr/local/lib/shift2eu/notify/notify.sh queue decision <n> pr "<sentence>"` or `... queue decision <n> issue "<sentence>"` |
+| A blocker (below) | `/usr/local/lib/shift2eu/notify/notify.sh queue blocker "<sentence>"` |
+| Ready for the restart or rebuild the maintainer asked for (Restart and rebuild) | `/usr/local/lib/shift2eu/notify/notify.sh queue restart-ready` |
+| The maintainer merged (or closed) PR <n> | `/usr/local/lib/shift2eu/notify/notify.sh resolve pr <n>` |
+| The maintainer answered the decision on PR or issue <n> | `/usr/local/lib/shift2eu/notify/notify.sh resolve decision <n> pr` or `... resolve decision <n> issue` |
 
-- The text is one line of at most 200 characters of letters, digits, spaces and `#.,:;()/_+=-`; the
-  notifier refuses anything else (exit 2). The digest shows each moment as its time, its kind and its text.
+- A **blocker** is one of: a CI job that failed again after its one re-run; a unit stuck on something only
+  the maintainer can fix; the audit's publish failing twice; a full disk. A decision is not a blocker.
+- Queuing the same PR or the same decision again replaces its entry, so queue again when its overview
+  changes, and resolve it as soon as it is merged or answered: an entry left open is sent at every slot.
+- Nothing else goes to Telegram: unit restarts, other CI moments, the audit's and releases' outcomes and
+  the brief file are not queued (the notifier refuses the old kinds with exit 2).
+- A text is one line of at most 200 characters of letters, digits, spaces and `#.,:;()/_+=-`, a PR's at
+  most six words; the notifier refuses anything else (exit 2).
 - Never put in a text a secret, a finding's detail, a file's content, a branch or unit name, or anything
   from a unit's report.
 - While notifications are off the notifier queues nothing and says so on stderr: that is no error, and
   the switch is the maintainer's (`notify.sh on`, `off`, `status`). Never turn it on or off, never run
   `send` or `test`, and never read the notifier's files.
-- The queue call is all: the VM's timer sends the digest. Units never notify.
+- The queue and resolve calls are all: the VM's timer sends. Units never notify.
 
 ## Restart and rebuild
 
@@ -219,4 +226,5 @@ one call of the installed notifier and the text in the shape shown:
   branches come only from memory: their worktrees are gone.
 - Before the machine the deck runs on is rebuilt or resized, confirm no unit is mid-task, check that the
   memory directory holds no credential or customer data, then back it up to `<notes dir>`. Memory is lost
-  with the machine and is keyed by the checkout's path.
+  with the machine and is keyed by the checkout's path. Once ready, queue `restart-ready` (Notify the
+  maintainer).
