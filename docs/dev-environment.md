@@ -3717,7 +3717,9 @@ host clone on this `main`. After a merge that changes
      later), on the free plan;
    - create one environment for the agents (for example `agents`);
    - in that environment, create an **ingest** key (Environment settings, API keys, Ingest). Not a
-     configuration or management key. It starts with `hcaik_`.
+     configuration or management key. It starts with `hc`, one letter or digit and `ik_` (Honeycomb assigns
+     the middle character when it creates the key, for example `hcaik_` or `hcbik_`;
+     `https://docs.honeycomb.io/api/authentication`), then letters and digits.
 2. Store it where the host clone's `.envrc` reads your other credentials, as `HONEYCOMB_API_KEY` (the
    Keychain today, like the Telegram pair; PRD #730 milestone 3 moves it to 1Password, with this target
    unchanged).
