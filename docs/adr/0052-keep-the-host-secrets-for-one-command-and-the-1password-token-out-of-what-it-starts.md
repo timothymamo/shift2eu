@@ -89,14 +89,15 @@ PRD #730 milestone 1 adds these to the host targets, each pinned by `test/devenv
   name holding `op` is allowed; `dev/lima.yaml` installs no `op`.
 - **The bypasses it refuses since issue #746.** Both agents now refuse a bare path with no argument
   (`/usr/local/bin/op`), `op` after a second `-exec` behind a first one's `\;` or `';'`
-  (`find . -exec true {} \; -exec op read x`) and `-exec env op ...`. They refuse a quoted spelling of the
-  word differently:
+  (`find . -exec true {} \; -exec op read x`) and `env op ...` after `-exec`, `-execdir`, `-ok` or
+  `-okdir`. They refuse a quoted spelling of the word differently:
   - Claude Code refuses the literal spellings `o''p`, `o""p`, `"op"` and `'op'`, each alone and followed by
     arguments (`o''p whoami`, `"op" whoami`), and `o''p` behind a path or after other words
     (`/usr/local/bin/o''p ...`, `make check && o''p whoami`). Its new rules are `Bash(o''p)`,
     `Bash(o''p *)`, `Bash(*/o''p)`, `Bash(*/o''p *)`, `Bash(*o''p *)`, `Bash(o""p)`, `Bash(o""p *)`,
     `Bash("op")`, `Bash("op" *)`, `Bash('op')`, `Bash('op' *)`, `Bash(*-exec op *)`,
-    `Bash(*-execdir op *)`, `Bash(*-ok op *)`, `Bash(*-okdir op *)` and `Bash(*-exec env op *)`.
+    `Bash(*-execdir op *)`, `Bash(*-ok op *)`, `Bash(*-okdir op *)`, `Bash(*-exec env op *)`,
+    `Bash(*-execdir env op *)`, `Bash(*-ok env op *)` and `Bash(*-okdir env op *)`.
   - pi reads the word as `o`, then any mix of up to two quotes or backslashes, then `p` (`o''p`, `o"p`,
     `o\p`, after an optional leading quote or backslash), lets `find`'s branch run to the end of the line (so
     a `\;` no longer ends it), and accepts the wrapper list of its command-start prefix after the predicate,

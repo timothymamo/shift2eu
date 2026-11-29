@@ -3262,7 +3262,8 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `preset`, `preset-all` and `mask`, which write into `~/.config/systemd/user` and reload the manager
   implicitly (quoted too; `is-enabled` and `list-unit-files` stay allowed), `dbus-update-activation-environment`,
   any command naming `org.freedesktop.systemd1`, `systemd/user`, `/run/user/<uid>/systemd` (any spelling of the
-  uid), `$XDG_RUNTIME_DIR/systemd` or `environment.d`, and editing or writing `~/.config/systemd/`,
+  uid), `$XDG_RUNTIME_DIR/systemd` (in pi also `"$XDG_RUNTIME_DIR"/systemd`, a quote before the slash) or
+  `environment.d`, and editing or writing `~/.config/systemd/`,
   `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (the same directory through the `/var/run`
   symlink) or `~/.config/environment.d/`, see
   CLAUDE.md rule 3 and
