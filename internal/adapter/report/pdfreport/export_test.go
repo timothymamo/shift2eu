@@ -2,7 +2,6 @@ package pdfreport
 
 import (
 	"fmt"
-	"strconv"
 )
 
 // The escaper and the literal string form are unexported: only the writer uses
@@ -294,41 +293,34 @@ func (d *TestDocument) Box(heading string, lines int) {
 	d.doc.noticeBox(infoBox, 3, accentColour, false, heading, items)
 }
 
-// Tiles draws the summary's tile row: one tile per fit, then the total, as the
-// report's Summary draws it. A layout test can put the row near a page's end.
+// Tiles draws the summary's tile row of a report without estimates: one tile per
+// fit, as the report's Summary draws it (PRD #584 milestone 1b, decision 13: no
+// tile counts the resources in total). A layout test can put the row near a
+// page's end.
 func (d *TestDocument) Tiles() {
 	d.doc.tileRow(fitTiles(1, 2, 3, 6))
 }
 
-// fiveTileTotal is the tile the summary drew for the resources in total before
-// PRD #584 milestone 1b's decision 13 removed it. TilesWithEstimate and
-// TilesWithEstimateAndCounts keep it so the layout tests that pin a five-tile
-// row, narrower than any row a report draws now, keep their geometry; a
-// report's Summary draws no such tile.
-func fiveTileTotal(total int) tile {
-	return tile{label: tileLabel("Total"), figure: strconv.Itoa(total), ink: inkColour, caption: "resources in total"}
-}
-
 // TilesWithEstimateAndCounts draws the summary's tile row of an assessment with
-// estimates and the counts given: one tile per fit, the total, then the
-// estimate's tile holding figure, as report.writeSummary draws it. A layout test
+// estimates and the counts given: one tile per fit, then the estimate's tile
+// holding figure under caption, as report.writeSummary draws it. A layout test
 // can then give the row a caption longer than any real inventory holds, "of N
-// resources" with an N of as many digits as it likes, beside an estimate.
-func (d *TestDocument) TilesWithEstimateAndCounts(direct, partial, none, total int, figure string) {
-	d.doc.tileRow(append(fitTiles(direct, partial, none, total), fiveTileTotal(total), tile{
-		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: "per month, estimated",
+// resources" with an N of as many digits as it likes, beside an estimate whose
+// caption is any of the three the report draws.
+func (d *TestDocument) TilesWithEstimateAndCounts(direct, partial, none, total int, figure, caption string) {
+	d.doc.tileRow(append(fitTiles(direct, partial, none, total), tile{
+		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: caption,
 	}))
 }
 
 // TilesWithEstimate draws the summary's tile row of an assessment with
-// estimates: one tile per fit, the total, then the estimate's tile holding
-// figure, as report.writeSummary draws it. A layout test can then give the row a
-// figure longer than any real one, which no other hook reaches: the report takes
-// it from the assessment's monthly total.
+// estimates: one tile per fit, then the estimate's tile holding figure under the
+// caption of a report that priced every resource, as report.writeSummary draws
+// it. A layout test can then give the row a figure longer than any real one,
+// which no other hook reaches: the report takes it from the assessment's monthly
+// total.
 func (d *TestDocument) TilesWithEstimate(figure string) {
-	d.doc.tileRow(append(fitTiles(1, 2, 3, 6), fiveTileTotal(6), tile{
-		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: "per month, estimated",
-	}))
+	d.TilesWithEstimateAndCounts(1, 2, 3, 6, figure, "per month, estimated")
 }
 
 // BoxAfterHeading draws a section heading, a box straight after it, the box's

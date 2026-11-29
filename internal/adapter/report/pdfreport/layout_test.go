@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
 	"github.com/timothymamo/shift2eu/internal/domain/estimate"
@@ -1426,10 +1425,12 @@ func isFigureRun(run pdfreport.TestRun) bool {
 }
 
 // TestLayoutKeepsATilesFigureInsideItsTile pins the summary's tile row against
-// the figure no tile of today's reports holds: a monthly total longer than the
-// tile's inner width at the smallest size draw.go's tileRow shrinks a figure to,
-// which runs past its tile's outline into the tile beside it (draw.go, tileRow:
-// the figure is one line, and it shrinks no further than tileFigureMin).
+// a figure longer than the row holds: one wider than the tile's inner width at
+// the smallest size draw.go's tileRow shrinks a figure to, which runs past its
+// tile's outline into the tile beside it (draw.go, tileRow: the figure is one
+// line, and it shrinks no further than tileFigureMin). The row a report draws
+// holds one tile per fit and, with estimates, the estimate's tile (PRD #584
+// milestone 1b, decision 13: no tile counts the resources in total).
 //
 // Criterion (PRD #584 milestone 1b, Unit): boxes across pages — the summary's
 // tiles: no run of a tile reaches outside that tile's outline, and the whole
@@ -1437,15 +1438,14 @@ func isFigureRun(run pdfreport.TestRun) bool {
 func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 	t.Parallel()
 
-	// The largest amount the domain's Money allows, 9223372036854775807/1 EUR,
-	// written with the thousands' commas euros gives it: 28 characters, wider
-	// than a tile of a five-tile row at tileFigureMin.
-	figure := euros(estimate.Ratio(math.MaxInt64, 1))
-
-	if got := utf8.RuneCountInString(figure); got < 25 {
-		t.Fatalf("the sweep's figure %q holds %d characters, want 25 or more: a shorter figure fits a tile at the smallest size, so the sweep would never reach the overflow",
-			figure, got)
-	}
+	// figure is an amount of more digits than the domain's Money holds, written
+	// the way words.euros writes an amount with cents: at the smallest size
+	// tileRow shrinks a figure to it is 122 pt wide, past the 107 pt inside a tile
+	// of the row of three fits and an estimate, so it wraps onto two lines and the
+	// sweep reaches the overflow this test is about. No report draws it: every
+	// amount a report can draw fits its tile on one line there, and the hook is
+	// what lets the sweep give the row a longer figure.
+	const figure = "\u20ac922,337,203,685,477,580,700.00"
 
 	d := pdfreport.NewTestDocument()
 	d.TilesWithEstimate(figure)
@@ -1453,12 +1453,12 @@ func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 	pages, shapes := d.Pages(), d.Shapes()
 
 	if len(pages) != 1 {
-		t.Fatalf("the tile row of a five-tile summary draws %d page(s), want one: the sweep draws the row alone", len(pages))
+		t.Fatalf("the tile row of a summary with estimates draws %d page(s), want one: the sweep draws the row alone", len(pages))
 	}
 
 	tiles := tileRects(shapes[0])
-	if len(tiles) != 5 {
-		t.Fatalf("the tile row draws %d tile outlines, want the summary's five (three fits, the total and the estimate)", len(tiles))
+	if len(tiles) != 4 {
+		t.Fatalf("the tile row draws %d tile outlines, want the summary's four (three fits and the estimate)", len(tiles))
 	}
 
 	for _, run := range pages[0] {
@@ -1478,6 +1478,8 @@ func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 
 	var drawn strings.Builder
 
+	lines := 0
+
 	estimate := tiles[len(tiles)-1]
 
 	for _, run := range pages[0] {
@@ -1485,12 +1487,18 @@ func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 			continue
 		}
 
+		lines++
 		drawn.WriteString(run.Text)
 	}
 
 	if got := drawn.String(); got != figure {
 		t.Errorf("the estimate's tile draws the figure %q over its runs, want %q: a figure too wide for its tile must be wrapped onto more lines inside it, never cut short or run past it",
 			got, figure)
+	}
+
+	if lines < 2 {
+		t.Fatalf("the estimate's tile draws its figure on %d line(s), want more than one: the sweep's figure must be wider than a tile's inside at the smallest size tileRow shrinks a figure to, so that it reaches the wrap this test is about",
+			lines)
 	}
 }
 
@@ -1505,8 +1513,10 @@ const tileRunDescent = 2
 // caption that wraps onto more lines than a tile holds by default: a tile lays
 // its label, its figure and then its caption downwards from its top edge (draw.go,
 // tileRow), so a caption continues below its figure's last line, and a row grown
-// for the figures alone leaves its last line on the tile's outline. A five-tile
-// row is narrow enough for "of N resources" to take three lines once N is long.
+// for the figures alone leaves its last line on the tile's outline. The caption
+// the report draws for the resources in total, "of N resources", is the one that
+// grows: the row holds three fits and, with estimates, the estimate's tile
+// (PRD #584 milestone 1b, decision 13).
 //
 // Criterion (PRD #584 milestone 1b, Unit): boxes across pages — the summary's
 // tiles: every run of a tile stays inside that tile's outline in both
@@ -1515,18 +1525,10 @@ const tileRunDescent = 2
 func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 	t.Parallel()
 
-	// eighteenDigits is a resource count of eighteen digits, which the total's
-	// figure still holds on one line at the smallest size tileRow shrinks a
-	// figure to (18 × 4.448 pt = 80.1 pt inside a five-tile row's 82 pt), so the
-	// row does not grow for the figure, and its caption "of 999999999999999999
-	// resources" takes three lines of 82 pt: "of", the count, and "resources".
-	const eighteenDigits = 999_999_999_999_999_999
-
-	// sixteenDigits is the count whose caption takes two lines: "of 9999999999999999
-	// resources" wraps once and grows the row by one caption leading. Its second
-	// line clears the tile's bottom edge even in a row grown for the figures alone,
-	// so it pins the near side of that boundary, and the eighteen-digit case the
-	// far side.
+	// sixteenDigits is a resource count whose caption takes two lines: "of
+	// 9999999999999999 resources" is 117 pt wide, wider than the 107 pt inside a
+	// tile of the row of three fits and an estimate, and its second line is the
+	// one a row grown for the figures alone would leave on the tile's outline.
 	const sixteenDigits = 9_999_999_999_999_999
 
 	tests := []struct {
@@ -1535,38 +1537,40 @@ func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 		captions []string
 	}{
 		{
-			name: "an estimate beside four counts",
+			name: "an estimate beside the counts",
 			draw: func(d *pdfreport.TestDocument) {
 				d.TilesWithEstimate(euros(estimate.Ratio(math.MaxInt64, 1)))
 			},
 			captions: []string{
-				"of 6 resources", "of 6 resources", "of 6 resources", "resources in total", "per month, estimated",
+				"of 6 resources", "of 6 resources", "of 6 resources", "per month, estimated",
 			},
 		},
 		{
-			name: "counts of sixteen digits",
+			name: "counts of sixteen digits, only some priced",
 			draw: func(d *pdfreport.TestDocument) {
-				d.TilesWithEstimateAndCounts(1, 2, 3, sixteenDigits, "€1,234.00")
+				d.TilesWithEstimateAndCounts(1, 2, 3, sixteenDigits, "\u20ac1,234.00", "per month, 998 of 9999999999999999 priced")
 			},
 			captions: []string{
 				"of 9999999999999999 resources",
 				"of 9999999999999999 resources",
 				"of 9999999999999999 resources",
-				"resources in total",
-				"per month, estimated",
+				"per month, 998 of 9999999999999999 priced",
 			},
 		},
 		{
-			name: "counts of eighteen digits",
+			name: "the longest count, none priced",
 			draw: func(d *pdfreport.TestDocument) {
-				d.TilesWithEstimateAndCounts(1, 2, 3, eighteenDigits, "€1,234.00")
+				// The estimate's caption takes three lines here: "none of", the count
+				// of nineteen digits, and "estimated" are 150 pt wide together, so the
+				// row grows by two caption leadings rather than one, and the em dash
+				// stands where the amount would be (report.estimateTile).
+				d.TilesWithEstimateAndCounts(1, 2, 3, math.MaxInt, "\u2014", "none of 9223372036854775807 estimated")
 			},
 			captions: []string{
-				"of 999999999999999999 resources",
-				"of 999999999999999999 resources",
-				"of 999999999999999999 resources",
-				"resources in total",
-				"per month, estimated",
+				"of 9223372036854775807 resources",
+				"of 9223372036854775807 resources",
+				"of 9223372036854775807 resources",
+				"none of 9223372036854775807 estimated",
 			},
 		},
 	}
