@@ -54,10 +54,15 @@ var hostTargets = []string{
 	"vm-env",
 	"vm-env-check",
 	"vm-gh-wrapper",
+	"vm-notify",
+	"vm-notify-key",
 	"vm-pi-tester",
 	"vm-init",
 	"vm-shell",
 	"vm-stop",
+	// The Collector's ingest key, which only the maintainer holds (PRD #646 decision 5): the recipe reads
+	// HONEYCOMB_API_KEY from the Mac's shell and writes it over limactl's standard input, so it runs on the Mac.
+	"vm-telemetry-key",
 	"vm-up",
 }
 
@@ -1403,6 +1408,12 @@ func TestHostTargetsStripCredentialsTheProcessDoesNotNeed(t *testing.T) {
 		f.env["CLAUDE_CODE_OAUTH_TOKEN"] = "fake-oauth-token"
 		f.env["DEEPSEEK_API_KEY"] = "fake-deepseek-key"
 
+		// The 1Password service account's token, which `op run` hands every command it starts, and a name no
+		// list in the Makefile holds: the refresh mints GitHub tokens and reads the App's key file, so it needs
+		// no 1Password variable at all (PRD #730 M1, AC5).
+		f.env["OP_SERVICE_ACCOUNT_TOKEN"] = sentinelValue("OP_SERVICE_ACCOUNT_TOKEN")
+		f.env["OP_TEST_UNLISTED_1"] = sentinelValue("OP_TEST_UNLISTED_1")
+
 		if _, stderr, err := runMake(t, []string{"agents-token-refresh-start"}, f.env); err != nil {
 			t.Fatalf("make agents-token-refresh-start: %v\nstderr: %s", err, stderr)
 		}
@@ -1411,9 +1422,16 @@ func TestHostTargetsStripCredentialsTheProcessDoesNotNeed(t *testing.T) {
 			return len(invocations(f.sb.argvLogText(t), "limactl")) > 0
 		})
 
-		for _, name := range envNamesSet(t, f.sb.argvLogText(t)) {
+		names := envNamesSet(t, f.sb.argvLogText(t))
+
+		for _, name := range names {
 			if slices.Contains(vmEnvNames, name) {
 				t.Errorf("the agents App token refresh that make agents-token-refresh-start started in the background holds %s in its environment: the refresher mints a token and writes it into the VM, and needs neither credential, which the VM gets from make vm-env alone (issue #227, CLAUDE.md rule 3)",
+					name)
+			}
+
+			if strings.HasPrefix(name, "OP_") {
+				t.Errorf("the agents App token refresh that make agents-token-refresh-start started in the background holds %s in its environment: the token reads every item of its vault until it is rotated, and the refresh needs none of the 1Password variables (PRD #730 M1, AC5)",
 					name)
 			}
 		}

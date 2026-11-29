@@ -219,17 +219,134 @@ func describePlace(scripts []provisionScript, place provisionLine) string {
 }
 
 // withoutComments returns a script with every shell comment removed, so a comment that says security.ubuntu.com
-// stays does not read as code that names it.
+// stays does not read as code that names it. Only a # that starts a word begins a comment, as the shell reads it:
+// the # of a parameter expansion such as ${PARAM_otelcolContribVersion#v} belongs to the word and stays.
 func withoutComments(text string) string {
 	lines := strings.Split(text, "\n")
 
 	for i, line := range lines {
-		if hash := strings.Index(line, "#"); hash >= 0 {
+		if hash := shellCommentStart(line); hash >= 0 {
 			lines[i] = line[:hash]
 		}
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+// shellCommentStart returns where the shell's comment on one line begins, or -1 when the line has none: the first #
+// that starts a word and stands outside a quoted string, which is what makes the rest of the line a comment. A #
+// inside a word - ${PARAM_x#v}, or a fragment of a URL - is part of the word and hides nothing; so is it after a
+// character that ends the word without whitespace, `;`, `&`, `|`, `(` or `)`, where the shell starts one. A # inside
+// single or double quotes is a character of the string the shell reads, so `echo "a #b"` is all code.
+//
+// A quote that closes on another line is not tracked past the line's end: the caller hands one line at a time, as the
+// provisioning's comments are cut per line too.
+func shellCommentStart(line string) int {
+	var quote byte
+
+	for i := 0; i < len(line); i++ {
+		switch {
+		case quote != 0:
+			if line[i] == quote {
+				quote = 0
+			}
+		case line[i] == '\'' || line[i] == '"':
+			quote = line[i]
+		case line[i] == '#' && (i == 0 || strings.ContainsRune(" \t;&|()", rune(line[i-1]))):
+			return i
+		}
+	}
+
+	return -1
+}
+
+// TestShellCommentStart pins where withoutComments cuts a provisioning line: a # that starts a word begins the
+// shell's comment, wherever the word starts, and a # inside a word stays part of it, so a parameter expansion such
+// as ${PARAM_otelcolContribVersion#v} and a URL's fragment are code the checks must still read.
+func TestShellCommentStart(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		want int
+		why  string
+	}{
+		{
+			name: "no comment at all", line: `curl -fsSL -o "${tmp}/x.tar.gz" https://example.com/x`, want: -1,
+			why: "a line without a # is all code",
+		},
+		{
+			name: "the whole line is a comment", line: `# the pinned release's archive`, want: 0,
+			why: "a # at the line's start begins the comment",
+		},
+		{
+			name: "after a space", line: `curl -fsSL url # the release`, want: 15,
+			why: "whitespace ends the word, so the # starts a comment",
+		},
+		{
+			name: "after a tab", line: "curl\t# the release", want: 5,
+			why: "a tab ends the word as a space does",
+		},
+		{
+			name: "after an else branch's semicolon", line: `true;# the release`, want: 5,
+			why: "a ; ends the word, so the # after it is no part of one",
+		},
+		{
+			name: "after a background ampersand", line: `curl url&# the release`, want: 9,
+			why: "an & ends the word",
+		},
+		{
+			name: "after a pipe", line: `grep -q x|# the release`, want: 10,
+			why: "a | ends the word",
+		},
+		{
+			name: "after an opening parenthesis", line: `run(# the release`, want: 4,
+			why: "a ( ends the word",
+		},
+		{
+			name: "after a closing parenthesis", line: `run)# the release`, want: 4,
+			why: "a ) ends the word",
+		},
+		{
+			name: "a parameter expansion's #", line: `name="otelcol-contrib_${PARAM_otelcolContribVersion#v}_linux_amd64"`, want: -1,
+			why: "the # of ${word#pattern} belongs to the word, so the line is all code",
+		},
+		{
+			name: "a word holding a #", line: `curl https://example.com/x#fragment`, want: -1,
+			why: "a URL's fragment is no comment",
+		},
+		{
+			name: "a # inside a double-quoted string", line: `echo "a #b"`, want: -1,
+			why: "the shell reads the # of a quoted string as one of its characters, so the line is all code",
+		},
+		{
+			name: "a # inside a single-quoted string", line: `echo 'a #b'`, want: -1,
+			why: "single quotes hold a # as double quotes do",
+		},
+		{
+			name: "a # inside a quoted string that follows a word", line: `echo "a #b" #c`, want: 12,
+			why: "the # of the string stays code, and the # after the closing quote and a space starts a comment",
+		},
+		{
+			name: "a # after a closing double quote and a space", line: `echo "a" #b`, want: 9,
+			why: "the string ends at its closing quote, so the # the space introduces is a comment",
+		},
+		{
+			name: "a # after a closing single quote and a space", line: `echo 'a' #b`, want: 9,
+			why: "single quotes close the way double quotes do, so the comment after them begins at its #",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := shellCommentStart(tc.line); got != tc.want {
+				t.Errorf("shellCommentStart(%q) = %d, want %d: %s", tc.line, got, tc.want, tc.why)
+			}
+		})
+	}
 }
 
 // limaParam returns the value of the template's param name, without its quotes.

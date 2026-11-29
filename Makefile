@@ -168,7 +168,7 @@ REPO_ROOT := $(patsubst %/.git,%,$(shell git rev-parse --path-format=absolute --
 # worktree, git-hooks, ...) is the agents', runs in the workspace inside the VM and never reads these.
 HOST_TARGETS := agents-token agents-token-refresh agents-token-refresh-start agents-token-refresh-install \
 	agents-token-refresh-uninstall deck deck-restart gate-check vm-agents-token-ssh vm-agents-token-ssh-uninstall \
-	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-pi-tester vm-init vm-shell vm-stop vm-up
+	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-notify vm-notify-key vm-pi-tester vm-init vm-shell vm-stop vm-telemetry-key vm-up
 HOST_WORKSPACE_REPO := $(abspath $(WORKSPACE_REPO))
 HOST_WORKSPACE      := $(patsubst %/,%,$(dir $(HOST_WORKSPACE_REPO)))
 HOST_REPO_NAME      := $(notdir $(HOST_WORKSPACE_REPO))
@@ -276,9 +276,11 @@ $(call host_refuse,the workspace $(HOST_WORKSPACE) is inside $(REPO_ROOT) - the 
 endif
 # The .envrc guard (issue #402). The host targets that load the VM's credentials or the agents App's key -
 # vm-env, its check vm-env-check, the three that run them (vm-up, vm-create, vm-init), the two that mint the
-# agents App's token in the foreground (agents-token, agents-token-refresh) and the two that start or install its
-# refresh - refuse a layout where direnv reads the credentials from anywhere but the host clone's own .envrc: a
-# host clone .envrc that is a symlink to a file outside the clone or hands its lines to another file, or a .envrc
+# agents App's token in the foreground (agents-token, agents-token-refresh), the two that start or install its
+# refresh, vm-notify-key, which carries the notifier's bot token from the shell into the VM (issue #644), and
+# vm-telemetry-key, which carries the Collector's Honeycomb ingest key the same way (PRD #646) -
+# refuse a layout where direnv reads the credentials from anywhere but the host clone's own .envrc: a host clone
+# .envrc that is a symlink to a file outside the clone or hands its lines to another file, or a .envrc
 # or .env in the workspace or above it - both spellings of it, as WORKSPACE_REPO writes it and with its symlinks
 # resolved - which direnv loads in every Mac shell opened in the workspace (found on the Mac Mini on 2026-11-20).
 # The host clone's .envrc is held strictly, as the guard parses no shell: source_up, source_up_if_exists,
@@ -308,7 +310,7 @@ endif
 # (docs/dev-environment.md, The host clone). vm-boot-install is not one of them: its LaunchDaemon starts the VM
 # and holds no credential (its plist names only limactl, LIMA_INSTANCE and LIMA_HOME).
 ENVRC_GUARD_TARGETS := agents-token agents-token-refresh agents-token-refresh-install agents-token-refresh-start \
-	vm-create vm-env vm-env-check vm-init vm-up
+	vm-create vm-env vm-env-check vm-init vm-notify-key vm-telemetry-key vm-up
 envrc_guard_goals := $(filter $(ENVRC_GUARD_TARGETS),$(MAKECMDGOALS))
 # A directive the guard reads: the word, alone (no letter, digit, _ or . before it, so a backtick may; a space, a
 # separator, a quote, a backslash, <, >, a backtick or the end after it), with the one word after it, which stops
@@ -417,8 +419,27 @@ endif
 # What every recipe of this Makefile puts before limactl, on every call (test/devenv pins it): the host clone's
 # .envrc holds the agents App's variables, and no limactl call of these recipes needs them, so limactl runs
 # without them (scripts such as dev/agents-app-token.sh call limactl themselves; issues #227 and #326,
-# ADR 0031; defence in depth, as Lima forwards no environment by default). macOS /usr/bin/env has -u too.
-VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE
+# ADR 0031; defence in depth, as Lima forwards no environment by default). The same holds for the Honeycomb ingest
+# key (PRD #646, ADR 0053): make vm-telemetry-key reads HONEYCOMB_API_KEY before its limactl call and hands it over
+# on standard input, so no limactl call carries the name. macOS /usr/bin/env has -u too.
+# It also drops every variable whose name starts with OP_ (PRD #730 M1, ADR 0052): `op run` hands make its own
+# environment, so the 1Password service account's token OP_SERVICE_ACCOUNT_TOKEN, which reads every item of its
+# vault from any machine until it is rotated, would otherwise reach Lima and its long-running host agent. The
+# CLI's other credentials are OP_-prefixed too, and a later release may add a name, so OP_UNSET_ARGS reads the
+# names in the environment at run time (awk's ENVIRON, names only: no value is printed or passed on) and turns
+# each OP_ one into `-u NAME`: a prefix filter, not a fixed list. awk is in every POSIX system and in macOS.
+# The filter fails closed: when awk cannot run, the expansion would be empty and every OP_ variable would pass,
+# so it prints one line on stderr and expands to `-u =` instead, which both GNU env and macOS env refuse (no
+# variable can be named =) before they run anything: the limactl call, or the script, never starts. Every user
+# runs it as an env argument (VM_SHELL_ENV, the agents-token* targets) or checks it first (the refresh start,
+# before its foreign-jobs check, which runs awk itself where launchctl exists, and before it creates anything).
+OP_UNSET_ARGS := $$(awk 'BEGIN { for (n in ENVIRON) if (n ~ /^OP_[A-Za-z0-9_]*$$/) print "-u", n }' || { echo "make: refused: awk could not list the OP_ variables to drop, so the command that needs them dropped does not run (PRD 730 M1, ADR 0052)" >&2; echo "-u ="; })
+VM_SHELL_ENV := env -u SHIFT2EU_AGENTS_APP_ID -u SHIFT2EU_AGENTS_APP_INSTALLATION_ID -u SHIFT2EU_AGENTS_APP_KEY_FILE -u HONEYCOMB_API_KEY $(OP_UNSET_ARGS)
+# What vm-up puts before $(VM_SHELL_ENV) on the two calls that start the VM, limactl start and limactl shell
+# --start: they leave Lima's host agent running on the Mac, and it needs neither default VM_ENV credential, which
+# only vm-env's write needs and which travel on that write's standard input (PRD #730 M1, AC4). Keep the names in
+# step with VM_ENV's default below.
+VM_START_ENV := env -u CLAUDE_CODE_OAUTH_TOKEN -u DEEPSEEK_API_KEY
 # Credentials vm-env copies from your shell (e.g. direnv) into the VM, by name. Never add
 # ANTHROPIC_API_KEY: Claude Code prefers it over the subscription token and bills per call. Never add a
 # SHIFT2EU_AGENTS_APP_* variable either: vm-env refuses them, as the agents App's key and its path stay on
@@ -909,7 +930,7 @@ vm-up: ## Create or start the Lima VM with only this repository's workspace moun
 				exit 1; \
 			fi; \
 			$(if $(VM_RESOURCES_SET),echo "vm-up: warning: $(VM_RESOURCES_SET) apply only when the VM is created; $$LIMA_INSTANCE exists and starts as it is: an existing VM is never resized (stop it and resize it with limactl edit, or rebuild it with make vm-delete and make vm-create)" >&2;) \
-			$(VM_SHELL_ENV) limactl shell --start --workdir / "$$LIMA_INSTANCE" true;; \
+			$(VM_START_ENV) $(VM_SHELL_ENV) limactl shell --start --workdir / "$$LIMA_INSTANCE" true;; \
 		(Broken) \
 			if [ -e "$$dir/lima.yaml" ] || [ -L "$$dir/lima.yaml" ]; then \
 				echo "vm-up: the Lima instance $$LIMA_INSTANCE is Broken although $$dir/lima.yaml is there: it is broken for another reason, such as a lima.yaml Lima cannot load." >&2; \
@@ -928,7 +949,7 @@ vm-up: ## Create or start the Lima VM with only this repository's workspace moun
 			exit 1;; \
 		esac; \
 	else \
-		$(VM_SHELL_ENV) limactl start --name="$$LIMA_INSTANCE" --mount-only "$(HOST_WORKSPACE):w" --tty=false \
+		$(VM_START_ENV) $(VM_SHELL_ENV) limactl start --name="$$LIMA_INSTANCE" --mount-only "$(HOST_WORKSPACE):w" --tty=false \
 			$${VM_CPUS:+--cpus="$$VM_CPUS"} $${VM_MEMORY:+--memory="$${VM_MEMORY%GiB}"} \
 			$${VM_DISK:+--disk="$${VM_DISK%GiB}"} $${VM_SSH_PORT:+--ssh-port="$$VM_SSH_PORT"} \
 			$${UBUNTU_MIRROR:+--set=".param.ubuntuMirror=\"$$UBUNTU_MIRROR\""} dev/lima.yaml; \
@@ -975,13 +996,17 @@ vm_env_hidden_why = $${hidden:+ It may be a credential typed by mistake.}
 vm_env_entry_why = $${ehidden:+ It may be a credential typed by mistake.}
 # The refusals of a name for what it is, shared by vm-env-check and vm-env's write step, which runs it before it
 # reads the name's value, so make -i, which runs the write step although vm-env-check failed, cannot copy a
-# refused name into the VM (issue #268 L2): an agents App variable, a GitHub token (github_token_names below) or
-# no variable name. Each names the entry by $$label (vm_env_label, which it runs first), so a refused entry that
-# may be a credential is never printed, and exits 1. The GitHub-token refusal adds no $(vm_env_entry_why): its
-# names are literal upper-case names, which are always shown, never hidden.
+# refused name into the VM (issue #268 L2): an agents App variable, a 1Password variable (any name starting with
+# OP_, PRD #730 M1), a GitHub token (github_token_names below) or no variable name. Each names the entry by $$label
+# (vm_env_label, which it runs first), so a refused entry that may be a credential is never printed, and exits 1.
+# The GitHub-token refusal adds no $(vm_env_entry_why): its names are literal upper-case names, which are always
+# shown, never hidden.
 vm_env_refuse = $(vm_env_label); \
 	case "$$name" in (SHIFT2EU_AGENTS_APP_*) \
 		echo "vm-env: refusing $$label: the agents App's key and its path never enter the VM; make agents-token writes its tokens there.$(vm_env_entry_why) Nothing was written." >&2; \
+		exit 1;; esac; \
+	case "$$name" in (OP_*) \
+		echo "vm-env: refusing $$label: a 1Password variable (OP_*) never enters the VM: the service account's token reads every item of its vault from any machine until it is rotated (its value is not shown).$(vm_env_entry_why) Nothing was written." >&2; \
 		exit 1;; esac; \
 	case "$$name" in ($(github_token_names)) \
 		echo "vm-env: refusing $$label: a GitHub token never enters the VM; the agents' only GitHub credential is the agents App's token, which make agents-token writes there (its value is not shown). Nothing was written." >&2; \
@@ -998,13 +1023,24 @@ vm_env_mode = $(if $(filter command line,$(origin VM_ENV)),merge,replace)
 # credential of the agents (PRD #161 milestone 3): vm-env-check refuses them in VM_ENV, and a merge drops a
 # stale line of theirs from the VM's daemon.env instead of keeping it.
 github_token_names = GITHUB_TOKEN|GH_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN
+# Sets $$ref when $$value is an unresolved 1Password secret reference: it starts with op:// in any letter case,
+# after any leading white space (PRD #730 M1, AC1b). `op run` may leave the reference itself in a variable it
+# could not resolve (1Password's documentation does not say), and the VM would then get the reference instead of
+# a credential. A value that holds op:// later on is no reference. It only tests the value, never prints it.
+vm_env_reference = ref=; v="$$value"; \
+	while :; do case "$$v" in ([[:space:]]*) v="$${v\#?}";; (*) break;; esac; done; \
+	case "$$v" in ([Oo][Pp]://*) ref=1;; esac; v=
+# The refusal's hint for an unresolved reference, after the names: what failed and the two commands that show what
+# 1Password answered.
+vm_env_reference_hint = The switch script's op run did not resolve it: read op run's own error, check the service account's token with op user get --me and its limits with op service-account ratelimit.
 # A daemon.env line a merge keeps: a plain NAME=value assignment, nothing the login shell would run.
 vm_env_safe_line = ^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._~+/=-]*\$$
 
 # vm-env-check is vm-env's host-side check, shared by vm-env (its prerequisite) and vm-create (its first step):
 # it refuses a VM_ENV holding anything but names, commas and spaces, and an empty one, then checks every name
-# and refuses, without calling limactl at all, unless each one is set and not empty: a locked macOS login
-# Keychain in an SSH session or an unloaded direnv .envrc must never wipe the credentials the VM has (issue
+# and refuses, without calling limactl at all, unless each one is set, not empty and no unresolved 1Password
+# reference (vm_env_reference, PRD #730 M1): a locked macOS login Keychain in an SSH session, an unloaded
+# direnv .envrc or a failed `op run` must never wipe the credentials the VM has (issue
 # #234), nor leave a VM that make vm-create created and provisioned only to stop at vm-env (issue #258). It
 # checks VM_ENV the way vm-env reads it: from its environment, never expanded by make, so the refusal of a bad
 # VM_ENV never shows its value, which may be a credential typed by mistake. A per-name refusal names an entry
@@ -1026,22 +1062,31 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 	@set -f; for entry in $(vm_env_names); do \
 		$(vm_env_entry); $(vm_env_refuse); \
 	done
-	@set -f; missing=''; hidden=; \
+	@set -f; missing=''; unresolved=''; hidden=; uhidden=; \
 	for entry in $(vm_env_names); do \
 		$(vm_env_entry); $(vm_env_label); \
 		case "$$name" in ([!A-Za-z_]* | *[!A-Za-z0-9_]*) value=;; (*) value="$$(printenv "$$name")";; esac; \
 		[ -n "$$value" ] || { missing="$$missing $$label"; [ -z "$$ehidden" ] || hidden=1; }; \
+		$(vm_env_reference); value=; \
+		[ -z "$$ref" ] || { unresolved="$$unresolved $$label"; [ -z "$$ehidden" ] || uhidden=1; }; \
 	done; \
+	if [ -n "$$unresolved" ]; then \
+		echo "vm-env: an unresolved 1Password reference (op://...) instead of a value:$$unresolved (the reference is not shown).$${uhidden:+ It may be a credential typed by mistake.} Nothing was written: the VM's daemon.env is unchanged." >&2; \
+		echo "  $(vm_env_reference_hint)" >&2; \
+	fi; \
 	if [ -n "$$missing" ]; then \
 		echo "vm-env: not set or empty:$$missing.$(vm_env_hidden_why) Nothing was written: the VM's daemon.env is unchanged." >&2; \
 		echo "  1. If your credentials come from the macOS login Keychain, an SSH session has it locked: run" >&2; \
 		echo "     security unlock-keychain ~/Library/Keychains/login.keychain-db (it asks for the account password)." >&2; \
-		echo "  2. Run cd ~ && cd $(REPO_ROOT) so direnv reads the host clone's .envrc again. On any host, check that" >&2; \
+		echo "  2. If they come from 1Password, through the switch script's op run, that run failed or resolved them to" >&2; \
+		echo "     nothing: read op run's own error, check the service account's token with op user get --me and its" >&2; \
+		echo "     limits with op service-account ratelimit. The VM's credentials are unchanged meanwhile." >&2; \
+		echo "  3. Run cd ~ && cd $(REPO_ROOT) so direnv reads the host clone's .envrc again. On any host, check that" >&2; \
 		echo "     the .envrc exists, sets them and is allowed (direnv allow), or export the variables yourself." >&2; \
-		echo "  3. Re-run make vm-env (or the target that ran it, e.g. make vm-create)." >&2; \
+		echo "  4. Re-run make vm-env (or the target that ran it, e.g. make vm-create)." >&2; \
 		echo "  To copy only some of them on purpose, name them in VM_ENV: make vm-env VM_ENV=DEEPSEEK_API_KEY keeps the others." >&2; \
-		exit 1; \
-	fi
+	fi; \
+	[ -z "$$missing$$unresolved" ]
 
 # vm-env runs vm-env-check first and writes nothing unless it passes. Only a VM_ENV on the make command line
 # merges; an exported VM_ENV replaces like the default, so a VM_ENV left in a .envrc cannot keep a stale
@@ -1054,7 +1099,16 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # (one of github_token_names above) and names the variable on stderr, never its value, saying to revoke that token:
 # every agent in the VM could read it. The name read errs towards warning: it takes any line that assigns one of
 # those names after a non-name character (`GITHUB_TOKEN = x`, `declare -x GH_TOKEN=x`, a leading tab), but not
-# MY_GITHUB_TOKEN, and prints only the literal name. The values travel on standard input, never on a
+# MY_GITHUB_TOKEN, and prints only the literal name. Either mode also removes every line of a 1Password variable,
+# any name starting with OP_ (the service account's token and any name a later CLI adds; not OPX_ or MY_OP_), and
+# names each removed variable on stderr, never its value, saying to rotate the service account's token (PRD #730
+# M1, AC2). Unlike the GitHub token's, that name is read only from a line-start prefix that never reaches into a
+# value: white space, then at most one of export, declare -x or readonly, then OP_NAME and white space before the
+# first =. So the warning names exactly the OP_ lines either mode removes, a plain line (^OP_X=...) and one a shell
+# wrote (export OP_X=..., an indented OP_X=..., declare -x OP_X=..., readonly OP_X=..., OP_X = ...), which a merge
+# drops as no plain assignment (and counts) and a replace drops with the whole file; a kept line whose value
+# spells a fragment such as abc/OP_x=y is never named, as no value fragment may reach the output nor a removal be
+# claimed that did not happen. The values travel on standard input, never on a
 # command line (only the mode does), and the file is written to a temporary file beside daemon.env and moved
 # into place, mode 0600, so a failure never leaves half a file; a trap removes the temporary file if the
 # VM-side shell is interrupted, and a leftover of a killed run (a regular file) older than a minute or two (find
@@ -1089,6 +1143,7 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		$(vm_env_entry); $(vm_env_refuse); \
 		value="$$(printenv "$$name")"; \
 		[ -n "$$value" ] || { echo "vm-env: $$label is not set or empty.$(vm_env_entry_why) Nothing was written: the VM's daemon.env is unchanged." >&2; exit 1; }; \
+		$(vm_env_reference); [ -z "$$ref" ] || { echo "vm-env: $$label holds an unresolved 1Password reference (op://...) instead of a value (the reference is not shown).$(vm_env_entry_why) Nothing was written: the VM's daemon.env is unchanged. $(vm_env_reference_hint)" >&2; exit 1; }; \
 		case "$$value" in (*[!A-Za-z0-9._~+/=-]*) echo "vm-env: $$label has unsupported characters.$(vm_env_entry_why) Nothing was written." >&2; exit 1;; esac; \
 		printf '%s=%s\n' "$$name" "$$value"; \
 	done)" && out="$$(printf '%s\n' "$$env_file" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" \
@@ -1101,22 +1156,25 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 		find "$$d" -maxdepth 1 -type f -name ".daemon.env.??????" -mmin +1 -exec rm -f {} + && \
 		new="$$(cat)" && safe="$(vm_env_safe_line)" && \
 		names="$$(printf "%s\n" "$$new" | sed -n "s/=.*//p" | paste -sd "|" -)" && \
-		removed= && if [ -f "$$f" ]; then \
+		removed= && opremoved= && if [ -f "$$f" ]; then \
 			found=$$(sed -n -E "s/^(.*[^A-Za-z0-9_])?($(github_token_names))[[:space:]]*=.*/\2/p" "$$f") || unreadable; \
-			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; fi && \
+			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; \
+			opfound=$$(grep -a -E "^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?OP_[A-Za-z0-9_]*[[:space:]]*=" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
+			opremoved=$$(printf "%s\n" "$$opfound" | sed -n -E "s/^[[:space:]]*((export|declare[[:space:]]+-x|readonly)[[:space:]]+)?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\3/p" | sort -u | paste -sd " " -) || exit 1; fi && \
 		dropped=0 && kept= && if [ "$$1" = merge ] && [ -f "$$f" ]; then \
 			total=$$(grep -a -c . "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			plain=$$(grep -a -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			nplain=$$(printf "%s" "$$plain" | grep -a -c .) || [ "$$?" -eq 1 ] || exit 1; \
 			dropped=$$(( total - nplain )); \
-			kept=$$(printf "%s\n" "$$plain" | grep -a -v -E "^($$names|$(github_token_names))=") || [ "$$?" -eq 1 ] || exit 1; fi && \
+			kept=$$(printf "%s\n" "$$plain" | grep -a -v -E "^($$names|$(github_token_names)|OP_[A-Za-z0-9_]*)=") || [ "$$?" -eq 1 ] || exit 1; fi && \
 		t="$$(mktemp "$$d/.daemon.env.XXXXXX")" && \
 		{ if [ -n "$$kept" ]; then printf "%s\n" "$$kept"; fi && printf "%s\n" "$$new"; } > "$$t" && \
 		chmod 600 "$$t" && if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
 		mv "$$t" "$$f" && t= && trap - EXIT HUP INT TERM && \
 		if [ "$$1" = merge ]; then printf "vm-env-dropped:%s\n" "$$dropped" && \
 			printf "vm-env-kept:%s\n" "$$(sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p" "$$f" | grep -v -E "^($$names)\$$" | paste -sd " " -)"; fi && \
-		if [ -n "$$removed" ]; then printf "vm-env-removed:%s\n" "$$removed"; fi' sh $(vm_env_mode))" && \
+		if [ -n "$$removed" ]; then printf "vm-env-removed:%s\n" "$$removed"; fi && \
+		if [ -n "$$opremoved" ]; then printf "vm-env-op-removed:%s\n" "$$opremoved"; fi' sh $(vm_env_mode))" && \
 	written= && hidden= && for entry in $(vm_env_names); do \
 		$(vm_env_entry); $(vm_env_label); written="$$written $$label"; [ -z "$$ehidden" ] || hidden=1; \
 	done && \
@@ -1134,7 +1192,10 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 	elif [ "$$khidden" -gt 0 ]; then echo "vm-env: kept (unchanged): $$khidden $$kword not shown"; fi && \
 	removed="$$(printf '%s\n' "$$out" | sed -n 's/^vm-env-removed:\([A-Z_ ]*\)$$/\1/p')" && \
 	if [ -n "$$removed" ]; then \
-		echo "vm-env: warning: removed $$removed from the VM's daemon.env: every agent in the VM could read it, so revoke that token at GitHub (its value is not shown)" >&2; fi
+		echo "vm-env: warning: removed $$removed from the VM's daemon.env: every agent in the VM could read it, so revoke that token at GitHub (its value is not shown)" >&2; fi && \
+	opremoved="$$(printf '%s\n' "$$out" | sed -n 's/^vm-env-op-removed:\(OP_[A-Za-z0-9_ ]*\)$$/\1/p')" && \
+	if [ -n "$$opremoved" ]; then \
+		echo "vm-env: warning: removed $$opremoved from the VM's daemon.env: a 1Password variable never enters the VM and every agent in the VM could read it, so rotate the service account's token (its value is not shown)" >&2; fi
 
 .PHONY: vm-claude-settings
 vm-claude-settings: ## Merge dev/claude-user-settings.json into Claude Code's user settings in the VM
@@ -1280,17 +1341,20 @@ AGENTS_SSH_CONFIG_USER = vm_user="$${SHIFT2EU_AGENTS_VM_SSH_USER:-$$(id -un)}"; 
 		echo "$@: SHIFT2EU_AGENTS_VM_SSH_USER must be letters, digits, ., _ and -, beginning with a letter, digit or _ (its value is not shown)" >&2; exit 1 ;; \
 	esac
 
+# agents-token and agents-token-refresh run the script without any OP_ variable, $(OP_UNSET_ARGS) (PRD #730 M1,
+# AC3): it calls limactl itself, with the environment it was given. They keep the App's three variables, which
+# the script mints with, so they use env $(OP_UNSET_ARGS), not $(VM_SHELL_ENV); env refuses a failed filter.
 .PHONY: agents-token
 agents-token: ## Mint one agents App installation token on the Mac and write it, and the bot identity, into the VM (host clone)
 	$(LIMA_INSTANCE_CHECK)
 	@$(AGENTS_ACCOUNT_CHECK); $(AGENTS_ACCOUNT_NO_MINT); \
-	exec dev/agents-app-token.sh mint
+	exec env $(OP_UNSET_ARGS) dev/agents-app-token.sh mint
 
 .PHONY: agents-token-refresh
 agents-token-refresh: ## Mint the agents App token now and again before each one expires, in the foreground, until stopped (host clone)
 	$(LIMA_INSTANCE_CHECK)
 	@$(AGENTS_ACCOUNT_CHECK); $(AGENTS_ACCOUNT_NO_MINT); \
-	exec dev/agents-app-token.sh refresh
+	exec env $(OP_UNSET_ARGS) dev/agents-app-token.sh refresh
 
 # Starts the refresh of this VM instance in the background unless one already runs: the one whose pid the
 # instance's lock holds (a refresh started by hand with make agents-token-refresh holds it too), or the one
@@ -1302,7 +1366,8 @@ agents-token-refresh: ## Mint the agents App token now and again before each one
 # and uninstall below, it reads LIMA_INSTANCE from its environment ($$LIMA_INSTANCE) and refuses an invalid
 # name with $(LIMA_INSTANCE_CHECK) before it runs: the name becomes part of its file names and of the job's label.
 # The refresher runs without the default VM_ENV credentials, CLAUDE_CODE_OAUTH_TOKEN and DEEPSEEK_API_KEY
-# (env -u), which it never needs and which a shell with the host clone's .envrc loaded may hold (issue #227).
+# (env -u), which it never needs and which a shell with the host clone's .envrc loaded may hold (issue #227),
+# and without any OP_ variable, $(OP_UNSET_ARGS), the 1Password token among them (PRD #730 M1, AC5).
 # A name a custom VM_ENV adds is not stripped. It reads both pids with $(AGENTS_TOKEN_READ_PID), and removes a
 # pid file that is no regular file before it writes the new pid, since writing into a FIFO blocks (issue #335).
 # Accepted residue (issue #396, item 5): the new pid goes to a temporary file renamed onto the pid file with
@@ -1319,6 +1384,7 @@ agents-token-refresh-start: ## Start the agents App token refresh in the backgro
 		echo "agents-token-refresh-start: set SHIFT2EU_AGENTS_APP_ID, SHIFT2EU_AGENTS_APP_INSTALLATION_ID and SHIFT2EU_AGENTS_APP_KEY_FILE in the host clone's .envrc (docs/dev-environment.md, The host clone)" >&2; \
 		exit 1; \
 	fi; \
+	op_unset="$(OP_UNSET_ARGS)"; case "$$op_unset" in *=*) echo "agents-token-refresh-start: nothing was started" >&2; exit 1 ;; esac; \
 	$(AGENTS_TOKEN_FOREIGN_JOBS_CHECK); \
 	label="$(AGENTS_TOKEN_LAUNCHD_LABEL_PREFIX)$$LIMA_INSTANCE"; \
 	state="$(AGENTS_TOKEN_STATE)"; pid_file="$$state/agents-token-refresh-$$LIMA_INSTANCE.pid"; log="$$state/agents-token-refresh-$$LIMA_INSTANCE.log"; \
@@ -1351,7 +1417,7 @@ agents-token-refresh-start: ## Start the agents App token refresh in the backgro
 	if [ -L "$$pid_file" ] || { [ -e "$$pid_file" ] && [ ! -f "$$pid_file" ]; }; then \
 		rm -f "$$pid_file" || { echo "agents-token-refresh-start: nothing was started: $$pid_file is no regular file and could not be removed; remove it by hand" >&2; exit 1; }; \
 	fi; \
-	env -u CLAUDE_CODE_OAUTH_TOKEN -u DEEPSEEK_API_KEY nohup dev/agents-app-token.sh refresh </dev/null >>"$$log" 2>&1 & \
+	env -u CLAUDE_CODE_OAUTH_TOKEN -u DEEPSEEK_API_KEY $$op_unset nohup dev/agents-app-token.sh refresh </dev/null >>"$$log" 2>&1 & \
 	pid="$$!"; \
 	pid_tmp="$$(umask 077 && mktemp "$$state/.agents-token-refresh-$$LIMA_INSTANCE.pid.XXXXXX")" && \
 		echo "$$pid" >"$$pid_tmp" && mv -f "$$pid_tmp" "$$pid_file" || \
@@ -1878,6 +1944,100 @@ vm-pi-tester: ## Install the tester's root-owned launch wrapper and env-printing
 		exit 1; \
 	fi
 
+# The update step of the dispatcher's Telegram notifier (issue #644, ADR 0051): installs the host clone's
+# dev/notify.sh, root-owned, at /usr/local/lib/shift2eu/notify/notify.sh in the VM and its two user units
+# (shift2eu-notify.service and shift2eu-notify.timer) in /etc/systemd/user, where dev/lima.yaml installs them on a
+# new VM, and enables the timer for the VM user. The maintainer runs it after a merge that changes dev/notify.sh or
+# the units; agents never do. Like vm-pi-tester: the script (dev/vm-notify.sh) is generated first and sent over
+# limactl's standard input only when it is whole, the VM's output goes through $(VM_OUTPUT), and make fails unless
+# it holds "vm-notify: done". Safe to run again.
+.PHONY: vm-notify
+vm-notify: ## Install the dispatcher's root-owned Telegram notifier and its timer in the VM (after a merge that changes them)
+	$(LIMA_INSTANCE_CHECK)
+	@script="$$(dev/vm-notify.sh dev/notify.sh)" || exit 1; \
+	if [ "$$(printf '%s\n' "$$script" | tail -n 1)" != vm_notify ]; then \
+		echo "vm-notify: dev/vm-notify.sh printed no whole script (its last line is not vm_notify); nothing sent to the VM" >&2; \
+		exit 1; \
+	fi; \
+	out="$$(printf '%s\n' "$$script" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -s 2>&1)"; status=$$?; \
+	$(VM_OUTPUT); \
+	if ! printf '%s\n' "$$out" | grep -Fqx 'vm-notify: done'; then \
+		echo "vm-notify: the VM never printed vm-notify: done, so the installation may not have finished; run make vm-notify again" >&2; \
+		exit 1; \
+	fi
+
+# The notifier's Telegram pair (issue #644, ADR 0051): reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from its
+# environment on the Mac (the host clone's .envrc, the Keychain or an export: it only reads the two names) and
+# writes them to ~/.config/shift2eu-notify/telegram.env in the VM, mode 0600, never to daemon.env, which every agent
+# in the VM reads. It refuses, before any limactl call and saying "Nothing was written", a value that is unset,
+# empty or not of the shape the sender accepts (a token <digits>:<letters, digits, _ and ->, a chat id an optional
+# - and digits), and never shows a value. The values travel on standard input, never on a command line; the VM
+# side refuses a ~/.config/shift2eu-notify that is a symlink or no folder before mkdir, writes a temporary file
+# beside the target with umask 077 and moves it into place, and refuses a target that is a symlink or no regular
+# file. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the bot token.
+# It says which names it wrote; notify.sh test in the VM, run on the pinned PATH it prints (issue #743), then
+# checks them.
+.PHONY: vm-notify-key
+vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell into the notifier's file in the VM (refuses a missing or malformed one)
+	$(LIMA_INSTANCE_CHECK)
+	@token="$$(printenv TELEGRAM_BOT_TOKEN)"; chat="$$(printenv TELEGRAM_CHAT_ID)"; bad=; \
+	case "$$token" in (*[!0-9A-Za-z_:-]* | :* | *: | *:*:*) token=;; (*:*) case "$${token%%:*}" in (*[!0-9]*) token=;; esac;; (*) token=;; esac; \
+	case "$${chat#-}" in ('' | *[!0-9]*) chat=;; esac; \
+	[ -n "$$token" ] || bad=TELEGRAM_BOT_TOKEN; \
+	[ -n "$$chat" ] || bad="$${bad:+$$bad and }TELEGRAM_CHAT_ID"; \
+	if [ -n "$$bad" ]; then \
+		echo "vm-notify-key: $$bad not set, empty or not of its shape (a bot token is <digits>:<letters, digits, _ and ->, a chat id an optional - and digits; the value is not shown). Nothing was written: the VM's telegram.env is unchanged." >&2; \
+		exit 1; \
+	fi; \
+	printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$$token" "$$chat" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" \
+		sh -c 'umask 077 && d="$$HOME/.config/shift2eu-notify" && f="$$d/telegram.env" && \
+		t= && trap "rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
+		notregular() { echo "vm-notify-key: ~/.config/shift2eu-notify/telegram.env in the VM is not a regular file (a directory or a symlink). Nothing was written: remove it and run make vm-notify-key again." >&2; exit 1; } && \
+		if [ -L "$$d" ] || { [ -e "$$d" ] && ! [ -d "$$d" ]; }; then echo "vm-notify-key: ~/.config/shift2eu-notify in the VM is not a folder (a file or a symlink). Nothing was written: remove it and run make vm-notify-key again." >&2; exit 1; fi && \
+		mkdir -p "$$d" && if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
+		t="$$(mktemp "$$d/.telegram.env.XXXXXX")" && cat > "$$t" && chmod 600 "$$t" && \
+		if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then notregular; fi && \
+		mv "$$t" "$$f" && t=' || exit 1; \
+	echo "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM (mode 0600, values not shown); check them with /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh test in the VM"
+
+# The local OpenTelemetry Collector's Honeycomb ingest key (PRD #646 decision 5, ADR 0053): reads HONEYCOMB_API_KEY
+# from its environment on the Mac (the host clone's .envrc, the Keychain or an export: it only reads that name) and
+# writes it as the one line HONEYCOMB_API_KEY=<key> to /etc/shift2eu/otelcol.env in the VM, root:otelcol, mode
+# 0640, which the otelcol system service's EnvironmentFile= reads - never to daemon.env, which every agent and every
+# login shell in the VM reads. It refuses, before any limactl call and saying "Nothing was written", a value that is
+# unset, empty or not of an ingest key's shape (hc, one letter or digit, ik_, then letters and digits: Honeycomb
+# assigns the middle character at key creation, https://docs.honeycomb.io/api/authentication, issue #764; the
+# letters and digits are spelt out in HONEYCOMB_KEY_CHARS, as a range like [0-9A-Za-z] can match other characters
+# in some locales), and never shows the value. The value travels on standard input, never on a command line; the VM
+# side refuses an /etc/shift2eu that is a symlink or no folder and a VM without the otelcol group (provisioning has
+# not run), writes a temporary file beside the target with umask 077 through sudo, gives it its owner, group and
+# mode, refuses a target that is a symlink or no regular file, and moves it into place. It is one of the .envrc
+# guard's targets (ENVRC_GUARD_TARGETS), as it carries the key. make deck-restart then starts otelcol and points the
+# deck at it (decision 4). The VM side is a variable, so make joins its lines into the one line limactl hands sh -c.
+VM_TELEMETRY_KEY_SCRIPT = umask 077 && d=/etc/shift2eu && f="$$d/otelcol.env" && \
+	t= && trap "[ -z \"\$$t\" ] || sudo rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
+	refuse() { echo "vm-telemetry-key: $$1. Nothing was written." >&2; exit 1; } && \
+	if [ -L "$$d" ] || ! [ -d "$$d" ]; then refuse "/etc/shift2eu in the VM is not a folder (missing, a file or a symlink): provision the VM, or remove it and provision again"; fi && \
+	{ getent group otelcol >/dev/null || refuse "the VM has no otelcol group, so provisioning has not installed the Collector: rebuild the VM from this dev/lima.yaml first"; } && \
+	if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then refuse "/etc/shift2eu/otelcol.env in the VM is not a regular file (a directory or a symlink): remove it and run make vm-telemetry-key again"; fi && \
+	t="$$(sudo mktemp "$$d/.otelcol.env.XXXXXX")" && sudo sh -c "umask 077 && cat > \"\$$1\"" sh "$$t" && \
+	sudo chown root:otelcol "$$t" && sudo chmod 0640 "$$t" && \
+	if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then refuse "/etc/shift2eu/otelcol.env in the VM is not a regular file (a directory or a symlink): remove it and run make vm-telemetry-key again"; fi && \
+	sudo mv -f "$$t" "$$f" && t=
+HONEYCOMB_KEY_CHARS = 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+.PHONY: vm-telemetry-key
+vm-telemetry-key: ## Copy HONEYCOMB_API_KEY from your shell into the Collector's key file in the VM (refuses a missing or malformed one)
+	$(LIMA_INSTANCE_CHECK)
+	@key="$$(printenv HONEYCOMB_API_KEY)"; \
+	case "$$key" in (hc[$(HONEYCOMB_KEY_CHARS)]ik_*) case "$${key#hc?ik_}" in ('' | *[!$(HONEYCOMB_KEY_CHARS)]*) key=;; esac;; (*) key=;; esac; \
+	if [ -z "$$key" ]; then \
+		echo "vm-telemetry-key: HONEYCOMB_API_KEY not set, empty or not of its shape (an ingest key is Honeycomb's ingest prefix followed by letters and digits; the value is not shown). Nothing was written: the VM's otelcol.env is unchanged." >&2; \
+		exit 1; \
+	fi; \
+	printf 'HONEYCOMB_API_KEY=%s\n' "$$key" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" \
+		sh -c '$(VM_TELEMETRY_KEY_SCRIPT)' || exit 1; \
+	echo "vm-telemetry-key: HONEYCOMB_API_KEY written to /etc/shift2eu/otelcol.env in the VM (root:otelcol, mode 0640, value not shown); run make deck-restart to start the Collector and point the deck at it"
+
 # The VM side of the account mode (ADR 0031, update of 2026-11-19, 4): make vm-agents-token-ssh lets the
 # account's SSH key run one root-owned writer in the VM and nothing else, and pins the VM's host key for the
 # account. Run by the maintainer from the host clone, with SHIFT2EU_AGENTS_ACCOUNT and SHIFT2EU_AGENTS_VM_SSH_PORT
@@ -1971,9 +2131,18 @@ deck: ## Open the dot-agent-deck TUI in the VM at WORKSPACE_REPO, attached to th
 	$(LIMA_INSTANCE_CHECK)
 	$(VM_SHELL_ENV) limactl shell --workdir "$(HOST_WORKSPACE_REPO)" "$$LIMA_INSTANCE" dot-agent-deck
 
+# deck-restart applies what the daemon reads when it starts: first the telemetry switch (PRD #646 decision 4, ADR
+# 0053), the installed, root-owned copy of dev/telemetry-switch.sh, run as the VM user, which starts otelcol and
+# writes the daemon's telemetry.conf drop-in while /etc/shift2eu/otelcol.env exists and stops it and removes the
+# drop-in while it does not; then the user manager's reload and the daemon's restart, which restarts every agent,
+# so none keeps an old OTEL_* environment. A failed switch (a Collector that did not come up; the switch then
+# removes the drop-in and names the journal) is reported and does not stop the recipe: the deck still restarts,
+# with telemetry off. A VM provisioned before the switch existed has no installed copy: the guard then runs
+# nothing and the deck restarts as before.
 .PHONY: deck-restart
-deck-restart: ## Reload the units and restart the deck's daemon service in the VM, e.g. after vm-env (stops running agents)
+deck-restart: ## Apply the telemetry switch, reload the units and restart the deck's daemon service in the VM, e.g. after vm-env or vm-telemetry-key (stops running agents)
 	$(LIMA_INSTANCE_CHECK)
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -x /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ]; then /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; fi' || echo "deck-restart: the telemetry switch failed (above); telemetry stays off, and the deck restarts all the same" >&2
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user daemon-reload
 	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" systemctl --user restart dot-agent-deck.service
 

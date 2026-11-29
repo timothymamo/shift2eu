@@ -1,0 +1,142 @@
+# 0051. Notify the maintainer through a Telegram digest sent by a root-owned shell script on a timer
+
+- Status: Proposed
+- Date: 2026-11-28
+
+## Context
+
+The maintainer wants to hear on their phone when the dispatcher needs them (issue #644): a PR ready for
+merge, a decision, a restarted unit, a CI job that failed again after its one re-run, the scheduled audit or
+a release finishing, the brief file written while they are away. They want the moments bunched into one
+message every `digest_minutes` (two hours by default), not one message per event, and a switch they can
+flip without editing the repository. Notifications are off until they turn them on.
+
+Three constraints shape the answer:
+
+- The bot token sends messages as the bot. It must never reach an agent (CLAUDE.md rule 3), the
+  repository, a log, or a command line, where `ps` shows it to every process of the VM. Every agent in the
+  VM reads `~/.config/dot-agent-deck/daemon.env`, so the token cannot live there (the maintainer's decision
+  on issue #644).
+- A notifier is a way out of the VM. It should be the narrowest one possible: one endpoint, nothing
+  inbound. dot-agent-deck's MCP-based notification server orphaned itself and burned a CPU core for
+  36 hours, so no long-running process either.
+- The sender must keep working when the dispatcher stalls: it is the dispatcher's stall the maintainer most
+  needs to hear about.
+
+## Decision
+
+A POSIX shell script, `dev/notify.sh`, installed root-owned at `/usr/local/lib/shift2eu/notify/notify.sh`
+by `dev/lima.yaml` (and reinstalled by `make vm-notify` after a merge), run every five minutes by the VM
+user's systemd timer `shift2eu-notify.timer` (units root-owned in `/etc/systemd/user`). The dispatcher
+queues a moment with `notify.sh queue <kind> "<text>"`; the timer's `notify.sh send` sends the queue as one
+digest.
+
+- **Shell, not Go.** It needs no build step, runs straight from a systemd unit and from the dispatcher's
+  shell, and the VM has `curl`; it matches dot-agent-deck's own `scripts/notify.sh`. It is held by
+  shellcheck (`make lint`) and by `test/devenv/notify_test.go`, which runs it against a fake `curl`, a
+  temporary home and a fixed clock (`SHIFT2EU_NOTIFY_NOW`).
+- **Installed copy.** The timer and the dispatch skill run the root-owned copy, never the workspace's, so a
+  branch's edit of `dev/notify.sh` changes nothing until the maintainer reviews, merges and runs
+  `make vm-notify`, as for the tester's wrapper (issue #692). `dev/lima.yaml` embeds the script byte for
+  byte, and a test holds the two copies together.
+- **Files, outside every workspace.** Settings `~/.config/shift2eu-notify/notify.conf` (`enabled`,
+  `digest_minutes` 1 to 1440; off and 120 when absent); secrets `~/.config/shift2eu-notify/telegram.env`
+  (mode 0600, `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=`); queue and last-send stamp under
+  `~/.local/state/shift2eu-notify/`. Both config files are parsed line by line and never sourced, and a
+  value of the wrong shape counts as missing. Appends and the send run under one `mkdir` lock.
+- **The switch is the script's** `on`, `off` and `status`, writing the settings file: it works from a VM
+  shell without a checkout, and no make target or repository edit is involved.
+- **Off means not queued.** While off, `queue` drops the moment (one stderr line, exit 0) and `send`
+  sends nothing, so turning notifications on never brings a burst of stale moments, and nothing is stored
+  while the maintainer did not ask for it.
+- **An `urgent` kind** skips the digest wait (still one message, still the whole queue), for the moments
+  that are too late two hours on: the audit's publish failing twice, a stall of more than an hour.
+- **Fixed moments.** Eight kinds; a text of at most 200 characters from `[A-Za-z0-9 #.,:;()/_+=-]`,
+  anything else refused with exit 2 and never echoed. The dispatch skill fixes each moment's shape and
+  forbids secrets, findings, file contents, branch or unit names and anything from a unit's report.
+- **One way out.** The only endpoint is `https://api.telegram.org/bot<token>/sendMessage`, POSTed with
+  `chat_id` and `text` form fields, `--proto =https`, `--max-time 20`. No `getUpdates`, no webhook, no
+  inbound path at all. curl's output is discarded.
+- **Token off argv.** The URL and the fields reach curl as its config on standard input (`curl --config -`),
+  written by the shell's builtin `printf`, so the token is on no process's command line. `--disable` comes
+  first, so curl never reads `~/.curlrc`, where a trace, a proxy or `--insecure` could send the token and
+  the text elsewhere; agents are denied editing that file too.
+- **Failure is quiet and retried.** A missing secrets file, token or chat id, or a failing curl, prints one
+  line naming what is missing (never a value), keeps the queue for the next tick and exits 0, so the timer's
+  unit never fails. This holds for `send`, the timer's run; `test`, the maintainer's setup check, fails
+  loudly instead (amendment of 2026-11-28 below). The digest is capped at Telegram's 4096 characters, the
+  oldest moments shown whole and the rest counted in a last `and M more` line. Those M moments leave the
+  queue with the rest: they are dropped, not carried to the next digest.
+- **Delivery of the pair (PRD #730, decision 8 (a)).** A host target, `make vm-notify-key`, reads
+  `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from its environment on the Mac (wherever the host clone's
+  `.envrc` gets them: the Keychain today, 1Password after PRD #730) and writes the sender's file in the VM
+  over standard input, like `make vm-env` and PRD #646's `make vm-telemetry-key`. It refuses a missing or
+  malformed value before calling limactl, says "Nothing was written", and never shows a value. It survives a
+  rebuild and never touches `daemon.env`.
+
+## Alternatives considered
+
+- **A Go program under `ci/` or `dev/`.** Stronger typing and the project's test conventions, but a build
+  step and a binary to install and keep in step with the source in the VM, for a few dozen lines of queue
+  handling around one curl call.
+- **The token in `daemon.env`.** One file fewer, but every agent in the VM reads it (the deck passes it to
+  every pane), so every agent could take the bot over. Refused by the maintainer.
+- **Queue while off, drop at the next send.** Leaves moments on disk the maintainer never asked for and
+  makes "on" a moment of surprise; not queuing is simpler and says plainly what happened.
+- **Sending from the dispatcher's own loop.** No timer to provision, but a stalled dispatcher would then
+  also stall its notifications.
+- **A make target as the switch.** Needs a checkout on the Mac and a VM call for a one-line file the VM
+  user can write directly.
+- **Typing the pair by hand in the VM (decision 8 (b)).** Lost at every rebuild, and a token pasted into a
+  VM shell lands in its history.
+
+## Consequences
+
+- The maintainer gets at most one message per `digest_minutes`, sooner only for an urgent moment, and none
+  while notifications are off. `notify.sh test` sends one fixed message on demand, whatever the switch.
+- New host targets `make vm-notify-key` and `make vm-notify`, both in `HOST_TARGETS`, refusing a run outside
+  the host clone. After a merge that changes `dev/notify.sh` or the units, the maintainer runs
+  `make vm-notify` (or rebuilds the VM); agents never do.
+- Rule 3 has new deny entries: `.claude/settings.json` refuses commands naming `telegram.env` or
+  `shift2eu-notify`, and reads, edits and writes under `~/.config/shift2eu-notify/` and edits and writes of
+  `~/.curlrc`; pi's list refuses commands naming `telegram.env` or `shift2eu-notify` (and, as before,
+  `~/.config/shift2eu*`). The dispatcher's call, `/usr/local/lib/shift2eu/notify/notify.sh queue ...`,
+  names neither and stays allowed. The deny entries are a guard, not a boundary: agents run as the VM user,
+  who owns the secrets file. They also refuse the timer's journal and `systemctl --user status
+  shift2eu-notify.timer`, which are the maintainer's to read.
+- `make vm-notify-key` is one of the `.envrc` guard's targets (issue #402), as it carries the bot token
+  from the maintainer's shell; `make vm-notify` carries no credential and is not. Its VM side also refuses
+  a `~/.config/shift2eu-notify` that is a symlink or no folder, before it creates or writes anything.
+- The dispatch skill gains one call per moment; units still never notify.
+
+## Amendment (2026-11-28, issue #743)
+
+- **`notify.sh test` fails loudly.** `test` is the run a maintainer makes after `make vm-notify-key` to see
+  that the pair works, so a missing or malformed token or chat id now exits 1 with a line of its own,
+  `notify.sh: test notification not sent: <name> missing or malformed in ...`, naming the variable and
+  never its value, and calls no curl. `send` keeps exit 0 and the queue in the same cases, as decided above.
+- **curl gets an allow-listed environment.** The one call that leaves the VM runs as
+  `env -i PATH="${PATH}" LC_ALL=C curl ...`: curl reads proxies, CA bundles, a config directory and a TLS
+  key log from its environment, and the user manager's environment is the VM user's to set. An allow list,
+  not `env -u`, because a deny list misses the lowercase variants (`https_proxy`), `CURL_HOME`,
+  `SSLKEYLOGFILE` (which would write the TLS session keys, and so the token, to disk) and whatever variables
+  curl reads in a later release. It is a guard, not a boundary: the same VM user can read `telegram.env`.
+  PATH is carried so curl is found, and LC_ALL=C keeps its messages stable.
+- **PATH is pinned where the notifier is run, not in `notify.sh`.** `env` and curl are both looked up
+  through PATH, and the VM profile puts the agent-writable `~/.local/bin` first, so a planted `curl` or
+  `env` there would get the token on its standard input. "Same user" does not settle it: an agent's only
+  guard on `telegram.env` is the deny patterns, and a planted binary bypasses them. So
+  `shift2eu-notify.service` sets `Environment=PATH=/usr/bin:/bin`, and the maintainer's documented commands
+  (and `make vm-notify-key`'s hint) run `/usr/bin/env PATH=/usr/bin:/bin .../notify.sh`. `notify.sh` itself
+  keeps the caller's PATH, so the tests can supply their fake curl through it. What remains: a run of
+  `notify.sh` by hand without the pin, and the dispatcher's `queue` runs, which never call curl. The pin
+  closes a planted binary on PATH, not these same-user routes, which the deny patterns do not catch either:
+  a user unit or drop-in under `~/.config/systemd/user/` (`shift2eu-notify.service` or
+  `shift2eu-notify.service.d/*.conf`), which takes precedence over `/etc/systemd/user` and can reset PATH or
+  `ExecStart` after a `daemon-reload`; `systemctl --user set-environment` (`LD_PRELOAD`, say), which
+  `Environment=PATH` does not clear, and `/bin/sh` reads `telegram.env` in-process (only curl is behind
+  `env -i`); and the VM user's shell startup files, which can redefine even `/usr/bin/env` as a function in
+  an interactive bash, so the documented pinned command is only as good as the maintainer's shell. Closing
+  them would need deny patterns for `systemctl --user` and for writes under `~/.config/systemd/user/`, or a
+  system service under another user: out of this issue's scope, as the pin is a guard, not a boundary, and a
+  possible follow-up.

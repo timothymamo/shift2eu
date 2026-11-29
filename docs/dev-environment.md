@@ -831,7 +831,10 @@ make vm-env                                                      # or, instead, 
 #   (direnv allow), or export them in the shell yourself
 ```
 
-The VM's `daemon.env` is untouched by the refused run, so the running agents keep their credentials.
+The VM's `daemon.env` is untouched by the refused run, so the running agents keep their credentials. The
+refusal's hint also names the 1Password cause, for a value that a run of `op run` left empty, and
+`make vm-env-check` refuses a value that is still an unresolved `op://` reference by the variable's name
+([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
 
 ### The agents App
 
@@ -942,15 +945,26 @@ directory, the workspace, and checks that it holds nothing but the checkout and 
 
 Never put any of these in a `.envrc` in or above the workspace, so a shell in the workspace holds none of
 them. Never add the App's three to `VM_ENV`: `make vm-env` refuses any `SHIFT2EU_AGENTS_APP_*` name, so
-neither the key nor its path enters the VM. The host targets that open a shell in the VM (`make deck`,
-`make deck-restart`, `make vm-claude-settings`, `make vm-init`, `make vm-shell`) run `limactl` without the
-App's three variables (`env -u`), and the background refresh `make agents-token-refresh-start` starts runs
-without the default `VM_ENV` credentials, `CLAUDE_CODE_OAUTH_TOKEN` and `DEEPSEEK_API_KEY` (a name a custom
-`VM_ENV` adds is not stripped): each process gets only what its work needs.
+neither the key nor its path enters the VM. It refuses any `OP_*` name as well, the 1Password CLI's token
+and credentials, and a value that is still an unresolved `op://` reference; a merge drops every `OP_*` line
+of the VM's `daemon.env` and names it on stderr
+([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
+Every host target that calls `limactl` (`make deck`, `make deck-restart`, `make vm-claude-settings`,
+`make vm-init`, `make vm-shell`, `make vm-up`, `make vm-env` and the others) runs it without the App's three
+variables and without any variable whose name starts with `OP_` (`env -u`, the `OP_` names read from the
+environment at run time); `make vm-up`'s `limactl start` and `limactl shell --start`, which leave Lima's host
+agent running, also run without the default `VM_ENV` credentials. The background refresh
+`make agents-token-refresh-start` starts runs without the default `VM_ENV` credentials,
+`CLAUDE_CODE_OAUTH_TOKEN` and `DEEPSEEK_API_KEY` (a name a custom `VM_ENV` adds is not stripped), and
+without any `OP_*` variable, and so do `make agents-token` and `make agents-token-refresh`, whose script
+calls `limactl` itself and keeps the App's three variables, which it mints with: each process gets only what
+its work needs. When the `OP_` names cannot be read (`awk` fails), none of these commands runs: make says so on
+stderr and exits non-zero.
 
 **The `.envrc` guard** (issue #402). The host targets that load the credentials or the agents App's key,
 `make vm-env`, `vm-env-check`, `vm-up`, `vm-create`, `vm-init`, `agents-token`, `agents-token-refresh`,
-`agents-token-refresh-install` and `agents-token-refresh-start`, refuse to run, before they run anything (no
+`agents-token-refresh-install`, `agents-token-refresh-start` and `vm-notify-key` (which carries the
+notifier's bot token into the VM, issue #644), refuse to run, before they run anything (no
 prerequisite, no sub-make, no `limactl`, `launchctl` or `sudo`), in two cases. The first is the host clone's
 `.envrc`, refused when it is a symlink that leads outside the clone, when it is a symlink the guard cannot
 resolve (more than 32 links or a loop of them, a link that cannot be read, or one that reads other than the
@@ -1050,6 +1064,8 @@ Run these from the host clone (`cd ~/src/shift2eu-host`):
 | `make deck-restart` | Restarts the deck's daemon service in the VM |
 | `make vm-gh-wrapper` | Gives a VM created before the gh wrapper the wrapper, without recreating it |
 | `make vm-pi-tester` | Installs the host clone's tester wrapper and env-printing refusal, root-owned, in `/usr/local/lib/shift2eu/pi-tester` of the VM, after a merge that changes `dev/pi-tester.sh` or `.pi/deny-env-printing.*`/`.pi/extensions/deny-env-printing.ts`, without recreating it (issue #692) |
+| `make vm-notify` | Installs the host clone's `dev/notify.sh`, root-owned, at `/usr/local/lib/shift2eu/notify/notify.sh` of the VM and its two user units in `/etc/systemd/user`, and enables the timer, after a merge that changes them, without recreating it ([Telegram notifications](#telegram-notifications), issue #644) |
+| `make vm-notify-key` | Copies `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from your shell into the notifier's own file in the VM, never `daemon.env`; refuses a missing or malformed one ([Telegram notifications](#telegram-notifications)) |
 | `make gate-check` | Checks `Protect main` and CODEOWNERS, with your own `gh` login |
 | `make agents-token` | Mints one token and writes it, and the bot's identity, into the VM, and sets that identity as the VM user's git identity (`user.name` and `user.email` in `~/.gitconfig`) |
 | `make agents-token-refresh` | Mints now and again before each token expires, in the foreground, until stopped |
@@ -3238,8 +3254,9 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   the check, and a deny rule refuses the action. The deny rules (`--no-verify`, force pushes,
   `git branch -D` and `--delete`, see CLAUDE.md rule 8; the commands that print the environment, `env`,
   `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
-  `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env` or `.config/dot-agent-deck` or expanding a `$..._API_KEY` or
-  `$..._TOKEN`, and reading `/proc` or `~/.config/dot-agent-deck/`, see CLAUDE.md rule 3 and
+  `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
+  `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
+  writing `~/.config/shift2eu-notify/` or `~/.curlrc`, see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules that name no path (the fixed `make` targets, `go test/build/vet`,
   `golangci-lint run`, `dot-agent-deck work-done`, web search and the provider documentation sites)
   live here, so every checkout has them, including the dispatch worktrees the deck creates.
@@ -3543,7 +3560,253 @@ Claude Code roles, DeepSeek for the tester. Everything under the workspace direc
 every agent: this repository, its dispatch worktrees and the git-ignored `inventories/` and `reports/`. Keep inventories and reports from
 real cloud accounts outside the repository, and use only sanitised fixtures inside it. The same goes for
 the environment: an agent that prints it sends the API keys and tokens above to its provider, which is
-why `CLAUDE.md` forbids printing it.
+why `CLAUDE.md` forbids printing it. When notifications are on, the notifier sends the dispatcher's
+moment lines (PR numbers, short SHAs, fixed phrases) to Telegram, and nothing else
+([Telegram notifications](#telegram-notifications)). When telemetry is on, the local OpenTelemetry Collector
+sends the deck's traces and warning logs and Claude Code's and pi's own telemetry to Honeycomb's EU region,
+with no prompt, file content, tool argument, e-mail address or account id ([Observability](#observability)).
+
+## Telegram notifications
+
+The dispatcher can tell you on your phone when it needs you (issue #644,
+[ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)): it queues a moment (a PR ready
+for merge, a decision, a restarted unit, a CI job that failed again after its re-run, the scheduled audit,
+a release, the brief file, or something urgent) with the root-owned notifier
+`/usr/local/lib/shift2eu/notify/notify.sh`, and the VM user's timer `shift2eu-notify.timer` runs its
+`send` every five minutes. It sends at most one message every `digest_minutes` (120 by default), listing
+the moments queued since the last one; an urgent moment goes out at the next tick. Notifications are
+**off** until you turn them on, and while off nothing is queued or sent. The notifier only sends
+(`sendMessage`): it reads nothing from Telegram.
+
+Its files, in the VM user's home, outside every workspace:
+
+| File | Holds |
+|---|---|
+| `~/.config/shift2eu-notify/notify.conf` | `enabled=true\|false`, `digest_minutes=1..1440`; written by `notify.sh on` and `off` |
+| `~/.config/shift2eu-notify/telegram.env` | `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=`, mode 0600; written by `make vm-notify-key` |
+| `~/.local/state/shift2eu-notify/queue` | the queued moments, one line each |
+| `~/.local/state/shift2eu-notify/last-send` | the time of the last successful send |
+
+The token and the chat id never go into `daemon.env`, which every agent reads. Agents only ever run
+`notify.sh queue`. Both agents' deny rules refuse commands naming `telegram.env` or `shift2eu-notify`
+(CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
+([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
+timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
+shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`,
+and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
+
+A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
+`and M more` line and dropped from the queue, not carried to the next digest.
+
+1. Create the bot: in Telegram, open a chat with **@BotFather**, send `/newbot`, give it a name and a
+   username ending in `bot`. BotFather answers with the token (`<digits>:<letters>`). Store it where the
+   host clone's `.envrc` reads your other credentials (the Keychain today), as `TELEGRAM_BOT_TOKEN`.
+2. Find the chat id, by hand and outside the VM (the notifier never reads updates): send your bot any
+   message, then open `https://api.telegram.org/bot<token>/getUpdates` in a private window of a browser on
+   the Mac (or clear that history entry afterwards: the URL holds the token) and take
+   `result[0].message.chat.id` (a number, negative for a group). Store it as `TELEGRAM_CHAT_ID`.
+3. Deliver both and check them. Run the installed `notify.sh` through `/usr/bin/env PATH=/usr/bin:/bin`,
+   as its timer's unit does: the VM profile puts `~/.local/bin`, which agents can write, ahead of
+   `/usr/bin`, so a `curl` or `env` planted there would otherwise receive the bot token (issue #743):
+
+```sh
+# Mac, host clone (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID set by its .envrc)
+make vm-notify-key
+# PASS: "vm-notify-key: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID written to ~/.config/shift2eu-notify/telegram.env in the VM ..."
+# FAIL "vm-notify-key: <name> not set, empty or not of its shape ... Nothing was written": fix that value (step 1 or 2), run it again
+# FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
+
+# VM (make vm-shell)
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh test
+# PASS: "notify.sh: test notification sent", and the message "shift2eu: test notification" on your phone
+# FAIL (exit 1) "notify.sh: test notification not sent: <name> missing or malformed ...": run make vm-notify-key again
+# FAIL "notify.sh: test notification not sent: curl failed": check the token (step 1) and the chat id (step 2)
+```
+
+4. Turn notifications on or off at any time, and see the state:
+
+```sh
+# VM
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh on       # or off
+/usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh status
+# PASS: enabled, digest_minutes, queued and last_send lines (never a moment's text or a secret)
+systemctl --user list-timers shift2eu-notify.timer
+# PASS: the timer is listed with its next run
+```
+
+To change the window, edit `digest_minutes=` in `~/.config/shift2eu-notify/notify.conf` (1 to 1440). A
+VM created before issue #644 gets the notifier and its timer with `make vm-notify` from the host clone; run
+it again after every merge that changes `dev/notify.sh` or the units (agents never do).
+
+## Observability
+
+The deck, its agents and Claude Code's and pi's own telemetry can report to one Honeycomb environment
+(PRD #646 milestone 1, [ADR 0053](adr/0053-send-the-agents-telemetry-to-honeycomb-through-a-local-collector.md)).
+Everything goes through the **local OpenTelemetry Collector** in the VM, the system service `otelcol`
+(`otelcol-contrib`, pinned in `dev/lima.yaml`), which runs as its own account `otelcol`, listens on
+`127.0.0.1:4318` only (Lima does not forward that port to the Mac), drops what must not leave and holds the
+only copy of the ingest key. The daemon and the agents get only the endpoint `http://127.0.0.1:4318`,
+through the daemon's drop-in `telemetry.conf`: no key, no header.
+
+Telemetry is **off** until you put the key on the VM. One switch, the key file `/etc/shift2eu/otelcol.env`
+(`root:otelcol`, mode 0640), decides; `make deck-restart` applies it, and so does every boot:
+
+| The key file | `make deck-restart` (and provisioning) |
+|---|---|
+| there | starts `otelcol`, writes `~/.config/systemd/user/dot-agent-deck.service.d/telemetry.conf`, enables and starts the per-run collector, restarts the deck |
+| absent | stops `otelcol`, removes `telemetry.conf`, stops and disables the per-run collector, restarts the deck: nothing leaves the VM |
+
+Each `make deck-restart` restarts the daemon and with it every running agent.
+
+**The per-run resource collector** (PRD #646 milestone 2), `dot-agent-deck-collector`, comes with the deck's
+release (the same `dotAgentDeckVersion` pin, checked against the release's `checksums.txt`, which guards
+integrity, not authenticity, as both files come from the same release; installed beside the deck in
+`~/.local/bin`, where `dot-agent-deck upgrade` moves it with the deck). Its systemd user unit,
+`/etc/systemd/user/dot-agent-deck-collector.service`, is root-owned so that a branch's edit changes nothing it
+runs; that is plumbing, not a security boundary: the VM user can override it from `~/.config/systemd/user`,
+writes the binary's `~/.local/bin` and has sudo, the same trust as the deck's own binary. What keeps a path or
+a user id from leaving is the root-owned Collector's trim of `deck.worktree.path` and `deck.run.uid` and its
+`/(Users|home)/` backstop. The unit samples every 60 s each run's CPU time
+(`deck.run.cpu.time`), proportional memory (`deck.run.memory.pss`), process count (`deck.run.processes`)
+and, where the run has its own cgroup, `deck.run.cgroup.*`, and every 5 minutes each worktree's disk
+(`deck.worktree.disk.usage`). Each run's figures carry its `deck.run.id`, the worktree's a hash of its path,
+`deck.worktree.id` (a SHA-256 of the path, not a secret: a guessed path can be checked against it, which the
+PRD's Privacy table accepts); never a path, a process name, a command line or a user id (the unit passes none of
+`--send-worktree-paths`, `--all-users`, `--stdout`, and the Collector drops `deck.worktree.path` and
+`deck.run.uid` all the same). It sends to the local Collector only: its environment file,
+`/usr/local/lib/shift2eu/telemetry/collector.env` (root-owned, no secret), holds
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and nothing else, and the unit's `UnsetEnvironment=`
+drops the other OTLP endpoint, header, protocol and resource-attribute variables the user manager could pass it,
+and `OTEL_SDK_DISABLED`, `OTEL_METRICS_EXPORTER` and `OTEL_SERVICE_NAME`: either of the first two, inherited,
+would turn the export off while the switch reads on, and the third would reach Honeycomb as a free-form
+`service.name` instead of the default `dot-agent-deck-collector` the runbook queries. The switch alone turns it on and off
+(table above); a failure to start or stop it is reported and does not fail the switch. Its log:
+`journalctl --user -u dot-agent-deck-collector`.
+
+What the Collector drops, at the resource and in every scope, span, span event, data point and log record:
+`user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`, `user.name`, the content
+attributes `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`, the
+exception's message and stack trace, the process's command, arguments, executable path and owner, `host.id`,
+`host.ip`, `host.mac`, the GenAI message, instruction, prompt and completion attributes, and the per-run
+collector's `deck.worktree.path` and `deck.run.uid`. It replaces a
+home folder path (`/Users/<name>` or `/home/<name>`) in any attribute value and a log record's text body by
+`~`, and clears a span's status message. It sets
+`host.name=vm-shift2eu` (on the per-run collector's metrics too, which carry their own host name) and
+`deployment.environment.name=agents`. The content switches of Claude Code stay
+unset; the drop-in also sets `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`. The configuration is
+`dev/otelcol.yaml` in the repository and `/etc/shift2eu/otelcol.yaml` in the VM.
+
+The key is yours alone: no agent asks for it, reads it or prints it. Both agents' deny rules refuse reading
+`/etc/shift2eu`, the key file's shell reads, any `sudo` on a command naming `/etc/shift2eu` or `shift2e`,
+`$HONEYCOMB...` expansions, `otelcol-contrib print-config` and, as a precaution, `systemctl show otelcol`
+(CLAUDE.md rule 3), but the VM user has sudo and the list is not complete, so they are a guard against
+mistakes, not a boundary ([ADR 0031](adr/0031-agents-open-pull-requests-as-a-github-app-with-tokens-minted-on-the-mac.md)).
+The rules read the command's text, not the commands it runs: any command with the word `sudo` before a path
+naming `shift2e` is refused even when it runs no sudo, and the workspace path (`/Users/.../shift2eu/...`) names
+it, so `grep -n sudo /Users/.../shift2eu/.../dev/lima.yaml` is refused; use the grep tool, or a relative path
+after a `cd`. An ingest key can only write data, never read it.
+
+A VM created before PRD #646 has no Collector, and one created before its milestone 2 no per-run collector:
+provisioning runs the template the VM was created with, so rebuild it (`make vm-delete vm-create`) from a
+host clone on this `main`. After a merge that changes
+`.pi/deny-env-printing.json` or `.pi/extensions/deny-env-printing.ts`, as this one does, run
+`make vm-pi-tester` too.
+
+1. Create the account and the key (once, in a browser on the Mac):
+   - sign up at `https://ui.eu1.honeycomb.io/signup`, in the **EU** region (a team cannot change region
+     later), on the free plan;
+   - create one environment for the agents (for example `agents`);
+   - in that environment, create an **ingest** key (Environment settings, API keys, Ingest). Not a
+     configuration or management key. It starts with `hc`, one letter or digit and `ik_` (Honeycomb assigns
+     the middle character when it creates the key, for example `hcaik_` or `hcbik_`;
+     `https://docs.honeycomb.io/api/authentication`), then letters and digits.
+2. Store it where the host clone's `.envrc` reads your other credentials, as `HONEYCOMB_API_KEY` (the
+   Keychain today, like the Telegram pair; PRD #730 milestone 3 moves it to 1Password, with this target
+   unchanged).
+3. Put it on the VM and turn telemetry on:
+
+```sh
+# Mac, host clone (HONEYCOMB_API_KEY set by its .envrc)
+make vm-telemetry-key
+# PASS: "vm-telemetry-key: HONEYCOMB_API_KEY written to /etc/shift2eu/otelcol.env in the VM (root:otelcol, mode 0640, value not shown) ..."
+# FAIL "vm-telemetry-key: HONEYCOMB_API_KEY not set, empty or not of its shape ... Nothing was written": fix the value (step 2), run it again
+# FAIL "... the VM has no otelcol group ...": the VM predates PRD #646; rebuild it (above), run it again
+# FAIL "... is not a regular file ..." or "... is not a folder ...": remove that path in the VM, run it again
+
+make deck-restart
+# PASS: "telemetry-switch: on - otelcol runs, ... points the deck at http://127.0.0.1:4318 and the per-run resource collector sends there"
+# FAIL "telemetry-switch: the per-run resource collector did not start ...": telemetry is on without the
+#      per-run figures; read journalctl --user -u dot-agent-deck-collector -n 50 in the VM, fix it, run make deck-restart again
+# FAIL "telemetry-switch: /usr/local/bin/otelcol-contrib did not validate /etc/shift2eu/otelcol.yaml ...",
+#      below the Collector's own "Error: ..." line, then "deck-restart: the telemetry switch failed ...": the
+#      configuration is wrong and otelcol was not restarted (the deck restarted with telemetry off); fix
+#      dev/otelcol.yaml in a PR, rebuild the VM or run its provisioning again, run make deck-restart again
+# FAIL "telemetry-switch: otelcol did not start ..." or "... started and did not stay up ...", then
+#      "deck-restart: the telemetry switch failed ...": the deck restarted with telemetry off; read the
+#      journal (step 4), fix it, run make deck-restart again
+```
+
+4. Check that data arrives. The deck switches Claude Code's and pi's telemetry on for each agent it starts
+   (`CLAUDE_CODE_ENABLE_TELEMETRY=1` and the OTLP exporters, pi's through its pi extension, content switches
+   off: its `docs/telemetry.md`, "Agents' own telemetry"), so `telemetry.conf` only gives the endpoint:
+
+```sh
+# VM (make vm-shell)
+systemctl is-active otelcol
+# PASS: active
+sudo journalctl -u otelcol -n 50 --no-pager
+# PASS: "Everything is ready. Begin running and processing data." and no "Exporting failed" line
+# FAIL "Exporting failed ... 401" or "403": the key is wrong or not an ingest key of this environment (step 1)
+journalctl --user -u dot-agent-deck.service -n 200 --no-pager | grep -F 'telemetry: exporting agent-run traces over OTLP'
+# PASS: one line naming 127.0.0.1 (the deck's log must be on: its docs, "Enabling Debug Logs")
+# FAIL no line: telemetry.conf is missing; run make deck-restart again
+systemctl --user is-active dot-agent-deck-collector
+# PASS: active
+journalctl --user -u dot-agent-deck-collector -n 20 --no-pager
+# PASS: a first line naming the host 127.0.0.1 and no "dropped" or "rejected" line after it
+# FAIL "only Linux is supported", "No such file" or a restart loop: the binary is missing or wrong; rebuild the VM
+```
+
+   Then, in Honeycomb's EU UI, in the agents environment, after an agent has run for a few minutes:
+   - dataset `dot-agent-deck`: an `agent.run` span (PASS), with `host.name` = `vm-shift2eu` and no
+     `user.email` (PASS);
+   - dataset `claude-code`: `claude_code.api_request` events (PASS) without `user.email` or
+     `user.account_uuid` (PASS);
+   - the metrics: `claude_code.token.usage` and `claude_code.cost.usage` (PASS; the Collector sends no
+     dataset header, so Honeycomb files OTLP metrics in its default metrics dataset);
+   - pi's records (`pi.model_usage`) joined to their run by `deck.run.id` (PASS once a tester has run);
+   - the per-run collector's metrics (service `dot-agent-deck-collector`): a `deck.run.cpu.time` point whose
+     `deck.run.id` is that of an `agent.run` span in `dot-agent-deck` (PASS), with `host.name` = `vm-shift2eu`
+     and no `deck.worktree.path` or `deck.run.uid` (PASS), and a `deck.worktree.disk.usage` point within 5
+     minutes of the run's start (PASS).
+5. Watch the usage: Honeycomb's **Usage** page (Team settings) shows the events and metrics data points a
+   day against the free plan's daily targets (about 658,000 events and 3.29M data points); the plan throttles
+   after ten days above them (PRD #646, "Honeycomb's free plan").
+6. Rotate the key: create a new ingest key in Honeycomb, store it as `HONEYCOMB_API_KEY` (step 2), then run
+   `make vm-telemetry-key` and `make deck-restart`, check (step 4), and delete the old key in Honeycomb.
+7. Turn it all off:
+
+```sh
+# VM (make vm-shell)
+sudo rm /etc/shift2eu/otelcol.env
+
+# Mac, host clone
+make deck-restart
+# PASS: "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ... removed"
+
+# VM
+systemctl is-active otelcol
+# PASS: inactive
+systemctl --user is-active dot-agent-deck-collector
+# PASS: inactive
+systemctl --user is-enabled dot-agent-deck-collector
+# PASS: disabled
+test ! -e ~/.config/systemd/user/dot-agent-deck.service.d/telemetry.conf && echo PASS
+# PASS: PASS
+```
+
+   Nothing leaves the VM after that, and the agents start without `OTEL_*` variables. To delete the data
+   too, delete the environment (or the team) in Honeycomb.
 
 ## Stronger isolation: sync instead of mount
 

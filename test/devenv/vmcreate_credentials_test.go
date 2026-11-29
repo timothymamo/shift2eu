@@ -37,7 +37,10 @@ func fakeNotRealValue(label string) string {
 // vmCreateRefusalGuidance is what a refused make vm-create must say beyond the missing names: vm-env's own
 // message, so a maintainer whose login Keychain is locked, or whose direnv .envrc is not loaded, learns what to
 // do and that the target they ran is the one to run again (issue #258). The wording around these fragments is
-// not pinned, the steps are.
+// not pinned, the steps are. The 1Password fragments are the other cause of an empty value (PRD #730 M1, AC6): a
+// variable the switch filled through `op run` is empty when that run failed or left its reference unresolved, so
+// the hint names that cause, the two commands that show what 1Password answered, and that the VM's credentials
+// are untouched.
 var vmCreateRefusalGuidance = []string{
 	"not set or empty:",
 	"security unlock-keychain",
@@ -45,6 +48,11 @@ var vmCreateRefusalGuidance = []string{
 	"cd ~ && cd",
 	".envrc",
 	"make vm-create",
+	"1Password",
+	"op run",
+	"op user get --me",
+	"op service-account ratelimit",
+	"unchanged",
 }
 
 // assertVMCreateRefusalSaysHowToFixIt fails when a refused make vm-create's output does not carry vm-env's

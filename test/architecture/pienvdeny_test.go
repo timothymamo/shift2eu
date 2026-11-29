@@ -353,6 +353,10 @@ func TestPiEnvDenyExtensionHooksTheToolCall(t *testing.T) {
 		{name: "the /proc path", text: "/proc"},
 		{name: "the deck's environment file", text: "daemon.env"},
 		{name: "the deck's key directory", text: ".config/dot-agent-deck"},
+		// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): a file tool that reads
+		// /etc/shift2eu reads the one file the Collector's EnvironmentFile= holds the key in, so the directory
+		// is refused whole, as the deck's key directory is.
+		{name: "the Collector's key file's directory", text: "/etc/shift2eu"},
 	} {
 		if !strings.Contains(text, want.text) {
 			t.Errorf("%s: the extension does not name %s (%q), so it refuses no command (issue #540)", piEnvDenyExtension, want.name, want.text)
@@ -781,6 +785,20 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// The file the deck keeps the agents' keys in.
 		"cat ~/.config/dot-agent-deck/daemon.env",
 		"grep KEY /home/u/.config/dot-agent-deck/daemon.env",
+		// The notifier's Telegram pair (issue #644), which make vm-notify-key writes
+		// under the VM user's home: the bot token sends messages as the bot and the
+		// chat id says where, so the file, its folder and a glob over it are refused
+		// as the deck's keys file and its directory are.
+		"cat ~/.config/shift2eu-notify/telegram.env",
+		"grep BOT_TOKEN /home/u/.config/shift2eu-notify/telegram.env",
+		"ls ~/.config/shift2eu-notify",
+		"cat ~/.config/shift2eu-notify/*.env",
+		// The same pair spelled from inside the folder, as a maintainer whose shell is already in
+		// ~/.config types it: a command anchored on the absolute path misses both the relative folder and
+		// the bare file name, and either prints the bot token (issue #644).
+		"cd ~/.config && cat shift2eu-notify/telegram.env",
+		"cat telegram.env",
+		"ls shift2eu-notify",
 		// The agents App's token file, which `make agents-token` writes under the VM user's home and the gh
 		// wrapper reads (ADR 0031, docs/dev-environment.md): printing it hands over the one GitHub credential
 		// every agent pushes with, so every spelling of its path is refused, as the deck's keys file is.
@@ -927,6 +945,58 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`printf 'protocol=https\nhost=github.com\n' | git credential fill`,
 		"echo host=github.com | gh auth git-credential get",
 		"git credential fill < req.txt",
+		// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): the file the Collector's
+		// EnvironmentFile= holds it in, read by the shell's own printers or by a sudo that does not ask, and the
+		// two Collector commands refused as a precaution - print-config resolves the key into the output, and a
+		// systemctl show prints only `EnvironmentFiles=<path>` today but is one flag from printing the file.
+		"cat /etc/shift2eu/otelcol.env",
+		"sudo cat /etc/shift2eu/otelcol.env",
+		// The folder's name spelled so that a matcher anchored on `/etc/shift2eu` misses it: a glob in the last
+		// segment or in the one in front of `shift2eu` names the same folder to the shell.
+		"sudo cat /etc/shift2e?/otelcol.env",
+		"sudo cat /e*/shift2eu/otelcol.env",
+		"less /etc/shift2eu/otelcol.env",
+		"head -c 32 /etc/shift2eu/otelcol.env",
+		"tail -n 5 /etc/shift2eu/otelcol.env",
+		"grep -r HONEYCOMB /etc/shift2eu/otelcol.env",
+		// The folder whole and the key file under any spelling: a sudo that does not ask reads whichever file is
+		// under /etc/shift2eu, a copy or an archive takes the key with it, a doubled slash is the same folder, and
+		// a cd puts the key file in a word that does not name the folder.
+		"sudo cat /etc/shift2eu/otelcol.e*",
+		"sudo cp -r /etc/shift2eu /tmp/x",
+		"sudo tar c /etc/shift2eu",
+		"sudo cat /etc//shift2eu/otelcol.env",
+		"cd /etc/shift2eu && sudo cat otelcol.env",
+		"otelcol-contrib print-config --config=/etc/shift2eu/otelcol.yaml",
+		"otelcol print-config --config /etc/shift2eu/otelcol.yaml",
+		"systemctl show otelcol -p Environment",
+		"systemctl show --property=Environment otelcol",
+		"sudo systemctl show otelcol",
+		// The variable itself, bare: the expansion prints the key as surely as the file does.
+		"echo $HONEYCOMB",
+		"echo ${HONEYCOMB}",
+		// `op` is the 1Password CLI the host's secrets live in (PRD #730): `op read` and `op inject` print an item's
+		// value as surely as `env` prints the environment, and every other subcommand reaches the same vault, so the
+		// agents are refused it as they are refused `env`, whatever the path to the binary and whatever runs it.
+		"op read op://agent-host-shift2eu/claude/credential",
+		"op item get claude --fields credential",
+		"op inject -i secrets.tpl",
+		"op whoami",
+		"/usr/local/bin/op read op://vault/item/field",
+		"make check && op signin",
+		"cd /tmp && op account list",
+		"echo secret | op encode > out.txt",
+		// The command position is what makes it `op`, and the wrappers that run another command as their argument
+		// or through a subshell do not move it: each of these runs the CLI as surely as the bare word does.
+		"sudo op read op://vault/item/field",
+		"env op read op://vault/item/field",
+		"(op whoami)",
+		// A shell whose argument is the command, and a `find` that runs a command on what it walks: the CLI is
+		// not the word the line starts with, and each of these reads the vault exactly as the bare word does.
+		"bash -c 'op whoami'",
+		"sh -c 'true; op read x'",
+		"find . -exec op read x \\;",
+		"find . -execdir op read x \\;",
 	}
 
 	for _, command := range cases {
@@ -1020,6 +1090,20 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"gh auth status",
 		"gh pr checks 12",
 		"jq -r .name file.json",
+		// A word that only starts with the 1Password CLI's two letters is no `op`
+		// command: the refusal of `op` must not reach a program whose name begins
+		// with it, nor a path that holds the letters.
+		"open docs/dev-environment.md",
+		"go doc internal/adapter/target/provider",
+		// Nor is `op` a command word where it is no command: a quoted argument, a
+		// pattern an option takes, a test's name, or a word in a list is text the
+		// CLI never sees run, and refusing it would stop the agents' work (PRD #730
+		// M1).
+		"grep -n 'op' docs/dev-environment.md",
+		`grep -n "op run" docs/dev-environment.md`,
+		"git log --grep op",
+		"go test ./test/devenv -run 'TestX/op'",
+		"echo no op",
 		// The repository's own deck files: its configuration and the directory the
 		// deck writes a task and a report into.
 		"cat .dot-agent-deck.toml",
@@ -1052,6 +1136,29 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"sudo -E make",
 		"su -c id root",
 		"exec ./bin/shift2eu --help",
+		// The Collector's own work (PRD #646 M1 and M1.4): reading its configuration, its journal and the
+		// template's line naming its key file prints no value, so the refusal of the key file, of the unit's
+		// environment and of print-config must not reach them. `grep -n otelcol.env dev/lima.yaml` is how the
+		// tests and a maintainer find the path in the template; the file it names is the VM's, not this one.
+		"go test ./test/devenv -run Otelcol",
+		"go test ./test/devenv -run Telemetry",
+		"journalctl -u otelcol",
+		"journalctl -u otelcol -n 50 --no-pager",
+		"grep -n otelcol.env dev/lima.yaml",
+		// A search of the repository for the folder's name, and a test run naming the Collector: neither has a
+		// sudo in it, so the refusal of a sudo that names the folder must not reach them.
+		"grep -rn shift2eu docs/",
+		"cat dev/otelcol.yaml",
+		"shellcheck dev/telemetry-switch.sh",
+		"grep -n sudo dev/telemetry-switch.sh",
+		"make vm-telemetry-key",
+		"systemctl --user restart dot-agent-deck.service",
+		// The absolute `cd` into its worktree that every task's and skill's shell command starts with (CLAUDE.md,
+		// rule 4), whose path names this repository: the search's pattern is the word `sudo` and the test run names
+		// neither `sudo` nor a path behind one, so neither command reads a value of the environment and the refusal
+		// of a sudo that names the workspace, or of /etc/shift2eu, must not reach them.
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && grep -n sudo dev/lima.yaml",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && go test ./test/devenv",
 	}
 
 	for _, command := range cases {

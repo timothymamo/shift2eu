@@ -1,0 +1,400 @@
+{
+  "receivers": {
+    "otlp": {
+      "protocols": {
+        "http": {
+          "endpoint": "127.0.0.1:4318"
+        }
+      }
+    }
+  },
+  "processors": {
+    "memory_limiter": {
+      "check_interval": "1s",
+      "limit_mib": 256,
+      "spike_limit_mib": 64
+    },
+    "resource/trim": {
+      "attributes": [
+        {"key": "user.email", "action": "delete"},
+        {"key": "user.account_uuid", "action": "delete"},
+        {"key": "user.account_id", "action": "delete"},
+        {"key": "organization.id", "action": "delete"},
+        {"key": "user.id", "action": "delete"},
+        {"key": "prompt", "action": "delete"},
+        {"key": "prompt_text", "action": "delete"},
+        {"key": "response", "action": "delete"},
+        {"key": "tool_parameters", "action": "delete"},
+        {"key": "tool_input", "action": "delete"},
+        {"key": "error", "action": "delete"},
+        {"key": "body", "action": "delete"},
+        {"key": "exception.stacktrace", "action": "delete"},
+        {"key": "exception.message", "action": "delete"},
+        {"key": "process.command_args", "action": "delete"},
+        {"key": "process.command_line", "action": "delete"},
+        {"key": "process.command", "action": "delete"},
+        {"key": "process.executable.path", "action": "delete"},
+        {"key": "process.owner", "action": "delete"},
+        {"key": "user.name", "action": "delete"},
+        {"key": "host.id", "action": "delete"},
+        {"key": "host.ip", "action": "delete"},
+        {"key": "host.mac", "action": "delete"},
+        {"key": "gen_ai.input.messages", "action": "delete"},
+        {"key": "gen_ai.output.messages", "action": "delete"},
+        {"key": "gen_ai.system_instructions", "action": "delete"},
+        {"key": "gen_ai.prompt", "action": "delete"},
+        {"key": "gen_ai.completion", "action": "delete"},
+        {"key": "deck.worktree.path", "action": "delete"},
+        {"key": "deck.run.uid", "action": "delete"},
+        {"key": "host.name", "value": "vm-shift2eu", "action": "upsert"},
+        {"key": "deployment.environment.name", "value": "agents", "action": "upsert"}
+      ]
+    },
+    "transform/trim": {
+      "error_mode": "ignore",
+      "trace_statements": [
+        {
+          "context": "resource",
+          "statements": [
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        },
+        {
+          "context": "scope",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"exception.stacktrace\")",
+            "delete_key(attributes, \"exception.message\")",
+            "delete_key(attributes, \"process.command_args\")",
+            "delete_key(attributes, \"process.command_line\")",
+            "delete_key(attributes, \"process.command\")",
+            "delete_key(attributes, \"process.executable.path\")",
+            "delete_key(attributes, \"process.owner\")",
+            "delete_key(attributes, \"user.name\")",
+            "delete_key(attributes, \"host.id\")",
+            "delete_key(attributes, \"host.ip\")",
+            "delete_key(attributes, \"host.mac\")",
+            "delete_key(attributes, \"gen_ai.input.messages\")",
+            "delete_key(attributes, \"gen_ai.output.messages\")",
+            "delete_key(attributes, \"gen_ai.system_instructions\")",
+            "delete_key(attributes, \"gen_ai.prompt\")",
+            "delete_key(attributes, \"gen_ai.completion\")",
+            "delete_key(attributes, \"deck.worktree.path\")",
+            "delete_key(attributes, \"deck.run.uid\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")",
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        },
+        {
+          "context": "span",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"exception.stacktrace\")",
+            "delete_key(attributes, \"exception.message\")",
+            "delete_key(attributes, \"process.command_args\")",
+            "delete_key(attributes, \"process.command_line\")",
+            "delete_key(attributes, \"process.command\")",
+            "delete_key(attributes, \"process.executable.path\")",
+            "delete_key(attributes, \"process.owner\")",
+            "delete_key(attributes, \"user.name\")",
+            "delete_key(attributes, \"host.id\")",
+            "delete_key(attributes, \"host.ip\")",
+            "delete_key(attributes, \"host.mac\")",
+            "delete_key(attributes, \"gen_ai.input.messages\")",
+            "delete_key(attributes, \"gen_ai.output.messages\")",
+            "delete_key(attributes, \"gen_ai.system_instructions\")",
+            "delete_key(attributes, \"gen_ai.prompt\")",
+            "delete_key(attributes, \"gen_ai.completion\")",
+            "delete_key(attributes, \"deck.worktree.path\")",
+            "delete_key(attributes, \"deck.run.uid\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")",
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "set(status.message, \"\")"
+          ]
+        },
+        {
+          "context": "spanevent",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"exception.stacktrace\")",
+            "delete_key(attributes, \"exception.message\")",
+            "delete_key(attributes, \"process.command_args\")",
+            "delete_key(attributes, \"process.command_line\")",
+            "delete_key(attributes, \"process.command\")",
+            "delete_key(attributes, \"process.executable.path\")",
+            "delete_key(attributes, \"process.owner\")",
+            "delete_key(attributes, \"user.name\")",
+            "delete_key(attributes, \"host.id\")",
+            "delete_key(attributes, \"host.ip\")",
+            "delete_key(attributes, \"host.mac\")",
+            "delete_key(attributes, \"gen_ai.input.messages\")",
+            "delete_key(attributes, \"gen_ai.output.messages\")",
+            "delete_key(attributes, \"gen_ai.system_instructions\")",
+            "delete_key(attributes, \"gen_ai.prompt\")",
+            "delete_key(attributes, \"gen_ai.completion\")",
+            "delete_key(attributes, \"deck.worktree.path\")",
+            "delete_key(attributes, \"deck.run.uid\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")",
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        }
+      ],
+      "metric_statements": [
+        {
+          "context": "resource",
+          "statements": [
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        },
+        {
+          "context": "scope",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"exception.stacktrace\")",
+            "delete_key(attributes, \"exception.message\")",
+            "delete_key(attributes, \"process.command_args\")",
+            "delete_key(attributes, \"process.command_line\")",
+            "delete_key(attributes, \"process.command\")",
+            "delete_key(attributes, \"process.executable.path\")",
+            "delete_key(attributes, \"process.owner\")",
+            "delete_key(attributes, \"user.name\")",
+            "delete_key(attributes, \"host.id\")",
+            "delete_key(attributes, \"host.ip\")",
+            "delete_key(attributes, \"host.mac\")",
+            "delete_key(attributes, \"gen_ai.input.messages\")",
+            "delete_key(attributes, \"gen_ai.output.messages\")",
+            "delete_key(attributes, \"gen_ai.system_instructions\")",
+            "delete_key(attributes, \"gen_ai.prompt\")",
+            "delete_key(attributes, \"gen_ai.completion\")",
+            "delete_key(attributes, \"deck.worktree.path\")",
+            "delete_key(attributes, \"deck.run.uid\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")",
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        },
+        {
+          "context": "datapoint",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"exception.stacktrace\")",
+            "delete_key(attributes, \"exception.message\")",
+            "delete_key(attributes, \"process.command_args\")",
+            "delete_key(attributes, \"process.command_line\")",
+            "delete_key(attributes, \"process.command\")",
+            "delete_key(attributes, \"process.executable.path\")",
+            "delete_key(attributes, \"process.owner\")",
+            "delete_key(attributes, \"user.name\")",
+            "delete_key(attributes, \"host.id\")",
+            "delete_key(attributes, \"host.ip\")",
+            "delete_key(attributes, \"host.mac\")",
+            "delete_key(attributes, \"gen_ai.input.messages\")",
+            "delete_key(attributes, \"gen_ai.output.messages\")",
+            "delete_key(attributes, \"gen_ai.system_instructions\")",
+            "delete_key(attributes, \"gen_ai.prompt\")",
+            "delete_key(attributes, \"gen_ai.completion\")",
+            "delete_key(attributes, \"deck.worktree.path\")",
+            "delete_key(attributes, \"deck.run.uid\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")",
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        }
+      ],
+      "log_statements": [
+        {
+          "context": "resource",
+          "statements": [
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        },
+        {
+          "context": "scope",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"exception.stacktrace\")",
+            "delete_key(attributes, \"exception.message\")",
+            "delete_key(attributes, \"process.command_args\")",
+            "delete_key(attributes, \"process.command_line\")",
+            "delete_key(attributes, \"process.command\")",
+            "delete_key(attributes, \"process.executable.path\")",
+            "delete_key(attributes, \"process.owner\")",
+            "delete_key(attributes, \"user.name\")",
+            "delete_key(attributes, \"host.id\")",
+            "delete_key(attributes, \"host.ip\")",
+            "delete_key(attributes, \"host.mac\")",
+            "delete_key(attributes, \"gen_ai.input.messages\")",
+            "delete_key(attributes, \"gen_ai.output.messages\")",
+            "delete_key(attributes, \"gen_ai.system_instructions\")",
+            "delete_key(attributes, \"gen_ai.prompt\")",
+            "delete_key(attributes, \"gen_ai.completion\")",
+            "delete_key(attributes, \"deck.worktree.path\")",
+            "delete_key(attributes, \"deck.run.uid\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")",
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        },
+        {
+          "context": "log",
+          "statements": [
+            "delete_key(attributes, \"user.email\")",
+            "delete_key(attributes, \"user.account_uuid\")",
+            "delete_key(attributes, \"user.account_id\")",
+            "delete_key(attributes, \"organization.id\")",
+            "delete_key(attributes, \"user.id\")",
+            "delete_key(attributes, \"prompt\")",
+            "delete_key(attributes, \"prompt_text\")",
+            "delete_key(attributes, \"response\")",
+            "delete_key(attributes, \"tool_parameters\")",
+            "delete_key(attributes, \"tool_input\")",
+            "delete_key(attributes, \"error\")",
+            "delete_key(attributes, \"body\")",
+            "delete_key(attributes, \"exception.stacktrace\")",
+            "delete_key(attributes, \"exception.message\")",
+            "delete_key(attributes, \"process.command_args\")",
+            "delete_key(attributes, \"process.command_line\")",
+            "delete_key(attributes, \"process.command\")",
+            "delete_key(attributes, \"process.executable.path\")",
+            "delete_key(attributes, \"process.owner\")",
+            "delete_key(attributes, \"user.name\")",
+            "delete_key(attributes, \"host.id\")",
+            "delete_key(attributes, \"host.ip\")",
+            "delete_key(attributes, \"host.mac\")",
+            "delete_key(attributes, \"gen_ai.input.messages\")",
+            "delete_key(attributes, \"gen_ai.output.messages\")",
+            "delete_key(attributes, \"gen_ai.system_instructions\")",
+            "delete_key(attributes, \"gen_ai.prompt\")",
+            "delete_key(attributes, \"gen_ai.completion\")",
+            "delete_key(attributes, \"deck.worktree.path\")",
+            "delete_key(attributes, \"deck.run.uid\")",
+            "delete_key(attributes, \"host.name\")",
+            "delete_key(attributes, \"deployment.environment.name\")",
+            "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_pattern(body, \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+            "replace_pattern(body, \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+          ]
+        }
+      ]
+    },
+    "batch": {
+      "timeout": "5s",
+      "send_batch_size": 8192,
+      "send_batch_max_size": 8192
+    }
+  },
+  "exporters": {
+    "otlp_http/honeycomb": {
+      "endpoint": "https://api.eu1.honeycomb.io",
+      "headers": {
+        "x-honeycomb-team": "${env:HONEYCOMB_API_KEY}"
+      }
+    }
+  },
+  "service": {
+    "telemetry": {
+      "logs": {
+        "level": "info"
+      },
+      "metrics": {
+        "level": "none"
+      }
+    },
+    "pipelines": {
+      "traces": {
+        "receivers": ["otlp"],
+        "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+        "exporters": ["otlp_http/honeycomb"]
+      },
+      "metrics": {
+        "receivers": ["otlp"],
+        "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+        "exporters": ["otlp_http/honeycomb"]
+      },
+      "logs": {
+        "receivers": ["otlp"],
+        "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+        "exporters": ["otlp_http/honeycomb"]
+      }
+    }
+  }
+}
