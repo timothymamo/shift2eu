@@ -252,7 +252,9 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   release has no signature file, and its build attestation needs a trusted `gh` and a token at provisioning,
   as for the deck. A root-owned user unit runs it every 60 s (decision 8) without `--send-worktree-paths`,
   `--all-users` or `--stdout`, against the loopback endpoint alone (an environment file with no key, and
-  `UnsetEnvironment=` for the OTLP variables the file does not set). Root-owned is plumbing, not a security
+  `UnsetEnvironment=` for the OTLP variables the file does not set, the export switches `OTEL_SDK_DISABLED`
+  and `OTEL_METRICS_EXPORTER`, which would turn the export off while the key file, the one switch, reads on,
+  and `OTEL_SERVICE_NAME`, which would replace the `service.name` the runbook queries). Root-owned is plumbing, not a security
   boundary: the VM user can override the unit from `~/.config/systemd/user`, writes the binary's
   `~/.local/bin` and has sudo; what keeps a path or a user id from leaving is the root-owned Collector's trim
   and its `/(Users|home)/` backstop. The switch enables and starts it after `otelcol` is up and stops and

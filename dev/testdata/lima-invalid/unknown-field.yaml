@@ -2380,8 +2380,11 @@ provision:
         # worktree's path holds the user name), --all-users (needs root, adds a numeric user id) or --stdout
         # (prints samples to the journal). UnsetEnvironment= drops what the user manager's environment could
         # pass it under the OTLP variables the file does not set (another metrics endpoint, a header with a
-        # key, a resource attribute, a protocol): systemd applies it as the final step, after EnvironmentFile=
-        # (systemd.exec(5)), so it removes those names from every source, and the file's
+        # key, a resource attribute, a protocol, the export switches OTEL_SDK_DISABLED and OTEL_METRICS_EXPORTER,
+        # either of which would turn the export off while the switch reads "on", the key file being the one
+        # switch, and OTEL_SERVICE_NAME, which would reach Honeycomb as a free-form service.name instead of the
+        # default dot-agent-deck-collector the runbook queries): systemd applies it as the final step, after
+        # EnvironmentFile= (systemd.exec(5)), so it removes those names from every source, and the file's
         # OTEL_EXPORTER_OTLP_ENDPOINT, which it does not name, stays and overrides an inherited one. Its
         # environment file holds the Collector's loopback
         # endpoint and nothing else: it sends to the local Collector, which holds the key, so the file is no
@@ -2396,7 +2399,7 @@ provision:
       [Service]
       ExecStart=%h/.local/bin/dot-agent-deck-collector --interval 60
       EnvironmentFile=/usr/local/lib/shift2eu/telemetry/collector.env
-      UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL
+      UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL OTEL_SDK_DISABLED OTEL_METRICS_EXPORTER OTEL_SERVICE_NAME
       Nice=10
       Restart=on-failure
       RestartSec=30s

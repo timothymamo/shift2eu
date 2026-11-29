@@ -3673,7 +3673,10 @@ PRD's Privacy table accepts); never a path, a process name, a command line or a 
 `deck.run.uid` all the same). It sends to the local Collector only: its environment file,
 `/usr/local/lib/shift2eu/telemetry/collector.env` (root-owned, no secret), holds
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and nothing else, and the unit's `UnsetEnvironment=`
-drops the other OTLP endpoint, header, protocol and resource-attribute variables the user manager could pass it. The switch alone turns it on and off
+drops the other OTLP endpoint, header, protocol and resource-attribute variables the user manager could pass it,
+and `OTEL_SDK_DISABLED`, `OTEL_METRICS_EXPORTER` and `OTEL_SERVICE_NAME`: either of the first two, inherited,
+would turn the export off while the switch reads on, and the third would reach Honeycomb as a free-form
+`service.name` instead of the default `dot-agent-deck-collector` the runbook queries. The switch alone turns it on and off
 (table above); a failure to start or stop it is reported and does not fail the switch. Its log:
 `journalctl --user -u dot-agent-deck-collector`.
 
