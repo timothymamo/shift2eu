@@ -2363,6 +2363,11 @@ provision:
         echo "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ${dropin} removed"
       fi
       TELEMETRYSWITCH
+        # The Collector's unit (ADR 0053). Its /proc is the machine's (PRD #646 M3): no ProcSubset=pid, which drops
+        # the system-wide files the hostmetrics scrapers read (stat, meminfo, loadavg, vmstat, swaps, diskstats,
+        # net/dev), and ProtectProc=default, since invisible, noaccess and ptraceable all hide /proc/1 from the
+        # unprivileged otelcol user, and gopsutil lists the machine's mounts from /proc/1/mountinfo. It can now read
+        # other processes' world-readable /proc entries, such as their command lines; no process scraper sends them.
         cat >"${tmp}/otelcol.service" <<'OTELCOLUNIT'
       [Unit]
       Description=shift2eu: the local OpenTelemetry Collector that sends the agents' telemetry to Honeycomb (PRD #646)
@@ -2400,8 +2405,7 @@ provision:
       SystemCallFilter=@system-service
       SystemCallArchitectures=native
       SystemCallErrorNumber=EPERM
-      ProtectProc=invisible
-      ProcSubset=pid
+      ProtectProc=default
       UMask=0077
       MemoryMax=384M
       Environment=GOMEMLIMIT=230MiB

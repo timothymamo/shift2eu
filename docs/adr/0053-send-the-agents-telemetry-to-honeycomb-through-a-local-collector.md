@@ -140,7 +140,8 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   `UMask=0077`, and the address families `AF_INET`, `AF_INET6` and `AF_UNIX` only. `AF_NETLINK` is not
   allowed: the configured components (the OTLP receiver on a loopback TCP port, the `otlp_http` exporter over
   TCP, Go's own DNS resolver over UDP and TCP) list no network interfaces, and the components that do (the
-  `hostmetrics` receiver, resource detection) are not configured; milestone 3's `hostmetrics` may need it back.
+  `hostmetrics` receiver, resource detection) are not configured; milestone 3's `hostmetrics` did not need it
+  back, and milestone 3 lifts the two `/proc` settings (below).
   Memory is capped twice: `MemoryMax=384M` for the unit, `Environment=GOMEMLIMIT=230MiB` for Go's collector,
   and `memory_limiter`'s 256 MiB limit in between, so the Collector refuses data before the kernel kills it.
   It is enabled, so a VM that boots with the key file in place starts the Collector.
@@ -274,10 +275,20 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   it is not `/`, before the `/(Users|home)/` backstop. About 95 to 125 points a scrape (four CPUs), 140,000 to
   180,000 a day, inside the PRD's estimate. The Go build cache's share of `/` has no point of its own: it is
   part of the root file system's `used` state, and `deck.worktree.disk.usage` counts the worktrees alone; a
-  signal for the cache is left to a later milestone. Open with this milestone: the unit's `ProcSubset=pid`
-  hides the system-wide `/proc` files (`stat`, `meminfo`, `loadavg`, `vmstat`, `diskstats`, `net/dev`) the
-  scrapers read, and `ProtectProc=invisible` hides `/proc/1/mountinfo`; the sandbox has to give those back
-  before the points arrive (M3.1), a change the tests pin and that comes with them.
+  signal for the cache is left to a later milestone. The unit's `/proc` is now the machine's: `ProcSubset=pid`
+  is gone, since it hides the system-wide `/proc` files the scrapers read through gopsutil (`stat`, `meminfo`,
+  `loadavg`, `vmstat`, `swaps`, `diskstats`, `net/dev`), and `ProtectProc=invisible` became `ProtectProc=default`,
+  since gopsutil lists the machine's partitions from `/proc/1/mountinfo` (PID 1's mount namespace, not the
+  unit's sandboxed one). `ptraceable` would not do: the unprivileged `otelcol` user, with no capabilities,
+  cannot ptrace root's PID 1, so `/proc/1` stays hidden under it as under `invisible` and `noaccess`. The cost:
+  the Collector can now read other processes' world-readable `/proc` entries, such as their command lines and
+  mount tables (never their `environ`, which stays owner-only); it sends none of them, as no `process` scraper
+  is configured and the trim drops the process attributes all the same. Every other line of the sandbox stays:
+  the user, the key file's `EnvironmentFile=` and `ConditionPathExists=`, `NoNewPrivileges=`, the system-call
+  filter, `UMask=`, the memory caps, `ProtectSystem=strict`, `ProtectHome=yes` and the three address families.
+  `AF_NETLINK` stays out: the configured scrapers read files only (`network` reads `/proc/net/dev` and, for
+  its connection counts, `/proc/net/tcp` and `tcp6`; `processes` reads `/proc/stat` and the `/proc/<pid>`
+  directories), and none lists interfaces through a netlink socket.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.
