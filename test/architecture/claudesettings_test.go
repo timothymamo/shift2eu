@@ -455,6 +455,7 @@ var claudeProjectAllowedCommands = []string{
 	"find . -name '*.go' -exec grep -l op {} \\;",
 	"find . -name '*.go' -exec gofumpt -l {} \\;",
 	"find . -exec bash -n {} \\;",
+	"find . -execdir gofumpt -l {} \\;",
 	// Routine reads of the user manager (issue #754): the services' status, the timers' next run, one service by
 	// name and the journal execute nothing and print no value, so the rules that refuse what changes what the
 	// timer runs must leave them alone. None of them names the notifier or its folder, whose broad rule of issue
@@ -493,6 +494,17 @@ var claudeProjectRefusedCommands = []string{
 	"make check && o''p whoami",
 	"find . -exec true {} \\; -exec op read x",
 	"find . -exec env op x \\;",
+	// The same wrapper behind the other three predicates find runs a command from: the settings file's rule names
+	// `-exec` alone, so `-execdir`, `-ok` and `-okdir` reach the CLI and no rule refuses them (issue #746, the AI
+	// review's finding).
+	"find . -execdir env op whoami \\;",
+	"find . -ok env op whoami \\;",
+	"find . -okdir env op whoami \\;",
+	// A first predicate that runs another command does not move the CLI a later `-execdir`, `-ok` or `-okdir`
+	// runs, as the `-exec` row above shows for a second `-exec` (issue #746, the AI review's finding).
+	"find . -exec true {} \\; -execdir env op read x",
+	"find . -exec true {} \\; -ok env op read x",
+	"find . -exec true {} \\; -okdir env op read x",
 	// The quote spellings a shell reads as the CLI's word and no rule above reached (issue #746, review round 1).
 	`o""p whoami`,
 	`"op" whoami`,
@@ -530,6 +542,10 @@ var claudeProjectRefusedCommands = []string{
 	`cp x "/run/user/$(id -u)/systemd/transient/x.service"`,
 	`cp x "$XDG_RUNTIME_DIR/systemd/transient/x.service"`,
 	"cp x ${XDG_RUNTIME_DIR}/systemd/user/x.service",
+	// A quote between the variable and the slash builds the same path, so the rules have to reach it too (issue
+	// #754, the last Low of the review and the audit).
+	`cp x "$XDG_RUNTIME_DIR"/systemd/transient/x.service`,
+	`cp x "${XDG_RUNTIME_DIR}"/systemd/transient/x.service`,
 	// /var/run is a symlink to /run on the hosts these roles run on, so a write under it reaches the manager's
 	// runtime directory by a spelling a rule naming /run alone misses (issue #754, the audit's Low 1).
 	"cp x /var/run/user/501/systemd/user/x.service",

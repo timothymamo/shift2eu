@@ -1019,6 +1019,14 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"find . -exec true {} \\; -exec op item get claude",
 		"find . -exec true {} ';' -exec op item get claude",
 		"find . -exec env op item get claude \\;",
+		// The same wrapper behind the other three predicates find runs a command from, and behind a second
+		// predicate of a find whose first one ran another command (issue #746, the AI review's finding).
+		"find . -execdir env op whoami \\;",
+		"find . -ok env op whoami \\;",
+		"find . -okdir env op whoami \\;",
+		"find . -exec true {} \\; -execdir env op read x",
+		"find . -exec true {} \\; -ok env op read x",
+		"find . -exec true {} \\; -okdir env op read x",
 		"find . -exec sh -c 'op item get claude' \\;",
 		// A backslash between the CLI's two letters escapes nothing: bash runs `o\p` as `op`, and the pattern's
 		// middle class held only the two quotes, so the word reached the vault however it was spelled (issue
@@ -1069,6 +1077,10 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`cp x "/run/user/$(id -u)/systemd/transient/x.service"`,
 		`cp x "$XDG_RUNTIME_DIR/systemd/transient/x.service"`,
 		"cp x ${XDG_RUNTIME_DIR}/systemd/user/x.service",
+		// A quote between the variable and the slash builds the same path to the shell, so the pattern has to
+		// reach it as it reaches the unquoted spelling (issue #754, the last Low of the review and the audit).
+		`cp x "$XDG_RUNTIME_DIR"/systemd/transient/x.service`,
+		`cp x "${XDG_RUNTIME_DIR}"/systemd/transient/x.service`,
 		// /var/run is a symlink to /run on the hosts these agents run on, so a path under it is the same directory
 		// and a pattern naming /run/user alone misses it (issue #754, the audit's Low 1).
 		"cp x /var/run/user/501/systemd/user/x.service",
@@ -1266,6 +1278,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// match.
 		"find . -exec timeout 5 grep op {} \\;",
 		"find . -exec bash -n {} \\;",
+		"find . -execdir gofumpt -l {} \\;",
 		// The Collector's own work (PRD #646 M1 and M1.4): reading its configuration, its journal and the
 		// template's line naming its key file prints no value, so the refusal of the key file, of the unit's
 		// environment and of print-config must not reach them. `grep -n otelcol.env dev/lima.yaml` is how the
