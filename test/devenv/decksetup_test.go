@@ -2075,6 +2075,27 @@ var nonCanonicalTokenLines = []struct {
 		variable: "GITHUB_ENTERPRISE_TOKEN",
 		line:     "\texport GITHUB_ENTERPRISE_TOKEN=\"" + tokenLineValue + " with a space\"",
 	},
+	// The VM-side read is anchored at the start of the line and names one optional prefix, so the shapes a
+	// login shell or a hand edit writes beside the canonical ones were dropped with no note at all: `declare
+	// -rx` is no `declare -x`, `typeset` is no `declare`, an `export` that also assigns another variable, an
+	// `export --` with its end-of-options marker, a plain assignment before the token's and a `local` each put
+	// something between the start of the line and the token's name (issue #746, the review's blocker).
+	{name: "behind declare -rx", variable: "GH_TOKEN", line: "declare -rx GH_TOKEN=" + tokenLineValue},
+	{name: "behind typeset -x", variable: "GITHUB_TOKEN", line: "typeset -x GITHUB_TOKEN=" + tokenLineValue},
+	{
+		name:     "behind an export that also assigns another variable",
+		variable: "GH_TOKEN",
+		line:     "export A=1 GH_TOKEN=" + tokenLineValue,
+	},
+	{name: "behind export --", variable: "GITHUB_ENTERPRISE_TOKEN", line: "export -- GITHUB_ENTERPRISE_TOKEN=" + tokenLineValue},
+	{name: "after another assignment on the same line", variable: "GITHUB_TOKEN", line: "X=1 GITHUB_TOKEN=" + tokenLineValue},
+	{name: "behind local", variable: "GH_TOKEN", line: "local GH_TOKEN=" + tokenLineValue},
+	// The shapes an append and an array assignment give a token line (issue #746, audit round 3): the `+` of a
+	// `+=` and the subscript's `[` each stand between the name and the `=`, so a read that looks for `NAME=`
+	// names neither although the line holds the same token, and both a replace and a merge drop the line.
+	{name: "appended to", variable: "GH_TOKEN", line: "GH_TOKEN+=" + tokenLineValue},
+	{name: "appended to behind an export", variable: "GITHUB_TOKEN", line: "export GITHUB_TOKEN+=" + tokenLineValue},
+	{name: "assigned to an array subscript", variable: "GH_TOKEN", line: "GH_TOKEN[0]=" + tokenLineValue},
 }
 
 // TestMakeVMEnvWritesTheCredentialsItNames pins what a run with every credential set writes to the VM's
@@ -2117,6 +2138,11 @@ func TestMakeVMEnvWritesTheCredentialsItNames(t *testing.T) {
 		removedName string
 		// removedValue is the invented value that line holds, which no output may print.
 		removedValue string
+		// removedAlso are further variables the same earlier line assigns, beside removedName, when the line
+		// holds more than one GitHub token: a replace drops the whole line, so its note must name every token
+		// the line held - a maintainer told of one revokes one token and leaves the other in the VM - and print
+		// no value of any of them (issue #746, review round 2).
+		removedAlso []string
 	}
 
 	cases := []replaceCase{
@@ -2146,6 +2172,18 @@ func TestMakeVMEnvWritesTheCredentialsItNames(t *testing.T) {
 			extra:        []string{"export GH_TOKEN=" + fakeEnvValue("GH_TOKEN")},
 			removedName:  "GH_TOKEN",
 			removedValue: fakeEnvValue("GH_TOKEN"),
+		},
+		{
+			// A line a hand edit or another tool wrote that sets two tokens at once: the VM-side name read used
+			// to report only the last of them, so the note named one token while the other left the file
+			// unmentioned, although the replace dropped the line and both tokens with it (issue #746, review
+			// round 2).
+			name:         "a line that sets two GitHub tokens is dropped and both are named",
+			seed:         true,
+			extra:        []string{"export GITHUB_TOKEN=" + fakeEnvValue("GITHUB_TOKEN") + " GH_TOKEN=" + fakeEnvValue("GH_TOKEN")},
+			removedName:  "GITHUB_TOKEN",
+			removedValue: fakeEnvValue("GITHUB_TOKEN"),
+			removedAlso:  []string{"GH_TOKEN"},
 		},
 		{
 			name:  "a VM_ENV exported in the environment replaces a line it does not name",
@@ -2236,10 +2274,15 @@ func TestMakeVMEnvWritesTheCredentialsItNames(t *testing.T) {
 
 			text := stdout + stderr
 
-			// A note about a token must be about the one line that was really there (PRD #161 milestone 3):
-			// naming another variable would send a maintainer to revoke a credential the VM never held.
+			// A note about a token must be about the lines that were really there (PRD #161 milestone 3):
+			// naming another variable would send a maintainer to revoke a credential the VM never held, and
+			// leaving out one the line held leaves a token the VM read unrevoked (issue #746, review round 2).
 			for _, name := range gitHubTokens {
-				if name != tc.removedName && strings.Contains(text, name) {
+				if name == tc.removedName || slices.Contains(tc.removedAlso, name) {
+					continue
+				}
+
+				if strings.Contains(text, name) {
 					t.Errorf("make vm-env's output names %s although the VM's daemon.env held no %s line: a note must name only the variable it really removed, and the other names are the spellings it must look for (PRD #161 milestone 3)\nstdout: %s\nstderr: %s",
 						name, name, stdout, stderr)
 				}
@@ -2252,9 +2295,11 @@ func TestMakeVMEnvWritesTheCredentialsItNames(t *testing.T) {
 						stdout, stderr)
 				}
 			} else {
-				if !strings.Contains(text, tc.removedName) {
-					t.Errorf("make vm-env removed the stale %s line from the VM's daemon.env without telling the maintainer: that line sat where the login shell of every agent the VM starts read it, so the drop must name the variable (PRD #161 milestone 3)\nstdout: %s\nstderr: %s",
-						tc.removedName, stdout, stderr)
+				for _, name := range append([]string{tc.removedName}, tc.removedAlso...) {
+					if !strings.Contains(text, name) {
+						t.Errorf("make vm-env removed the stale %s line from the VM's daemon.env without telling the maintainer: that line sat where the login shell of every agent the VM starts read it, so the drop must name every token the line held - %s among them - or a maintainer revokes one and leaves the other (PRD #161 milestone 3, issue #746)\nstdout: %s\nstderr: %s",
+							tc.removedName, name, stdout, stderr)
+					}
 				}
 
 				if !strings.Contains(strings.ToLower(text), "revoke") {
@@ -2262,9 +2307,13 @@ func TestMakeVMEnvWritesTheCredentialsItNames(t *testing.T) {
 						tc.removedName, stdout, stderr)
 				}
 
-				assertNoSecrets(t, "make vm-env's output", text, []secret{
-					{kind: "the stale " + tc.removedName + " line's value", value: tc.removedValue},
-				})
+				secrets := []secret{{kind: "the stale " + tc.removedName + " line's value", value: tc.removedValue}}
+
+				for _, name := range tc.removedAlso {
+					secrets = append(secrets, secret{kind: "the value of " + name + ", which the same line holds", value: fakeEnvValue(name)})
+				}
+
+				assertNoSecrets(t, "make vm-env's output", text, secrets)
 			}
 
 			assertNoCredentialValues(t, "make vm-env's output", text)
