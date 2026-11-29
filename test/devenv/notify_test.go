@@ -1,18 +1,21 @@
-// Pins the dispatcher's Telegram notifier, dev/notify.sh (issue #644): the moments it queues for the
-// maintainer, the switch that turns notifications on and off, the digest it sends once digest_minutes have
-// passed, and the way it hands the bot token to curl. Every run is sandboxed - a fake curl first on PATH
-// records what the sender gives it and reaches no network, HOME and the two XDG directories are temporary
-// trees, and SHIFT2EU_NOTIFY_NOW fixes the clock - so no test sends a message, reads the maintainer's
-// files or depends on the time (CLAUDE.md rules 2 and 3, issue #644's rules for every worker).
+// Pins the dispatcher's Telegram notifier, dev/notify.sh (issues #644 and #763, ADR 0051): the current state
+// it queues for the maintainer - one entry per PR and one per decision, replaceable and removable with resolve,
+// plus the immediate blocker and restart-ready entries - the switch that turns notifications on and off, the
+// weekday slots in the configured zone, the message a slot sends, and the way it hands the bot token to curl.
+// Every run is sandboxed - a fake curl first on PATH records what the sender gives it and reaches no network,
+// HOME and the two XDG directories are temporary trees, and SHIFT2EU_NOTIFY_NOW fixes the clock - so no test
+// sends a message, reads the maintainer's files or depends on the time (CLAUDE.md rules 2 and 3, issue #763).
 //
 // The files are the ones the design names: the settings ~/.config/shift2eu-notify/notify.conf, the secrets
-// ~/.config/shift2eu-notify/telegram.env, and the queue and the last send stamp under
-// ~/.local/state/shift2eu-notify/. Every value is invented; none is a real token or chat id.
+// ~/.config/shift2eu-notify/telegram.env, and the queue and the send stamps under
+// ~/.local/state/shift2eu-notify/. Every value is invented; none is a real token or chat id. The queue's own
+// layout is no part of the design: a case builds it with `queue` and `resolve` and reads the messages `send`
+// gives the fake curl, never the file.
 //
-// The tests also pin what the install makes of the sender (issue #644): dev/lima.yaml embeds it and installs
-// it root-owned outside every path an agent can write, writes the two user units that run it on a timer, and
-// the Makefile hands the two values to the VM with make vm-notify-key and reinstalls the copy with make
-// vm-notify.
+// The tests also pin what the install makes of the sender (issue #644): dev/lima.yaml embeds it and installs it
+// root-owned outside every path an agent can write, writes the two user units that run it on a timer at the
+// design's weekday slots, and the Makefile hands the two values to the VM with make vm-notify-key and
+// reinstalls the copy with make vm-notify.
 package devenv_test
 
 import (
@@ -36,10 +39,6 @@ import (
 // notifyScriptPath is the sender, relative to the repository root.
 const notifyScriptPath = "dev/notify.sh"
 
-// notifyKinds is the fixed set of a moment's kinds, in the fixed order the digest counts them in (issue
-// #644, the design's kinds).
-var notifyKinds = []string{"ready", "decision", "restart", "ci", "audit", "release", "brief", "urgent"}
-
 var (
 	// notifyFakeToken and notifyFakeChatID are invented values, built from parts so that no literal in this
 	// file pairs a credential's name with a value (gosec G101) and neither is a real token or chat id
@@ -49,31 +48,66 @@ var (
 )
 
 const (
-	// notifyNow is the epoch SHIFT2EU_NOTIFY_NOW holds unless a case needs another: 2023-11-14T22:13:20Z,
-	// whose UTC time is 22:13.
-	notifyNow = 1700000000
-
-	// notifyDigestMinutes is the digest's default, the value the settings file holds when it names none.
-	notifyDigestMinutes = 120
+	// notifyZone is the digest's zone when notify.conf names no tz=: the design's Europe/Amsterdam (issue
+	// #763).
+	notifyZone = "Europe/Amsterdam"
 
 	// notifyTestText is the one text `test` sends, whatever the switch and the queue (issue #644).
 	notifyTestText = "shift2eu: test notification"
+
+	// notifyRestartReadyLine is the one line a restart-ready entry becomes (issue #763).
+	notifyRestartReadyLine = "Ready for restart"
+
+	// notifyTimerOnCalendar is the schedule the timer fires on, in both copies of the unit: every five
+	// minutes from 10:00 to 18:00, Monday to Friday, in the zone notify.conf names (issue #763). The sender
+	// itself decides which of those ticks is a slot, so the timer needs no time zone of its own.
+	notifyTimerOnCalendar = "OnCalendar=Mon..Fri *-*-* 10..18:00/5:00 Europe/Amsterdam"
+
+	// notifyCap is Telegram's message limit: a longer message is refused, so the sender caps the digest and
+	// counts what it left out (ADR 0051, issue #763).
+	notifyCap = 4096
 )
 
 // notifyNotAToken is a value of the token's name but not of its shape, which make vm-notify-key must refuse.
 // It is built from parts so that no literal in this file pairs a credential's name with a value (gosec G101).
 var notifyNotAToken = "the" + "-bot-token"
 
-// notifyMoment is one queued moment: the epoch it was queued at, its kind and its text.
-type notifyMoment struct {
-	at   int64
-	kind string
-	text string
+// notifyAt returns the epoch of a wall-clock time in zone: the fake clock a case hands the sender. It fails the
+// test rather than returning a zero time, so no case can pass by running at 1970 (issue #763).
+func notifyAt(t *testing.T, zone, date string, hour, minute int) int64 {
+	t.Helper()
+
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatalf("load the zone %s: %v", zone, err)
+	}
+
+	day, err := time.ParseInLocation("2006-01-02", date, loc)
+	if err != nil {
+		t.Fatalf("read the date %s in %s: %v", date, zone, err)
+	}
+
+	return time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, loc).Unix()
 }
 
-// notifyMomentCmp lets cmp compare two moments, whose fields are unexported so that no literal here reads as a
-// value the sender writes.
-var notifyMomentCmp = cmp.AllowUnexported(notifyMoment{})
+// notifyDigest is the message the design fixes for a slot (issue #763): the header with both counts, then each
+// section that holds something, each with the blank line before it. An empty section is left out with its
+// blank line, so a digest of nothing but decisions opens with the blank line the header gives it.
+func notifyDigest(prs, decisions []string) string {
+	lines := []string{fmt.Sprintf("There are %d PRs and %d Decisions waiting on you:", len(prs), len(decisions))}
+
+	if len(prs) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, prs...)
+	}
+
+	if len(decisions) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, decisions...)
+	}
+
+	return strings.Join(lines, "\n")
+}
 
 // notifyHarness is one throwaway tree for a run of dev/notify.sh: a HOME, the two XDG directories the
 // sender keeps its files under, a bin directory that holds the fake curl, and the directory the fake curl
@@ -82,7 +116,7 @@ type notifyHarness struct {
 	t       *testing.T
 	home    string
 	config  string // XDG_CONFIG_HOME: the settings and the secrets
-	state   string // XDG_STATE_HOME: the queue and the last send stamp
+	state   string // XDG_STATE_HOME: the queue and the send stamps
 	binDir  string // first on PATH: the fake curl
 	curlDir string // where the fake curl records its argv and its standard input
 	script  string // the absolute path of dev/notify.sh
@@ -165,13 +199,13 @@ func (h *notifyHarness) notifyConfigDir() string {
 	return filepath.Join(h.config, "shift2eu-notify")
 }
 
-// notifyStateDir is the directory the sender's queue and last send stamp live in:
+// notifyStateDir is the directory the sender's queue and send stamps live in:
 // ${XDG_STATE_HOME}/shift2eu-notify, the ~/.local/state/shift2eu-notify of the design.
 func (h *notifyHarness) notifyStateDir() string {
 	return filepath.Join(h.state, "shift2eu-notify")
 }
 
-// settingsPath is the sender's settings file: enabled and digest_minutes, parsed and never sourced.
+// settingsPath is the sender's settings file: enabled and tz, parsed and never sourced.
 func (h *notifyHarness) settingsPath() string {
 	return filepath.Join(h.notifyConfigDir(), "notify.conf")
 }
@@ -181,11 +215,8 @@ func (h *notifyHarness) secretsPath() string {
 	return filepath.Join(h.notifyConfigDir(), "telegram.env")
 }
 
-// queuePath is the queue: one <epoch>\t<kind>\t<text> line per moment.
+// queuePath is the queue the sender keeps its entries in.
 func (h *notifyHarness) queuePath() string { return filepath.Join(h.notifyStateDir(), "queue") }
-
-// lastSendPath is the stamp of the last successful send.
-func (h *notifyHarness) lastSendPath() string { return filepath.Join(h.notifyStateDir(), "last-send") }
 
 // lockDir is the lock directory the sender takes beside the queue, and clears when it is more than five
 // minutes old.
@@ -261,11 +292,18 @@ func (h *notifyHarness) run(t *testing.T, now int64, extra map[string]string, ar
 	return stdout.String(), stderr.String(), err
 }
 
-// enable writes the settings file with notifications on and digestMinutes as the digest's window.
-func (h *notifyHarness) enable(t *testing.T, digestMinutes int) {
+// enable writes the settings file with notifications on and the zone the design defaults to when tz= is absent.
+func (h *notifyHarness) enable(t *testing.T) {
 	t.Helper()
 
-	h.writeSettings(t, "enabled=true", "digest_minutes="+strconv.Itoa(digestMinutes))
+	h.writeSettings(t, "enabled=true")
+}
+
+// enableIn writes the settings file with notifications on in zone.
+func (h *notifyHarness) enableIn(t *testing.T, zone string) {
+	t.Helper()
+
+	h.writeSettings(t, "enabled=true", "tz="+zone)
 }
 
 // writeSettings writes the settings file with lines.
@@ -317,49 +355,6 @@ func (h *notifyHarness) writeValidSecrets(t *testing.T) {
 	h.writeSecrets(t, "TELEGRAM_BOT_TOKEN="+notifyFakeToken, "TELEGRAM_CHAT_ID="+notifyFakeChatID)
 }
 
-// writeLastSend writes the last successful send's stamp.
-func (h *notifyHarness) writeLastSend(t *testing.T, epoch int64) {
-	t.Helper()
-
-	writeFileMode(t, h.lastSendPath(), []byte(strconv.FormatInt(epoch, 10)+"\n"), 0o600)
-}
-
-// lastSend reads the last successful send's stamp, and fails the test when there is none.
-func (h *notifyHarness) lastSend(t *testing.T) int64 {
-	t.Helper()
-
-	body, err := os.ReadFile(h.lastSendPath())
-	if err != nil {
-		t.Fatalf("read the sender's last send stamp %s: %v", h.lastSendPath(), err)
-	}
-
-	epoch, err := strconv.ParseInt(strings.TrimSpace(string(body)), 10, 64)
-	if err != nil {
-		t.Fatalf("the last send stamp %s holds %q, which is no epoch: %v", h.lastSendPath(), string(body), err)
-	}
-
-	return epoch
-}
-
-// seedQueue writes the queue the way the sender's own `queue` writes it: one `<epoch>\t<kind>\t<text>` line
-// per moment, in the order they were queued.
-func (h *notifyHarness) seedQueue(t *testing.T, moments ...notifyMoment) {
-	t.Helper()
-
-	var lines []string
-
-	for _, moment := range moments {
-		lines = append(lines, strconv.FormatInt(moment.at, 10)+"\t"+moment.kind+"\t"+moment.text)
-	}
-
-	body := ""
-	if len(lines) > 0 {
-		body = strings.Join(lines, "\n") + "\n"
-	}
-
-	writeFileMode(t, h.queuePath(), []byte(body), 0o600)
-}
-
 // queueText returns the queue file's bytes, and the empty string when there is no queue.
 func (h *notifyHarness) queueText(t *testing.T) string {
 	t.Helper()
@@ -376,31 +371,136 @@ func (h *notifyHarness) queueText(t *testing.T) string {
 	return string(body)
 }
 
-// queueMoments parses the queue file: the moments it holds, oldest first.
-func (h *notifyHarness) queueMoments(t *testing.T) []notifyMoment {
+// mustQueue runs `queue` with args and fails the test when the sender refuses it: every call the design names
+// is accepted, and a refusal of one of them is the RED case of issue #763.
+func (h *notifyHarness) mustQueue(t *testing.T, now int64, args ...string) {
 	t.Helper()
 
-	var moments []notifyMoment
+	stdout, stderr, err := h.run(t, now, nil, append([]string{"queue"}, args...)...)
+	if err != nil {
+		t.Fatalf("dev/notify.sh queue %s exited non-zero, so the sender refused a call the design names (issue #763):\n%v\nstdout: %s\nstderr: %s",
+			strings.Join(args, " "), err, stdout, stderr)
+	}
+}
 
-	for _, line := range strings.Split(h.queueText(t), "\n") {
+// mustResolve runs `resolve` with args and fails the test when the sender exits non-zero: resolving an entry,
+// or one that does not exist, is never an error (issue #763).
+func (h *notifyHarness) mustResolve(t *testing.T, now int64, args ...string) {
+	t.Helper()
+
+	stdout, stderr, err := h.run(t, now, nil, append([]string{"resolve"}, args...)...)
+	if err != nil {
+		t.Fatalf("dev/notify.sh resolve %s exited non-zero, want 0: resolving an entry removes it, and resolving one that does not exist changes nothing (issue #763):\n%v\nstdout: %s\nstderr: %s",
+			strings.Join(args, " "), err, stdout, stderr)
+	}
+}
+
+// mustSend runs `send` at the fixed clock and fails the test when it exits non-zero: the timer's unit must
+// never fail, whatever the send found (ADR 0051).
+func (h *notifyHarness) mustSend(t *testing.T, now int64, extra map[string]string) {
+	t.Helper()
+
+	stdout, stderr, err := h.run(t, now, extra, "send")
+	if err != nil {
+		t.Fatalf("dev/notify.sh send exited non-zero at the case's clock: a send reports its result on stderr and exits 0, so the timer's unit never fails and the next tick tries again (ADR 0051, issue #763)\n%v\nstdout: %s\nstderr: %s",
+			err, stdout, stderr)
+	}
+}
+
+// sentMessages returns the text of every message the sender gave the fake curl, in call order, without a
+// trailing newline. It is the one thing a test reads: the message is what the maintainer sees (issue #763).
+func (h *notifyHarness) sentMessages(t *testing.T) []string {
+	t.Helper()
+
+	var messages []string
+
+	for _, call := range h.curlCalls(t) {
+		messages = append(messages, strings.TrimSuffix(notifySentText(t, call), "\n"))
+	}
+
+	return messages
+}
+
+// notifyStatus is what `status` reports: the switch and the number of queued entries. The zone and the last
+// send are the sender's to report as it likes, and a case that needs them reads the keys it names (issue #763).
+type notifyStatus struct {
+	enabled bool
+	queued  int
+}
+
+// notifyStatusCmp lets cmp compare two statuses.
+var notifyStatusCmp = cmp.AllowUnexported(notifyStatus{})
+
+// status runs `status` and reads its output, which may go to either stream: the key/value lines are taken
+// from both.
+func (h *notifyHarness) status(t *testing.T, now int64) notifyStatus {
+	t.Helper()
+
+	stdout, stderr, err := h.run(t, now, nil, "status")
+	if err != nil {
+		t.Fatalf("dev/notify.sh status exited non-zero: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+	}
+
+	return parseNotifyStatus(t, stdout+stderr)
+}
+
+// parseNotifyStatus reads `status`'s output, which may go to either stream: the key/value lines are taken
+// from both. A missing key or a value that is not the shape above fails the test, since a status that does
+// not say what it must is a status a maintainer cannot act on. The switch and the queued count are what a
+// case reads; any other line is the sender's own and is not checked.
+func parseNotifyStatus(t *testing.T, out string) notifyStatus {
+	t.Helper()
+
+	values := map[string]string{}
+
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 
-		fields := strings.SplitN(line, "\t", 3)
-		if len(fields) != 3 {
-			t.Fatalf("the queue holds the line %q, which is no <epoch>\\t<kind>\\t<text> moment: dev/notify.sh writes every moment that way (issue #644)", line)
+		at := strings.IndexAny(line, ":=")
+		if at < 0 {
+			continue
 		}
 
-		epoch, err := strconv.ParseInt(fields[0], 10, 64)
-		if err != nil {
-			t.Fatalf("the queue holds the moment %q, whose first field is no epoch: %v (issue #644)", line, err)
-		}
-
-		moments = append(moments, notifyMoment{at: epoch, kind: fields[1], text: fields[2]})
+		key := strings.ToLower(strings.NewReplacer("-", "_", " ", "_").Replace(strings.TrimSpace(line[:at])))
+		values[key] = strings.TrimSpace(line[at+1:])
 	}
 
-	return moments
+	value := func(key string) string {
+		t.Helper()
+
+		got, ok := values[key]
+		if !ok {
+			t.Fatalf("`status` prints no %q line, so it does not report it (issue #763). Its output:\n%s", key, out)
+		}
+
+		return got
+	}
+
+	field := strings.Fields(value("queued"))
+	if len(field) == 0 {
+		t.Fatalf("`status` prints %q with no value (issue #763). Its output:\n%s", "queued", out)
+	}
+
+	queued, err := strconv.Atoi(field[0])
+	if err != nil {
+		t.Fatalf("`status` prints %q as %q, which is no number (issue #763). Its output:\n%s", "queued", field[0], out)
+	}
+
+	status := notifyStatus{queued: queued}
+
+	switch strings.ToLower(value("enabled")) {
+	case "true", "on", "enabled":
+		status.enabled = true
+	case "false", "off", "disabled":
+		status.enabled = false
+	default:
+		t.Fatalf("`status` prints enabled as %q, which is neither true nor false (issue #763). Its output:\n%s", value("enabled"), out)
+	}
+
+	return status
 }
 
 // notifyCurlCall is one call of the fake curl: the argv it saw and the config it read on standard input.
@@ -558,7 +658,7 @@ func assertNotifyCurlOptions(t *testing.T, argv []string) {
 	}
 
 	if !slices.Contains(argv, "--fail") {
-		t.Errorf("curl's argv is %q, which holds no --fail: without it curl exits 0 on an HTTP error, so the sender would drop moments the bot never accepted (issue #644)",
+		t.Errorf("curl's argv is %q, which holds no --fail: without it curl exits 0 on an HTTP error, so the sender would drop entries the bot never accepted (issue #644)",
 			argv)
 	}
 
@@ -626,163 +726,55 @@ func notifySentText(t *testing.T, call notifyCurlCall) string {
 	return ""
 }
 
-// notifyStatus is what `status` reports: the switch, the digest's window, the number of queued moments and
-// the last successful send. The sender prints one `key: value` line per item, keys enabled, digest_minutes,
-// queued and last_send, and the last send is `never` before the first one.
-type notifyStatus struct {
-	enabled       bool
-	digestMinutes int
-	queued        int
-	lastSend      string
-}
-
-// notifyStatusCmp lets cmp compare two statuses.
-var notifyStatusCmp = cmp.AllowUnexported(notifyStatus{})
-
-// parseNotifyStatus reads `status`'s output, which may go to either stream: the key/value lines are taken
-// from both. A missing key or a value that is not the shape above fails the test, since a status that does
-// not say what it must is a status a maintainer cannot act on.
-func parseNotifyStatus(t *testing.T, out string) notifyStatus {
-	t.Helper()
-
-	values := map[string]string{}
-
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		at := strings.IndexAny(line, ":=")
-		if at < 0 {
-			continue
-		}
-
-		key := strings.ToLower(strings.NewReplacer("-", "_", " ", "_").Replace(strings.TrimSpace(line[:at])))
-		values[key] = strings.TrimSpace(line[at+1:])
-	}
-
-	value := func(key string) string {
-		t.Helper()
-
-		got, ok := values[key]
-		if !ok {
-			t.Fatalf("`status` prints no %q line, so it does not report it (issue #644). Its output:\n%s", key, out)
-		}
-
-		return got
-	}
-
-	number := func(key string) int {
-		t.Helper()
-
-		field := strings.Fields(value(key))
-		if len(field) == 0 {
-			t.Fatalf("`status` prints %q with no value (issue #644). Its output:\n%s", key, out)
-		}
-
-		got, err := strconv.Atoi(field[0])
-		if err != nil {
-			t.Fatalf("`status` prints %q as %q, which is no number (issue #644). Its output:\n%s", key, field[0], out)
-		}
-
-		return got
-	}
-
-	status := notifyStatus{
-		digestMinutes: number("digest_minutes"),
-		queued:        number("queued"),
-		lastSend:      value("last_send"),
-	}
-
-	switch strings.ToLower(value("enabled")) {
-	case "true", "on", "enabled":
-		status.enabled = true
-	case "false", "off", "disabled":
-		status.enabled = false
-	default:
-		t.Fatalf("`status` prints enabled as %q, which is neither true nor false (issue #644). Its output:\n%s", value("enabled"), out)
-	}
-
-	return status
-}
-
-// notifyWhen is the `HH:MM UTC` of an epoch, the shape a digest line starts with.
-func notifyWhen(epoch int64) string {
-	return time.Unix(epoch, 0).UTC().Format("15:04") + " UTC"
-}
-
-// TestNotifyQueueAcceptsEveryKind pins the fixed set of kinds (issue #644): while notifications are on, each
-// of the eight is accepted and the moment lands in the queue with the fixed clock's epoch, its kind and its
-// text, so the digest and the cap have something to work with.
-func TestNotifyQueueAcceptsEveryKind(t *testing.T) {
+// TestNotifyQueueAcceptsTheCurrentStateKinds pins the calls the design gives the dispatcher (issue #763): a PR
+// with its number and at most six words, a decision on a PR or an issue, a blocker and a restart-ready, each
+// accepted while notifications are on, and each becoming the message the design fixes - a digest entry for the
+// first two, a single line for the immediate kinds. A text of six words and one of 200 characters are within
+// the limits, so a sender that counted one more would refuse the longest the design allows.
+func TestNotifyQueueAcceptsTheCurrentStateKinds(t *testing.T) {
 	t.Parallel()
 
-	for _, kind := range notifyKinds {
-		t.Run(kind, func(t *testing.T) {
-			t.Parallel()
-
-			h := newNotifyHarness(t)
-			h.enable(t, notifyDigestMinutes)
-
-			text := "moment of kind " + kind
-
-			stdout, stderr, err := h.run(t, notifyNow, nil, "queue", kind, text)
-			if err != nil {
-				t.Fatalf("dev/notify.sh queue %s exited non-zero while notifications are on, so the kind is refused or unknown:\n%v\nstdout: %s\nstderr: %s",
-					kind, err, stdout, stderr)
-			}
-
-			if diff := cmp.Diff([]notifyMoment{{at: notifyNow, kind: kind, text: text}}, h.queueMoments(t), notifyMomentCmp); diff != "" {
-				t.Errorf("dev/notify.sh queue %s queued the wrong moments (-want +got):\n%s\nEvery one of the eight kinds is accepted while notifications are on (issue #644)", kind, diff)
-			}
-		})
-	}
-
-	// Exactly 200 characters is within the limit, so a sender that counts one character more would refuse
-	// the longest text the design allows.
-	t.Run("a text of 200 characters", func(t *testing.T) {
-		t.Parallel()
-
-		h := newNotifyHarness(t)
-		h.enable(t, notifyDigestMinutes)
-
-		text := strings.Repeat("a", 186) + "ABCDEFGHIJKLMN"
-
-		if _, stderr, err := h.run(t, notifyNow, nil, "queue", "ready", text); err != nil {
-			t.Fatalf("dev/notify.sh queue refused a text of %d characters, one the limit of 200 allows:\n%v\nstderr: %s",
-				len(text), err, stderr)
-		}
-
-		if got := h.queueMoments(t); len(got) != 1 || got[0].text != text {
-			t.Errorf("dev/notify.sh queue queued %v, want the text of 200 characters it was given (issue #644)", got)
-		}
-	})
-}
-
-// TestNotifyQueueRefusesWhatItCannotSend pins the sender's refusals (issue #644): an unknown kind, a text
-// with a newline, a character outside the allowed set, or more than 200 characters exits 2 and queues
-// nothing. A refused text is never echoed either: it may quote anything, including a command whose output
-// nobody wants in a log.
-func TestNotifyQueueRefusesWhatItCannotSend(t *testing.T) {
-	t.Parallel()
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
 	cases := []struct {
 		name string
-		kind string
-		text string
-		// echoed are the parts of the refused text that must not appear in either stream.
-		echoed []string
+		args []string
+		want string // the one message a send gives
 	}{
-		{name: "an unknown kind", kind: "urgently", text: "PR #644 ready for merge", echoed: []string{"PR #644 ready for merge"}},
-		{name: "a text with a newline", kind: "ready", text: "PR #644 ready\nand a second line", echoed: []string{"and a second line"}},
-		{name: "a text with a dollar sign", kind: "ready", text: "spent $5 on the run", echoed: []string{"spent $5 on the run"}},
-		{name: "a text with a backtick", kind: "ready", text: "run `make check` first", echoed: []string{"run `make check` first"}},
 		{
-			name:   "a text of 201 characters",
-			kind:   "ready",
-			text:   strings.Repeat("z", 188) + "toolongmarker",
-			echoed: []string{"toolongmarker"},
+			name: "a PR",
+			args: []string{"pr", "101", "fix the site check"},
+			want: notifyDigest([]string{"PR #101 fix the site check"}, nil),
+		},
+		{
+			name: "a PR with six words",
+			args: []string{"pr", "101", "one two three four five six"},
+			want: notifyDigest([]string{"PR #101 one two three four five six"}, nil),
+		},
+		{
+			name: "a decision on a PR",
+			args: []string{"decision", "101", "pr", "Merge before or after the release"},
+			want: notifyDigest(nil, []string{"Decision 1 for PR #101:", "Merge before or after the release"}),
+		},
+		{
+			name: "a decision on an issue",
+			args: []string{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+			want: notifyDigest(nil, []string{"Decision 1 for Issue #763:", "Keep digest_minutes as a no-op"}),
+		},
+		{
+			name: "a blocker",
+			args: []string{"blocker", "The publish fails twice"},
+			want: "Blocker: The publish fails twice",
+		},
+		{
+			name: "a blocker of 200 characters",
+			args: []string{"blocker", strings.Repeat("a", 186) + "ABCDEFGHIJKLMN"},
+			want: "Blocker: " + strings.Repeat("a", 186) + "ABCDEFGHIJKLMN",
+		},
+		{
+			name: "a restart-ready",
+			args: []string{"restart-ready"},
+			want: notifyRestartReadyLine,
 		},
 	}
 
@@ -791,16 +783,123 @@ func TestNotifyQueueRefusesWhatItCannotSend(t *testing.T) {
 			t.Parallel()
 
 			h := newNotifyHarness(t)
-			h.enable(t, notifyDigestMinutes)
+			h.enable(t)
+			h.writeValidSecrets(t)
 
-			stdout, stderr, err := h.run(t, notifyNow, nil, "queue", tc.kind, tc.text)
+			h.mustQueue(t, monday-60, tc.args...)
+			h.mustSend(t, monday, nil)
+
+			if diff := cmp.Diff([]string{tc.want}, h.sentMessages(t)); diff != "" {
+				t.Errorf("dev/notify.sh queue %s then send gave the messages below, want the one the design fixes (-want +got):\n%s\nA PR and a decision are digest entries and an immediate kind is one line of its own (issue #763)",
+					strings.Join(tc.args, " "), diff)
+			}
+		})
+	}
+}
+
+// TestNotifyQueueRefusesWhatItCannotSend pins the sender's refusals (issues #644 and #763): a kind the design
+// dropped, a kind it never had, a PR number that is no number, a decision whose target is neither pr nor issue,
+// a PR text of more than six words, and a text that holds a newline, a character outside the allowed set or
+// more than 200 characters all exit 2 and queue nothing. A refused text is never echoed either: it may quote
+// anything, including a command whose output nobody wants in a log.
+func TestNotifyQueueRefusesWhatItCannotSend(t *testing.T) {
+	t.Parallel()
+
+	// The kinds the design dropped (issue #763): the moments of the old log are the current state's entries or
+	// nothing now, so a dispatcher that still queues one is told it was refused instead of being ignored.
+	dropped := []string{"ready", "restart", "ci", "audit", "release", "brief", "urgent"}
+
+	var cases []struct {
+		name   string
+		args   []string
+		echoed []string
+	}
+
+	for _, kind := range dropped {
+		cases = append(cases, struct {
+			name   string
+			args   []string
+			echoed []string
+		}{
+			name:   "the dropped kind " + kind,
+			args:   []string{kind, "PR #644 91d96b2 ready for merge"},
+			echoed: []string{"91d96b2"},
+		})
+	}
+
+	cases = append(cases,
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "an unknown kind", args: []string{"urgently", "PR #644 91d96b2 ready for merge"}, echoed: []string{"91d96b2"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a PR number that is no number", args: []string{"pr", "101a", "fix the site check"}, echoed: []string{"fix the site check"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a PR number with a sign", args: []string{"pr", "-101", "fix the site check"}, echoed: []string{"fix the site check"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "an empty PR number", args: []string{"pr", "", "fix the site check"}, echoed: []string{"fix the site check"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a decision whose target is neither pr nor issue", args: []string{"decision", "101", "branch", "merge it after the release"}, echoed: []string{"merge it after the release"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a decision number that is no number", args: []string{"decision", "101a", "pr", "merge it after the release"}, echoed: []string{"merge it after the release"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a PR text of seven words", args: []string{"pr", "101", "one two three four five six seven"}, echoed: []string{"one two three four five six seven"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a text with a newline", args: []string{"blocker", "the disk is full\nand a second line"}, echoed: []string{"and a second line"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a text with a dollar sign", args: []string{"blocker", "spent $5 on the run"}, echoed: []string{"spent $5 on the run"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a text with a backtick", args: []string{"blocker", "run `make check` first"}, echoed: []string{"run `make check` first"}},
+		struct {
+			name   string
+			args   []string
+			echoed []string
+		}{name: "a text of 201 characters", args: []string{"blocker", strings.Repeat("z", 188) + "toolongmarker"}, echoed: []string{"toolongmarker"}},
+	)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+
+			stdout, stderr, err := h.run(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0), nil, append([]string{"queue"}, tc.args...)...)
 			if got := exitStatusOf(t, err); got != 2 {
-				t.Fatalf("dev/notify.sh queue with %s exited %d, want 2: a moment it cannot send is refused with that status (issue #644)\nstdout: %s\nstderr: %s",
+				t.Fatalf("dev/notify.sh queue with %s exited %d, want 2: a call it cannot send is refused with that status (issues #644 and #763)\nstdout: %s\nstderr: %s",
 					tc.name, got, stdout, stderr)
 			}
 
 			if queued := h.queueText(t); queued != "" {
-				t.Errorf("dev/notify.sh queue queued %q although it refused %s: a refused moment is never queued (issue #644)", queued, tc.name)
+				t.Errorf("dev/notify.sh queue queued %q although it refused %s: a refused call is never queued (issue #763)", queued, tc.name)
 			}
 
 			for _, part := range tc.echoed {
@@ -813,108 +912,750 @@ func TestNotifyQueueRefusesWhatItCannotSend(t *testing.T) {
 	}
 }
 
-// TestNotifySwitchTurnsNotificationsOnAndOff pins the switch (issue #644): without a settings file
-// notifications are off with a 120-minute digest, `on` and `off` write enabled and keep the digest_minutes
-// the file already held, and `status` reports the switch, the window, the queued count and the last send
-// without ever printing a moment's text or a secret.
+// TestNotifyQueueKeepsOneEntryPerTarget pins the current state's one-entry-per-target rule (issue #763): queuing
+// the same PR, or the same decision on the same PR or issue, again replaces its text instead of adding a second
+// entry, and the entry keeps the position it was first queued in. Four calls therefore make four entries, and
+// the slot's digest holds one line or one numbered decision per entry.
+func TestNotifyQueueKeepsOneEntryPerTarget(t *testing.T) {
+	t.Parallel()
+
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
+	h := newNotifyHarness(t)
+	h.enable(t)
+	h.writeValidSecrets(t)
+
+	h.mustQueue(t, monday-600, "pr", "101", "fix the site check")
+	h.mustQueue(t, monday-540, "pr", "102", "add the PDF table")
+	h.mustQueue(t, monday-480, "pr", "101", "fix the live site check")
+	h.mustQueue(t, monday-420, "decision", "101", "pr", "Merge before or after the release")
+	h.mustQueue(t, monday-360, "decision", "763", "issue", "Keep digest_minutes as a no-op")
+	h.mustQueue(t, monday-300, "decision", "101", "pr", "Merge before the release")
+
+	if got := h.status(t, monday-60).queued; got != 4 {
+		t.Errorf("`status` reports %d queued entries after the same PR and the same decision were queued twice each, want 4: queuing a target again replaces its entry, it adds none (issue #763)", got)
+	}
+
+	h.mustSend(t, monday, nil)
+
+	want := notifyDigest(
+		[]string{"PR #101 fix the live site check", "PR #102 add the PDF table"},
+		[]string{
+			"Decision 1 for PR #101:",
+			"Merge before the release",
+			"Decision 2 for Issue #763:",
+			"Keep digest_minutes as a no-op",
+		},
+	)
+
+	if diff := cmp.Diff([]string{want}, h.sentMessages(t)); diff != "" {
+		t.Errorf("the slot's message after a re-queue is not the one the design fixes (-want +got):\n%s\nA re-queued target keeps its entry, its position and its number, and carries the text of the last queue (issue #763)",
+			diff)
+	}
+}
+
+// TestNotifyResolveRemovesTheEntry pins resolve (issue #763): resolving a PR or a decision removes that entry
+// before the next slot, the remaining decisions are numbered afresh at send time, and resolving an entry that
+// does not exist exits 0 and changes nothing.
+func TestNotifyResolveRemovesTheEntry(t *testing.T) {
+	t.Parallel()
+
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
+	h := newNotifyHarness(t)
+	h.enable(t)
+	h.writeValidSecrets(t)
+
+	h.mustQueue(t, monday-600, "pr", "101", "fix the site check")
+	h.mustQueue(t, monday-540, "pr", "102", "add the PDF table")
+	h.mustQueue(t, monday-480, "decision", "101", "pr", "Merge before or after the release")
+	h.mustQueue(t, monday-420, "decision", "763", "issue", "Keep digest_minutes as a no-op")
+
+	h.mustResolve(t, monday-300, "pr", "101")
+	h.mustResolve(t, monday-240, "decision", "763", "issue")
+
+	if got := h.status(t, monday-180).queued; got != 2 {
+		t.Errorf("`status` reports %d queued entries after two of four were resolved, want 2: resolve removes the entry (issue #763)", got)
+	}
+
+	h.mustSend(t, monday, nil)
+
+	want := notifyDigest(
+		[]string{"PR #102 add the PDF table"},
+		[]string{"Decision 1 for PR #101:", "Merge before or after the release"},
+	)
+
+	if diff := cmp.Diff([]string{want}, h.sentMessages(t)); diff != "" {
+		t.Errorf("the slot's message after two resolves is not the one the design fixes (-want +got):\n%s\nA resolved entry is gone at the next slot, and the decisions that remain are numbered 1..D at send time (issue #763)",
+			diff)
+	}
+
+	// Resolving what is not there is no error and leaves the state as it was: the dispatcher may call it twice.
+	before := h.queueText(t)
+
+	h.mustResolve(t, monday+60, "pr", "999")
+	h.mustResolve(t, monday+60, "decision", "42", "pr")
+	h.mustResolve(t, monday+60, "decision", "102", "issue")
+
+	if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
+		t.Errorf("resolving entries that do not exist changed the queue (-want +got):\n%s\nResolving what is not there exits 0 and changes nothing (issue #763)", diff)
+	}
+
+	// And the entries that remain still go out at the next slot.
+	h.mustSend(t, notifyAt(t, notifyZone, "2026-03-30", 12, 0), nil)
+
+	if diff := cmp.Diff([]string{want, want}, h.sentMessages(t)); diff != "" {
+		t.Errorf("the next slot after the resolves sent the wrong messages (-want +got):\n%s\nA resolve leaves the entries it did not name open, and they are the current state the next slot sends again (issue #763)",
+			diff)
+	}
+}
+
+// TestNotifySendAtTheWeekdaySlots pins when the digest goes out (issue #763): Monday to Friday, at 10:00,
+// 12:00, 14:00, 16:00 and 18:00 local, each slot due for its first ten minutes. Every other tick - ten
+// minutes into a slot, between slots, before the window opens, after it closes, and all weekend - sends
+// nothing and keeps the queue, which is the whole point of fixed slots: the maintainer gets one message at a
+// time that is not a surprise.
+func TestNotifySendAtTheWeekdaySlots(t *testing.T) {
+	t.Parallel()
+
+	prs := []string{"PR #101 fix the site check"}
+
+	cases := []struct {
+		name   string
+		date   string
+		hour   int
+		minute int
+		sent   bool
+	}{
+		{name: "Monday 10:00", date: "2026-03-30", hour: 10, sent: true},
+		{name: "Monday 12:05", date: "2026-03-30", hour: 12, minute: 5, sent: true},
+		{name: "Monday 14:00", date: "2026-03-30", hour: 14, sent: true},
+		{name: "Monday 16:09", date: "2026-03-30", hour: 16, minute: 9, sent: true},
+		{name: "Monday 18:00", date: "2026-03-30", hour: 18, sent: true},
+		{name: "Monday 10:10", date: "2026-03-30", hour: 10, minute: 10},
+		{name: "Monday 11:30", date: "2026-03-30", hour: 11, minute: 30},
+		{name: "Monday 09:59", date: "2026-03-30", hour: 9, minute: 59},
+		{name: "Monday 18:10", date: "2026-03-30", hour: 18, minute: 10},
+		{name: "Monday 19:00", date: "2026-03-30", hour: 19},
+		{name: "Tuesday 08:00", date: "2026-03-31", hour: 8},
+		{name: "Saturday 12:00", date: "2026-03-28", hour: 12},
+		{name: "Sunday 10:00", date: "2026-03-29", hour: 10},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			at := notifyAt(t, notifyZone, tc.date, tc.hour, tc.minute)
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+			h.mustQueue(t, at-3600, "pr", "101", "fix the site check")
+
+			h.mustSend(t, at, nil)
+
+			if !tc.sent {
+				if calls := h.curlCalls(t); len(calls) != 0 {
+					t.Errorf("dev/notify.sh send called curl %d time(s) at %s, want none: the digest goes out at the five weekday slots, in the ten minutes each is due, and at no other tick (issue #763)\nmessages: %v",
+						len(calls), tc.name, h.sentMessages(t))
+				}
+
+				if got := h.status(t, at).queued; got != 1 {
+					t.Errorf("`status` reports %d queued entries after a tick at %s sent nothing, want the 1 the open PR makes: a tick that is no slot keeps the queue for the slot that follows (issue #763)", got, tc.name)
+				}
+
+				return
+			}
+
+			if diff := cmp.Diff([]string{notifyDigest(prs, nil)}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the slot at %s sent the wrong message(s) (-want +got):\n%s\nA slot sends the open entries as one digest (issue #763)", tc.name, diff)
+			}
+		})
+	}
+}
+
+// TestNotifySendFollowsTheZoneAndNotTheClock pins that the slots are the configured zone's (issue #763):
+// notify.conf's tz= decides, and the default is Europe/Amsterdam, across a daylight-saving change in both
+// directions; the VM's own clock zone, TZ in the environment, changes nothing. The epochs are built with Go's
+// Europe/Amsterdam, and the test first pins its own arithmetic - 10:00 CEST is 08:00 UTC and 10:00 CET is
+// 09:00 UTC - so a case cannot pass by comparing two of the same mistake.
+func TestNotifySendFollowsTheZoneAndNotTheClock(t *testing.T) {
+	t.Parallel()
+
+	for _, offset := range []struct {
+		name string
+		got  int64
+		want time.Time
+	}{
+		{
+			name: "Monday 2026-03-30 10:00 CEST is 08:00 UTC",
+			got:  notifyAt(t, notifyZone, "2026-03-30", 10, 0),
+			want: time.Date(2026, 3, 30, 8, 0, 0, 0, time.UTC),
+		},
+		{
+			name: "Monday 2026-10-26 10:00 CET is 09:00 UTC",
+			got:  notifyAt(t, notifyZone, "2026-10-26", 10, 0),
+			want: time.Date(2026, 10, 26, 9, 0, 0, 0, time.UTC),
+		},
+	} {
+		if offset.got != offset.want.Unix() {
+			t.Fatalf("this test's own clock is wrong: %s, but it computed %d, want %d: without the offset the daylight-saving cases below pin nothing (issue #763)",
+				offset.name, offset.got, offset.want.Unix())
+		}
+	}
+
+	cases := []struct {
+		name string
+		// zone is the tz= line the settings hold; "" leaves it out, which is the design's default.
+		zone string
+		// date, hour and minute are the local wall clock of the fake clock, in the zone the case reads it in:
+		// the settings' own when zone is set, Europe/Amsterdam for the default, UTC for the tz=UTC case.
+		date   string
+		hour   int
+		minute int
+		// envTZ is the TZ the run gets in its environment, the VM's clock zone, which must change nothing.
+		envTZ string
+		sent  bool
+	}{
+		{name: "10:00 CEST on the Monday after the change", zone: notifyZone, date: "2026-03-30", hour: 10, sent: true},
+		{name: "11:00 CEST on that Monday is no slot", zone: notifyZone, date: "2026-03-30", hour: 11},
+		{name: "10:00 CET on the Monday after the change back", zone: notifyZone, date: "2026-10-26", hour: 10, sent: true},
+		{name: "09:00 CET on that Monday is no slot", zone: notifyZone, date: "2026-10-26", hour: 9},
+		{name: "the default zone is Europe/Amsterdam", date: "2026-03-30", hour: 10, sent: true},
+		{name: "the default zone's 11:00 is no slot", date: "2026-03-30", hour: 11},
+		{name: "tz=UTC makes 10:00 UTC a slot", zone: "UTC", date: "2026-03-30", hour: 10, sent: true},
+		{name: "tz=UTC's 11:00 is no slot", zone: "UTC", date: "2026-03-30", hour: 11},
+		{name: "a VM clock in UTC changes nothing", date: "2026-03-30", hour: 10, envTZ: "UTC", sent: true},
+		{name: "a VM clock in UTC sends nothing at the default zone's 11:00", date: "2026-03-30", hour: 11, envTZ: "UTC"},
+		{name: "a VM clock in New York changes nothing", date: "2026-03-30", hour: 10, envTZ: "America/New_York", sent: true},
+		{name: "a VM clock in New York sends nothing at the default zone's 11:00", date: "2026-03-30", hour: 11, envTZ: "America/New_York"},
+		{name: "tz=UTC beats a VM clock in New York", zone: "UTC", date: "2026-03-30", hour: 10, envTZ: "America/New_York", sent: true},
+		{name: "tz=UTC sends nothing at 11:00 UTC", zone: "UTC", date: "2026-03-30", hour: 11, envTZ: "America/New_York"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			readZone := notifyZone
+			if tc.zone != "" {
+				readZone = tc.zone
+			}
+
+			at := notifyAt(t, readZone, tc.date, tc.hour, tc.minute)
+
+			extra := map[string]string{}
+			if tc.envTZ != "" {
+				extra["TZ"] = tc.envTZ
+			}
+
+			h := newNotifyHarness(t)
+			if tc.zone == "" {
+				h.enable(t)
+			} else {
+				h.enableIn(t, tc.zone)
+			}
+			h.writeValidSecrets(t)
+			h.mustQueue(t, at-3600, "pr", "101", "fix the site check")
+
+			h.mustSend(t, at, extra)
+
+			if !tc.sent {
+				if calls := h.curlCalls(t); len(calls) != 0 {
+					t.Errorf("dev/notify.sh send called curl %d time(s) at %s, want none: the slots are the zone notify.conf names (Europe/Amsterdam when it names none), never the VM's clock zone (issue #763)\nmessages: %v",
+						len(calls), tc.name, h.sentMessages(t))
+				}
+
+				return
+			}
+
+			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the slot at %s sent the wrong message(s) (-want +got):\n%s\nThe slot is the configured zone's, and the VM's clock zone changes nothing (issue #763)", tc.name, diff)
+			}
+		})
+	}
+}
+
+// TestNotifySendsOneDigestPerSlot pins the current state across slots (issue #763): the first send in a slot
+// sends the digest and a second tick of the same slot sends nothing more; the entries stay open, so the next
+// slot sends them again; and an entry the dispatcher resolved is gone from it.
+func TestNotifySendsOneDigestPerSlot(t *testing.T) {
+	t.Parallel()
+
+	h := newNotifyHarness(t)
+	h.enable(t)
+	h.writeValidSecrets(t)
+	h.mustQueue(t, notifyAt(t, notifyZone, "2026-03-30", 9, 0), "pr", "101", "fix the site check")
+
+	ten := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+	h.mustSend(t, ten, nil)
+
+	first := h.sentMessages(t)
+	if len(first) != 1 {
+		t.Fatalf("the 10:00 slot called curl %d time(s), want 1: one slot is one message (issue #763)", len(first))
+	}
+
+	// The next tick of the same slot: the timer runs every five minutes, so the slot's second tick has to be
+	// recognised as one already sent.
+	h.mustSend(t, ten+300, nil)
+
+	if got := len(h.sentMessages(t)); got != 1 {
+		t.Errorf("a second send in the same slot called curl %d time(s) in all, want the 1 of the first: a slot sends once, whatever the timer's tick (issue #763)", got)
+	}
+
+	if got := h.status(t, ten+300).queued; got != 1 {
+		t.Errorf("`status` reports %d queued entries after the slot sent the open PR, want 1: the digest is the current state, and its entries stay open until the dispatcher resolves them (issue #763)", got)
+	}
+
+	// The next slot: the open PR goes out again, in the same words.
+	noon := notifyAt(t, notifyZone, "2026-03-30", 12, 0)
+	h.mustSend(t, noon, nil)
+
+	if diff := cmp.Diff([]string{first[0], first[0]}, h.sentMessages(t)); diff != "" {
+		t.Errorf("the 12:00 slot sent the wrong messages (-want +got):\n%s\nAn open entry is part of the current state, so every slot sends it again until it is resolved (issue #763)", diff)
+	}
+
+	// A resolved entry is gone from the next slot.
+	h.mustResolve(t, noon+60, "pr", "101")
+	h.mustSend(t, notifyAt(t, notifyZone, "2026-03-30", 14, 0), nil)
+
+	if got := len(h.sentMessages(t)); got != 2 {
+		t.Errorf("the 14:00 slot called curl %d time(s) in all, want the 2 of the earlier slots: with no PR and no decision open the slot sends nothing at all (issue #763)\nmessages: %v",
+			got, h.sentMessages(t))
+	}
+
+	h.mustQueue(t, notifyAt(t, notifyZone, "2026-03-30", 15, 0), "decision", "101", "pr", "Merge before or after the release")
+	h.mustSend(t, notifyAt(t, notifyZone, "2026-03-30", 16, 0), nil)
+
+	want := notifyDigest(nil, []string{"Decision 1 for PR #101:", "Merge before or after the release"})
+	if diff := cmp.Diff([]string{first[0], first[0], want}, h.sentMessages(t)); diff != "" {
+		t.Errorf("the 16:00 slot sent the wrong messages (-want +got):\n%s\nAn open decision is part of the current state the slot sends (issue #763)", diff)
+	}
+}
+
+// TestNotifyDigestIsTheCurrentStateInTheDesignsFormat pins the message exactly (issue #763, ADR 0051): the
+// header with both counts as the literal words PRs and Decisions, a blank line, the PRs in the order they were
+// first queued, a blank line and the decisions in that order, each numbered 1..D as it is sent. An empty
+// section is left out with the blank line before it. The message holds no time and no date: it is the state,
+// not a log of moments.
+func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
+	t.Parallel()
+
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
+	cases := []struct {
+		name string
+		// queue runs the queue calls of the case; resolve, after them, the resolves.
+		queue [][]string
+		// resolve runs after queue, before the send.
+		resolve [][]string
+		want    string
+	}{
+		{
+			name: "two PRs and two decisions",
+			queue: [][]string{
+				{"pr", "101", "fix the site check"},
+				{"pr", "102", "add the PDF table"},
+				{"decision", "101", "pr", "Merge before or after the release"},
+				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+			},
+			want: strings.Join([]string{
+				"There are 2 PRs and 2 Decisions waiting on you:",
+				"",
+				"PR #101 fix the site check",
+				"PR #102 add the PDF table",
+				"",
+				"Decision 1 for PR #101:",
+				"Merge before or after the release",
+				"Decision 2 for Issue #763:",
+				"Keep digest_minutes as a no-op",
+			}, "\n"),
+		},
+		{
+			name:  "one PR and no decision",
+			queue: [][]string{{"pr", "101", "fix the site check"}},
+			want: strings.Join([]string{
+				"There are 1 PRs and 0 Decisions waiting on you:",
+				"",
+				"PR #101 fix the site check",
+			}, "\n"),
+		},
+		{
+			name: "no PR and two decisions",
+			queue: [][]string{
+				{"decision", "101", "pr", "Merge before or after the release"},
+				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+			},
+			want: strings.Join([]string{
+				"There are 0 PRs and 2 Decisions waiting on you:",
+				"",
+				"Decision 1 for PR #101:",
+				"Merge before or after the release",
+				"Decision 2 for Issue #763:",
+				"Keep digest_minutes as a no-op",
+			}, "\n"),
+		},
+		{
+			name: "the counts are computed at send time",
+			queue: [][]string{
+				{"pr", "101", "fix the site check"},
+				{"pr", "102", "add the PDF table"},
+				{"decision", "101", "pr", "Merge before or after the release"},
+			},
+			resolve: [][]string{{"pr", "101"}, {"decision", "101", "pr"}},
+			want: strings.Join([]string{
+				"There are 1 PRs and 0 Decisions waiting on you:",
+				"",
+				"PR #102 add the PDF table",
+			}, "\n"),
+		},
+		{
+			name: "the decisions are numbered at send time",
+			queue: [][]string{
+				{"decision", "101", "pr", "Merge before or after the release"},
+				{"decision", "102", "pr", "Merge it after the release"},
+				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+			},
+			resolve: [][]string{{"decision", "101", "pr"}},
+			want: strings.Join([]string{
+				"There are 0 PRs and 2 Decisions waiting on you:",
+				"",
+				"Decision 1 for PR #102:",
+				"Merge it after the release",
+				"Decision 2 for Issue #763:",
+				"Keep digest_minutes as a no-op",
+			}, "\n"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+
+			for i, args := range tc.queue {
+				h.mustQueue(t, monday-3600+int64(i)*60, args...)
+			}
+
+			for i, args := range tc.resolve {
+				h.mustResolve(t, monday-1200+int64(i)*60, args...)
+			}
+
+			h.mustSend(t, monday, nil)
+
+			messages := h.sentMessages(t)
+			if len(messages) != 1 {
+				t.Fatalf("the slot called curl %d time(s), want 1: the open entries are one digest (issue #763)\nmessages: %v", len(messages), messages)
+			}
+
+			if messages[0] != tc.want {
+				t.Errorf("the digest is not the message the design fixes (issue #763).\ngot:\n%s\nwant:\n%s", messages[0], tc.want)
+			}
+
+			// The message is the state, not a log: no time, no date, no trailing blank line.
+			for _, banned := range []string{"UTC", "2026", "10:00", "CEST", "CET"} {
+				if strings.Contains(messages[0], banned) {
+					t.Errorf("the digest holds %q, a time or a date: the message is the current state, with no time and no date (issue #763)\nmessage:\n%s", banned, messages[0])
+				}
+			}
+
+			// One trailing newline is the form field's own; a blank line at the end is not, so only the latter is
+			// refused.
+			raw := notifySentText(t, h.curlCalls(t)[0])
+			if strings.HasSuffix(raw, "\n\n") {
+				t.Errorf("the digest ends with a blank line: the message ends with its last line (issue #763)\nmessage:\n%s", raw)
+			}
+		})
+	}
+}
+
+// TestNotifySendsNothingAtASlotWithNothingOpen pins the quiet slot (issue #763): with no PR and no decision open
+// and no immediate entry waiting, the slot sends nothing at all - no message, no call of curl - so the
+// maintainer is not woken by a digest that says nothing.
+func TestNotifySendsNothingAtASlotWithNothingOpen(t *testing.T) {
+	t.Parallel()
+
+	h := newNotifyHarness(t)
+	h.enable(t)
+	h.writeValidSecrets(t)
+
+	h.mustSend(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0), nil)
+
+	if calls := h.curlCalls(t); len(calls) != 0 {
+		t.Errorf("dev/notify.sh send called curl %d time(s) at a slot with nothing open, want none: with no PR and no decision open the slot sends nothing at all (issue #763)\nmessages: %v",
+			len(calls), h.sentMessages(t))
+	}
+}
+
+// TestNotifySendsAnImmediateEntryAtOnce pins the immediate kinds inside the window (issue #763): a blocker or a
+// restart-ready that is queued between slots goes out at once as one single-line message of its own, and it
+// leaves the queue once sent. Identical blocker text is queued once, two restart-readies make one line, and an
+// open PR waits for its slot while the blocker goes out.
+func TestNotifySendsAnImmediateEntryAtOnce(t *testing.T) {
+	t.Parallel()
+
+	betweenSlots := notifyAt(t, notifyZone, "2026-03-30", 11, 25)
+
+	cases := []struct {
+		name string
+		// queue runs the queue calls of the case, at 11:20.
+		queue [][]string
+		want  []string // the messages the send gives, in order
+	}{
+		{
+			name:  "a blocker",
+			queue: [][]string{{"blocker", "The publish fails twice"}},
+			want:  []string{"Blocker: The publish fails twice"},
+		},
+		{
+			name:  "a restart-ready",
+			queue: [][]string{{"restart-ready"}},
+			want:  []string{notifyRestartReadyLine},
+		},
+		{
+			name:  "the same blocker twice",
+			queue: [][]string{{"blocker", "The publish fails twice"}, {"blocker", "The publish fails twice"}},
+			want:  []string{"Blocker: The publish fails twice"},
+		},
+		{
+			name:  "two different blockers",
+			queue: [][]string{{"blocker", "The publish fails twice"}, {"blocker", "The disk is full"}},
+			want:  []string{"Blocker: The publish fails twice", "Blocker: The disk is full"},
+		},
+		{
+			name:  "a restart-ready twice",
+			queue: [][]string{{"restart-ready"}, {"restart-ready"}},
+			want:  []string{notifyRestartReadyLine},
+		},
+		{
+			name:  "a blocker and a restart-ready",
+			queue: [][]string{{"blocker", "The publish fails twice"}, {"restart-ready"}},
+			want:  []string{"Blocker: The publish fails twice", notifyRestartReadyLine},
+		},
+		{
+			name:  "an open PR waits for its slot while the blocker goes out",
+			queue: [][]string{{"pr", "101", "fix the site check"}, {"blocker", "The publish fails twice"}},
+			want:  []string{"Blocker: The publish fails twice"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+
+			for i, args := range tc.queue {
+				h.mustQueue(t, betweenSlots-300+int64(i)*60, args...)
+			}
+
+			h.mustSend(t, betweenSlots, nil)
+
+			if diff := cmp.Diff(tc.want, h.sentMessages(t)); diff != "" {
+				t.Errorf("the send between slots gave the messages below, want one single-line message per immediate entry (-want +got):\n%s\nA blocker and a restart-ready are sent at once inside the window, and an open PR waits for its slot (issue #763)",
+					diff)
+			}
+
+			// What was sent is gone; an open PR stays.
+			h.mustSend(t, betweenSlots+300, nil)
+
+			if diff := cmp.Diff(tc.want, h.sentMessages(t)); diff != "" {
+				t.Errorf("the tick after the immediate send sent something more (-want +got):\n%s\nAn immediate entry is removed once sent, so the next tick finds nothing to send (issue #763)",
+					diff)
+			}
+		})
+	}
+
+	// Inside the window is up to, but not including, 18:10: an immediate entry queued at 18:05 goes out at once.
+	t.Run("a blocker at 18:05", func(t *testing.T) {
+		t.Parallel()
+
+		at := notifyAt(t, notifyZone, "2026-03-30", 18, 5)
+
+		h := newNotifyHarness(t)
+		h.enable(t)
+		h.writeValidSecrets(t)
+		h.mustQueue(t, at-60, "blocker", "The disk is full")
+
+		h.mustSend(t, at, nil)
+
+		if diff := cmp.Diff([]string{"Blocker: The disk is full"}, h.sentMessages(t)); diff != "" {
+			t.Errorf("a blocker queued at 18:05 gave the messages below (-want +got):\n%s\nThe window runs up to, but not including, 18:10 local, and an immediate entry inside it goes out at once (issue #763)", diff)
+		}
+	})
+}
+
+// TestNotifyKeepsAnImmediateEntryOutsideTheWindow pins the other half of the immediate kinds (issue #763):
+// outside the window - all weekend, and before 10:00 on a weekday - nothing is sent at all, and the entries
+// wait; the next slot's message leads with their lines, then the digest, and they are removed by that send.
+func TestNotifyKeepsAnImmediateEntryOutsideTheWindow(t *testing.T) {
+	t.Parallel()
+
+	saturday := notifyAt(t, notifyZone, "2026-03-28", 12, 0)
+	mondayEarly := notifyAt(t, notifyZone, "2026-03-30", 8, 0)
+	mondaySlot := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
+	h := newNotifyHarness(t)
+	h.enable(t)
+	h.writeValidSecrets(t)
+
+	h.mustQueue(t, saturday-3600, "pr", "101", "fix the site check")
+	h.mustQueue(t, saturday-3600, "blocker", "The publish fails twice")
+	h.mustQueue(t, saturday-3000, "restart-ready")
+
+	h.mustSend(t, saturday, nil)
+	h.mustSend(t, mondayEarly, nil)
+
+	if calls := h.curlCalls(t); len(calls) != 0 {
+		t.Errorf("dev/notify.sh send called curl %d time(s) outside the window, want none: outside Monday to Friday 10:00 to 18:10 local nothing is ever sent, and the queue is kept (issue #763)\nmessages: %v",
+			len(calls), h.sentMessages(t))
+	}
+
+	if got := h.status(t, mondayEarly).queued; got != 3 {
+		t.Errorf("`status` reports %d queued entries outside the window, want the 3 that were queued: an entry outside the window waits for the next slot (issue #763)", got)
+	}
+
+	h.mustSend(t, mondaySlot, nil)
+
+	want := "Blocker: The publish fails twice\n" + notifyRestartReadyLine + "\n\n" +
+		notifyDigest([]string{"PR #101 fix the site check"}, nil)
+
+	if diff := cmp.Diff([]string{want}, h.sentMessages(t)); diff != "" {
+		t.Errorf("the first slot's message is not the one the design fixes (-want +got):\n%s\nThe immediate entries that waited outside the window lead the slot's message - their lines, a blank line, the digest - and are removed by that send (issue #763)",
+			diff)
+	}
+
+	if got := h.status(t, mondaySlot).queued; got != 1 {
+		t.Errorf("`status` reports %d queued entries after the slot sent the immediate entries and the digest, want the 1 open PR: the immediate entries are removed once sent, and the PR stays open (issue #763)", got)
+	}
+
+	// The same slot's next tick sends nothing: the immediate entries are gone and the slot has gone out.
+	h.mustSend(t, mondaySlot+300, nil)
+
+	if got := len(h.sentMessages(t)); got != 1 {
+		t.Errorf("a second tick of the slot called curl %d time(s) in all, want the 1 of the slot: the immediate entries are removed by the slot's send, and the slot is sent (issue #763)\nmessages: %v",
+			got, h.sentMessages(t))
+	}
+
+	// The next slot sends the digest alone.
+	h.mustSend(t, notifyAt(t, notifyZone, "2026-03-30", 12, 0), nil)
+
+	digest := notifyDigest([]string{"PR #101 fix the site check"}, nil)
+	if diff := cmp.Diff([]string{want, digest}, h.sentMessages(t)); diff != "" {
+		t.Errorf("the 12:00 slot sent the wrong messages (-want +got):\n%s\nThe immediate entries are gone after the slot that led with them (issue #763)", diff)
+	}
+
+	// A slot with only immediate entries pending sends just their lines, with no digest around them.
+	t.Run("a slot with only an immediate entry", func(t *testing.T) {
+		t.Parallel()
+
+		slot := notifyAt(t, notifyZone, "2026-03-31", 10, 0)
+
+		h := newNotifyHarness(t)
+		h.enable(t)
+		h.writeValidSecrets(t)
+		h.mustQueue(t, slot-3600, "blocker", "The publish fails twice")
+
+		h.mustSend(t, slot, nil)
+
+		if diff := cmp.Diff([]string{"Blocker: The publish fails twice"}, h.sentMessages(t)); diff != "" {
+			t.Errorf("a slot with only a blocker pending gave the messages below (-want +got):\n%s\nWith no PR and no decision open the message is just the immediate lines (issue #763)", diff)
+		}
+	})
+}
+
+// TestNotifySwitchTurnsNotificationsOnAndOff pins the switch (issue #763): without a settings file
+// notifications are off and nothing is queued, `on` and `off` write enabled and keep the zone the file holds,
+// and `status` reports the switch and the queued count without ever printing an entry's text or a secret.
 func TestNotifySwitchTurnsNotificationsOnAndOff(t *testing.T) {
 	t.Parallel()
 
-	t.Run("no settings file: off, 120 minutes, nothing queued, never sent", func(t *testing.T) {
+	t.Run("no settings file: off and nothing queued", func(t *testing.T) {
 		t.Parallel()
 
 		h := newNotifyHarness(t)
 
-		stdout, stderr, err := h.run(t, notifyNow, nil, "status")
-		if err != nil {
-			t.Fatalf("dev/notify.sh status exited non-zero without a settings file: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
-		}
+		want := notifyStatus{enabled: false, queued: 0}
 
-		want := notifyStatus{enabled: false, digestMinutes: notifyDigestMinutes, queued: 0, lastSend: "never"}
-
-		if diff := cmp.Diff(want, parseNotifyStatus(t, stdout+stderr), notifyStatusCmp); diff != "" {
-			t.Errorf("dev/notify.sh status reports the wrong state without a settings file (-want +got):\n%s\nAn absent settings file means notifications are off, with the 120-minute digest and nothing queued (issue #644)", diff)
+		if diff := cmp.Diff(want, h.status(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0)), notifyStatusCmp); diff != "" {
+			t.Errorf("dev/notify.sh status reports the wrong state without a settings file (-want +got):\n%s\nAn absent settings file means notifications are off, with nothing queued (issue #763)", diff)
 		}
 	})
 
-	t.Run("on keeps the digest_minutes the file holds", func(t *testing.T) {
+	t.Run("on keeps the zone the file holds", func(t *testing.T) {
 		t.Parallel()
 
 		h := newNotifyHarness(t)
-		h.writeSettings(t, "enabled=false", "digest_minutes=45")
+		h.writeSettings(t, "enabled=false", "tz=UTC", "digest_minutes=45")
 
-		if _, stderr, err := h.run(t, notifyNow, nil, "on"); err != nil {
+		if _, stderr, err := h.run(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0), nil, "on"); err != nil {
 			t.Fatalf("dev/notify.sh on exited non-zero: %v\nstderr: %s", err, stderr)
 		}
 
-		want := map[string]string{"enabled": "true", "digest_minutes": "45"}
-		if diff := cmp.Diff(want, h.settings(t)); diff != "" {
-			t.Errorf("dev/notify.sh on wrote the wrong settings (-want +got):\n%s\nIt writes enabled=true and keeps the digest_minutes the file held (issue #644)", diff)
+		values := h.settings(t)
+
+		if values["enabled"] != "true" {
+			t.Errorf("dev/notify.sh on wrote enabled=%q, want true: the switch is what the ON subcommand turns on (issue #763)", values["enabled"])
+		}
+
+		if values["tz"] != "UTC" {
+			t.Errorf("dev/notify.sh on wrote tz=%q, want the UTC the file held: turning notifications on must not move the digest's slots back to another zone (issue #763)", values["tz"])
 		}
 	})
 
-	t.Run("off keeps the digest_minutes the file holds", func(t *testing.T) {
+	t.Run("off keeps the zone the file holds", func(t *testing.T) {
 		t.Parallel()
 
 		h := newNotifyHarness(t)
-		h.enable(t, 45)
+		h.writeSettings(t, "enabled=true", "tz=UTC")
 
-		if _, stderr, err := h.run(t, notifyNow, nil, "off"); err != nil {
+		if _, stderr, err := h.run(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0), nil, "off"); err != nil {
 			t.Fatalf("dev/notify.sh off exited non-zero: %v\nstderr: %s", err, stderr)
 		}
 
-		want := map[string]string{"enabled": "false", "digest_minutes": "45"}
-		if diff := cmp.Diff(want, h.settings(t)); diff != "" {
-			t.Errorf("dev/notify.sh off wrote the wrong settings (-want +got):\n%s\nIt writes enabled=false and keeps the digest_minutes the file held (issue #644)", diff)
+		values := h.settings(t)
+
+		if values["enabled"] != "false" {
+			t.Errorf("dev/notify.sh off wrote enabled=%q, want false: the switch is what the OFF subcommand turns off (issue #763)", values["enabled"])
+		}
+
+		if values["tz"] != "UTC" {
+			t.Errorf("dev/notify.sh off wrote tz=%q, want the UTC the file held (issue #763)", values["tz"])
 		}
 	})
 
-	t.Run("status reports the last send's stamp", func(t *testing.T) {
+	t.Run("status reports the queue's count, never an entry's text nor a secret", func(t *testing.T) {
 		t.Parallel()
 
-		h := newNotifyHarness(t)
-		h.enable(t, 45)
-		h.writeLastSend(t, notifyNow-600)
-
-		stdout, stderr, err := h.run(t, notifyNow, nil, "status")
-		if err != nil {
-			t.Fatalf("dev/notify.sh status exited non-zero: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
-		}
-
-		status := parseNotifyStatus(t, stdout+stderr)
-
-		if !strings.Contains(status.lastSend, strconv.FormatInt(notifyNow-600, 10)) {
-			t.Errorf("dev/notify.sh status reports the last send as %q, which does not hold the stamp %d the last successful send wrote: status says when the last digest went out, which is what the next one is measured from (issue #644)",
-				status.lastSend, notifyNow-600)
-		}
-	})
-
-	t.Run("status reports the queue's count, never a moment's text nor a secret", func(t *testing.T) {
-		t.Parallel()
+		monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
 		h := newNotifyHarness(t)
-		h.enable(t, 45)
+		h.enable(t)
 		h.writeValidSecrets(t)
-		h.seedQueue(t,
-			notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"},
-			notifyMoment{at: notifyNow + 60, kind: "ci", text: "PR #646 job failed after re-run"},
-		)
+		h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
+		h.mustQueue(t, monday-3500, "blocker", "The publish fails twice")
 
-		stdout, stderr, err := h.run(t, notifyNow, nil, "status")
+		stdout, stderr, err := h.run(t, monday-60, nil, "status")
 		if err != nil {
 			t.Fatalf("dev/notify.sh status exited non-zero:\n%v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 		}
 
 		out := stdout + stderr
 
-		want := notifyStatus{enabled: true, digestMinutes: 45, queued: 2, lastSend: "never"}
+		want := notifyStatus{enabled: true, queued: 2}
 		if diff := cmp.Diff(want, parseNotifyStatus(t, out), notifyStatusCmp); diff != "" {
-			t.Errorf("dev/notify.sh status reports the wrong state (-want +got):\n%s\nIt reports the switch, the digest's window, the number of queued moments and the last send (issue #644)", diff)
+			t.Errorf("dev/notify.sh status reports the wrong state (-want +got):\n%s\nIt reports the switch and the number of queued entries (issue #763)", diff)
 		}
 
-		for _, text := range []string{"91d96b2", "job failed after re-run"} {
+		for _, text := range []string{"fix the site check", "The publish fails twice"} {
 			if strings.Contains(out, text) {
-				t.Errorf("dev/notify.sh status prints %q, a moment's text: status reports the count and never a queued line, which may hold anything a dispatch queued (issue #644)\noutput: %s",
+				t.Errorf("dev/notify.sh status prints %q, an entry's text: status reports the count and never a queued entry, which may hold anything a dispatch queued (issue #763)\noutput: %s",
 					text, out)
 			}
 		}
@@ -926,9 +1667,9 @@ func TestNotifySwitchTurnsNotificationsOnAndOff(t *testing.T) {
 	})
 }
 
-// TestNotifyOffQueuesNothingAndSendsNothing pins the switch's other half (issue #644): while notifications
-// are off a moment is neither queued nor sent. `queue` exits 0 and says why in one line, and `send` touches
-// nothing, the queue included, so a queue an earlier run left waits for the moment the switch goes on.
+// TestNotifyOffQueuesNothingAndSendsNothing pins the switch's other half (issue #763): while notifications are
+// off no entry is queued and nothing is sent. `queue` exits 0 and says why in one line, and `send` touches
+// nothing, the queue included, so nothing stale waits for the moment the switch goes on.
 func TestNotifyOffQueuesNothingAndSendsNothing(t *testing.T) {
 	t.Parallel()
 
@@ -937,17 +1678,17 @@ func TestNotifyOffQueuesNothingAndSendsNothing(t *testing.T) {
 
 		h := newNotifyHarness(t)
 
-		stdout, stderr, err := h.run(t, notifyNow, nil, "queue", "ready", "PR #644 91d96b2 ready for merge")
+		stdout, stderr, err := h.run(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0), nil, "queue", "pr", "101", "fix the site check")
 		if err != nil {
-			t.Fatalf("dev/notify.sh queue exited non-zero while notifications are off: a moment queued while off is dropped, not an error (issue #644)\nstdout: %s\nstderr: %s", stdout, stderr)
+			t.Fatalf("dev/notify.sh queue exited non-zero while notifications are off: an entry queued while off is dropped, not an error (issue #763)\nstdout: %s\nstderr: %s", stdout, stderr)
 		}
 
 		if queued := h.queueText(t); queued != "" {
-			t.Errorf("dev/notify.sh queue queued %q while notifications are off: nothing is queued while the switch is off, so no stale moment burst arrives when it goes on (issue #644)", queued)
+			t.Errorf("dev/notify.sh queue queued %q while notifications are off: nothing is queued while the switch is off, so no stale entry arrives when it goes on (issue #763)", queued)
 		}
 
 		if !strings.Contains(strings.ToLower(stderr), "notifications are off") {
-			t.Errorf("dev/notify.sh queue says nothing about notifications being off on stderr, so a dispatcher cannot tell a queued moment from a dropped one (issue #644)\nstdout: %s\nstderr: %s",
+			t.Errorf("dev/notify.sh queue says nothing about notifications being off on stderr, so a dispatcher cannot tell a queued entry from a dropped one (issue #763)\nstdout: %s\nstderr: %s",
 				stdout, stderr)
 		}
 	})
@@ -955,149 +1696,154 @@ func TestNotifyOffQueuesNothingAndSendsNothing(t *testing.T) {
 	t.Run("send while off calls no curl", func(t *testing.T) {
 		t.Parallel()
 
-		h := newNotifyHarness(t)
-		h.writeSettings(t, "enabled=false", "digest_minutes="+strconv.Itoa(notifyDigestMinutes))
-		h.writeValidSecrets(t)
-		h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+		monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
+		h := newNotifyHarness(t)
+		h.writeSettings(t, "enabled=false")
+		h.writeValidSecrets(t)
+		h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
+
+		// The entries were queued while off, so nothing reached the queue: send has nothing to send either.
 		before := h.queueText(t)
 
-		stdout, stderr, err := h.run(t, notifyNow, nil, "send")
-		if err != nil {
-			t.Fatalf("dev/notify.sh send exited non-zero while notifications are off: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
-		}
+		h.mustSend(t, monday, nil)
 
 		if calls := h.curlCalls(t); len(calls) != 0 {
-			t.Errorf("dev/notify.sh send called curl %d time(s) while notifications are off: nothing is sent while the switch is off (issue #644)", len(calls))
+			t.Errorf("dev/notify.sh send called curl %d time(s) while notifications are off: nothing is sent while the switch is off (issue #763)", len(calls))
 		}
 
 		if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
-			t.Errorf("dev/notify.sh send changed the queue while notifications are off (-want +got):\n%s\nThe queue waits untouched for the moment the switch goes on (issue #644)", diff)
+			t.Errorf("dev/notify.sh send changed the queue while notifications are off (-want +got):\n%s\nNothing is stored or sent while the switch is off (issue #763)", diff)
 		}
 	})
 }
 
-// TestNotifySendSendsOneMessageWhenTheDigestIsDue pins the send's timing (issue #644): an empty queue and a
-// digest that is not due cost no call of curl, and a due digest sends exactly one message and empties the
-// queue. The urgent kind skips the wait: it is the moment that says the dispatcher is stuck or the audit
-// failed twice, and holding it for the digest would be too late.
-func TestNotifySendSendsOneMessageWhenTheDigestIsDue(t *testing.T) {
+// TestNotifyIgnoresDigestMinutes pins the documented no-op (issue #763): digest_minutes is a line the installed
+// notify.conf files still carry, and the sender accepts and ignores it. A file with any value in it still sends
+// at the slots and still sends nothing between them, so no installed file needs editing for the redesign.
+func TestNotifyIgnoresDigestMinutes(t *testing.T) {
 	t.Parallel()
 
-	moment := notifyMoment{at: notifyNow - 60, kind: "ready", text: "PR #644 91d96b2 ready for merge"}
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
 	cases := []struct {
-		name     string
-		moments  []notifyMoment
-		lastSend int64 // the stamp of the last successful send
-		hasLast  bool
-		wantCurl int
+		name    string
+		minutes string
+		sent    bool
+		date    string
+		hour    int
+		minute  int
 	}{
-		{
-			name:     "an empty queue",
-			wantCurl: 0,
-		},
-		{
-			name:     "the digest is not due yet",
-			moments:  []notifyMoment{moment},
-			lastSend: notifyNow - (notifyDigestMinutes-1)*60,
-			hasLast:  true,
-			wantCurl: 0,
-		},
-		{
-			name:     "no send yet",
-			moments:  []notifyMoment{moment},
-			wantCurl: 1,
-		},
-		{
-			name:     "the digest is due",
-			moments:  []notifyMoment{moment},
-			lastSend: notifyNow - (notifyDigestMinutes+1)*60,
-			hasLast:  true,
-			wantCurl: 1,
-		},
-		{
-			name:     "an urgent moment skips the wait",
-			moments:  []notifyMoment{moment, {at: notifyNow - 30, kind: "urgent", text: "the dispatcher is stuck"}},
-			lastSend: notifyNow - (notifyDigestMinutes-1)*60,
-			hasLast:  true,
-			wantCurl: 1,
-		},
+		{name: "an installed digest_minutes=120 at a slot", minutes: "120", sent: true, date: "2026-03-30", hour: 10},
+		{name: "an installed digest_minutes=120 between slots", minutes: "120", date: "2026-03-30", hour: 11, minute: 30},
+		{name: "a digest_minutes=1 still waits for a slot", minutes: "1", date: "2026-03-30", hour: 10, minute: 30},
+		{name: "a digest_minutes=1440 does not hold a slot back", minutes: "1440", sent: true, date: "2026-03-30", hour: 12},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			at := notifyAt(t, notifyZone, tc.date, tc.hour, tc.minute)
+
 			h := newNotifyHarness(t)
-			h.enable(t, notifyDigestMinutes)
+			h.writeSettings(t, "enabled=true", "digest_minutes="+tc.minutes)
 			h.writeValidSecrets(t)
-			h.seedQueue(t, tc.moments...)
+			h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 
-			if tc.hasLast {
-				h.writeLastSend(t, tc.lastSend)
-			}
+			h.mustSend(t, at, nil)
 
-			before := h.queueText(t)
-
-			stdout, stderr, err := h.run(t, notifyNow, nil, "send")
-			if err != nil {
-				t.Fatalf("dev/notify.sh send exited non-zero: a send reports its result on stderr and exits 0, so the timer's unit never fails and retries at the next tick (issue #644)\n%v\nstdout: %s\nstderr: %s",
-					err, stdout, stderr)
-			}
-
-			calls := h.curlCalls(t)
-			if len(calls) != tc.wantCurl {
-				t.Fatalf("dev/notify.sh send called curl %d time(s), want %d: one digest is one message, and no digest due is no call (issue #644)\nstdout: %s\nstderr: %s",
-					len(calls), tc.wantCurl, stdout, stderr)
-			}
-
-			if tc.wantCurl == 0 {
-				if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
-					t.Errorf("dev/notify.sh send changed the queue although it sent nothing (-want +got):\n%s\nThe moments wait for the digest that is due (issue #644)", diff)
+			if !tc.sent {
+				if calls := h.curlCalls(t); len(calls) != 0 {
+					t.Errorf("dev/notify.sh send called curl %d time(s) with digest_minutes=%s outside a slot, want none: digest_minutes is a no-op the file may still hold, never a window (issue #763)\nmessages: %v",
+						len(calls), tc.minutes, h.sentMessages(t))
 				}
 
 				return
 			}
 
-			if queued := h.queueMoments(t); len(queued) != 0 {
-				t.Errorf("dev/notify.sh send emptied no queue although it sent the digest: %v are still queued and would be sent twice (issue #644)", queued)
-			}
-
-			if got := h.lastSend(t); got != notifyNow {
-				t.Errorf("dev/notify.sh send stamped the last send as %d, want %d, the fixed clock the send ran at: the next digest is measured from it (issue #644)",
-					got, notifyNow)
+			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
+				t.Errorf("dev/notify.sh send with digest_minutes=%s sent the wrong message(s) (-want +got):\n%s\nThe slots decide, and digest_minutes is ignored (issue #763)", tc.minutes, diff)
 			}
 		})
 	}
+}
 
-	// A send that has just happened leaves nothing to send: the timer ticks again five minutes later, with no
-	// new moment and a digest that is not due.
-	t.Run("a later send with no new moment calls no curl", func(t *testing.T) {
-		t.Parallel()
+// TestNotifyDigestIsCappedAtTheMessageLimit pins the cap (issue #763, ADR 0051): Telegram refuses a message
+// over 4096 characters, so the sender shows the entries that fit whole, oldest first, and ends with a line
+// saying how many it left out. The entries stay open - the digest is the current state, not a log a cap
+// consumes -, so the next slot sends them again.
+func TestNotifyDigestIsCappedAtTheMessageLimit(t *testing.T) {
+	t.Parallel()
 
-		h := newNotifyHarness(t)
-		h.enable(t, notifyDigestMinutes)
-		h.writeValidSecrets(t)
-		h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+	const (
+		queued   = 60
+		textBody = 150
+	)
 
-		if _, stderr, err := h.run(t, notifyNow, nil, "send"); err != nil {
-			t.Fatalf("the first dev/notify.sh send exited non-zero: %v\nstderr: %s", err, stderr)
-		}
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
-		if calls := h.curlCalls(t); len(calls) != 1 {
-			t.Fatalf("the first dev/notify.sh send called curl %d time(s), want 1", len(calls))
-		}
+	h := newNotifyHarness(t)
+	h.enable(t)
+	h.writeValidSecrets(t)
 
-		if _, stderr, err := h.run(t, notifyNow+300, nil, "send"); err != nil {
-			t.Fatalf("the second dev/notify.sh send exited non-zero: %v\nstderr: %s", err, stderr)
-		}
+	var prs []string
 
-		if calls := h.curlCalls(t); len(calls) != 1 {
-			t.Errorf("dev/notify.sh send called curl %d time(s) after the digest went out and nothing new was queued, want the 1 call of the first send: an empty queue and a digest that is not due send nothing (issue #644)",
-				len(calls))
-		}
-	})
+	for i := range queued {
+		text := fmt.Sprintf("moment %02d %s", i, strings.Repeat("x", textBody))
+
+		h.mustQueue(t, monday-3600+int64(i)*60, "pr", strconv.Itoa(1000+i), text)
+		prs = append(prs, fmt.Sprintf("PR #%d %s", 1000+i, text))
+	}
+
+	h.mustSend(t, monday, nil)
+
+	messages := h.sentMessages(t)
+	if len(messages) != 1 {
+		t.Fatalf("dev/notify.sh send called curl %d time(s), want 1: the whole state is one capped digest (issue #763)\nmessages: %v", len(messages), messages)
+	}
+
+	text := messages[0]
+
+	if len(text) > notifyCap {
+		t.Errorf("the digest is %d characters long, want at most %d: Telegram refuses a longer message, so the sender has to cap it (ADR 0051, issue #763)", len(text), notifyCap)
+	}
+
+	lines := strings.Split(text, "\n")
+	if len(lines) < 4 {
+		t.Fatalf("the digest holds %d line(s), want the header, a blank line, entries and the cap line (issue #763):\n%s", len(lines), text)
+	}
+
+	wantHead := fmt.Sprintf("There are %d PRs and 0 Decisions waiting on you:", queued)
+	if lines[0] != wantHead {
+		t.Errorf("the digest's first line is %q, want %q: it counts every open entry, not only the ones that fit (issue #763)", lines[0], wantHead)
+	}
+
+	if lines[1] != "" {
+		t.Errorf("the digest's second line is %q, want the blank line between the header and the PRs (issue #763):\n%s", lines[1], text)
+	}
+
+	shown := len(lines) - 3
+
+	if shown < 1 {
+		t.Fatalf("the digest shows no entry at all although %d are open: a capped digest keeps the oldest ones whole (issue #763):\n%s", queued, text)
+	}
+
+	if diff := cmp.Diff(prs[:shown], lines[2:len(lines)-1]); diff != "" {
+		t.Errorf("the digest shows the wrong entry lines, want the oldest %d whole (-want +got):\n%s\nThe cap drops the newest entries and keeps the oldest ones, so the dispatcher's first entries are never lost (issue #763)",
+			shown, diff)
+	}
+
+	wantCapLine := fmt.Sprintf("and %d more", queued-shown)
+	if lines[len(lines)-1] != wantCapLine {
+		t.Errorf("the digest's last line is %q, want %q: it says how many open entries the cap left out (issue #763)\nlast lines: %s",
+			lines[len(lines)-1], wantCapLine, strings.Join(lines[max(0, len(lines)-3):], "\n"))
+	}
+
+	// The cap consumes nothing: the entries are still the current state.
+	if got := h.status(t, monday+60).queued; got != queued {
+		t.Errorf("`status` reports %d queued entries after the capped digest went out, want %d: a capped digest cuts what it shows, never the state itself (issue #763)", got, queued)
+	}
 }
 
 // TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock pins the lock around the queue (issue #644): a lock
@@ -1109,7 +1855,7 @@ func TestNotifySendSendsOneMessageWhenTheDigestIsDue(t *testing.T) {
 func TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock(t *testing.T) {
 	t.Parallel()
 
-	moment := notifyMoment{at: notifyNow - 60, kind: "ready", text: "PR #644 91d96b2 ready for merge"}
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
 	cases := []struct {
 		name     string
@@ -1133,9 +1879,9 @@ func TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock(t *testing.T) {
 			t.Parallel()
 
 			h := newNotifyHarness(t)
-			h.enable(t, notifyDigestMinutes)
+			h.enable(t)
 			h.writeValidSecrets(t)
-			h.seedQueue(t, moment)
+			h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 			h.holdLock(t, time.Now().Add(-tc.age))
 			// A wait for a fresh lock is thirty one-second sleeps: the fake answers each at once, so the
 			// case pins the outcome without taking half a minute of wall clock.
@@ -1143,205 +1889,42 @@ func TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock(t *testing.T) {
 
 			before := h.queueText(t)
 
-			stdout, stderr, err := h.run(t, notifyNow, nil, "send")
-			if err != nil {
-				t.Fatalf("dev/notify.sh send exited non-zero with a lock directory beside the queue: a send reports its result on stderr and exits 0, so the timer's unit never fails and the next tick tries again (issue #644)\n%v\nstdout: %s\nstderr: %s",
-					err, stdout, stderr)
-			}
+			h.mustSend(t, monday, nil)
 
 			calls := h.curlCalls(t)
 			if len(calls) != tc.wantCurl {
-				t.Fatalf("dev/notify.sh send called curl %d time(s) with a lock directory %s old, want %d: a fresh lock is another run's and sends nothing, while a lock of more than five minutes is what a killed run left behind and is cleared (issue #644)\nstdout: %s\nstderr: %s",
-					len(calls), tc.age, tc.wantCurl, stdout, stderr)
+				t.Fatalf("dev/notify.sh send called curl %d time(s) with a lock directory %s old, want %d: a fresh lock is another run's and sends nothing, while a lock of more than five minutes is what a killed run left behind and is cleared (issue #644)\nmessages: %v",
+					len(calls), tc.age, tc.wantCurl, h.sentMessages(t))
 			}
 
 			if tc.wantCurl == 0 {
 				if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
-					t.Errorf("dev/notify.sh send changed the queue while another run held the lock (-want +got):\n%s\nThe moments wait for the next tick, which finds the lock gone (issue #644)", diff)
+					t.Errorf("dev/notify.sh send changed the queue while another run held the lock (-want +got):\n%s\nThe entries wait for the next tick, which finds the lock gone (issue #644)", diff)
 				}
 
 				return
-			}
-
-			if queued := h.queueMoments(t); len(queued) != 0 {
-				t.Errorf("dev/notify.sh send emptied no queue although it cleared the stale lock and sent the digest: %v are still queued and would be sent twice (issue #644)", queued)
 			}
 
 			if _, statErr := os.Stat(h.lockDir()); !errors.Is(statErr, fs.ErrNotExist) {
 				t.Errorf("dev/notify.sh send left the lock directory %s behind after the digest went out (stat: %v): a lock no run releases holds every later send until it is five minutes old (issue #644)",
 					h.lockDir(), statErr)
 			}
+
+			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the run that cleared the stale lock sent the wrong message (-want +got):\n%s\nThe cleared lock releases the digest the killed run never sent (issue #644, issue #763)", diff)
+			}
 		})
 	}
 }
 
-// TestNotifyDigestHasTheDesignsShape pins the message (issue #644): the first line names the count, the
-// second counts the moments per kind in the fixed kind order, a blank line follows, and then one line per
-// moment, oldest first, as `HH:MM UTC kind: text`. The text is decoded from the config the sender hands
-// curl, which is where the whole message travels.
-func TestNotifyDigestHasTheDesignsShape(t *testing.T) {
-	t.Parallel()
-
-	moments := []notifyMoment{
-		{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"},
-		{at: notifyNow + 60, kind: "ready", text: "PR #645 abc1234 ready for merge"},
-		{at: notifyNow + 120, kind: "ci", text: "PR #646 job failed after re-run"},
-	}
-
-	h := newNotifyHarness(t)
-	h.enable(t, notifyDigestMinutes)
-	h.writeValidSecrets(t)
-	h.seedQueue(t, moments...)
-
-	stdout, stderr, err := h.run(t, notifyNow+180, nil, "send")
-	if err != nil {
-		t.Fatalf("dev/notify.sh send exited non-zero: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
-	}
-
-	calls := h.curlCalls(t)
-	if len(calls) != 1 {
-		t.Fatalf("dev/notify.sh send called curl %d time(s), want 1: the three queued moments are one digest (issue #644)\nstdout: %s\nstderr: %s",
-			len(calls), stdout, stderr)
-	}
-
-	want := strings.Join([]string{
-		"shift2eu: 3 moment(s)",
-		"ready 2, ci 1",
-		"",
-		notifyWhen(moments[0].at) + " ready: " + moments[0].text,
-		notifyWhen(moments[1].at) + " ready: " + moments[1].text,
-		notifyWhen(moments[2].at) + " ci: " + moments[2].text,
-	}, "\n")
-
-	if got := strings.TrimRight(notifySentText(t, calls[0]), "\n"); got != want {
-		t.Errorf("dev/notify.sh send's message is not the one the design fixes (issue #644).\ngot:\n%s\nwant:\n%s", got, want)
-	}
-
-	// The message goes to the chat the secrets name.
-	if got := notifyCurlOptions(calls[0]); !slices.ContainsFunc(got, func(option notifyConfigOption) bool {
-		return strings.HasPrefix(option.name, "data") && option.value == "chat_id="+notifyFakeChatID
-	}) {
-		t.Errorf("the call to curl sends no chat_id=%s field, so the message reaches no chat: options %v (issue #644)", notifyFakeChatID, got)
-	}
-}
-
-// TestNotifyDigestCountsInTheFixedKindOrder pins that the counts line follows the fixed kind order rather
-// than the queue's: a digest queued with the ci moment first still counts ready before ci (issue #644).
-func TestNotifyDigestCountsInTheFixedKindOrder(t *testing.T) {
-	t.Parallel()
-
-	h := newNotifyHarness(t)
-	h.enable(t, notifyDigestMinutes)
-	h.writeValidSecrets(t)
-	h.seedQueue(t,
-		notifyMoment{at: notifyNow, kind: "ci", text: "PR #646 job failed after re-run"},
-		notifyMoment{at: notifyNow + 60, kind: "ready", text: "PR #644 91d96b2 ready for merge"},
-	)
-
-	if _, stderr, err := h.run(t, notifyNow+120, nil, "send"); err != nil {
-		t.Fatalf("dev/notify.sh send exited non-zero: %v\nstderr: %s", err, stderr)
-	}
-
-	calls := h.curlCalls(t)
-	if len(calls) != 1 {
-		t.Fatalf("dev/notify.sh send called curl %d time(s), want 1", len(calls))
-	}
-
-	lines := strings.Split(strings.TrimRight(notifySentText(t, calls[0]), "\n"), "\n")
-	if len(lines) < 2 {
-		t.Fatalf("the digest holds %d line(s), want the count line after the first line (issue #644):\n%s", len(lines), strings.Join(lines, "\n"))
-	}
-
-	if want := "ready 1, ci 1"; lines[1] != want {
-		t.Errorf("the digest's counts line is %q, want %q: the counts follow the fixed kind order (ready, decision, restart, ci, audit, release, brief, urgent), whatever order the moments were queued in (issue #644)\ngot:\n%s",
-			lines[1], want, strings.Join(lines, "\n"))
-	}
-}
-
-// TestNotifyDigestIsCappedAtTheMessageLimit pins the cap (issue #644): with more moments than one message
-// holds, the digest stays within 4096 characters, the moments it shows are the oldest ones whole, and the
-// last line says how many it left out, so a maintainer knows the digest is a summary. The counts line still
-// counts the whole queue, which is what the digest is reporting on.
-func TestNotifyDigestIsCappedAtTheMessageLimit(t *testing.T) {
-	t.Parallel()
-
-	const (
-		cap      = 4096
-		queued   = 60
-		textBody = 130
-	)
-
-	h := newNotifyHarness(t)
-	h.enable(t, notifyDigestMinutes)
-	h.writeValidSecrets(t)
-
-	moments := make([]notifyMoment, 0, queued)
-	for i := range queued {
-		moments = append(moments, notifyMoment{
-			at:   notifyNow + int64(i)*60,
-			kind: notifyKinds[i%len(notifyKinds)],
-			text: fmt.Sprintf("moment %02d %s", i, strings.Repeat("x", textBody)),
-		})
-	}
-
-	h.seedQueue(t, moments...)
-
-	if _, stderr, err := h.run(t, notifyNow+int64(queued)*60, nil, "send"); err != nil {
-		t.Fatalf("dev/notify.sh send exited non-zero: %v\nstderr: %s", err, stderr)
-	}
-
-	calls := h.curlCalls(t)
-	if len(calls) != 1 {
-		t.Fatalf("dev/notify.sh send called curl %d time(s), want 1: the whole queue is one capped digest (issue #644)", len(calls))
-	}
-
-	text := strings.TrimRight(notifySentText(t, calls[0]), "\n")
-
-	if len(text) > cap {
-		t.Errorf("the digest is %d characters long, want at most %d: Telegram refuses a longer message, so the sender has to cap it (issue #644)", len(text), cap)
-	}
-
-	lines := strings.Split(text, "\n")
-	if len(lines) < 4 {
-		t.Fatalf("the digest holds %d line(s), want the count line, a blank line, moments and the cap line (issue #644):\n%s", len(lines), text)
-	}
-
-	if lines[0] != fmt.Sprintf("shift2eu: %d moment(s)", queued) {
-		t.Errorf("the digest's first line is %q, want %q: it names every moment the digest reports on, not only the ones that fit (issue #644)", lines[0], fmt.Sprintf("shift2eu: %d moment(s)", queued))
-	}
-
-	if lines[2] != "" {
-		t.Errorf("the digest's third line is %q, want the blank line between the counts and the moments (issue #644):\n%s", lines[2], text)
-	}
-
-	shown := len(lines) - 4
-
-	if shown < 1 {
-		t.Fatalf("the digest shows no moment at all although the queue holds %d: a capped digest keeps the oldest ones whole (issue #644):\n%s", queued, text)
-	}
-
-	var wantLines []string
-	for _, moment := range moments {
-		wantLines = append(wantLines, notifyWhen(moment.at)+" "+moment.kind+": "+moment.text)
-	}
-
-	if diff := cmp.Diff(wantLines[:shown], lines[3:len(lines)-1]); diff != "" {
-		t.Errorf("the digest shows the wrong moment lines, want the oldest %d whole (-want +got):\n%s\nThe cap drops the newest moments and keeps the oldest ones, so a dispatcher's first moments are never lost (issue #644)",
-			shown, diff)
-	}
-
-	wantCap := fmt.Sprintf("and %d more", queued-shown)
-	if lines[len(lines)-1] != wantCap {
-		t.Errorf("the digest's last line is %q, want %q: it says how many queued moments the cap left out (issue #644)\nlast lines: %s",
-			lines[len(lines)-1], wantCap, strings.Join(lines[max(0, len(lines)-3):], "\n"))
-	}
-}
-
-// TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable pins the sender's refusal to send (issue #644): a
-// missing secrets file, a missing token or chat id, and a value of the wrong shape each leave the queue for
-// the next tick, exit 0, call curl not at all, and say on stderr which name is missing - never a value.
+// TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable pins the sender's refusal to send (issues #644 and
+// #763): a missing secrets file, a missing token or chat id, and a value of the wrong shape each leave the
+// entries for the next tick, exit 0, call curl not at all, and say on stderr which name is missing - never a
+// value. The slot that could not be sent stays due, so the tick that finds the secrets in place still sends.
 func TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable(t *testing.T) {
 	t.Parallel()
+
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
 	cases := []struct {
 		name    string
@@ -1397,8 +1980,8 @@ func TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable(t *testing.T) {
 			t.Parallel()
 
 			h := newNotifyHarness(t)
-			h.enable(t, notifyDigestMinutes)
-			h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+			h.enable(t)
+			h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 
 			if tc.secrets != nil {
 				h.writeSecrets(t, tc.secrets...)
@@ -1406,7 +1989,7 @@ func TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable(t *testing.T) {
 
 			before := h.queueText(t)
 
-			stdout, stderr, err := h.run(t, notifyNow, nil, "send")
+			stdout, stderr, err := h.run(t, monday, nil, "send")
 			if err != nil {
 				t.Fatalf("dev/notify.sh send exited non-zero with %s: a missing or malformed secret is no error, because the timer retries at its next tick (issue #644)\n%v\nstdout: %s\nstderr: %s",
 					tc.name, err, stdout, stderr)
@@ -1417,7 +2000,7 @@ func TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable(t *testing.T) {
 			}
 
 			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
-				t.Errorf("dev/notify.sh send changed the queue with %s (-want +got):\n%s\nThe moments stay queued for the tick that finds the secrets in place (issue #644)", tc.name, diff)
+				t.Errorf("dev/notify.sh send changed the queue with %s (-want +got):\n%s\nThe entries stay queued for the tick that finds the secrets in place (issue #644)", tc.name, diff)
 			}
 
 			for _, name := range tc.named {
@@ -1433,6 +2016,17 @@ func TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable(t *testing.T) {
 			}
 
 			assertNoSecrets(t, "dev/notify.sh send's output", stdout+stderr, secrets)
+
+			// The slot is not marked sent by a run that could not send: five minutes later, with the secrets in
+			// place, the same slot's tick sends the digest.
+			h.writeValidSecrets(t)
+
+			h.mustSend(t, monday+300, nil)
+
+			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the tick after the unusable secrets sent the wrong message(s) (-want +got):\n%s\nA send that could not go out leaves the slot due, so the timer's next tick sends it (issue #763)",
+					diff)
+			}
 		})
 	}
 }
@@ -1447,14 +2041,14 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 	t.Run("the token travels in curl's standard input", func(t *testing.T) {
 		t.Parallel()
 
-		h := newNotifyHarness(t)
-		h.enable(t, notifyDigestMinutes)
-		h.writeValidSecrets(t)
-		h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+		monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
 
-		if _, stderr, err := h.run(t, notifyNow, nil, "send"); err != nil {
-			t.Fatalf("dev/notify.sh send exited non-zero: %v\nstderr: %s", err, stderr)
-		}
+		h := newNotifyHarness(t)
+		h.enable(t)
+		h.writeValidSecrets(t)
+		h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
+
+		h.mustSend(t, monday, nil)
 
 		calls := h.curlCalls(t)
 		if len(calls) != 1 {
@@ -1482,13 +2076,15 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 		assertNotifyCurlOptions(t, calls[0].argv)
 	})
 
-	t.Run("a failing curl keeps the moment for the next tick and prints nothing", func(t *testing.T) {
+	t.Run("a failing curl keeps the entry for the next tick and prints nothing", func(t *testing.T) {
 		t.Parallel()
 
+		monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
 		h := newNotifyHarness(t)
-		h.enable(t, notifyDigestMinutes)
+		h.enable(t)
 		h.writeValidSecrets(t)
-		h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+		h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 
 		before := h.queueText(t)
 
@@ -1496,7 +2092,7 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 
 		h.answerCurl(t, 7, marker, marker)
 
-		stdout, stderr, err := h.run(t, notifyNow, nil, "send")
+		stdout, stderr, err := h.run(t, monday, nil, "send")
 		if err != nil {
 			t.Fatalf("dev/notify.sh send exited non-zero when curl failed: a failed send is retried at the next tick, so it exits 0 (issue #644)\n%v\nstdout: %s\nstderr: %s",
 				err, stdout, stderr)
@@ -1507,12 +2103,21 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 		}
 
 		if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
-			t.Errorf("dev/notify.sh send emptied the queue although curl failed (-want +got):\n%s\nThe moments are only dropped on success, so a failed send is retried at the next tick (issue #644)", diff)
+			t.Errorf("dev/notify.sh send changed the queue although curl failed (-want +got):\n%s\nThe entries are the current state and are dropped only on success, so a failed send is retried at the next tick (issue #644, issue #763)", diff)
 		}
 
 		if strings.Contains(stdout+stderr, marker) {
 			t.Errorf("dev/notify.sh send's output holds what curl printed: curl's output is discarded, so a failed call cannot fill the timer's journal with its error pages (issue #644)\nstdout: %s\nstderr: %s",
 				stdout, stderr)
+		}
+
+		// A failed call does not mark the slot as sent: the next tick of the same slot sends it.
+		h.answerCurl(t, 0, "", "")
+
+		h.mustSend(t, monday+300, nil)
+
+		if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
+			t.Errorf("the tick after the failed curl sent the wrong message(s) (-want +got):\n%s\nA failed send leaves the slot due, because nothing reached the chat (issue #763)", diff)
 		}
 	})
 
@@ -1556,7 +2161,7 @@ func TestNotifyCurlKeepsTheTokenOffItsArgv(t *testing.T) {
 
 // TestNotifyTestSendsTheFixedMessage pins `test` (issue #644): one message with a fixed text, whatever the
 // switch says and whatever is queued, which is what a maintainer sends after make vm-notify-key to see that
-// the token and the chat id work. It leaves the queue alone, so the test message is no moment.
+// the token and the chat id work. It leaves the queue alone, so the test message is no entry.
 func TestNotifyTestSendsTheFixedMessage(t *testing.T) {
 	t.Parallel()
 
@@ -1564,50 +2169,45 @@ func TestNotifyTestSendsTheFixedMessage(t *testing.T) {
 		t.Parallel()
 
 		h := newNotifyHarness(t)
-		h.writeSettings(t, "enabled=false", "digest_minutes="+strconv.Itoa(notifyDigestMinutes))
+		h.writeSettings(t, "enabled=false", "digest_minutes=120")
 		h.writeValidSecrets(t)
 
-		stdout, stderr, err := h.run(t, notifyNow, nil, "test")
-		if err != nil {
-			t.Fatalf("dev/notify.sh test exited non-zero while notifications are off: `test` is the run a maintainer uses to check the setup, so the switch does not stop it (issue #644)\n%v\nstdout: %s\nstderr: %s",
-				err, stdout, stderr)
+		if _, stderr, err := h.run(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0), nil, "test"); err != nil {
+			t.Fatalf("dev/notify.sh test exited non-zero while notifications are off: `test` is the run a maintainer uses to check the setup, so the switch does not stop it (issue #644)\n%v\nstderr: %s",
+				err, stderr)
 		}
 
-		calls := h.curlCalls(t)
-		if len(calls) != 1 {
-			t.Fatalf("dev/notify.sh test called curl %d time(s), want 1: it sends one message whatever the switch and the queue say (issue #644)\nstdout: %s\nstderr: %s",
-				len(calls), stdout, stderr)
-		}
-
-		if got := strings.TrimRight(notifySentText(t, calls[0]), "\n"); got != notifyTestText {
-			t.Errorf("dev/notify.sh test sent %q, want the fixed %q (issue #644)", got, notifyTestText)
+		if diff := cmp.Diff([]string{notifyTestText}, h.sentMessages(t)); diff != "" {
+			t.Errorf("dev/notify.sh test sent the wrong message(s) (-want +got):\n%s\nIt sends one message with the fixed text, whatever the switch and the queue say (issue #644)", diff)
 		}
 
 		if queued := h.queueText(t); queued != "" {
-			t.Errorf("dev/notify.sh test queued %q: the test message is no moment (issue #644)", queued)
+			t.Errorf("dev/notify.sh test queued %q: the test message is no entry (issue #644)", queued)
 		}
 	})
 
-	t.Run("with moments queued, the queue is left alone", func(t *testing.T) {
+	t.Run("with entries queued, the queue is left alone", func(t *testing.T) {
 		t.Parallel()
 
+		monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
 		h := newNotifyHarness(t)
-		h.enable(t, notifyDigestMinutes)
+		h.enable(t)
 		h.writeValidSecrets(t)
-		h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+		h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 
 		before := h.queueText(t)
 
-		if _, stderr, err := h.run(t, notifyNow, nil, "test"); err != nil {
+		if _, stderr, err := h.run(t, monday-60, nil, "test"); err != nil {
 			t.Fatalf("dev/notify.sh test exited non-zero: %v\nstderr: %s", err, stderr)
 		}
 
-		if calls := h.curlCalls(t); len(calls) != 1 {
-			t.Errorf("dev/notify.sh test called curl %d time(s), want 1", len(calls))
+		if diff := cmp.Diff([]string{notifyTestText}, h.sentMessages(t)); diff != "" {
+			t.Errorf("dev/notify.sh test sent the wrong message(s) (-want +got):\n%s", diff)
 		}
 
 		if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
-			t.Errorf("dev/notify.sh test changed the queue (-want +got):\n%s\nThe test message is no moment: the queued ones still wait for their digest (issue #644)", diff)
+			t.Errorf("dev/notify.sh test changed the queue (-want +got):\n%s\nThe test message is no entry: the queued ones still wait for their slot (issue #644)", diff)
 		}
 	})
 }
@@ -1619,8 +2219,10 @@ func TestNotifyTestSendsTheFixedMessage(t *testing.T) {
 func TestNotifyParsesTheSecretsFileInsteadOfSourcingIt(t *testing.T) {
 	t.Parallel()
 
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
 	h := newNotifyHarness(t)
-	h.enable(t, notifyDigestMinutes)
+	h.enable(t)
 
 	marker := filepath.Join(h.config, "sourced")
 
@@ -1628,11 +2230,11 @@ func TestNotifyParsesTheSecretsFileInsteadOfSourcingIt(t *testing.T) {
 		"TELEGRAM_BOT_TOKEN="+notifyFakeToken,
 		"TELEGRAM_CHAT_ID=$(touch "+marker+")",
 	)
-	h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+	h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 
 	before := h.queueText(t)
 
-	stdout, stderr, err := h.run(t, notifyNow, nil, "send")
+	stdout, stderr, err := h.run(t, monday, nil, "send")
 	if err != nil {
 		t.Fatalf("dev/notify.sh send exited non-zero with a chat id that is a command: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}
@@ -2039,9 +2641,61 @@ func limaProvisionCodeLines(t *testing.T, template string) []string {
 	return lines
 }
 
+// notifyUnitCopyFiles returns the two units as each of the two files writes them: dev/lima.yaml's provisioning
+// and dev/vm-notify.sh's stream. Both copies are read the same way, so a test can pin what the VM installs
+// before the two are compared (issue #743).
+func notifyUnitCopyFiles(t *testing.T) []struct {
+	where string
+	units map[string]string
+} {
+	t.Helper()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+
+	return []struct {
+		where string
+		units map[string]string
+	}{
+		{
+			where: limaTemplateRepoPath,
+			units: notifyUnitCopies(t, notifyProvisioningLines(t, template), limaTemplateRepoPath),
+		},
+		{
+			where: vmNotifyGenerator,
+			units: notifyUnitCopies(t, strings.Split(readRepoFile(t, vmNotifyGenerator), "\n"), vmNotifyGenerator),
+		},
+	}
+}
+
+// TestNotifyTimerFiresAtTheWeekdaySlots pins the timer's schedule in both copies of the unit (issue #763): the
+// digest goes out at the weekday slots, so the timer fires every five minutes from 10:00 to 18:00, Monday to
+// Friday, in the configured zone - and it has exactly one OnCalendar line, since a second schedule is a second
+// way the message goes out. The sender itself decides which tick is a slot, which is what makes the ten-minute
+// window and the weekend check its own; the timer only has to hand it those ticks.
+func TestNotifyTimerFiresAtTheWeekdaySlots(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range notifyUnitCopyFiles(t) {
+		section := notifyUnitSection(t, notifyTimerUnit, file.units[notifyTimerUnit], "Timer", file.where)
+
+		var schedules []string
+
+		for _, line := range section {
+			if strings.HasPrefix(line, "OnCalendar=") {
+				schedules = append(schedules, line)
+			}
+		}
+
+		if diff := cmp.Diff([]string{notifyTimerOnCalendar}, schedules); diff != "" {
+			t.Errorf("%s writes %s's [Timer] with the schedules below, want exactly %q (-want +got):\n%s\nThe digest goes out at the five weekday slots in the configured zone, so the timer has to fire every five minutes from 10:00 to 18:00 on weekdays and the sender has to be given those ticks (issue #763)\n%s",
+				file.where, notifyTimerUnit, notifyTimerOnCalendar, diff, file.units[notifyTimerUnit])
+		}
+	}
+}
+
 // TestLimaTemplateInstallsTheNotifier pins the install (issue #644): dev/lima.yaml embeds dev/notify.sh
 // verbatim, so the VM's copy cannot drift from the repository's, installs it root-owned with the execute bit
-// the timer's unit runs it with, and writes the two user units that send the digest every five minutes.
+// the timer's unit runs it with, and writes the two user units that send the digest at the weekday slots.
 func TestLimaTemplateInstallsTheNotifier(t *testing.T) {
 	t.Parallel()
 
@@ -2086,11 +2740,11 @@ func TestLimaTemplateInstallsTheNotifier(t *testing.T) {
 			{notifyServiceUnit, "a unit file, or the timer has no service to start"},
 			{notifyTimerUnit, "a timer, or nothing sends the digest on its own"},
 			{"ExecStart=" + notifyInstalledScript + " send", "the service's ExecStart running the installed copy's send subcommand: the timer runs the installed copy, never a workspace copy an agent can edit"},
-			{"OnCalendar=", "the timer's schedule, so the digest goes out every five minutes"},
-			{"Persistent=true", "the timer's Persistent, so a boot after a missed tick sends the digest instead of waiting for the next one"},
+			{notifyTimerOnCalendar, "the timer's schedule, so the digest goes out at the weekday slots in the configured zone"},
+			{"Persistent=true", "the timer's Persistent, so a boot after a missed slot sends the digest instead of waiting for the next one"},
 		} {
 			if !holds(want.text) {
-				t.Errorf("%s's provisioning holds no line with %q, which the notifier needs (%s) (issue #644)",
+				t.Errorf("%s's provisioning holds no line with %q, which the notifier needs (%s) (issue #644, issue #763)",
 					limaTemplateRepoPath, want.text, want.why)
 			}
 		}
@@ -2173,19 +2827,21 @@ func TestNotifyTestRefusesUnusableSecretsLoudly(t *testing.T) {
 		},
 	}
 
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			h := newNotifyHarness(t)
-			h.enable(t, notifyDigestMinutes)
-			h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+			h.enable(t)
+			h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 
 			if tc.secrets != nil {
 				h.writeSecrets(t, tc.secrets...)
 			}
 
-			stdout, stderr, err := h.run(t, notifyNow, nil, "test")
+			stdout, stderr, err := h.run(t, monday, nil, "test")
 			if got := exitStatusOf(t, err); got != 1 {
 				t.Errorf("dev/notify.sh test exited %d with %s, want 1: the setup check is the run that tells a maintainer whether the pair make vm-notify-key wrote works, so a secret it cannot use must fail loudly instead of reading as success (issue #743)\nstdout: %s\nstderr: %s",
 					got, tc.name, stdout, stderr)
@@ -2219,10 +2875,10 @@ func TestNotifyTestRefusesUnusableSecretsLoudly(t *testing.T) {
 
 			assertNoSecrets(t, "dev/notify.sh test's output", out, secrets)
 
-			// The timer's send keeps ADR 0051's rule for the same cases.
+			// The timer's send keeps ADR 0051's rule for the same cases: exit 0, no curl, and the entries kept.
 			before := h.queueText(t)
 
-			stdout, stderr, sendErr := h.run(t, notifyNow, nil, "send")
+			stdout, stderr, sendErr := h.run(t, monday, nil, "send")
 			if sendErr != nil {
 				t.Errorf("dev/notify.sh send exited non-zero with %s: a missing or malformed secret is no error for the timer's run, which retries at its next tick (ADR 0051, issue #743)\n%v\nstdout: %s\nstderr: %s",
 					tc.name, sendErr, stdout, stderr)
@@ -2234,7 +2890,7 @@ func TestNotifyTestRefusesUnusableSecretsLoudly(t *testing.T) {
 			}
 
 			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
-				t.Errorf("dev/notify.sh send changed the queue with %s (-want +got):\n%s\nThe moments stay queued for the tick that finds the secrets in place (ADR 0051, issue #743)",
+				t.Errorf("dev/notify.sh send changed the queue with %s (-want +got):\n%s\nA missing secret leaves the entries open, and resolving them is the dispatcher's job (ADR 0051, issue #743)",
 					tc.name, diff)
 			}
 		})
@@ -2319,18 +2975,20 @@ func (h *notifyHarness) curlEnvNames(t *testing.T) []string {
 func TestNotifyCurlGetsAnAllowListedEnvironment(t *testing.T) {
 	t.Parallel()
 
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
 	h := newNotifyHarness(t)
 	h.recordCurlEnv(t)
-	h.enable(t, notifyDigestMinutes)
+	h.enable(t)
 	h.writeValidSecrets(t)
-	h.seedQueue(t, notifyMoment{at: notifyNow, kind: "ready", text: "PR #644 91d96b2 ready for merge"})
+	h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 
 	extra := make(map[string]string, len(notifyCurlHeldBack))
 	for _, name := range notifyCurlHeldBack {
 		extra[name] = "sentinel-" + name
 	}
 
-	stdout, stderr, err := h.run(t, notifyNow, extra, "send")
+	stdout, stderr, err := h.run(t, monday, extra, "send")
 	if err != nil {
 		t.Fatalf("dev/notify.sh send exited non-zero with the environment the case sets: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}

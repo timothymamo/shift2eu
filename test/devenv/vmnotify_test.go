@@ -247,7 +247,7 @@ func TestNotifyUnitsAreTheSameInTheTemplateAndTheUpdate(t *testing.T) {
 		{
 			name: "the timer's schedule changed",
 			edit: func(units map[string]string) {
-				units[notifyTimerUnit] = strings.Replace(units[notifyTimerUnit], "OnCalendar=*:0/5", "OnCalendar=*:0/10", 1)
+				units[notifyTimerUnit] = strings.Replace(units[notifyTimerUnit], notifyTimerOnCalendar, "OnCalendar=Mon..Fri *-*-* 10..18:00/10:00 Europe/Amsterdam", 1)
 			},
 			want: []string{notifyTimerUnit},
 		},
