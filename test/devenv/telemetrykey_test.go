@@ -41,13 +41,13 @@ var telemetryKeysOfTheShape = []string{
 	"hc7ik_" + strings.Repeat("0", 53), // a digit as the middle character
 }
 
-// telemetryKeyMarker is the substring every refused test value of an invented shape carries, so that the check that
-// a refusal never prints the value has something to look for. It is letters alone, so that a value can carry it
-// after its prefix and still be letters and digits there.
+// telemetryKeyMarker is the substring each refused test value carries, so that the check that a refusal never prints
+// the value has something to look for. It is letters alone, so that a value can carry it after its prefix and still
+// be letters and digits there.
 const telemetryKeyMarker = "mistypedkeymarker"
 
-// telemetryKeyNotOfTheShape are values that name the variable but are no ingest key, each with the marker a
-// maintainer's mistyped value could carry: none of them may be printed.
+// telemetryKeyNotOfTheShape are values that name the variable but are no ingest key: each value but a bare prefix
+// carries the marker a maintainer's mistyped value could carry, and none of them may be printed.
 var telemetryKeyNotOfTheShape = []string{
 	"the-marker-of-a-mistyped-key",
 	"hcaik_" + "the-marker-of-a-mistyped-key",
@@ -67,6 +67,24 @@ var telemetryKeyNotOfTheShape = []string{
 	// outside them - here a non-ASCII letter, which no character class a shell writes as a range may match by
 	// accident - is no ingest key.
 	"hc\u00e9ik_" + telemetryKeyMarker,
+	// Issue #764: a shell-special character in the middle position is no ingest key either, whether a shell would
+	// expand or glob it there ($, ?) or split on it (a space), or read it as part of an assignment (=, _): the shape
+	// names letters and digits alone, and a newline in the middle would even add a second variable to the
+	// EnvironmentFile the Collector reads.
+	"hc$ik_" + telemetryKeyMarker,
+	"hc=ik_" + telemetryKeyMarker,
+	"hc ik_" + telemetryKeyMarker,
+	"hc\"ik_" + telemetryKeyMarker,
+	"hc\nik_" + telemetryKeyMarker,
+	"hc_ik_" + telemetryKeyMarker,
+	"hc?ik_" + telemetryKeyMarker,
+	// Issue #764: a whole prefix is not enough: the tail after it is letters and digits alone, so a tail a shell
+	// would take as more than the value - a newline and a second variable, an assignment, an expansion, a quote -
+	// is no ingest key, and a newline would add a second variable to the EnvironmentFile.
+	"hcbik_" + telemetryKeyMarker + "\nOTHER=1",
+	"hcbik_" + telemetryKeyMarker + "=x",
+	"hcbik_" + telemetryKeyMarker + "$x",
+	"hcbik_" + telemetryKeyMarker + "\"",
 }
 
 // TestMakeVMTelemetryKeyRefusesWhatTheCollectorCouldNotUse pins the check before the write (PRD #646 decision 5):
@@ -150,13 +168,17 @@ func TestMakeVMTelemetryKeyWritesTheKeyOnStandardInput(t *testing.T) {
 	t.Parallel()
 
 	for _, key := range telemetryKeysOfTheShape {
-		t.Run("an ingest key "+key, func(t *testing.T) {
+		t.Run("an ingest key "+telemetryKeyPrefix(key), func(t *testing.T) {
 			t.Parallel()
 
 			telemetryKeyOnStandardInput(t, newSandbox(t), key)
 		})
 	}
 }
+
+// telemetryKeyPrefix returns key's prefix alone, the hc[x]ik_ part: a subtest's name and a failure's message name
+// the prefix, never the value, whose tail is the part a real key keeps secret (CLAUDE.md rule 3).
+func telemetryKeyPrefix(key string) string { return key[:len("hcaik_")] }
 
 // telemetryKeyOnStandardInput drives make vm-telemetry-key with key in sb's sandbox, whose fake limactl records the
 // standard input and runs nothing on this machine, and pins where the key goes and what the run says about it.
@@ -174,8 +196,8 @@ func telemetryKeyOnStandardInput(t *testing.T, sb *sandbox, key string) {
 
 	stdout, stderr, err := runMake(t, []string{telemetryKeyTarget}, env)
 	if err != nil {
-		t.Fatalf("make %s exited non-zero with %s, a value of the shape a Honeycomb ingest key has (hc[x]ik_ and letters and digits, issue #764): %v\nstdout: %s\nstderr: %s",
-			telemetryKeyTarget, key, err, stdout, stderr)
+		t.Fatalf("make %s exited non-zero for an ingest key with the prefix %s, a value of the shape a Honeycomb ingest key has (hc[x]ik_ and letters and digits, issue #764): %v\nstdout: %s\nstderr: %s",
+			telemetryKeyTarget, telemetryKeyPrefix(key), err, stdout, stderr)
 	}
 
 	text := stdout + stderr
