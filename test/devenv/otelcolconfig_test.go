@@ -42,7 +42,8 @@ const (
 )
 
 // otelcolTrimmedNames is the trim list of PRD #646's Privacy section: what must not leave the VM, whatever
-// level it arrives at.
+// level it arrives at. Milestone 2 adds the two attributes the per-run resource collector (dot-agent-deck-collector)
+// sends only with --send-worktree-paths and --all-users.
 var otelcolTrimmedNames = []string{
 	"user.email",
 	"user.account_uuid",
@@ -78,6 +79,12 @@ var otelcolTrimmedNames = []string{
 	"gen_ai.system_instructions",
 	"gen_ai.prompt",
 	"gen_ai.completion",
+	// What the per-run resource collector sends only when it is asked to: each worktree's path with
+	// --send-worktree-paths, and a run's numeric user id with --all-users. The unit passes neither flag (M2.1),
+	// and the trim is the backstop for the day one of them is added by mistake: a path holds the maintainer's
+	// user name, and a numeric user id names the account the VM's processes run as.
+	"deck.worktree.path",
+	"deck.run.uid",
 }
 
 // otelcolTrimContexts is where an attribute can arrive at besides the resource: the transform processor's

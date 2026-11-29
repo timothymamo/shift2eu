@@ -3636,6 +3636,21 @@ func TestInventoryGuideAWSRoute53ZoneIDCheckReadsEachCall(t *testing.T) {
 			command: `aws route53 get-dnssec & echo --hosted-zone-id "$id"`,
 			want:    []string{"aws route53 get-dnssec"},
 		},
+		{
+			name:    "the ID after a background & and a quoted '>', which is a word, not a redirection",
+			command: `aws route53 get-dnssec &'>' x --hosted-zone-id "$id"`,
+			want:    []string{"aws route53 get-dnssec"},
+		},
+		{
+			name:    "a call inside a command substitution in double quotes, which the shell runs",
+			command: `dnssec="$(aws route53 get-dnssec --hosted-zone-id "$name" --output json)"`,
+			want:    []string{"aws route53 get-dnssec"},
+		},
+		{
+			name:    "a call inside a command substitution in double quotes that passes the bare ID",
+			command: `dnssec="$(aws route53 get-dnssec --hosted-zone-id "$id" --output json)"`,
+			want:    nil,
+		},
 	}
 
 	for _, tc := range cases {
@@ -3652,28 +3667,31 @@ func TestInventoryGuideAWSRoute53ZoneIDCheckReadsEachCall(t *testing.T) {
 
 // TestInventoryGuideAWSCallQueryCheckReadsEachCall pins that the --query check
 // reads each call's projection from its own simple command (issue #744): a call
-// that passes none fails even when the call after it passes one.
+// that passes none fails even when the call after it passes one, and its problem
+// names that call (issue #756). A call inside a command substitution within
+// double quotes is code the shell runs, and is read too.
 func TestInventoryGuideAWSCallQueryCheckReadsEachCall(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name         string
-		command      string
-		wantCalls    []awsCall
-		wantProblems int
+		name      string
+		command   string
+		wantCalls []awsCall
+		// wantProblemCalls holds, in order, the call each problem names.
+		wantProblemCalls []string
 	}{
 		{
-			name:         "one call with its projection",
-			command:      `aws route53 list-hosted-zones --output json --query 'HostedZones[].Id'`,
-			wantCalls:    []awsCall{{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"}},
-			wantProblems: 0,
+			name:             "one call with its projection",
+			command:          `aws route53 list-hosted-zones --output json --query 'HostedZones[].Id'`,
+			wantCalls:        []awsCall{{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"}},
+			wantProblemCalls: nil,
 		},
 		{
 			name: "a call continued on the next line",
 			command: "aws route53 list-hosted-zones --output json \\\n" +
 				"  --query 'HostedZones[].Id'",
-			wantCalls:    []awsCall{{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"}},
-			wantProblems: 0,
+			wantCalls:        []awsCall{{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"}},
+			wantProblemCalls: nil,
 		},
 		{
 			name: "a call without one before a call with one",
@@ -3683,7 +3701,7 @@ func TestInventoryGuideAWSCallQueryCheckReadsEachCall(t *testing.T) {
 				{name: "aws route53 get-dnssec"},
 				{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"},
 			},
-			wantProblems: 1,
+			wantProblemCalls: []string{"aws route53 get-dnssec"},
 		},
 		{
 			name: "a call without one piped into a call with one",
@@ -3693,14 +3711,46 @@ func TestInventoryGuideAWSCallQueryCheckReadsEachCall(t *testing.T) {
 				{name: "aws route53 get-dnssec"},
 				{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"},
 			},
-			wantProblems: 1,
+			wantProblemCalls: []string{"aws route53 get-dnssec"},
+		},
+		{
+			name: "a call with one before a call without one",
+			command: `aws route53 list-hosted-zones --output json --query 'HostedZones[].Id'; ` +
+				`aws route53 get-dnssec --hosted-zone-id "$id" --output json`,
+			wantCalls: []awsCall{
+				{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"},
+				{name: "aws route53 get-dnssec"},
+			},
+			wantProblemCalls: []string{"aws route53 get-dnssec"},
+		},
+		{
+			name: "two calls without one",
+			command: `aws route53 get-dnssec --hosted-zone-id "$id" --output json; ` +
+				`aws route53 list-resource-record-sets --hosted-zone-id "$id" --output json`,
+			wantCalls: []awsCall{
+				{name: "aws route53 get-dnssec"},
+				{name: "aws route53 list-resource-record-sets"},
+			},
+			wantProblemCalls: []string{"aws route53 get-dnssec", "aws route53 list-resource-record-sets"},
 		},
 		{
 			name: "a call named in a comment before the call it names",
 			command: "# aws route53 list-hosted-zones keeps only the IDs\n" +
 				`aws route53 list-hosted-zones --output json --query 'HostedZones[].Id'`,
-			wantCalls:    []awsCall{{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"}},
-			wantProblems: 0,
+			wantCalls:        []awsCall{{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"}},
+			wantProblemCalls: nil,
+		},
+		{
+			name:             "a call without one inside a command substitution in double quotes",
+			command:          `zones="$(aws route53 list-hosted-zones --output json)"`,
+			wantCalls:        []awsCall{{name: "aws route53 list-hosted-zones"}},
+			wantProblemCalls: []string{"aws route53 list-hosted-zones"},
+		},
+		{
+			name:             "a call with one inside a command substitution in double quotes",
+			command:          `zones="$(aws route53 list-hosted-zones --output json --query 'HostedZones[].Id')"`,
+			wantCalls:        []awsCall{{name: "aws route53 list-hosted-zones", query: "HostedZones[].Id"}},
+			wantProblemCalls: nil,
 		},
 	}
 
@@ -3713,8 +3763,15 @@ func TestInventoryGuideAWSCallQueryCheckReadsEachCall(t *testing.T) {
 				t.Errorf("awsCallsAndProblemsIn(%q) calls = %v, want %v", tc.command, calls, tc.wantCalls)
 			}
 
-			if len(problems) != tc.wantProblems {
-				t.Errorf("awsCallsAndProblemsIn(%q) problems = %q, want %d", tc.command, problems, tc.wantProblems)
+			if len(problems) != len(tc.wantProblemCalls) {
+				t.Fatalf("awsCallsAndProblemsIn(%q) problems = %q, want one for each of %q", tc.command, problems, tc.wantProblemCalls)
+			}
+
+			for i, call := range tc.wantProblemCalls {
+				// Every problem starts with its call's name, quoted.
+				if !strings.HasPrefix(problems[i], fmt.Sprintf("%q", call)) {
+					t.Errorf("awsCallsAndProblemsIn(%q) problem %d = %q, want it to name %q", tc.command, i, problems[i], call)
+				}
 			}
 		})
 	}
@@ -4061,14 +4118,50 @@ func simpleCommandEnd(command string, quoting []byte, at int) int {
 
 // redirectionAmpersand reports whether the `&` at i belongs to a redirection
 // rather than ending a command: one right after a `>` or `<` the shell reads as
-// code (`2>&1`, `0<&3`), or one right before a `>` (`&>`, `&>>`). An `&&` or a
-// background `&` is no redirection.
+// code (`2>&1`, `0<&3`), or one right before a `>` the shell reads as code (`&>`,
+// `&>>`). An `&&` or a background `&` is no redirection.
 func redirectionAmpersand(command string, quoting []byte, i int) bool {
 	if i > 0 && quoting[i-1] == shellCode && (command[i-1] == '>' || command[i-1] == '<') {
 		return true
 	}
 
-	return i+1 < len(command) && command[i+1] == '>'
+	return i+1 < len(command) && quoting[i+1] == shellCode && command[i+1] == '>'
+}
+
+// TestInventoryGuideRedirectionAmpersandReadsOnlyShellCode pins that a `>` or `<`
+// beside an `&` makes it a redirection only when the shell reads that `>` or `<`
+// as code (issue #756). shellQuoting never marks the byte right after a code `&`
+// as quoted, so the quoting is given by hand, one byte per byte of the command,
+// with the shellCode, shellSingle and other bytes the constants above name.
+func TestInventoryGuideRedirectionAmpersandReadsOnlyShellCode(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		command string
+		quoting string
+		at      int
+		want    bool
+	}{
+		{name: "a &> redirection", command: "cmd &> x", quoting: "        ", at: 4, want: true},
+		{name: "a &> whose > is quoted", command: "cmd &> x", quoting: "     '  ", at: 4, want: false},
+		{name: "a >& redirection", command: "cmd 2>&1", quoting: "        ", at: 6, want: true},
+		{name: "a >& whose > is quoted", command: "cmd 2>&1", quoting: "     '  ", at: 6, want: false},
+		{name: "a <& redirection", command: "cmd 0<&3", quoting: "        ", at: 6, want: true},
+		{name: "an &&", command: "cmd && x", quoting: "        ", at: 4, want: false},
+		{name: "a background &", command: "cmd & x", quoting: "       ", at: 4, want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := redirectionAmpersand(tc.command, []byte(tc.quoting), tc.at)
+			if got != tc.want {
+				t.Errorf("redirectionAmpersand(%q, %q, %d) = %t, want %t", tc.command, tc.quoting, tc.at, got, tc.want)
+			}
+		})
+	}
 }
 
 // holdsEval reports whether a command's code words name the shell's `eval`.
