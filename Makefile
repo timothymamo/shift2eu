@@ -2005,13 +2005,15 @@ vm-notify-key: ## Copy TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from your shell i
 # writes it as the one line HONEYCOMB_API_KEY=<key> to /etc/shift2eu/otelcol.env in the VM, root:otelcol, mode
 # 0640, which the otelcol system service's EnvironmentFile= reads - never to daemon.env, which every agent and every
 # login shell in the VM reads. It refuses, before any limactl call and saying "Nothing was written", a value that is
-# unset, empty or not of an ingest key's shape (hcaik_ and letters and digits), and never shows the value. The value
-# travels on standard input, never on a command line; the VM side refuses an /etc/shift2eu that is a symlink or no
-# folder and a VM without the otelcol group (provisioning has not run), writes a temporary file beside the target
-# with umask 077 through sudo, gives it its owner, group and mode, refuses a target that is a symlink or no regular
-# file, and moves it into place. It is one of the .envrc guard's targets (ENVRC_GUARD_TARGETS), as it carries the
-# key. make deck-restart then starts otelcol and points the deck at it (decision 4). The VM side is a variable, so
-# make joins its lines into the one line limactl hands sh -c.
+# unset, empty or not of an ingest key's shape (hc, one letter or digit, ik_, then letters and digits: Honeycomb
+# assigns the middle character at key creation, https://docs.honeycomb.io/api/authentication, issue #764; the
+# letters and digits are spelt out in HONEYCOMB_KEY_CHARS, as a range like [0-9A-Za-z] can match other characters
+# in some locales), and never shows the value. The value travels on standard input, never on a command line; the VM
+# side refuses an /etc/shift2eu that is a symlink or no folder and a VM without the otelcol group (provisioning has
+# not run), writes a temporary file beside the target with umask 077 through sudo, gives it its owner, group and
+# mode, refuses a target that is a symlink or no regular file, and moves it into place. It is one of the .envrc
+# guard's targets (ENVRC_GUARD_TARGETS), as it carries the key. make deck-restart then starts otelcol and points the
+# deck at it (decision 4). The VM side is a variable, so make joins its lines into the one line limactl hands sh -c.
 VM_TELEMETRY_KEY_SCRIPT = umask 077 && d=/etc/shift2eu && f="$$d/otelcol.env" && \
 	t= && trap "[ -z \"\$$t\" ] || sudo rm -f \"\$$t\"" EXIT && trap "exit 1" HUP INT TERM && \
 	refuse() { echo "vm-telemetry-key: $$1. Nothing was written." >&2; exit 1; } && \
@@ -2022,11 +2024,12 @@ VM_TELEMETRY_KEY_SCRIPT = umask 077 && d=/etc/shift2eu && f="$$d/otelcol.env" &&
 	sudo chown root:otelcol "$$t" && sudo chmod 0640 "$$t" && \
 	if [ -L "$$f" ] || { [ -e "$$f" ] && ! [ -f "$$f" ]; }; then refuse "/etc/shift2eu/otelcol.env in the VM is not a regular file (a directory or a symlink): remove it and run make vm-telemetry-key again"; fi && \
 	sudo mv -f "$$t" "$$f" && t=
+HONEYCOMB_KEY_CHARS = 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 .PHONY: vm-telemetry-key
 vm-telemetry-key: ## Copy HONEYCOMB_API_KEY from your shell into the Collector's key file in the VM (refuses a missing or malformed one)
 	$(LIMA_INSTANCE_CHECK)
 	@key="$$(printenv HONEYCOMB_API_KEY)"; \
-	case "$$key" in (hcaik_*) case "$${key#hcaik_}" in ('' | *[!0-9A-Za-z]*) key=;; esac;; (*) key=;; esac; \
+	case "$$key" in (hc[$(HONEYCOMB_KEY_CHARS)]ik_*) case "$${key#hc?ik_}" in ('' | *[!$(HONEYCOMB_KEY_CHARS)]*) key=;; esac;; (*) key=;; esac; \
 	if [ -z "$$key" ]; then \
 		echo "vm-telemetry-key: HONEYCOMB_API_KEY not set, empty or not of its shape (an ingest key is Honeycomb's ingest prefix followed by letters and digits; the value is not shown). Nothing was written: the VM's otelcol.env is unchanged." >&2; \
 		exit 1; \
