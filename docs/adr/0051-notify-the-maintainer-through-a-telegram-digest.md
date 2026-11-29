@@ -152,8 +152,8 @@ digest.
   command and any command naming `org.freedesktop.systemd1`, which covers `busctl`, `gdbus` and `dbus-send`
   calling the manager's `SetEnvironment` or `Reload`; and any command naming `systemd/user` (also with a
   doubled separator), the manager's directory under `/run/user/<uid>/systemd` (the uid spelled in any way,
-  `$(id -u)` too) or `$XDG_RUNTIME_DIR/systemd` (pi also with a brace or a quote before the slash,
-  `"$XDG_RUNTIME_DIR"/systemd`, issue #754), or `environment.d`. As
+  `$(id -u)` too) or `$XDG_RUNTIME_DIR/systemd` (also with a brace or a quote before the slash,
+  `"$XDG_RUNTIME_DIR"/systemd`: Claude Code by its glob, pi by its pattern, issue #754), or `environment.d`. As
   file-tool calls, both refuse an edit or a write under the whole of `~/.config/systemd/` (not `user/` alone:
   `user.conf`, `user.conf.d/` and `user.control/` sit beside it), `~/.local/share/systemd/`, `/run/user/`
   and `/var/run/user/` (`/var/run` is a symlink to `/run`, and both checks compare spellings), and
