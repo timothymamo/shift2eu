@@ -3765,7 +3765,8 @@ const makeRunBound = 2 * time.Minute
 func makeEnv(t *testing.T, extra map[string]string) map[string]string {
 	t.Helper()
 
-	workspaceRepo := filepath.Join(newSandboxRoot(t), "ws", "shift2eu")
+	root := newSandboxRoot(t)
+	workspaceRepo := filepath.Join(root, "ws", "shift2eu")
 
 	if err := os.MkdirAll(workspaceRepo, 0o700); err != nil {
 		t.Fatalf("create %s: %v", workspaceRepo, err)
@@ -3775,6 +3776,11 @@ func makeEnv(t *testing.T, extra map[string]string) map[string]string {
 		"PATH":           "/usr/local/bin:/usr/bin:/bin",
 		"HOME":           t.TempDir(),
 		"WORKSPACE_REPO": workspaceRepo,
+		// The telemetry switch make deck-restart runs: a file inside this sandbox that no test writes, never the
+		// copy the machine the tests run on may hold installed, so no run of this environment runs one (issue #766).
+		// It is the same path the sandbox's own environment names (telemetrySwitchSandboxPath), so the two layouts
+		// cannot drift apart.
+		telemetrySwitchMakeVar: telemetrySwitchSandboxPath(root),
 	}
 
 	for name, value := range extra {
