@@ -1421,7 +1421,7 @@ provision:
       #
       # Usage: notify.sh queue pr <n> <text>                   a PR waiting to be merged, in at most six words
       #        notify.sh queue decision <n> <pr|issue> <text>  a decision on PR or issue <n>, in one short sentence
-      #        notify.sh queue blocker <text>                  a blocker, sent within five minutes, 10:00 to 18:00
+      #        notify.sh queue blocker <text>                  a blocker: next tick 10:00 to before 18:00, else next slot
       #        notify.sh queue restart-ready                   "Ready for restart", sent like a blocker
       #        notify.sh resolve pr <n> | resolve decision <n> <pr|issue>   remove that entry (none there: no error)
       #        notify.sh send                  what the timer runs: send what is due at this tick
@@ -1531,18 +1531,26 @@ provision:
         fi
       }
 
-      # lock takes the lock directory, waiting up to 30 seconds (a send holds it for at most a few of curl's 20), and
-      # clears a lock more than five minutes old, which a killed run left behind.
+      # lock takes the lock directory, waiting up to 90 seconds: a send holds it for up to three posts at curl's
+      # --max-time 20, 60 seconds, plus the queue's rewrite, so a queue or resolve outwaits the longest send. A lock
+      # more than five minutes old is what a killed run left behind; a waiter clears it by moving it into a directory
+      # of its own and removing it there, so when two waiters find the same stale lock only the one whose move
+      # succeeds removes anything, and the other, finding no lock to move, tries mkdir again - it never removes the
+      # fresh lock the first one then took.
       lock() {
         mkdir -p "${state_dir}" || return 1
         tries=0
         until mkdir "${lock_dir}" 2>/dev/null; do
           if [ -n "$(find "${lock_dir}" -maxdepth 0 -type d -mmin +5 2>/dev/null)" ]; then
-            rmdir "${lock_dir}" 2>/dev/null
+            stale="$(mktemp -d "${state_dir}/.lock.stale.XXXXXX")" || return 1
+            if mv "${lock_dir}" "${stale}/lock" 2>/dev/null; then
+              rmdir "${stale}/lock" 2>/dev/null
+            fi
+            rmdir "${stale}" 2>/dev/null
             continue
           fi
           tries=$((tries + 1))
-          [ "${tries}" -lt 30 ] || return 1
+          [ "${tries}" -lt 90 ] || return 1
           sleep 1
         done
         locked=1

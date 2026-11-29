@@ -217,6 +217,8 @@ call of the installed notifier at each of these, the text in the shape shown:
 - While notifications are off the notifier queues nothing and says so on stderr: that is no error, and
   the switch is the maintainer's (`notify.sh on`, `off`, `status`). Never turn it on or off, never run
   `send` or `test`, and never read the notifier's files.
+- On exit 1 from `queue` or `resolve` (the notifier's lock stayed taken), call it again once, a minute
+  later.
 - The queue and resolve calls are all: the VM's timer sends. Units never notify.
 
 ## Restart and rebuild
