@@ -258,6 +258,8 @@ cell says "(boot volume not included)" and the estimate is the plan alone. A res
 "not estimated" and why: no fit, a usage-priced category (functions and queues), size unknown, no
 plan large enough, not offered in the region, or no price in the region. It is counted, never priced
 at €0.
+`shop-log-search` asks for 80 GiB a node, resized from 100 GiB to fit the storage UpCloud's
+OpenSearch plans include; above it UpCloud reports "not estimated: no storage price" in the region.
 [Assess an inventory](assess.md#read-the-estimate) explains every rule.
 
 Where several offerings fit equally well, the others are named as a tie:
