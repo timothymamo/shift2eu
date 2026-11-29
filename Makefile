@@ -1098,7 +1098,8 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # only lines a merge keeps). A plain line is read from the line start only (^GITHUB_TOKEN=), so a kept line whose
 # value spells abc/GITHUB_TOKEN=y is never named, as no removal may be claimed that did not happen (issue #746).
 # Every other line is dropped by both modes, so it is read broadly: the name anywhere after the line start or a
-# character no name holds, then white space and an = (`GITHUB_TOKEN = x`, a leading tab, `declare -rx GH_TOKEN=x`,
+# character no name holds, then an optional subscript, white space and an = or += (`GITHUB_TOKEN = x`,
+# `GH_TOKEN+=x`, `GH_TOKEN[0]=x`, a leading tab, `declare -rx GH_TOKEN=x`,
 # `typeset -x`, `export A=1 GH_TOKEN=x`, `export --`, `X=1 GITHUB_TOKEN=x`, `local`), never MY_GITHUB_TOKEN: no
 # fixed list of prefixes can follow every shape a shell or a hand edit writes, and the read prints only the
 # literal names of github_token_names, never a piece of the line, and every one a line assigns (export
@@ -1114,9 +1115,12 @@ vm-env-check: ## Check the VM_ENV credentials on the host, as vm-env and vm-crea
 # declaration prefix: white space, then at most one export, declare, typeset, readonly or local with its
 # options, then the name (export OP_X=..., an indented OP_X=..., declare -rx OP_X=..., typeset -x OP_X=...,
 # readonly OP_X=..., OP_X = ...), as an OP_ name is no literal of a fixed list and any other text may be a
-# value, a line of a value that spans lines (X="first, then -OP_abc="), whose fragment must never reach the
-# output. Every other dropped line that spells an OP_ assignment anywhere (export A=1 OP_X=y, A=1 OP_X=y,
-# OP_X+=y, such a continuation line) sets a nameless marker (vm-env-op-suspect), and the host prints the
+# value, a line of a value that spans lines (X="first, then -OP_abc="), whose fragment from inside the line
+# must never reach the output. A line of a multi-line value that itself begins like an OP_ assignment
+# (optionally behind a declaration word) is named like one, as no reader can tell it from a real assignment;
+# the printed text is limited to OP_[A-Za-z0-9_]*, and vm-env itself never writes such a file. Every other
+# dropped line that spells an OP_ assignment anywhere (export A=1 OP_X=y, A=1 OP_X=y, OP_X+=y, OP_X[0]=y,
+# such a continuation line) sets a nameless marker (vm-env-op-suspect), and the host prints the
 # rotate warning once without a name, unless a named one already gave it; no part of the line is shown. The
 # values travel on standard input, never on a
 # command line (only the mode does), and the file is written to a temporary file beside daemon.env and moved
@@ -1171,13 +1175,13 @@ vm-env: vm-env-check ## Copy the VM_ENV credentials from your shell into the VM 
 			plain=$$(grep -a -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			other=$$(grep -a -v -E "$$safe" "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			found=$$(printf "%s\n" "$$plain" | sed -n -E "s/^($(github_token_names))=.*/\1/p" && \
-				printf "%s\n" "$$other" | grep -a -o -E "(^|[^A-Za-z0-9_])($(github_token_names))[[:space:]]*=" | \
-					sed -n -E "s/^[^A-Za-z0-9_]?($(github_token_names))[[:space:]]*=\$$/\1/p") || exit 1; \
+				printf "%s\n" "$$other" | grep -a -o -E "(^|[^A-Za-z0-9_])($(github_token_names))(\[[^]]*\])?[[:space:]]*\+?=" | \
+					sed -n -E "s/^[^A-Za-z0-9_]?($(github_token_names))(\[[^]]*\])?[[:space:]]*\+?=\$$/\1/p") || exit 1; \
 			removed=$$(printf "%s\n" "$$found" | sort -u | paste -sd " " -) || exit 1; \
 			opfound=$$(printf "%s\n" "$$plain" | sed -n -E "s/^(OP_[A-Za-z0-9_]*)=.*/\1/p" && \
 				printf "%s\n" "$$other" | sed -n -E "s/^[[:space:]]*((export|declare|typeset|readonly|local)([[:space:]]+-[A-Za-z-]*)*[[:space:]]+)?(OP_[A-Za-z0-9_]*)[[:space:]]*=.*/\4/p") || exit 1; \
 			opremoved=$$(printf "%s\n" "$$opfound" | sort -u | paste -sd " " -) || exit 1; \
-			if printf "%s\n" "$$other" | grep -a -q -E "(^|[^A-Za-z0-9_])OP_[A-Za-z0-9_]*[[:space:]]*\+?="; then opsuspect=1; fi; fi && \
+			if printf "%s\n" "$$other" | grep -a -q -E "(^|[^A-Za-z0-9_])OP_[A-Za-z0-9_]*(\[[^]]*\])?[[:space:]]*\+?="; then opsuspect=1; fi; fi && \
 		dropped=0 && kept= && if [ "$$1" = merge ] && [ -f "$$f" ]; then \
 			total=$$(grep -a -c . "$$f") || [ "$$?" -eq 1 ] || unreadable; \
 			nplain=$$(printf "%s" "$$plain" | grep -a -c .) || [ "$$?" -eq 1 ] || exit 1; \

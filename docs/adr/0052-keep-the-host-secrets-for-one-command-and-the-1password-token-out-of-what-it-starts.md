@@ -179,12 +179,16 @@ the switch on the host) are milestone 2.
   which the script mints with.
 - The merge's warning reads an `OP_` name only behind a declaration prefix that never reaches into a value
   (white space, at most one `export`, `declare`, `typeset`, `readonly` or `local` with its options, then the
-  name), so it names the `OP_` lines a plain file or a shell writes, and never a fragment of a value, kept or
-  dropped (a line of a value that spans lines, `-OP_abc="`, is not named). Every other dropped line that
-  spells an `OP_` assignment anywhere (`export A=1 OP_X=y`, `A=1 OP_X=y`, `OP_X+=y`) still gets the rotate
-  warning, once and without a name; no part of the line is shown.
+  name), so it names the `OP_` lines a plain file or a shell writes, and no fragment from inside a value,
+  kept or dropped (a line of a value that spans lines, `-OP_abc="`, is not named). A line of a multi-line
+  value that itself begins like an `OP_` assignment (optionally behind a declaration word) is named like
+  one, as no reader can tell it from a real assignment; the printed text is limited to `OP_[A-Za-z0-9_]*`,
+  and `vm-env` itself never writes such a file. Every other dropped line that spells an `OP_` assignment
+  anywhere (`export A=1 OP_X=y`, `A=1 OP_X=y`, `OP_X+=y`, `OP_X[0]=y`) still gets the rotate warning, once
+  and without a name; no part of the line is shown.
 - A GitHub token's name is a fixed literal, so it is read anywhere on a dropped line, every one the line
-  assigns (`export GITHUB_TOKEN=a GH_TOKEN=b` names both). The line of a hand-edited value that spans lines,
+  assigns (`export GITHUB_TOKEN=a GH_TOKEN=b` names both), also appended to or subscripted
+  (`GH_TOKEN+=x`, `GH_TOKEN[0]=x`), printing only the literal name. The line of a hand-edited value that spans lines,
   or a comment line (`# GITHUB_TOKEN=...`), may therefore still be named: no value is printed, and a removal
   may be claimed for a variable never set, the safe direction.
 - `VM_START_ENV` names the two default credentials literally and must stay in step with `VM_ENV`'s default.
