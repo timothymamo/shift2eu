@@ -60,6 +60,9 @@ var hostTargets = []string{
 	"vm-init",
 	"vm-shell",
 	"vm-stop",
+	// The Collector's ingest key, which only the maintainer holds (PRD #646 decision 5): the recipe reads
+	// HONEYCOMB_API_KEY from the Mac's shell and writes it over limactl's standard input, so it runs on the Mac.
+	"vm-telemetry-key",
 	"vm-up",
 }
 

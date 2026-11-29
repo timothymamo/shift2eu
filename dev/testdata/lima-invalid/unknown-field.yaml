@@ -21,6 +21,17 @@ disk: 40GiB
 # Deliberately empty: host mounts come only from `--mount-only` in the Makefile.
 mounts: []
 
+# The local OpenTelemetry Collector's receiver, 127.0.0.1:4318 (PRD #646 decision 9, ADR 0053), stays inside the VM:
+# Lima forwards every TCP port a guest process listens on at 127.0.0.1 to the Mac's 127.0.0.1, so without this rule
+# any process on the Mac could push data through the Collector with the maintainer's Honeycomb key. Lima checks
+# the rules in order until the first one matches and appends its default rule (127.0.0.1, every port, forwarded)
+# after these, so this first rule ignores port 4318 alone and every other port is forwarded as before. Only the
+# optional milestone 4 (the Mac's own metrics through the VM's Collector) may lift it.
+portForwards:
+  - guestPort: 4318
+    proto: any
+    ignore: true
+
 # Lima's own containerd stays off: the provisioning below installs a rootless containerd and BuildKit
 # (nerdctl-full) at a version pinned here rather than the one the host's Lima bundles. Nothing rootful:
 # no root daemon, no docker group, no socket the VM user can use to become root
@@ -78,6 +89,17 @@ param:
   shellcheckSha256Amd64: "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6"
   # renovate: datasource=github-release-attachments depName=koalaman/shellcheck digestVersion=v0.11.0
   shellcheckSha256Arm64: "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc"
+  # otelcol-contrib, the local OpenTelemetry Collector that holds the Honeycomb ingest key and trims what the
+  # deck and the agents send before it leaves the VM (PRD #646 decisions 2 and 10, ADR 0053). Pinned to a
+  # release at least two weeks old when it was chosen; Renovate moves the version and both digests together.
+  # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-collector-releases
+  otelcolContribVersion: "v0.165.0"
+  # SHA-256 of otelcol-contrib_<version without v>_linux_<arch>.tar.gz, per architecture, as the release's own
+  # <asset>.sha256 files publish them; checked as the gh digests are, a digest left behind fails provisioning.
+  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.165.0
+  otelcolContribSha256Amd64: "bd6e73d94bf3359ad6fac25529a8ee308adb9b0b8a0e8af034ed3891fbe5aa33"
+  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.165.0
+  otelcolContribSha256Arm64: "376420729c862230807bc89811d07d10031eaeca3f6481fe371a2bdcefd2c8fa"
   # crane resolves a tag to its digest without pulling the image (docs/guide/verify-releases.md).
   # renovate: datasource=go depName=github.com/google/go-containerregistry
   craneVersion: "v0.22.1"
@@ -996,8 +1018,8 @@ provision:
        * - a bash call whose command matches any pattern of ../deny-env-printing.json;
        * - a file-tool call (read, grep, find, ls, edit, write) whose path, normalised as pi normalises it (a
        *   leading `@`, a `file://` URL, Unicode spaces, `~`, `..`) and resolved against the working directory,
-       *   is /proc, ~/.config/dot-agent-deck or ~/.config/shift2eu (the agents App's token folder, issue #662)
-       *   or lies under one of them, or whose path, glob or pattern names the deck's file of keys, daemon.env,
+       *   is /proc, ~/.config/dot-agent-deck, ~/.config/shift2eu (the agents App's token folder, issue #662) or
+       *   /etc/shift2eu (the local Collector's key file, PRD #646) or lies under one of them, or whose path, glob or pattern names the deck's file of keys, daemon.env,
        *   or its directory, or whose path names the App's folder; a grep or find pattern or glob naming the App's
        *   folder or files (agents-app-*) is allowed, since a pattern is text the walk looks for, a glob only
        *   filters the names the walk reports, and the walk's path is checked (issue #691);
@@ -1092,6 +1114,14 @@ provision:
       // The folder's spellings a path names (`.config//shift2eu`, `.config/./shift2eu`), as the list refuses them
       // in a bash command. `~/.local/state/shift2eu` and a checkout named shift2eu are not it.
       const appTokenDirectorySpelling = /\.config[/.]*\/shift2eu\b/;
+
+      // The folder in the VM that holds the local OpenTelemetry Collector's key file, otelcol.env, the Honeycomb
+      // ingest key the Collector's EnvironmentFile= reads (PRD #646 decision 5, M1.5): refused whole, by resolved
+      // path and as an ancestor of a grep or find, as /proc is. Its configuration otelcol.yaml lies there too and holds
+      // no value, but its copy in the repository, dev/otelcol.yaml, is the one to read.
+      const collectorKeyDirectory = "/etc/shift2eu";
+
+      const collectorKeyReason = `Refused: ${collectorKeyDirectory} holds the Collector's key file otelcol.env, the Honeycomb ingest key; never read it or search under it or above it. Read dev/otelcol.yaml in the repository instead (CLAUDE.md, rule 3, PRD #646).`;
 
       // The Unicode spaces pi maps to a plain space before it reads a path: U+00A0, U+2000 to U+200A, U+202F,
       // U+205F and U+3000. The class is built from their code points so that this file holds only ASCII.
@@ -1223,6 +1253,10 @@ provision:
       							return { block: true, reason: procReason };
       						}
 
+      						if (under(absolute, collectorKeyDirectory)) {
+      							return { block: true, reason: collectorKeyReason };
+      						}
+
       						// A grep or find rooted at an ancestor walks into the refused directory.
       						if (recursiveTools.has(event.toolName)) {
       							if (under(keyDirectory, absolute)) {
@@ -1235,6 +1269,10 @@ provision:
 
       							if (under("/proc", absolute)) {
       								return { block: true, reason: procReason };
+      							}
+
+      							if (under(collectorKeyDirectory, absolute)) {
+      								return { block: true, reason: collectorKeyReason };
       							}
       						}
       					} else if (value.includes("/proc")) {
@@ -1252,7 +1290,7 @@ provision:
       PIDENYEXT
         cat >"${tmp}/deny-env-printing.json" <<'PIDENYLIST'
       {
-        "reason": "Refused: this command prints the environment, or a value of it, which holds the agents' API keys. Never print the environment (env, printenv, set, export -p, declare -p, compgen -v, ps e, make -p, /proc, a $..._KEY or $..._TOKEN expansion, an interpreter's environ), never run op, the CLI of the store the host's secrets live in, and never read daemon.env, anything under ~/.config/dot-agent-deck or anything under ~/.config/shift2eu, the folder of the App token file agents-app-token, never name that file or agents-app-identity, never name the notifier's folder shift2eu-notify or its key file telegram.env, never name or clear the tester's marker SHIFT2EU_PI_TESTER, which keeps the agents' keys out of its login shells, and never start a command with a cleared or fresh environment (env -i, env -, exec -c, sudo -i, su -l, su -), which drops the marker; CLAUDE.md, rule 3. A command that names SHIFT2EU_PI_TESTER is refused even as text: search with the grep tool and commit with git commit -F. Your scratch directory is .scratch/ in your worktree; there is nothing you need from the environment. Search files with the grep tool, not a bash grep. Do not look for another way to read it: stop and report through dot-agent-deck work-done if the task cannot go on without it.",
+        "reason": "Refused: this command prints the environment, or a value of it, which holds the agents' API keys. Never print the environment (env, printenv, set, export -p, declare -p, compgen -v, ps e, make -p, /proc, a $..._KEY or $..._TOKEN expansion, an interpreter's environ), never run op, the CLI of the store the host's secrets live in, and never read daemon.env, anything under ~/.config/dot-agent-deck or anything under ~/.config/shift2eu, the folder of the App token file agents-app-token, never name that file or agents-app-identity, never name the notifier's folder shift2eu-notify or its key file telegram.env, never read the Collector's key file /etc/shift2eu/otelcol.env or anything under /etc/shift2eu, never run a sudo on a command that names /etc/shift2eu or a path naming shift2e, expand $HONEYCOMB..., or run otelcol's print-config, which can print the ingest key, or a systemctl show of otelcol, refused as a precaution (it prints only the EnvironmentFiles= path, not the values), never name or clear the tester's marker SHIFT2EU_PI_TESTER, which keeps the agents' keys out of its login shells, and never start a command with a cleared or fresh environment (env -i, env -, exec -c, sudo -i, su -l, su -), which drops the marker; CLAUDE.md, rule 3. A command that names SHIFT2EU_PI_TESTER is refused even as text: search with the grep tool and commit with git commit -F. Your scratch directory is .scratch/ in your worktree; there is nothing you need from the environment. Search files with the grep tool, not a bash grep. Do not look for another way to read it: stop and report through dot-agent-deck work-done if the task cannot go on without it.",
         "patterns": [
           "(^|[\\n;&|()`{'\"])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?env([ \\t]+(-[uC][ \\t]+[^\\s;&|()<>`]+|--(unset|chdir)[ \\t]+[^\\s;&|()<>`]+|-\\S+|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,8}[ \\t]*($|[0-9]+[<>]|[\\n;&|()<>`}'\"])",
           "(^|[\\n;&|()`{'\"])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?printenv($|[\\s;&|()<>`}'\"])",
@@ -1270,6 +1308,14 @@ provision:
           "telegram\\.env",
           "shift2eu-notify",
           "SHIFT2EU_PI_TESTER",
+          "\\b(cat|less|more|head|tail|grep|egrep|fgrep|rg|sudo|od|xxd|hexdump|strings|base64|nl|tac|sed|awk|cp|dd|diff|cmp|sort|uniq|cut|paste|wc|tee|vi|vim|nano|view)\\b[^\\n;&|]*/etc/+shift2eu/+otelcol\\.env",
+          "<[ \\t]*/etc/+shift2eu/",
+          "\\bsudo\\b[^\\n]*/etc/+shift2eu",
+          "/etc/+shift2eu[^\\n]*\\bsudo\\b",
+          "\\bsudo\\b[^\\n]*shift2e",
+          "\\$\\{?HONEYCOMB",
+          "\\botelcol[^\\n;&|]*[ \\t]print-config\\b",
+          "\\bsystemctl\\b[^\\n;&|]*[ \\t]show\\b[^\\n;&|]*otelcol",
           "\\benv([ \\t]+(-[uCS][ \\t]+[^-\\s]\\S*|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}[ \\t]+(-[A-Za-z]*i|--ignore-environment|-($|[\\s;&|()<>`]))",
           "(^|[\\n;&|()`{'\"])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?exec([ \\t]+-[A-Za-z]+([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,3}[ \\t]+-[A-Za-z]*c",
           "\\bsudo([ \\t]+-\\S*([ \\t]+[^-\\s]\\S*)?){0,4}[ \\t]+(-[A-Za-z]*i|--login)",
@@ -1684,6 +1730,630 @@ provision:
         done
       )
 
+      # The local OpenTelemetry Collector (PRD #646 milestone 1, ADR 0053): otelcol-contrib's release archive,
+      # pinned by its SHA-256 above and checked before it is extracted, root-owned in /usr/local/bin like gh.
+      # After the digest, the pinned cosign installed above checks the release's keyless signature: the
+      # archive's sigstore bundle must name the release workflow base-release.yaml of
+      # open-telemetry/opentelemetry-collector-releases at the pinned version's tag, so the archive is the one
+      # that release built and not only the one whose digest was pinned. The identity follows the version
+      # param, so a Renovate bump keeps it exact; HOME and the TUF cache stay under ${tmp}, as above.
+      if ! /usr/local/bin/otelcol-contrib --version 2>/dev/null | grep -q " ${PARAM_otelcolContribVersion#v}\$"; then
+        (
+          name="otelcol-contrib_${PARAM_otelcolContribVersion#v}_linux_${arch}"
+          base="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/${PARAM_otelcolContribVersion}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "${tmp}"' EXIT
+          curl -fsSL -o "${tmp}/${name}.tar.gz" "${base}/${name}.tar.gz"
+          curl -fsSL -o "${tmp}/${name}.tar.gz.sigstore.json" "${base}/${name}.tar.gz.sigstore.json"
+          check_pinned_sha256 "${tmp}/${name}.tar.gz" otelcolContribSha256 \
+            "${PARAM_otelcolContribSha256Amd64}" "${PARAM_otelcolContribSha256Arm64}"
+          mkdir -m 0700 "${tmp}/home" "${tmp}/sigstore"
+          if ! HOME="${tmp}/home" TUF_ROOT="${tmp}/sigstore" /usr/local/bin/cosign verify-blob \
+            --bundle "${tmp}/${name}.tar.gz.sigstore.json" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/${PARAM_otelcolContribVersion}" \
+            "${tmp}/${name}.tar.gz"; then
+            echo >&2 "otelcol-contrib ${PARAM_otelcolContribVersion}: ${name}.tar.gz is not signed by the release workflow of open-telemetry/opentelemetry-collector-releases. Not installed."
+            exit 1
+          fi
+          mkdir "${tmp}/x"
+          tar -C "${tmp}/x" --no-same-owner -xzf "${tmp}/${name}.tar.gz"
+          install -o root -g root -m 0755 "${tmp}/x/otelcol-contrib" /usr/local/bin/otelcol-contrib
+        )
+      fi
+
+      # The Collector runs as its own system account, never as the VM user, whose files and environment every
+      # agent shares (decision 2): no home, no login shell. The key file is root:otelcol, mode 0640, and only
+      # make vm-telemetry-key writes it; provisioning leaves it absent, so the unit's ConditionPathExists= keeps
+      # the Collector stopped and the switch keeps the deck's drop-in away (decision 4, M1.1). The configuration
+      # and the switch are root-owned copies of dev/otelcol.yaml and dev/telemetry-switch.sh, rewritten from the
+      # template on every boot; keep the text between the OTELCOLCONFIG and TELEMETRYSWITCH lines identical to
+      # those two files, which the tests read and run. The unit is enabled, so a VM that boots with the key file
+      # in place starts the Collector; the user step below runs the installed switch.
+      id -u otelcol >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin otelcol
+      (
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "${tmp}"' EXIT
+        cat >"${tmp}/otelcol.yaml" <<'OTELCOLCONFIG'
+      {
+        "receivers": {
+          "otlp": {
+            "protocols": {
+              "http": {
+                "endpoint": "127.0.0.1:4318"
+              }
+            }
+          }
+        },
+        "processors": {
+          "memory_limiter": {
+            "check_interval": "1s",
+            "limit_mib": 256,
+            "spike_limit_mib": 64
+          },
+          "resource/trim": {
+            "attributes": [
+              {"key": "user.email", "action": "delete"},
+              {"key": "user.account_uuid", "action": "delete"},
+              {"key": "user.account_id", "action": "delete"},
+              {"key": "organization.id", "action": "delete"},
+              {"key": "user.id", "action": "delete"},
+              {"key": "prompt", "action": "delete"},
+              {"key": "prompt_text", "action": "delete"},
+              {"key": "response", "action": "delete"},
+              {"key": "tool_parameters", "action": "delete"},
+              {"key": "tool_input", "action": "delete"},
+              {"key": "error", "action": "delete"},
+              {"key": "body", "action": "delete"},
+              {"key": "exception.stacktrace", "action": "delete"},
+              {"key": "exception.message", "action": "delete"},
+              {"key": "process.command_args", "action": "delete"},
+              {"key": "process.command_line", "action": "delete"},
+              {"key": "process.command", "action": "delete"},
+              {"key": "process.executable.path", "action": "delete"},
+              {"key": "process.owner", "action": "delete"},
+              {"key": "user.name", "action": "delete"},
+              {"key": "host.id", "action": "delete"},
+              {"key": "host.ip", "action": "delete"},
+              {"key": "host.mac", "action": "delete"},
+              {"key": "gen_ai.input.messages", "action": "delete"},
+              {"key": "gen_ai.output.messages", "action": "delete"},
+              {"key": "gen_ai.system_instructions", "action": "delete"},
+              {"key": "gen_ai.prompt", "action": "delete"},
+              {"key": "gen_ai.completion", "action": "delete"},
+              {"key": "host.name", "value": "vm-shift2eu", "action": "upsert"},
+              {"key": "deployment.environment.name", "value": "agents", "action": "upsert"}
+            ]
+          },
+          "transform/trim": {
+            "error_mode": "ignore",
+            "trace_statements": [
+              {
+                "context": "resource",
+                "statements": [
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "scope",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "span",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "set(status.message, \"\")"
+                ]
+              },
+              {
+                "context": "spanevent",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              }
+            ],
+            "metric_statements": [
+              {
+                "context": "resource",
+                "statements": [
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "scope",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "datapoint",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              }
+            ],
+            "log_statements": [
+              {
+                "context": "resource",
+                "statements": [
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "scope",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "log",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_pattern(body, \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_pattern(body, \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              }
+            ]
+          },
+          "batch": {
+            "timeout": "5s",
+            "send_batch_size": 8192,
+            "send_batch_max_size": 8192
+          }
+        },
+        "exporters": {
+          "otlp_http/honeycomb": {
+            "endpoint": "https://api.eu1.honeycomb.io",
+            "headers": {
+              "x-honeycomb-team": "${env:HONEYCOMB_API_KEY}"
+            }
+          }
+        },
+        "service": {
+          "telemetry": {
+            "logs": {
+              "level": "info"
+            },
+            "metrics": {
+              "level": "none"
+            }
+          },
+          "pipelines": {
+            "traces": {
+              "receivers": ["otlp"],
+              "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+              "exporters": ["otlp_http/honeycomb"]
+            },
+            "metrics": {
+              "receivers": ["otlp"],
+              "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+              "exporters": ["otlp_http/honeycomb"]
+            },
+            "logs": {
+              "receivers": ["otlp"],
+              "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+              "exporters": ["otlp_http/honeycomb"]
+            }
+          }
+        }
+      }
+      OTELCOLCONFIG
+        cat >"${tmp}/telemetry-switch.sh" <<'TELEMETRYSWITCH'
+      #!/bin/sh
+      # The telemetry switch of the Lima VM (PRD #646 milestone 1, decision 4, ADR 0053). dev/lima.yaml installs a
+      # copy of this file, root-owned, as /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; the user step of the
+      # provisioning and make deck-restart run that copy, as the VM user (not under sudo: it writes the VM user's
+      # drop-in and talks to the VM user's systemd manager). One switch, the Collector's key file:
+      #
+      #   - the key file is there: ask the Collector's own binary to validate its configuration (as the VM user, not
+      #     under sudo: the configuration is world-readable and holds no value, and the key's ${env:...} reference
+      #     stays unset, which validate accepts), then start (or restart) the system service otelcol through sudo,
+      #     wait a moment and ask systemd whether it still runs, then write the deck daemon's drop-in
+      #     telemetry.conf, which points the daemon - and so every agent it starts and Claude Code's and pi's own
+      #     telemetry - at the local Collector, and ask the user manager to reload. A configuration validate refuses
+      #     fails the switch before any restart, with validate's own error and one line naming the configuration; a
+      #     Collector that did not come up (a bad key file) fails it after the restart and names the journal. Both
+      #     stop otelcol, so Restart=on-failure does not start it again every RestartSec, and remove the drop-in, so
+      #     no OTEL_* reaches the agents with nothing behind the loopback address;
+      #   - the key file is gone: stop otelcol, remove telemetry.conf, and ask the user manager to reload, so the
+      #     daemon and the agents start with no OTEL_* variable at all and nothing leaves the VM.
+      #
+      # The daemon reads its environment once, so the change reaches it at its next restart: make deck-restart
+      # restarts it right after this script. The switch only tests that the key file exists; it never reads it
+      # (the VM user cannot: it is root:otelcol, mode 0640), and the drop-in holds no key, no header and no
+      # content switch: the Collector adds the key to what it exports, from its own EnvironmentFile=.
+      #
+      # Five variables move its paths and its wait, for the tests (test/devenv/telemetryswitch_test.go):
+      #   SHIFT2EU_OTELCOL_ENV           the key file (default /etc/shift2eu/otelcol.env)
+      #   SHIFT2EU_OTELCOL_BIN           the Collector's binary (default /usr/local/bin/otelcol-contrib)
+      #   SHIFT2EU_OTELCOL_CONFIG        the Collector's configuration (default /etc/shift2eu/otelcol.yaml)
+      #   SHIFT2EU_TELEMETRY_DROPIN_DIR  the daemon's drop-in folder (default ~/.config/systemd/user/dot-agent-deck.service.d)
+      #   SHIFT2EU_OTELCOL_WAIT          seconds to wait after the restart before asking systemd (default 3, 0 = no wait):
+      #                                  a Collector that refuses its configuration exits within that time, and
+      #                                  Type=simple reports a restart as done as soon as the process is started
+      set -eu
+
+      key_file="${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}"
+      otelcol_bin="${SHIFT2EU_OTELCOL_BIN:-/usr/local/bin/otelcol-contrib}"
+      otelcol_config="${SHIFT2EU_OTELCOL_CONFIG:-/etc/shift2eu/otelcol.yaml}"
+      dropin_dir="${SHIFT2EU_TELEMETRY_DROPIN_DIR:-${HOME:?HOME is not set}/.config/systemd/user/dot-agent-deck.service.d}"
+      dropin="${dropin_dir}/telemetry.conf"
+      wait_seconds="${SHIFT2EU_OTELCOL_WAIT:-3}"
+      case "${wait_seconds}" in
+        '' | *[!0-9]*)
+          echo "telemetry-switch: SHIFT2EU_OTELCOL_WAIT=${wait_seconds} is no whole number of seconds" >&2
+          exit 2
+          ;;
+      esac
+
+      # reload asks the VM user's systemd manager to read the daemon's drop-ins again. A manager not reachable yet
+      # (the first boot's provisioning) reads them when it starts, and make deck-restart reloads again before its
+      # restart, so a failure here is reported and is no reason to stop.
+      reload() {
+        if ! systemctl --user daemon-reload; then
+          echo "telemetry-switch: the user manager did not reload; make deck-restart reloads it before the deck's restart" >&2
+        fi
+      }
+
+      # fail_off removes the drop-in a Collector that is not running would leave behind, so the deck's next restart
+      # starts the agents with no OTEL_* variable, and stops the switch with one line: $1 says what failed and
+      # where to look.
+      fail_off() {
+        if [ -e "${dropin}" ]; then
+          rm -f "${dropin}"
+          reload
+        fi
+        echo "telemetry-switch: $1; the deck's drop-in is removed, so telemetry stays off" >&2
+        exit 1
+      }
+
+      if [ -f "${key_file}" ]; then
+        # A Collector that failed is stopped before the switch fails (a failed stop changes nothing), so a
+        # configuration it refuses does not crash-loop under Restart=on-failure: one a unit of an earlier run
+        # still runs, or one it left failed.
+        #
+        # validate reads the configuration and builds every component's settings without starting any, so it
+        # sends nothing. The VM user has no HONEYCOMB_API_KEY: the env provider resolves an unset variable to an
+        # empty value with a warning, not an error (opentelemetry-collector's confmap/provider/envprovider), so
+        # the missing key alone does not fail it, and its errors can hold no key value. Its own error goes to
+        # standard error as it is.
+        if ! "${otelcol_bin}" validate --config "${otelcol_config}" >&2; then
+          sudo systemctl stop otelcol.service || true
+          fail_off "${otelcol_bin} did not validate ${otelcol_config} (its error is above); otelcol is not restarted"
+        fi
+        if ! sudo systemctl restart otelcol.service; then
+          sudo systemctl stop otelcol.service || true
+          fail_off "otelcol did not start (sudo journalctl -u otelcol -n 50 shows why)"
+        fi
+        if [ "${wait_seconds}" -gt 0 ]; then
+          sleep "${wait_seconds}"
+        fi
+        if ! sudo systemctl is-active --quiet otelcol.service; then
+          sudo systemctl stop otelcol.service || true
+          fail_off "otelcol started and did not stay up (sudo journalctl -u otelcol -n 50 shows why)"
+        fi
+
+        mkdir -p "${dropin_dir}"
+        tmp="$(mktemp "${dropin_dir}/.telemetry.conf.XXXXXX")"
+        trap 'rm -f "${tmp}"' EXIT
+        # The endpoint is the Collector's loopback listener and no secret; the account switch keeps Claude Code's
+        # account id out of its metrics (the Collector drops it too), and the protocol and interval are the ones
+        # the deck and Claude Code read. The deck switches Claude Code's and pi's telemetry on for each agent it
+        # starts (CLAUDE_CODE_ENABLE_TELEMETRY=1 and the OTLP exporters, pi's through its pi extension, content
+        # switches off: its docs/telemetry.md, "Agents' own telemetry"), so the drop-in only gives the endpoint.
+        printf '%s\n' \
+          '[Service]' \
+          'Environment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' \
+          'Environment=OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf' \
+          'Environment=OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false' \
+          'Environment=OTEL_METRIC_EXPORT_INTERVAL=60000' >"${tmp}"
+        if cmp -s "${tmp}" "${dropin}"; then
+          rm -f "${tmp}"
+        else
+          chmod 0644 "${tmp}"
+          mv -f "${tmp}" "${dropin}"
+        fi
+        trap - EXIT
+        reload
+        echo "telemetry-switch: on - otelcol runs and ${dropin} points the deck at http://127.0.0.1:4318"
+      else
+        if ! sudo systemctl stop otelcol.service; then
+          echo "telemetry-switch: otelcol did not stop; the deck's drop-in is removed all the same" >&2
+        fi
+
+        rm -f "${dropin}"
+        reload
+        echo "telemetry-switch: off - no key file, otelcol stopped and ${dropin} removed"
+      fi
+      TELEMETRYSWITCH
+        cat >"${tmp}/otelcol.service" <<'OTELCOLUNIT'
+      [Unit]
+      Description=shift2eu: the local OpenTelemetry Collector that sends the agents' telemetry to Honeycomb (PRD #646)
+      Documentation=https://github.com/timothymamo/shift2eu/blob/main/docs/dev-environment.md
+      After=network-online.target
+      Wants=network-online.target
+      ConditionPathExists=/etc/shift2eu/otelcol.env
+
+      [Service]
+      Type=simple
+      User=otelcol
+      Group=otelcol
+      EnvironmentFile=/etc/shift2eu/otelcol.env
+      ExecStart=/usr/local/bin/otelcol-contrib --config /etc/shift2eu/otelcol.yaml
+      Restart=on-failure
+      RestartSec=5s
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      ProtectKernelTunables=yes
+      ProtectKernelModules=yes
+      ProtectKernelLogs=yes
+      ProtectControlGroups=yes
+      ProtectClock=yes
+      ProtectHostname=yes
+      RestrictSUIDSGID=yes
+      RestrictRealtime=yes
+      RestrictNamespaces=yes
+      LockPersonality=yes
+      CapabilityBoundingSet=
+      AmbientCapabilities=
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+      SystemCallFilter=@system-service
+      SystemCallArchitectures=native
+      SystemCallErrorNumber=EPERM
+      ProtectProc=invisible
+      ProcSubset=pid
+      UMask=0077
+      MemoryMax=384M
+      Environment=GOMEMLIMIT=230MiB
+
+      [Install]
+      WantedBy=multi-user.target
+      OTELCOLUNIT
+        install -d -o root -g root -m 0755 /etc/shift2eu /usr/local/lib/shift2eu /usr/local/lib/shift2eu/telemetry
+        install -o root -g root -m 0644 "${tmp}/otelcol.yaml" /etc/shift2eu/otelcol.yaml.new
+        mv -f /etc/shift2eu/otelcol.yaml.new /etc/shift2eu/otelcol.yaml
+        install -o root -g root -m 0755 "${tmp}/telemetry-switch.sh" /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh.new
+        mv -f /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh.new /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
+        if ! cmp -s "${tmp}/otelcol.service" /etc/systemd/system/otelcol.service; then
+          install -o root -g root -m 0644 "${tmp}/otelcol.service" /etc/systemd/system/otelcol.service.new
+          mv -f /etc/systemd/system/otelcol.service.new /etc/systemd/system/otelcol.service
+          systemctl daemon-reload
+        fi
+        systemctl enable otelcol.service
+        # The Collector's own check of the configuration just installed, as its own account, without the key
+        # file's environment (the key's unset ${env:...} reference is no error to validate). A refusal is only
+        # reported here: the key file is usually absent, so nothing starts the Collector now, and the switch
+        # validates again before every start and fails there.
+        if ! runuser -u otelcol -- /usr/local/bin/otelcol-contrib validate --config /etc/shift2eu/otelcol.yaml; then
+          echo >&2 "otelcol-contrib: /etc/shift2eu/otelcol.yaml did not validate (its error is above); the telemetry switch refuses to start the Collector until dev/otelcol.yaml is fixed"
+        fi
+      )
+
       # The shellcheck release binary, pinned by its SHA-256 above, root-owned in /usr/local/bin like gh. make
       # lint runs it, and dev/actionlint.sh hands actionlint its path, failing without one.
       if ! /usr/local/bin/shellcheck --version 2>/dev/null | grep -qx "version: ${PARAM_shellcheckVersion#v}"; then
@@ -1897,6 +2567,13 @@ provision:
       # Notifications stay off until the maintainer runs notify.sh on, so the timer's sends do nothing until then.
       systemctl --user daemon-reload
       systemctl --user enable --now shift2eu-notify.timer
+
+      # The telemetry switch (PRD #646 decision 4, ADR 0053), the root-owned copy the system step installed: with
+      # /etc/shift2eu/otelcol.env in place it starts otelcol and writes the daemon's telemetry.conf drop-in, without
+      # it it stops otelcol and removes the drop-in, so a VM created or re-provisioned without the key sends
+      # nothing (M1.1). A Collector that does not start is reported, and the rest of the VM runs on.
+      /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ||
+        echo >&2 "telemetry-switch failed; see sudo journalctl -u otelcol, then run make deck-restart in the host clone"
 
 probes:
   - script: |
