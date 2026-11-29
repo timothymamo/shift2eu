@@ -187,7 +187,8 @@ func TestCatalogPlansAndPrices(t *testing.T) {
 
 	// noStoragePrice exempts an offering from the two storage-price rules alone,
 	// never from the plan rule or the price rules, and gives the reason. An entry
-	// is a finding to explain in this test, not a way past a refresh.
+	// is a finding to explain in this test and in SOURCES.md, not a way past a
+	// refresh.
 	// Redis bills no storage volume: its data lives on the node's local SSD,
 	// which the price page prices in no column, so the snapshot records no
 	// per-GiB storage price and the offering has none to cover the rule with. Its
