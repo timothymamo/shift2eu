@@ -28,7 +28,7 @@
     "systemd/+user\\b",
     "environment\\.d\\b",
     "/run/+user/+[^/\\n;&|]*/+systemd\\b",
-    "XDG_RUNTIME_DIR\\}?/+systemd\\b",
+    "XDG_RUNTIME_DIR['\"}]*/+systemd\\b",
     "dbus-update-activation-environment",
     "org\\.freedesktop\\.systemd1",
     "\\bsystemctl\\b[^\\n;&|]*[ \\t]show\\b[^\\n;&|]*otelcol",
