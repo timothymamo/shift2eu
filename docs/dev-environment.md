@@ -3857,7 +3857,27 @@ systemctl --user start go-build-cache-size.service && systemctl --user is-failed
    after ten days above them (PRD #646, "Honeycomb's free plan").
 6. Rotate the key: create a new ingest key in Honeycomb, store it as `HONEYCOMB_API_KEY` (step 2), then run
    `make vm-telemetry-key` and `make deck-restart`, check (step 4), and delete the old key in Honeycomb.
-7. Turn it all off:
+7. Turn the machine metrics alone off or on (the Collector's `hostmetrics` receiver and
+   `go-build-cache-size.timer`; the deck's spans, Claude Code's and pi's events and metrics and the per-run
+   collector keep flowing). The setting is `/etc/shift2eu/machine-metrics` in the VM, default on, and it
+   persists: a reboot, a re-provision and `make deck-restart` keep it. A configuration the Collector refuses
+   changes nothing and says so (`previous state`).
+
+```sh
+# Mac, host clone
+make vm-machine-metrics
+# PASS: "machine-metrics: on" (the default) or "machine-metrics: off"
+make vm-machine-metrics MACHINE_METRICS=off
+# PASS: "machine-metrics: off - hostmetrics removed from the Collector's metrics pipeline, go-build-cache-size.timer stopped and disabled, ..."
+make vm-machine-metrics MACHINE_METRICS=on
+# PASS: "machine-metrics: on - hostmetrics back in the Collector's metrics pipeline, go-build-cache-size.timer enabled, ..."
+
+# VM, after off
+systemctl --user is-enabled go-build-cache-size.timer
+# PASS: disabled
+```
+
+8. Turn it all off:
 
 ```sh
 # VM (make vm-shell)

@@ -371,6 +371,12 @@ after.
      `host.name=vm-shift2eu`; no mount point or device name holds a user name.
    - M3.2 A query shows the free space of `/` and the Go build cache's share of it over time (the cache's
      size from `deck.worktree.disk.usage` or a filesystem point, whichever the milestone settles).
+   - M3.3 The machine metrics (`hostmetrics` and `go-build-cache-size.timer`) turn off and on on their own,
+     with one command from the host clone, `make vm-machine-metrics MACHINE_METRICS=off` (or `on`; no value
+     shows the setting), while the deck's spans, the agents' events and metrics and the per-run collector keep
+     flowing. The setting, `/etc/shift2eu/machine-metrics` (default on), survives a reboot, a re-provision and
+     `make deck-restart`; the Collector's configuration is rendered from `dev/otelcol.yaml` per the setting and
+     validated before every restart (the maintainer's decision of 2026-11-29, PR #768, ADR 0053).
 4. [ ] **M4 (optional): the Mac host and Lima.** `otelcol-contrib` for macOS as a LaunchAgent on the Mini,
    host metrics only, sending to the VM's Collector through Lima's port forward (decision 9), so the Mac
    holds no key; Lima's processes through the `process` scraper limited to `limactl`'s names, with no

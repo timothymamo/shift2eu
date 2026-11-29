@@ -321,6 +321,29 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   and the unprivileged user deny for every other user's process; it exports only each count's protocol and
   state; `processes` reads `/proc/stat` and the `/proc/<pid>` directories it can see), and none lists
   interfaces through a netlink socket.
+
+  The machine metrics (the `hostmetrics` receiver and `go-build-cache-size.timer`) have a switch of their own,
+  so they can go off while the rest of the telemetry keeps flowing (the maintainer's decision of 2026-11-29,
+  PR #768): `make vm-machine-metrics MACHINE_METRICS=off` (or `on`; no value shows the setting) runs the
+  root-owned copy of `dev/machine-metrics.sh`, `/usr/local/lib/shift2eu/telemetry/machine-metrics.sh`, in the VM
+  as the VM user. The setting is one root-owned file, `/etc/shift2eu/machine-metrics` (0644, `on` or `off`, no
+  secret); no file is on, the default. `dev/otelcol.yaml` stays the one source of the configuration:
+  provisioning installs it unchanged as the template `/usr/local/lib/shift2eu/telemetry/otelcol.yaml`, and the
+  live `/etc/shift2eu/otelcol.yaml` is its render for the setting, where off removes `hostmetrics` from the
+  metrics pipeline's receivers and changes nothing else (the receiver's settings stay, unused). The render is one
+  `sed` on the one receivers line that names `hostmetrics`, in the same function in both scripts and the same
+  expression in provisioning, and it fails, rather than installs a configuration with the machine metrics on, when
+  the template no longer holds that line. Two hand-kept configurations, with and without `hostmetrics`, were the
+  alternative: 400 lines each, and every change to the trim would have had to be made twice, with only a test to
+  notice a drift. Every writer reads the setting and only the switch writes it: provisioning renders the live
+  configuration and enables the timer only while it is not off, and the telemetry switch renders the live
+  configuration before it validates and enables (`--now`) the timer while on and disables it while off, so a
+  reboot, a re-provision and `make deck-restart` keep the maintainer's choice. Validate guards every restart: the
+  switch validates its render as the VM user and writes nothing (setting, configuration, timer, restart) when
+  `otelcol-contrib validate` refuses it, saying the previous state keeps running; the telemetry switch validates
+  its render beside the live file before it moves it into place and restarts; and the machine-metrics switch
+  restarts `otelcol` only while the key file is there, so with telemetry off its setting waits for the next
+  telemetry switch run.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.
