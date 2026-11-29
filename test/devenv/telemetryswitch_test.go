@@ -1134,23 +1134,27 @@ func TestTelemetryContentSwitchesStayUnset(t *testing.T) {
 }
 
 // TestMakeDeckRestartRunsTheSandboxsTelemetrySwitch pins issue #766: make deck-restart runs the switch the
-// Makefile's TELEMETRY_SWITCH variable names, never the installed, root-owned copy at a path of its own. The tests
-// fake limactl, so a deck-restart run executes the VM's command on the machine the tests run on: while the recipe
-// named the installed path itself, the VM - where provisioning installs that switch - ran the real switch, whose
-// systemctl calls landed in a test that pins the reload and the restart alone, and CI, where the file is absent,
-// passed. The sandbox hands make a path inside the sandbox (baseEnv), so neither case depends on the machine any
-// more, and a test can put a switch of its own there to pin the switch branch.
+// Makefile's DECK_TELEMETRY_SWITCH variable names, never the installed, root-owned copy at a path of its own. The
+// tests fake limactl, so a deck-restart run executes the VM's command on the machine the tests run on: while the
+// recipe named the installed path itself, the VM - where provisioning installs that switch - ran the real switch,
+// whose systemctl calls landed in a test that pins the reload and the restart alone, and CI, where the file is
+// absent, passed. The sandbox hands make a path inside the sandbox (baseEnv), so neither case depends on the
+// machine any more, and a test can put a switch of its own there to pin the switch branch.
 func TestMakeDeckRestartRunsTheSandboxsTelemetrySwitch(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
 		name string
-		// writeSwitch puts the fake switch at the path TELEMETRY_SWITCH names; without it, that path holds nothing,
-		// as it does in a VM provisioned before the switch existed.
+		// writeSwitch puts the fake switch at the path DECK_TELEMETRY_SWITCH names; without it, that path holds
+		// nothing, as it does in a VM provisioned before the switch existed.
 		writeSwitch bool
 		wantSwitch  int
 	}{
 		{name: "the sandbox's switch is there", writeSwitch: true, wantSwitch: 1},
+		// Issue #766's regression case, and it overlaps TestMakeDeckRestartReloadsDropInsBeforeTheRestart on purpose:
+		// while the recipe named the installed path itself, this run was the one that ran the real switch, whose
+		// systemctl calls landed in that test's argv log, and this case passed on CI, where the installed file is
+		// absent.
 		{name: "the sandbox's switch is missing", writeSwitch: false, wantSwitch: 0},
 	}
 
@@ -1197,15 +1201,158 @@ func TestMakeDeckRestartRunsTheSandboxsTelemetrySwitch(t *testing.T) {
 				t.Errorf("make deck-restart asks the VM's user manager for %v, want %v: it runs the switch %s names and then reloads the units before it restarts dot-agent-deck.service, and the installed switch, which asks the user manager for more, never runs (issues #234 and #766)",
 					got, want, telemetrySwitchMakeVar)
 			}
+
+			// The switch runs before the reload and the restart, not after them: the daemon that comes back then has
+			// the environment the switch wrote, and every agent it starts the same (PRD #646 decision 4). The argv log
+			// holds every call of every fake in the order it ran, and no tool's own invocations alone can say which of
+			// two tools ran first, so the whole log is read (telemetryRecordedCalls).
+			if !tc.writeSwitch {
+				return
+			}
+
+			recorded := telemetryRecordedCalls(t, log)
+			switchAt := logCallAt(recorded, "telemetry-switch", nil)
+
+			if switchAt < 0 {
+				t.Errorf("make deck-restart ran no switch although the switch %s names is executable, so nothing applied the key file before the daemon restarts: the agents the restart starts then keep the OTEL_* environment the deck had before (PRD #646 decision 4, issue #766)\nargv log:\n%s",
+					telemetrySwitchMakeVar, log)
+			}
+
+			for _, then := range []struct {
+				call string
+				tool string
+				args []string
+			}{
+				{call: "systemctl --user daemon-reload", tool: "systemctl", args: []string{"--user", "daemon-reload"}},
+				{call: "systemctl --user restart dot-agent-deck.service", tool: "systemctl", args: []string{"--user", "restart", "dot-agent-deck.service"}},
+			} {
+				if at := logCallAt(recorded, then.tool, then.args); switchAt >= 0 && at >= 0 && switchAt > at {
+					t.Errorf("make deck-restart ran the switch %s names at call %d, after `%s` at call %d: the switch has to run before the reload and the restart, or the daemon and every agent it starts keep the OTEL_* environment the deck had before the key file was applied (PRD #646 decision 4, issue #766)\nargv log:\n%s",
+						telemetrySwitchMakeVar, switchAt, then.call, at, log)
+				}
+			}
 		})
+	}
+}
+
+// logCallAt returns where in the argv log the first call of tool with exactly args ran, and -1 when it never did:
+// the log holds every fake's calls in the order they ran, so a place in it is the run's own order (PRD #646
+// decision 4, issue #766).
+func logCallAt(calls []telemetryRecordedCall, tool string, args []string) int {
+	for i, call := range calls {
+		if call.tool == tool && slices.Equal(call.args, args) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// deckTelemetrySwitchMarker and deckTelemetrySwitchRule are what a refused run has to say on stderr: the variable's
+// name and the rule it broke. The recipe hands the value to the VM, which runs it as a program, so the check may
+// refuse everything that is no absolute path of the characters a path needs, and nothing else - a value of that
+// shape must still run (TestMakeDeckRestartRunsTheSandboxsTelemetrySwitch) (issue #766's review and audit).
+const (
+	deckTelemetrySwitchMarker = "invalid DECK_TELEMETRY_SWITCH"
+	deckTelemetrySwitchRule   = "a telemetry switch path is an absolute path of letters, digits and '.', '_', '-' and '/' only"
+)
+
+// invalidDeckTelemetrySwitches are the values make deck-restart may not accept, each named for what it is. The
+// value reaches the VM, which runs it as a program, and the host shell pastes it into its own command line, so a
+// value the check lets through is a command or a broken quoting the maintainer did not mean: a single quote ends the
+// host shell's own quoting, and a $(...), a backtick or a '"' is code the VM's sh runs as soon as the value stands
+// in a script. The relative name and the empty value are the two shapes the variable falls into when it is set by
+// hand, and both run something other than the switch the recipe is meant to run.
+var invalidDeckTelemetrySwitches = []struct {
+	name  string
+	value string
+}{
+	{name: "a path with a single quote", value: "/x'y"},
+	{name: "a path with a command substitution", value: "/x$(id)"},
+	{name: "a path with a backtick", value: "/x`id`"},
+	{name: "a path with a double quote", value: `/x"y`},
+	{name: "a path with a semicolon", value: "/x;id"},
+	{name: "a path with a space", value: "/a b"},
+	{name: "a relative path", value: "telemetry-switch.sh"},
+	{name: "an empty path", value: ""},
+}
+
+// TestMakeDeckRestartRefusesAnUnsafeTelemetrySwitch pins issue #766's second half: make deck-restart refuses a
+// DECK_TELEMETRY_SWITCH that is no absolute path of letters, digits and . _ - / before it runs anything, naming the
+// variable and the rule on stderr. The recipe hands the value to the VM's sh, so a value the check lets through is
+// one the maintainer meant as data and the shells may read as code: the refusal is what keeps the host shell's
+// quoting whole and puts no command substitution in the VM's script. The value is refused on make's command line,
+// which is how a maintainer sets it, and in make's environment, which is how this package's sandbox and a host's
+// direnv hand it over; a run that is refused reaches none of the fakes, so no limactl and no systemctl runs
+// (issue #766's review: the name was too generic to inherit, and the value went into shell code unchecked).
+func TestMakeDeckRestartRefusesAnUnsafeTelemetrySwitch(t *testing.T) {
+	t.Parallel()
+
+	deliveries := []struct {
+		how string
+		run func(t *testing.T, sb *sandbox, value string) (string, string, error)
+	}{
+		{
+			how: "on make's command line",
+			run: func(t *testing.T, sb *sandbox, value string) (string, string, error) {
+				t.Helper()
+
+				return runMake(t, []string{telemetrySwitchMakeVar + "=" + value, "deck-restart"}, sb.baseEnv())
+			},
+		},
+		{
+			how: "in make's environment",
+			run: func(t *testing.T, sb *sandbox, value string) (string, string, error) {
+				t.Helper()
+
+				env := sb.baseEnv()
+				env[telemetrySwitchMakeVar] = value
+
+				return runMake(t, []string{"deck-restart"}, env)
+			},
+		},
+	}
+
+	for _, bad := range invalidDeckTelemetrySwitches {
+		for _, delivery := range deliveries {
+			t.Run(bad.name+" "+delivery.how, func(t *testing.T) {
+				t.Parallel()
+
+				sb := newSandbox(t)
+				sb.useFakeSystemctl(t)
+
+				stdout, stderr, err := delivery.run(t, sb, bad.value)
+				if err == nil {
+					t.Errorf("make deck-restart with %s set %s to %s (%q) exited 0: the recipe hands the value to the VM, which runs it as a program, so a value that is no absolute path of letters, digits and . _ - / must stop the target before limactl runs - a single quote breaks the host shell's quoting of the recipe's own command line, and a $(...) or a backtick is a command the VM's sh runs (issue #766's review and audit)\nstdout: %s\nstderr: %s",
+						telemetrySwitchMakeVar, delivery.how, bad.name, bad.value, stdout, stderr)
+				}
+
+				for _, want := range []string{deckTelemetrySwitchMarker, deckTelemetrySwitchRule} {
+					if !strings.Contains(stderr, want) {
+						t.Errorf("make deck-restart with %s set %s to %s (%q) does not say %q on stderr, so a maintainer cannot tell which variable to fix nor what a telemetry switch path may hold (issue #766's review and audit)\nstdout: %s\nstderr: %s",
+							telemetrySwitchMakeVar, delivery.how, bad.name, bad.value, want, stdout, stderr)
+					}
+				}
+
+				// Every command the recipe runs goes through a fake that records it, so a log holding one is a run that
+				// reached limactl - or a systemctl - with a value the check was supposed to stop first.
+				if recorded := sb.argvLogText(t); strings.Contains(recorded, "tool=") {
+					t.Errorf("make deck-restart with %s set %s to %s (%q) ran a command although it must refuse the value first: the reload and the restart of a refused run go nowhere, and a value that reached limactl is a value in the VM (issue #766's review and audit)\nrecorded commands:\n%s",
+						telemetrySwitchMakeVar, delivery.how, bad.name, bad.value, recorded)
+				}
+			})
+		}
 	}
 }
 
 // TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart pins the other half of decision 4: make deck-restart is
 // what applies a new key file or its removal, so its recipe runs the switch in the VM before it restarts the
 // daemon (and so every agent, which must not keep an old OTEL_* environment). The recipe reaches the switch through
-// the TELEMETRY_SWITCH variable alone, whose default is the installed copy: a path written into the recipe itself
-// would be a path no test can point inside its sandbox (issue #766).
+// the DECK_TELEMETRY_SWITCH variable alone, whose default is the installed copy: a path written into the recipe itself
+// would be a path no test can point inside its sandbox (issue #766). The value reaches the VM as data, never as code:
+// the recipe hands it to the VM's sh as the positional argument the sh -c script runs as "$$1", so a value the
+// check lets through is one word of the script's argument list and never part of the text the VM's sh parses
+// (issue #766's review and audit).
 func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 	t.Parallel()
 
@@ -1222,6 +1369,27 @@ func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 	if !strings.Contains(recipe, switchRef) {
 		t.Fatalf("%s's deck-restart recipe runs no %s: the switch's path is the variable %s, whose default is the installed copy, so a test points it inside its sandbox instead of running whatever the machine it runs on has installed (PRD #646 decision 4, issue #766):\n%s",
 			makefilePath, switchRef, telemetrySwitchMakeVar, recipe)
+	}
+
+	// The value is data the VM's sh reads, not text it parses: the sh -c script runs the path as the positional
+	// argument "$$1", and the variable's expansion is one word of the argument list after the script, so no value
+	// the check lets through can end the host shell's quoting (a ') or become a $(...), a backtick or a '"' the VM's
+	// sh runs (issue #766's review and audit).
+	script, after := deckRestartSwitchScript(t, recipe)
+
+	if !strings.Contains(script, `"$$1"`) {
+		t.Errorf("%s's deck-restart recipe hands the VM the script %q, which never runs the switch path as the positional argument \"$$1\": %s must reach the VM as an argument of sh -c, so the VM's sh reads it as one word and never as text it parses, and a value holding a quote or a command substitution is no code in the VM at all (issue #766's review and audit)",
+			makefilePath, script, switchRef)
+	}
+
+	if strings.Contains(script, switchRef) {
+		t.Errorf("%s's deck-restart recipe expands %s inside the sh -c script %q: the value is pasted into the shell text the VM parses, so a single quote breaks the host shell's quoting of that text and a $(...) or a backtick runs in the VM, whatever the Makefile's check allows - the path belongs after the script, as the argument \"$$1\" names (issue #766's review and audit)",
+			makefilePath, switchRef, script)
+	}
+
+	if !strings.Contains(after, switchRef) {
+		t.Errorf("%s's deck-restart recipe holds no %s after the sh -c script %q: the script runs \"$$1\", so the recipe must hand it the path as an argument that follows the script (and a word for $0 before it), or the VM's sh runs nothing (issue #766's review and audit):\n%s",
+			makefilePath, switchRef, script, recipe)
 	}
 
 	if strings.Contains(recipe, otelcolInstalledSwitch) {
@@ -1265,6 +1433,89 @@ func TestMakeDeckRestartSwitchesTelemetryBeforeTheRestart(t *testing.T) {
 	if !strings.Contains(switchLine, "||") || !strings.Contains(switchLine, "echo") || !strings.Contains(switchLine, ">&2") {
 		t.Errorf("%s's deck-restart recipe calls the telemetry switch in %q, a line that does not carry on from a failed switch (`|| ... echo ... >&2`): a run whose Collector does not come up exits non-zero, and the recipe then stops before it restarts dot-agent-deck.service, so every agent keeps the environment the deck had before (PRD #646 decision 4):\n%s",
 			makefilePath, strings.TrimSpace(switchLine), recipe)
+	}
+}
+
+// deckRestartSwitchScript returns the script text of the sh -c the deck-restart recipe hands the VM, and what the
+// recipe holds after it on that line: the script is the single-quoted text after `sh -c `, and what follows its
+// closing quote is where the recipe names the words the script reads as $0 and "$$1". A script that held a single
+// quote would end there, which is why the recipe may not paste a value into it (issue #766's review and audit).
+func deckRestartSwitchScript(t *testing.T, recipe string) (script, after string) {
+	t.Helper()
+
+	const opening = "sh -c '"
+
+	for _, line := range strings.Split(recipe, "\n") {
+		at := strings.Index(line, opening)
+		if at < 0 {
+			continue
+		}
+
+		rest := line[at+len(opening):]
+
+		end := strings.Index(rest, "'")
+		if end < 0 {
+			t.Fatalf("the deck-restart recipe opens %q at %q without closing it, so no whole script reaches the VM (issue #766):\n%s",
+				opening, strings.TrimSpace(line), recipe)
+		}
+
+		return rest[:end], rest[end:]
+	}
+
+	t.Fatalf("the deck-restart recipe hands the VM no %q at all, so it runs no switch of its own (PRD #646 decision 4, issue #766):\n%s",
+		opening, recipe)
+
+	return "", ""
+}
+
+// TestDeckRestartSwitchScriptTellsTheScriptFromItsArguments pins the reading the checks above rest on, with two
+// recipes: one that hands the script its path as an argument (the shape the recipe must have), and one that pasted
+// the path into the script (the shape it must not). The helper has to tell them apart, or the checks would pin the
+// wrong half of the recipe and let a path pasted into the shell text the VM parses pass them (issue #766's review
+// and audit).
+func TestDeckRestartSwitchScriptTellsTheScriptFromItsArguments(t *testing.T) {
+	t.Parallel()
+
+	const switchRef = "$(" + telemetrySwitchMakeVar + ")"
+
+	cases := []struct {
+		name string
+		// recipe is the line make hands the shell, in the shape makeRecipes returns it.
+		recipe string
+		// wantScript is what the helper must read as the script, and wantSwitchAfter says whether the switch's
+		// expansion is where the script's arguments are.
+		wantScript      string
+		wantSwitchAfter bool
+	}{
+		{
+			name:            "the path is the script's argument",
+			recipe:          "\tsh -c 'if [ -x \"$$1\" ]; then \"$$1\"; fi' sh \"$(DECK_TELEMETRY_SWITCH)\" || echo no >&2\n",
+			wantScript:      `if [ -x "$$1" ]; then "$$1"; fi`,
+			wantSwitchAfter: true,
+		},
+		{
+			name:       "the path is pasted into the script",
+			recipe:     "\tsh -c 'if [ -x \"$(DECK_TELEMETRY_SWITCH)\" ]; then \"$(DECK_TELEMETRY_SWITCH)\"; fi'\n",
+			wantScript: `if [ -x "$(DECK_TELEMETRY_SWITCH)" ]; then "$(DECK_TELEMETRY_SWITCH)"; fi`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			script, after := deckRestartSwitchScript(t, tc.recipe)
+
+			if script != tc.wantScript {
+				t.Errorf("deckRestartSwitchScript reads %q as the script %q, want %q: the checks of the deck-restart recipe rest on that reading, and one that read another part of the line would pin nothing (issue #766's review and audit)",
+					strings.TrimSpace(tc.recipe), script, tc.wantScript)
+			}
+
+			if got := strings.Contains(after, switchRef); got != tc.wantSwitchAfter {
+				t.Errorf("deckRestartSwitchScript reads %q as what follows the script of %q, where %s is named: %t, want %t - a helper that did not tell the script from its arguments would let a path pasted into the VM's shell text pass the checks (issue #766's review and audit)",
+					after, strings.TrimSpace(tc.recipe), switchRef, got, tc.wantSwitchAfter)
+			}
+		})
 	}
 }
 

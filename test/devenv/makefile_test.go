@@ -3778,7 +3778,9 @@ func makeEnv(t *testing.T, extra map[string]string) map[string]string {
 		"WORKSPACE_REPO": workspaceRepo,
 		// The telemetry switch make deck-restart runs: a file inside this sandbox that no test writes, never the
 		// copy the machine the tests run on may hold installed, so no run of this environment runs one (issue #766).
-		telemetrySwitchMakeVar: filepath.Join(root, "telemetry-switch.sh"),
+		// It is the same path the sandbox's own environment names (telemetrySwitchSandboxPath), so the two layouts
+		// cannot drift apart.
+		telemetrySwitchMakeVar: telemetrySwitchSandboxPath(root),
 	}
 
 	for name, value := range extra {

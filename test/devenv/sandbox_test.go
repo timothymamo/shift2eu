@@ -298,17 +298,26 @@ func (sb *sandbox) baseEnv() map[string]string {
 
 // telemetrySwitchMakeVar is the Makefile variable that names the telemetry switch make deck-restart runs: the
 // installed, root-owned copy of dev/telemetry-switch.sh in the VM by default, and a path inside the sandbox in
-// these tests (PRD #646 decision 4, issue #766).
-const telemetrySwitchMakeVar = "TELEMETRY_SWITCH"
+// these tests (PRD #646 decision 4, issue #766). It carries the deck's prefix because make reads a variable of that
+// name from the environment too, and a bare TELEMETRY_SWITCH would be a name any other tool on the machine may set
+// for itself: the prefix is what keeps a deck-restart run from executing another program's switch (issue #766's
+// review).
+const telemetrySwitchMakeVar = "DECK_TELEMETRY_SWITCH"
 
-// telemetrySwitchPath is the path baseEnv hands make as the telemetry switch: a file inside the sandbox, laid out
-// like the installed one and never the installed one, /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh, which
-// the machine the tests run on may hold. The recipe runs the switch only while that path is executable, so baseEnv
-// alone already keeps a deck-restart test from running the installed copy, whose systemctl calls a test that pins
-// the reload and the restart alone used to record (issue #766); writeFakeTelemetrySwitch puts a switch there for a
-// test that pins the switch branch itself.
+// telemetrySwitchSandboxPath is the telemetry switch a sandbox hands make, under the sandbox's root: one layout for
+// every sandbox of this package, the tests' own environment (baseEnv) and makeEnv's, so the two cannot drift apart
+// (issue #766's review). It is never the installed copy, /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh, which
+// the machine the tests run on may hold. The recipe runs the switch only while that path is executable, so this
+// path alone already keeps a deck-restart test from running the installed copy, whose systemctl calls a test that
+// pins the reload and the restart alone used to record (issue #766); writeFakeTelemetrySwitch puts a switch there for
+// a test that pins the switch branch itself.
+func telemetrySwitchSandboxPath(root string) string {
+	return filepath.Join(root, "telemetry-switch.sh")
+}
+
+// telemetrySwitchPath is the path baseEnv hands make as the telemetry switch (telemetrySwitchSandboxPath).
 func (sb *sandbox) telemetrySwitchPath() string {
-	return filepath.Join(sb.root, "vm", "usr", "local", "lib", "shift2eu", "telemetry", "telemetry-switch.sh")
+	return telemetrySwitchSandboxPath(sb.root)
 }
 
 // writeFakeTelemetrySwitch writes an executable switch at telemetrySwitchPath, the path baseEnv names in
