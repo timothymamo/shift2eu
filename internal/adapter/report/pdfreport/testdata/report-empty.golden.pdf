@@ -21,7 +21,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R >>
 endobj
 8 0 obj
-<< /Length 5231 >>
+<< /Length 5119 >>
 stream
 q
 0.043 0.165 0.400 rg
@@ -114,41 +114,41 @@ S
 0.043 0.239 0.569 rg
 425 662 119 3 re
 f
-50 577 495 0 re
+50 593 495 0 re
 S
 0.910 0.933 0.984 rg
-50 487 495 45 re
+50 503 495 45 re
 f
 0.043 0.239 0.569 rg
-50 487 4 45 re
+50 503 4 45 re
 f
 0.992 0.941 0.835 rg
-50 432 495 45 re
+50 448 495 45 re
 f
 0.659 0.392 0.000 rg
-62.000 455.000 m
-74.000 455.000 l
-68.000 466.000 l
+62.000 471.000 m
+74.000 471.000 l
+68.000 482.000 l
 h
 f
 1.000 1.000 1.000 rg
-67 459 2 4 re
-67 456 2 2 re
+67 475 2 4 re
+67 472 2 2 re
 f
 0.659 0.392 0.000 rg
-50 432 4 45 re
+50 448 4 45 re
 f
-50 422 495 0 re
+50 438 495 0 re
 S
-50 329 495 0 re
+50 345 495 0 re
 S
 0.043 0.165 0.400 rg
-50 171 495 111 re
+50 187 495 111 re
 f
 1.000 0.800 0.000 rg
-50 279 495 3 re
+50 295 495 3 re
 f
-64 185 93 18 re
+64 201 93 18 re
 f
 50 805 495 0 re
 S
@@ -248,89 +248,85 @@ BT
 /F1 8 Tf
 1 0 0 1 431 618 Tm
 (none of 0 estimated) Tj
-0.078 0.129 0.239 rg
-/F1 9 Tf
-1 0 0 1 50 590 Tm
-(Monthly estimate: \2000.00 per month for 0 of 0 resources) Tj
 0.043 0.239 0.569 rg
 /F2 13 Tf
-1 0 0 1 50 560 Tm
+1 0 0 1 50 576 Tm
 (Resources) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 50 545 Tm
+1 0 0 1 50 561 Tm
 (None.) Tj
 0.043 0.239 0.569 rg
 /F2 13 Tf
-1 0 0 1 62 511 Tm
+1 0 0 1 62 527 Tm
 (Required changes) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 62 496 Tm
+1 0 0 1 62 512 Tm
 (None.) Tj
 0.361 0.227 0.000 rg
 /F2 13 Tf
-1 0 0 1 78 456 Tm
+1 0 0 1 78 472 Tm
 (Blockers) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 62 441 Tm
+1 0 0 1 62 457 Tm
 (None.) Tj
 0.043 0.239 0.569 rg
 /F2 13 Tf
-1 0 0 1 50 405 Tm
+1 0 0 1 50 421 Tm
 (Cost estimate) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 50 390 Tm
+1 0 0 1 50 406 Tm
 (\225) Tj
-1 0 0 1 60 390 Tm
-(Total: \2000.00 per month for 0 of 0 resources) Tj
-1 0 0 1 50 378 Tm
+1 0 0 1 60 406 Tm
+(Total: none of 0 resources could be estimated) Tj
+1 0 0 1 50 394 Tm
 (\225) Tj
-1 0 0 1 60 378 Tm
+1 0 0 1 60 394 Tm
 (Estimate: list prices on 2026-11-13, excluding VAT and discounts; a fixed fee is the offering's listed fee) Tj
-1 0 0 1 50 366 Tm
+1 0 0 1 50 382 Tm
 (\225) Tj
-1 0 0 1 60 366 Tm
+1 0 0 1 60 382 Tm
 (Prices in ) Tj
 /F3 9 Tf
-1 0 0 1 98 366 Tm
+1 0 0 1 98 382 Tm
 (xx-par) Tj
 /F1 9 Tf
-1 0 0 1 50 354 Tm
+1 0 0 1 50 370 Tm
 (\225) Tj
-1 0 0 1 60 354 Tm
+1 0 0 1 60 370 Tm
 (Hours: plan price \327 count \327 hours / 730, 730 hours for a resource that gives none) Tj
-1 0 0 1 50 342 Tm
+1 0 0 1 50 358 Tm
 (\225) Tj
-1 0 0 1 60 342 Tm
+1 0 0 1 60 358 Tm
 (Source cost: none in the inventory) Tj
 0.043 0.239 0.569 rg
 /F2 13 Tf
-1 0 0 1 50 312 Tm
+1 0 0 1 50 328 Tm
 (Resource details) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 50 297 Tm
+1 0 0 1 50 313 Tm
 (None.) Tj
 0.788 0.847 1.000 rg
 /F2 9 Tf
-1 0 0 1 64 259 Tm
+1 0 0 1 64 275 Tm
 (Planning a migration?) Tj
 1.000 1.000 1.000 rg
 /F2 12 Tf
-1 0 0 1 64 239 Tm
+1 0 0 1 64 255 Tm
 (Questions about your results, or how to move forward?) Tj
 0.902 0.922 0.961 rg
 /F1 9 Tf
-1 0 0 1 64 222 Tm
+1 0 0 1 64 238 Tm
 (We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email ) Tj
-1 0 0 1 64 210 Tm
+1 0 0 1 64 226 Tm
 (info@shift2eu.com.) Tj
 0.043 0.165 0.400 rg
 /F2 9 Tf
-1 0 0 1 70 190 Tm
+1 0 0 1 70 206 Tm
 (info@shift2eu.com) Tj
 0.290 0.333 0.408 rg
 /F1 8 Tf
@@ -548,10 +544,10 @@ xref
 0000000415 00000 n 
 0000000475 00000 n 
 0000000621 00000 n 
-0000005904 00000 n 
-0000006051 00000 n 
+0000005792 00000 n 
+0000005939 00000 n 
 trailer
 << /Size 11 /Root 1 0 R /Info 6 0 R >>
 startxref
-11535
+11423
 %%EOF

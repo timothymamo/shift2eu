@@ -191,7 +191,10 @@ func writeBody(d *document, a assessment.Assessment, level int, noted *bool) {
 
 // writeSummary writes the number of resources per fit as a row of tiles, with
 // estimates on a tile of the monthly total, and then the monthly total in
-// words. No tile counts the resources in total: each fit's caption does.
+// words when it prices at least one resource: when it prices none, an empty
+// inventory included, the tile alone says so and no words line repeats it
+// (PRD #584 decision 15). No tile counts the resources in total: each fit's
+// caption does.
 func writeSummary(d *document, a assessment.Assessment, level int) {
 	d.title(level, "Summary")
 
@@ -204,7 +207,7 @@ func writeSummary(d *document, a assessment.Assessment, level int) {
 
 	d.tileRow(tiles)
 
-	if hasEstimates(a) {
+	if hasEstimates(a) && a.Total.Estimated > 0 {
 		d.space(4)
 		d.body(append([]seg{words(helvetica, bodySize, "Monthly estimate: ")},
 			totalSegs(bodySize, *a.Total, estimatesOf(a.Verdicts))...)...)
@@ -215,7 +218,8 @@ func writeSummary(d *document, a assessment.Assessment, level int) {
 // "per month, estimated" when every resource is priced and "per month, M of N
 // priced" when only some are; when none is, an em dash instead of an amount
 // and "none of N estimated", so the summary never shows €0.00 for resources it
-// did not price.
+// did not price, an empty inventory included (N is then 0), and draws no words
+// line under it (PRD #584 decision 15).
 func estimateTile(t estimate.Total) tile {
 	e := tile{label: tileLabel("Estimate"), figure: euros(t.Monthly), ink: accentColour, caption: "per month, estimated"}
 

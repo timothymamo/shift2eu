@@ -197,14 +197,17 @@ func notEstimatedReasons(size int, estimates []estimate.Estimate) []seg {
 
 // totalSegs renders a total as the Markdown report does: "€2,535.00 per month
 // for 4 of 8 resources", the storage note, or, when none of its resources could
-// be estimated, "none of 8 resources could be estimated" and the reasons.
+// be estimated, "none of 8 resources could be estimated" and the reasons. Unlike
+// the Markdown report it never shows €0.00 for a total that prices nothing, an
+// empty inventory's included ("none of 0 resources could be estimated", PRD
+// #584 decision 15).
 func totalSegs(size int, t estimate.Total, estimates []estimate.Estimate) []seg {
 	noun := " resources"
 	if t.Resources == 1 {
 		noun = " resource"
 	}
 
-	if t.Estimated == 0 && t.Resources > 0 {
+	if t.Estimated == 0 {
 		out := []seg{words(helvetica, size, "none of "+strconv.Itoa(t.Resources)+noun+" could be estimated")}
 
 		if reasons := notEstimatedReasons(size, estimates); len(reasons) > 0 {

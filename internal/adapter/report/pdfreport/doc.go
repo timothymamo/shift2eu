@@ -105,8 +105,10 @@
 // Each tile has a 0.5 pt --ring outline, a 3 pt rule along its top and a big
 // Helvetica-Bold figure in its colour. The estimate's caption is "per month,
 // estimated", or "per month, M of N priced" when only some resources are
-// priced; when none is, its figure is an em dash, never €0.00, and its caption
-// "none of N estimated". A figure shrinks to fit its tile, down to 8 pt; one
+// priced; when none is, an empty inventory included, its figure is an em dash,
+// never €0.00, its caption "none of N estimated", and the Summary draws no
+// "Monthly estimate" words line under the tiles, while the Cost estimate's total
+// reads "none of N resources could be estimated" (PRD #584 decision 15). A figure shrinks to fit its tile, down to 8 pt; one
 // too wide even then wraps onto more lines inside the tile, never cut, and the
 // whole row grows with it. Required changes stand in an --info-bg box with an
 // --info-rule left rule; blockers in a --warn-bg box with a --warn-rule left
