@@ -207,7 +207,7 @@ func TestNotifyUnitsAreTheSameInTheTemplateAndTheUpdate(t *testing.T) {
 		why   string
 	}{
 		{unit: notifyServiceUnit, holds: "ExecStart=" + vmNotifyInstalled + " send", why: "the service runs the installed copy's send subcommand"},
-		{unit: notifyTimerUnit, holds: "OnCalendar=", why: "the timer fixes when the digest is sent"},
+		{unit: notifyTimerUnit, holds: notifyTimerOnCalendar, why: "the timer hands the sender every five-minute tick, and the sender decides which of them is a slot in the configured zone"},
 	} {
 		for where, units := range map[string]map[string]string{limaTemplateRepoPath: templateUnits, vmNotifyGenerator: updateUnits} {
 			if !strings.Contains(units[want.unit], want.holds) {
@@ -245,9 +245,12 @@ func TestNotifyUnitsAreTheSameInTheTemplateAndTheUpdate(t *testing.T) {
 			want: []string{notifyServiceUnit},
 		},
 		{
+			// The zoned schedule issue #763 replaced: a timer of its own zone loses the ticks a tz= other than
+			// Europe/Amsterdam needs, so it is the drift the comparison has to catch. The plant rewrites whatever
+			// schedule the unit names, so it holds both before and after the change to a zone-less timer.
 			name: "the timer's schedule changed",
 			edit: func(units map[string]string) {
-				units[notifyTimerUnit] = strings.Replace(units[notifyTimerUnit], notifyTimerOnCalendar, "OnCalendar=Mon..Fri *-*-* 10..18:00/10:00 Europe/Amsterdam", 1)
+				units[notifyTimerUnit] = notifyReplaceTimerSchedule(units[notifyTimerUnit])
 			},
 			want: []string{notifyTimerUnit},
 		},
@@ -303,6 +306,22 @@ func TestNotifyUnitsAreTheSameInTheTemplateAndTheUpdate(t *testing.T) {
 	}
 }
 
+// notifyReplaceTimerSchedule rewrites the timer's OnCalendar line, whatever schedule it names, to a zoned two-hour
+// schedule: a plant that pins the drift issue #763 removed holds both before and after the change, when dev/lima.yaml
+// and dev/vm-notify.sh still named a zone and when they name none. A unit with no OnCalendar line is returned as it
+// stands, so the plant's own "changed nothing" guard reports it instead of this helper passing silently.
+func notifyReplaceTimerSchedule(unit string) string {
+	lines := strings.Split(unit, "\n")
+
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "OnCalendar=") {
+			lines[i] = "OnCalendar=Mon..Fri *-*-* 10..18:00/10:00 Europe/Amsterdam"
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
 // notifyServicePathLine is the one line that pins the PATH the installed copy runs with, and the only one the
 // service may set: the timer runs it with the VM user's manager environment, whose PATH puts the agent-writable
 // ~/.local/bin first, where an agent could plant a curl that saves its standard input - the bot token - without
@@ -315,14 +334,37 @@ const notifyServicePathLine = "Environment=PATH=/usr/bin:/bin"
 // rather than a file an agent put in ~/.local/bin (issue #743, the audit's finding).
 const notifyPathPinnedPrefix = "/usr/bin/env PATH=/usr/bin:/bin "
 
-// notifyServiceUnsetLine is the line that keeps a preloaded library or a hostile locale path out of the sender (issue
-// #754, ADR 0051): the timer runs the installed copy with the VM user's manager environment, which any process running
-// as that user can change - `systemctl --user set-environment LD_PRELOAD=...`, `import-environment`, or the D-Bus tools
-// that do the same - so the library would load inside the sender, where ~/.config/shift2eu-notify/telegram.env is
+// notifyServiceUnsetNames are the variables the service's UnsetEnvironment= has to drop (issues #754 and #763, ADR
+// 0051): the timer runs the installed copy with the VM user's manager environment, which any process running as that
+// user can change - `systemctl --user set-environment LD_PRELOAD=...`, `import-environment`, or the D-Bus tools that
+// do the same - so the library would load inside the sender, where ~/.config/shift2eu-notify/telegram.env is
 // readable. LD_AUDIT preloads a shared object before anything else runs, and GCONV_PATH and LOCPATH redirect the
-// modules glibc loads while it starts, which is the same route without the two variables a reviewer expects. The unit
-// drops all five itself, in the copy dev/lima.yaml writes and the one dev/vm-notify.sh writes.
-const notifyServiceUnsetLine = "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH"
+// modules glibc loads while it starts, which is the same route without the two variables a reviewer expects. The
+// clock and the zone the sender sends in are the same route (issue #763): SHIFT2EU_NOTIFY_NOW is the sender's fake
+// clock, TZDIR is where it looks up the zone notify.conf names, and TZ is the zone date reads, so a name planted
+// there would move a digest to any instant or zone the planter likes. The unit drops all eight itself, in the copy
+// dev/lima.yaml writes and the one dev/vm-notify.sh writes, and the order of the names is the unit's own.
+var notifyServiceUnsetNames = []string{
+	"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GCONV_PATH", "LOCPATH",
+	"SHIFT2EU_NOTIFY_NOW", "TZDIR", "TZ",
+}
+
+// notifyServiceUnset returns the variable names a unit's [Service] section drops with its UnsetEnvironment= lines, in
+// the order they are written: systemd takes the directive more than once, so a unit may spread them over lines.
+func notifyServiceUnset(section []string) []string {
+	var names []string
+
+	for _, line := range section {
+		value, ok := strings.CutPrefix(line, "UnsetEnvironment=")
+		if !ok {
+			continue
+		}
+
+		names = append(names, strings.Fields(value)...)
+	}
+
+	return names
+}
 
 // notifyUnitSection returns the code lines of a unit file's [name] section: every line after the header up to the
 // next section's header, trimmed, without the blank lines and the comments. It fails when the section is not there
@@ -446,10 +488,21 @@ func TestNotifyServicePinsThePathItRunsWith(t *testing.T) {
 
 		// The variables the manager's environment can carry into the sender: any process running as the VM
 		// user sets them with `systemctl --user set-environment`, and the library they name then loads
-		// inside the sender, where the bot token is readable (issue #754).
-		if !slices.Contains(section, notifyServiceUnsetLine) {
-			t.Errorf("%s writes %s's [Service] without %q: the timer runs the installed copy with the VM user's manager environment, which any process running as that user can change with `systemctl --user set-environment` or `import-environment`, and a preloaded library then runs inside the sender, where ~/.config/shift2eu-notify/telegram.env is readable; the unit has to drop both variables itself (issue #754, ADR 0051)\n%s",
-				file.where, notifyServiceUnit, notifyServiceUnsetLine, file.units[notifyServiceUnit])
+		// inside the sender, where the bot token is readable (issue #754); the clock and the zone the sender
+		// sends in are the same route (issue #763).
+		unset := notifyServiceUnset(section)
+
+		var missing []string
+
+		for _, name := range notifyServiceUnsetNames {
+			if !slices.Contains(unset, name) {
+				missing = append(missing, name)
+			}
+		}
+
+		if len(missing) != 0 {
+			t.Errorf("%s writes %s's [Service] without %v in its UnsetEnvironment= lines (it drops %v): the timer runs the installed copy with the VM user's manager environment, which any process running as that user can change with `systemctl --user set-environment` or `import-environment`, and a preloaded library then runs inside the sender, where ~/.config/shift2eu-notify/telegram.env is readable; the clock and the zone the sender sends in are the same route, so a planted SHIFT2EU_NOTIFY_NOW, TZDIR or TZ would move or lose a digest (issues #754 and #763, ADR 0051)\n%s",
+				file.where, notifyServiceUnit, missing, unset, file.units[notifyServiceUnit])
 		}
 
 		if diff := cmp.Diff([]string{notifyServicePathLine}, environment); diff != "" {

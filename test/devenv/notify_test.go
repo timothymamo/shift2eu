@@ -58,10 +58,13 @@ const (
 	// notifyRestartReadyLine is the one line a restart-ready entry becomes (issue #763).
 	notifyRestartReadyLine = "Ready for restart"
 
-	// notifyTimerOnCalendar is the schedule the timer fires on, in both copies of the unit: every five
-	// minutes from 10:00 to 18:00, Monday to Friday, in the zone notify.conf names (issue #763). The sender
-	// itself decides which of those ticks is a slot, so the timer needs no time zone of its own.
-	notifyTimerOnCalendar = "OnCalendar=Mon..Fri *-*-* 10..18:00/5:00 Europe/Amsterdam"
+	// notifyTimerOnCalendar is the schedule the timer fires on, in both copies of the unit: every five minutes,
+	// with no zone of its own (issue #763). The sender decides which tick is a slot, in the zone notify.conf's
+	// tz= names, so a timer has no window and no zone: a zoned schedule such as
+	// `Mon..Fri *-*-* 10..18:00/5:00 Europe/Amsterdam` fires on Amsterdam's ticks alone, and a tz= other than
+	// Amsterdam then loses slots - with tz=UTC in winter the timer never fires at 18:00 UTC, because its own
+	// 19:00 Amsterdam tick is past the last hour it names.
+	notifyTimerOnCalendar = "OnCalendar=*:0/5"
 
 	// notifyCap is Telegram's message limit: a longer message is refused, so the sender caps the digest and
 	// counts what it left out (ADR 0051, issue #763).
@@ -375,6 +378,19 @@ func (h *notifyHarness) queueText(t *testing.T) string {
 	return string(body)
 }
 
+// writeQueueLines plants the queue file with lines as they stand, one per line with its trailing newline: the one
+// way to put lines in it that no subcommand of the sender can write any more, which is what a queue carried across
+// issue #763 holds (its old <epoch><TAB><kind><TAB><text> lines).
+func (h *notifyHarness) writeQueueLines(t *testing.T, lines []string) {
+	t.Helper()
+
+	if err := os.MkdirAll(h.notifyStateDir(), 0o700); err != nil {
+		t.Fatalf("make the sender's state directory %s: %v", h.notifyStateDir(), err)
+	}
+
+	writeFileMode(t, h.queuePath(), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
 // mustQueue runs `queue` with args and fails the test when the sender refuses it: every call the design names
 // is accepted, and a refusal of one of them is the RED case of issue #763.
 func (h *notifyHarness) mustQueue(t *testing.T, now int64, args ...string) {
@@ -505,6 +521,28 @@ func parseNotifyStatus(t *testing.T, out string) notifyStatus {
 	}
 
 	return status
+}
+
+// notifyStatusZone returns the zone `status` reports on its tz: line: the zone the sender reads the clock and the
+// window in, which is the design's Europe/Amsterdam whenever notify.conf's tz= is no zone (issue #763).
+func notifyStatusZone(t *testing.T, h *notifyHarness, now int64) string {
+	t.Helper()
+
+	stdout, stderr, err := h.run(t, now, nil, "status")
+	if err != nil {
+		t.Fatalf("dev/notify.sh status exited non-zero: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+	}
+
+	for _, line := range strings.Split(stdout+stderr, "\n") {
+		name, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && strings.EqualFold(strings.TrimSpace(name), "tz") {
+			return strings.TrimSpace(value)
+		}
+	}
+
+	t.Fatalf("`status` prints no tz: line, so it does not report the zone the sender sends in (issue #763). Its output:\n%s", stdout+stderr)
+
+	return ""
 }
 
 // notifyCurlCall is one call of the fake curl: the argv it saw and the config it read on standard input.
@@ -1012,6 +1050,111 @@ func TestNotifyResolveRemovesTheEntry(t *testing.T) {
 	}
 }
 
+// TestNotifyDropsTheOldQueueFormat pins the queue a VM carries across issue #763: before it, every line was
+// <epoch><TAB><kind><TAB><text>, a log of moments with kinds such as ready and urgent, and no subcommand writes that
+// any more. A queue file that still holds such lines beside the current state's entries must not count them, must not
+// send them, and loses them at the next rewrite of the queue - queue and resolve both rewrite it - so the state a
+// dispatcher sees is the current state alone. The sender may say on stderr how many lines it dropped; it never prints
+// their text, which may hold anything a dispatch queued.
+func TestNotifyDropsTheOldQueueFormat(t *testing.T) {
+	t.Parallel()
+
+	monday := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+
+	// The lines the format of before issue #763 wrote, and the texts of them, which no output may carry.
+	old := []string{
+		"1764547200\tready\tPR 644 is ready for merge",
+		"1764547260\turgent\tThe disk is full and no unit runs",
+		"1764547320\tci\tThe audit job failed again",
+	}
+
+	oldTexts := []string{
+		"PR 644 is ready for merge",
+		"The disk is full and no unit runs",
+		"The audit job failed again",
+	}
+
+	// The current state's own lines, beside them: what the sender writes today, <kind><TAB><key><TAB><text>.
+	current := []string{
+		"pr\t101\tfix the site check",
+		"decision\t101:pr\tMerge before or after the release",
+	}
+
+	cases := []struct {
+		name string
+		// rewrite is the call that rewrites the queue: queue and resolve both do.
+		rewrite   []string
+		prs       []string
+		decisions [][2]string
+	}{
+		{
+			name:    "a queue rewrite",
+			rewrite: []string{"queue", "pr", "102", "add the PDF table"},
+			prs:     []string{"PR #101 fix the site check", "PR #102 add the PDF table"},
+			decisions: [][2]string{
+				{"Decision 1 for PR #101:", "Merge before or after the release"},
+			},
+		},
+		{
+			name:    "a resolve rewrite",
+			rewrite: []string{"resolve", "pr", "101"},
+			decisions: [][2]string{
+				{"Decision 1 for PR #101:", "Merge before or after the release"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+			h.writeQueueLines(t, append(slices.Clone(old), current...))
+
+			stdout, stderr, err := h.run(t, monday-180, nil, tc.rewrite...)
+			if err != nil {
+				t.Fatalf("dev/notify.sh %s exited non-zero with a queue that still holds the old format's lines: %v\nstdout: %s\nstderr: %s",
+					strings.Join(tc.rewrite, " "), err, stdout, stderr)
+			}
+
+			want := len(tc.prs) + len(tc.decisions)
+
+			if got := h.status(t, monday-120).queued; got != want {
+				t.Errorf("`status` reports %d queued entries after the rewrite, want %d: the queue holds <epoch><TAB><kind><TAB><text> lines from before issue #763 beside the current state's entries, and the rewrite drops them instead of counting them as work that waits on the maintainer (issue #763)\nqueue:\n%s",
+					got, want, h.queueText(t))
+			}
+
+			h.mustSend(t, monday, nil)
+
+			if diff := cmp.Diff([]string{notifyDigest(tc.prs, tc.decisions)}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the slot after the rewrite sent the messages below (-want +got):\n%s\nThe current state's entries are kept and sent as usual, and the old format's lines are neither sent nor counted (issue #763)",
+					diff)
+			}
+
+			// The old lines are gone from the queue, and their text never reached the sender's output or a message.
+			if queued := h.queueText(t); strings.Contains(queued, "\tready\t") || strings.Contains(queued, "\turgent\t") || strings.Contains(queued, "\tci\t") {
+				t.Errorf("the queue still holds an old format's line after the rewrite: the rewrite writes the current state's entries alone, so a queue carried across issue #763 cannot grow them back (issue #763)\nqueue:\n%s", queued)
+			}
+
+			out := stdout + stderr
+			for _, text := range oldTexts {
+				if strings.Contains(out, text) {
+					t.Errorf("the sender's output holds %q, the text of an old format's line: the sender may say how many lines it dropped, never their text, which may hold anything a dispatch queued (issue #763)\noutput: %s",
+						text, out)
+				}
+
+				for _, message := range h.sentMessages(t) {
+					if strings.Contains(message, text) {
+						t.Errorf("a message holds %q, the text of an old format's line: the dropped lines are never sent (issue #763)\nmessage:\n%s", text, message)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestNotifySendAtTheWeekdaySlots pins when the digest goes out (issue #763): Monday to Friday, at 10:00,
 // 12:00, 14:00, 16:00 and 18:00 local, each slot due for its first ten minutes. Every other tick - ten
 // minutes into a slot, between slots, before the window opens, after it closes, and all weekend - sends
@@ -1174,6 +1317,81 @@ func TestNotifySendFollowsTheZoneAndNotTheClock(t *testing.T) {
 
 			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
 				t.Errorf("the slot at %s sent the wrong message(s) (-want +got):\n%s\nThe slot is the configured zone's, and the VM's clock zone changes nothing (issue #763)", tc.name, diff)
+			}
+		})
+	}
+}
+
+// TestNotifyFallsBackToAmsterdamForASettingsZoneThatIsNoZone pins the zone's fallback (issue #763): the sender reads
+// the zone from notify.conf's tz=, and a value that is no zone of the tz database falls back to Europe/Amsterdam.
+// Left as it stands, such a value is worse than useless: date reads a zone it cannot parse as UTC without a word, so
+// the slots would move to UTC's ticks, and a tz= a maintainer mistyped would quietly change when the digest goes out.
+// An absolute path, a path that climbs out of the zoneinfo tree, a directory, a name with a character outside the set,
+// a name no zoneinfo file answers to, and a file under zoneinfo that is no zone at all all leave the slots
+// Amsterdam's - a digest at 10:00 Amsterdam, which is 08:00 UTC that Monday, and nothing at 11:00.
+func TestNotifyFallsBackToAmsterdamForASettingsZoneThatIsNoZone(t *testing.T) {
+	t.Parallel()
+
+	ten := notifyAt(t, notifyZone, "2026-03-30", 10, 0)
+	eleven := notifyAt(t, notifyZone, "2026-03-30", 11, 0)
+
+	// This test's own arithmetic, before it pins the sender's: 10:00 Amsterdam on that Monday is 08:00 UTC toward
+	// the end of March, so a sender that fell back to UTC sends nothing at that instant and the cases below could
+	// not tell the two zones apart.
+	if want := time.Date(2026, 3, 30, 8, 0, 0, 0, time.UTC).Unix(); ten != want {
+		t.Fatalf("this test's own clock is wrong: 10:00 Amsterdam on 2026-03-30 is %d, but 08:00 UTC is %d: without the offset the fallback cases below pin nothing (issue #763)",
+			ten, want)
+	}
+
+	cases := []struct {
+		name string
+		zone string
+		// needs is a file under the zoneinfo directory the case can only be built when the machine has it. It is a
+		// file, not a zone: zone.tab is a table of the zones and leapseconds a table of the leap seconds, neither
+		// with the TZif header a zone file opens with, and date reads what it cannot parse as UTC.
+		needs string
+	}{
+		{name: "a path that climbs out of the zoneinfo tree", zone: "../../etc/passwd"},
+		{name: "an absolute path", zone: "/etc/localtime"},
+		{name: "a directory", zone: "Europe"},
+		{name: "a name no zoneinfo file answers to", zone: "Nowhere/City"},
+		{name: "a character outside the allowed set", zone: "Europe/Amst$rdam"},
+		{name: "a file under zoneinfo that is no zone", zone: "zone.tab", needs: "/usr/share/zoneinfo/zone.tab"},
+		{name: "a file under zoneinfo that is no zone and whose name the set allows", zone: "leapseconds", needs: "/usr/share/zoneinfo/leapseconds"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if tc.needs != "" {
+				if _, err := os.Stat(tc.needs); err != nil {
+					t.Skipf("this machine has no %s, so the case cannot plant a file under zoneinfo that is no zone (issue #763)", tc.needs)
+				}
+			}
+
+			h := newNotifyHarness(t)
+			h.enableIn(t, tc.zone)
+			h.writeValidSecrets(t)
+			h.mustQueue(t, ten-3600, "pr", "101", "fix the site check")
+
+			if got := notifyStatusZone(t, h, ten-60); got != notifyZone {
+				t.Errorf("`status` reports tz: %s with tz=%s in notify.conf, want %s: a tz= that is no zone is ignored and the design's zone stands, so a mistyped or planted value cannot move the slots to whatever date answers with (issue #763)",
+					got, tc.zone, notifyZone)
+			}
+
+			h.mustSend(t, ten, nil)
+
+			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the send at 10:00 Amsterdam with tz=%s gave the messages below (-want +got):\n%s\nA tz= that is no zone falls back to Europe/Amsterdam, so the slot is Amsterdam's 10:00 - 08:00 UTC that Monday - and not UTC's (issue #763)",
+					tc.zone, diff)
+			}
+
+			h.mustSend(t, eleven, nil)
+
+			if got := len(h.sentMessages(t)); got != 1 {
+				t.Errorf("the send at 11:00 Amsterdam with tz=%s called curl %d time(s) in all, want the 1 of the 10:00 slot: 11:00 is no slot in the zone the sender fell back to (issue #763)\nmessages: %v",
+					tc.zone, got, h.sentMessages(t))
 			}
 		})
 	}
@@ -1474,11 +1692,11 @@ func TestNotifySendsAnImmediateEntryAtOnce(t *testing.T) {
 		})
 	}
 
-	// Inside the window is up to, but not including, 18:10: an immediate entry queued at 18:05 goes out at once.
-	t.Run("a blocker at 18:05", func(t *testing.T) {
+	// An immediate entry goes out at once anywhere inside the window, up to the last tick before 18:00.
+	t.Run("a blocker at 17:55", func(t *testing.T) {
 		t.Parallel()
 
-		at := notifyAt(t, notifyZone, "2026-03-30", 18, 5)
+		at := notifyAt(t, notifyZone, "2026-03-30", 17, 55)
 
 		h := newNotifyHarness(t)
 		h.enable(t)
@@ -1488,9 +1706,119 @@ func TestNotifySendsAnImmediateEntryAtOnce(t *testing.T) {
 		h.mustSend(t, at, nil)
 
 		if diff := cmp.Diff([]string{"Blocker: The disk is full"}, h.sentMessages(t)); diff != "" {
-			t.Errorf("a blocker queued at 18:05 gave the messages below (-want +got):\n%s\nThe window runs up to, but not including, 18:10 local, and an immediate entry inside it goes out at once (issue #763)", diff)
+			t.Errorf("a blocker queued at 17:55 gave the messages below (-want +got):\n%s\nThe window of the immediate kinds runs from 10:00 up to, but not including, 18:00 local, and a blocker inside it goes out at once (issue #763)", diff)
 		}
 	})
+
+	// 18:00 is the last slot, not the window's open end: a blocker queued after the 18:00 slot went out waits for
+	// the next weekday's 10:00 message, and the tick that finds it sends it no sooner.
+	t.Run("a blocker queued after the 18:00 slot waits for the next weekday's", func(t *testing.T) {
+		t.Parallel()
+
+		slot := notifyAt(t, notifyZone, "2026-03-30", 18, 0)
+
+		h := newNotifyHarness(t)
+		h.enable(t)
+		h.writeValidSecrets(t)
+		h.mustQueue(t, slot-3600, "pr", "101", "fix the site check")
+
+		h.mustSend(t, slot, nil)
+
+		slotMessage := notifyDigest([]string{"PR #101 fix the site check"}, nil)
+		if diff := cmp.Diff([]string{slotMessage}, h.sentMessages(t)); diff != "" {
+			t.Fatalf("the 18:00 slot gave the messages below (-want +got):\n%s\nThe 18:00 slot sends the open entries as one digest, whether or not an immediate entry waits (issue #763)", diff)
+		}
+
+		// Queued at 18:03, and the timer's next tick is 18:05: inside the old ten-minute tail of the slot, which
+		// is past the window the immediate kinds go out in.
+		h.mustQueue(t, slot+180, "blocker", "The disk is full")
+		h.mustSend(t, slot+300, nil)
+
+		if diff := cmp.Diff([]string{slotMessage}, h.sentMessages(t)); diff != "" {
+			t.Errorf("the 18:05 tick gave the messages below (-want +got):\n%s\nAn immediate entry goes out at once only from 10:00 to before 18:00 in the zone, so one queued at 18:03 is not sent at 18:05; it leads the next weekday's slot (issue #763)", diff)
+		}
+
+		if got := h.status(t, slot+300).queued; got != 2 {
+			t.Errorf("`status` reports %d queued entries after the 18:05 tick, want the 2 of the open PR and the blocker: a tick that sends nothing keeps the queue (issue #763)", got)
+		}
+
+		// Tuesday's 10:00 is the next slot: the blocker's line leads the digest, and the send removes it.
+		tuesday := notifyAt(t, notifyZone, "2026-03-31", 10, 0)
+		h.mustSend(t, tuesday, nil)
+
+		want := "Blocker: The disk is full\n\n" + slotMessage
+		if diff := cmp.Diff([]string{slotMessage, want}, h.sentMessages(t)); diff != "" {
+			t.Errorf("the next weekday's 10:00 slot gave the messages below (-want +got):\n%s\nThe immediate entries inside the window's hours only go out at once between 10:00 and 18:00, and one queued after that leads the next weekday's 10:00 message - its line, a blank line, the digest (issue #763)", diff)
+		}
+
+		if got := h.status(t, tuesday+60).queued; got != 1 {
+			t.Errorf("`status` reports %d queued entries after the next weekday's slot, want the 1 open PR: the blocker is removed by the send that led with it (issue #763)", got)
+		}
+	})
+}
+
+// TestNotifySendsAtMostThreeImmediatePostsPerTick pins the cap on the immediate posts (issue #763): a tick that
+// finds many immediate entries posts the three oldest and keeps the rest, because one send holds the queue's lock
+// for a few seconds per call of curl, and a backlog of them would hold it for longer than the five minutes after which
+// such a lock is stale - another run would then clear the lock of a live send. The three that went out are removed,
+// the next tick posts the two that stayed, and a tick with nothing left calls curl no more.
+func TestNotifySendsAtMostThreeImmediatePostsPerTick(t *testing.T) {
+	t.Parallel()
+
+	betweenSlots := notifyAt(t, notifyZone, "2026-03-30", 11, 25)
+
+	blockers := []string{
+		"The publish fails twice",
+		"The disk is full",
+		"The audit publishes nothing",
+		"The VM has no swap left",
+		"The release gate fails",
+	}
+
+	h := newNotifyHarness(t)
+	h.enable(t)
+	h.writeValidSecrets(t)
+
+	for i, text := range blockers {
+		h.mustQueue(t, betweenSlots-600+int64(i)*60, "blocker", text)
+	}
+
+	h.mustSend(t, betweenSlots, nil)
+
+	first := make([]string, 0, 3)
+	for _, text := range blockers[:3] {
+		first = append(first, "Blocker: "+text)
+	}
+
+	if diff := cmp.Diff(first, h.sentMessages(t)); diff != "" {
+		t.Errorf("the tick with five blockers queued gave the messages below, want the three oldest (-want +got):\n%s\nOne tick posts at most three immediate entries and keeps the rest, so the send never holds the queue's lock long enough for another run to clear it as stale; the oldest go first (issue #763)",
+			diff)
+	}
+
+	if got := h.status(t, betweenSlots+60).queued; got != 2 {
+		t.Errorf("`status` reports %d queued entries after the tick posted three of the five, want the 2 the cap kept: the entries a tick did not send stay queued for the next tick (issue #763)", got)
+	}
+
+	// The next tick posts the two that stayed.
+	h.mustSend(t, betweenSlots+300, nil)
+
+	all := append(slices.Clone(first), "Blocker: "+blockers[3], "Blocker: "+blockers[4])
+
+	if diff := cmp.Diff(all, h.sentMessages(t)); diff != "" {
+		t.Errorf("the next tick gave the messages below, want the two the cap left (-want +got):\n%s\nThe entries a tick kept are the next tick's, in the order they were queued (issue #763)", diff)
+	}
+
+	// And nothing is left: a third tick posts nothing at all.
+	h.mustSend(t, betweenSlots+600, nil)
+
+	if got := len(h.sentMessages(t)); got != len(all) {
+		t.Errorf("the tick after the queue emptied called curl %d time(s) in all, want the %d of the two ticks that sent: an immediate entry is removed by the tick that posts it (issue #763)\nmessages: %v",
+			got, len(all), h.sentMessages(t))
+	}
+
+	if got := h.status(t, betweenSlots+660).queued; got != 0 {
+		t.Errorf("`status` reports %d queued entries after every blocker was posted, want 0 (issue #763)", got)
+	}
 }
 
 // TestNotifyKeepsAnImmediateEntryOutsideTheWindow pins the other half of the immediate kinds (issue #763):
@@ -2674,11 +3002,13 @@ func notifyUnitCopyFiles(t *testing.T) []struct {
 	}
 }
 
-// TestNotifyTimerFiresAtTheWeekdaySlots pins the timer's schedule in both copies of the unit (issue #763): the
-// digest goes out at the weekday slots, so the timer fires every five minutes from 10:00 to 18:00, Monday to
-// Friday, in the configured zone - and it has exactly one OnCalendar line, since a second schedule is a second
-// way the message goes out. The sender itself decides which tick is a slot, which is what makes the ten-minute
-// window and the weekend check its own; the timer only has to hand it those ticks.
+// TestNotifyTimerFiresAtTheWeekdaySlots pins the timer's schedule in both copies of the unit (issue #763): every
+// five minutes of every day, with no window and no zone of its own - and exactly one OnCalendar line, since a second
+// schedule is a second way the message goes out. The window (Monday to Friday, 10:00 up to 18:10), the five slots in
+// it and the zone are the sender's, read from notify.conf's tz=: a timer that pinned its own zone would fire on that
+// zone's ticks, and a tz= other than the timer's would lose slots - with tz=UTC in winter there is no tick at 18:00
+// UTC, because the timer's own 19:00 Amsterdam tick is past the last hour it names. Every tick reaches the sender,
+// and the sender decides.
 func TestNotifyTimerFiresAtTheWeekdaySlots(t *testing.T) {
 	t.Parallel()
 
@@ -2694,7 +3024,7 @@ func TestNotifyTimerFiresAtTheWeekdaySlots(t *testing.T) {
 		}
 
 		if diff := cmp.Diff([]string{notifyTimerOnCalendar}, schedules); diff != "" {
-			t.Errorf("%s writes %s's [Timer] with the schedules below, want exactly %q (-want +got):\n%s\nThe digest goes out at the five weekday slots in the configured zone, so the timer has to fire every five minutes from 10:00 to 18:00 on weekdays and the sender has to be given those ticks (issue #763)\n%s",
+			t.Errorf("%s writes %s's [Timer] with the schedules below, want exactly %q (-want +got):\n%s\nThe sender decides which tick is a slot, in the zone notify.conf names, so the timer has to hand it every five-minute tick of every day and own no window and no zone: a zoned schedule loses the ticks a tz= other than its own needs (issue #763)\n%s",
 				file.where, notifyTimerUnit, notifyTimerOnCalendar, diff, file.units[notifyTimerUnit])
 		}
 	}
@@ -2747,7 +3077,7 @@ func TestLimaTemplateInstallsTheNotifier(t *testing.T) {
 			{notifyServiceUnit, "a unit file, or the timer has no service to start"},
 			{notifyTimerUnit, "a timer, or nothing sends the digest on its own"},
 			{"ExecStart=" + notifyInstalledScript + " send", "the service's ExecStart running the installed copy's send subcommand: the timer runs the installed copy, never a workspace copy an agent can edit"},
-			{notifyTimerOnCalendar, "the timer's schedule, so the digest goes out at the weekday slots in the configured zone"},
+			{notifyTimerOnCalendar, "the timer's schedule: every five-minute tick of every day, so the sender sees the ticks it turns into slots in the configured zone, whatever zone notify.conf names"},
 			{"Persistent=true", "the timer's Persistent, so a boot after a missed slot sends the digest instead of waiting for the next one"},
 		} {
 			if !holds(want.text) {
