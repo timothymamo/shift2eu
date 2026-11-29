@@ -1535,19 +1535,26 @@ provision:
       # --max-time 20, 60 seconds, plus the queue's rewrite, so a queue or resolve outwaits the longest send. A lock
       # more than five minutes old is what a killed run left behind; a waiter clears it by moving it into a directory
       # of its own and removing it there, so when two waiters find the same stale lock only the one whose move
-      # succeeds removes anything, and the other, finding no lock to move, tries mkdir again - it never removes the
-      # fresh lock the first one then took.
+      # succeeds removes anything, and the other, finding no lock to move, waits a try and tries mkdir again; only a
+      # waiter that checked the age before another one replaced the stale lock can still move the fresh one, and only
+      # after a killed run. A failed move counts a try like a held lock, so the 90 tries bound it too. A run killed
+      # between mktemp and the last rmdir, or a moved lock that is not empty, leaves a .lock.stale.* holder behind:
+      # harmless, 0700, and never in the way of the lock.
       lock() {
         mkdir -p "${state_dir}" || return 1
         tries=0
         until mkdir "${lock_dir}" 2>/dev/null; do
           if [ -n "$(find "${lock_dir}" -maxdepth 0 -type d -mmin +5 2>/dev/null)" ]; then
-            stale="$(mktemp -d "${state_dir}/.lock.stale.XXXXXX")" || return 1
+            if ! stale="$(mktemp -d "${state_dir}/.lock.stale.XXXXXX")"; then
+              echo "${me}: could not make a directory in shift2eu-notify to clear a stale lock" >&2
+              return 1
+            fi
             if mv "${lock_dir}" "${stale}/lock" 2>/dev/null; then
               rmdir "${stale}/lock" 2>/dev/null
+              rmdir "${stale}" 2>/dev/null
+              continue
             fi
             rmdir "${stale}" 2>/dev/null
-            continue
           fi
           tries=$((tries + 1))
           [ "${tries}" -lt 90 ] || return 1
