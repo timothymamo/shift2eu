@@ -8,10 +8,11 @@
 // span's status message.
 //
 // Milestone 3 adds the VM's machine metrics (PRD #646 M3): the hostmetrics receiver scrapes every 60 s, with the
-// scrapers the PRD names and no process scraper, its filesystems limited to the root and the workspace mount (whose
-// path holds the maintainer's user name, so the receiver reads it from the environment or matches the mount's type
-// and the data points carry a fixed label instead), its disk and network scrapers limited to the VM's one disk and
-// its main interface, and the metrics pipeline reading both receivers through the same trim.
+// scrapers the PRD names and no process scraper, its file systems limited to the root and the workspace mount by a
+// strict mount-point filter (the workspace's path holds the maintainer's user name, so the filter reads it from the
+// environment and the data points carry a fixed label instead, and the scraper keeps the virtual file systems, so
+// the workspace's own mount survives the default that drops them), its disk and network scrapers limited to the VM's
+// one disk and its main interface, and the metrics pipeline reading both receivers through the same trim.
 //
 // The file is a JSON document, which is valid YAML, so the tests decode it with encoding/json and check its
 // structure, never its text (except the two scans the raw text alone can make: how often the header and the
@@ -58,10 +59,10 @@ const (
 	otelcolRootDiskDevice      = "vda"
 	otelcolMainInterface       = "eth0"
 
-	// otelcolWorkspaceMountReference is how the receiver may name the workspace mount, whose path holds the
+	// otelcolWorkspaceMountReference is how the receiver names the workspace mount, whose path holds the
 	// maintainer's user name: the Collector resolves it from its own environment, so the path is in no file of this
-	// repository. A configuration may instead include the mount by its type, otelcolWorkspaceFSType, which names no
-	// path at all.
+	// repository. otelcolWorkspaceFSType is the mount's type, and naming it is no alternative: the filesystem
+	// scraper's filters are ANDed, so a type filter beside the mount-point one keeps nothing.
 	otelcolWorkspaceMountReference = "${env:SHIFT2EU_WORKSPACE_MOUNT}"
 	otelcolWorkspaceFSType         = "virtiofs"
 
@@ -338,20 +339,34 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			want: "scrapers holds",
 		},
 		{
-			name: "the filesystem scraper includes every mount point",
+			name: "the filesystem scraper's old include key",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
 
-				delete(otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem"), "include")
+				// otelcol-contrib v0.165.0's filesystem scraper has no include key, and the Collector unmarshals
+				// strictly, so this shape never starts the receiver.
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem")["include"] = map[string]any{
+					"match_type":   "strict",
+					"mount_points": []any{otelcolRootMountPoint, otelcolWorkspaceMountReference},
+				}
 			},
-			want: "includes every file system",
+			want: "has no include key",
 		},
 		{
-			name: "a filesystem include that matches by pattern",
+			name: "the mount-point filter left out",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
 
-				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include")["match_type"] = "regexp"
+				delete(otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem"), "include_mount_points")
+			},
+			want: "has no mount-point filter",
+		},
+		{
+			name: "a mount-point filter that matches by pattern",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include_mount_points")["match_type"] = "regexp"
 			},
 			want: "match_type",
 		},
@@ -362,7 +377,7 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 
 				otelcolTestSetMountPoints(t, cfg, []any{"/Users/someone/agents/shift2eu/shift2eu-ws"})
 			},
-			want: "holds a literal",
+			want: "a path of the maintainer's machine",
 		},
 		{
 			name: "the workspace mount point left out",
@@ -371,7 +386,7 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 
 				otelcolTestSetMountPoints(t, cfg, []any{otelcolRootMountPoint})
 			},
-			want: "workspace mount",
+			want: "the workspace mount is not scraped",
 		},
 		{
 			name: "the root file system left out",
@@ -380,20 +395,63 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 
 				otelcolTestSetMountPoints(t, cfg, []any{otelcolWorkspaceMountReference})
 			},
-			want: "holds no",
+			want: "holds no \"/\"",
 		},
 		{
-			name: "the workspace mount included by its type",
+			// The filters are ANDed, so the mount's type beside the mount-point filter keeps nothing: the type is no
+			// way to name the workspace mount.
+			name: "the workspace mount included by its file-system type",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
 
-				// The other half of the rule: the mount's type names no path at all, and then the include list names
-				// the root file system alone.
-				include := otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include")
-				include["mount_points"] = []any{otelcolRootMountPoint}
-				include["fs_types"] = []any{otelcolWorkspaceFSType}
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem")["include_fs_types"] = map[string]any{
+					"match_type": "strict",
+					"fs_types":   []any{otelcolWorkspaceFSType},
+				}
 			},
-			want: "",
+			want: "include_fs_types",
+		},
+		{
+			name: "a device filter in the filesystem scraper",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem")["include_devices"] = map[string]any{
+					"match_type": "strict",
+					"devices":    []any{otelcolRootDiskDevice},
+				}
+			},
+			want: "include_devices",
+		},
+		{
+			name: "the virtual file systems left to their default",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				delete(otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem"), "include_virtual_filesystems")
+			},
+			want: "include_virtual_filesystems",
+		},
+		{
+			name: "the virtual file systems excluded",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem")["include_virtual_filesystems"] = false
+			},
+			want: "nodev",
+		},
+		{
+			name: "virtual file systems kept without a mount-point filter",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				// Keeping the virtual file systems widens the set only because the mount-point filter still limits it.
+				otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers")["filesystem"] = map[string]any{
+					"include_virtual_filesystems": true,
+				}
+			},
+			want: "includes every file system",
 		},
 		{
 			name: "the disk scraper includes every device",
@@ -1320,12 +1378,12 @@ func otelcolHostmetricsFindings(receiver map[string]any) []string {
 	findings = append(findings, otelcolIncludeFindings(otelcolObject(scrapers["network"]), "network", "interfaces", "network interface", []string{otelcolMainInterface})...)
 
 	// A literal home-directory path in the receiver names the maintainer's account: the workspace mount is read
-	// from the environment or included by its type, never written out here.
+	// from the environment, never written out here.
 	if body, err := json.Marshal(receiver); err == nil {
 		for _, literal := range otelcolHostPathLiterals {
 			if strings.Contains(string(body), literal) {
-				add("receivers.%s holds a literal %q path: the workspace mount's path holds the maintainer's user name, so the receiver reads it from its environment (%s) or includes the mount by its type (%s) instead (PRD #646's Privacy table and M3.1)",
-					otelcolHostmetricsReceiver, literal, otelcolWorkspaceMountReference, otelcolWorkspaceFSType)
+				add("receivers.%s holds a literal %q path: the workspace mount's path holds the maintainer's user name, so the receiver reads it from its environment (%s) instead (PRD #646's Privacy table and M3.1)",
+					otelcolHostmetricsReceiver, literal, otelcolWorkspaceMountReference)
 			}
 		}
 	}
@@ -1333,9 +1391,10 @@ func otelcolHostmetricsFindings(receiver map[string]any) []string {
 	return findings
 }
 
-// otelcolFilesystemScraperFindings checks the filesystem scraper: its include filter matches strictly, it holds the
-// root file system and the workspace mount - the second named by an environment reference or by the mount's type -
-// and it holds no other mount point.
+// otelcolFilesystemScraperFindings checks the filesystem scraper of otelcol-contrib v0.165.0: it filters by mount
+// point, strictly and with the root file system and the workspace mount - the second read from the environment, never
+// written out - and it keeps virtual file systems, without which the workspace's own mount is dropped. None of the
+// keys the scraper does not have, or that would narrow or widen the set, may appear.
 func otelcolFilesystemScraperFindings(scraper map[string]any) []string {
 	var findings []string
 
@@ -1347,43 +1406,65 @@ func otelcolFilesystemScraperFindings(scraper map[string]any) []string {
 		return findings
 	}
 
-	include := otelcolObject(scraper["include"])
-	if include == nil {
-		add("receivers.%s.scrapers.filesystem: the scraper includes every file system the VM has, so each mount point's path and device name reach Honeycomb, and one of them holds the maintainer's user name (PRD #646's Privacy table limits the scraped file systems to the root and the workspace mount)",
+	// The scraper's filters are include_devices, include_fs_types and include_mount_points, and the Collector
+	// unmarshals strictly: an include key is no key of this scraper, so the receiver never starts.
+	if _, ok := scraper["include"]; ok {
+		add("receivers.%s.scrapers.filesystem.include: the filesystem scraper has no include key, so the Collector's strict unmarshalling refuses the receiver and the VM sends no machine metric at all: its filters are include_devices, include_fs_types and include_mount_points, each with its own match_type (PRD #646 M3.1)",
 			otelcolHostmetricsReceiver)
-
-		return findings
 	}
 
-	if got, _ := include["match_type"].(string); got != "strict" {
-		add("receivers.%s.scrapers.filesystem.include.match_type = %q, want \"strict\": a pattern or glob match widens the included set past the two file systems M3 allows, and a mount point nobody chose reaches Honeycomb (PRD #646 M3)",
-			otelcolHostmetricsReceiver, got)
+	// The filters are ANDed: a type filter beside the mount-point one keeps nothing, and on its own it takes in every
+	// mount of that type.
+	if _, ok := scraper["include_fs_types"]; ok {
+		add("receivers.%s.scrapers.filesystem.include_fs_types: the scraper filters by file-system type, which names no mount point and keeps nothing beside the mount-point filter, because the filters are ANDed (PRD #646's Privacy table limits the scraped file systems to the root and the workspace mount, by their mount points)",
+			otelcolHostmetricsReceiver)
 	}
 
-	mounts := otelcolStrings(include["mount_points"])
-	workspaceByEnv := false
+	if _, ok := scraper["include_devices"]; ok {
+		add("receivers.%s.scrapers.filesystem.include_devices: the scraper filters by device, which M3 does not choose: the two file systems are chosen by mount point alone (PRD #646 M3)",
+			otelcolHostmetricsReceiver)
+	}
 
-	for _, mount := range mounts {
-		switch {
-		case mount == otelcolRootMountPoint:
-		case strings.HasPrefix(mount, "${env:") && strings.HasSuffix(mount, "}"):
-			workspaceByEnv = true
-		default:
-			add("receivers.%s.scrapers.filesystem.include.mount_points holds %q, which is neither the root file system's %q nor an environment reference: a mount point written out here is a path of the maintainer's machine (PRD #646's Privacy table)",
-				otelcolHostmetricsReceiver, mount, otelcolRootMountPoint)
+	filter := otelcolObject(scraper["include_mount_points"])
+	if filter == nil {
+		add("receivers.%s.scrapers.filesystem.include_mount_points: the scraper has no mount-point filter, so it includes every file system the VM has, each mount point's path and device name reach Honeycomb, and one of them holds the maintainer's user name (PRD #646's Privacy table limits the scraped file systems to the root and the workspace mount)",
+			otelcolHostmetricsReceiver)
+	} else {
+		if got, _ := filter["match_type"].(string); got != "strict" {
+			add("receivers.%s.scrapers.filesystem.include_mount_points.match_type = %q, want \"strict\": a pattern or glob match widens the included set past the two file systems M3 allows, and a mount point nobody chose reaches Honeycomb (PRD #646 M3)",
+				otelcolHostmetricsReceiver, got)
+		}
+
+		mounts := otelcolStrings(filter["mount_points"])
+		workspace := false
+
+		for _, mount := range mounts {
+			switch mount {
+			case otelcolRootMountPoint:
+			case otelcolWorkspaceMountReference:
+				workspace = true
+			default:
+				add("receivers.%s.scrapers.filesystem.include_mount_points.mount_points holds %q, which is neither the root file system's %q nor the environment reference %q: a mount point written out here is a path of the maintainer's machine, and one named by another reference resolves to no mount the VM chose (PRD #646's Privacy table and M3)",
+					otelcolHostmetricsReceiver, mount, otelcolRootMountPoint, otelcolWorkspaceMountReference)
+			}
+		}
+
+		if !slices.Contains(mounts, otelcolRootMountPoint) {
+			add("receivers.%s.scrapers.filesystem.include_mount_points.mount_points = %v holds no %q: the root file system is the one M3.2's query reads, the free space of %s over time (PRD #646 M3)",
+				otelcolHostmetricsReceiver, mounts, otelcolRootMountPoint, otelcolRootMountPoint)
+		}
+
+		if !workspace {
+			add("receivers.%s.scrapers.filesystem.include_mount_points.mount_points = %v holds no %q, so the workspace mount is not scraped: its free space is what keeps an agent run from filling the disk (PRD #646 M3)",
+				otelcolHostmetricsReceiver, mounts, otelcolWorkspaceMountReference)
 		}
 	}
 
-	if !slices.Contains(mounts, otelcolRootMountPoint) {
-		add("receivers.%s.scrapers.filesystem.include.mount_points = %v holds no %q: the root file system is the one M3.2's query reads, the free space of %s over time (PRD #646 M3)",
-			otelcolHostmetricsReceiver, mounts, otelcolRootMountPoint, otelcolRootMountPoint)
-	}
-
-	workspaceByType := slices.Contains(otelcolStrings(include["fs_types"]), otelcolWorkspaceFSType)
-
-	if !workspaceByEnv && !workspaceByType {
-		add("receivers.%s.scrapers.filesystem.include holds neither a mount point of the ${env:...} form nor %q among its fs_types, so the workspace mount is not scraped: its free space is what keeps an agent run from filling the disk (PRD #646 M3)",
-			otelcolHostmetricsReceiver, otelcolWorkspaceFSType)
+	// The scraper skips every nodev file system unless it is told otherwise, and the workspace's own mount is one
+	// of them: the mount-point filter is what keeps the widened set to the two file systems.
+	if got, ok := scraper["include_virtual_filesystems"].(bool); !ok || !got {
+		add("receivers.%s.scrapers.filesystem.include_virtual_filesystems = %v, want true: it defaults to false, and the scraper then skips every nodev file system, so the workspace mount - a %s mount - is dropped and its free space never reaches Honeycomb (PRD #646 M3)",
+			otelcolHostmetricsReceiver, got, otelcolWorkspaceFSType)
 	}
 
 	return findings
@@ -2185,10 +2266,11 @@ func otelcolTestHostmetrics() map[string]any {
 	}
 
 	scrapers["filesystem"] = map[string]any{
-		"include": map[string]any{
+		"include_mount_points": map[string]any{
 			"match_type":   "strict",
 			"mount_points": []any{otelcolRootMountPoint, otelcolWorkspaceMountReference},
 		},
+		"include_virtual_filesystems": true,
 	}
 	scrapers["disk"] = map[string]any{
 		"include": map[string]any{
@@ -2419,12 +2501,12 @@ func otelcolTestDropStatusClear(t *testing.T, cfg map[string]any) {
 	})
 }
 
-// otelcolTestSetMountPoints replaces the filesystem scraper's include list of the test configuration with mounts,
-// keeping the include filter's match type.
+// otelcolTestSetMountPoints replaces the mount points of the filesystem scraper's mount-point filter in the test
+// configuration, keeping the filter's match type.
 func otelcolTestSetMountPoints(t *testing.T, cfg map[string]any, mounts []any) {
 	t.Helper()
 
-	otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include")["mount_points"] = mounts
+	otelcolTestAt(t, cfg, "receivers", otelcolHostmetricsReceiver, "scrapers", "filesystem", "include_mount_points")["mount_points"] = mounts
 }
 
 // otelcolTestSetMountpointLabel puts statement in place of the data-point statement of the test configuration that
