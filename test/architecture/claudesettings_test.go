@@ -498,9 +498,9 @@ var claudeProjectRefusedCommands = []string{
 	"make check && o''p whoami",
 	"find . -exec true {} \\; -exec op read x",
 	"find . -exec env op x \\;",
-	// The same wrapper behind the other three predicates find runs a command from: the settings file's rule names
-	// `-exec` alone, so `-execdir`, `-ok` and `-okdir` reach the CLI and no rule refuses them (issue #746, the AI
-	// review's finding).
+	// The same wrapper behind the other three predicates find runs a command from: a rule naming `-exec` alone would
+	// leave `-execdir`, `-ok` and `-okdir` reaching the CLI, so a rule per predicate refuses each of them (issue
+	// #746, the AI review on 5b58e1aa).
 	"find . -execdir env op whoami \\;",
 	"find . -ok env op whoami \\;",
 	"find . -okdir env op whoami \\;",
