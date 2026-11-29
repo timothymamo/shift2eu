@@ -453,6 +453,87 @@ func TestMakeVMEnvMergeNamesAnOPLineThatIsNoPlainAssignment(t *testing.T) {
 	}
 }
 
+// TestMakeVMEnvMergeCountsAnOPLineItCannotName pins the cost of the OP_ read's own boundary: the name is read before
+// the line's first `=`, so a line that assigns the OP_ variable after another assignment (`export A=1 OP_X=y`) is
+// dropped like every other line the merge does not keep, and it is only counted by the merge's generic dropped-lines
+// warning - never named, because naming it needs a read past the first `=`, where the rest of the line may be a value
+// whose fragment must never reach the output (issue #746, review round 1, ADR 0052, PRD #730 M1, AC2 and AC8). The
+// drop is what matters: the token leaves the VM's daemon.env whether or not the warning can name it.
+func TestMakeVMEnvMergeCountsAnOPLineItCannotName(t *testing.T) {
+	t.Parallel()
+
+	// One of the names VM_ENV still lists, so the merge has a line to replace and the run is a merge.
+	const narrowed = "DEEPSEEK_API_KEY"
+
+	// The stale line, spelled as a shell writes an export that also assigns another variable, with the obviously
+	// invented sentinel of the OP_ variable it assigns after it: no literal here is a credential (gosec G101,
+	// CLAUDE.md rule 3).
+	line := "export A=1 OP_X=" + sentinelValue("OP_X")
+
+	sb := newSandbox(t)
+	env := withOPVariables(sb.vmEnvEnv())
+
+	sb.seedDaemonEnvWith(t, line, "OPX_KEEP=keep", "MY_OP_KEEP=keep")
+
+	stdout, stderr, err := runMake(t, []string{"vm-env", "VM_ENV=" + narrowed}, env)
+	if err != nil {
+		t.Fatalf("make vm-env VM_ENV=%s with the stale line %q in the VM's daemon.env: %v\nstdout: %s\nstderr: %s",
+			narrowed, line, err, stdout, stderr)
+	}
+
+	body, readErr := os.ReadFile(sb.daemonEnvPath())
+	if readErr != nil {
+		t.Fatalf("read the VM's daemon.env after make vm-env VM_ENV=%s: %v", narrowed, readErr)
+	}
+
+	lines := sortedEnvLines(string(body))
+
+	// Dropped: the line is no plain NAME=value assignment, so a merge keeps neither the whole line nor the value
+	// it assigns, as it keeps no other line it cannot read as one plain assignment.
+	for _, kept := range lines {
+		if kept == line {
+			t.Errorf("the VM's daemon.env after make vm-env VM_ENV=%s still holds %q (the lines it holds: %v): a line that assigns an OP_ variable after another assignment is dropped like any other line that is no plain NAME=value assignment (PRD #730 M1, AC2)",
+				narrowed, line, lines)
+		}
+	}
+
+	for _, s := range opSecrets() {
+		if slices.ContainsFunc(lines, func(kept string) bool { return strings.Contains(kept, s.value) }) {
+			t.Errorf("the VM's daemon.env after make vm-env VM_ENV=%s holds the %s, which the dropped line held: the merge writes no line but the plain ones it keeps, so no part of a dropped value may reach the file (PRD #730 M1, AC2, CLAUDE.md rule 3)",
+				narrowed, s.kind)
+		}
+	}
+
+	// The plain lines beside it stay, so dropping the line costs nothing the merge keeps: a control that only
+	// starts with OP among them.
+	for _, control := range opControls {
+		if !slices.Contains(lines, control+"=keep") {
+			t.Errorf("the VM's daemon.env after make vm-env VM_ENV=%s no longer holds %s=keep: the merge keeps every plain line that is no OP_ variable, and %q is no safe line of its own (PRD #730 M1, AC2). The lines it wrote: %v",
+				narrowed, control, line, lines)
+		}
+	}
+
+	// The count: the maintainer learns that a line of daemon.env left, without a name that would have to be read
+	// past the first `=` of the line. One line is what this earlier file holds besides its plain ones.
+	droppedWarning := regexp.MustCompile(`(?i)dropped\s+(\d+)\s+line`)
+
+	match := droppedWarning.FindStringSubmatch(stdout + stderr)
+
+	switch {
+	case match == nil:
+		t.Errorf("make vm-env VM_ENV=%s dropped the stale line %q without saying how many lines of the earlier daemon.env it dropped: a merge that discards a line silently leaves a maintainer with no way to learn that daemon.env lost it (PRD #730 M1, AC2)\nstdout: %s\nstderr: %s",
+			narrowed, line, stdout, stderr)
+	case match[1] != "1":
+		t.Errorf("make vm-env VM_ENV=%s warns that it dropped %s line(s), want 1: the dropped-lines count is every line of the earlier daemon.env that held something and is no plain NAME=value assignment, the stale line among them even though no warning can name it (PRD #730 M1, AC2)\nstdout: %s\nstderr: %s",
+			narrowed, match[1], stdout, stderr)
+	}
+
+	secrets := opSecrets()
+
+	assertNoSecrets(t, "make vm-env VM_ENV="+narrowed+"'s output", stdout+stderr, secrets)
+	assertNoSecrets(t, "the VM's daemon.env after make vm-env VM_ENV="+narrowed, string(body), secrets)
+}
+
 // TestMakeVMEnvMergeNeverNamesAFragmentOfAKeptValue pins AC2's other half: the warning that names the OP_ lines a
 // merge dropped must read the variable a line assigns, never a fragment of a value. A kept line such as
 // SOME_KEY=abc/OP_frag9=x passes vm-env's safe-line rule (letters, digits, / + . - =) and is kept byte for byte,
