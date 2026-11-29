@@ -2,18 +2,19 @@
 # The dispatcher's Telegram notifier (issues #644 and #763, docs/adr/0051-notify-the-maintainer-through-a-telegram-digest.md):
 # the dispatcher keeps the current state of what waits on the maintainer here - one entry per PR waiting to be
 # merged and one per open decision, which it removes with resolve - plus the immediate entries, a blocker and
-# the "ready for restart". A systemd user timer runs `send` every five minutes from 10:00 to 18:00, Monday to
-# Friday. The sender itself checks the clock in notify.conf's tz= (Europe/Amsterdam by default, never the VM's
-# clock zone): at the slots 10:00, 12:00, 14:00, 16:00 and 18:00, each due for its first ten minutes, it sends
-# the open entries as one digest, once per slot, and nothing when nothing is open; between the slots, inside the
-# window, it sends each immediate entry at once as one line of its own. Outside the window nothing is sent, and
-# the immediate entries lead the next slot's message. The VM runs the root-owned copy dev/lima.yaml installs at
+# the "ready for restart". A systemd user timer runs `send` every five minutes of every day, and the sender
+# alone decides what a tick does, by the clock in notify.conf's tz= (Europe/Amsterdam by default, never the VM's
+# clock zone): Monday to Friday, at the slots 10:00, 12:00, 14:00, 16:00 and 18:00, each due for its first ten
+# minutes, it sends the open entries as one digest, once per slot, and nothing when nothing is open; between the
+# slots, from 10:00 to before 18:00, it sends each immediate entry at the next tick as one line of its own, at
+# most three per tick, oldest first. At any other time nothing is sent, and the immediate entries lead the next
+# slot's message. The VM runs the root-owned copy dev/lima.yaml installs at
 # /usr/local/lib/shift2eu/notify/notify.sh, never this file: make vm-notify reinstalls it after a merge.
 #
 # Usage: notify.sh queue pr <n> <text>                   a PR waiting to be merged, in at most six words
 #        notify.sh queue decision <n> <pr|issue> <text>  a decision on PR or issue <n>, in one short sentence
-#        notify.sh queue blocker <text>                  a blocker, sent at once inside the window
-#        notify.sh queue restart-ready                   "Ready for restart", sent at once inside the window
+#        notify.sh queue blocker <text>                  a blocker, sent within five minutes, 10:00 to 18:00
+#        notify.sh queue restart-ready                   "Ready for restart", sent like a blocker
 #        notify.sh resolve pr <n> | resolve decision <n> <pr|issue>   remove that entry (none there: no error)
 #        notify.sh send                  what the timer runs: send what is due at this tick
 #        notify.sh on | off              turn notifications on or off (off: nothing is queued or sent)
@@ -29,11 +30,13 @@
 #                                             and off drop it
 #   ~/.config/shift2eu-notify/telegram.env    TELEGRAM_BOT_TOKEN= and TELEGRAM_CHAT_ID=, mode 0600, written by
 #                                             make vm-notify-key on the Mac
-#   ~/.local/state/shift2eu-notify/queue      one <kind><TAB><key><TAB><text> line per entry, first queued first
+#   ~/.local/state/shift2eu-notify/queue      one <kind><TAB><key><TAB><text> line per entry, first queued first;
+#                                             any other line (the <epoch><TAB><kind><TAB><text> of before issue
+#                                             #763) is never counted or sent, and the next rewrite drops it
 #   ~/.local/state/shift2eu-notify/last-slot  the slot last sent, <date> <hour> in the zone
 # Both files under ~/.config are parsed line by line, never sourced or evaluated. Every change to the queue and
-# the send run under one lock, a directory beside the queue. SHIFT2EU_NOTIFY_NOW (an epoch) replaces the clock,
-# for tests.
+# the send run under one lock, a directory beside the queue, and every write goes through a temporary file and
+# mv. SHIFT2EU_NOTIFY_NOW (an epoch) replaces the clock, for tests; the service's unit unsets it, TZ and TZDIR.
 #
 # The one way out is the bot's sendMessage endpoint. The token never reaches a command line, where ps shows it
 # to every process of the VM: the URL and the form fields go to curl as its config on standard input, written
@@ -43,6 +46,8 @@ set -u
 umask 077
 LC_ALL=C
 export LC_ALL
+# date reads its zones from TZDIR when set: only the VM's zoneinfo, which zone_ok checks, may decide the slots.
+unset TZDIR TZ
 
 kinds="pr decision blocker restart-ready"
 allowed="A-Za-z0-9 #.,:;()/_+=-"
@@ -79,13 +84,14 @@ now() {
   esac
 }
 
-# zone_ok <zone> succeeds for a zone name of the tz database's shape that the VM's zoneinfo holds (when it has
-# one): an unknown name would make date fall back to UTC without a word.
+# zone_ok <zone> succeeds for a zone name of the tz database's shape whose file in the VM's zoneinfo opens with
+# the TZif magic of a zone file: an unknown name, or a file under zoneinfo that is no zone (leapseconds,
+# zone.tab), would make date fall back to UTC without a word. Without that file it fails, whatever the name.
 zone_ok() {
   case "$1" in
   '' | /* | *..* | *[!A-Za-z0-9/_+-]*) return 1 ;;
   esac
-  [ ! -d /usr/share/zoneinfo ] || [ -f "/usr/share/zoneinfo/$1" ]
+  [ -f "/usr/share/zoneinfo/$1" ] && [ "$(head -c 4 "/usr/share/zoneinfo/$1" 2>/dev/null)" = TZif ]
 }
 
 # read_settings sets enabled and tz from the settings file: off and Europe/Amsterdam when it names neither, and
@@ -144,13 +150,39 @@ unlock() {
 trap unlock EXIT
 trap 'exit 1' HUP INT TERM
 
-# queued_count prints the number of entries in the queue.
+# entry_awk is the awk function every reader of the queue shares: entry() is true for a line of the current
+# <kind><TAB><key><TAB><text> format, and false for any other, the old <epoch><TAB><kind><TAB><text> included.
+entry_awk='function entry() {
+  if (NF != 3 || $3 == "") return 0
+  if ($1 == "pr") return $2 ~ /^[0-9]+$/
+  if ($1 == "decision") return $2 ~ /^[0-9]+:(pr|issue)$/
+  if ($1 == "blocker") return $2 == $3
+  if ($1 == "restart-ready") return $2 == "-" && $3 == "-"
+  return 0
+}'
+
+# queued_count prints the number of entries in the queue, any line of another format left out.
 queued_count() {
   if [ -f "${queue}" ]; then
-    grep -c . "${queue}" 2>/dev/null || true
+    awk -F '\t' "${entry_awk}"' entry() { n++ } END { print n + 0 }' "${queue}" 2>/dev/null || echo 0
   else
     echo 0
   fi
+}
+
+# rewrite_queue <awk rules> <kind> <key> <text> writes the queue through the rules, which see only the lines
+# entry() accepts and the variables kind, key and text, to a temporary file and moves it over the queue. A line
+# of another format is dropped, and its count, never its text, goes to stderr.
+rewrite_queue() {
+  tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || return 1
+  if { [ ! -f "${queue}" ] || cat "${queue}"; } | awk -F '\t' -v OFS='\t' -v me="${me}" -v kind="$2" -v key="$3" -v text="$4" "${entry_awk}"'
+    !entry() { if ($0 != "") old++; next }
+    '"$1"'
+    END { if (old) print me ": dropped " old " queue line(s) of another format (before issue #763); their text is not shown" > "/dev/stderr" }' >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+    return 0
+  fi
+  rm -f "${tmp}"
+  return 1
 }
 
 # refuse <reason> prints the refusal, which never holds the text, and exits 2.
@@ -188,25 +220,23 @@ check_text() {
 
 # replace_queue <kind> <key> <text> replaces the entry of that kind and key in place, or appends it.
 replace_queue() {
-  tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || return 1
-  if { [ ! -f "${queue}" ] || cat "${queue}"; } | awk -F '\t' -v OFS='\t' -v kind="$1" -v key="$2" -v text="$3" '
+  rewrite_queue '
     $1 == kind && $2 == key { if (!done) print kind, key, text; done = 1; next }
     { print }
-    END { if (!done) print kind, key, text }' >"${tmp}" && mv -f "${tmp}" "${queue}"; then
-    return 0
-  fi
-  rm -f "${tmp}"
-  return 1
+    END { if (!done) print kind, key, text }' "$1" "$2" "$3"
 }
 
-# drop_lines <line numbers> removes those lines of the queue (the entries a send delivered).
-drop_lines() {
-  [ -n "$1" ] || return 0
+# drop_entries <file> removes from the queue each entry the file holds as a whole line, the entries a send
+# delivered: by their kind, key and text, never by a position counted before the post, so an entry queued,
+# replaced or resolved while the post ran is never lost to another's removal. A replaced entry's new text stays.
+drop_entries() {
+  [ -s "$1" ] || return 0
   tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || return 1
-  if awk -v drop=" $1 " 'index(drop, " " NR " ") == 0' "${queue}" >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+  if awk 'FNR == NR { sent[$0] = 1; next } !($0 in sent)' "$1" "${queue}" >"${tmp}" && mv -f "${tmp}" "${queue}"; then
     return 0
   fi
   rm -f "${tmp}"
+  echo "${me}: could not remove the sent entries from ${queue}" >&2
   return 1
 }
 
@@ -282,13 +312,13 @@ cmd_resolve() {
     echo "${me}: the queue is locked by another run; nothing resolved" >&2
     exit 1
   fi
-  awk -F '\t' -v kind="${kind}" -v key="${key}" '$1 == kind && $2 == key { found = 1 } END { exit !found }' "${queue}" || exit 0
-  tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || exit 1
-  if awk -F '\t' -v kind="${kind}" -v key="${key}" '!($1 == kind && $2 == key)' "${queue}" >"${tmp}" && mv -f "${tmp}" "${queue}"; then
-    exit 0
-  fi
-  rm -f "${tmp}"
-  exit 1
+  # Nothing to rewrite when the entry is not there and every line is of the current format.
+  awk -F '\t' -v kind="${kind}" -v key="${key}" "${entry_awk}"'
+    !entry() && $0 != "" { found = 1 }
+    $1 == kind && $2 == key { found = 1 }
+    END { exit !found }' "${queue}" || exit 0
+  rewrite_queue '!($1 == kind && $2 == key)' "${kind}" "${key}" - || exit 1
+  exit 0
 }
 
 # read_secrets sets token and chat_id from the secrets file, or sets missing to the names of what is missing
@@ -336,25 +366,27 @@ local_time() {
   TZ=":${tz}" date -d "@$1" '+%u %H %M %Y-%m-%d' 2>/dev/null || TZ=":${tz}" date -r "$1" '+%u %H %M %Y-%m-%d'
 }
 
-# immediate prints one <line number><TAB><message> line per immediate entry, in queue order.
+# immediate prints the first three immediate entries, in queue order, each as its queue line; cap more with
+# what one tick may post, so one send never holds the lock for long enough for another run to clear it as stale.
 immediate() {
-  awk -F '\t' '
-    $1 == "blocker" { t = $3; gsub(/[^A-Za-z0-9 #.,:;()\/_+=-]/, "?", t); print NR "\tBlocker: " t }
-    $1 == "restart-ready" { print NR "\tReady for restart" }' "${queue}"
+  awk -F '\t' "${entry_awk}"'
+    entry() && ($1 == "blocker" || $1 == "restart-ready") && n < 3 { n++; print }' "${queue}"
 }
 
-# digest prints the slot's message, its newlines as the config's \n escapes, after a first line with the line
-# numbers of the immediate entries it holds ("-" for none): the immediate lines and a blank line first, then the
-# header with both counts, each non-empty section after a blank line, the PRs and then the decisions in the
-# order they were first queued, the decisions numbered 1..D. Capped at the limit: the header keeps the full
-# counts, the oldest entries are shown whole, and "and N more" closes it. It exits 1 when nothing is queued.
+# digest prints the slot's message on its first line, its newlines as the config's \n escapes, and then the
+# queue lines of the immediate entries it holds, which the send removes: the immediate lines and a blank line
+# first, then the header with both counts, each non-empty section after a blank line, the PRs and then the
+# decisions in the order they were first queued, the decisions numbered 1..D. Capped at the limit: the header
+# keeps the full counts, the oldest entries are shown whole, and "and N more" closes it. It exits 1 when
+# nothing is queued.
 digest() {
-  awk -F '\t' -v limit="${limit}" '
+  awk -F '\t' -v limit="${limit}" "${entry_awk}"'
     function clean(s) { gsub(/[^A-Za-z0-9 #.,:;()\/_+=-]/, "?", s); return s }
-    $1 == "blocker" { ni++; iline[ni] = "Blocker: " clean($3); inr[ni] = NR; next }
-    $1 == "restart-ready" { ni++; iline[ni] = "Ready for restart"; inr[ni] = NR; next }
-    $1 == "pr" && $2 ~ /^[0-9]+$/ { np++; pr[np] = "PR #" $2 " " clean($3); next }
-    $1 == "decision" && $2 ~ /^[0-9]+:(pr|issue)$/ {
+    !entry() { next }
+    $1 == "blocker" { ni++; iline[ni] = "Blocker: " clean($3); iraw[ni] = $0; next }
+    $1 == "restart-ready" { ni++; iline[ni] = "Ready for restart"; iraw[ni] = $0; next }
+    $1 == "pr" { np++; pr[np] = "PR #" $2 " " clean($3); next }
+    $1 == "decision" {
       nd++
       split($2, d, ":")
       dlabel[nd] = (d[2] == "pr" ? "PR #" : "Issue #") d[1]
@@ -365,15 +397,18 @@ digest() {
       # The immediate lines that fit, with room left for a header and its cap line.
       prefix = ""
       plen = 0
-      nrs = ""
+      held = 0
       for (i = 1; i <= ni; i++) {
         if (plen + length(iline[i]) + 1 > limit - 200) break
         prefix = prefix (prefix == "" ? "" : "\\n") iline[i]
         plen += length(iline[i]) + (i > 1 ? 1 : 0)
-        nrs = nrs (nrs == "" ? "" : " ") inr[i]
+        held = i
       }
-      if (nrs == "") nrs = "-"
-      if (np + nd == 0) { print nrs; print prefix; exit 0 }
+      if (np + nd == 0) {
+        print prefix
+        for (i = 1; i <= held; i++) print iraw[i]
+        exit 0
+      }
       # The units: a PR line each, then a decision of two lines each, numbered as they are sent.
       n = 0
       for (i = 1; i <= np; i++) { n++; unit[n] = pr[i]; ulen[n] = length(pr[i]); usec[n] = 1 }
@@ -404,8 +439,8 @@ digest() {
       out = (plen > 0 ? prefix "\\n\\n" : "") head
       for (i = 1; i <= shown; i++) out = out "\\n" (i == 1 || usec[i] != usec[i - 1] ? "\\n" : "") unit[i]
       if (shown < n) out = out "\\nand " (n - shown) " more"
-      print nrs
       print out
+      for (i = 1; i <= held; i++) print iraw[i]
     }' "${queue}"
 }
 
@@ -418,6 +453,10 @@ cmd_send() {
     exit 0
   fi
   [ -s "${queue}" ] || exit 0
+  if ! zone_ok "${tz}"; then
+    echo "${me}: not sent: the zone ${tz} is not in /usr/share/zoneinfo; the queue is kept" >&2
+    exit 0
+  fi
   if ! clock="$(local_time "$(now)")"; then
     echo "${me}: not sent: could not read the clock in ${tz}" >&2
     exit 0
@@ -441,9 +480,25 @@ cmd_send() {
   fi
   if [ "${due}" -eq 1 ]; then
     send_slot
-  else
+  elif [ "${minutes}" -lt 1080 ]; then
+    # Between the slots the immediate kinds go out only from 10:00 to before 18:00: after the 18:00 slot they
+    # wait and lead the next weekday's 10:00 message.
     send_immediate
   fi
+}
+
+# write_last_slot marks the slot as sent, through a temporary file and mv as the queue is written.
+write_last_slot() {
+  tmp="$(mktemp "${state_dir}/.last-slot.XXXXXX")" || {
+    echo "${me}: could not write ${last_slot_file}; the slot may be sent again" >&2
+    return 1
+  }
+  if printf '%s\n' "${slot}" >"${tmp}" && mv -f "${tmp}" "${last_slot_file}"; then
+    return 0
+  fi
+  rm -f "${tmp}"
+  echo "${me}: could not write ${last_slot_file}; the slot may be sent again" >&2
+  return 1
 }
 
 # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. A
@@ -452,8 +507,7 @@ send_slot() {
   if ! built="$(digest)"; then
     exit 0
   fi
-  nrs="$(printf '%s\n' "${built}" | head -n 1)"
-  message="$(printf '%s\n' "${built}" | tail -n +2)"
+  message="$(printf '%s\n' "${built}" | head -n 1)"
   if ! read_secrets; then
     echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
     exit 0
@@ -462,13 +516,16 @@ send_slot() {
     echo "${me}: not sent: curl failed; the queue is kept and the slot retried at the next tick" >&2
     exit 0
   fi
-  [ "${nrs}" = - ] || drop_lines "${nrs}"
-  printf '%s\n' "${slot}" >"${last_slot_file}"
+  delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || exit 1
+  printf '%s\n' "${built}" | tail -n +2 >"${delivered}"
+  drop_entries "${delivered}"
+  rm -f "${delivered}"
+  write_last_slot
   echo "${me}: sent the ${slot}:00 slot's message"
 }
 
-# send_immediate sends each immediate entry as a message of its own and drops the ones that went out; a failed
-# call stops there and keeps the rest for the next tick.
+# send_immediate sends each immediate entry immediate picks as a message of its own and drops the ones that
+# went out; a failed call stops there and keeps the rest for the next tick.
 send_immediate() {
   pending="$(immediate)"
   [ -n "${pending}" ] || exit 0
@@ -476,16 +533,24 @@ send_immediate() {
     echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
     exit 0
   fi
-  sent="$(printf '%s\n' "${pending}" | while IFS="${tab}" read -r nr line; do
+  delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || exit 1
+  printf '%s\n' "${pending}" | while IFS="${tab}" read -r kind key text; do
+    case "${kind}" in
+    blocker) line="Blocker: $(printf '%s\n' "${text}" | tr -c 'A-Za-z0-9 #.,:;()/_+=\n-' '?')" ;;
+    *) line="Ready for restart" ;;
+    esac
     if post "${line}"; then
-      printf '%s ' "${nr}"
+      printf '%s\t%s\t%s\n' "${kind}" "${key}" "${text}" >>"${delivered}"
     else
       echo "${me}: not sent: curl failed; the entry is kept and retried at the next tick" >&2
       break
     fi
-  done)"
-  drop_lines "${sent% }"
-  [ -z "${sent}" ] || echo "${me}: sent the immediate entries"
+  done
+  sent=0
+  [ ! -s "${delivered}" ] || sent=1
+  drop_entries "${delivered}"
+  rm -f "${delivered}"
+  [ "${sent}" -eq 0 ] || echo "${me}: sent the immediate entries"
 }
 
 cmd_status() {

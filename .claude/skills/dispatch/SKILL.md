@@ -191,7 +191,8 @@ Everything the maintainer needs to read (runbooks, reviews, branch lists, issue 
 The maintainer's Telegram digest (issues #644 and #763, ADR 0051) is the current state of what waits on
 them, not a log: one entry per PR waiting to be merged and one per open decision, which the notifier sends at
 the weekday slots 10:00, 12:00, 14:00, 16:00 and 18:00 Europe/Amsterdam, plus the immediate entries, sent
-at once inside that window and leading the next slot's message outside it. Keep it current with exactly one
+within five minutes (the next tick, at most three per tick) from 10:00 to before 18:00 on a weekday, and
+otherwise leading the next slot's message. Keep it current with exactly one
 call of the installed notifier at each of these, the text in the shape shown:
 
 | When | Call |

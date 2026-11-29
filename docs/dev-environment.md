@@ -3588,8 +3588,9 @@ the root-owned notifier `/usr/local/lib/shift2eu/notify/notify.sh`: one entry pe
 and one per open decision, each replaced when queued again and removed when you merge or answer it, plus two
 immediate kinds, a blocker (a CI job that failed again after its re-run, a unit stuck on something only you
 can fix, the audit's publish failing twice, a full disk) and "Ready for restart". The VM user's timer
-`shift2eu-notify.timer` runs its `send` every five minutes from 10:00 to 18:00, Monday to Friday, and the
-notifier checks the time in `notify.conf`'s `tz=` (Europe/Amsterdam by default, never the VM's clock zone):
+`shift2eu-notify.timer` runs its `send` every five minutes of every day (`OnCalendar=*:0/5`), and the
+notifier alone decides what a tick does, by the time in `notify.conf`'s `tz=` (Europe/Amsterdam by default,
+never the VM's clock zone), Monday to Friday:
 
 - At **10:00, 12:00, 14:00, 16:00 and 18:00** (each due for its first ten minutes) it sends one message with
   what is open, and nothing at all when nothing is:
@@ -3606,9 +3607,11 @@ notifier checks the time in `notify.conf`'s `tz=` (Europe/Amsterdam by default, 
 
   An empty section is left out, with its blank line. Open entries go out again at every slot until they
   are resolved.
-- Between the slots, inside the window, a blocker or a restart-ready goes out at once as one line of its
-  own (`Blocker: <text>`, `Ready for restart`). Outside the window (before 10:00, after 18:10, all weekend)
-  nothing is sent, and those lines lead the next slot's message, before a blank line and the digest.
+- Between the slots, from 10:00 to before 18:00, a blocker or a restart-ready goes out within five minutes
+  (at the next tick) as one line of its own (`Blocker: <text>`, `Ready for restart`), at most three per
+  tick, oldest first; the rest wait for the next tick. At any other time (before 10:00, after the 18:00
+  slot, all weekend) no line goes out on its own, and those lines lead the next slot's message, before a
+  blank line and the digest.
 
 Notifications are **off** until you turn them on, and while off nothing is queued or sent. The notifier
 only sends (`sendMessage`): it reads nothing from Telegram.
@@ -3619,7 +3622,7 @@ Its files, in the VM user's home, outside every workspace:
 |---|---|
 | `~/.config/shift2eu-notify/notify.conf` | `enabled=true\|false`, `tz=<zone>` (Europe/Amsterdam when absent); written by `notify.sh on` and `off`, which keep the zone. A `digest_minutes=` line from before issue #763 is ignored, and `on` and `off` drop it |
 | `~/.config/shift2eu-notify/telegram.env` | `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=`, mode 0600; written by `make vm-notify-key` |
-| `~/.local/state/shift2eu-notify/queue` | the open entries, one line each |
+| `~/.local/state/shift2eu-notify/queue` | the open entries, one line each; a line of the format before issue #763 is never counted or sent, and the next `queue` or `resolve` drops it (stderr gives the count, never the text) |
 | `~/.local/state/shift2eu-notify/last-slot` | the last slot sent, so a slot goes out once |
 
 The token and the chat id never go into `daemon.env`, which every agent reads. Agents only ever run
@@ -3635,7 +3638,9 @@ reload the manager implicitly (`link`, `enable`, `reenable`, `add-wants`, `add-r
 `org.freedesktop.systemd1`, commands naming `$XDG_RUNTIME_DIR/systemd`, and writes under
 `~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (a symlink to it) and
 `~/.config/environment.d/`; the service itself sets
-`UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH`. A program that calls D-Bus itself
+`UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH SHIFT2EU_NOTIFY_NOW TZDIR TZ`, so
+neither a preloaded library nor a planted clock or zone reaches the sender (which unsets `TZDIR` and `TZ`
+itself too). A program that calls D-Bus itself
 is not refused, nor a spelling the rules do not name (`$XDG_CONFIG_HOME`, a verb quoted inside the word such
 as `ed''it` or `ed"it"`), and a drop-in written anyway takes effect at the user manager's next start. curl runs with `--disable`, so it ignores `~/.curlrc`,
 and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
@@ -3678,15 +3683,16 @@ make vm-notify-key
 /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh status
 # PASS: enabled, tz, queued and last_slot lines (never an entry's text or a secret)
 systemctl --user list-timers shift2eu-notify.timer
-# PASS: the timer is listed with its next run (a weekday, 10:00 to 18:00)
+# PASS: the timer is listed with its next run (within five minutes)
 ```
 
 To read the slots in another zone, set `tz=` in `~/.config/shift2eu-notify/notify.conf` to a name of the
-tz database (`tz=UTC`, say; a name the VM's zoneinfo does not hold counts as absent). The timer's
-`OnCalendar=` names Europe/Amsterdam, so another zone also needs the timer's hours moved. A
+tz database (`tz=UTC`, say): `tz=` alone decides, as the timer names no zone and no hours. A name whose file
+in the VM's zoneinfo is missing or no zone file (no `TZif` header, such as `leapseconds`) counts as absent;
+if even Europe/Amsterdam is not there, `send` sends nothing, keeps the queue and says so in one stderr line. A
 VM created before issue #644 gets the notifier and its timer with `make vm-notify` from the host clone; run
 it again after every merge that changes `dev/notify.sh` or the units (agents never do); after issue
-#763's merge it installs the new sender and the weekday timer.
+#763's merge it installs the new sender and the five-minute timer.
 
 ## Observability
 
