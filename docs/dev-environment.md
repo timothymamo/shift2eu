@@ -3256,7 +3256,10 @@ Everything below exists to keep the agents from waiting on you (#68). Three plac
   `printenv`, bare `set` and `export`, `export -p`, `declare`/`typeset -p`/`-x`, `compgen -v`/`-e`/`-A`,
   `ps e*`, `make -p`/`--print-data-base`, any command naming `daemon.env`, `.config/dot-agent-deck`, `telegram.env` or `shift2eu-notify` or expanding a `$..._API_KEY` or
   `$..._TOKEN`, reading `/proc`, `~/.config/dot-agent-deck/` or `~/.config/shift2eu-notify/`, and editing or
-  writing `~/.config/shift2eu-notify/` or `~/.curlrc`, see CLAUDE.md rule 3 and
+  writing `~/.config/shift2eu-notify/` or `~/.curlrc`; and, for the notifier's timer (issue #754),
+  `systemctl` `set-environment`, `import-environment`, `edit`, `daemon-reload` and `daemon-reexec`, any
+  command naming `systemd/user` or `environment.d`, and editing or writing `~/.config/systemd/user/` or
+  `~/.config/environment.d/`, see CLAUDE.md rule 3 and
   [ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)) and the allow rules that name no path (the fixed `make` targets, `go test/build/vet`,
   `golangci-lint run`, `dot-agent-deck work-done`, web search and the provider documentation sites)
   live here, so every checkout has them, including the dispatch worktrees the deck creates.
@@ -3592,7 +3595,10 @@ The token and the chat id never go into `daemon.env`, which every agent reads. A
 (CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
 ([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
-shift2eu-notify.timer`: those are yours to read. curl runs with `--disable`, so it ignores `~/.curlrc`,
+shift2eu-notify.timer`: those are yours to read. They also refuse the routes into what the timer runs
+(issue #754): `systemctl --user set-environment`, `import-environment`, `edit`, `daemon-reload` and
+`daemon-reexec`, and writes under `~/.config/systemd/user/` and `~/.config/environment.d/`; the service
+itself sets `UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH`. curl runs with `--disable`, so it ignores `~/.curlrc`,
 and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
 A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last

@@ -136,7 +136,30 @@ digest.
   `ExecStart` after a `daemon-reload`; `systemctl --user set-environment` (`LD_PRELOAD`, say), which
   `Environment=PATH` does not clear, and `/bin/sh` reads `telegram.env` in-process (only curl is behind
   `env -i`); and the VM user's shell startup files, which can redefine even `/usr/bin/env` as a function in
-  an interactive bash, so the documented pinned command is only as good as the maintainer's shell. Closing
-  them would need deny patterns for `systemctl --user` and for writes under `~/.config/systemd/user/`, or a
-  system service under another user: out of this issue's scope, as the pin is a guard, not a boundary, and a
-  possible follow-up.
+  an interactive bash, so the documented pinned command is only as good as the maintainer's shell. The
+  first two are now denied (amendment of issue #754, below).
+
+## Amendment (2026-11-29, issue #754)
+
+- **The systemd routes into the timer are denied.** Both agents refuse, as commands, `systemctl`
+  `set-environment`, `import-environment`, `edit`, `daemon-reload` and `daemon-reexec` (matched on the verb,
+  so `systemctl --no-pager --user set-environment` is refused too) and any command naming `systemd/user` or
+  `environment.d`; and, as file-tool calls, an edit or a write under `~/.config/systemd/user/` or
+  `~/.config/environment.d/` (Claude Code's `Edit`/`Write` rules; pi's extension, by resolved path, `~` and
+  absolute alike). The whole unit directory is refused, not the notifier's unit names: a top-level drop-in
+  under `~/.config/systemd/user/service.d/` applies to every user service, and a generator in
+  `~/.config/environment.d/` sets a variable for every unit the user manager starts. Reading a unit stays
+  allowed to pi's read tool, and `systemctl --user status`, `list-timers`, `restart` of another unit and
+  `journalctl --user` stay allowed to both agents. The broad `shift2eu-notify` rule of issue #644 is kept as
+  it is: a security fix does not narrow a deny.
+- **The service drops the preload variables.** `shift2eu-notify.service` sets
+  `UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH` in both copies (`dev/lima.yaml`, `dev/vm-notify.sh`), so a
+  value an earlier `set-environment` left in the user manager's environment does not reach the sender.
+  `Environment=PATH=/usr/bin:/bin` stays its only `Environment=` line.
+- **What still stays open.** The agents run as the same user as the timer, so all of this guards an agent's
+  ordinary tool calls; it is not a boundary. A program an agent writes and runs can call the user manager's
+  D-Bus API (`SetEnvironment`, `Reload`) or write the unit files directly, and a spelling the patterns do not
+  name (another interpreter, `$XDG_CONFIG_HOME`, a path built at run time) slips them. Other variables the
+  dynamic loader or the shell reads (`LD_AUDIT`, `BASH_ENV`) are not unset, and the shell startup files of
+  the amendment above stay open. A boundary would need the sender to run under another user, as a system
+  service: a possible follow-up.
