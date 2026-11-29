@@ -245,7 +245,7 @@ func (h *notifyHarness) holdLock(t *testing.T, mtime time.Time) {
 }
 
 // answerSleepAtOnce puts a sleep first on PATH that returns at once: the sender waits for a lock another run
-// holds with thirty one-second sleeps, and no test may take half a minute of wall clock for it. Only lock's
+// holds with ninety one-second sleeps, and no test may take a minute and a half of wall clock for it. Only lock's
 // wait runs sleep, and the case it serves pins what the run answers last, not how long it waited.
 func (h *notifyHarness) answerSleepAtOnce(t *testing.T) {
 	t.Helper()
@@ -2213,8 +2213,8 @@ func TestNotifySendLeavesTheQueueToTheRunThatHoldsTheLock(t *testing.T) {
 			h.writeValidSecrets(t)
 			h.mustQueue(t, monday-3600, "pr", "101", "fix the site check")
 			h.holdLock(t, time.Now().Add(-tc.age))
-			// A wait for a fresh lock is thirty one-second sleeps: the fake answers each at once, so the
-			// case pins the outcome without taking half a minute of wall clock.
+			// A wait for a fresh lock is ninety one-second sleeps: the fake answers each at once, so the
+			// case pins the outcome without taking a minute and a half of wall clock.
 			h.answerSleepAtOnce(t)
 
 			before := h.queueText(t)
