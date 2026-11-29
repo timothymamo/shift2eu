@@ -19,9 +19,10 @@
  *   resolves to one, such as `//`, `/.`, `/..` or enough `../`), which its walk reaches; a call with no
  *   path is checked as the working directory, where pi runs it;
  * - an edit or write call whose resolved path lies under ~/.config/systemd, ~/.local/share/systemd,
- *   /run/user or ~/.config/environment.d, which set what the user manager runs, the notifier's timer among
- *   them (issue #754, ADR 0051); a read of them stays allowed. The check is lexical, as every path check
- *   here is: a symlink made earlier under a name the list misses is not followed.
+ *   /run/user (or /var/run/user, the same directory through the /var/run symlink) or ~/.config/environment.d,
+ *   which set what the user manager runs, the notifier's timer among them (issue #754, ADR 0051); a read of
+ *   them stays allowed. The check is lexical, as every path check here is: a symlink made earlier under a name
+ *   the list misses is not followed, which is why /var/run/user is named beside /run/user.
  *
  * The patterns are data, pinned by test/architecture/pienvdeny_test.go, and are written to the syntax Go's
  * RE2 and JavaScript share (no lookaround, no backreference, no inline flag).
@@ -174,13 +175,14 @@ const writeTools = new Set(["edit", "write"]);
 // generator reads) written there changes what the timer runs, beside the notifier's key file. The whole of
 // ~/.config/systemd is refused, not user/ alone (user.conf, user.conf.d/, user.control/ sit beside it), and
 // /run/user is refused whole rather than /run/user/<uid>/systemd, the manager's runtime and transient units,
-// so no uid has to be looked up. A write or an edit under any of them is refused; a read changes nothing.
+// so no uid has to be looked up. /var/run is a symlink to /run, and the check is lexical, so /var/run/user is
+// named beside it. A write or an edit under any of them is refused; a read changes nothing.
 const systemdUserHomeDirectories = [".config/systemd", ".local/share/systemd", ".config/environment.d"];
 
-const systemdUserRuntimeDirectory = "/run/user";
+const systemdUserRuntimeDirectories = ["/run/user", "/var/run/user"];
 
 const systemdUserReason =
-	"Refused: ~/.config/systemd, ~/.local/share/systemd, /run/user and ~/.config/environment.d set what the user manager runs, the notifier's timer among them; never write or edit under them. The VM's units are edited in dev/lima.yaml (CLAUDE.md, rule 3, issue #754, ADR 0051).";
+	"Refused: ~/.config/systemd, ~/.local/share/systemd, /run/user (and /var/run/user) and ~/.config/environment.d set what the user manager runs, the notifier's timer among them; never write or edit under them. The VM's units are edited in dev/lima.yaml (CLAUDE.md, rule 3, issue #754, ADR 0051).";
 
 const handlerFailureReason =
 	"Refused: the env-printing refusal could not check this call, so it is refused (CLAUDE.md, rule 3). Report this through dot-agent-deck work-done and stop.";
@@ -272,7 +274,7 @@ export default function (pi: ExtensionAPI) {
 
 						if (
 							writeTools.has(event.toolName) &&
-							(under(absolute, systemdUserRuntimeDirectory) ||
+							(systemdUserRuntimeDirectories.some((directory) => under(absolute, directory)) ||
 								systemdUserHomeDirectories.some((directory) => under(absolute, join(homedir(), directory))))
 						) {
 							return { block: true, reason: systemdUserReason };
