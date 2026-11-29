@@ -2090,6 +2090,12 @@ var nonCanonicalTokenLines = []struct {
 	{name: "behind export --", variable: "GITHUB_ENTERPRISE_TOKEN", line: "export -- GITHUB_ENTERPRISE_TOKEN=" + tokenLineValue},
 	{name: "after another assignment on the same line", variable: "GITHUB_TOKEN", line: "X=1 GITHUB_TOKEN=" + tokenLineValue},
 	{name: "behind local", variable: "GH_TOKEN", line: "local GH_TOKEN=" + tokenLineValue},
+	// The shapes an append and an array assignment give a token line (issue #746, audit round 3): the `+` of a
+	// `+=` and the subscript's `[` each stand between the name and the `=`, so a read that looks for `NAME=`
+	// names neither although the line holds the same token, and both a replace and a merge drop the line.
+	{name: "appended to", variable: "GH_TOKEN", line: "GH_TOKEN+=" + tokenLineValue},
+	{name: "appended to behind an export", variable: "GITHUB_TOKEN", line: "export GITHUB_TOKEN+=" + tokenLineValue},
+	{name: "assigned to an array subscript", variable: "GH_TOKEN", line: "GH_TOKEN[0]=" + tokenLineValue},
 }
 
 // TestMakeVMEnvWritesTheCredentialsItNames pins what a run with every credential set writes to the VM's

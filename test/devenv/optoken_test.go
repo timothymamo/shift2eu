@@ -453,15 +453,15 @@ func TestMakeVMEnvMergeNamesAnOPLineThatIsNoPlainAssignment(t *testing.T) {
 	}
 }
 
-// TestMakeVMEnvMergeCountsAnOPLineItCannotName pins the cost of the OP_ read's own boundary: the name is read before
-// the line's first `=`, so a line that assigns the OP_ variable after another assignment (`export A=1 OP_X=y`), or as
-// an append (`OP_X+=y`), is dropped like every other line the merge does not keep, and it is never named - naming it
-// needs a read past the first `=`, where the rest of the line may be a value whose fragment must never reach the
-// output (issue #746, review round 1, ADR 0052). What the merge must not lose with the name is the advice: a dropped
-// line that spells an OP_ assignment anywhere holds a 1Password variable, so the run must still say to rotate the
-// service account's token, without a name, or a maintainer learns nothing of the token every agent of the VM could
-// read (issue #746, audit round 2, PRD #730 M1, AC2 and AC8). The drop itself is what matters: the token leaves the
-// VM's daemon.env whether or not the warning can name it.
+// TestMakeVMEnvMergeCountsAnOPLineItCannotName pins the cost of the OP_ read's own boundary: the name is read only
+// behind a declaration prefix, so a line that assigns the OP_ variable after another assignment (`export A=1 OP_X=y`),
+// as an append (`OP_X+=y`) or to an array subscript (`OP_X[0]=y`) is dropped like every other line the merge does not
+// keep, and it is never named - naming it needs a read anywhere in the line, where a fragment of a value that sat in
+// daemon.env must never reach the output (issue #746, review round 1, ADR 0052). What the merge must not lose with the
+// name is the advice: a dropped line that spells an OP_ assignment anywhere holds a 1Password variable, so the run
+// must still say to rotate the service account's token, without a name, or a maintainer learns nothing of the token
+// every agent of the VM could read (issue #746, audit round 2, PRD #730 M1, AC2 and AC8). The drop itself is what
+// matters: the token leaves the VM's daemon.env whether or not the warning can name it.
 func TestMakeVMEnvMergeCountsAnOPLineItCannotName(t *testing.T) {
 	t.Parallel()
 
@@ -469,9 +469,9 @@ func TestMakeVMEnvMergeCountsAnOPLineItCannotName(t *testing.T) {
 	const narrowed = "DEEPSEEK_API_KEY"
 
 	// The stale lines, each spelled as a shell writes it and each holding the obviously invented sentinel of the
-	// OP_ variable it assigns: no literal here is a credential (gosec G101, CLAUDE.md rule 3). Every one puts
-	// something before the line's first `=`, so the name read stops before the OP_ assignment, and none is a plain
-	// NAME=value assignment of vm-env's safe-line rule, so the merge drops it.
+	// OP_ variable it assigns: no literal here is a credential (gosec G101, CLAUDE.md rule 3). Every one spells the
+	// OP_ assignment where no declaration prefix stands directly before the variable's name, so the name read never
+	// reaches it, and none is a plain NAME=value assignment of vm-env's safe-line rule, so the merge drops it.
 	cases := []struct {
 		name string // the line's shape, for the subtest's name
 		line string // the line itself, with its sentinel value where its value goes
@@ -486,6 +486,10 @@ func TestMakeVMEnvMergeCountsAnOPLineItCannotName(t *testing.T) {
 		},
 		{name: "a plain assignment before an OP_ assignment", line: "A=1 OP_X=" + sentinelValue("OP_X")},
 		{name: "an append", line: "OP_X+=" + sentinelValue("OP_X")},
+		// The shape an array subscript gives the assignment (issue #746, audit round 3): the `[` stands between the
+		// name and the `=`, as the `+` of an append does, so the name read never names the variable - and the advice
+		// must not be lost with the name.
+		{name: "an array subscript assignment", line: "OP_X[0]=" + sentinelValue("OP_X")},
 	}
 
 	for _, tc := range cases {
@@ -536,8 +540,7 @@ func TestMakeVMEnvMergeCountsAnOPLineItCannotName(t *testing.T) {
 			}
 
 			// The count: the maintainer learns that a line of daemon.env left, without a name that would have to
-			// be read past the first `=` of the line. One line is what this earlier file holds besides its plain
-			// ones.
+			// be read anywhere in the line. One line is what this earlier file holds besides its plain ones.
 			droppedWarning := regexp.MustCompile(`(?i)dropped\s+(\d+)\s+line`)
 
 			match := droppedWarning.FindStringSubmatch(stdout + stderr)
@@ -555,7 +558,7 @@ func TestMakeVMEnvMergeCountsAnOPLineItCannotName(t *testing.T) {
 			// VM's daemon.env where every agent the VM starts could read it, and a maintainer told only how many
 			// lines left never learns that there is a token to rotate (issue #746, audit round 2).
 			if !strings.Contains(stderr, "rotate the service account's token") {
-				t.Errorf("make vm-env VM_ENV=%s dropped the stale line %q without the advice to rotate the service account's token: the line spells an OP_ assignment, so a 1Password variable sat where every agent in the VM could read it, and the warning cannot name it without reading past the line's first `=` - but it must still say what to do with the token the line held (PRD #730 M1, AC2, issue #746)\nstdout: %s\nstderr: %s",
+				t.Errorf("make vm-env VM_ENV=%s dropped the stale line %q without the advice to rotate the service account's token: the line spells an OP_ assignment, so a 1Password variable sat where every agent in the VM could read it, and the warning cannot name it, because the OP_ name is read only behind a declaration prefix - but it must still say what to do with the token the line held (PRD #730 M1, AC2, issue #746)\nstdout: %s\nstderr: %s",
 					narrowed, tc.line, stdout, stderr)
 			}
 
@@ -622,14 +625,97 @@ func TestMakeVMEnvReplaceWarnsNamelessOfAnOPLineItCannotName(t *testing.T) {
 			line, stdout, stderr)
 	}
 
-	// No name, no fragment: naming the variable needs a read past the line's first `=`, where the rest of the
-	// line is a value that may hold a credential, so the run prints neither the name nor the value (ADR 0052, AC8).
+	// No name, no fragment: the OP_ name is read only behind a declaration prefix, and this line has none directly
+	// before the variable's name, while a read anywhere in the line could print a fragment of a value that may hold a
+	// credential - so the run prints neither the name nor the value (ADR 0052, AC8).
 	if strings.Contains(text, "OP_X") {
-		t.Errorf("make vm-env's output prints OP_X, the name of the variable the dropped line assigns: the OP_ read stops at the line's first `=`, so a line of this shape is never named - and the name is a literal that mode could only reach past a value (PRD #730 M1, AC8, issue #746)\nstdout: %s\nstderr: %s",
+		t.Errorf("make vm-env's output prints OP_X, the name of the variable the dropped line assigns: the OP_ read names only a line with a declaration prefix, so a line of this shape is never named - and the name is a literal that mode could only reach inside a value (PRD #730 M1, AC8, issue #746)\nstdout: %s\nstderr: %s",
 			stdout, stderr)
 	}
 
 	assertNoSecrets(t, "make vm-env's output", text, opSecrets())
+}
+
+// TestMakeVMEnvWarnsOnceOfANamedAndASuspectOPLine pins that the two OP_ warnings do not come twice for one file: a
+// daemon.env that holds both a line the OP_ read can name (`export OP_A=y`, behind a declaration prefix) and one it
+// cannot (`A=1 OP_B=y`, which spells an OP_ assignment anywhere) holds 1Password variables that left the VM, and a
+// maintainer gets the advice to rotate the service account's token once, in the warning that names the variable the
+// read found - never a second, nameless warning for the same drop, which would send a maintainer looking for a token
+// that never sat there (issue #746, review round 3, PRD #730 M1, AC2 and AC8). Both modes are pinned: a replace drops
+// the whole file, a merge its unread lines, and the advice must come once in either. No value of either line may
+// reach the output or the file the run wrote.
+func TestMakeVMEnvWarnsOnceOfANamedAndASuspectOPLine(t *testing.T) {
+	t.Parallel()
+
+	// One of the names VM_ENV still lists, so a VM_ENV on the command line makes the run a merge; no VM_ENV on the
+	// command line is the default replace.
+	const narrowed = "DEEPSEEK_API_KEY"
+
+	// The two lines, each with the obviously invented sentinel of the variable it assigns: no literal here is a
+	// credential (gosec G101, CLAUDE.md rule 3). The first stands behind a declaration prefix of its own, so the OP_
+	// read names it; the second spells its assignment after another one, where no declaration prefix stands before
+	// the name, so the read cannot (PRD #730 M1, AC2, ADR 0052).
+	named := "export OP_A=" + sentinelValue("OP_A")
+	suspect := "A=1 OP_B=" + sentinelValue("OP_B")
+
+	cases := []struct {
+		name string   // the mode's shape, for the subtest's name
+		args []string // the make arguments, which decide the mode
+	}{
+		{name: "a merge", args: []string{"vm-env", "VM_ENV=" + narrowed}},
+		{name: "the default replace", args: []string{"vm-env"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			sb := newSandbox(t)
+
+			sb.seedDaemonEnvWith(t, named, suspect, "OPX_KEEP=keep")
+
+			stdout, stderr, err := runMake(t, tc.args, sb.vmEnvEnv())
+			if err != nil {
+				t.Fatalf("make %s with a daemon.env that holds both %q and %q: %v\nstdout: %s\nstderr: %s",
+					strings.Join(tc.args, " "), named, suspect, err, stdout, stderr)
+			}
+
+			text := stdout + stderr
+
+			// One file, one advice: the nameless warning is what a run that can name nothing prints, so it must not
+			// follow the named one when the read found a variable to name (issue #746, review round 3).
+			if got := strings.Count(text, "rotate the service account's token"); got != 1 {
+				t.Errorf("make %s printed the advice to rotate the service account's token %d times for one daemon.env that holds one OP_ line the read can name and one it cannot, want 1: the named warning already carries the advice, so the nameless one names no second token to rotate, and a maintainer told of two looks for a token that never sat there (issue #746, review round 3, PRD #730 M1, AC2)\nstdout: %s\nstderr: %s",
+					strings.Join(tc.args, " "), got, stdout, stderr)
+			}
+
+			// The one warning names the variable the read found ...
+			if !strings.Contains(stderr, "OP_A") {
+				t.Errorf("make %s dropped the %q line without a warning that names OP_A: the line stands behind a declaration prefix, so the OP_ read can name the variable, and a maintainer told only that a line left does not know which token to rotate (PRD #730 M1, AC2)\nstdout: %s\nstderr: %s",
+					strings.Join(tc.args, " "), named, stdout, stderr)
+			}
+
+			// ... and never the one it could not, whose name only a read inside another line's text could produce.
+			if strings.Contains(text, "OP_B") {
+				t.Errorf("make %s printed OP_B, the variable of the dropped line %q that the OP_ read cannot name: the name is read only behind a declaration prefix, so that line is never named, and a fragment of the line's text must never reach the output (PRD #730 M1, AC8, ADR 0052, issue #746)\nstdout: %s\nstderr: %s",
+					strings.Join(tc.args, " "), suspect, stdout, stderr)
+			}
+
+			secrets := []secret{
+				{kind: "value of the named OP_A line", value: sentinelValue("OP_A")},
+				{kind: "value of the OP_B line the read cannot name", value: sentinelValue("OP_B")},
+			}
+
+			assertNoSecrets(t, "make "+strings.Join(tc.args, " ")+"'s output", text, secrets)
+
+			body, readErr := os.ReadFile(sb.daemonEnvPath())
+			if readErr != nil {
+				t.Fatalf("read the VM's daemon.env after make %s: %v", strings.Join(tc.args, " "), readErr)
+			}
+
+			assertNoSecrets(t, "the VM's daemon.env after make "+strings.Join(tc.args, " "), string(body), secrets)
+		})
+	}
 }
 
 // TestMakeVMEnvMergeNeverNamesAFragmentOfADroppedValue pins the OP_ read's other boundary: a line a shell wrote as
