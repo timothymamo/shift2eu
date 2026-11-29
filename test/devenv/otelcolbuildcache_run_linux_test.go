@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux
 
 // Pins what the Go build cache's size script of dev/lima.yaml DOES, by running it, rather than only what its text
 // says (PRD #646 M3.2, ADR 0053): the one gauge it posts, named go.build_cache.size and measured in bytes, the one
@@ -11,8 +11,10 @@
 // cache's directory fails here instead of in the Collector's log. The script's curl call is isolated with `env -i`
 // and a fixed PATH, so the copy the test runs patches that PATH to reach the fake curl; the comment of
 // goBuildCacheSizeScript says so. Nothing reaches 127.0.0.1:4318, no Collector is installed and no key file is read
-// (CLAUDE.md rules 2 and 3). Unix only: the cases run bash and the script's own du, cut and date; lint type-checks
-// the package for the windows release targets too, where bash is no part of the VM's tooling.
+// (CLAUDE.md rules 2 and 3). Linux only: the cases run bash and the script's own du, cut and date, and du -sb and
+// date +%s%N are GNU's, which a Mac's BSD tools do not provide - `make test` runs them in the VM. Lint type-checks
+// the files of the Linux host it runs in, and no release target compiles this one: the windows and darwin packages
+// hold nothing that runs a shell script.
 package devenv_test
 
 import (
@@ -91,9 +93,9 @@ func TestGoBuildCacheSizeScript(t *testing.T) {
 }
 
 // goBuildCacheSizeScript returns the body of the heredoc that measures the cache and posts its size, as the
-// template writes it. The copy the cases run is patched to find their fake curl: the script hands curl `env -i
-// PATH=/usr/bin:/bin`, so a fake in a temporary directory is unreachable as it stands, and the case replaces that
-// PATH in its own copy - a change of the copy alone, never of what the template installs.
+// template writes it. The copy the cases run is patched to find their fake curl: the script hands curl
+// `env -i PATH=/usr/bin:/bin LC_ALL=C`, so a fake in a temporary directory is unreachable as it stands, and the case
+// replaces that one allow list in its own copy - a change of the copy alone, never of what the template installs.
 func goBuildCacheSizeScript(t *testing.T) string {
 	t.Helper()
 
@@ -192,10 +194,19 @@ func newGoBuildCacheHarness(t *testing.T, script string, tc goBuildCacheCase) *g
 	}
 
 	// The script's own curl runs under `env -i PATH=/usr/bin:/bin LC_ALL=C`, which the fake cannot be reached
-	// through: its copy alone names the fake's directory first on that PATH.
-	patched := strings.Replace(script, "PATH=/usr/bin:/bin", "PATH="+harness.fakeBin+":/usr/bin:/bin", 1)
-	if patched == script {
-		t.Fatalf("the script holds no `PATH=/usr/bin:/bin` for its curl's `env -i` allow list, so the cases cannot reach a fake curl without a real send to 127.0.0.1:4318 (PRD #646 M3.2, issue #743)")
+	// through: its copy alone names the fake's directory first on that PATH. The fragment has to be the curl's own,
+	// and the only one: a second copy - or an earlier one a later edit adds - would be the copy patched, the curl's
+	// own allow list would stay whole, and the real curl would post to 127.0.0.1:4318 from a default run.
+	const allowList = "env -i PATH=/usr/bin:/bin "
+
+	if got := strings.Count(script, allowList); got != 1 {
+		t.Fatalf("the script holds `env -i PATH=/usr/bin:/bin ` %d time(s), want exactly once: the cases patch that one fragment to reach a fake curl, and patching another copy would leave the curl's own allow list whole and let the real curl post to 127.0.0.1:4318 from a default run (PRD #646 M3.2, issue #743)",
+			got)
+	}
+
+	patched := strings.Replace(script, allowList, "env -i PATH="+harness.fakeBin+":/usr/bin:/bin ", 1)
+	if strings.Contains(patched, allowList) {
+		t.Fatalf("the patched script still holds `env -i PATH=/usr/bin:/bin `, so its curl would reach the real binary and post to 127.0.0.1:4318 from a default run (PRD #646 M3.2, issue #743)")
 	}
 
 	writeFileMode(t, harness.script, []byte(patched), 0o700)

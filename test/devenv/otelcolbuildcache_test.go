@@ -276,9 +276,17 @@ func otelcolGoBuildCacheCurlFindings(curl string) []string {
 		}
 	}
 
+	// curl honours --disable only as its first argument: one that follows another argument reads the VM user's
+	// ~/.curlrc all the same, which could add a trace, a proxy or --insecure. So the call names it right after the
+	// env -i allow list, where a later edit cannot quietly leave it too late.
+	if !strings.HasPrefix(strings.TrimSpace(curl), "env -i PATH=/usr/bin:/bin LC_ALL=C curl --disable") {
+		add("the script's curl call does not start with `curl --disable` after its `env -i` allow list (`env -i PATH=/usr/bin:/bin LC_ALL=C curl --disable ...`): curl honours --disable only as its first argument, so a call that names it after another one still reads the VM user's ~/.curlrc, which could add a trace, a proxy or --insecure (PRD #646 M3.2, issue #743)")
+	}
+
 	return findings
 }
 
+// otelcolGoBuildCachePayloadFindings checks the payload the script posts: one gauge named go.build_cache.size in
 // bytes, one data point, and no attribute anywhere - so neither the cache's path nor the VM user's home reaches
 // Honeycomb with the size.
 func otelcolGoBuildCachePayloadFindings(script string) []string {
@@ -728,6 +736,13 @@ func TestOtelcolGoBuildCacheProblemsBites(t *testing.T) {
 			from: "NoNewPrivileges=yes\n",
 			to:   "",
 			want: "NoNewPrivileges=yes",
+		},
+		{
+			// curl honours --disable only as its first argument (issue #743).
+			name: "curl reads the VM user's own curlrc after all",
+			from: "curl --disable ",
+			to:   "curl -fsS --disable ",
+			want: "does not start with `curl --disable`",
 		},
 		{
 			// The notifier's post() isolates its call the same way (issue #743).
