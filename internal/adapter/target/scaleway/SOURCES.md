@@ -1216,6 +1216,10 @@ Cluster*. High Availability (2 nodes) is in public beta and gets no offering (*L
   main €0.5479 and additional €0.3288 an hour. Zones are not modelled and a region's price is its first
   zones' (*Prices*), so a cache placed in one of those zones may cost slightly more (or less) than the
   estimate. The table's visible prices read "From €… / HOUR" for that reason.
+- **Why no storage price.** A Redis node keeps its data on its own local SSD, which the saved copy of
+  <https://www.scaleway.com/en/pricing/managed-databases/> prices in no column, so both Redis offerings
+  have no per-GiB storage price; `TestCatalogPlansAndPrices` exempts them from its storage-price rules
+  alone (`noStoragePrice`), never from the plan rule (issue #690).
 
 ### Managed Database for Redis Cluster
 
