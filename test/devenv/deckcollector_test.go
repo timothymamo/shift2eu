@@ -51,11 +51,29 @@ const (
 	deckCollectorServiceUnit = "dot-agent-deck-collector.service"
 	deckCollectorEndpoint    = "http://127.0.0.1:4318"
 
-	// deckCollectorUserUnitDirs are the directories a systemd user unit is provisioned into: the VM user's own,
-	// which the unit file of the maintenance-free case uses, or /etc/systemd/user, where the notifier's units
-	// live. Provisioning writes the unit into one of them, and the switch enables it through `systemctl --user`.
+	// deckCollectorEnvPath is the path the collector's unit reads its environment file from, and the one provisioning
+	// writes it to: beside the telemetry switch, root-owned and world-readable, outside the directories that hold
+	// secrets, because the file's only variable is the local Collector's endpoint (dev/lima.yaml, PRD #646's Secrets
+	// section, decision 5).
+	deckCollectorEnvPath = "/usr/local/lib/shift2eu/telemetry/collector.env"
+
+	// deckCollectorEnvForbiddenDirs are the directories the collector's environment file may not live in: the two that
+	// hold secrets, the agents' keys and the Collector's ingest key. The file is no secret itself, and a collector.env
+	// under either reads like one, so the unit may not name a path there (PRD #646's Secrets section, decision 5).
+	// systemd spells the VM user's home %h, a shell ~ or $HOME.
+	deckCollectorEnvForbiddenDirHome = "%h/.config/dot-agent-deck"
+	deckCollectorEnvForbiddenDirKey  = "/etc/shift2eu"
+
+	// deckCollectorUserUnitDirEtc is the only directory provisioning writes the collector's user unit into:
+	// /etc/systemd/user, where the notifier's units live, root-owned, so a branch's edit of the template changes
+	// nothing the VM runs until it is provisioned again. The VM user's own directory holds no copy; a unit there would
+	// be the VM user's file rather than provisioning's, which is the case this test does not cover (issue #762).
+	deckCollectorUserUnitDirEtc = "/etc/systemd/user/"
+
+	// deckCollectorUserUnitDirHome is the VM user's own unit directory, which provisioning never writes the collector's
+	// unit into, and which the checks refuse: it is not the root-owned copy the switch enables, and its writer would be
+	// the VM user (issue #762).
 	deckCollectorUserUnitDirHome = ".config/systemd/user/"
-	deckCollectorUserUnitDirEtc  = "/etc/systemd/user/"
 
 	// deckBinary is the deck's own binary, the release's other install: its version flag prints
 	// "dot-agent-deck <version>", as `~/.local/bin/dot-agent-deck --version` shows at the pinned release
@@ -560,7 +578,7 @@ Description=dot-agent-deck per-run resource collector
 
 [Service]
 ExecStart=%h/.local/bin/dot-agent-deck-collector --interval 60
-EnvironmentFile=%h/.config/dot-agent-deck/collector.env
+EnvironmentFile=` + deckCollectorEnvPath + `
 UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL OTEL_SDK_DISABLED OTEL_METRICS_EXPORTER OTEL_SERVICE_NAME
 Nice=10
 Restart=on-failure
@@ -610,8 +628,18 @@ WantedBy=default.target
 		},
 		{
 			name: "the unit reads no environment file",
-			unit: strings.Replace(goodUnit, "EnvironmentFile=%h/.config/dot-agent-deck/collector.env\n", "", 1),
+			unit: strings.Replace(goodUnit, "EnvironmentFile="+deckCollectorEnvPath+"\n", "", 1),
 			want: "EnvironmentFile=",
+		},
+		{
+			name: "the unit reads its environment file from the directory the agents' keys live in",
+			unit: strings.Replace(goodUnit, "EnvironmentFile="+deckCollectorEnvPath, "EnvironmentFile="+deckCollectorEnvForbiddenDirHome+"/collector.env", 1),
+			want: deckCollectorEnvForbiddenDirHome,
+		},
+		{
+			name: "the unit reads its environment file from the directory the Collector's key lives in, as an optional file",
+			unit: strings.Replace(goodUnit, "EnvironmentFile="+deckCollectorEnvPath, "EnvironmentFile=-"+deckCollectorEnvForbiddenDirKey+"/collector.env", 1),
+			want: deckCollectorEnvForbiddenDirKey,
 		},
 		{
 			name: "the unit leaves the environment it inherits in place",
@@ -1103,6 +1131,21 @@ func perRunCollectorUnitProblems(unit string) []string {
 		if !slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(strings.TrimSpace(line), want.setting) }) {
 			problems = append(problems, fmt.Sprintf("holds no %s line: %s (decision 8, M2.1)", want.setting, want.why))
 		}
+	}
+
+	// The file holds the local Collector's endpoint and nothing else, so it is no secret: it belongs beside the
+	// telemetry switch, not in a directory that holds the agents' keys or the Collector's ingest key, where a
+	// collector.env reads like a key file and a maintainer's copy of one would be mistaken for it (PRD #646's Secrets
+	// section, decision 5).
+	envPath := strings.TrimPrefix(perRunCollectorEnvPath(unit), "-")
+
+	for _, dir := range []string{deckCollectorEnvForbiddenDirHome, deckCollectorEnvForbiddenDirKey} {
+		if envPath != dir && !strings.HasPrefix(envPath, dir+"/") {
+			continue
+		}
+
+		problems = append(problems, fmt.Sprintf("names EnvironmentFile=%s, under %s, a directory that holds secrets: the collector's environment file holds the local Collector's endpoint alone, so it is no secret and has to live beside the telemetry switch, outside the directories the keys are in (PRD #646's Secrets section, decision 5)",
+			envPath, dir))
 	}
 
 	return problems
