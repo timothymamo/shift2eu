@@ -25,6 +25,12 @@ Clusters for Apache Kafka | messaging.kafka | - | fr-par
   plan: BROKERNODE-SHARED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 110.96 EUR @ -
   plan: BROKERNODE-SHARED-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 221.19 EUR @ -
   storage price: 0.0993 EUR @ -
+Clusters for Apache Kafka 3 nodes | messaging.kafka | node-high-availability | fr-par
+  plan: BROKERNODE-DEDICATED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 138.70 EUR @ -
+  plan: BROKERNODE-DEDICATED2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 138.70 EUR @ -
+  plan: BROKERNODE-SHARED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 110.96 EUR @ -
+  plan: BROKERNODE-SHARED-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 221.19 EUR @ -
+  storage price: 0.0993 EUR @ -
 Clusters for Apache Kafka Multi-AZ | messaging.kafka | node-high-availability | fr-par
   plan: BROKERNODE-DEDICATED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 152.57 EUR @ -
   plan: BROKERNODE-DEDICATED2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 152.57 EUR @ -
