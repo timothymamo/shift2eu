@@ -1964,8 +1964,8 @@ provision:
       # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. It
       # makes the files the drop needs (make_send_files) before the post, so a state directory the sender cannot create
       # files in exits 1 with nothing posted and the slot due. A send that fails leaves everything queued and the slot due, so
-      # the next tick of the slot sends it. A post that went out but whose entries cannot be dropped, or whose slot
-      # cannot be marked, exits 1 without the success line.
+      # the next tick of the slot sends it. A post that went out but whose entries cannot be recorded or dropped, or
+      # whose slot cannot be marked, exits 1 without the success line.
       send_slot() {
         if ! built="$(digest)"; then
           exit 0
@@ -1981,7 +1981,10 @@ provision:
           echo "${me}: not sent: curl failed; the queue is kept and the slot retried at the next tick" >&2
           exit 0
         fi
-        printf '%s\n' "${built}" | tail -n +2 >"${delivered}"
+        if ! printf '%s\n' "${built}" | tail -n +2 >"${delivered}"; then
+          echo "${me}: could not record the sent entries in ${state_dir}" >&2
+          exit 1
+        fi
         if ! drop_entries "${delivered}" "${queue_tmp}"; then
           rm -f "${delivered}" "${queue_tmp}"
           exit 1
@@ -1994,9 +1997,10 @@ provision:
       # send_immediate sends each immediate entry immediate picks as a message of its own and drops the ones that
       # went out; a failed call stops there and keeps the rest for the next tick. It makes the files the drop needs
       # (make_send_files) before the first post, so a state directory the sender cannot create files in exits 1 with
-      # nothing posted, instead of reposting the same blocker at every tick. Sent entries that cannot be dropped (a
-      # write or mv that fails after the post, a full disk) make the run exit 1 without the success line, and the next
-      # tick may post them once more.
+      # nothing posted, instead of reposting the same blocker at every tick. A sent entry that cannot be recorded stops
+      # the posts there; the recorded ones are still dropped. Sent entries that cannot be recorded or dropped (a write
+      # or mv that fails after the post, a full disk) make the run exit 1 without the success line, and the next tick
+      # may post them once more.
       send_immediate() {
         pending="$(immediate)"
         [ -n "${pending}" ] || exit 0
@@ -2005,18 +2009,25 @@ provision:
           exit 0
         fi
         make_send_files || exit 1
-        printf '%s\n' "${pending}" | while IFS="${tab}" read -r kind key text; do
+        # The loop reads a here-document, not a pipe, so it runs in this shell and unrecorded reaches the code after it.
+        unrecorded=0
+        while IFS="${tab}" read -r kind key text; do
           case "${kind}" in
           blocker) line="Blocker: $(printf '%s\n' "${text}" | tr -c 'A-Za-z0-9 #.,:;()/_+=\n-' '?')" ;;
           *) line="Ready for restart" ;;
           esac
-          if post "${line}"; then
-            printf '%s\t%s\t%s\n' "${kind}" "${key}" "${text}" >>"${delivered}"
-          else
+          if ! post "${line}"; then
             echo "${me}: not sent: curl failed; the entry is kept and retried at the next tick" >&2
             break
           fi
-        done
+          if ! printf '%s\t%s\t%s\n' "${kind}" "${key}" "${text}" >>"${delivered}"; then
+            echo "${me}: could not record the sent entries in ${state_dir}" >&2
+            unrecorded=1
+            break
+          fi
+        done <<EOF
+      ${pending}
+      EOF
         sent=0
         [ ! -s "${delivered}" ] || sent=1
         if ! drop_entries "${delivered}" "${queue_tmp}"; then
@@ -2024,6 +2035,7 @@ provision:
           exit 1
         fi
         rm -f "${delivered}" "${queue_tmp}"
+        [ "${unrecorded}" -eq 0 ] || exit 1
         [ "${sent}" -eq 0 ] || echo "${me}: sent the immediate entries"
       }
 
