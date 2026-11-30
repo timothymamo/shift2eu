@@ -2213,9 +2213,10 @@ DECK_TELEMETRY_SWITCH_RULE = a telemetry switch path is an absolute path of lett
 # starts with '/'.
 DECK_TELEMETRY_SWITCH_VALID = $(and $(DECK_TELEMETRY_SWITCH),$(if $(subst xx,,x$(call lima_instance_strip,$(LIMA_INSTANCE_CHARS) /,$(DECK_TELEMETRY_SWITCH))x),,ok),$(filter /%,$(DECK_TELEMETRY_SWITCH)))
 DECK_TELEMETRY_SWITCH_CHECK = $(if $(DECK_TELEMETRY_SWITCH_VALID),,$(error $@: invalid DECK_TELEMETRY_SWITCH '$(DECK_TELEMETRY_SWITCH)': $(DECK_TELEMETRY_SWITCH_RULE)))
-# deck-restart's notice line for a switch that is not the Makefile's default, empty for the default (see above). A
+# deck-restart's notice line for a switch whose value does not come from the Makefile, empty for the default (see
+# above); it names the value's origin, which may hold the default's own path. A
 # variable of its own because the line's text holds commas, which would split $(if ...)'s arguments.
-DECK_TELEMETRY_SWITCH_NOTICE_LINE = @printf 'deck-restart: runs the telemetry switch %s, from DECK_TELEMETRY_SWITCH (%s), not the Makefile default\n' '$(DECK_TELEMETRY_SWITCH)' '$(DECK_TELEMETRY_SWITCH_ORIGIN)' >&2
+DECK_TELEMETRY_SWITCH_NOTICE_LINE = @printf 'deck-restart: runs the telemetry switch %s, from DECK_TELEMETRY_SWITCH (%s), not from the Makefile\n' '$(DECK_TELEMETRY_SWITCH)' '$(DECK_TELEMETRY_SWITCH_ORIGIN)' >&2
 DECK_TELEMETRY_SWITCH_NOTICE = $(if $(filter-out file,$(DECK_TELEMETRY_SWITCH_ORIGIN)),$(DECK_TELEMETRY_SWITCH_NOTICE_LINE))
 
 # deck-restart applies what the daemon reads when it starts: first the telemetry switch (PRD #646 decision 4, ADR

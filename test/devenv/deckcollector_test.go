@@ -757,8 +757,12 @@ func perRunCollectorWritesFileAt(line, path string) bool {
 
 // commandFileTarget returns the path one simple command writes or moves a file into, without its quotes, and "" for a
 // command that writes no file: the word after a `>` or `>>` redirect, or the last word of install, mv, cp and ln,
-// which take their target last.
+// which take their target last. A command of no words writes no file.
 func commandFileTarget(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+
 	switch strings.Trim(words[0], `"'`) {
 	case ">", ">>":
 		if len(words) > 1 {

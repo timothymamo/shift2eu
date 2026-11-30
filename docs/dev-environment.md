@@ -4118,7 +4118,7 @@ sudo rm /etc/shift2eu/otelcol.env
 
 # Mac, host clone
 make deck-restart
-# PASS: "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ... removed"
+# PASS: "telemetry-switch: off - no key file, otelcol, the per-run resource collector and go-build-cache-size.timer stopped and ... removed"
 
 # VM
 systemctl is-active otelcol

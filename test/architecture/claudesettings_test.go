@@ -622,8 +622,8 @@ var claudeProjectRefusedCommands = []string{
 	// continuation put the verb after a character no rule above names, while bash removes the backslash and the newline
 	// before it splits the words and runs the verb itself. The rows with a bare newline are accepted false refusals,
 	// pinned on purpose so that a later change sees what they cost: after a bare newline bash runs `daemon-reload` or
-	// `enable` as a command of its own, not as systemctl's verb, so no rule has to reach them (ADR 0052 records the
-	// cost of the widened refusal). Only the backslash-newline continuation is a real spelling of the verb. Every verb
+	// `enable` as a command of its own, not as systemctl's verb, so no rule has to reach them (ADR 0051, "A bare
+	// newline is a false refusal"). Only the backslash-newline continuation is a real spelling of the verb. Every verb
 	// the deny list refuses gets at least the brace form, and every form appears for several verbs, `link`, `enable`
 	// and `mask` included, whose rules of issue #754 name no `$(`, `}` or backtick spelling yet.
 	"systemctl --user {set-environment,} LD_PRELOAD=/tmp/x.so",

@@ -334,5 +334,5 @@ else
   reload
   collector_off
   cache_timer_off
-  echo "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ${dropin} removed"
+  echo "telemetry-switch: off - no key file, otelcol, the per-run resource collector and go-build-cache-size.timer stopped and ${dropin} removed"
 fi

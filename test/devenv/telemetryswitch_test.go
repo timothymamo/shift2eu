@@ -1065,6 +1065,24 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 					otelcolGoBuildCacheTimerUnit, tc.why, systemctl)
 			}
 
+			// The off path's status line names what it stopped, the cache's timer too, or a maintainer reading it
+			// cannot tell the timer is part of the switch (the AI review of PR #782). A timer that did not stop is said
+			// on stderr instead, checked below.
+			if tc.timerStopped && !tc.wantFailure && !tc.timerFails {
+				var offLine string
+
+				for _, line := range strings.Split(stdout, "\n") {
+					if strings.HasPrefix(line, "telemetry-switch: off - ") {
+						offLine = line
+					}
+				}
+
+				if !strings.Contains(offLine, otelcolGoBuildCacheTimerUnit) {
+					t.Errorf("dev/telemetry-switch.sh's off line %q names no %s although the run stopped it: %s (PRD #646 M3.2, issue #771)\nstdout:\n%s",
+						offLine, otelcolGoBuildCacheTimerUnit, tc.why, stdout)
+				}
+			}
+
 			if tc.timerFails && !strings.Contains(stderr, otelcolGoBuildCacheTimerUnit) {
 				t.Errorf("dev/telemetry-switch.sh's stderr names no %s although its own call for the timer failed: stopping it is a help like the per-run resource collector, so the run says in one line that it did not stop and keeps its own answer (PRD #646 M3.2, issue #771)\nstdout:\n%s\nstderr:\n%s",
 					otelcolGoBuildCacheTimerUnit, stdout, stderr)
@@ -3027,6 +3045,9 @@ func (sb *sandbox) writeNoticeTelemetrySwitch(t *testing.T) string {
 // echoes each recipe line, and deck-restart's own switch line names the switch, so the notice could not be told from
 // make's echo of that line in a run that echoed it.
 func TestMakeDeckRestartSaysWhichTelemetrySwitchItRuns(t *testing.T) {
+	// deckTelemetrySwitchNoticeSource is what the notice says of the value: it comes from outside the Makefile.
+	const deckTelemetrySwitchNoticeSource = "not from the Makefile"
+
 	t.Parallel()
 
 	cases := []struct {
@@ -3157,6 +3178,16 @@ func TestMakeDeckRestartSaysWhichTelemetrySwitchItRuns(t *testing.T) {
 			if len(notices) != tc.wantNotices {
 				t.Errorf("make -s %s printed %d line(s) naming the switch %q, want %d: %s (issue #769)\nthe lines naming it:\n%s",
 					strings.Join(args, " "), len(notices), wantSwitch, tc.wantNotices, tc.why, strings.Join(notices, "\n"))
+			}
+
+			// The notice names where the value came from, not a comparison with the default: an exported value equal
+			// to the default's path prints it too, and "not the Makefile default" would then be false (the AI
+			// review of PR #782).
+			for _, notice := range notices {
+				if !strings.Contains(notice, deckTelemetrySwitchNoticeSource) {
+					t.Errorf("make -s %s printed the notice %q, want it to say %q: the line fires on the value's origin, which may hold the default's own path (issue #769)",
+						strings.Join(args, " "), notice, deckTelemetrySwitchNoticeSource)
+				}
 			}
 
 			// And the line comes before the switch runs: the switch prints its own marker on both streams, so the

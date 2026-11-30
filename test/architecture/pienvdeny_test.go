@@ -1123,7 +1123,7 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// itself, since the shell removes the backslash and the newline after it before it splits the words into a
 		// command. The rows with a bare newline are accepted false refusals, pinned on purpose so that a later change
 		// sees what they cost: after a bare newline bash runs `daemon-reload` or `enable` as a command of its own, not
-		// as systemctl's verb, so no pattern has to reach them (ADR 0052 records the cost of the widened refusal).
+		// as systemctl's verb, so no pattern has to reach them (ADR 0051, "A bare newline is a false refusal").
 		// Only the backslash-newline continuation is a real spelling of the verb.
 		"systemctl --user {set-environment,} LD_PRELOAD=/tmp/x.so",
 		"systemctl --user {--user,edit} x.service",
