@@ -164,6 +164,10 @@ func newMachineMetricsHarness(t *testing.T) *machineMetricsHarness {
 	writeFileMode(t, filepath.Join(h.bin, "sudo"), []byte(telemetryFakeSudo), 0o700)
 	writeFileMode(t, filepath.Join(h.bin, "systemctl"), []byte(telemetryFakeSystemctl), 0o700)
 	writeFileMode(t, h.otelcolBin, []byte(telemetryFakeOtelcol), 0o700)
+	// util-linux's flock(1), which the script takes its lock with: the host's own where it has one (the VM's Linux), and
+	// this sandbox's fake - a lock nobody holds - on a host without it (macOS), so the rest of the tests still run there
+	// (PR #768, PRD #646 M3, fix round F4).
+	installOtelcolFlock(t, h.bin)
 
 	// The template is the repository's own configuration, with hostmetrics in the metrics pipeline: the script
 	// renders from the file the VM installs, and every other pipeline, receiver, processor and exporter has to
@@ -202,6 +206,11 @@ func (h *machineMetricsHarness) env() map[string]string {
 	}
 
 	return env
+}
+
+// fakeBin is the sandbox's fake bin directory, first on the run's PATH (otelcolWriter, PR #768, PRD #646 M3).
+func (h *machineMetricsHarness) fakeBin() string {
+	return h.bin
 }
 
 // command builds one run of the switch with sh and args, not started: a test that watches what a run asks the fakes
@@ -2082,6 +2091,9 @@ func machineMetricsProvisioningLiveConfig(t *testing.T, h *machineMetricsHarness
 	}
 
 	writeFileMode(t, filepath.Join(provBin, "install"), []byte(machineMetricsFakeInstall), 0o700)
+	// The boot takes the writers' lock with util-linux's flock(1): the host's own where it has one, and the sandbox's fake
+	// on a host without it (PR #768, PRD #646 M3, fix round F4).
+	installOtelcolFlock(t, provBin)
 	// The provisioning's own heredoc writes the template it installs to ${tmp}/otelcol.yaml before the block runs.
 	writeFileMode(t, filepath.Join(provTmp, "otelcol.yaml"), []byte(fileContent(t, h.template)), 0o644)
 

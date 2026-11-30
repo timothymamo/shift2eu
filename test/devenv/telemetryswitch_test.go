@@ -82,13 +82,18 @@ const (
 	telemetrySudoInstallFailEnv = "SHIFT2EU_TEST_SUDO_INSTALL_FAIL"
 
 	// telemetrySudoInstallBlockEnv makes the fake sudo hold the `install` whose destination starts with the path it
-	// names for telemetrySudoInstallBlockSeconds: the run then has a staged file and has not moved it yet, which is
-	// the moment a test interrupts it to see what is left (PR #768, PRD #646 M3, fix round F3).
+	// names until the file telemetrySudoInstallHoldEnv names is there: the run then has a staged file and has not
+	// moved it yet, which is the moment a test interrupts it to see what is left (PR #768, PRD #646 M3, fix rounds F3
+	// and F4).
 	telemetrySudoInstallBlockEnv = "SHIFT2EU_TEST_SUDO_INSTALL_BLOCK"
 
-	// telemetrySudoInstallBlockSeconds is how long the held install sleeps: long enough for the test to see the
-	// install in the fakes' log and signal the one process it started.
-	telemetrySudoInstallBlockSeconds = "2"
+	// telemetrySudoInstallHoldEnv names the marker file the held install waits for, and the test writes once it has
+	// signalled the run: the window the test interrupts the run in is the test's own, not a sleep long enough for a
+	// slow machine to miss it. telemetrySudoInstallHoldTenths caps the wait - two minutes, a generous upper bound that
+	// keeps a test which never writes the marker from hanging the package, and stays under `go test`'s own timeout -
+	// after which the install runs on and the run finishes as it would have.
+	telemetrySudoInstallHoldEnv    = "SHIFT2EU_TEST_SUDO_INSTALL_HOLD"
+	telemetrySudoInstallHoldTenths = "1200"
 
 	// telemetryCollectorBinEnv and telemetryCollectorConfigEnv are the variables the switch reads for the
 	// Collector's binary and its configuration, so a run validates a fake binary and a temporary configuration
@@ -202,7 +207,15 @@ if [ "$1" = install ]; then
   fi
   if [ -n "${` + telemetrySudoInstallBlockEnv + `:-}" ]; then
     case "${staged_dst}" in
-      "${` + telemetrySudoInstallBlockEnv + `}"*) sleep ` + telemetrySudoInstallBlockSeconds + ` ;;
+      "${` + telemetrySudoInstallBlockEnv + `}"*)
+        if [ -n "${` + telemetrySudoInstallHoldEnv + `:-}" ]; then
+          waited=0
+          while [ ! -e "${` + telemetrySudoInstallHoldEnv + `}" ] && [ "${waited}" -lt ` + telemetrySudoInstallHoldTenths + ` ]; do
+            sleep 0.1
+            waited=$((waited + 1))
+          done
+        fi
+        ;;
     esac
   fi
 fi
@@ -364,6 +377,10 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 	writeFileMode(t, filepath.Join(h.bin, "sudo"), []byte(telemetryFakeSudo), 0o700)
 	writeFileMode(t, filepath.Join(h.bin, "systemctl"), []byte(telemetryFakeSystemctl), 0o700)
 	writeFileMode(t, h.otelcolBin, []byte(telemetryFakeOtelcol), 0o700)
+	// util-linux's flock(1), which the writers take their lock with: the host's own where it has one (the VM's Linux),
+	// and this sandbox's fake - a lock nobody holds - on a host without it (macOS), so the rest of the tests still run
+	// there (PR #768, PRD #646 M3, fix round F4).
+	installOtelcolFlock(t, h.bin)
 	// The configuration the switch validates: the fake reads nothing of it, so its content only has to be there.
 	writeFileMode(t, h.otelcolConfig, []byte("receivers:\n  otlp: {}\n"), 0o644)
 	// The template the switch renders the live configuration from (PRD #646 M3): the repository's own file, with
@@ -402,6 +419,11 @@ func (h *telemetrySwitchHarness) env() map[string]string {
 	}
 
 	return env
+}
+
+// fakeBin is the sandbox's fake bin directory, first on the run's PATH (otelcolWriter, PR #768, PRD #646 M3).
+func (h *telemetrySwitchHarness) fakeBin() string {
+	return h.bin
 }
 
 // command builds one run of the switch, not started: a test that watches what a run asks the fakes for, or

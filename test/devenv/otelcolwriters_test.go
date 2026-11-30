@@ -47,6 +47,9 @@ type otelcolWriter interface {
 	paths() (setting, config, lock string)
 	// command builds the run with args, not started.
 	command(t *testing.T, args ...string) *exec.Cmd
+	// fakeBin is the sandbox's fake bin directory, first on the run's PATH: where its sudo, systemctl and (on a host
+	// without one) flock stand, and where a test plants a fake of its own.
+	fakeBin() string
 	// calls is what the sandbox's fakes recorded, in the order they ran.
 	calls(t *testing.T) []telemetryRecordedCall
 	// setEnv adds a variable to the run's environment.

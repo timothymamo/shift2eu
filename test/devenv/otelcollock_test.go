@@ -4,14 +4,17 @@
 // a setting of `off` meets a live configuration that still sends the machine metrics. One root-owned lock file, which
 // the VM user opens read-only for util-linux's flock(1), serialises them: a run that cannot take it within
 // SHIFT2EU_OTELCOL_LOCK_WAIT seconds (default 30, a whole number, else exit 2) exits 1 with one line naming the lock
-// and saying that nothing was changed - no setting, no configuration, no systemctl call. A machine provisioned before
-// the lock file existed still works: the run warns that the file is not there and goes on without the lock.
+// and saying that nothing was changed - no setting, no configuration, no systemctl call. A flock(1) that fails itself
+// (any status but the wait running out) gets its own line saying so, since no other run is what kept the run from
+// writing (fix round F4). A machine provisioned before the lock file existed still works: the run warns that the file
+// is not there and goes on without the lock.
 package devenv_test
 
 import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,10 +34,13 @@ func TestOtelcolWritersRefuseWhileAnotherRunHoldsTheLock(t *testing.T) {
 		t.Run(w.where, func(t *testing.T) {
 			t.Parallel()
 
-			requireFlock(t)
-
 			t.Run("another run holds the lock", func(t *testing.T) {
 				t.Parallel()
+
+				// The lock has to be a real one between this process and the run: the test holds it with flock(2) and the
+				// run has to meet it with flock(1), which only a host that has the program can do (PR #768, PRD #646 M3,
+				// fix round F4). The free-lock case below runs everywhere.
+				requireFlock(t)
 
 				h := w.build(t)
 				setting, config, lock := h.paths()
@@ -111,6 +117,117 @@ func TestOtelcolWritersRefuseWhileAnotherRunHoldsTheLock(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestOtelcolWritersNameFlocksOwnFailure pins the other way a run cannot take the lock (PR #768, PRD #646 M3, fix
+// round F4): flock(1) exits 1 when its wait ran out, which is another run's lock and today's refusal; any other status
+// is the program failing itself - not installed at all (the shell reports 127), a bad argument, no lock on the
+// descriptor - and no overlapping run. A run that reads that as "another run holds" sends the maintainer to wait for
+// a run that is not there, so those statuses get their own line: one line naming the lock and flock's own failure with
+// the status it exited, and the promise that nothing was changed. Either way the run writes nothing and asks systemd
+// for nothing.
+//
+// The sandbox's fake flock(1) stands in for the program with the status each case pins, so the cases run the same on
+// every host: on the VM's Linux, where the real program is there, the fake is what the sandbox's PATH chooses.
+func TestOtelcolWritersNameFlocksOwnFailure(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		status int
+		// busy is the case of the wait running out, whose line stays the refusal it always was.
+		busy bool
+		why  string
+	}{
+		{
+			status: 1,
+			busy:   true,
+			why:    "flock(1) exits 1 when its wait ran out: another run holds the lock, and the refusal says so",
+		},
+		{
+			status: 2,
+			why:    "flock(1) exits 2 when it fails itself - an argument it cannot use, a descriptor it holds no lock on - and no other run is what kept this one from writing",
+		},
+		{
+			status: 127,
+			why:    "a shell reports a flock that is not there as 127, which is no overlapping run either, and a run that says one is sends the maintainer to wait for nothing",
+		},
+	}
+
+	for _, w := range otelcolWriterCases() {
+		for _, tc := range cases {
+			t.Run(w.where+"/flock exits "+strconv.Itoa(tc.status), func(t *testing.T) {
+				t.Parallel()
+
+				h := w.build(t)
+				setting, config, lock := h.paths()
+
+				// The fake the harness installs on a host without flock(1) exits 0; this one exits what the case pins.
+				writeOtelcolFakeFlock(t, h.fakeBin(), tc.status)
+
+				beforeSetting, beforeConfig := fileContent(t, setting), fileContent(t, config)
+
+				stdout, stderr, err := runOtelcolWriter(t, h, w.args...)
+
+				if got := exitStatus(t, err); got != 1 {
+					t.Errorf("%s exited %d although flock(1) failed with exit %d, want 1: %s, so the run has to refuse and change nothing (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+						w.where, got, tc.status, tc.why, stdout, stderr)
+				}
+
+				if lines := nonEmptyLines(stderr); lines != 1 {
+					t.Errorf("%s printed %d non-empty line(s) on stderr although flock(1) failed with exit %d, want exactly one: the refusal is one line naming the lock, and further lines bury what the maintainer has to read (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+						w.where, lines, tc.status, stdout, stderr)
+				}
+
+				wants := []struct{ fragment, why string }{
+					{fragment: lock, why: "the lock the run could not take, so the maintainer knows which file the lock is on"},
+					{fragment: otelcolLockUnchanged, why: "that the refusal changed nothing, so the setting, the configuration and the services are what they were"},
+				}
+
+				if tc.busy {
+					wants = append(wants, struct{ fragment, why string }{fragment: otelcolLockBusy, why: "that the wait ran out on another run's lock, which is the one case flock's exit 1 means"})
+				} else {
+					wants = append(wants, struct{ fragment, why string }{fragment: otelcolLockFlockFailure + strconv.Itoa(tc.status) + ")", why: "flock's own failure and the status it exited, which is what the maintainer has to read to fix the run instead of waiting for another one"})
+				}
+
+				for _, want := range wants {
+					if !strings.Contains(stderr, want.fragment) {
+						t.Errorf("%s's stderr does not say %q with flock(1) failing with exit %d (%s): the refusal is one line, and it has to say what kept the run from writing (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+							w.where, want.fragment, tc.status, want.why, stdout, stderr)
+					}
+				}
+
+				if tc.busy {
+					if strings.Contains(stderr, otelcolLockFlockFailure) {
+						t.Errorf("%s's stderr names flock's own failure although it exited 1, which is the wait running out: %q is the line another run's lock gets, and the two must not be told apart by guesswork (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+							w.where, otelcolLockFlockFailure, stdout, stderr)
+					}
+				} else if strings.Contains(stderr, otelcolLockBusy) {
+					t.Errorf("%s's stderr says %q although flock(1) failed with exit %d and no other run is involved: %s (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+						w.where, otelcolLockBusy, tc.status, tc.why, stdout, stderr)
+				}
+
+				if got := fileContent(t, setting); got != beforeSetting {
+					t.Errorf("%s changed the setting file to %q although flock(1) failed with exit %d: the lock is taken before anything is read, rendered or written (PR #768, PRD #646 M3, fix round F4)",
+						w.where, got, tc.status)
+				}
+
+				if got := fileContent(t, config); got != beforeConfig {
+					t.Errorf("%s rewrote the live configuration although flock(1) failed with exit %d (PR #768, PRD #646 M3, fix round F4)\nwas:\n%s\nis now:\n%s",
+						w.where, tc.status, beforeConfig, got)
+				}
+
+				for _, call := range otelcolSystemctlCalls(h.calls(t)) {
+					t.Errorf("%s ran `systemctl %v` although flock(1) failed with exit %d: the run stops at the lock, before it reads, writes or asks systemd for anything (PR #768, PRD #646 M3, fix round F4)\nrecorded calls: %v",
+						w.where, call.args, tc.status, h.calls(t))
+				}
+
+				if strings.Contains(stdout+stderr, w.success) {
+					t.Errorf("%s printed the line %q although it applied nothing: that line reports the setting as applied (PR #768, PRD #646 M3, fix round F4)\nstdout: %s\nstderr: %s",
+						w.where, w.success, stdout, stderr)
+				}
+			})
+		}
 	}
 }
 

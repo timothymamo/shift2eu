@@ -7,7 +7,6 @@ package devenv_test
 
 import (
 	"os"
-	"os/exec"
 	"syscall"
 	"testing"
 )
@@ -44,13 +43,16 @@ func holdOtelcolLock(t *testing.T, path string) bool {
 	return true
 }
 
-// requireFlock skips the test when this machine has no util-linux flock(1): the writers take the lock with it, and a
-// run without the program is a different failure from the one these tests pin. It says so instead of quietly
-// passing, so a machine that lacks the program is visible in the test's output.
+// requireFlock skips the test when the run under test cannot take a real lock: a host without util-linux's flock(1)
+// (macOS), or a run made to act as one (SHIFT2EU_TEST_NO_FLOCK). Then the writers take their lock with the sandbox's
+// fake, which no flock(2) of this process is the same lock as, and a run without the program is a different failure
+// from the one these tests pin. It says so instead of quietly passing, so a machine that lacks the program is visible
+// in the test's output.
 func requireFlock(t *testing.T) {
 	t.Helper()
 
-	if _, err := exec.LookPath("flock"); err != nil {
-		t.Skipf("flock(1) is not on this machine's PATH: the writers of the Collector's live configuration take their lock with util-linux's flock, so a run here would fail for a reason these tests do not pin (PR #768, PRD #646 M3, fix round F3)")
+	if hostFlockPath() == "" {
+		t.Skipf("this run has no flock(1) - the host has none, or %s makes it act as one - so the writers take their lock with the sandbox's fake: a lock this process holds with flock(2) is no lock the run would meet, and these tests pin the refusal of a real one (PR #768, PRD #646 M3, fix round F4)",
+			otelcolNoFlockEnv)
 	}
 }
