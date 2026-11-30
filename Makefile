@@ -1960,16 +1960,15 @@ vm-gh-wrapper: ## Install the agents App's gh wrapper in a VM created before it 
 
 # The update step of the tester's and reviewer's installed launch wrapper (issue #692, issue #779, ADR 0044,
 # ADR 0054): installs the host clone's dev/pi-tester.sh, .pi/extensions/deny-env-printing.ts and
-# .pi/deny-env-printing.json, root-owned, in the VM's
-# /usr/local/lib/shift2eu/pi-tester, where dev/lima.yaml installs them on a new VM and .dot-agent-deck.toml's
-# tester and reviewer commands run them (one copy, the role its first argument; the line below still says "the
-# tester's wrapper", which the tests pin). The maintainer runs it after a merge that changes any of the three; agents never
-# do. Like vm-gh-wrapper: the script (dev/vm-pi-tester.sh) is generated first and sent over limactl's standard
-# input only when it is whole, as `limactl shell --workdir / <instance> env -u SHIFT2EU_PI_TESTER_ROOT sh -s`
-# (the tests' root hook unset, so the installation lands in /usr/local), the VM's output goes through
-# $(VM_OUTPUT), and make fails unless it holds both the line naming that directory, "vm-pi-tester: installed
-# the tester's wrapper and env-printing refusal in /usr/local/lib/shift2eu/pi-tester", and "vm-pi-tester:
-# done". Safe to run again.
+# .pi/deny-env-printing.json, root-owned, in the VM's /usr/local/lib/shift2eu/pi-tester, where dev/lima.yaml
+# installs them on a new VM and .dot-agent-deck.toml's tester and reviewer commands run them (one copy, the role
+# its first argument; the line below still says "the tester's wrapper", which the tests pin). The maintainer
+# runs it after a merge that changes any of the three; agents never do. Like vm-gh-wrapper: the script
+# (dev/vm-pi-tester.sh) is generated first and sent over limactl's standard input only when it is whole, as
+# `limactl shell --workdir / <instance> env -u SHIFT2EU_PI_TESTER_ROOT sh -s` (the tests' root hook unset, so
+# the installation lands in /usr/local), the VM's output goes through $(VM_OUTPUT), and make fails unless it
+# holds both the line naming that directory, "vm-pi-tester: installed the tester's wrapper and env-printing
+# refusal in /usr/local/lib/shift2eu/pi-tester", and "vm-pi-tester: done". Safe to run again.
 .PHONY: vm-pi-tester
 vm-pi-tester: ## Install the tester's and reviewer's root-owned launch wrapper and env-printing refusal in the VM (after a merge that changes them)
 	$(LIMA_INSTANCE_CHECK)

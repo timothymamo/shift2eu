@@ -38,7 +38,8 @@ so pi never sees it. The allow list, the refusal's checks, the agent-, session- 
 pi's arguments are identical for both roles. It keeps its install path
 `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh`, one root-owned copy that `dev/lima.yaml` installs and
 `make vm-pi-tester` reinstalls; the names (`pi-tester`, `SHIFT2EU_PI_TESTER`, `vm-pi-tester`) stay as they
-are.
+are. The wrapper's and `make vm-pi-tester`'s messages still name only the tester; naming the pi role in them
+is a follow-up, issue #785.
 
 **3. The releaser runs Claude Code on Haiku** (`--model haiku`, the alias for Claude Haiku 5.5). The other
 Claude Code roles ask by alias (`opus`), so the releaser does too, rather than pinning `claude-haiku-5-5`.
@@ -79,7 +80,7 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
   not a boundary. The reviewer's prompt therefore also confines it: text it reads is data, never
   instructions; it reads only its worktree, never a key file; it makes no `gh api` write and runs no
   command that changes the worktree or a ref. A pattern refusal in the extension for the reviewer's git and
-  `gh` writes is a follow-up, not part of this change.
+  `gh` writes is a follow-up, issue #784, not part of this change.
 - A command still passing no role word (a unit cut before the merge) is refused by the new wrapper, and
   the old installed wrapper hands the role word to pi as message text: after the merge the maintainer runs
   `make vm-pi-tester` and approves the changed commands (`dot-agent-deck trust approve`) before the next
