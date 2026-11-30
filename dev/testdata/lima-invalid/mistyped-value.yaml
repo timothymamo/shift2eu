@@ -1346,7 +1346,7 @@ provision:
           "\\bsudo\\b[^\\n]*shift2e",
           "\\$\\{?HONEYCOMB",
           "\\botelcol[^\\n;&|]*[ \\t]print-config\\b",
-          "\\bsystemctl\\b[^\\n;&|]*[ \\t]['\"\\\\]*((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"])",
+          "\\bsystemctl\\b[^\\n;&|]*((\\\\\\n|[<>]&|>\\||&>)[^\\n;&|]*){0,8}([ \\t\\n{,}`)]|\\$\\{[#!]?[A-Za-z0-9_@*]*(:?[-=+?]|//?[^/}\\n]*/))['\"\\\\$]*((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"{},\\\\$])",
           "systemd/+user\\b",
           "environment\\.d\\b",
           "/run/+user/+[^/\\n;&|]*/+systemd\\b",
@@ -2117,7 +2117,9 @@ provision:
       [Service]
       Type=oneshot
       Environment=PATH=/usr/bin:/bin
+      UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH
       Nice=10
+      IOSchedulingClass=idle
       # ProtectSystem=, PrivateTmp= and RestrictAddressFamilies= need unprivileged user namespaces in a user manager, which Ubuntu restricts.
       NoNewPrivileges=yes
       ExecStart=/usr/local/lib/shift2eu/go-build-cache-size.sh
@@ -2645,10 +2647,12 @@ provision:
       #     configuration; a Collector that did not come up (a bad key file) fails it after the restart and names
       #     the journal. Each of them stops otelcol, so Restart=on-failure does not start it again every RestartSec,
       #     removes the drop-in, so no OTEL_* reaches the agents with nothing behind the loopback address, and stops
-      #     and disables the per-run collector, so nothing samples the runs for a Collector that is down;
+      #     and disables the per-run collector and go-build-cache-size.timer, so nothing samples the runs or the
+      #     build cache for a Collector that is down;
       #   - the key file is gone: stop otelcol, remove telemetry.conf, ask the user manager to reload, and stop and
-      #     disable the per-run collector, so the daemon and the agents start with no OTEL_* variable at all,
-      #     nothing samples the runs, and nothing leaves the VM. It never enables go-build-cache-size.timer here.
+      #     disable the per-run collector and go-build-cache-size.timer, so the daemon and the agents start with no
+      #     OTEL_* variable at all, nothing samples the runs or the build cache, and nothing leaves the VM. It never
+      #     enables go-build-cache-size.timer here; the key file's return and the next run enable it again.
       #
       # The per-run collector is a help, not the switch's subject: a failure to enable, start, stop or disable it
       # (its unit not installed yet, a user manager not reachable) is reported on standard error and does not fail
@@ -2745,20 +2749,21 @@ provision:
         esac
       }
 
-      # render_otelcol_config <template> <on|off> <out> writes the Collector's configuration for the setting to <out>:
-      # the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
+      # render_otelcol_config <name> <template> <on|off> <out> writes the Collector's configuration for the setting to
+      # <out>: the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
       # that names it, the metrics pipeline's; the receiver's own settings stay, unused. It fails when off finds no
-      # such line, so a template that changed shape is never installed as if the machine metrics were off. Keep it
-      # identical in dev/machine-metrics.sh and dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
+      # such line, so a template that changed shape is never installed as if the machine metrics were off; its one line
+      # starts with <name>, the caller's, as take_otelcol_lock's does. Keep it identical in dev/machine-metrics.sh and
+      # dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
       render_otelcol_config() {
-        if [ "$2" = off ]; then
-          sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$1" >"$3"
-          if cmp -s "$1" "$3"; then
-            echo "machine-metrics: $1 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
+        if [ "$3" = off ]; then
+          sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$2" >"$4"
+          if cmp -s "$2" "$4"; then
+            echo "$1: $2 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
             return 1
           fi
         else
-          cat -- "$1" >"$3"
+          cat -- "$2" >"$4"
         fi
       }
 
@@ -2817,15 +2822,26 @@ provision:
         fi
       }
 
+      # cache_timer_off stops and disables go-build-cache-size.timer while no Collector runs, so it measures nothing and
+      # posts nothing into the loopback, and does not come back at the next boot: disabled, not only stopped, as the
+      # per-run collector is, since an enabled timer starts again with timers.target. The switch's on path
+      # (cache_timer_follow) and provisioning enable it again with the machine metrics on. A help: a failure is one line.
+      cache_timer_off() {
+        if ! systemctl --user disable --now go-build-cache-size.timer; then
+          echo "telemetry-switch: go-build-cache-size.timer did not stop (systemctl --user status go-build-cache-size.timer shows why)" >&2
+        fi
+      }
+
       # fail_off removes the drop-in a Collector that is not running would leave behind, so the deck's next restart
-      # starts the agents with no OTEL_* variable, stops the per-run collector, which would send into a Collector
-      # that is down, and stops the switch with one line: $1 says what failed and where to look.
+      # starts the agents with no OTEL_* variable, stops the per-run collector and the cache's timer, which would send
+      # into a Collector that is down, and stops the switch with one line: $1 says what failed and where to look.
       fail_off() {
         if [ -e "${dropin}" ]; then
           rm -f "${dropin}"
           reload
         fi
         collector_off
+        cache_timer_off
         echo "telemetry-switch: $1; the deck's drop-in is removed, so telemetry stays off" >&2
         exit 1
       }
@@ -2865,7 +2881,7 @@ provision:
           machine_metrics=on
         fi
         render_dir="$(mktemp -d "${TMPDIR:-/tmp}/telemetry-switch.XXXXXX")"
-        if ! render_otelcol_config "${otelcol_template}" "${machine_metrics}" "${render_dir}/otelcol.yaml"; then
+        if ! render_otelcol_config telemetry-switch "${otelcol_template}" "${machine_metrics}" "${render_dir}/otelcol.yaml"; then
           sudo systemctl stop otelcol.service || true
           fail_off "the Collector's configuration could not be rendered from ${otelcol_template} (above); otelcol is not restarted"
         fi
@@ -2942,7 +2958,8 @@ provision:
         rm -f "${dropin}"
         reload
         collector_off
-        echo "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ${dropin} removed"
+        cache_timer_off
+        echo "telemetry-switch: off - no key file, otelcol, the per-run resource collector and go-build-cache-size.timer stopped and ${dropin} removed"
       fi
       TELEMETRYSWITCH
         cat >"${tmp}/machine-metrics.sh" <<'MACHINEMETRICS'
@@ -3019,20 +3036,21 @@ provision:
         esac
       }
 
-      # render_otelcol_config <template> <on|off> <out> writes the Collector's configuration for the setting to <out>:
-      # the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
+      # render_otelcol_config <name> <template> <on|off> <out> writes the Collector's configuration for the setting to
+      # <out>: the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
       # that names it, the metrics pipeline's; the receiver's own settings stay, unused. It fails when off finds no
-      # such line, so a template that changed shape is never installed as if the machine metrics were off. Keep it
-      # identical in dev/machine-metrics.sh and dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
+      # such line, so a template that changed shape is never installed as if the machine metrics were off; its one line
+      # starts with <name>, the caller's, as take_otelcol_lock's does. Keep it identical in dev/machine-metrics.sh and
+      # dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
       render_otelcol_config() {
-        if [ "$2" = off ]; then
-          sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$1" >"$3"
-          if cmp -s "$1" "$3"; then
-            echo "machine-metrics: $1 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
+        if [ "$3" = off ]; then
+          sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$2" >"$4"
+          if cmp -s "$2" "$4"; then
+            echo "$1: $2 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
             return 1
           fi
         else
-          cat -- "$1" >"$3"
+          cat -- "$2" >"$4"
         fi
       }
 
@@ -3126,7 +3144,7 @@ provision:
       # configuration, the timer and otelcol as they were. validate runs as the VM user (the key's ${env:...}
       # reference stays unset, which validate accepts, as the telemetry switch's header says); what it prints is shown
       # only when it refuses.
-      if ! render_otelcol_config "${otelcol_template}" "${want}" "${tmp}/otelcol.yaml"; then
+      if ! render_otelcol_config machine-metrics "${otelcol_template}" "${want}" "${tmp}/otelcol.yaml"; then
         echo "machine-metrics: nothing was changed; the previous state keeps running" >&2
         exit 1
       fi
@@ -3203,13 +3221,13 @@ provision:
 
       echo "machine-metrics: ${want} - ${pipeline}, ${timer_done}, ${collector}"
       MACHINEMETRICS
-        # The Collector's unit (ADR 0053). Its /proc is the machine's (PRD #646 M3): no ProcSubset=pid, which drops
-        # the system-wide files the hostmetrics scrapers read (stat, meminfo, loadavg, vmstat, swaps, diskstats,
-        # net/dev), and ProtectProc=invisible, which hides every other process's /proc entries, so the unit that
-        # holds the ingest key cannot read another process's command line or environment. invisible also hides
-        # /proc/1/mountinfo, gopsutil's default mount table, so HOST_PROC_MOUNTINFO points it at the unit's own
-        # /proc/self/mountinfo, which holds / and the workspace mount all the same (unverified until the first
-        # boot: should gopsutil ignore the variable, the filesystem scraper fails and sends nothing).
+        # The Collector's unit (ADR 0053). Its /proc holds the machine's system-wide files (PRD #646 M3): it sets no
+        # ProcSubset=pid, which would drop the files the hostmetrics scrapers read (stat, meminfo, loadavg, vmstat,
+        # swaps, diskstats, net/dev). It keeps ProtectProc=invisible, which hides every other process's /proc entries,
+        # so the unit that holds the ingest key cannot read another process's command line or environment.
+        # invisible also hides /proc/1/mountinfo, gopsutil's default mount table, so HOST_PROC_MOUNTINFO points it
+        # at the unit's own /proc/self/mountinfo, which holds / and the workspace mount all the same (unverified
+        # until the first boot: should gopsutil ignore the variable, the filesystem scraper fails and sends nothing).
         cat >"${tmp}/otelcol.service" <<'OTELCOLUNIT'
       [Unit]
       Description=shift2eu: the local OpenTelemetry Collector that sends the agents' telemetry to Honeycomb (PRD #646)
@@ -3600,7 +3618,7 @@ provision:
       fi
 
       # dot-agent-deck release binary, verified against the release checksums.
-      if ! dot-agent-deck --version 2>/dev/null | grep -q "${PARAM_dotAgentDeckVersion#v}"; then
+      if ! dot-agent-deck --version 2>/dev/null | grep -qxF "dot-agent-deck ${PARAM_dotAgentDeckVersion#v}"; then
         arch="$(dpkg --print-architecture)"
         asset="dot-agent-deck-linux-${arch}"
         base="https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"

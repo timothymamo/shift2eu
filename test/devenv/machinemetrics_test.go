@@ -270,8 +270,8 @@ func (h *machineMetricsHarness) readCallLog(t *testing.T) string {
 	return string(body)
 }
 
-// writeSetting writes the setting file with content, as an earlier run or the maintainer left it, and returns its
-// path: a case writes nothing to have no setting file at all, which is the default (on).
+// writeSetting writes the setting file with content, as an earlier run or the maintainer left it: a case passes
+// nothing to have no setting file at all, which is the default (on).
 func (h *machineMetricsHarness) writeSetting(t *testing.T, content string) {
 	t.Helper()
 
@@ -662,6 +662,14 @@ func TestMachineMetricsScriptRefusesATemplateWithoutTheMachineMetricsLine(t *tes
 			t.Errorf("dev/machine-metrics.sh off's stderr does not name %q (%s): the run has to say which template could not be rendered and why (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
 				want.fragment, want.why, stdout, stderr)
 		}
+	}
+
+	// The render's failure line carries the name of the script that called it: the two scripts share the function, so a
+	// line that says `telemetry-switch:` sends a maintainer reading `machine-metrics:` to the other one - or the other
+	// way round, which is what this run's line said before it took the caller's name (issue #771).
+	if line, ok := machineMetricsLineHolding(stderr, machineMetricsNoReceiversLine); ok && !strings.HasPrefix(line, "machine-metrics: ") {
+		t.Errorf("dev/machine-metrics.sh off's render line reads %q, want it prefixed with `machine-metrics: `: the render is both scripts' function, and the line that fails belongs to the one the maintainer ran (PR #768, PRD #646 M3, issue #771)\nstderr:\n%s",
+			line, stderr)
 	}
 
 	if strings.Contains(stdout, machineMetricsStatusOff+" - ") {
@@ -1192,6 +1200,89 @@ func TestMachineMetricsScriptSaysTheTimerWasNotAppliedWhenTheCollectorFails(t *t
 	}
 }
 
+// TestMachineMetricsProvisioningNamesFlocksOwnFailure pins the boot's own refusal when flock(1) fails itself (issue
+// #771, PR #768, PRD #646 M3, fix round F4): the provisioning takes the writers' lock around the live configuration,
+// and a flock(1) that exits anything but 1 - not installed at all, a descriptor it holds no lock on - is no
+// overlapping run. The boot names the lock and flock's own failure with the status it exited, promises that the live
+// configuration is not installed, and exits 1, so nothing after the lock runs. The block runs as a boot runs it, with
+// only the lock's path moved into a sandbox and a fake flock(1) that exits 2.
+func TestMachineMetricsProvisioningNamesFlocksOwnFailure(t *testing.T) {
+	t.Parallel()
+
+	block := machineMetricsProvisioningLockBlock(t, readRepoFile(t, limaTemplateRepoPath))
+	h := newMachineMetricsHarness(t)
+	writeOtelcolFakeFlock(t, h.bin, 2)
+
+	// chown and chmod are the boot's, which runs as root on the VM's lock file: an unprivileged run cannot change
+	// the ownership of the harness's own file, so the sandbox's two are fakes that succeed and change nothing.
+	for _, tool := range []string{"chown", "chmod"} {
+		writeFileMode(t, filepath.Join(h.bin, tool), []byte("#!/bin/sh\nexit 0\n"), 0o700)
+	}
+
+	// The boot locks the VM's own file: the run is given the harness's copy, which exists here as it does in the VM,
+	// so the block creates nothing and opens it as the boot does.
+	const bootLock = "/etc/shift2eu/otelcol.lock"
+
+	substituted := make([]string, 0, len(block))
+
+	for _, line := range block {
+		substituted = append(substituted, strings.ReplaceAll(line, bootLock, h.lock))
+	}
+
+	if left := machineMetricsUnsubstitutedPaths(substituted); len(left) > 0 {
+		t.Fatalf("the provisioning's lock block still names the VM's own %v after the sandbox substituted it, so this case would take a lock on this machine instead of the harness's: substitute it in the case (issue #771)\n%s",
+			left, strings.Join(substituted, "\n"))
+	}
+
+	before := fileContent(t, h.config)
+
+	cmd := exec.Command("sh", "-eu", "-c", strings.Join(substituted, "\n")+"\n")
+	cmd.Dir = h.home
+	cmd.Env = envList(h.env())
+
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+
+	if got := exitStatus(t, err); got != 1 {
+		t.Errorf("the provisioning's lock block exited %d although flock(1) failed with exit 2, want 1: a boot that took no lock installs no live configuration and says so, instead of writing into a run that may be rendering one (PR #768, PRD #646 M3, fix round F4, issue #771)\nstdout:\n%s\nstderr:\n%s",
+			got, stdout.String(), stderr.String())
+	}
+
+	if lines := nonEmptyLines(stderr.String()); lines != 1 {
+		t.Errorf("the provisioning printed %d non-empty line(s) on stderr although flock(1) failed with exit 2, want exactly one: the refusal is one line naming the lock and flock's own failure, and further lines bury what a re-provision has to report (PR #768, PRD #646 M3, fix round F4, issue #771)\nstdout:\n%s\nstderr:\n%s",
+			lines, stdout.String(), stderr.String())
+	}
+
+	for _, want := range []struct{ fragment, why string }{
+		{fragment: h.lock, why: "the lock the boot could not take, so the maintainer knows which file is locked"},
+		{fragment: otelcolLockFlockFailure + "2)", why: "flock's own failure and the status it exited, which is what the maintainer has to read to fix the boot instead of waiting for another run"},
+		{fragment: "the live configuration is not installed", why: "what the refusal left undone, so the warning is no half-applied boot"},
+	} {
+		if !strings.Contains(stderr.String(), want.fragment) {
+			t.Errorf("the provisioning's stderr does not say %q although flock(1) failed with exit 2 (%s) (PR #768, PRD #646 M3, fix round F4, issue #771)\nstdout:\n%s\nstderr:\n%s",
+				want.fragment, want.why, stdout.String(), stderr.String())
+		}
+	}
+
+	if strings.Contains(stderr.String(), otelcolLockBusy) {
+		t.Errorf("the provisioning's stderr says %q although flock(1) failed with exit 2: %q is the line another run's lock gets, and no other run is what kept this boot from writing (PR #768, PRD #646 M3, fix round F4, issue #771)\nstderr:\n%s",
+			otelcolLockBusy, otelcolLockBusy, stderr.String())
+	}
+
+	if got := fileContent(t, h.config); got != before {
+		t.Errorf("the provisioning's lock block rewrote the live configuration although flock(1) failed with exit 2 (PR #768, PRD #646 M3, fix round F4, issue #771)\nwas:\n%s\nis now:\n%s",
+			before, got)
+	}
+
+	for _, call := range otelcolSystemctlCalls(h.calls(t)) {
+		t.Errorf("the provisioning ran `systemctl %v` although flock(1) failed with exit 2: the boot stops at the lock, before it reads the setting, renders a configuration or asks systemd for anything (PR #768, PRD #646 M3, fix round F4, issue #771)\nrecorded calls: %v",
+			call.args, h.calls(t))
+	}
+}
+
 // TestMachineMetricsProvisioningInstallsNoConfigWithHostmetricsWhenTheRenderFails pins the provisioning's half of
 // the agreement with the telemetry switch (PR #768, PRD #646 M3, fix round F5): with the setting `off` and a template
 // whose metrics pipeline line changed shape, a boot must install no configuration that still sends the machine
@@ -1204,8 +1295,8 @@ func TestMachineMetricsScriptSaysTheTimerWasNotAppliedWhenTheCollectorFails(t *t
 // This test runs the block that chooses the configuration, as a boot runs it, rather than checking that its install
 // is guarded: the render, the warning and the install are one decision, and a static check of the guard would pin
 // the shape of the code instead of what a re-provision leaves in /etc/shift2eu. It runs the block's own lines with
-// only its three fixed paths moved into a sandbox, and with a fake install that drops the ownership an unprivileged
-// run may not set.
+// only its fixed paths moved into a sandbox, and with a fake install that drops the ownership an unprivileged run may
+// not set.
 func TestMachineMetricsProvisioningInstallsNoConfigWithHostmetricsWhenTheRenderFails(t *testing.T) {
 	t.Parallel()
 
@@ -2073,11 +2164,69 @@ func machineMetricsProvisioningLiveConfigBlock(t *testing.T, template string) []
 	return nil
 }
 
+// machineMetricsProvisioningLockBlock returns the provisioning lines that take the writers' lock around the live
+// configuration: the block that creates the lock file once, opens it for flock(1) and refuses the boot when another
+// run holds it or flock itself fails (PR #768, PRD #646 M3, issue #771). The heredocs' bodies and the comments are
+// left out, as the block's text is what a boot runs.
+func machineMetricsProvisioningLockBlock(t *testing.T, template string) []string {
+	t.Helper()
+
+	const take = "flock -w 120 9"
+
+	for _, script := range provisionScripts(t, template) {
+		lines := provisionCodeLines(script)
+
+		flockAt := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, take) })
+		if flockAt < 0 {
+			continue
+		}
+
+		start := -1
+
+		for i := flockAt; i >= 0; i-- {
+			if strings.HasPrefix(lines[i], "if [ ! -e ") {
+				start = i
+
+				break
+			}
+		}
+
+		// The block's last if is the refusal, whose elif names flock's own status: the block ends at the fi that
+		// closes it.
+		end := -1
+
+		refusal := slices.IndexFunc(lines[flockAt:], func(line string) bool {
+			return strings.HasPrefix(line, "elif") && strings.Contains(line, "otelcol_flock_status")
+		})
+		if refusal >= 0 {
+			for i := flockAt + refusal; i < len(lines); i++ {
+				if lines[i] == "fi" {
+					end = i
+
+					break
+				}
+			}
+		}
+
+		if start < 0 || end < 0 {
+			t.Fatalf("%s's provisioning takes the writers' lock with `%s` but this test cannot read the block it is in: want an `if [ ! -e <lock> ]` before it and the `fi` that closes the refusal after it (PR #768, PRD #646 M3, issue #771)\n%s",
+				limaTemplateRepoPath, take, strings.Join(lines, "\n"))
+		}
+
+		return lines[start : end+1]
+	}
+
+	t.Fatalf("%s's provisioning holds no `%s`, so a boot takes no lock around the live configuration while make deck-restart and make vm-machine-metrics do (PR #768, PRD #646 M3, issue #771)",
+		limaTemplateRepoPath, take)
+
+	return nil
+}
+
 // machineMetricsProvisioningLiveConfig runs the block that chooses the live configuration as a boot runs it, in the
-// sandbox: the block's three fixed paths - the setting, the template the boot installed and the live configuration -
-// are the harness's, ${tmp} holds the template the provisioning's heredoc wrote, a fake install drops the ownership an
-// unprivileged run may not set, and the block runs under `set -eu` as the provisioning script does. The block's text
-// is otherwise as the template holds it.
+// sandbox: the block's fixed paths - the setting, the template the boot installed, the live configuration and the
+// writers' lock - are the harness's, ${tmp} holds the template the provisioning's heredoc wrote, a fake install drops
+// the ownership an unprivileged run may not set, and the block runs under `set -eu` as the provisioning script does.
+// The block's text is otherwise as the template holds it.
 func machineMetricsProvisioningLiveConfig(t *testing.T, h *machineMetricsHarness, block []string) (string, string, error) {
 	t.Helper()
 
@@ -2099,20 +2248,35 @@ func machineMetricsProvisioningLiveConfig(t *testing.T, h *machineMetricsHarness
 
 	substituted := make([]string, 0, len(block))
 
+	// The lock the boot takes (PR #768, PRD #646 M3, fix round F3): the block locks the harness's file, never
+	// /etc/shift2eu's. Its default is the machine-metrics script's, which the boot installs and the switch reads too, so
+	// it is looked up once for the whole block instead of once per line.
+	lock, hasLock, err := otelcolLockDefaultIn(machineMetricsScriptPath)
+	if err != nil {
+		t.Fatalf("%s could not be read, so this sandbox cannot tell which lock the provisioning block takes: %v (PR #768, PRD #646 M3, fix round F3)",
+			machineMetricsScriptPath, err)
+	}
+
 	for _, line := range block {
 		line = strings.ReplaceAll(line, machineMetricsSettingPath, h.setting)
 		line = strings.ReplaceAll(line, machineMetricsInstalledTemplate, h.template)
 		line = strings.ReplaceAll(line, otelcolInstalledConfig, h.config)
 
-		// The lock the boot takes (PR #768, PRD #646 M3, fix round F3): the block locks the harness's file, never
-		// /etc/shift2eu's. Before the lock exists in the scripts the substitution finds no path, and the block as it
-		// is runs - the case that pins the provisioning without a lock is the one that has to fail.
-		if lock, ok := otelcolLockDefaultIn(machineMetricsScriptPath); ok {
+		if hasLock {
 			line = strings.ReplaceAll(line, lock, h.lock)
 		}
 
 		substituted = append(substituted, line)
 	}
+
+	// The block writes the live configuration and the template the boot installed, so every VM path in it has to be
+	// the harness's: one left over runs the case against this machine's own files, or - unprivileged - fails for a
+	// reason the case does not test (issue #771).
+	if left := machineMetricsUnsubstitutedPaths(substituted); len(left) > 0 {
+		t.Fatalf("the provisioning block %s runs still names the VM's own %v after the sandbox substituted its paths, so this case would touch files of this machine instead of the harness's: substitute them in machineMetricsProvisioningLiveConfig (PR #768, PRD #646 M3, issue #771)\n%s",
+			limaTemplateRepoPath, left, strings.Join(substituted, "\n"))
+	}
+
 	script := "tmp=" + shQuote(provTmp) + "\n" + strings.Join(substituted, "\n") + "\n"
 
 	cmd := exec.Command("sh", "-eu", "-c", script)
@@ -2127,9 +2291,109 @@ func machineMetricsProvisioningLiveConfig(t *testing.T, h *machineMetricsHarness
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 
 	return stdout.String(), stderr.String(), err
+}
+
+// machineMetricsUnsubstitutedPaths returns the VM paths a substituted provisioning block still names on their own: a
+// run of /etc/ or of /usr/local/lib/shift2eu that does not sit inside the sandbox's own path, in the order the block
+// names them and once each. The block writes the live configuration and the template the boot installed, so a path
+// left over is a run against the machine's own files (issue #771). A path the sandbox substituted carries the
+// harness's path before it and is no finding, which is what keeps the harness's own <root>/etc/shift2eu/... from
+// reading as the VM's.
+func machineMetricsUnsubstitutedPaths(block []string) []string {
+	pathChar := func(b byte) bool {
+		return b == '/' || b == '.' || b == '-' || b == '_' ||
+			b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+	}
+
+	var paths []string
+
+	for _, line := range block {
+		for _, prefix := range []string{"/etc/", "/usr/local/lib/shift2eu"} {
+			for at := 0; at < len(line); {
+				found := strings.Index(line[at:], prefix)
+				if found < 0 {
+					break
+				}
+
+				at += found
+
+				if at > 0 && pathChar(line[at-1]) {
+					at += len(prefix)
+
+					continue
+				}
+
+				end := at + len(prefix)
+				for end < len(line) && pathChar(line[end]) {
+					end++
+				}
+
+				if path := line[at:end]; path != prefix && !slices.Contains(paths, path) {
+					paths = append(paths, path)
+				}
+
+				at = end
+			}
+		}
+	}
+
+	return paths
+}
+
+// TestMachineMetricsUnsubstitutedPathsBites pins the guard that keeps a provisioning case off the machine's own files
+// (issue #771): a line that still names a path under /etc or /usr/local/lib/shift2eu is reported, one that names none
+// is not, so a block whose substitution a later edit drops fails the case that runs it instead of touching the VM.
+func TestMachineMetricsUnsubstitutedPathsBites(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		line string
+		want []string
+	}{
+		{
+			name: "the live configuration moved into place",
+			line: `mv -f "${staged}" /etc/shift2eu/otelcol.yaml`,
+			want: []string{"/etc/shift2eu/otelcol.yaml"},
+		},
+		{
+			name: "the template the boot installed",
+			line: `install -o root -g root -m 0644 "${tmp}/otelcol.yaml" /usr/local/lib/shift2eu/telemetry/otelcol.yaml.new`,
+			want: []string{"/usr/local/lib/shift2eu/telemetry/otelcol.yaml.new"},
+		},
+		{
+			name: "the file the render is staged in",
+			line: `staged="$(mktemp /etc/shift2eu/otelcol.yaml.XXXXXX)"`,
+			want: []string{"/etc/shift2eu/otelcol.yaml.XXXXXX"},
+		},
+		{
+			name: "the setting and the live configuration on one line",
+			line: `cat /etc/shift2eu/machine-metrics >/dev/null || test -e /etc/shift2eu/otelcol.yaml`,
+			want: []string{"/etc/shift2eu/machine-metrics", "/etc/shift2eu/otelcol.yaml"},
+		},
+		{
+			// What the sandbox's own substitution writes: the harness's path carries the VM's spelling, and a guard
+			// that reported it would fail every provisioning case.
+			name: "a path the sandbox substituted",
+			line: `install -o root -g root -m 0644 "${tmp}/otelcol.yaml" /tmp/TestMachineMetrics/001/usr/local/lib/shift2eu/telemetry/otelcol.yaml.new`,
+		},
+		{
+			name: "no VM path at all",
+			line: `live_config=install`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := machineMetricsUnsubstitutedPaths([]string{tc.line}); !slices.Equal(got, tc.want) {
+				t.Errorf("machineMetricsUnsubstitutedPaths reports %v for %q, want %v: the guard exists to stop a case that would run against this machine's own files (PR #768, PRD #646 M3, issue #771)",
+					got, tc.line, tc.want)
+			}
+		})
+	}
 }
 
 // machineMetricsProvisioningRefusalWarning returns the line that warns what an unrenderable template leaves: that the
@@ -2151,8 +2415,9 @@ func machineMetricsNoLiveConfigLine(output, liveConfig string) (string, bool) {
 	})
 }
 
-// machineMetricsLiveConfigPath returns the provisioning's own validate line: the one running `runuser ... validate`
-// on the live configuration, which is the check a boot makes of the file it installed.
+// machineMetricsLiveConfigValidateLine reports whether a provisioning line is the boot's own validate of the live
+// configuration: the one running `runuser ... validate` on that path, which is the check a boot makes of the file it
+// installed.
 func machineMetricsLiveConfigValidateLine(line string) bool {
 	return strings.Contains(line, "runuser") &&
 		strings.Contains(line, "validate") &&
@@ -2160,7 +2425,8 @@ func machineMetricsLiveConfigValidateLine(line string) bool {
 }
 
 // machineMetricsLiveConfigCondition reports whether a provisioning line tests whether the live configuration is there:
-// a `-e` or `-f` test on its path. Those are the guards a boot skips the validate of a missing file with.
+// a `-e` or `-f` test on its path, with a space or a quote before the path (`-e <path>`, `-e"<path>"`, `-e'<path>'` as
+// the shell allows). Those are the guards a boot skips the validate of a missing file with.
 func machineMetricsLiveConfigCondition(line string) bool {
 	if !strings.Contains(line, otelcolInstalledConfig) {
 		return false
@@ -2338,6 +2604,18 @@ func machineMetricsValidatedAt(calls []telemetryRecordedCall) int {
 	}
 
 	return -1
+}
+
+// machineMetricsLineHolding returns the first line of output that holds fragment, trimmed, and false when no line does.
+// A script's own line is found by the phrase it writes, so a test can pin the name the line carries (issue #771).
+func machineMetricsLineHolding(output, fragment string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, fragment) {
+			return strings.TrimSpace(line), true
+		}
+	}
+
+	return "", false
 }
 
 // machineMetricsTimerCalls returns the argv of every recorded call of the VM user's manager (`--user`) that names
@@ -2546,8 +2824,8 @@ func machineMetricsSettingNamed(lines []string) bool {
 
 // limaProvisionShellLines returns the code lines of dev/lima.yaml's provisioning for one script, without the
 // comments and without the heredocs' bodies: what the provisioning runs, as opposed to the scripts and units it
-// installs, whose own text other tests pin. A nil script's mode is the empty mode, so a call with
-// provisionScript{} reads every script.
+// installs, whose own text other tests pin. The zero provisionScript{} has the empty mode, so a call with it reads
+// every script.
 func limaProvisionShellLines(t *testing.T, template string, only provisionScript) []string {
 	t.Helper()
 

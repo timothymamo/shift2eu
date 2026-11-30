@@ -361,8 +361,6 @@ func TestMachineMetricsProvisioningCreatesAndTakesTheLock(t *testing.T) {
 	if flockAt < 0 {
 		t.Fatalf("%s's provisioning never takes the lock %s with flock: a boot and re-provision write the live configuration while a make vm-machine-metrics or a make deck-restart may be writing their own, and the slower one wins (PR #768, PRD #646 M3, fix round F3)\nprovisioning lines:\n%s",
 			limaTemplateRepoPath, lock, strings.Join(lines, "\n"))
-
-		return
 	}
 
 	settingAt := slices.IndexFunc(lines, func(line string) bool {
@@ -400,7 +398,12 @@ func otelcolLockDefault(t *testing.T, script string) string {
 
 	marker := "${" + otelcolLockEnv + ":-"
 
-	path, ok := otelcolLockDefaultIn(script)
+	path, ok, err := otelcolLockDefaultIn(script)
+	if err != nil {
+		t.Fatalf("%s could not be read, so this test cannot tell which default lock it names: %v (PR #768, PRD #646 M3, fix round F3)",
+			script, err)
+	}
+
 	if !ok {
 		t.Fatalf("%s reads no %s (the lock the writers of the live configuration and the setting share): without one, an overlapping make deck-restart and make vm-machine-metrics end with the setting off and a live configuration that still sends the machine metrics, last writer wins (PR #768, PRD #646 M3, fix round F3)",
 			script, marker+"...}")
@@ -414,30 +417,31 @@ func otelcolLockDefault(t *testing.T, script string) string {
 	return path
 }
 
-// otelcolLockDefaultIn returns the default lock file a writer names, the path after `${SHIFT2EU_OTELCOL_LOCK:-` up to
-// the closing brace, and whether the script names one at all - the case a test that only moves the path into its own
-// sandbox leaves open.
-func otelcolLockDefaultIn(script string) (string, bool) {
+// otelcolLockDefaultIn returns the default lock file a writer names - the path after `${SHIFT2EU_OTELCOL_LOCK:-` up to
+// the closing brace - and whether the script names one at all, the case a test that only moves the path into its own
+// sandbox leaves open. A script it cannot read is the error it returns, so a caller reports the file it could not read
+// rather than a default the script never had (issue #771).
+func otelcolLockDefaultIn(script string) (string, bool, error) {
 	marker := "${" + otelcolLockEnv + ":-"
 
 	body, err := os.ReadFile(filepath.Join(moduleRoot, script))
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 
 	at := strings.Index(string(body), marker)
 	if at < 0 {
-		return "", false
+		return "", false, nil
 	}
 
 	rest := string(body)[at+len(marker):]
 
 	end := strings.Index(rest, "}")
 	if end < 0 {
-		return "", false
+		return "", false, nil
 	}
 
-	return strings.TrimSpace(rest[:end]), true
+	return strings.TrimSpace(rest[:end]), true, nil
 }
 
 // otelcolSystemctlCalls returns the recorded calls of the system and user managers: what a writer asked systemd for.
@@ -474,10 +478,24 @@ func machineMetricsTakesTheLock(line, lock string, names map[string]struct{}) bo
 	}
 
 	for name := range names {
-		if strings.Contains(line, "$"+name) || strings.Contains(line, "${"+name) {
-			return true
+		for _, form := range []string{"$" + name, "${" + name} {
+			at := strings.Index(line, form)
+			if at < 0 {
+				continue
+			}
+
+			// The name ends where a shell name cannot go on: `$lock` is no match for `$lock_wait`, and `${lock}` ends at
+			// its own brace (PR #768, PRD #646 M3, issue #771).
+			if rest := line[at+len(form):]; rest == "" || !machineMetricsShellNameChar(rest[0]) {
+				return true
+			}
 		}
 	}
 
 	return false
+}
+
+// machineMetricsShellNameChar reports whether b goes on a shell variable's name, as `_` and a letter or a digit do.
+func machineMetricsShellNameChar(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }

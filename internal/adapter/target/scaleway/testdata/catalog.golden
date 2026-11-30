@@ -40,6 +40,9 @@ Clusters for Apache Kafka Multi-AZ | messaging.kafka | node-high-availability | 
 Container Registry | registry.container | - | fr-par, nl-ams, pl-waw
   plans: -
   storage prices: -
+Domains and DNS | network.dns | dns-routing | -
+  plans: -
+  storage prices: -
 Elastic Metal | compute.baremetal | ipv6 | fr-par, nl-ams, pl-waw
   plan: EM-A116X-SSD | 4 vcpu | 32 GiB | 2040 GiB storage | 56.21 EUR @ -
   plan: EM-A410X-SSD | 12 vcpu | 64 GiB | 2040 GiB storage | 111.69 EUR @ -

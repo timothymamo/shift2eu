@@ -264,7 +264,7 @@ func TestLimaTemplatePinsTheCollector(t *testing.T) {
 			limaTemplateRepoPath, step.header, strings.Join(problems, "; "), code)
 	}
 
-	if problems := otelcolSignatureProblems(code); len(problems) > 0 {
+	if problems := otelcolSignatureProblems(code, version.name); len(problems) > 0 {
 		t.Errorf("%s step %d: the step that installs otelcol-contrib names no signature check of the release, so the archive is installed after its SHA-256 alone, which names no signer: %s (PRD #646 decision 10, ADR 0017; the pinned cosign verifies the release's `.sigstore.json` bundle against the workflow that published it, as the cosign install above verifies its own)\n%s",
 			limaTemplateRepoPath, step.header, strings.Join(problems, "; "), code)
 	}
@@ -440,12 +440,13 @@ func otelcolFirstIndex(code string, fragments ...string) int {
 // own documentation asks for, one message per missing part, and nothing when the step verifies the release's
 // signature before it extracts. The check is cosign's `verify-blob` on the release's `.sigstore.json` bundle, with
 // the OIDC issuer GitHub Actions issues a workflow's certificate from and an identity naming the workflow that
-// published the release - the same style the cosign install above uses.
-func otelcolSignatureProblems(code string) []string {
-	const (
-		issuer   = "https://token.actions.githubusercontent.com"
-		identity = "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/"
-	)
+// published the release at the pinned version's tag - the same style the cosign install above uses.
+func otelcolSignatureProblems(code, versionParam string) []string {
+	const issuer = "https://token.actions.githubusercontent.com"
+
+	// The identity is the whole one, never a prefix or a pattern: the release workflow's own file at the pinned
+	// version's tag, which the shell expands from the version param, so a Renovate bump keeps it exact.
+	identity := "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/${PARAM_" + versionParam + "}"
 
 	var problems []string
 
@@ -471,8 +472,25 @@ func otelcolSignatureProblems(code string) []string {
 		problems = append(problems, fmt.Sprintf("the step names no `--certificate-oidc-issuer %s`, the issuer of the workflow certificate the release was signed with, so any certificate verifies", issuer))
 	}
 
-	if !strings.Contains(block, "--certificate-identity") || !strings.Contains(block, identity) {
-		problems = append(problems, fmt.Sprintf("the step names no `--certificate-identity` (or -regexp) holding %s, so a signature from any workflow of any repository verifies", identity))
+	switch {
+	case otelcolFirstIndex(block, "--certificate-identity-regexp", "--certificate-identity_regexp") >= 0:
+		problems = append(problems, "the step pins the certificate's identity with `--certificate-identity-regexp`, whose pattern also matches another workflow's or another ref's certificate: M1 names the one identity the release was signed with, `--certificate-identity`")
+	case !strings.Contains(block, "--certificate-identity ") && !strings.Contains(block, "--certificate-identity="):
+		problems = append(problems, "the step names no `--certificate-identity`, so a signature from any workflow of any repository verifies")
+	}
+
+	// Every `--certificate-identity` word on the block's code is the identity cosign checks, and cosign checks the last:
+	// a second spelling, an identity a comment names or an identity an echo prints decides nothing or decides wrongly, so
+	// the step has to name the one identity alone.
+	identities := otelcolCertificateIdentities(block)
+
+	switch {
+	case len(identities) == 1 && identities[0] == identity:
+	case len(identities) == 1:
+		problems = append(problems, fmt.Sprintf("the step's `--certificate-identity` is not %q, the release workflow's file at the pinned version's tag: an identity of another workflow, another ref or another repository verifies an archive that release never built (PRD #646 decision 10, ADR 0017)", identity))
+	default:
+		problems = append(problems, fmt.Sprintf("the step names `--certificate-identity` %d time(s) (%s), not exactly one, and cosign checks the last: the step has to name %q alone, the release workflow's file at the pinned version's tag, or an archive that release never built verifies (PRD #646 decision 10, ADR 0017)",
+			len(identities), strings.Join(identities, ", "), identity))
 	}
 
 	checksum := otelcolFirstIndex(block, "check_pinned_sha256", "sha256sum --check", "sha256sum -c")
@@ -487,6 +505,187 @@ func otelcolSignatureProblems(code string) []string {
 	}
 
 	return problems
+}
+
+// otelcolCertificateIdentities returns the argument of every `--certificate-identity` word the code holds, with the
+// quotes a shell allows around it removed, in the order the code spells them. A backslash-newline continuation is
+// joined and a comment is dropped first, so a flag of a comment or of an echo verifies nothing. Both spellings count,
+// `--certificate-identity=<identity>` and `--certificate-identity <identity>`, and the longer
+// `--certificate-identity-regexp` names no identity at all.
+func otelcolCertificateIdentities(block string) []string {
+	const flag = "--certificate-identity"
+
+	var identities []string
+
+	for _, line := range strings.Split(strings.ReplaceAll(withoutComments(block), "\\\n", ""), "\n") {
+		words := telemetryShellWords(line)
+
+		for at, word := range words {
+			switch {
+			case strings.HasPrefix(word, flag+"="):
+				identities = append(identities, strings.Trim(word[len(flag)+1:], `"'`))
+			case word == flag && at+1 < len(words):
+				identities = append(identities, strings.Trim(words[at+1], `"'`))
+			}
+		}
+	}
+
+	return identities
+}
+
+// TestOtelcolSignatureProblemsBites pins that the identity check names the one workflow and the one ref the release
+// was signed with: a check that took any identity under the release's `.github/workflows/` folder, or a regular
+// expression in place of the identity, accepts a signature from another workflow, another ref or another repository,
+// and the archive the digest pins is then the only thing left (PRD #646 decision 10, ADR 0017).
+func TestOtelcolSignatureProblemsBites(t *testing.T) {
+	t.Parallel()
+
+	// collector lays out the Collector's section of the install step as dev/lima.yaml writes it: the asset name, the
+	// digest check, then cosign's `verify-blob` on the release's bundle with flag and identity, then the extraction.
+	collector := func(flag, identity string) string {
+		argument := flag + " \"" + identity + "\""
+		if strings.HasSuffix(flag, "=") {
+			argument = flag + identity
+		}
+
+		return "name=\"otelcol-contrib_1.2.3_linux_amd64\"\n" +
+			"check_pinned_sha256 \"${tmp}/${name}.tar.gz\" otelcolContribSha256 a b\n" +
+			"if ! cosign verify-blob \\\n" +
+			"  --bundle \"${tmp}/${name}.tar.gz.sigstore.json\" \\\n" +
+			"  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\\n" +
+			"  " + argument + " \\\n" +
+			"  \"${tmp}/${name}.tar.gz\"; then\n" +
+			"  exit 1\n" +
+			"fi\n" +
+			"tar -C \"${tmp}/x\" -xzf \"${tmp}/${name}.tar.gz\"\n"
+	}
+
+	const (
+		workflow = "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/"
+		identity = workflow + "base-release.yaml@refs/tags/${PARAM_otelcolContribVersion}"
+	)
+
+	cases := []struct {
+		name     string
+		flag     string
+		identity string
+		before   string // a line prepended to the install step's code, beside the identity the flag names
+		comment  string // a line appended to the install step's code, beside the identity the flag names
+		want     string // the part of the finding the code has to produce, and "" when it has to pass
+	}{
+		{
+			name:     "the release workflow's identity at the pinned version's tag",
+			flag:     "--certificate-identity",
+			identity: identity,
+		},
+		{
+			name:     "another workflow file of the release's repository",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "a regular expression in place of the identity",
+			flag:     "--certificate-identity-regexp",
+			identity: workflow + "base-release.yaml@refs/tags/.*",
+			want:     "--certificate-identity-regexp",
+		},
+		{
+			name:     "a wildcard where the tag's ref belongs",
+			flag:     "--certificate-identity",
+			identity: workflow + "base-release.yaml@refs/tags/*",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		{
+			name:     "a branch's ref instead of the tag's",
+			flag:     "--certificate-identity",
+			identity: workflow + "base-release.yaml@refs/heads/main",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		{
+			name:     "no ref suffix at all",
+			flag:     "--certificate-identity",
+			identity: workflow + "base-release.yaml",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		{
+			name:     "the release's identity in a comment beside another identity",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			comment:  "# the release was signed by " + identity,
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "the release's identity echoed beside another identity",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			comment:  "echo \"" + identity + "\"",
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "a suffix after the pinned tag's ref",
+			flag:     "--certificate-identity",
+			identity: identity + "-rc",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		{
+			name:     "a suffix on the version param's closing brace",
+			flag:     "--certificate-identity",
+			identity: identity + "x",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		// The rows below pin that every `--certificate-identity` word is read and comments are dropped (issue #755
+		// point 3, the reviewer's round 2): cosign checks the last spelling, so a second one, or a good one in a
+		// comment beside the real bad one, has to fail as a bad identity alone does.
+		{
+			name:     "two = spellings, the last one another workflow's",
+			flag:     "--certificate-identity=",
+			identity: identity,
+			comment:  "--certificate-identity=" + workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			want:     "release-contrib.yaml",
+		},
+		{
+			name:     "a comment naming the release's identity before the real one names another",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			before:   "# --certificate-identity=" + identity,
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "a comment naming the release's identity after the real one names another",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			comment:  "# --certificate-identity=" + identity,
+			want:     "base-release.yaml",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			code := collector(tc.flag, tc.identity)
+			if tc.before != "" {
+				// The line goes inside the install step's code, after the asset's name that anchors it.
+				at := strings.Index(code, "\n") + 1
+				code = code[:at] + tc.before + "\n" + code[at:]
+			}
+
+			if tc.comment != "" {
+				code += tc.comment + "\n"
+			}
+
+			problems := otelcolSignatureProblems(code, "otelcolContribVersion")
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("otelcolSignatureProblems reports %v for the release's own identity at the pinned tag, so the check refuses a correct signature (PRD #646 decision 10, ADR 0017)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("otelcolSignatureProblems holds no finding with %q for %s, so a signature of a widened identity verifies (PRD #646 decision 10, ADR 0017): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
 }
 
 // limaHereDocumentBodyThatIs returns the body of the one heredoc of dev/lima.yaml's provisioning that is want
@@ -933,7 +1132,7 @@ func TestOtelcolUnitSandboxProblemsBites(t *testing.T) {
 			want: otelcolUnitMountInfoVariable + "=/proc/1/mountinfo",
 		},
 		{
-			name: "the mount table read from the kernel's own mountinfo",
+			name: "the mount table read from /proc/self/mounts",
 			unit: unit + "Environment=" + otelcolUnitMountInfoVariable + "=/proc/self/mounts\n",
 			want: otelcolUnitMountInfoVariable + "=/proc/self/mounts",
 		},
@@ -1418,6 +1617,19 @@ func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
 
 	section := otelcolMarkdownSection(t, readRepoFile(t, devEnvironmentDocPath), "## Observability")
 
+	// The root file system's row: the query has to spell the filter it selects the mount point with, and the row
+	// that named the words "mountpoint" and "/" apart passed on a line that holds both and spells no filter at
+	// all (issue #771).
+	rootFileSystem := struct {
+		name      string
+		fragments []string
+		why       string
+	}{
+		name:      "the root file system",
+		fragments: []string{"`mountpoint` = `/`"},
+		why:       "the query has to spell the filter that selects the root file system, `mountpoint` = `/`, on one line: a reader who names the mount point without the filter queries every mount point, the Mac's shared disk included (PRD #646 M3.2)",
+	}
+
 	for _, want := range []struct {
 		name      string
 		fragments []string
@@ -1428,11 +1640,7 @@ func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
 			fragments: []string{"system.filesystem.usage"},
 			why:       "the hostmetrics filesystem scraper sends it, and no other point holds the free space of a file system (PRD #646 M3.1)",
 		},
-		{
-			name:      "the root file system",
-			fragments: []string{"mountpoint", "/"},
-			why:       "the query has to name the mount point of the root file system, whose free space M3.2 asks for, on one line with the attribute it filters (PRD #646 M3.2)",
-		},
+		rootFileSystem,
 		{
 			name:      "the free space",
 			fragments: []string{"state", "free"},
@@ -1453,6 +1661,19 @@ func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
 			}
 		})
 	}
+
+	// The row bites - a line of the section itself, which names the attribute and holds a path and spells no
+	// filter, passed the row this test held before issue #771.
+	t.Run("a mount point that spells no filter is no query", func(t *testing.T) {
+		t.Parallel()
+
+		unfiltered := "no `mountpoint`, `device` or other value that holds `/Users/` or `/home/`"
+
+		if otelcolLineHolds(unfiltered, rootFileSystem.fragments...) {
+			t.Errorf("the root file system's row passes the line %q with %v, so a section that names the attribute and a path without spelling the query's filter passes it: want the row to hold the filter `mountpoint` = `/` itself (PRD #646 M3.2, issue #771)",
+				unfiltered, rootFileSystem.fragments)
+		}
+	})
 
 	// The cache's size is its own point now, so no line may still defer it to a later signal: a runbook that says so
 	// sends a maintainer to a query the section itself calls useless.

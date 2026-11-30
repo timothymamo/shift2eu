@@ -90,6 +90,15 @@
       "storagePrices": []
     },
     {
+      "name": "Domains and DNS",
+      "categories": ["network.dns"],
+      "capabilities": ["dns-routing"],
+      "global": true,
+      "regions": [],
+      "plans": [],
+      "storagePrices": []
+    },
+    {
       "name": "Elastic Metal",
       "categories": ["compute.baremetal"],
       "capabilities": ["ipv6"],
