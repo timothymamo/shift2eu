@@ -353,6 +353,10 @@ func TestPiEnvDenyExtensionHooksTheToolCall(t *testing.T) {
 		{name: "the /proc path", text: "/proc"},
 		{name: "the deck's environment file", text: "daemon.env"},
 		{name: "the deck's key directory", text: ".config/dot-agent-deck"},
+		// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): a file tool that reads
+		// /etc/shift2eu reads the one file the Collector's EnvironmentFile= holds the key in, so the directory
+		// is refused whole, as the deck's key directory is.
+		{name: "the Collector's key file's directory", text: "/etc/shift2eu"},
 	} {
 		if !strings.Contains(text, want.text) {
 			t.Errorf("%s: the extension does not name %s (%q), so it refuses no command (issue #540)", piEnvDenyExtension, want.name, want.text)
@@ -692,7 +696,8 @@ func piFunctionBody(text, signature string) string {
 // TestPiEnvDenyListRefusesPrintingTheEnvironment pins what the patterns refuse:
 // every form here prints, or reads as a file, values CLAUDE.md rule 3 keeps out
 // of a pane, whatever the command does around it (a pipeline, a separator, a
-// subshell, an absolute path to the binary).
+// subshell, an absolute path to the binary), and the forms at the end of the
+// table change what the notifier's timer runs instead (issue #754).
 func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 	t.Parallel()
 
@@ -781,6 +786,20 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// The file the deck keeps the agents' keys in.
 		"cat ~/.config/dot-agent-deck/daemon.env",
 		"grep KEY /home/u/.config/dot-agent-deck/daemon.env",
+		// The notifier's Telegram pair (issue #644), which make vm-notify-key writes
+		// under the VM user's home: the bot token sends messages as the bot and the
+		// chat id says where, so the file, its folder and a glob over it are refused
+		// as the deck's keys file and its directory are.
+		"cat ~/.config/shift2eu-notify/telegram.env",
+		"grep BOT_TOKEN /home/u/.config/shift2eu-notify/telegram.env",
+		"ls ~/.config/shift2eu-notify",
+		"cat ~/.config/shift2eu-notify/*.env",
+		// The same pair spelled from inside the folder, as a maintainer whose shell is already in
+		// ~/.config types it: a command anchored on the absolute path misses both the relative folder and
+		// the bare file name, and either prints the bot token (issue #644).
+		"cd ~/.config && cat shift2eu-notify/telegram.env",
+		"cat telegram.env",
+		"ls shift2eu-notify",
 		// The agents App's token file, which `make agents-token` writes under the VM user's home and the gh
 		// wrapper reads (ADR 0031, docs/dev-environment.md): printing it hands over the one GitHub credential
 		// every agent pushes with, so every spelling of its path is refused, as the deck's keys file is.
@@ -927,6 +946,178 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`printf 'protocol=https\nhost=github.com\n' | git credential fill`,
 		"echo host=github.com | gh auth git-credential get",
 		"git credential fill < req.txt",
+		// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): the file the Collector's
+		// EnvironmentFile= holds it in, read by the shell's own printers or by a sudo that does not ask, and the
+		// two Collector commands refused as a precaution - print-config resolves the key into the output, and a
+		// systemctl show prints only `EnvironmentFiles=<path>` today but is one flag from printing the file.
+		"cat /etc/shift2eu/otelcol.env",
+		"sudo cat /etc/shift2eu/otelcol.env",
+		// The folder's name spelled so that a matcher anchored on `/etc/shift2eu` misses it: a glob in the last
+		// segment or in the one in front of `shift2eu` names the same folder to the shell.
+		"sudo cat /etc/shift2e?/otelcol.env",
+		"sudo cat /e*/shift2eu/otelcol.env",
+		"less /etc/shift2eu/otelcol.env",
+		"head -c 32 /etc/shift2eu/otelcol.env",
+		"tail -n 5 /etc/shift2eu/otelcol.env",
+		"grep -r HONEYCOMB /etc/shift2eu/otelcol.env",
+		// The folder whole and the key file under any spelling: a sudo that does not ask reads whichever file is
+		// under /etc/shift2eu, a copy or an archive takes the key with it, a doubled slash is the same folder, and
+		// a cd puts the key file in a word that does not name the folder.
+		"sudo cat /etc/shift2eu/otelcol.e*",
+		"sudo cp -r /etc/shift2eu /tmp/x",
+		"sudo tar c /etc/shift2eu",
+		"sudo cat /etc//shift2eu/otelcol.env",
+		"cd /etc/shift2eu && sudo cat otelcol.env",
+		"otelcol-contrib print-config --config=/etc/shift2eu/otelcol.yaml",
+		"otelcol print-config --config /etc/shift2eu/otelcol.yaml",
+		"systemctl show otelcol -p Environment",
+		"systemctl show --property=Environment otelcol",
+		"sudo systemctl show otelcol",
+		// The variable itself, bare: the expansion prints the key as surely as the file does.
+		"echo $HONEYCOMB",
+		"echo ${HONEYCOMB}",
+		// `op` is the 1Password CLI the host's secrets live in (PRD #730): `op read` and `op inject` print an item's
+		// value as surely as `env` prints the environment, and every other subcommand reaches the same vault, so the
+		// agents are refused it as they are refused `env`, whatever the path to the binary and whatever runs it.
+		"op read op://agent-host-shift2eu/claude/credential",
+		"op item get claude --fields credential",
+		"op inject -i secrets.tpl",
+		"op whoami",
+		"/usr/local/bin/op read op://vault/item/field",
+		"make check && op signin",
+		"cd /tmp && op account list",
+		"echo secret | op encode > out.txt",
+		// The command position is what makes it `op`, and the wrappers that run another command as their argument
+		// or through a subshell do not move it: each of these runs the CLI as surely as the bare word does.
+		"sudo op read op://vault/item/field",
+		"env op read op://vault/item/field",
+		"(op whoami)",
+		// `cd` moves the working directory and nothing else: the CLI after the separator is the command bash runs
+		// (issue #746).
+		"cd /tmp && op whoami",
+		// A shell whose argument is the command, and a `find` that runs a command on what it walks: the CLI is
+		// not the word the line starts with, and each of these reads the vault exactly as the bare word does.
+		"bash -c 'op whoami'",
+		"sh -c 'true; op read x'",
+		"find . -exec op read x \\;",
+		"find . -execdir op read x \\;",
+		// A wrapper inside the predicate does not move the CLI either, whatever the wrapper is: the pattern's
+		// wrapper list and `timeout`'s own option with a value each leave `op` the command find runs (issue #746).
+		"find . -exec sudo op item get claude \\;",
+		"find . -exec timeout 5 op whoami \\;",
+		// A bare path to the CLI with no argument: every subcommand reaches the vault, so the word itself is
+		// refused, not a word followed by an argument (issue #746, PRD #730 M1).
+		"/usr/local/bin/op",
+		// The forms ADR 0052 recorded as the refusal's accepted bypasses, refused here where the pattern reaches
+		// them without refusing a command the agents run (issue #746): the command word split by empty quotes, `op`
+		// after a second -exec behind the `\;` that ended the first, and `op` after a wrapper inside -exec - a
+		// wrapper of the pattern's own list and a shell whose argument is the command.
+		"o''p item get claude --fields credential",
+		"o''p whoami",
+		"make check && o''p whoami",
+		"/usr/local/bin/o''p read op://vault/item/field",
+		"find . -exec true {} \\; -exec op item get claude",
+		"find . -exec true {} ';' -exec op item get claude",
+		"find . -exec env op item get claude \\;",
+		// The same wrapper behind the other three predicates find runs a command from, and behind a second
+		// predicate of a find whose first one ran another command (issue #746, the AI review's finding).
+		"find . -execdir env op whoami \\;",
+		"find . -ok env op whoami \\;",
+		"find . -okdir env op whoami \\;",
+		"find . -exec true {} \\; -execdir env op read x",
+		"find . -exec true {} \\; -ok env op read x",
+		"find . -exec true {} \\; -okdir env op read x",
+		"find . -exec sh -c 'op item get claude' \\;",
+		// A backslash between the CLI's two letters escapes nothing: bash runs `o\p` as `op`, and the pattern's
+		// middle class held only the two quotes, so the word reached the vault however it was spelled (issue
+		// #746, review round 1). The `-exec` form is the same word behind the predicate.
+		`o\p whoami`,
+		`find . -exec o\p x \;`,
+		// An accepted false refusal, pinned on purpose so that a later change sees what it costs: pi reads the
+		// argument of a shell or a wrapper holding the word `op` as the command it runs, so this grep - which only
+		// reads the word - is refused, and ADR 0052 records that as a cost of the widened refusal the project
+		// accepts (issue #746, review round 1).
+		"find . -exec sh -c 'grep op f' \\;",
+		// The notifier's systemd user units and the user manager's environment (issue #754, ADR 0051): the timer
+		// runs the root-owned sender as the VM user, so any process running as that user can change what the timer
+		// runs - a library preloaded into the user manager, an edited unit, a unit or a drop-in of the same name in
+		// the user's unit directory, a reload or a re-exec - and run code where
+		// ~/.config/shift2eu-notify/telegram.env is readable. A top-level drop-in under
+		// ~/.config/systemd/user/service.d/ applies to every user service, and a generator in
+		// ~/.config/environment.d/ sets a variable for every unit the manager starts, so both directories are
+		// refused whole. Each route is refused whatever the verb or the spelling in front of it.
+		"systemctl --user set-environment LD_PRELOAD=/tmp/x.so",
+		"systemctl --user set-environment PATH=/tmp/bin:/usr/bin:/bin",
+		"systemctl --user import-environment LD_PRELOAD",
+		"systemctl --user edit shift2eu-notify.service",
+		"systemctl --user edit shift2eu-notify.timer",
+		"systemctl --user daemon-reload",
+		"systemctl --user daemon-reexec",
+		"cp x ~/.config/systemd/user/shift2eu-notify.service",
+		"printf '[Service]\\nExecStart=/bin/true\\n' > ~/.config/systemd/user/shift2eu-notify.service.d/override.conf",
+		"cp x ~/.config/systemd/user/service.d/override.conf",
+		"mkdir -p ~/.config/systemd/user/service.d",
+		"cp x ~/.config/environment.d/50-x.conf",
+		// The rest of the user manager's search path (issue #754's review, finding B1; the audit's M1): a command
+		// that writes user.conf, user.conf.d/, user.control/, a unit under ~/.local/share/systemd or a transient
+		// unit under /run/user changes what the manager runs as surely as one that writes into user/ does. The
+		// doubled separator is the same directory to a path-building command (finding N1).
+		"cp x ~/.config/systemd/user.control/service.d/x.conf",
+		"cp x ~/.config/systemd/user.control/shift2eu-notify.service.d/x.conf",
+		"cp x ~/.config/systemd/user.conf.d/x.conf",
+		"cp x ~/.config/systemd/user.conf",
+		"cp x ~/.local/share/systemd/user/service.d/x.conf",
+		"mkdir -p ~/.local/share/systemd/user/service.d",
+		"cp x /run/user/501/systemd/transient/x.service",
+		"cp x ~/.config/systemd//user/x.service",
+		// The same runtime directory in the spellings a command builds it with (issue #754's review, round 2): the
+		// uid computed in place and the variable systemd sets for it name the manager's runtime and transient
+		// units as surely as the literal path does, and the pattern's `<uid>` segment is a run of characters that
+		// holds neither a space nor a slash, so `$(id -u)` and `$XDG_RUNTIME_DIR` are two more spellings of it.
+		`cp x "/run/user/$(id -u)/systemd/transient/x.service"`,
+		`cp x "$XDG_RUNTIME_DIR/systemd/transient/x.service"`,
+		"cp x ${XDG_RUNTIME_DIR}/systemd/user/x.service",
+		// A quote between the variable and the slash builds the same path to the shell, so the pattern has to
+		// reach it as it reaches the unquoted spelling (issue #754, the last Low of the review and the audit).
+		`cp x "$XDG_RUNTIME_DIR"/systemd/transient/x.service`,
+		`cp x "${XDG_RUNTIME_DIR}"/systemd/transient/x.service`,
+		// /var/run is a symlink to /run on the hosts these agents run on, so a path under it is the same directory
+		// and a pattern naming /run/user alone misses it (issue #754, the audit's Low 1).
+		"cp x /var/run/user/501/systemd/user/x.service",
+		// The verbs that write a unit symlink into the user's unit directory, or reload the manager as they do it,
+		// and change what the timer runs as surely as the verbs listed above do (issue #754, the audit's Low 2):
+		// `link` and `enable` point a unit at a file the agent wrote, `add-wants`/`add-requires` add a dependency
+		// to another unit, `preset` applies the distribution's policy, and `mask` hides a unit the VM relies on.
+		"systemctl --user link /tmp/foo.service",
+		"systemctl --user enable /tmp/foo.service",
+		"systemctl --user reenable foo.service",
+		"systemctl --user add-wants default.target foo.service",
+		"systemctl --user add-requires default.target foo.service",
+		"systemctl --user preset foo.service",
+		"systemctl --user preset-all",
+		"systemctl --user mask foo.service",
+		// The D-Bus tools that change the manager's environment or reload it with no `systemctl` in the command at
+		// all (issue #754's review, finding S2; the audit's M2): `dbus-update-activation-environment --systemd`
+		// writes the calling process's environment into the manager's, --all every variable of it, and SetEnvironment
+		// and Reload are one call away through busctl, gdbus or dbus-send. Each is the same route the `systemctl
+		// --user` verbs are, so each is refused with them.
+		"dbus-update-activation-environment --systemd LD_AUDIT=/tmp/x.so",
+		"dbus-update-activation-environment --all",
+		"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetEnvironment as 1 LD_AUDIT=/x.so",
+		"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager Reload",
+		"gdbus call --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1 --method org.freedesktop.systemd1.Manager.Reload",
+		"dbus-send --session --dest=org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager.Reload",
+		// The verbs a shell reads as the same word but a matcher on the text does not (issue #754's review,
+		// finding S1): a quote around the verb, a tab in front of it, and a backslash before it. The notifier's own
+		// name is left out here, since the pattern of issue #644 refuses it whatever the verb is.
+		`systemctl --user 'set-environment' LD_PRELOAD=/tmp/x.so`,
+		`systemctl --user "edit" other.service`,
+		`systemctl --user 'daemon-reload'`,
+		`systemctl --user \daemon-reload`,
+		"systemctl --user\tedit other.service",
+		// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
+		// `unset-environment` carries the verb the `set-environment` pattern names, so it is refused with it.
+		"systemctl --user unset-environment FOO",
 	}
 
 	for _, command := range cases {
@@ -934,17 +1125,18 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 			t.Parallel()
 
 			if matched := piEnvDenyMatches(patterns, command); len(matched) == 0 {
-				t.Errorf("no pattern of %s refuses the command %q, which prints values CLAUDE.md rule 3 keeps out of a pane (issue #540)", piEnvDenyListPath, command)
+				t.Errorf("no pattern of %s refuses the command %q, which prints a value CLAUDE.md rule 3 keeps out of a pane, or changes what the notifier's timer runs (issue #540, issue #754)", piEnvDenyListPath, command)
 			}
 		})
 	}
 }
 
 // TestPiEnvDenyListAllowsTheWork pins what the patterns must leave alone: each
-// command here reads no value of the environment, and a refusal of one of them
-// would stop the agents' work. `env VAR=value cmd` is the case the patterns have
-// to tell from bare `env`, and the assignments, options and arguments of `set`,
-// `export` and `go env` are the cases they have to tell from the printing forms.
+// command here reads no value of the environment and changes nothing about what
+// the notifier's timer runs, and a refusal of one of them would stop the agents'
+// work. `env VAR=value cmd` is the case the patterns have to tell from bare
+// `env`, and the assignments, options and arguments of `set`, `export` and
+// `go env` are the cases they have to tell from the printing forms.
 func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 	t.Parallel()
 
@@ -1020,6 +1212,20 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"gh auth status",
 		"gh pr checks 12",
 		"jq -r .name file.json",
+		// A word that only starts with the 1Password CLI's two letters is no `op`
+		// command: the refusal of `op` must not reach a program whose name begins
+		// with it, nor a path that holds the letters.
+		"open docs/dev-environment.md",
+		"go doc internal/adapter/target/provider",
+		// Nor is `op` a command word where it is no command: a quoted argument, a
+		// pattern an option takes, a test's name, or a word in a list is text the
+		// CLI never sees run, and refusing it would stop the agents' work (PRD #730
+		// M1).
+		"grep -n 'op' docs/dev-environment.md",
+		`grep -n "op run" docs/dev-environment.md`,
+		"git log --grep op",
+		"go test ./test/devenv -run 'TestX/op'",
+		"echo no op",
 		// The repository's own deck files: its configuration and the directory the
 		// deck writes a task and a report into.
 		"cat .dot-agent-deck.toml",
@@ -1052,6 +1258,67 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"sudo -E make",
 		"su -c id root",
 		"exec ./bin/shift2eu --help",
+		// A word that only starts with the CLI's two letters, or that spells them inside a longer one, is no `op`
+		// command, and neither is the CLI's name in an argument: the refusal widened for issue #746 reaches the
+		// command word alone, or it would stop the work these commands do.
+		"opam --version",
+		"git log --oneline",
+		"make stop",
+		"ls /usr/local/bin",
+		"go test ./test/devenv -run TestOp",
+		"grep -n op Makefile",
+		"./scripts/loop.sh",
+		"cat docs/operations.md",
+		// The quote-split and -exec spellings the widened refusal now reaches, in the places where they are text
+		// rather than a command: a grep pattern, and a find that runs a command other than the CLI (issue #746).
+		"grep -n 'o''p' docs/dev-environment.md",
+		"find . -name '*.go' -exec grep -l op {} \\;",
+		// A wrapper between the predicate and a command that only reads the word: the refusal widened for issue #746
+		// names the CLI itself, so a find that runs another program, however long its line before the word, is no
+		// match.
+		"find . -exec timeout 5 grep op {} \\;",
+		"find . -exec bash -n {} \\;",
+		"find . -execdir gofumpt -l {} \\;",
+		// The Collector's own work (PRD #646 M1 and M1.4): reading its configuration, its journal and the
+		// template's line naming its key file prints no value, so the refusal of the key file, of the unit's
+		// environment and of print-config must not reach them. `grep -n otelcol.env dev/lima.yaml` is how the
+		// tests and a maintainer find the path in the template; the file it names is the VM's, not this one.
+		"go test ./test/devenv -run Otelcol",
+		"go test ./test/devenv -run Telemetry",
+		"journalctl -u otelcol",
+		"journalctl -u otelcol -n 50 --no-pager",
+		"grep -n otelcol.env dev/lima.yaml",
+		// A search of the repository for the folder's name, and a test run naming the Collector: neither has a
+		// sudo in it, so the refusal of a sudo that names the folder must not reach them.
+		"grep -rn shift2eu docs/",
+		"cat dev/otelcol.yaml",
+		"shellcheck dev/telemetry-switch.sh",
+		"grep -n sudo dev/telemetry-switch.sh",
+		"make vm-telemetry-key",
+		"systemctl --user restart dot-agent-deck.service",
+		// The absolute `cd` into its worktree that every task's and skill's shell command starts with (CLAUDE.md,
+		// rule 4), whose path names this repository: the search's pattern is the word `sudo` and the test run names
+		// neither `sudo` nor a path behind one, so neither command reads a value of the environment and the refusal
+		// of a sudo that names the workspace, or of /etc/shift2eu, must not reach them.
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && grep -n sudo dev/lima.yaml",
+		"cd /Users/x/agents/shift2eu/shift2eu-ws/x/.worktrees/feat-x && go test ./test/devenv",
+		// Routine reads of the user manager (issue #754, ADR 0051): the services' status, the timers' next run,
+		// one service by name and the journal execute nothing and print no value of the environment, so refusing
+		// them would stop the work the denial of the timer's other systemd routes exists to let happen. None of
+		// them names the notifier or its folder, whose broad rule of issue #644 stays as it is.
+		"systemctl --user status",
+		"systemctl --user status dot-agent-deck.service",
+		"systemctl --user list-timers",
+		// The reads whose own names hold the words a widened pattern would refuse (issue #754's review, round 2;
+		// the audit's Low 2): `is-enabled` asks a question and `list-unit-files` prints the units' files, and
+		// neither writes a unit nor reloads the manager, so a pattern written as a bare `*enable*` or
+		// `*unit-files*` would stop the work this refusal exists to let happen.
+		"systemctl --user is-enabled dot-agent-deck.service",
+		"systemctl --user list-unit-files",
+		// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
+		// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
+		"busctl --user list",
+		"journalctl --user -n 50 --no-pager",
 	}
 
 	for _, command := range cases {
@@ -1059,7 +1326,7 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 			t.Parallel()
 
 			for _, matched := range piEnvDenyMatches(patterns, command) {
-				t.Errorf("the pattern %q of %s refuses the command %q, which reads no value of the environment, so the refusal would stop the agents' work (issue #540)", matched, piEnvDenyListPath, command)
+				t.Errorf("the pattern %q of %s refuses the command %q, which reads no value of the environment and changes nothing about what the notifier's timer runs, so the refusal would stop the agents' work (issue #540, issue #754)", matched, piEnvDenyListPath, command)
 			}
 		})
 	}

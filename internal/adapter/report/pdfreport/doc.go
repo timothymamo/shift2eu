@@ -90,8 +90,8 @@
 // --surface-2 band. A table's header row lies on --surface-2, every even row on
 // --bg, and a --ring rule runs under every row.
 //
-// Every fit shown in a table cell, a stacked comparison cell, a summary tile
-// or a workload card is a badge: a fill in the fit's -bg colour holding its
+// Every fit shown in a table cell, a summary tile or a workload card is a
+// badge: a fill in the fit's -bg colour holding its
 // icon and its word, "Direct", "Partial" or "None" (after a count on a
 // workload card), both in the fit's -ink colour. The icons are vector paths:
 // a check mark (a stroked polyline of three points), a half-filled disc (a
@@ -99,21 +99,26 @@
 // left half filled) and a cross (two stroked lines). The word always stands
 // beside colour and icon, so a fit reads the same in greyscale.
 //
-// The single-target summary is a row of tiles, one per fit, the total and,
-// with estimates on, the monthly estimate, each with a 0.5 pt --ring outline,
-// a 3 pt rule along its top and a big Helvetica-Bold figure in its colour. A
-// figure shrinks to fit its tile, down to 8 pt; one too wide even then wraps
-// onto more lines inside the tile, never cut, and the whole row grows with it.
-// Required changes stand in an --info-bg box with an --info-rule left rule;
-// blockers, and a comparison's blockers on every target, in a --warn-bg box
-// with a --warn-rule left rule and a filled warning triangle, holding a white
-// exclamation mark, before its --warn-ink heading. Each workload is a --bg card
-// with a --ring outline.
+// Every Summary, a single-target report's and each comparison target's alike,
+// is a row of tiles: one per fit, its caption "of N resources", and, with
+// estimates on, the monthly estimate; no tile counts the resources in total.
+// Each tile has a 0.5 pt --ring outline, a 3 pt rule along its top and a big
+// Helvetica-Bold figure in its colour. The estimate's caption is "per month,
+// estimated", or "per month, M of N priced" when only some resources are
+// priced; when none is, an empty inventory included, its figure is an em dash,
+// never €0.00, its caption "none of N estimated", and the Summary draws no
+// "Monthly estimate" words line under the tiles, while the Cost estimate's total
+// reads "none of N resources could be estimated" (PRD #584 decision 15). A figure shrinks to fit its tile, down to 8 pt; one
+// too wide even then wraps onto more lines inside the tile, never cut, and the
+// whole row grows with it. Required changes stand in an --info-bg box with an
+// --info-rule left rule; blockers in a --warn-bg box with a --warn-rule left
+// rule and a filled warning triangle, holding a white exclamation mark, before
+// its --warn-ink heading. Each workload is a --bg card with a --ring outline.
 //
 // The contact banner, the site's "Planning a migration?" band, stands once per
-// document: in a single-target report after the last of its sections from
-// Summary to Cost estimate and before Resource details, in a comparison after
-// the Comparison section and before the first per-target section. It is a
+// document, after Resource details (in a comparison, the last target's) and
+// before How this report is worked out, which starts a new page in every PDF.
+// It is a
 // --mast fill across the text width with a 3 pt --gold rule along its top,
 // holding the eyebrow, the heading and the text in the site's words and the
 // address info@shift2eu.com in a --gold box: plain text on filled boxes, with
@@ -136,25 +141,26 @@
 // Resources (ID, category, fit, best offering with its tie note and, with
 // estimates on, plan and monthly estimate), Required changes, Blockers,
 // Workloads (only when the assessment shows workloads), Cost estimate (only
-// with estimates on), the contact banner, Resource details (per resource: raw
-// type, category, region, workload, fit, best offering, relations and
-// "affected by a blocker on" notes, every candidate offering with its fit and
-// missing capabilities, the reasons, the required changes, the blockers and,
-// with estimates on, the estimate's breakdown), How this report is worked
-// out, and About this report (the version line, every catalog snapshot with
+// with estimates on), Resource details (per resource: raw type, category,
+// region, workload, fit, best offering, relations and "affected by a blocker
+// on" notes, every candidate offering with its fit and missing capabilities,
+// the reasons, the required changes, the blockers and, with estimates on, the
+// estimate's breakdown), the contact banner, How this report is worked out on
+// a new page, and About this report (the version line, every catalog snapshot with
 // its source URL, retrieval date and default region for estimates, the
 // regions, "Estimates: on" or "Estimates: off", the inventory file and the
 // source). The words follow the Markdown report's, amounts included
 // ("€2,500.00").
 //
 // A comparison report is: the title naming every target, the header facts with
-// one catalog and one region line per target, then Comparison (a Summary table
-// with one column per target, a Resources table whose cell per target stacks
-// its fit, best offering and estimate, and Blockers on every target), the
-// contact banner, one section per target headed by its display name holding
-// its sections from Summary to Resource details one heading level lower, and
-// How this report is worked out and About this report once. It ranks no
-// target. A comparison with no target, or whose targets assess different
+// one catalog and one region line per target, then one section per target
+// headed by its display name holding its single-target sections from Summary
+// to Resource details one heading level lower, as the site's comparison does
+// (htmlreport), then the contact banner, How this report is worked out on a
+// new page, and About this report once. Nothing combines the targets: no
+// table with a column per target and no list of blockers on every target
+// (PRD #584 milestone 1b, decision 12); the Markdown and JSON reports keep
+// theirs. It ranks no target. A comparison with no target, or whose targets assess different
 // resources, is an error, and nothing is written.
 //
 // The bytes depend only on the assessment, the report metadata and the version

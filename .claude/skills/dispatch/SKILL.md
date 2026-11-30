@@ -31,6 +31,8 @@ These names come from the work itself:
 | `<repo>` | The repository root's directory name |
 | `<name>`, `<unit>` | The name a unit was dispatched under |
 | `<unit dir>` | The unit's dispatch worktree, `<repo>-dispatch-<name>` |
+| `<subject>` | A notification's subject: a few words naming a decision or an urgent matter, never its detail (Notify the maintainer) |
+| `<outcome>` | How the scheduled audit or a release ended: `success`, `failed` or the audit's refusal class (Notify the maintainer) |
 
 ## Rules
 
@@ -183,6 +185,31 @@ review it again from scratch with `<release flow>`, because the release tooling 
 
 Everything the maintainer needs to read (runbooks, reviews, branch lists, issue drafts) goes into
 `<notes dir>`, and its absolute path goes into the reply. Never put a credential there.
+
+## Notify the maintainer
+
+Queue a moment for the maintainer's Telegram digest (issue #644, ADR 0051) at each of these, with exactly
+one call of the installed notifier and the text in the shape shown:
+
+| Moment | Call |
+|---|---|
+| A PR verified and reported ready for merge | `/usr/local/lib/shift2eu/notify/notify.sh queue ready "PR #<n> <sha7> ready for merge"` |
+| A decision the maintainer must make | `/usr/local/lib/shift2eu/notify/notify.sh queue decision "<subject>"` |
+| A unit restarted | `/usr/local/lib/shift2eu/notify/notify.sh queue restart "unit restarted for issue #<n>"` |
+| A CI job that failed again after its one re-run | `/usr/local/lib/shift2eu/notify/notify.sh queue ci "PR #<n> job failed after re-run"` |
+| The scheduled audit finished | `/usr/local/lib/shift2eu/notify/notify.sh queue audit "scheduled audit <outcome>"` |
+| A release finished | `/usr/local/lib/shift2eu/notify/notify.sh queue release "vX.Y.Z <outcome>"` |
+| The brief file written while the maintainer is away | `/usr/local/lib/shift2eu/notify/notify.sh queue brief "brief file written"` |
+| The audit's publish failed twice, or a unit stalled for more than an hour | `/usr/local/lib/shift2eu/notify/notify.sh queue urgent "<subject>"` |
+
+- The text is one line of at most 200 characters of letters, digits, spaces and `#.,:;()/_+=-`; the
+  notifier refuses anything else (exit 2). The digest shows each moment as its time, its kind and its text.
+- Never put in a text a secret, a finding's detail, a file's content, a branch or unit name, or anything
+  from a unit's report.
+- While notifications are off the notifier queues nothing and says so on stderr: that is no error, and
+  the switch is the maintainer's (`notify.sh on`, `off`, `status`). Never turn it on or off, never run
+  `send` or `test`, and never read the notifier's files.
+- The queue call is all: the VM's timer sends the digest. Units never notify.
 
 ## Restart and rebuild
 

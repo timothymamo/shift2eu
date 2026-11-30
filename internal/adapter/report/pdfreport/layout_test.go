@@ -16,9 +16,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
 	"github.com/timothymamo/shift2eu/internal/domain/estimate"
@@ -30,15 +30,11 @@ import (
 const (
 	// chainHeadings is how many headings the test draws with no body line
 	// between them: four headings of two lines each, in any of the sweep's styles,
-	// hold several times keepWithHeading (36 pt), so the chain is what the block
-	// after it has to fit under.
+	// hold several times keepWithHeading, so the chain is what the block after it
+	// has to fit under.
 	chainHeadings = 4
 	// chainLines is how many lines each heading of the chain holds.
 	chainLines = 2
-	// headingLineChars is how many characters of a value one line of a
-	// block-size heading holds: Courier's fixed advance of 6 pt at 10 pt over
-	// the 495 pt content width, 82 characters.
-	headingLineChars = 82
 	// fillerLines is how many body lines the sweep draws before the chain: it
 	// walks the chain from just under the top of the page down to its foot. The
 	// sweep counts from one line, because a chain that starts at the very top of
@@ -594,33 +590,23 @@ func checkLayoutDrawsItsTextOnce(t *testing.T, style layoutHeadingStyle, filler,
 	}
 }
 
-// The block heading styles the sweep draws after its chain, in points (layout.go's
-// marginLeft, contentWidth, goldRuleWidth, bandBelow and headingRuleGap), and how
-// much of the heading's own text one of its lines holds: a value's Courier advance
-// is 0.6 of the type size over the content width, and a section heading's own word
-// is drawn in Helvetica-Bold at that size.
-const (
-	layoutHeadingLeft    = 50
-	layoutHeadingWidth   = 495
-	layoutGoldWidth      = 4
-	layoutValueSize      = 10
-	layoutValueLeading   = 13
-	layoutGoldSize       = 13
-	layoutGoldLeading    = 17
-	layoutBandSize       = 11
-	layoutBandLeading    = 14
-	layoutSectionSize    = 13
-	layoutSectionLeading = 17
-	// layoutGoldChars, layoutBandChars and layoutSectionChars are how many
-	// characters of each style's text one line holds: Courier's advance of 7.8 pt at
-	// 13 pt and 6.6 pt at 11 pt over the width a per-target heading's 10 pt gold rule
-	// offset or a Resource details ID heading's 4 pt band padding leaves of the 495 pt
-	// content width, and Helvetica-Bold's "x" at 13 pt, which a long word wraps
-	// between.
-	layoutGoldChars    = 62
-	layoutBandChars    = 74
-	layoutSectionChars = 68
-)
+// layoutHeadingChars returns how many characters of letter one line of a heading
+// in font at size holds over the report's content width, less indent points the
+// heading's shape stands its text in from the column's left edge (layout.go's
+// marginLeft, contentWidth, goldRuleOffset and bandPad). A heading's value wraps
+// at the boundaries of its escaped form, one character at a time, so the count
+// follows from the font's advance at that size and the column the heading draws
+// in, and it changes with either: a style's text is one character repeated.
+func layoutHeadingChars(font string, size, indent int, letter string) int {
+	width := (pdfreport.ContentWidth() - indent) * milli
+
+	chars := 1
+	for pdfreport.TextWidth(font, size, strings.Repeat(letter, chars+1)) <= width {
+		chars++
+	}
+
+	return chars
+}
 
 // layoutHeadingStyle is the style of the block heading the sweep draws after its
 // chain, and of the chain itself: the heading no page holds whole whose last
@@ -657,70 +643,79 @@ func (s layoutHeadingStyle) text(lines int) string {
 // it first, and the three headings whose kind the report marks with a shape — a
 // comparison's per-target heading with its --gold rule, a Resource details ID
 // heading on its --surface-2 band, and a section heading under its --ring rule
-// (PRD #584 milestone 1b, decision 6).
+// (PRD #584 milestone 1b, decision 6). Every value is the layout's own: the type
+// size and leading of the heading's level, the text's offset after its shape and
+// how many characters of its text one line holds.
 func layoutHeadingStyles() []layoutHeadingStyle {
+	width := pdfreport.ContentWidth()
+
+	valueSize, valueLeading := pdfreport.HeadingSize(3), pdfreport.HeadingLeading(3)
+	goldSize, goldLeading := pdfreport.HeadingSize(1), pdfreport.HeadingLeading(1)
+	bandSize, bandLeading := pdfreport.HeadingSize(2), pdfreport.HeadingLeading(2)
+	sectionSize, sectionLeading := pdfreport.HeadingSize(1), pdfreport.HeadingLeading(1)
+
 	return []layoutHeadingStyle{
 		{
 			name:    "a value heading without a shape",
 			font:    "F3",
-			size:    layoutValueSize,
-			leading: layoutValueLeading,
-			chars:   headingLineChars,
+			size:    valueSize,
+			leading: valueLeading,
+			chars:   layoutHeadingChars("F3", valueSize, 0, "a"),
 			letter:  "a",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.ValueHeading(3, text) },
 		},
 		{
 			name:    "a per-target heading with its gold rule",
 			font:    "F3",
-			size:    layoutGoldSize,
-			leading: layoutGoldLeading,
-			chars:   layoutGoldChars,
+			size:    goldSize,
+			leading: goldLeading,
+			chars:   layoutHeadingChars("F3", goldSize, pdfreport.GoldRuleOffset(), "g"),
 			letter:  "g",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.TargetHeading(text) },
 			shape: func(first, last pdfreport.TestRun) (pdfreport.TestShape, bool) {
 				// The gold rule stands at the heading's left, from the first line's
 				// slot top down to the last line's slot bottom.
-				top := first.Y + layoutGoldSize
-				bottom := last.Y + layoutGoldSize - layoutGoldLeading
+				top := first.Y + goldSize
+				bottom := last.Y + goldSize - goldLeading
 
 				return pdfreport.TestShape{Op: "f", Rects: []pdfreport.TestRect{
-					{X: layoutHeadingLeft, Y: bottom, W: layoutGoldWidth, H: top - bottom},
+					{X: pdfreport.MarginLeft(), Y: bottom, W: pdfreport.GoldRuleWidth(), H: top - bottom},
 				}}, true
 			},
 		},
 		{
 			name:    "a resource ID heading with its band",
 			font:    "F3",
-			size:    layoutBandSize,
-			leading: layoutBandLeading,
-			chars:   layoutBandChars,
+			size:    bandSize,
+			leading: bandLeading,
+			chars:   layoutHeadingChars("F3", bandSize, pdfreport.BandPad(), "b"),
 			letter:  "b",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.IDHeading(2, text) },
 			shape: func(first, last pdfreport.TestRun) (pdfreport.TestShape, bool) {
 				// The band lies behind the lines, from the first line's slot top down
 				// to the last line's slot bottom, and its foot reaches bandBelow under
 				// them.
-				top := first.Y + layoutBandSize
-				bottom := last.Y + layoutBandSize - layoutBandLeading - headingBandExtra
+				top := first.Y + bandSize
+				bottom := last.Y + bandSize - bandLeading - headingBandExtra
 
 				return pdfreport.TestShape{Op: "f", Rects: []pdfreport.TestRect{
-					{X: layoutHeadingLeft, Y: bottom, W: layoutHeadingWidth, H: top - bottom},
+					{X: pdfreport.MarginLeft(), Y: bottom, W: width, H: top - bottom},
 				}}, true
 			},
 		},
 		{
 			name:    "a section heading with its ring rule",
 			font:    "F2",
-			size:    layoutSectionSize,
-			leading: layoutSectionLeading,
-			chars:   layoutSectionChars,
+			size:    sectionSize,
+			leading: sectionLeading,
+			chars:   layoutHeadingChars("F2", sectionSize, 0, "x"),
 			letter:  "x",
 			draw:    func(d *pdfreport.TestDocument, text string) { d.TitleHeading(1, text) },
 			shape: func(first, _ pdfreport.TestRun) (pdfreport.TestShape, bool) {
 				// The ring rule runs above the portion's first line, headingRuleGap
 				// over the line's own top.
 				return pdfreport.TestShape{Op: "S", Rects: []pdfreport.TestRect{
-					{X: layoutHeadingLeft, Y: first.Y + layoutSectionSize + headingRuleExtra, W: layoutHeadingWidth, H: 0},
+					{X: pdfreport.MarginLeft(), Y: first.Y + sectionSize + headingRuleExtra, W: width, H: 0},
 				}}, true
 			},
 		},
@@ -891,12 +886,12 @@ func boxItemText(index int) string {
 	return fmt.Sprintf("Box line %d.", index+1)
 }
 
-// The box's fill is the report's own content area (layout.go's marginLeft and
-// contentWidth), which the sweep's document draws the box across.
-const (
-	boxBodyLeft  = 50
-	boxBodyWidth = 495
-)
+// boxBodyStart returns the box's fill: the report's own content area, which the
+// sweep's document draws the box across (layout.go's marginLeft and
+// contentWidth).
+func boxBodyStart() (left, width int) {
+	return pdfreport.MarginLeft(), pdfreport.ContentWidth()
+}
 
 // TestLayoutKeepsABoxHeaderOffTheFootOfAPage pins the layout's box rule at the
 // level that can put a box's header at the foot of a page: a box's heading is
@@ -990,6 +985,8 @@ func isBoxRun(run pdfreport.TestRun) bool {
 // insideTheBoxFrame reports whether the run starts inside a fill of the box's
 // own width on the run's page.
 func insideTheBoxFrame(shapes []pdfreport.TestShape, run pdfreport.TestRun) bool {
+	boxBodyLeft, boxBodyWidth := boxBodyStart()
+
 	for _, shape := range shapes {
 		if shape.Op != "f" {
 			continue
@@ -1429,10 +1426,12 @@ func isFigureRun(run pdfreport.TestRun) bool {
 }
 
 // TestLayoutKeepsATilesFigureInsideItsTile pins the summary's tile row against
-// the figure no tile of today's reports holds: a monthly total longer than the
-// tile's inner width at the smallest size draw.go's tileRow shrinks a figure to,
-// which runs past its tile's outline into the tile beside it (draw.go, tileRow:
-// the figure is one line, and it shrinks no further than tileFigureMin).
+// a figure longer than the row holds: one wider than the tile's inner width at
+// the smallest size draw.go's tileRow shrinks a figure to, which runs past its
+// tile's outline into the tile beside it (draw.go, tileRow: the figure is one
+// line, and it shrinks no further than tileFigureMin). The row a report draws
+// holds one tile per fit and, with estimates, the estimate's tile (PRD #584
+// milestone 1b, decision 13: no tile counts the resources in total).
 //
 // Criterion (PRD #584 milestone 1b, Unit): boxes across pages — the summary's
 // tiles: no run of a tile reaches outside that tile's outline, and the whole
@@ -1440,15 +1439,14 @@ func isFigureRun(run pdfreport.TestRun) bool {
 func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 	t.Parallel()
 
-	// The largest amount the domain's Money allows, 9223372036854775807/1 EUR,
-	// written with the thousands' commas euros gives it: 28 characters, wider
-	// than a tile of a five-tile row at tileFigureMin.
-	figure := euros(estimate.Ratio(math.MaxInt64, 1))
-
-	if got := utf8.RuneCountInString(figure); got < 25 {
-		t.Fatalf("the sweep's figure %q holds %d characters, want 25 or more: a shorter figure fits a tile at the smallest size, so the sweep would never reach the overflow",
-			figure, got)
-	}
+	// figure is an amount of more digits than the domain's Money holds, written
+	// the way words.euros writes an amount with cents: at the smallest size
+	// tileRow shrinks a figure to, it is wider than a tile's inside at
+	// tileFigureMin, so it wraps onto two lines and the sweep reaches the overflow
+	// this test is about. No report draws it: every amount a report can draw fits
+	// its tile on one line there, and the hook is what lets the sweep give the row
+	// a longer figure.
+	const figure = "\u20ac922,337,203,685,477,580,700.00"
 
 	d := pdfreport.NewTestDocument()
 	d.TilesWithEstimate(figure)
@@ -1456,12 +1454,12 @@ func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 	pages, shapes := d.Pages(), d.Shapes()
 
 	if len(pages) != 1 {
-		t.Fatalf("the tile row of a five-tile summary draws %d page(s), want one: the sweep draws the row alone", len(pages))
+		t.Fatalf("the tile row of a summary with estimates draws %d page(s), want one: the sweep draws the row alone", len(pages))
 	}
 
 	tiles := tileRects(shapes[0])
-	if len(tiles) != 5 {
-		t.Fatalf("the tile row draws %d tile outlines, want the summary's five (three fits, the total and the estimate)", len(tiles))
+	if len(tiles) != 4 {
+		t.Fatalf("the tile row draws %d tile outlines, want the summary's four (three fits and the estimate)", len(tiles))
 	}
 
 	for _, run := range pages[0] {
@@ -1481,6 +1479,8 @@ func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 
 	var drawn strings.Builder
 
+	lines := 0
+
 	estimate := tiles[len(tiles)-1]
 
 	for _, run := range pages[0] {
@@ -1488,12 +1488,18 @@ func TestLayoutKeepsATilesFigureInsideItsTile(t *testing.T) {
 			continue
 		}
 
+		lines++
 		drawn.WriteString(run.Text)
 	}
 
 	if got := drawn.String(); got != figure {
 		t.Errorf("the estimate's tile draws the figure %q over its runs, want %q: a figure too wide for its tile must be wrapped onto more lines inside it, never cut short or run past it",
 			got, figure)
+	}
+
+	if lines < 2 {
+		t.Fatalf("the estimate's tile draws its figure on %d line(s), want more than one: the sweep's figure must be wider than a tile's inside at the smallest size tileRow shrinks a figure to, so that it reaches the wrap this test is about",
+			lines)
 	}
 }
 
@@ -1508,8 +1514,10 @@ const tileRunDescent = 2
 // caption that wraps onto more lines than a tile holds by default: a tile lays
 // its label, its figure and then its caption downwards from its top edge (draw.go,
 // tileRow), so a caption continues below its figure's last line, and a row grown
-// for the figures alone leaves its last line on the tile's outline. A five-tile
-// row is narrow enough for "of N resources" to take three lines once N is long.
+// for the figures alone leaves its last line on the tile's outline. The caption
+// the report draws for the resources in total, "of N resources", is the one that
+// grows: the row holds three fits and, with estimates, the estimate's tile
+// (PRD #584 milestone 1b, decision 13).
 //
 // Criterion (PRD #584 milestone 1b, Unit): boxes across pages — the summary's
 // tiles: every run of a tile stays inside that tile's outline in both
@@ -1518,19 +1526,15 @@ const tileRunDescent = 2
 func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 	t.Parallel()
 
-	// eighteenDigits is a resource count of eighteen digits, which the total's
-	// figure still holds on one line at the smallest size tileRow shrinks a
-	// figure to (18 × 4.448 pt = 80.1 pt inside a five-tile row's 82 pt), so the
-	// row does not grow for the figure, and its caption "of 999999999999999999
-	// resources" takes three lines of 82 pt: "of", the count, and "resources".
-	const eighteenDigits = 999_999_999_999_999_999
-
-	// sixteenDigits is the count whose caption takes two lines: "of 9999999999999999
-	// resources" wraps once and grows the row by one caption leading. Its second
-	// line clears the tile's bottom edge even in a row grown for the figures alone,
-	// so it pins the near side of that boundary, and the eighteen-digit case the
-	// far side.
+	// sixteenDigits is a resource count whose caption takes two lines: "of
+	// 9999999999999999 resources" is wider than a tile's inside at
+	// tileFigureMin, and its second line is the one a row grown for the figures
+	// alone would leave on the tile's outline.
 	const sixteenDigits = 9_999_999_999_999_999
+
+	// longestCount is the longest count a tile's caption can carry, written the
+	// way the report words it.
+	longestCount := strconv.Itoa(math.MaxInt)
 
 	tests := []struct {
 		name     string
@@ -1538,38 +1542,41 @@ func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 		captions []string
 	}{
 		{
-			name: "an estimate beside four counts",
+			name: "an estimate beside the counts",
 			draw: func(d *pdfreport.TestDocument) {
 				d.TilesWithEstimate(euros(estimate.Ratio(math.MaxInt64, 1)))
 			},
 			captions: []string{
-				"of 6 resources", "of 6 resources", "of 6 resources", "resources in total", "per month, estimated",
+				"of 6 resources", "of 6 resources", "of 6 resources", "per month, estimated",
 			},
 		},
 		{
-			name: "counts of sixteen digits",
+			name: "counts of sixteen digits, only some priced",
 			draw: func(d *pdfreport.TestDocument) {
-				d.TilesWithEstimateAndCounts(1, 2, 3, sixteenDigits, "€1,234.00")
+				d.TilesWithEstimateAndCounts(1, 2, 3, sixteenDigits, "\u20ac1,234.00", "per month, 998 of 9999999999999999 priced")
 			},
 			captions: []string{
 				"of 9999999999999999 resources",
 				"of 9999999999999999 resources",
 				"of 9999999999999999 resources",
-				"resources in total",
-				"per month, estimated",
+				"per month, 998 of 9999999999999999 priced",
 			},
 		},
 		{
-			name: "counts of eighteen digits",
+			name: "the longest count, none priced",
 			draw: func(d *pdfreport.TestDocument) {
-				d.TilesWithEstimateAndCounts(1, 2, 3, eighteenDigits, "€1,234.00")
+				// The estimate's caption takes three lines here: "none of", the count
+				// of nineteen digits, and "estimated" are wider together than a tile's
+				// inside at tileFigureMin, so the row grows by two caption leadings
+				// rather than one, and the em dash stands where the amount would be
+				// (report.estimateTile).
+				d.TilesWithEstimateAndCounts(1, 2, 3, math.MaxInt, "\u2014", "none of "+longestCount+" estimated")
 			},
 			captions: []string{
-				"of 999999999999999999 resources",
-				"of 999999999999999999 resources",
-				"of 999999999999999999 resources",
-				"resources in total",
-				"per month, estimated",
+				"of " + longestCount + " resources",
+				"of " + longestCount + " resources",
+				"of " + longestCount + " resources",
+				"none of " + longestCount + " estimated",
 			},
 		},
 	}
@@ -1645,4 +1652,6 @@ func TestLayoutKeepsATilesCaptionInsideItsTile(t *testing.T) {
 // isCaptionRun reports whether the run is one line of a tile's caption: the
 // report's own words in the furniture size, which a tile's label and figure, in
 // Helvetica-Bold, are not.
-func isCaptionRun(run pdfreport.TestRun) bool { return run.Font == "F1" && run.Size == 8 }
+func isCaptionRun(run pdfreport.TestRun) bool {
+	return run.Font == "F1" && run.Size == pdfreport.FurnitureSize()
+}

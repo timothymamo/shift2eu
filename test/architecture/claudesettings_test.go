@@ -17,6 +17,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -190,6 +192,25 @@ var claudeProjectEnvDeny = []string{
 	// The deck's whole key directory, not only the one file this project knows the
 	// name of: `grep -r .` over it prints every value in it.
 	"Bash(*.config/dot-agent-deck*)",
+	// The notifier's Telegram pair (issue #644): the bot token and the chat id the
+	// dispatcher's sender reads, written by `make vm-notify-key`. A command that
+	// names the file, or the folder beside the deck's key directory, could print
+	// the pair and take the bot over, so both spellings are refused, as
+	// daemon.env's are above. The folder's rule stays broad (issue #754): a security fix does not narrow the
+	// denial of issue #644, so a command that names the notifier's units - `systemctl --user status
+	// shift2eu-notify.timer` among them - is refused with the folder's own name, and the systemd routes into
+	// those units are refused as the manager's verbs and paths instead (claudeProjectSystemdDeny below).
+	"Bash(*telegram.env*)",
+	"Bash(*shift2eu-notify*)",
+	"Read(~/.config/shift2eu-notify/**)",
+	// The notifier's own files and curl's settings file: the sender the VM's timer runs is root-owned, so an
+	// agent that wrote the sender's settings or its secrets would change what the maintainer receives, and an
+	// agent that wrote the ~/.curlrc curl reads unless --disable comes first could send the token and the text
+	// elsewhere. The pair is make vm-notify-key's alone (issue #644).
+	"Edit(~/.config/shift2eu-notify/**)",
+	"Write(~/.config/shift2eu-notify/**)",
+	"Edit(~/.curlrc)",
+	"Write(~/.curlrc)",
 	"Bash(*$*API_KEY*)",
 	"Bash(*$*TOKEN*)",
 	// `gh` prints its own token, and it is a tool the agents install and would
@@ -206,10 +227,168 @@ var claudeProjectEnvDeny = []string{
 	// commands that only read configuration or push a branch stay allowed.
 	"Bash(*git credential fill*)",
 	"Bash(*gh auth git-credential*)",
+	// The local OpenTelemetry Collector's ingest key (PRD #646 decision 5, M1.5): it lives in
+	// /etc/shift2eu/otelcol.env on the VM, one process reads it, and every agent runs the trim list without it.
+	// The directory is refused whole, as /proc is, because a walk of it reads whichever file is there now; the
+	// shell verbs that print a file are refused on the file itself, while a command that only names the path
+	// (grep of dev/lima.yaml, the tests, provisioning) stays allowed, as do journalctl and a test run naming
+	// the Collector. `$HONEYCOMB*` is the variable's expansion, and the Collector's own subcommands are refused
+	// with it as a precaution: print-config resolves the key into the output, and `systemctl show` prints
+	// `EnvironmentFiles=<path>` - no value today, but it is one flag away from printing the file's contents.
+	// A sudo reads the folder's every file without asking, and `otelcol.e*` names the key file as surely as its
+	// full name does, so both are refused whatever the verb and the spelling behind them.
+	"Read(//etc/shift2eu/**)",
+	"Bash(*cat */etc/shift2eu/otelcol.env*)",
+	"Bash(*less */etc/shift2eu/otelcol.env*)",
+	"Bash(*head */etc/shift2eu/otelcol.env*)",
+	"Bash(*tail */etc/shift2eu/otelcol.env*)",
+	"Bash(*grep */etc/shift2eu/otelcol.env*)",
+	"Bash(*sudo */etc/shift2eu/otelcol.env*)",
+	// The whole folder behind a sudo, whatever the verb: a sudo that does not ask reads any file under it, and
+	// one of them is the ingest key.
+	"Bash(*sudo */etc/shift2eu*)",
+	// The same pair of words the other way round. Claude Code checks each part of a compound command on its own,
+	// so `cat /etc/shift2eu/otelcol.env && sudo id` is refused by the `cat` rule above, part by part: this rule is
+	// defence in depth for a single command that names the folder before a `sudo`, as in
+	// `f=/etc/shift2eu/otelcol.env sudo cat "$f"`, which a matcher reading only `sudo` before `/etc/shift2eu`
+	// misses. The pair below covers the short spellings: a matcher reading only `/etc/shift2eu` misses a `sudo`
+	// that names the folder as `/etc/shift2e*` or `/e*/shift2eu`.
+	"Bash(*/etc/shift2eu*sudo*)",
+	"Bash(*sudo*shift2e*)",
+	// The key file's name, whatever the spelling and the path in front of it: a wildcard in the last segment
+	// (`otelcol.e*`) reads the same file, and `cd /etc/shift2eu && sudo cat otelcol.env` names it without the
+	// folder in the same word.
+	"Bash(*sudo*otelcol.env*)",
+	"Bash(*$HONEYCOMB*)",
+	"Bash(*${HONEYCOMB*)",
+	"Bash(*otelcol* print-config*)",
+	"Bash(*systemctl show otelcol*)",
+	"Bash(*systemctl show *otelcol*)",
+	// `op` is the 1Password CLI the host's secrets live in (PRD #730): `op read`
+	// and `op inject` print an item's value, and every other subcommand reaches
+	// the vault, so the CLI is refused whole - bare, with an argument, and under
+	// any path, which is what the last rule covers for a binary named elsewhere
+	// on the PATH. Bare needs a rule of its own: `Bash(op *)` matches the command
+	// with an argument, and a `*` that no argument follows is no match in Claude
+	// Code's rules. The words around it are the rules' wildcards, so a command in
+	// a pipeline or after a separator is refused too.
+	"Bash(op)",
+	"Bash(op *)",
+	"Bash(*/op *)",
+	// A path to the CLI with no argument at all needs a rule of its own: `Bash(*/op *)`
+	// needs the argument that follows the binary, and every subcommand reaches the
+	// vault, so `/usr/local/bin/op` alone was refused by nothing (issue #746, the AI
+	// review's finding on PR #741).
+	"Bash(*/op)",
+	// The command word split by empty quotes is the same word to the shell: `o''p item
+	// get` runs the CLI as `op item get` does, so the split word is refused in the
+	// spellings the three rules above cover - bare, with an argument, and under a path
+	// (issue #746, ADR 0052's accepted bypass). A rule that named the split word as a
+	// substring (`*o''p*`) would refuse a search for the spelling itself, which is the
+	// text an agent reads the bypass in.
+	"Bash(o''p)",
+	"Bash(o''p *)",
+	"Bash(*/o''p)",
+	"Bash(*/o''p *)",
+	// The same word with two double quotes, or with one quote around it, is the same word to the shell:
+	// `o""p whoami`, `"op" whoami` and `'op' whoami` each run the CLI, and no rule above reaches one of them,
+	// because each rule names the word's own spelling (issue #746, review round 1). Bare needs a rule of its own,
+	// as `Bash(op)` beside `Bash(op *)` above does: a `*` that no argument follows is no match in Claude Code's
+	// rules.
+	"Bash(o\"\"p)",
+	"Bash(o\"\"p *)",
+	"Bash(\"op\")",
+	"Bash(\"op\" *)",
+	"Bash('op')",
+	"Bash('op' *)",
+	// The split word after a separator or a wrapper is the command bash runs, and no
+	// rule above reaches it: a rule needs the word's own spelling with an argument
+	// after it, so `make check && o''p whoami` is refused while a search for the
+	// spelling (`grep -n 'o''p' docs/...`, where no space follows the word) is not.
+	"Bash(*o''p *)",
+	// `op` as the command a find predicate runs is the CLI whatever preceded the
+	// predicate and whether or not another predicate came first: the leading wildcard
+	// spans the words before it, a first `-exec ... \;` included, so
+	// `find . -exec true {} \; -exec op ...` is refused by the same rule (issue #746,
+	// ADR 0052's accepted bypass). The rules name the predicate's own word, so a find
+	// that runs another command - `-exec grep -l op`, `-exec bash -n`, `-exec gofumpt` -
+	// is no match and stays allowed.
+	"Bash(*-exec op *)",
+	"Bash(*-execdir op *)",
+	"Bash(*-ok op *)",
+	"Bash(*-okdir op *)",
+	// A wrapper between the predicate and the CLI does not move the CLI, so the one
+	// wrapper whose own word cannot be another command's argument is named: `env`
+	// followed by `op`, after each of the four predicates (issue #746). A rule that
+	// spanned words there (`*-exec *op *`) would refuse
+	// `find . -exec grep -l op {} \;`, which reads the word, not the vault.
+	"Bash(*-exec env op *)",
+	"Bash(*-execdir env op *)",
+	"Bash(*-ok env op *)",
+	"Bash(*-okdir env op *)",
 	"Read(//proc)",
 	"Read(//proc/**)",
 	"Read(//proc/**/environ)",
 	"Read(~/.config/dot-agent-deck/**)",
+}
+
+// claudeProjectSystemdDeny are the rules the project's settings file must hold for the systemd paths of the user
+// manager (issue #754, ADR 0051): the VM's timer runs the root-owned sender as the VM user, so any process running
+// as that user can change what the timer runs and run code where ~/.config/shift2eu-notify/telegram.env is
+// readable. The whole of ~/.config/systemd/ is refused rather than its user/ directory alone (issue #754's review,
+// finding B1; the audit's M1): systemd reads its user units and their drop-ins from every directory of its user
+// search path, so ~/.config/systemd/user.conf, ~/.config/systemd/user.conf.d/ and ~/.config/systemd/user.control/
+// beside user/ change what the manager runs as surely as user/ does, and a rule naming user/ alone leaves them
+// open. A top-level drop-in under service.d/ applies to every user service, so a rule naming the notifier's own
+// units would leave the wider route open. ~/.local/share/systemd/ and /run/user/<uid>/systemd/ are the rest of
+// that search path: the first is where a unit an agent enables stays, the second is where the manager writes the
+// transient units of `systemctl --user start` and `systemd-run --user`, whose `--unit=x` there runs a command of
+// the agent's choosing. The directory ~/.config/environment.d/ holds the user manager's environment generators,
+// whose variables every unit it starts inherits, LD_PRELOAD among them. No agent writes any of them as part of its
+// work: the VM's units are edited in dev/lima.yaml. The `Write` rule beside the `Edit` rule is not redundant: an
+// Edit rule covers Edit and Write for Claude Code's own matcher, but a file tool rule cannot be held to that from
+// here, and the two rules are the file's existing spelling of a path it denies. The `/run` rules start with `//`,
+// an absolute path in Claude Code's rule syntax; a single `/` would be relative to the settings file's project root
+// and match no real path. `//var/run/user/**` is the same directory as `//run/user/**`: /var/run is a symlink to /run
+// on the hosts these roles run on, so a denial that named one spelling would leave every write through the other
+// open (issue #754, the audit's Low 1).
+var claudeProjectSystemdDeny = []string{
+	"Edit(~/.config/systemd/**)",
+	"Write(~/.config/systemd/**)",
+	"Edit(~/.local/share/systemd/**)",
+	"Write(~/.local/share/systemd/**)",
+	"Edit(//run/user/**)",
+	"Write(//run/user/**)",
+	"Edit(//var/run/user/**)",
+	"Write(//var/run/user/**)",
+	"Edit(~/.config/environment.d/**)",
+	"Write(~/.config/environment.d/**)",
+}
+
+// TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths pins the path half of issue #754's denial: a write or an
+// edit of any file under the user's unit directory, or of an environment generator of the user manager, is refused,
+// and no rule that refuses one is handed back by permissions.allow.
+func TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	allow, deny := projectPermissionRules(t, doc)
+
+	for _, rule := range claudeProjectSystemdDeny {
+		if _, ok := deny[rule]; !ok {
+			t.Errorf("%s: permissions.deny does not hold %q, so a role can write a systemd user unit or a drop-in that applies to every user service, or an environment generator the user manager reads, and change what the VM's timer runs, where ~/.config/shift2eu-notify/telegram.env is readable (issue #754, CLAUDE.md rule 3)", claudeProjectSettingsPath, rule)
+		}
+
+		if _, ok := allow[rule]; ok {
+			t.Errorf("%s: permissions.allow holds %q, which permissions.deny refuses and must not be handed back (issue #754)", claudeProjectSettingsPath, rule)
+		}
+	}
 }
 
 // claudeProjectEnvDenyDead is the rule the settings file must not hold: a path
@@ -250,6 +429,302 @@ func TestProjectClaudeSettingsDenyPrintingTheEnvironment(t *testing.T) {
 	if _, ok := deny[claudeProjectEnvDenyDead]; ok {
 		t.Errorf("%s: permissions.deny holds %q, whose single leading `/` makes it project-relative: it matches no real /proc and is dead (issue #540); write the rule with `//`", claudeProjectSettingsPath, claudeProjectEnvDenyDead)
 	}
+}
+
+// claudeProjectAllowedCommands are the commands the deny list must leave alone, and the ones a rule written for the
+// `op` of issue #746 or the user manager of issue #754 has to tell from what it refuses: a program
+// whose name only starts with its two letters (`opam`, `open`), a word that spells them inside a longer one
+// (`oneline`, `stop`, `loop`, `operations`), a path that ends in one of those (`ls /usr/local/bin`), the CLI's name
+// as an option, a pattern or a test's name, a find that runs another command on what it walks, and routine reads of
+// the user manager's services, which run nothing and print no value. Refusing one of them stops the work CLAUDE.md
+// rule 3's denial exists to let happen, so none may match a rule.
+var claudeProjectAllowedCommands = []string{
+	"opam --version",
+	"open docs/dev-environment.md",
+	"go doc internal/adapter/target/provider",
+	"git log --oneline",
+	"make stop",
+	"ls /usr/local/bin",
+	"go test ./test/devenv -run TestOp",
+	"grep -n op Makefile",
+	"./scripts/loop.sh",
+	"cat docs/operations.md",
+	// The spellings the widened refusal reaches, where they are text rather than a command: a search for the
+	// split word itself, and a find that reads the word or runs a command other than the CLI (issue #746).
+	"grep -n 'o''p' docs/dev-environment.md",
+	// The same word quoted as a search's pattern rather than run as a command: the rules the quote spellings of
+	// issue #746's review round 1 need name the word at the start of a command, so a grep for the spelling stays
+	// allowed.
+	`grep -rn "op" docs`,
+	"find . -name '*.go' -exec grep -l op {} \\;",
+	"find . -name '*.go' -exec gofumpt -l {} \\;",
+	"find . -exec bash -n {} \\;",
+	"find . -execdir gofumpt -l {} \\;",
+	// Routine reads of the user manager (issue #754): the services' status, the timers' next run, one service by
+	// name and the journal execute nothing and print no value, so the rules that refuse what changes what the
+	// timer runs must leave them alone. None of them names the notifier or its folder, whose broad rule of issue
+	// #644 stays as it is.
+	"systemctl --user status",
+	"systemctl --user status dot-agent-deck.service",
+	"systemctl --user list-timers",
+	"journalctl --user -n 50 --no-pager",
+	// The reads whose own names hold the words a widened rule would refuse (issue #754's review, round 2; the
+	// audit's Low 2): `is-enabled` asks a question and `list-unit-files` prints the units' files, and neither
+	// writes a unit nor reloads the manager, so a rule written as a bare `*enable*` or `*unit-files*` would stop
+	// the work this denial exists to let happen.
+	"systemctl --user is-enabled dot-agent-deck.service",
+	"systemctl --user list-unit-files",
+	// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
+	// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
+	"busctl --user list",
+	// Restarting a service changes no unit and sets no variable, and it is how an agent applies the deck's or the
+	// VM's own change, so the rules that refuse what changes *what* the manager runs must leave it alone (issue
+	// #754's review, finding S4).
+	"systemctl --user restart dot-agent-deck.service",
+}
+
+// claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
+// that splits its word or the command it sits behind: the first six are the spellings issue #746's review found
+// refused, and the next three are the ones the same review found refused by nothing - the word split by two double
+// quotes, and the word quoted whole with a double or a single quote - each of which bash runs as `op` (ADR 0052,
+// CLAUDE.md rule 3). The rows after them are the routes into the notifier's systemd user units and into the user
+// manager's environment (issue #754, ADR 0051): the timer runs the root-owned sender as the VM user, so any process
+// as that user can preload a library into the user manager, re-exec it, edit the unit or write one of the same name
+// or a drop-in, and run code where ~/.config/shift2eu-notify/telegram.env is readable.
+var claudeProjectRefusedCommands = []string{
+	"/usr/local/bin/op",
+	"op whoami",
+	"o''p whoami",
+	"make check && o''p whoami",
+	"find . -exec true {} \\; -exec op read x",
+	"find . -exec env op x \\;",
+	// The same wrapper behind the other three predicates find runs a command from: a rule naming `-exec` alone would
+	// leave `-execdir`, `-ok` and `-okdir` reaching the CLI, so a rule per predicate refuses each of them (issue
+	// #746, the AI review on 5b58e1aa).
+	"find . -execdir env op whoami \\;",
+	"find . -ok env op whoami \\;",
+	"find . -okdir env op whoami \\;",
+	// A first predicate that runs another command does not move the CLI a later `-execdir`, `-ok` or `-okdir`
+	// runs, as the `-exec` row above shows for a second `-exec` (issue #746, the AI review's finding).
+	"find . -exec true {} \\; -execdir env op read x",
+	"find . -exec true {} \\; -ok env op read x",
+	"find . -exec true {} \\; -okdir env op read x",
+	// The quote spellings a shell reads as the CLI's word and no rule above reached (issue #746, review round 1).
+	`o""p whoami`,
+	`"op" whoami`,
+	`'op' whoami`,
+	// The routes into the notifier's units and into the user manager's environment (issue #754): each changes
+	// what the VM's timer runs, so each is a way to run code where the Telegram pair is readable, whatever the
+	// verb in front of it. A top-level drop-in under ~/.config/systemd/user/service.d/ applies to every user
+	// service, and a generator in ~/.config/environment.d/ sets a variable for every unit the manager starts, so
+	// both directories are refused whole rather than by the notifier's unit names.
+	"systemctl --user set-environment LD_PRELOAD=/tmp/x.so",
+	"systemctl --user import-environment LD_PRELOAD",
+	"systemctl --user edit shift2eu-notify.service",
+	"systemctl --user daemon-reload",
+	"systemctl --user daemon-reexec",
+	"cp x ~/.config/systemd/user/shift2eu-notify.service",
+	"cp x ~/.config/systemd/user/service.d/override.conf",
+	"mkdir -p ~/.config/systemd/user/service.d",
+	"cp x ~/.config/environment.d/50-x.conf",
+	// The rest of the user manager's search path (issue #754's review, finding B1; the audit's M1): a path rule
+	// that names ~/.config/systemd/user alone leaves user.conf, user.conf.d/, user.control/, the units under
+	// ~/.local/share/systemd and the transient units under /run/user, each of which changes what the manager runs.
+	// The doubled separator is the same directory to a path-building command, so a rule matched on the text has to
+	// reach it too (finding N1).
+	"cp x ~/.config/systemd/user.control/service.d/x.conf",
+	"cp x ~/.config/systemd/user.control/shift2eu-notify.service.d/x.conf",
+	"cp x ~/.config/systemd/user.conf.d/x.conf",
+	"cp x ~/.config/systemd/user.conf",
+	"cp x ~/.local/share/systemd/user/service.d/x.conf",
+	"mkdir -p ~/.local/share/systemd/user/service.d",
+	"cp x /run/user/501/systemd/transient/x.service",
+	"cp x ~/.config/systemd//user/x.service",
+	// The same runtime directory in the spellings a command builds it with (issue #754's review, round 2): the uid
+	// computed in place and the variable systemd sets for it name the manager's runtime and transient units as
+	// surely as the literal path does, and a rule matching only `/run/user/<uid>/systemd` misses them.
+	`cp x "/run/user/$(id -u)/systemd/transient/x.service"`,
+	`cp x "$XDG_RUNTIME_DIR/systemd/transient/x.service"`,
+	"cp x ${XDG_RUNTIME_DIR}/systemd/user/x.service",
+	// A quote between the variable and the slash builds the same path, so the rules have to reach it too (issue
+	// #754, the last Low of the review and the audit).
+	`cp x "$XDG_RUNTIME_DIR"/systemd/transient/x.service`,
+	`cp x "${XDG_RUNTIME_DIR}"/systemd/transient/x.service`,
+	// /var/run is a symlink to /run on the hosts these roles run on, so a write under it reaches the manager's
+	// runtime directory by a spelling a rule naming /run alone misses (issue #754, the audit's Low 1).
+	"cp x /var/run/user/501/systemd/user/x.service",
+	// The verbs that write a unit symlink into the user's unit directory, or reload the manager as they do it,
+	// and change what the timer runs as surely as an edit of a unit does (issue #754, the audit's Low 2).
+	"systemctl --user link /tmp/foo.service",
+	"systemctl --user enable /tmp/foo.service",
+	"systemctl --user reenable foo.service",
+	"systemctl --user add-wants default.target foo.service",
+	"systemctl --user add-requires default.target foo.service",
+	"systemctl --user preset foo.service",
+	"systemctl --user preset-all",
+	"systemctl --user mask foo.service",
+	// The D-Bus tools that change the manager's environment or reload it without `systemctl` in the command at all
+	// (issue #754's review, finding S2; the audit's M2): `dbus-update-activation-environment --systemd` writes the
+	// calling process's environment into the user manager's, --all writes every variable of it, and the manager's
+	// own SetEnvironment and Reload are one D-Bus call away through busctl, gdbus or dbus-send. Each is the same
+	// route the `systemctl --user` verbs are, so each has to be refused with them.
+	"dbus-update-activation-environment --systemd LD_AUDIT=/tmp/x.so",
+	"dbus-update-activation-environment --all",
+	"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetEnvironment as 1 LD_AUDIT=/x.so",
+	"busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager Reload",
+	"gdbus call --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1 --method org.freedesktop.systemd1.Manager.Reload",
+	"dbus-send --session --dest=org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager.Reload",
+	// The verbs the shell and Claude Code's matcher reach differently (issue #754's review, finding S1): a quote
+	// around the verb is the same word to bash, a tab separates words as a space does, and a backslash before the
+	// word escapes nothing. The notifier's own name is left out here, since the folder's rule of issue #644 refuses
+	// it whatever the verb is; another service's unit says what the verb alone has to refuse.
+	`systemctl --user 'set-environment' LD_PRELOAD=/tmp/x.so`,
+	`systemctl --user "edit" other.service`,
+	`systemctl --user 'daemon-reload'`,
+	`systemctl --user \daemon-reload`,
+	"systemctl --user\tedit other.service",
+	// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
+	// `unset-environment` carries the verb the `set-environment` rule names, so it is refused with it. Clearing a
+	// variable of the manager's environment changes what its units inherit, so the cost of refusing it is small.
+	"systemctl --user unset-environment FOO",
+}
+
+// TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue
+// #754 ask for: no `Bash` rule of the project's settings file may reach a command of the table above, so a rule
+// widened until it refuses `make stop`, `./scripts/loop.sh` or `systemctl --user list-timers` fails here instead of
+// stopping the agents mid-task.
+//
+// Each rule is read as Claude Code reads it: a `Bash` rule is a whole-command pattern whose `*` matches any run of
+// characters and whose `?` one character, which is the reading the file's own rules are written for (`Bash(env)`
+// for `env` alone, `Bash(env *)` for `env` with an argument, `Bash(*daemon.env*)` for a word anywhere in a command,
+// and `Bash(op)` beside `Bash(op *)` because a `*` no argument follows is no match). The CLI cannot run here, so
+// this pins the rules' text and not the CLI's matcher: a pattern Claude Code reads differently is a hole no test in
+// this repository can see, as pienvdeny_test.go states of pi's own patterns.
+func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	for _, command := range claudeProjectAllowedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			for _, rule := range rules {
+				glob, ok := strings.CutPrefix(rule, "Bash(")
+				if !ok || !strings.HasSuffix(glob, ")") {
+					continue
+				}
+
+				glob = strings.TrimSuffix(glob, ")")
+
+				if !claudeBashRuleMatches(glob, command) {
+					continue
+				}
+
+				t.Errorf("%s: the deny rule %q refuses the command %q, which changes nothing about what the notifier's timer runs and reaches no vault: a rule widened for the CLI of issue #746 or the systemd paths of issue #754 must name what it refuses alone, so this rule stops the agents' work (CLAUDE.md rule 3, issue #746, issue #754)",
+					claudeProjectSettingsPath, rule, command)
+			}
+		})
+	}
+}
+
+// TestProjectClaudeSettingsRefusesTheUnwantedCommands pins the other side of the same table: each command above has
+// to match at least one `Bash` rule of permissions.deny, read with the same whole-command pattern as the allowed
+// commands are, so a rule that a later change narrows fails here instead of letting the vault, or the notifier's
+// timer, back into a pane. The settings file is read as a set of rules, not as a whole list: the file has other
+// rules, and a command may be refused by more than one of them, which is no failure.
+func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc)
+
+	rules := make([]string, 0, len(deny))
+	for rule := range deny {
+		rules = append(rules, rule)
+	}
+
+	slices.Sort(rules)
+
+	for _, command := range claudeProjectRefusedCommands {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			matched := false
+
+			for _, rule := range rules {
+				glob, ok := strings.CutPrefix(rule, "Bash(")
+				if !ok || !strings.HasSuffix(glob, ")") {
+					continue
+				}
+
+				if claudeBashRuleMatches(strings.TrimSuffix(glob, ")"), command) {
+					matched = true
+
+					break
+				}
+			}
+
+			if !matched {
+				t.Errorf("%s: no rule of permissions.deny refuses the command %q, which runs the 1Password CLI or changes what the notifier's timer runs, and so reaches every item of the vault or the folder of the Telegram pair (CLAUDE.md rule 3, issue #746, issue #754)",
+					claudeProjectSettingsPath, command)
+			}
+		})
+	}
+}
+
+// claudeBashRuleMatches reports whether a `Bash` rule's pattern matches the whole command, as Claude Code reads it:
+// `*` matches any run of characters, `?` matches one, and every other character matches itself. A rule the
+// matcher cannot read as a pattern (`Bash([[]])`, say) matches nothing, which is why the table above is written
+// with the commands and not the rules: the file itself is pinned by the tests above and beside this one.
+func claudeBashRuleMatches(glob, command string) bool {
+	pattern, text := 0, 0
+
+	star, mark := -1, 0
+
+	for text < len(command) {
+		switch {
+		case pattern < len(glob) && (glob[pattern] == '?' || glob[pattern] == command[text]):
+			pattern++
+			text++
+		case pattern < len(glob) && glob[pattern] == '*':
+			star = pattern
+			mark = text
+			pattern++
+		case star >= 0:
+			pattern = star + 1
+			mark++
+			text = mark
+		default:
+			return false
+		}
+	}
+
+	for pattern < len(glob) && glob[pattern] == '*' {
+		pattern++
+	}
+
+	return pattern == len(glob)
 }
 
 // projectPermissionRules returns the rule strings of the document's
