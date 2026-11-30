@@ -537,21 +537,90 @@ func telemetryRecordedCalls(t *testing.T, log string) []telemetryRecordedCall {
 
 // telemetryCollectorValidatedAt returns where in the run the switch asked the Collector's own binary whether it
 // accepts the configuration - `<binary> validate --config <path>`, or --config=<path> - and -1 when it never did.
-// The path is the live configuration itself or a file in its folder: since PRD #646 M3 the switch renders the live
-// configuration from the template the machine-metrics setting names, and a render it installs through a temporary
-// file beside it is the same configuration.
+// The path is the live configuration itself, or the file the run staged beside it under a unique name: since PRD
+// #646 M3 the switch renders the live configuration from the template the machine-metrics setting names, and a
+// staged render, `sudo mktemp "${otelcol_config}.XXXXXX"`, is the same configuration. Another file of that folder
+// is no configuration this run validated (issue #771).
 func telemetryCollectorValidatedAt(calls []telemetryRecordedCall, config string) int {
 	for i, call := range calls {
 		if call.tool != telemetryCollectorBinName || !slices.Contains(call.args, "validate") {
 			continue
 		}
 
-		if path := telemetryValidatedConfig(call.args); path != "" && filepath.Dir(path) == filepath.Dir(config) {
+		if path := telemetryValidatedConfig(call.args); path != "" && telemetryConfigStagedOrLive(path, config) {
 			return i
 		}
 	}
 
 	return -1
+}
+
+// telemetryConfigStagedOrLive reports whether path is the live configuration or the file a run stages beside it:
+// mktemp's `${otelcol_config}.XXXXXX`, the live configuration's name, a dot and six of mktemp's own characters, and
+// no folder of its own. A shorter, longer or nested name is another file of that folder, which no validate of this
+// switch runs on.
+func telemetryConfigStagedOrLive(path, config string) bool {
+	if path == config {
+		return true
+	}
+
+	staged, ok := strings.CutPrefix(path, config+".")
+	if !ok || len(staged) != len("XXXXXX") {
+		return false
+	}
+
+	return strings.IndexFunc(staged, func(r rune) bool {
+		return (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	}) < 0
+}
+
+// TestTelemetryCollectorValidatedAt pins where the switch's validate call is found (issue #771): the live
+// configuration itself, or the file a run stages beside it under a unique name - and no other file of that folder,
+// which the matcher that compared folders alone accepted, so a run that validated the template beside the live
+// configuration passed while otelcol restarted on whatever the staged file held.
+func TestTelemetryCollectorValidatedAt(t *testing.T) {
+	t.Parallel()
+
+	const config = "/etc/shift2eu/otelcol.yaml"
+
+	for _, tc := range []struct {
+		name string
+		path string // the path one validate call names
+		want int    // the call's place in the run, and -1 when the matcher finds no validate of the configuration
+	}{
+		{name: "the live configuration itself", path: config, want: 0},
+		// `sudo mktemp "${otelcol_config}.XXXXXX"`, which the switch stages a render in when it differs from the
+		// live configuration (PRD #646 M3).
+		{name: "the file the run staged beside the live configuration", path: config + ".a1b2c3", want: 0},
+		{name: "another configuration of the same folder", path: "/etc/shift2eu/otelcol-template.yaml", want: -1},
+		{name: "a directory beside the live configuration", path: config + ".d/otelcol.yaml", want: -1},
+		{name: "a configuration of another folder", path: "/tmp/telemetry-switch.ab12cd/otelcol.yaml", want: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			calls := []telemetryRecordedCall{{tool: telemetryCollectorBinName, args: []string{"validate", "--config", tc.path}}}
+
+			if got := telemetryCollectorValidatedAt(calls, config); got != tc.want {
+				t.Errorf("telemetryCollectorValidatedAt reports %d for a validate of %s against the live configuration %s, want %d: the switch validates that configuration or the file it stages beside it, and the run that validated any other file of the folder found no validate of the configuration it started otelcol on (PRD #646 M3, issue #771)",
+					got, tc.path, config, tc.want)
+			}
+		})
+	}
+}
+
+// telemetrySwitchLinePrefix is what every line the switch writes about itself starts with: its own name, so a
+// maintainer reading a make deck-restart reads which script said it - the render and the lock are the machine-metrics
+// script's functions too (issue #771).
+const telemetrySwitchLinePrefix = "telemetry-switch: "
+
+// telemetryTimerStopCalled reports whether the run asked the user manager to stop go-build-cache-size.timer: `stop`,
+// or `disable`, which stops a running timer as well as keeping it from the next login, with or without --now
+// (PRD #646 M3.2, issue #771).
+func telemetryTimerStopCalled(calls [][]string) bool {
+	return slices.ContainsFunc(calls, func(args []string) bool {
+		return slices.Contains(args, "stop") || slices.Contains(args, "disable")
+	})
 }
 
 // telemetryValidatedConfig returns the configuration a validate call names, with --config <path> as well as
@@ -826,6 +895,13 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 		restartFails bool
 		// validateFails makes the fake Collector's own validate refuse the configuration, as the Collector does.
 		validateFails bool
+		// timerStopped says the run has to stop go-build-cache-size.timer: both off paths - the key file gone, and
+		// every failure that fails off - leave a Collector that forwards nothing, and a timer nobody stops keeps
+		// firing a du of the whole cache and a curl into it (PRD #646 M3.2, issue #771).
+		timerStopped bool
+		// timerFails makes the fake systemctl fail the `--user` call that names the cache's timer, as a user manager
+		// without that unit does: stopping it is a help, so the run reports that it did not and keeps its own answer.
+		timerFails bool
 		// wantFailure says whether the run has to exit non-zero.
 		wantFailure bool
 		why         string
@@ -845,6 +921,7 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			collectorOff: true,
 			priorDropin:  true,
 			wantDropin:   false,
+			timerStopped: true,
 			why:          "without the key file nothing may leave the VM, and a drop-in left behind would switch the agents' telemetry on with nowhere to send it (M1.1)",
 		},
 		{
@@ -856,6 +933,7 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			collectorDown: true,
 			wantFailure:   true,
 			wantDropin:    false,
+			timerStopped:  true,
 			why:           "a Collector whose restart did not bring it up leaves nothing listening on the loopback, so the switch must fail, remove the drop-in an earlier run left and leave the deck's telemetry.conf unwritten: a drop-in written then points the deck and every agent at an address that answers nothing (PRD #646 decision 4, M1.1)",
 		},
 		{
@@ -867,6 +945,7 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			restartFails: true,
 			wantFailure:  true,
 			wantDropin:   false,
+			timerStopped: true,
 			why:          "a restart systemd reports as failed leaves no Collector on the loopback, so the switch must fail, remove the drop-in an earlier run left and leave the deck's telemetry.conf unwritten, and the unit must not be left to Restart=on-failure (PRD #646 decision 4, M1.1)",
 		},
 		{
@@ -877,7 +956,30 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			validateFails: true,
 			wantFailure:   true,
 			wantDropin:    false,
+			timerStopped:  true,
 			why:           "a configuration the Collector itself refuses leaves nothing that could run on the loopback, so the switch must fail before it restarts the unit, remove the drop-in an earlier run left, say which check refused it and leave telemetry.conf unwritten: a restart would only leave the unit failed, and the deck's drop-in then points at an address that answers nothing (PRD #646 decision 4, M1.1)",
+		},
+		{
+			name:         "the key file is gone and the timer does not stop",
+			stopCalled:   true,
+			collectorOff: true,
+			priorDropin:  true,
+			wantDropin:   false,
+			timerStopped: true,
+			timerFails:   true,
+			why:          "stopping the cache's timer is a help, like the per-run resource collector: a user manager that cannot stop it may not turn a clean switch off into a failed one, so the run says in one line that the timer is still there and finishes as it always did (PRD #646 M3.2, issue #771)",
+		},
+		{
+			name:          "the key file is there, the validate refuses the configuration and the timer does not stop",
+			keyFile:       true,
+			collectorOff:  true,
+			priorDropin:   true,
+			validateFails: true,
+			wantFailure:   true,
+			wantDropin:    false,
+			timerStopped:  true,
+			timerFails:    true,
+			why:           "the timer's own failure is the help's, not the switch's subject: the run fails over the configuration the Collector refused, as it does without the timer's failure, and says that the timer did not stop (PRD #646 M3.2, issue #771)",
 		},
 		{
 			name:           "the key file is there and the per-run resource collector's own call fails",
@@ -910,24 +1012,25 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 				writeFileMode(t, h.keyFile, []byte(telemetryKeyFileMarker+"\n"), 0o640)
 			}
 
-			if tc.collectorDown {
-				h.extraEnv = map[string]string{telemetryCollectorDownEnv: "1"}
+			// One switch per case, and both of them at once where the case needs it: a map keeps a case that sets two
+			// failures from losing the first.
+			failures := map[string]string{}
+
+			for env, set := range map[string]bool{
+				telemetryCollectorDownEnv:       tc.collectorDown,
+				telemetryRestartFailEnv:         tc.restartFails,
+				telemetryValidateFailEnv:        tc.validateFails,
+				telemetryCollectorFailEnv:       tc.collectorFails,
+				telemetryCollectorEnableFailEnv: tc.collectorEnableFails,
+				telemetryTimerFailEnv:           tc.timerFails,
+			} {
+				if set {
+					failures[env] = "1"
+				}
 			}
 
-			if tc.restartFails {
-				h.extraEnv = map[string]string{telemetryRestartFailEnv: "1"}
-			}
-
-			if tc.validateFails {
-				h.extraEnv = map[string]string{telemetryValidateFailEnv: "1"}
-			}
-
-			if tc.collectorFails {
-				h.extraEnv = map[string]string{telemetryCollectorFailEnv: "1"}
-			}
-
-			if tc.collectorEnableFails {
-				h.extraEnv = map[string]string{telemetryCollectorEnableFailEnv: "1"}
+			if len(failures) > 0 {
+				h.extraEnv = failures
 			}
 
 			// An earlier run's drop-in: the switch either rewrites it or removes it, and a removal that left it
@@ -951,6 +1054,21 @@ func TestTelemetrySwitchTurnsTheCollectorOnAndOff(t *testing.T) {
 			sudo := h.sudoCalls(t)
 			systemctl := h.systemctlCalls(t)
 			calls := telemetryRecordedCalls(t, h.callLog(t))
+
+			// The cache's timer stops on both off paths - the key file gone and every failure that fails off: it keeps
+			// firing a du of the whole Go build cache and a curl into a Collector that forwards nothing, 288 times a
+			// day, so nothing may keep sampling for a Collector that is down (PRD #646 M3.2, issue #771).
+			timerCalls := machineMetricsTimerCalls(calls)
+
+			if tc.timerStopped && !telemetryTimerStopCalled(timerCalls) {
+				t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user stop --now %s` (or disable --now) although %s: a timer nobody stops keeps measuring the build cache and posting into a Collector that is down, and the switch's own answer to a Collector that forwards nothing is to leave nothing sampling (PRD #646 M3.2, issue #771)\nsystemctl calls: %v",
+					otelcolGoBuildCacheTimerUnit, tc.why, systemctl)
+			}
+
+			if tc.timerFails && !strings.Contains(stderr, otelcolGoBuildCacheTimerUnit) {
+				t.Errorf("dev/telemetry-switch.sh's stderr names no %s although its own call for the timer failed: stopping it is a help like the per-run resource collector, so the run says in one line that it did not stop and keeps its own answer (PRD #646 M3.2, issue #771)\nstdout:\n%s\nstderr:\n%s",
+					otelcolGoBuildCacheTimerUnit, stdout, stderr)
+			}
 
 			// The configuration is validated by the Collector's own binary before systemd is asked for anything: a
 			// configuration the Collector refuses leaves a unit that exits at once, and the switch's answer to that
@@ -2499,6 +2617,14 @@ func TestTelemetrySwitchRefusesATemplateWithoutTheMachineMetricsLine(t *testing.
 			t.Errorf("dev/telemetry-switch.sh's output does not name %q (%s): the run has to say which template could not be rendered and why (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
 				want.fragment, want.why, stdout, stderr)
 		}
+	}
+
+	// The render's failure line is the switch's own, not the machine-metrics script's: the two share the function, and a
+	// line that says `machine-metrics:` sends a maintainer reading a make deck-restart to the wrong script, which is what
+	// this run's line said before it took the caller's name (issue #771).
+	if line, ok := machineMetricsLineHolding(stderr, machineMetricsNoReceiversLine); ok && !strings.HasPrefix(line, telemetrySwitchLinePrefix) {
+		t.Errorf("dev/telemetry-switch.sh's render line reads %q, want it prefixed with %q: the render is both scripts' function, and the line that fails belongs to the one the maintainer ran (PR #768, PRD #646 M3, issue #771)\nstderr: %s",
+			line, telemetrySwitchLinePrefix, stderr)
 	}
 
 	if got := fileContent(t, h.otelcolConfig); got != before {
