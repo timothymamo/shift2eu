@@ -728,8 +728,9 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   and provisions nothing, instead of leaving a half-set-up VM. A `VM_ENV` on its command line is checked
   the same way. This keeps a locked login Keychain, a failed `op run` or an unloaded `.envrc` from wiping the
   credentials the agents need ([Troubleshooting](#troubleshooting-credentials)). An empty `VM_ENV`
-  (`make vm-env VM_ENV=`) names no credential and is refused the same way; a name listed twice is written once. A `VM_ENV`
-  holding anything but variable names, commas and spaces (a quote, a `$`, a `*`) is refused before any
+  (`make vm-env VM_ENV=`) names no credential and is refused the same way; a name listed twice is
+  written once. A `VM_ENV` holding anything but variable names, commas and spaces (a quote, a `$`, a
+  `*`) is refused before any
   shell reads it; the refusal names `VM_ENV` but never shows its value, which may be a credential typed
   by mistake. A refusal of one entry (not set, not a variable name) names it only when it is an upper-case
   variable name, the shape of every credential name; any other entry, such as a token pasted where a name
@@ -963,11 +964,16 @@ security unlock-keychain ~/Library/Keychains/login.keychain-db   # asks for the 
 
 ```bash
 # Mac, host clone
-cd ~ && cd ~/src/shift2eu-host                                   # direnv reads the .envrc again
-# then run make vm-env through the switch again (or, instead, the target that ran it: make vm-create)
+cd ~ && cd ~/src/shift2eu-host                                   # direnv restores only the non-secret variables
+# the .envrc holds no credentials: they come back only by running make vm-env through the switch again
+#   (or, instead, the target that ran it: make vm-create); see Secrets from 1Password
 # FAIL "vm-env: not set or empty: ...": check the switch's backend, and that the env file names both variables,
 #   or export them in the shell yourself for that one command
 ```
+
+Reloading the `.envrc` restores only its non-secret variables, such as `WORKSPACE_REPO`: it holds no
+credentials any more, and they come back only when the command runs through the switch again
+([Secrets from 1Password](#secrets-from-1password)).
 
 The VM's `daemon.env` is untouched by the refused run, so the running agents keep their credentials. The
 refusal's hint also names the 1Password cause, for a value that a run of `op run` left empty, and
@@ -995,7 +1001,8 @@ OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op service-account ratelimit
 
 A `vm-env: an unresolved 1Password reference (op://...) instead of a value: ...` refusal means the
 variable reached make still holding its `op://` line: the command ran without `op run`, or the env file's
-line is not one `op run` reads. A `<concealed by 1Password>` anywhere in a target's output is a printed value: rotate that secret.
+line is not one `op run` reads. A `<concealed by 1Password>` anywhere in a target's output is a printed
+value: rotate that secret.
 
 ### The agents App
 

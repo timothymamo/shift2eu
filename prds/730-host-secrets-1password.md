@@ -1,8 +1,9 @@
 # PRD #730: The agent host's secrets in 1Password instead of the macOS Keychain
 
 **Status:** In progress: milestone 1 done (the token stays out of the VM, Lima and the refresher); milestone 2's
-docs written (AC9), AC10 waits for the maintainer's report of host step 8 and of a run with 1Password
-unreachable. All 10 decisions answered by the maintainer, 2026-11-28
+docs written (AC9); AC10, and with it milestone 2, waits for two host steps the maintainer still runs: host
+step 8's result, and one run with 1Password unreachable. All 10 decisions answered by the maintainer,
+2026-11-28
 **Issue:** #730
 
 ## Problem
@@ -296,10 +297,11 @@ included.
 - [x] **AC9.** `docs/dev-environment.md` documents the `1password` and `keychain` backends, the `.envrc`
   with no secret lines, the env file of references, the one-command form, the targets that need it and
   those that never run under it, the token file, rotation, an outage, the rate limits with the figure
-  measured on the host, switching back, and what a new project needs; every 1Password behaviour it relies
-  on links the page above that states it. *Done in milestone 2's docs (Secrets from 1Password).* No figure
-  could be measured: over three runs `op service-account ratelimit`'s counters did not move, and the docs
-  say so instead of naming a number.
+  measured on the host or why none could be measured, switching back, and what a new project needs;
+  every 1Password behaviour it relies on links the page above that states it. *Done in milestone 2's docs
+  (Secrets from 1Password).* No figure could be measured: over three runs
+  `op service-account ratelimit`'s counters did not move, and the docs say so instead of naming a number
+  (wording accepted by the maintainer, 2026-11-30).
 - [ ] **AC10.** On the host (milestone 2, the maintainer's steps), `make vm-env deck-restart` run through
   the `1password` backend writes both credentials, the agents' `claude auth` and `pi auth check` pass in
   `make vm-init`, and with an unreachable 1Password (network off, or a revoked test token) the same
