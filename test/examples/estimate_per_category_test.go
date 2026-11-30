@@ -84,8 +84,8 @@ type representative struct {
 //   - serverless.function: a function of 1 GiB of memory, the only size field
 //     the category takes;
 //   - messaging.queue, messaging.topic, serverless.container,
-//     network.loadbalancer and registry.container: no size: the categories take no
-//     size field, and they are priced by usage or not at all.
+//     network.loadbalancer, registry.container and network.dns: no size: the
+//     categories take no size field, and they are priced by usage or not at all.
 var representatives = map[taxonomy.Category]representative{
 	taxonomy.ComputeVM: {
 		size:  &inventory.Size{VCPUs: number(2), MemoryGiB: number(4), Count: count(1)},
@@ -142,6 +142,7 @@ var representatives = map[taxonomy.Category]representative{
 	taxonomy.ServerlessContainer: {},
 	taxonomy.NetworkLoadBalancer: {},
 	taxonomy.RegistryContainer:   {},
+	taxonomy.NetworkDNS:          {},
 }
 
 // TestEstimatePerTargetAndCategory renders one estimate per target and taxonomy
@@ -181,7 +182,7 @@ func TestEstimatePerTargetAndCategory(t *testing.T) {
 	out.WriteString("so it is priced on the multi-node tier's per-node price, where that tier serves the cache or ties\n")
 	out.WriteString("with the base offering (Scaleway's Redis Cluster lists no `node-high-availability`: see its\n")
 	out.WriteString("SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer and a\n")
-	out.WriteString("container registry take no size and are not priced.\n\n")
+	out.WriteString("container registry and a DNS zone take no size and are not priced.\n\n")
 
 	for _, target := range targets {
 		cat, err := target.catalog().Catalog(t.Context())
