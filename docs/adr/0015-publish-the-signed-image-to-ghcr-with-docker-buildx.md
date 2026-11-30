@@ -120,6 +120,10 @@ attestations, pushed to the registry beside the image.
   now also runs the `linux/amd64` archive's binary (checked first against the archive artifact's
   `checksums.txt`, in a step with no token in its `env`) and fails unless its `shift2eu version` line is
   identical to the signed image's, version, commit and date included; its permissions are unchanged.
+  *Amended 2026-11-30 (PRD #584 milestone 2, accepted by the maintainer):* with the fixed cut, nothing
+  in the `image` job needs history any more, so its checkout is the tagged commit alone (no
+  `fetch-depth: 0`), like the `site` job's: the stamp reads HEAD's hash and date, metadata-action the tag
+  from the event, and the build context excludes `.git`.
   Visible to users, and for the release notes: from this release on, `shift2eu version` (and the PDF's
   footer) shows a 12-digit commit where earlier releases showed git's 7-digit abbreviation.
   *Amended 2026-11-29 (PRD #584 milestone 2, from its security audit):* the archive is checked against

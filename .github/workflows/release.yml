@@ -547,12 +547,11 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
-      # The whole history and every tag, the release's one checkout. Nothing
-      # here needs more than the tagged commit: the stamp reads HEAD's hash and
-      # date, metadata-action the tag from the event, the build the files.
+      # The tagged commit alone, the release's one checkout: the stamp reads
+      # HEAD's hash and date, metadata-action the tag from the event, the build
+      # the files, so no history is fetched.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       # The values GoReleaser stamps into the release binaries: .Version (the
       # tag without its v), the first 12 hex digits of .FullCommit, the fixed cut

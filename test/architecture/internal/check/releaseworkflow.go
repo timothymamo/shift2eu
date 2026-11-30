@@ -682,14 +682,15 @@ var verifyArchivesSteps = []releaseStep{
 	},
 }
 
-// imageSteps are the image job's steps: the build arguments GoReleaser
-// stamps, read from git with the tag passed through env:; a build of two
+// imageSteps are the image job's steps: the tag's commit alone, without
+// history; the build arguments GoReleaser stamps, read from git with the tag
+// passed through env:; a build of two
 // platforms from an empty BuildKit, pushed, without BuildKit's own provenance
 // or SBOM, tagged latest by the latest job's decision alone, so the image and
 // GitHub's "Latest" release cannot disagree. Nothing signs or attests here.
 func imageSteps(img releaseImage) []releaseStep {
 	return []releaseStep{
-		fullCheckoutStep,
+		shallowCheckoutStep,
 		{
 			what: "the stamp of the build arguments", name: "Build arguments, as GoReleaser stamps them", id: "stamp",
 			env: []string{"TAG: ${{ github.ref_name }}"},
@@ -1662,8 +1663,8 @@ const siteDeployJob = "site-deploy"
 //     make_latest="$LATEST", never by its tag, the tag, the latest job's
 //     decision and the token through env:; the one step of the workflow that
 //     publishes it (issues #156, #163, #173);
-//   - an image job's steps are exactly actions/checkout, the stamp of the
-//     build arguments (version, commit and date, a run: script with the tag
+//   - an image job's steps are exactly actions/checkout of the tag's commit
+//     alone, without history or the token, the stamp of the build arguments (version, commit and date, a run: script with the tag
 //     through env:),
 //     docker/setup-buildx-action (BuildKit by exact release and index
 //     digest), docker/login-action, docker/metadata-action (the CLI's image
