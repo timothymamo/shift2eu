@@ -1285,10 +1285,11 @@ func TestTelemetrySwitchNeverReadsTheKeyFile(t *testing.T) {
 // TestTelemetryKeyFileReadProblemsBites pins what the check allows and refuses, each with a synthetic script: the line
 // that names the file and the line that expands the variable the path was assigned to - `cat "$key"` reads the same
 // file as `cat /etc/shift2eu/otelcol.env`. The check lists the uses of the file the switch may make - a bare
-// assignment of the path to a lowercase name, that no command after it in the same simple command and no `export`
-// hands on, `[ -f <file> ]` or `test -f <file>`, and only those two spellings, not `[[ -f <file> ]]` - so
-// the rows after them are the readers a list of programs would have to name and would miss (less, sort, an
-// interpreter, openssl, mv, the spaced curl uploads), the quoted # patterns and ${#x} whose # is no comment, a
+// assignment of the path to a lowercase name, that no command after it in the same simple command and no `export` hands
+// on, in that command or on a later line through a variable or a `declare`, `[ -f <file> ]` or `test -f <file>`, and
+// only those two spellings, not `[[ -f <file> ]]` - so the rows after them are the readers a list of programs would have
+// to name and would miss (less, sort, an interpreter, openssl, mv, the spaced curl uploads), the quoted # patterns and
+// ${#x} whose # is no comment, a
 // continuation before the path, the folder names in a tested path that hold a program's name as a substring
 // (overhead, thread, resource), a redirection to the null device, a comment, the shape the switch has, and a variable
 // that holds no path to it. The check is a per-line guard on the switch's own text, not a data-flow analysis: a path
@@ -1775,6 +1776,40 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			script: keyFile + `k="${key_file}"; export k; bash -c :` + "\n",
 			want:   true,
 			why:    "`export k` puts the path in every program's environment, so the assignment is no bare assignment any more; the word k is an operand of export and holds a key variable's name, which is what part (b) of the round 6 fix refuses",
+		},
+		// The rows below are the export the line that assigns the path need not perform itself (issue #755 point 4,
+		// the reviewer's and the auditor's round 7): a later line exports the variable, or declares it exported, and
+		// that line spells no path and expands no variable, so a check that read only the lines naming the file missed
+		// every one of them.
+		{
+			name:   "the variable the path was assigned to exported on the next line reads the file",
+			script: keyFile + `export key_file` + "\n",
+			want:   true,
+			why:    "`export key_file` puts the path in the environment of every program the script starts after it, and the exporting line names no path and expands no variable, so only a check that reads every line reaches it",
+		},
+		{
+			name:   "a variable assigned the expansion of the path and exported on the next line reads the file",
+			script: keyFile + `k="${key_file}"` + "\n" + `export k` + "\n",
+			want:   true,
+			why:    "`export k` hands the path the quoted assignment put in k to every later program, and the line that exports it names the file no more than `export key_file` does",
+		},
+		{
+			name:   "a variable assigned the bare expansion of the path and exported on the next line reads the file",
+			script: keyFile + `k=$key_file` + "\n" + `export k` + "\n",
+			want:   true,
+			why:    "an unquoted expansion assigns the path as the quoted one does, so the export on the second line puts the key file in every later program's environment",
+		},
+		{
+			name:   "the variable the path was assigned to declared exported on the next line reads the file",
+			script: keyFile + `declare -gx key_file` + "\n",
+			want:   true,
+			why:    "`declare -gx` marks key_file exported as `export` does, without naming the path, so the declaration is what hands the key file to a bash that sources it",
+		},
+		{
+			name:   "a variable assigned the expansion of the path and made readonly on the next line is refused",
+			script: keyFile + `k="${key_file}"` + "\n" + `readonly k` + "\n",
+			want:   true,
+			why:    "`readonly k` exports nothing, so nothing reads the key through it, but the check refuses it as it refuses `export k`: the switch marks none of its variables readonly, and a line that takes a name out of the script's hands is worth the refusal (PRD #646 decisions 2 and 5)",
 		},
 		// The rows below are what the check still lets through, and refuses to refuse (issue #755 point 4, the
 		// reviewer's and the auditor's round 5).
