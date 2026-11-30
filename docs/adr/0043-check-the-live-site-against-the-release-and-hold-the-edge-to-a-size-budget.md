@@ -362,10 +362,12 @@ longer the Markdown and JSON reporters (ADR 0035's amendment of 2026-11-28). The
 are unchanged: `TestWebModuleStaysWithinTheSizeBudget` and the live check's 3 MiB transferred and 11 MiB
 decoded limits. Measured with Go 1.27.4 on linux/arm64, by the method of *The module script at this
 commit* (the raw module and the module script file of `bin/site` after `make site`, and that file
-gzip-compressed at Go's default level), before the switch (`fc50c45b`, the head of PR #726 that the
-branch merged, its base) and after it (the milestone's head after that merge, `4ce0d99a`), each in a clean
-tree. The raw module is built as ADR 0035's test builds it (`go build -trimpath`, with Go's VCS stamp,
-which `make site`'s `-buildvcs=false` build leaves out; it adds 155 bytes):
+gzip-compressed at Go's default level), before the switch (`fc50c45b`, the unmerged head of PR #726, which the
+branch is stacked on and merged; the branch's merge base with main is `746dcaf6`, and since the Before
+module does not import `pdfreport`, measuring at `fc50c45b` rather than main gives the same module) and
+after it (the milestone's head after that merge, `4ce0d99a`), each in a clean tree. The raw module is
+built as ADR 0035's test builds it (`go build -trimpath`, with Go's VCS stamp, which `make site`'s
+`-buildvcs=false` build leaves out; it adds about 150 bytes, 153 before and 155 after):
 
 | | Before | After |
 |---|---|---|
