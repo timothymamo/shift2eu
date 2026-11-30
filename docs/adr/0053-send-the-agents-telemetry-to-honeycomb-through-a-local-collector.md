@@ -140,7 +140,8 @@ The daemon, and through it every agent, gets only the endpoint `http://127.0.0.1
   `UMask=0077`, and the address families `AF_INET`, `AF_INET6` and `AF_UNIX` only. `AF_NETLINK` is not
   allowed: the configured components (the OTLP receiver on a loopback TCP port, the `otlp_http` exporter over
   TCP, Go's own DNS resolver over UDP and TCP) list no network interfaces, and the components that do (the
-  `hostmetrics` receiver, resource detection) are not configured; milestone 3's `hostmetrics` may need it back.
+  `hostmetrics` receiver, resource detection) are not configured; milestone 3's `hostmetrics` did not need it
+  back, and milestone 3 lifts `ProcSubset=pid` and keeps `ProtectProc=invisible` (below).
   Memory is capped twice: `MemoryMax=384M` for the unit, `Environment=GOMEMLIMIT=230MiB` for Go's collector,
   and `memory_limiter`'s 256 MiB limit in between, so the Collector refuses data before the kernel kills it.
   It is enabled, so a VM that boots with the key file in place starts the Collector.
@@ -260,6 +261,124 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   and its `/(Users|home)/` backstop. The switch enables and starts it after `otelcol` is up and stops and
   disables it whenever telemetry goes off or the switch fails. The trim adds `deck.worktree.path` and
   `deck.run.uid`.
+- Milestone 3 (the VM's machine metrics) adds the `hostmetrics` receiver to the Collector and to the metrics
+  pipeline alone, behind the same trim and switch: a scrape every 60 s with the `cpu`, `disk`, `filesystem`,
+  `load`, `memory`, `network`, `paging` and `processes` scrapers (never `process`), the disk scraper limited to
+  `vda` and the network scraper to `eth0`, strictly, and the filesystem scraper to the mount points `/` and
+  `${env:SHIFT2EU_WORKSPACE_MOUNT}`, strictly (`include_mount_points`; v0.165.0's filesystem scraper has no
+  `include` key, its filters are ANDed, and `include_virtual_filesystems: true` keeps the workspace's
+  `virtiofs` mount, which the default drops as nodev). The workspace's path holds the maintainer's user name, so
+  no file holds it: provisioning writes it on every boot into a root-owned drop-in of the unit,
+  `otelcol.service.d/workspace-mount.conf`, from the VM's one `virtiofs` mount, and removes the drop-in when
+  there is not exactly one with a plain path (no `.` or `..` segment either), or when that path lies under
+  `/home`, `/root` or `/run/user`, which `ProtectHome=yes` hides from the unit; the reference then resolves to
+  an empty string, which no mount matches, and `/` alone is scraped. Both branches run `systemctl
+  daemon-reload` on a change and restart nothing: the drop-in reaches the Collector through the telemetry
+  switch's restart, which runs after `otelcol-contrib validate` on every provision. A restart in the block
+  would run the Collector on a configuration this boot has not validated yet, and under `set -e` a failing
+  one would abort the rest of the step. Two data-point statements, before the `/(Users|home)/` backstop, set `mountpoint` to the label
+  `workspace` where it is set and not `/` (`attributes["mountpoint"] != nil and ... != "/"`: OTTL reads an
+  absent attribute as nil, and `nil != "/"` is true, so the unguarded form labelled every cpu, memory, agent
+  and per-run point `workspace`), and then `device` to `workspace` on those points, since the `virtiofs`
+  mount's device name is the workspace's path on the Mac. About 95 to 125 points a scrape (four CPUs), 140,000
+  to 180,000 a day, inside the PRD's estimate.
+
+  The Go build cache's size (M3.2) is a point of its own: the cache is part of the root file system's `used`
+  state, and `deck.worktree.disk.usage` counts the worktrees alone. Every five minutes the VM user's
+  `go-build-cache-size.timer` runs a oneshot service whose `ExecStart` is the root-owned
+  `/usr/local/lib/shift2eu/go-build-cache-size.sh` (units root-owned in `/etc/systemd/user`, like the
+  notifier's). The script measures `${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}` with `du -sb` (no
+  agent sets `GOCACHE`, so it is Go's default under the user manager's `HOME`, the cache the builds fill) and
+  posts one OTLP/HTTP JSON gauge, `go.build_cache.size`, unit `By`, with one data point holding the time and
+  the size and no attribute, to `http://127.0.0.1:4318/v1/metrics` alone, with a curl isolated as the
+  notifier's `post()` is (issue #743): `env -i PATH=/usr/bin:/bin LC_ALL=C curl --disable --noproxy '*'
+  --proto =http --max-time 10`, so no proxy or CA variable and no `~/.curlrc` of the VM user's reaches it. The
+  service sets `NoNewPrivileges=yes`, the one hardening a user manager applies without unprivileged user
+  namespaces, which Ubuntu restricts (so no `ProtectSystem=`, `PrivateTmp=` or `RestrictAddressFamilies=`). The
+  payload holds no path and no home directory, the script reads no key and sends no header but its content
+  type, and a Collector that is off or a cache that does not exist yet sends nothing and exits 0. The Collector
+  adds `host.name` and the trim as for every point: 288 data points a day, so the milestone's total stays
+  140,000 to 180,000 a day.
+
+  The unit's `/proc` is now the machine's system-wide files and no more: `ProcSubset=pid` is gone, since it
+  hides the system-wide `/proc` files the scrapers read through gopsutil (`stat`, `meminfo`, `loadavg`,
+  `vmstat`, `swaps`, `diskstats`, `net/dev`), and `ProtectProc=invisible` stays, so the process that holds the
+  ingest key sees no other process's `/proc` entry (its command line, mount table or status). `invisible`
+  also hides `/proc/1/mountinfo`, gopsutil's default mount table (PID 1's), so the unit sets
+  `Environment=HOST_PROC_MOUNTINFO=/proc/self/mountinfo`, the variable gopsutil reads that path from: the
+  unit's own mount table, which still holds `/` and the workspace mount (`ProtectSystem=strict` remounts them
+  read-only, it does not drop them). The audit traced that gopsutil already falls back to `/proc/self` when
+  `/proc/1` is unreadable, so the variable is belt and braces: it names the table the scraper reads instead of
+  relying on that fallback. `default` or `ptraceable` would also have kept the scraper working, at the
+  cost of every other process's world-readable `/proc` entries. This is unverified until the first VM boot with
+  it: should the pinned Collector's gopsutil ignore the variable, the filesystem scraper fails, no filesystem
+  point arrives (the runbook's disk query shows nothing) and nothing leaks; the fix is then a decision of its
+  own. Every other line of the sandbox stays: the user, the key file's `EnvironmentFile=` and
+  `ConditionPathExists=`, `NoNewPrivileges=`, the system-call filter, `UMask=`, the memory caps,
+  `ProtectSystem=strict`, `ProtectHome=yes` and the three address families. `AF_NETLINK` stays out: the
+  configured scrapers read files only (`network` reads `/proc/net/dev` and, for its connection counts,
+  `/proc/net/tcp` and `tcp6` and also tries `/proc/<pid>/fd` to tie sockets to processes, which `invisible`
+  and the unprivileged user deny for every other user's process; it exports only each count's protocol and
+  state; `processes` reads `/proc/stat` and the `/proc/<pid>` directories it can see), and none lists
+  interfaces through a netlink socket.
+
+  The machine metrics (the `hostmetrics` receiver and `go-build-cache-size.timer`) have a switch of their own,
+  so they can go off while the rest of the telemetry keeps flowing (the maintainer's decision of 2026-11-29,
+  PR #768): `make vm-machine-metrics MACHINE_METRICS=off` (or `on`; no value shows the setting) runs the
+  root-owned copy of `dev/machine-metrics.sh`, `/usr/local/lib/shift2eu/telemetry/machine-metrics.sh`, in the VM
+  as the VM user. The setting is one root-owned file, `/etc/shift2eu/machine-metrics` (0644, `on` or `off`, no
+  secret); no file is on, the default. `dev/otelcol.yaml` stays the one source of the configuration:
+  provisioning installs it unchanged as the template `/usr/local/lib/shift2eu/telemetry/otelcol.yaml`, and the
+  live `/etc/shift2eu/otelcol.yaml` is its render for the setting, where off removes `hostmetrics` from the
+  metrics pipeline's receivers and changes nothing else (the receiver's settings stay, unused). The render is one
+  `sed` on the one receivers line that names `hostmetrics`, in the same function in both scripts and the same
+  expression in provisioning, and it fails, rather than installs a configuration with the machine metrics on, when
+  the template no longer holds that line. Two hand-kept configurations, with and without `hostmetrics`, were the
+  alternative: 400 lines each, and every change to the trim would have had to be made twice, with only a test to
+  notice a drift. Every writer reads the setting and only the switch writes it: provisioning renders the live
+  configuration and enables the timer only while it is not off, and the telemetry switch renders the live
+  configuration before it validates and enables (`--now`) the timer while on and disables it while off, so a
+  reboot, a re-provision and `make deck-restart` keep the maintainer's choice. Validate guards every restart: the
+  switch validates its render as the VM user and writes nothing (setting, configuration, timer, restart) when
+  `otelcol-contrib validate` refuses it, saying the previous state keeps running; the telemetry switch validates
+  its render beside the live file before it moves it into place and restarts; and the machine-metrics switch
+  restarts `otelcol` only while the key file is there, so with telemetry off its setting waits for the next
+  telemetry switch run. After its restart the machine-metrics switch waits `SHIFT2EU_OTELCOL_WAIT` seconds and
+  asks `systemctl is-active`, as the telemetry switch does, and fails naming the journal. It records the
+  setting before the live configuration and touches the timer last, so a failure part-way leaves the setting
+  saying what the maintainer asked for, every later writer converges on it, and the run says what did apply.
+  Every writer stages a root-owned file under a unique name in its folder (`mktemp`) and moves it into place,
+  never at a fixed `.new` name two overlapping runs (a `make vm-machine-metrics` during `make deck-restart` or a
+  boot) would share; the install writes into the file `mktemp` created, by the name it returned, and the scripts
+  keep that name in a variable their EXIT, INT and TERM trap removes through `sudo rm -f` while it is set, so
+  neither a failed nor an interrupted run leaves a staged file. With the setting off, a template the render
+  cannot change installs nothing anywhere: provisioning keeps the previous live configuration and warns (with
+  none yet, it says there is no live configuration and runs no validate on the missing file), and the telemetry
+  switch refuses and leaves telemetry off, so no writer sends the machine metrics against an off setting.
+
+  Unique staged names alone still let two writers interleave: an overlapping `make deck-restart` and
+  `make vm-machine-metrics MACHINE_METRICS=off` can each render, then install in the other order, and end with
+  the setting off and a live configuration that sends the machine metrics. So the three writers take one
+  advisory lock around read-setting, render, validate, install and restart: util-linux's `flock(1)` on
+  `/etc/shift2eu/otelcol.lock`, held on file descriptor 9 until the run ends (the provisioning's subshell, the
+  whole telemetry switch, the machine-metrics switch's `on` and `off`). Provisioning creates the file once,
+  `root:root` and `0644`, and never re-creates it while it exists, since a new inode would be a second lock beside
+  a run holding the first. Root-owned, because the lock file is what the serialisation is taken on: a file the VM
+  user (and so every agent) could replace or remove would let any of them take the writers' lock away; 0644 and a
+  read-only descriptor, because `flock(2)` takes an exclusive lock on any open descriptor, so the VM user's
+  scripts need to read the file and nothing more, and nobody but root writes it. It lives in `/etc/shift2eu`,
+  beside the files it guards, rather than in `/run` (gone at every reboot, so the lock would need re-creating
+  before every writer) or the VM user's home (writable by every agent). The scripts wait at most
+  `SHIFT2EU_OTELCOL_LOCK_WAIT` seconds (default 30, a whole number, else exit 2) and then exit 1 with one line,
+  `another run holds <lock> (...); nothing was changed`, before they write or ask systemd for anything, not even the
+  stop the telemetry switch's other failures run, which would stop the Collector the lock holder is restarting;
+  provisioning, root and unattended, waits 120 seconds and then fails the step the same way. That line is for
+  flock's exit 1 alone (its wait ran out); any other exit is flock's own failure (2, or 127 when it is missing),
+  which no other run caused, so the line says `flock failed (exit <N>)` on the lock instead, and the run still
+  changes nothing and exits 1. A VM provisioned
+  before the lock existed has no lock file: the scripts warn in one line naming it and go on without the lock,
+  rather than refuse every run until a re-provision, because such a VM ran without the lock until now and the
+  next provisioning creates it. `SHIFT2EU_OTELCOL_LOCK` moves the path for the tests.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.

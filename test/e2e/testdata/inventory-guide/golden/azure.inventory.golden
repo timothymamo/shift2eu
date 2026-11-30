@@ -337,6 +337,7 @@
       "region": "westeurope",
       "capabilities": [
         "ipv6",
+        "node-high-availability",
         "udp",
         "zone-high-availability"
       ]

@@ -469,7 +469,10 @@ def reaches($proxies):
     # (an IPv6 rule through a target proxy, or scheme EXTERNAL_MANAGED or
     # INTERNAL_MANAGED) is ipv6 only when one of its backend services also
     # sends to IPv6 backends (IPV6_ONLY or PREFER_IPV6; absent is IPV4_ONLY).
-    # A target pool has no protocol and takes IPv4 only.
+    # A target pool has no protocol and takes IPv4 only. Every one is node
+    # highly available: Cloud Load Balancing is a distributed, managed service,
+    # not an instance (issue #707; the guide cites the page and says when to
+    # remove it by hand).
     $loadbalancers[] as $lb
     | [$frontends[] | select(any(reaches($proxies); . == $lb.key))] as $fronts
     | {
@@ -479,6 +482,7 @@ def reaches($proxies):
         region: ($lb.link | link_region),
         capabilities: [
           "zone-high-availability",
+          "node-high-availability",
           cap("udp"; any($lb.services[]; $backends[.].protocol? == "UDP") or any($fronts[]; .IPProtocol? == "UDP")),
           cap("ipv6"; any($fronts[]; .ipVersion? == "IPV6" and .backendService != null
               and ($backends[.backendService | key].loadBalancingScheme? | IN("EXTERNAL", "INTERNAL")))

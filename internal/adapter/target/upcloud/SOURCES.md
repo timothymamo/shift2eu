@@ -1321,7 +1321,7 @@ nodes. Pages: <https://upcloud.com/docs/products/managed-valkey/high-availabilit
   storage price, 36 hours of backups per plan. There is no 1 GiB 2-node plan.
 - **Fixed node counts** (decided question 10, issue #558): exactly 2 or 3 nodes. The 3-node plans are not
   in the snapshot (decision D1: their plan names would tie the 2-node ones on memory, and matching takes
-  the cheapest). A 3-node cache priced at `count` 3 × the 2-node per-node price is low by at most 1.9%
+  the cheapest). A 3-node cache priced at `count` 3 × the 2-node per-node price is low by at most 1.92%
   (4 GiB: 3 × 86.1806 = 258.54 against the 3-node per-node 87.8704 × 3 = 263.61, 1.92% low; 8 GiB 1.43%,
   14 GiB 1.06%, 56 GiB 0.28%, 2, 28 and 112 GiB 0%). A cache with `count` 1,
   or none, priced here is priced at one node, half of what UpCloud bills.

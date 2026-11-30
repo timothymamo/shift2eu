@@ -158,7 +158,10 @@ var limaInstanceFixtures = map[string]struct {
 	// The Collector's ingest key (PRD #646 decision 5): like vm-notify-key, the target reads the instance
 	// for the limactl call that carries the key, so it has to refuse a name limactl could read as an option
 	// or a path before it reads anything.
-	"vm-telemetry-key":              {fixture: newLimaMakeFixture},
+	"vm-telemetry-key": {fixture: newLimaMakeFixture},
+	// The machine metrics' switch (PR #768, PRD #646 M3): one limactl call that runs the installed script, so an
+	// instance name limactl could read as an option or a path has to be refused before it.
+	"vm-machine-metrics":            {fixture: newLimaMakeFixture},
 	"vm-pi-tester":                  {fixture: newLimaMakeFixture},
 	"deck":                          {fixture: newLimaMakeFixture},
 	"deck-restart":                  {fixture: newLimaMakeFixture},

@@ -6,17 +6,26 @@
 // file provisioning never writes (decisions 4 and 5), and the port forward that keeps a process on the Mac
 // from writing into the Honeycomb environment through the VM's key (decision 9).
 //
-// The tests read dev/lima.yaml and dev/otelcol.yaml only: no Collector is installed, no Honeycomb account is
-// reached and no key is read (CLAUDE.md rules 2 and 3).
+// It also pins milestone 3's two changes (M3.1, ADR 0053): the unit's /proc sandbox has to let the hostmetrics
+// receiver's scrapers read the machine-wide /proc files, which `ProcSubset=pid` and `ProtectProc=invisible`
+// hide, and provisioning writes the workspace mount's path into a root-owned drop-in of the unit on every boot.
+//
+// The tests read dev/lima.yaml, dev/otelcol.yaml and the runbook's Observability section only: no Collector is
+// installed, no Honeycomb account is reached and no key is read (CLAUDE.md rules 2 and 3).
 package devenv_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// devEnvironmentDocPath is the runbook whose Observability section holds the filesystem query of PRD #646 M3.2.
+const devEnvironmentDocPath = "docs/dev-environment.md"
 
 // The Collector's paths in the repository and in the VM, as PRD #646's decisions fix them.
 const (
@@ -24,11 +33,28 @@ const (
 	otelcolSwitchRepoPath  = "dev/telemetry-switch.sh"
 	otelcolInstalledConfig = "/etc/shift2eu/otelcol.yaml"
 	otelcolInstalledSwitch = "/usr/local/lib/shift2eu/telemetry/telemetry-switch.sh"
+	otelcolInstalledBin    = "/usr/local/bin/otelcol-contrib"
 	otelcolKeyFilePath     = "/etc/shift2eu/otelcol.env"
 	otelcolServiceUnit     = "otelcol.service"
 	otelcolSystemUser      = "otelcol"
 	otelcolRenovateDepName = "open-telemetry/opentelemetry-collector-releases"
+
+	// otelcolWorkspaceDropinPath is the drop-in that carries the workspace mount's path into the unit: the one
+	// virtiofs mount of make vm-up, which dev/otelcol.yaml names only as ${env:SHIFT2EU_WORKSPACE_MOUNT} because
+	// the path holds the maintainer's user name (PRD #646 M3.1, ADR 0053).
+	otelcolWorkspaceDropinPath = "/etc/systemd/system/otelcol.service.d/workspace-mount.conf"
+
+	// otelcolUnitMountInfoVariable and otelcolUnitMountInfoPath are where the otelcol.service unit points the
+	// filesystem scraper's mount table: gopsutil honors HOST_PROC_MOUNTINFO, and the unit's own mount table holds
+	// the root file system and the workspace mount although ProtectProc=invisible hides /proc/1's entry (PRD #646
+	// M3.1, ADR 0053).
+	otelcolUnitMountInfoVariable = "HOST_PROC_MOUNTINFO"
+	otelcolUnitMountInfoPath     = "/proc/self/mountinfo"
 )
+
+// otelcolFindmntVirtiofs is how provisioning reads the VM's one virtiofs mount's target, which is the mount
+// point the filesystem scraper labels "workspace" (PRD #646 M3.1).
+var otelcolFindmntVirtiofs = regexp.MustCompile(`findmnt[ \t]+-rn[ \t]+-t[ \t]+virtiofs[ \t]+-o[ \t]+TARGET`)
 
 // otelcolVersionShape is the shape of the release tag the version param holds: otelcol-contrib's releases are
 // plain semantic versions with a leading v.
@@ -487,6 +513,8 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 
 	template := readRepoFile(t, limaTemplateRepoPath)
 
+	// The copy has to match byte for byte, so the byte-for-byte compare covers every section of the file, the
+	// hostmetrics receiver of M3 and the mount point label included (PRD #646 milestones 1 and 3).
 	t.Run("the configuration", func(t *testing.T) {
 		t.Parallel()
 
@@ -497,7 +525,7 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 				limaTemplateRepoPath, otelcolConfigRepoPath)
 		}
 
-		assertLimaInstalls(t, template, otelcolInstalledConfig, "0644")
+		assertLimaStagesTheLiveConfig(t, template)
 	})
 
 	t.Run("the switch", func(t *testing.T) {
@@ -529,8 +557,9 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 			{"SystemCallFilter=@system-service", "the system-call filter, which leaves the Collector the calls a service needs and nothing else"},
 			{"SystemCallErrorNumber=EPERM", "the error the filter answers a forbidden call with: without it the kernel sends SIGSYS and the Collector dies, while EPERM fails the one call and leaves the process up"},
 			{"SystemCallArchitectures=native", "the architecture restriction, which refuses a call through a 32-bit compatibility table"},
-			{"ProtectProc=invisible", "the process-filesystem hiding, so the process holding the key reads no other process's files"},
-			{"ProcSubset=pid", "the subset of /proc the unit sees, which drops the files that describe the kernel and the machine"},
+			{"ProtectSystem=strict", "the read-only system tree, so the process that holds the key writes nothing outside its own temporary files"},
+			{"ProtectHome=yes", "the hiding of the home directories, whose files are the VM user's and every agent's"},
+			{"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "the address families the Collector needs: the OTLP receiver on a loopback port, the OTLP exporter over TCP and the local unix sockets"},
 			{"UMask=0077", "the umask, so a file the Collector writes is nobody else's to read"},
 			{"MemoryMax=", "a memory cap, so a burst of agents cannot take the VM's memory with the Collector's queue"},
 			{"Environment=GOMEMLIMIT=", "the Go runtime's own memory limit, which keeps the Collector's heap inside the unit's cap instead of only being killed at it"},
@@ -558,6 +587,18 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 		case !strings.Contains(execStart, "--config") || !strings.Contains(execStart, otelcolInstalledConfig):
 			t.Errorf("%s's %s runs %q, whose arguments do not name the installed configuration %s with --config: the installed copy is what the unit reads, never the workspace's (PRD #646 decision 2)",
 				limaTemplateRepoPath, otelcolServiceUnit, execStart, otelcolInstalledConfig)
+		}
+
+		// The sandbox the unit may keep and the two settings it has to lose for M3.1: the hostmetrics scrapers
+		// read the machine's /proc files, which the pid subset and the process-filesystem hiding do not show.
+		unit, ok := otelcolUnitBody(t, template)
+		if !ok {
+			t.Fatalf("%s's provisioning writes no heredoc that is the otelcol.service unit (a [Unit] holding ExecStart=/usr/local/bin/otelcol-contrib --config): without the unit there is no sandbox to hold to the scrapers (PRD #646 M3.1)",
+				limaTemplateRepoPath)
+		}
+
+		for _, problem := range otelcolUnitSandboxProblems(unit) {
+			t.Errorf("%s's %s: %s", limaTemplateRepoPath, otelcolServiceUnit, problem)
 		}
 	})
 
@@ -594,6 +635,696 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 				limaTemplateRepoPath, first.guestPort)
 		}
 	})
+
+	// The machine-metrics switch of PR #768 (PRD #646 M3): the script and the template it renders the live
+	// configuration from are root-owned copies of the repository's files, as the telemetry switch and the
+	// configuration are, and the setting file is the maintainer's alone - provisioning never writes it, so a reboot
+	// or a re-provision honours it - and never enables go-build-cache-size.timer for a VM whose setting is off.
+	t.Run("the machine-metrics switch", func(t *testing.T) {
+		t.Parallel()
+
+		code := strings.Join(limaProvisionCodeLines(t, template), "\n")
+
+		for _, installed := range []struct{ path, mode, why string }{
+			{
+				path: machineMetricsInstalled,
+				mode: "0755",
+				why:  "the switch the VM runs: installed from the workspace, an agent could change what the maintainer's command does",
+			},
+			{
+				path: machineMetricsInstalledTemplate,
+				mode: "0644",
+				why:  "the template the live configuration is rendered from: the live configuration is rewritten by the switch, so the file with hostmetrics in it has to be a root-owned copy of dev/otelcol.yaml",
+			},
+		} {
+			if !otelcolInstalls(code, installed.path, installed.mode) {
+				t.Errorf("%s's provisioning installs no %s root-owned with mode %s (`install -o root -g root -m %s ... %s`): %s (PR #768, PRD #646 M3)",
+					limaTemplateRepoPath, installed.path, installed.mode, installed.mode, installed.path, installed.why)
+			}
+		}
+
+		body, readErr := os.ReadFile(filepath.Join(moduleRoot, machineMetricsScriptPath))
+		switch {
+		case readErr != nil:
+			t.Errorf("%s does not exist yet: dev/lima.yaml installs a root-owned copy of it as %s (PR #768, PRD #646 M3): %v",
+				machineMetricsScriptPath, machineMetricsInstalled, readErr)
+		case !limaHereDocumentBodyThatIs(t, template, string(body)):
+			t.Errorf("%s embeds no heredoc that is %s byte for byte: the VM runs the root-owned copy, which no agent can write, and these tests run the file - so change both together (PR #768, PRD #646 M3)",
+				limaTemplateRepoPath, machineMetricsScriptPath)
+		}
+
+		for _, problem := range machineMetricsProvisioningProblems(t, template) {
+			t.Errorf("%s's provisioning: %s", limaTemplateRepoPath, problem)
+		}
+	})
+}
+
+// otelcolStagedAssignment matches the assignment of the variable that holds mktemp's unique name: the name the
+// install writes into and the move puts in place (PR #768, PRD #646 M3, fix round F3).
+var otelcolStagedAssignment = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)="?\$\(mktemp`)
+
+// assertLimaStagesTheLiveConfig pins how provisioning installs the live configuration (PR #768, PRD #646 M3, fix round
+// F3): mktemp creates a file of a unique name beside it, the install writes into that file - as `"${staged}"`, the
+// name mktemp returned - root-owned with mode 0644, and the move puts it in place. An install that names
+// `<live>.${staged##*.}` instead derives a second name from the first one's suffix: it writes a file the boot never
+// created, and the staged file the run cleans up is then not the file it wrote.
+func assertLimaStagesTheLiveConfig(t *testing.T, template string) {
+	t.Helper()
+
+	lines := limaProvisionShellLines(t, template, provisionScript{})
+
+	var (
+		staged   string
+		stagedAt = -1
+	)
+
+	for i, line := range lines {
+		if !strings.Contains(line, "mktemp") || !strings.Contains(line, "XXXXXX") || !strings.Contains(line, otelcolInstalledConfig) {
+			continue
+		}
+
+		match := otelcolStagedAssignment.FindStringSubmatch(line)
+		if match == nil {
+			t.Fatalf("%s stages the live configuration with %q, which this test cannot read a variable out of: the install and the move have to name the name mktemp returned (PR #768, PRD #646 M3, fix round F3)",
+				limaTemplateRepoPath, line)
+		}
+
+		if stagedAt >= 0 {
+			t.Fatalf("%s holds more than one line that stages the live configuration with mktemp (%q and %q), want exactly one: this test can no longer tell which one a boot installs (PR #768, PRD #646 M3, fix round F3)",
+				limaTemplateRepoPath, lines[stagedAt], line)
+		}
+
+		staged, stagedAt = match[1], i
+	}
+
+	if stagedAt < 0 {
+		t.Fatalf("%s stages the live configuration with no `mktemp %s.XXXXXX`: two overlapping writers - a boot, a make vm-machine-metrics, a make deck-restart - then write one shared file, and the slower one installs the other's unvalidated file (PR #768, PRD #646 M3, fix round F3)",
+			limaTemplateRepoPath, otelcolInstalledConfig)
+	}
+
+	name := `"${` + staged + `}"`
+
+	installAt := slices.IndexFunc(lines, func(line string) bool {
+		return slices.Contains(strings.Fields(line), "install") && machineMetricsNamesStaged(line, staged)
+	})
+	if installAt < 0 {
+		t.Fatalf("%s installs nothing into the file its mktemp created at line %d (%q): the staged file has to be the one written, or the cleanup of a failed or interrupted run removes a file the run never wrote (PR #768, PRD #646 M3, fix round F3)",
+			limaTemplateRepoPath, stagedAt+1, lines[stagedAt])
+	}
+
+	install := lines[installAt]
+	if !strings.Contains(install, name) {
+		t.Errorf("%s installs the live configuration with %q, which does not write into %s itself: naming another file derived from mktemp's name (`<live>.${%s##*.}`) writes a path the boot never created, so the cleanup of a failed or interrupted run removes a staged file that is not the one it wrote (PR #768, PRD #646 M3, fix round F3)\nline %d: %s",
+			limaTemplateRepoPath, install, name, staged, installAt+1, install)
+	}
+
+	fields := strings.Fields(install)
+
+	for _, flag := range []struct{ flag, value, why string }{
+		{flag: "-o", value: "root", why: "root's, so no agent or VM user replaces the live configuration the Collector runs"},
+		{flag: "-g", value: "root", why: "root's group, so the Collector's own account reads it and nobody else writes it"},
+		{flag: "-m", value: "0644", why: "world-readable, so the Collector reads it and no agent writes it"},
+	} {
+		if !otelcolFlagValue(fields, flag.flag, flag.value) {
+			t.Errorf("%s installs the live configuration with %q, which does not carry `%s %s`: the installed file has to be %s (PR #768, PRD #646 M3, fix round F3)",
+				limaTemplateRepoPath, install, flag.flag, flag.value, flag.why)
+		}
+	}
+
+	moveAt := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, "mv ") && machineMetricsNamesStaged(line, staged) && strings.Contains(line, otelcolInstalledConfig)
+	})
+	if moveAt < 0 {
+		t.Errorf("%s moves no file beside the live configuration into place with its mktemp'd name (%s): the staged file has to be moved into place, or the live configuration is never replaced (PR #768, PRD #646 M3, fix round F3)\nline %d: %s",
+			limaTemplateRepoPath, name, installAt+1, install)
+
+		return
+	}
+
+	if moveAt < installAt {
+		t.Errorf("%s moves the staged file into place at line %d, before it installs it at line %d: an empty file from mktemp then becomes the live configuration (PR #768, PRD #646 M3, fix round F3)\nline %d: %s\nline %d: %s",
+			limaTemplateRepoPath, moveAt+1, installAt+1, moveAt+1, lines[moveAt], installAt+1, install)
+	}
+}
+
+// machineMetricsNamesStaged reports whether a shell line names the variable that holds mktemp's unique name, as `$staged`
+// or as `${staged}` and its variants.
+func machineMetricsNamesStaged(line, staged string) bool {
+	return strings.Contains(line, "$"+staged) || strings.Contains(line, "${"+staged)
+}
+
+// otelcolUnitBody returns the body of the heredoc that is the otelcol.service unit - the one naming the unit's
+// sections and running the installed Collector - and whether dev/lima.yaml writes such a body.
+func otelcolUnitBody(t *testing.T, template string) (string, bool) {
+	t.Helper()
+
+	for _, body := range limaHereDocumentBodies(t, template) {
+		if strings.Contains(body, "[Unit]") && strings.Contains(body, "ExecStart=/usr/local/bin/otelcol-contrib --config "+otelcolInstalledConfig) {
+			return body, true
+		}
+	}
+
+	return "", false
+}
+
+// otelcolUnitSandboxProblems returns what the otelcol.service unit still hides from the hostmetrics receiver's
+// scrapers (PRD #646 M3.1, ADR 0053), one message per setting, and nothing when the scrapers can read what they
+// scrape:
+//
+//   - ProcSubset=pid shows the unit only its own processes in /proc and drops every system-wide file there:
+//     /proc/stat (cpu and processes), /proc/meminfo, /proc/loadavg, /proc/vmstat and /proc/swaps (paging),
+//     /proc/diskstats, /proc/net/dev and /proc/net/*. The cpu, memory, load, paging, disk, network and processes
+//     scrapers read those files through gopsutil, so each of them fails while it is set. `all` or no setting at all
+//     keeps them.
+//   - ProtectProc has to be `invisible`, which hides every other process's /proc entries: nothing the scrapers read
+//     is another process's, and `default`, `ptraceable` and `noaccess` leave those files readable, which is more
+//     than a process that holds the ingest key needs. invisible hides /proc/1's entry, the file gopsutil lists the
+//     machine's mounts from by default, so the unit overrides that path with HOST_PROC_MOUNTINFO, which gopsutil
+//     honors: /proc/self/mountinfo is the unit's own mount table and holds the root file system and the workspace
+//     mount all the same.
+//
+// The rest of the unit's sandbox stays as it is: the scrapers read files, not other processes' memory, so
+// NoNewPrivileges, ProtectSystem, ProtectHome, the dedicated user, the system-call filter and the address families
+// all hold.
+func otelcolUnitSandboxProblems(unit string) []string {
+	var (
+		problems []string
+
+		protectProc    string
+		protectProcSet bool
+
+		mountInfo    string
+		mountInfoSet bool
+	)
+
+	for _, line := range strings.Split(unit, "\n") {
+		setting, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+
+		switch strings.TrimSpace(setting) {
+		case "ProcSubset":
+			if subset := strings.TrimSpace(value); subset != "all" {
+				problems = append(problems, fmt.Sprintf("the unit sets ProcSubset=%s, which shows the Collector's own processes alone in /proc and hides the machine-wide files the hostmetrics scrapers read: /proc/stat (cpu and processes), /proc/meminfo, /proc/loadavg, /proc/vmstat and /proc/swaps (paging), /proc/diskstats, /proc/net/dev and /proc/net/*. The cpu, memory, load, paging, disk, network and processes scrapers fail while it is set, so M3.1's points never arrive (PRD #646 M3.1, ADR 0053)",
+					subset))
+			}
+		case "ProtectProc":
+			protectProc, protectProcSet = strings.TrimSpace(value), true
+		case "Environment":
+			for _, assignment := range strings.Fields(value) {
+				name, target, ok := strings.Cut(assignment, "=")
+				if !ok || name != otelcolUnitMountInfoVariable {
+					continue
+				}
+
+				mountInfo, mountInfoSet = target, true
+			}
+		}
+	}
+
+	switch {
+	case !protectProcSet:
+		problems = append(problems, "the unit sets no ProtectProc=invisible: the Collector runs as its own unprivileged account and reads the machine's files, not other processes' memory, so `invisible` is the hiding it needs and leaves the scrape reading nothing less (a process that holds the ingest key needs no view of another process's /proc entry; PRD #646 M3.1, ADR 0053)")
+	case protectProc != "invisible":
+		problems = append(problems,
+			fmt.Sprintf("the unit sets ProtectProc=%s, want invisible, which hides every other process's /proc entries: `default`, `ptraceable` and `noaccess` leave them readable, more than the scrapers need from a process that holds the ingest key. The filesystem scraper's mount table reaches the unit as Environment=%s=%s, the unit's own mount table, which holds the root file system and the workspace mount all the same (PRD #646 M3.1, ADR 0053)",
+				protectProc, otelcolUnitMountInfoVariable, otelcolUnitMountInfoPath))
+	}
+
+	switch {
+	case !mountInfoSet:
+		problems = append(problems, fmt.Sprintf("the unit sets no Environment=%s=%s: ProtectProc=invisible hides /proc/1's entry, the file gopsutil lists the machine's mounts from by default, so the filesystem scraper fails and the workspace's free space never arrives. %s is the variable gopsutil honors in its place, and the unit's own mount table holds the root file system and the workspace mount all the same (PRD #646 M3.1, ADR 0053)",
+			otelcolUnitMountInfoVariable, otelcolUnitMountInfoPath, otelcolUnitMountInfoVariable))
+	case mountInfo != otelcolUnitMountInfoPath:
+		problems = append(problems, fmt.Sprintf("the unit sets %s=%s, want %s: the unit's own mount table is the one file a process that may not read another process's /proc entry can still read, and it holds the root file system and the workspace mount all the same (PRD #646 M3.1, ADR 0053)",
+			otelcolUnitMountInfoVariable, mountInfo, otelcolUnitMountInfoPath))
+	}
+
+	return problems
+}
+
+// TestOtelcolUnitSandboxProblemsBites pins that the sandbox rule of M3.1 bites both ways: a unit that keeps the pid
+// subset, weakens the process-filesystem hiding or reads its mount table from the wrong file is a finding, and a unit
+// that shows the whole /proc, hides the other processes' entries and reads its own mount table is none.
+func TestOtelcolUnitSandboxProblemsBites(t *testing.T) {
+	t.Parallel()
+
+	// unit is the sandbox of otelcol.service as M3.1 needs it: the settings that stay, no pid subset, other
+	// processes' /proc entries hidden and the mount table read from the unit's own /proc/self.
+	const unit = "[Service]\n" +
+		"User=otelcol\n" +
+		"NoNewPrivileges=yes\n" +
+		"ProtectSystem=strict\n" +
+		"ProtectHome=yes\n" +
+		"SystemCallFilter=@system-service\n" +
+		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n" +
+		"UMask=0077\n" +
+		"ProtectProc=invisible\n" +
+		"Environment=" + otelcolUnitMountInfoVariable + "=" + otelcolUnitMountInfoPath + "\n"
+
+	cases := []struct {
+		name string
+		unit string
+		want string // the part of the finding the unit has to produce, and "" when it has to pass
+	}{
+		{
+			name: "the sandbox the scrapers can read through",
+			unit: unit,
+		},
+		{
+			name: "the whole /proc without a pid subset",
+			unit: unit + "ProcSubset=all\n",
+		},
+		{
+			name: "the pid subset is still set",
+			unit: unit + "ProcSubset=pid\n",
+			want: "/proc/stat (cpu and processes)",
+		},
+		{
+			name: "the process-filesystem hiding is the default",
+			unit: unit + "ProtectProc=default\n",
+			want: "ProtectProc=default",
+		},
+		{
+			name: "the process-filesystem hiding is noaccess",
+			unit: unit + "ProtectProc = noaccess\n",
+			want: "ProtectProc=noaccess",
+		},
+		{
+			name: "the process-filesystem hiding is ptraceable",
+			unit: unit + "ProtectProc=ptraceable\n",
+			want: "ProtectProc=ptraceable",
+		},
+		{
+			name: "no setting of the process-filesystem hiding at all",
+			unit: strings.Replace(unit, "ProtectProc=invisible\n", "", 1),
+			want: "no ProtectProc=invisible",
+		},
+		{
+			name: "no mount-table variable at all",
+			unit: strings.Replace(unit, "Environment="+otelcolUnitMountInfoVariable+"="+otelcolUnitMountInfoPath+"\n", "", 1),
+			want: otelcolUnitMountInfoVariable,
+		},
+		{
+			// ProtectProc=invisible hides PID 1's entry, so the default path /proc/1/mountinfo fails.
+			name: "the mount table read from PID 1's file",
+			unit: unit + "Environment=" + otelcolUnitMountInfoVariable + "=/proc/1/mountinfo\n",
+			want: otelcolUnitMountInfoVariable + "=/proc/1/mountinfo",
+		},
+		{
+			name: "the mount table read from the kernel's own mountinfo",
+			unit: unit + "Environment=" + otelcolUnitMountInfoVariable + "=/proc/self/mounts\n",
+			want: otelcolUnitMountInfoVariable + "=/proc/self/mounts",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := otelcolUnitSandboxProblems(tc.unit)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("otelcolUnitSandboxProblems reports %v for a unit whose /proc sandbox leaves the scrapers' files readable, so the rule refuses what M3.1 needs (PRD #646 M3.1, ADR 0053)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("otelcolUnitSandboxProblems holds no finding with %q for %s, so the rule that M3.1 exists for does not bite (PRD #646 M3.1, ADR 0053): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// TestLimaTemplateWritesTheWorkspaceMountDropIn pins provisioning's workspace mount drop-in (PRD #646 M3.1,
+// ADR 0053): on every boot it reads the VM's one virtiofs mount's target with findmnt, writes it into the
+// root-owned 0644 drop-in otelcol.service.d/workspace-mount.conf only when it is a single line of a plain path,
+// and removes the drop-in when there is none or more than one, so the filesystem scraper reads / alone. The block
+// never names the Collector's key file: the drop-in holds a path, and the key file stays its own one switch.
+func TestLimaTemplateWritesTheWorkspaceMountDropIn(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+	code := strings.Join(limaProvisionCodeLines(t, template), "\n")
+
+	for _, problem := range otelcolWorkspaceDropinProblems(code) {
+		t.Errorf("%s's provisioning: %s", limaTemplateRepoPath, problem)
+	}
+}
+
+// otelcolWorkspaceDropinProblems returns what the provisioning block that writes the workspace mount's drop-in is
+// missing (PRD #646 M3.1, ADR 0053), one message per missing part, and nothing when the block writes and removes
+// the drop-in as the milestone asks. The block is the provisioning from its findmnt read to the line that enables
+// otelcol.service: the rest of the step installs the Collector and reads its key file, which is no part of it.
+func otelcolWorkspaceDropinProblems(code string) []string {
+	anchor := strings.Index(code, "findmnt")
+	if anchor < 0 {
+		return []string{"no provisioning line runs findmnt, so nothing reads the VM's virtiofs workspace mount and the hostmetrics filesystem scraper's mount point is never set (PRD #646 M3.1, ADR 0053)"}
+	}
+
+	block := code[anchor:]
+
+	if end := strings.Index(block, "systemctl enable otelcol.service"); end >= 0 {
+		block = block[:end]
+	}
+
+	lines := strings.Split(block, "\n")
+
+	var problems []string
+
+	if !otelcolFindmntVirtiofs.MatchString(block) {
+		problems = append(problems, "the block does not read the VM's one virtiofs mount with `findmnt -rn -t virtiofs -o TARGET`, so the drop-in's value comes from something other than the workspace mount of make vm-up (a configuration file, a guessed path or another file system's mount)")
+	}
+
+	if !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, "workspace_dropin=") && strings.Contains(line, otelcolWorkspaceDropinPath)
+	}) {
+		problems = append(problems, fmt.Sprintf("the block sets no workspace_dropin=%s, the drop-in of the unit that carries the mount point to the filesystem scraper", otelcolWorkspaceDropinPath))
+	}
+
+	if !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.Contains(line, "Environment=SHIFT2EU_WORKSPACE_MOUNT=") && strings.Contains(line, `"${workspace_mount}"`)
+	}) {
+		problems = append(problems, "the drop-in's `[Service]` sets no `Environment=SHIFT2EU_WORKSPACE_MOUNT=${workspace_mount}`, so dev/otelcol.yaml's ${env:SHIFT2EU_WORKSPACE_MOUNT} reference resolves to an empty mount point and the scraper reads / alone")
+	}
+
+	if !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.Contains(line, "install ") && strings.Contains(line, "workspace-mount.conf") &&
+			strings.Contains(line, "-o root -g root") && strings.Contains(line, "-m 0644")
+	}) {
+		problems = append(problems, "no `install` writes the drop-in root-owned with mode 0644, so the VM user - and so every agent it runs - could change the mount point the Collector reads")
+	}
+
+	if !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.Contains(line, "grep -c ''") && strings.Contains(line, "= 1")
+	}) {
+		problems = append(problems, "the block does not count findmnt's output and require exactly one line, so several virtiofs mounts (or none) would still be written into the drop-in")
+	}
+
+	if !strings.Contains(block, "grep -Eqx") || !strings.Contains(block, "/[A-Za-z0-9._/-]+") {
+		problems = append(problems, "the block does not hold the target to a plain path with `grep -Eqx '/[A-Za-z0-9._/-]+'`, so a path with a space, a quote or a newline would reach the unit's environment and could break it")
+	}
+
+	// A workspace mount under a home directory never reaches the unit: ProtectHome=yes hides /home, /root and
+	// /run/user, so the mount point would resolve to nothing and the scraper would read no workspace file system.
+	// The block refuses such a target as it refuses no or several mounts (its else branch removes the drop-in).
+	if !strings.Contains(block, otelcolWorkspaceProtectedTrees) {
+		problems = append(problems, "the block accepts a workspace mount under /home, /root or /run/user: ProtectHome=yes hides those trees from the unit, so the scraper's mount point resolves to nothing and the workspace's free space never arrives. The block refuses such a target as it refuses no or several mounts, by `"+otelcolWorkspaceProtectedTrees+"` (PRD #646 M3.1, ADR 0053)")
+	}
+
+	// A target with a `.` or `..` segment names no mount point as it is written: the kernel resolves it, so the
+	// drop-in would carry a path the workspace mount's own does not spell, and the scraper's mount point would
+	// match no mount as surely as an empty one. The block refuses such a target as it refuses no or several
+	// mounts, so the else branch removes the drop-in.
+	if !strings.Contains(block, otelcolWorkspaceDotSegment) {
+		problems = append(problems, "the block accepts a workspace mount whose target holds a `.` or `..` segment: the kernel resolves such a path, so the drop-in names a mount point the workspace mount's own path does not spell and the filesystem scraper reads no workspace file system. The block refuses such a target as it refuses no or several mounts, by `"+otelcolWorkspaceDotSegment+"` (PRD #646 M3.1, ADR 0053)")
+	}
+
+	if _, branch, found := strings.Cut(block, "cmp -s"); !found {
+		problems = append(problems, "the block writes the drop-in on every boot without comparing it to the installed copy first, so each boot rewrites the file and reloads systemd although nothing changed")
+	} else {
+		writeBranch := otelcolBeforeElse(branch)
+
+		if !strings.Contains(writeBranch, "systemctl daemon-reload") {
+			problems = append(problems, "the branch that writes the drop-in never runs `systemctl daemon-reload`, so systemd keeps the unit it read before the drop-in changed")
+		}
+	}
+
+	// A change to the drop-in reaches a running Collector through the telemetry switch, which restarts it after
+	// validating the configuration on every provision. The step's own `otelcol-contrib validate` line runs after
+	// this block, so a restart here starts a running Collector on a configuration this boot has not validated,
+	// and under `set -e` a failing try-restart aborts the rest of the system step (its enable line, its validate
+	// and every tool after it).
+	for _, verb := range []string{"try-restart", "restart", "start"} {
+		if !otelcolCollectorStart(verb).MatchString(block) {
+			continue
+		}
+
+		problems = append(problems, "the block runs `systemctl "+verb+" otelcol.service`: the drop-in's change reaches the unit by `systemctl daemon-reload` alone, since the step's own `otelcol-contrib validate` line runs after this block and the telemetry switch restarts the Collector after validate on every provision - a restart or a start here runs the Collector on a configuration this boot has not validated, and under `set -e` a failing try-restart aborts the rest of the step (PRD #646 M3.1, ADR 0053)")
+	}
+
+	if !slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "rm -f") }) {
+		problems = append(problems, "the block removes no drop-in when there is not exactly one virtiofs mount with a plain path, so an earlier boot's path stays in the unit and the scraper fails on a mount point the VM no longer has")
+	} else {
+		_, removal, found := strings.Cut(block, "\nelse")
+		if !found {
+			problems = append(problems, "the block removes the drop-in in no branch of its own, so a boot with no virtiofs mount leaves an earlier boot's path in the unit")
+		} else {
+			// The removal names the drop-in by the variable it set, as the write branch does: a path spelled out
+			// here is a second place the drop-in's own path is written, and the two can drift apart.
+			if !strings.Contains(removal, `rm -f "${workspace_dropin}"`) {
+				problems = append(problems, "the branch that removes the drop-in removes it by spelling its path out instead of `rm -f \"${workspace_dropin}\"`, so the drop-in's path is written twice and the two copies can drift apart")
+			}
+
+			// A removal is a change of the unit as a write is: without a reload systemd keeps the mount point the
+			// drop-in named until something else reloads it.
+			if !strings.Contains(removal, "systemctl daemon-reload") {
+				problems = append(problems, "the branch that removes the drop-in never runs `systemctl daemon-reload`, so systemd keeps the mount point the removed drop-in named and the scraper fails on a file system the VM no longer mounts")
+			}
+		}
+
+	}
+
+	for _, secret := range []string{otelcolKeyFilePath, "HONEYCOMB_API_KEY"} {
+		if strings.Contains(block, secret) {
+			problems = append(problems, fmt.Sprintf("the block names %s: the drop-in holds the workspace mount's path alone, the key file is the Collector's one switch and no agent may read or write it (PRD #646 decisions 4 and 5)", secret))
+		}
+	}
+
+	return problems
+}
+
+// otelcolWorkspaceDropinBlock is the provisioning block of dev/lima.yaml that writes the workspace mount's
+// drop-in, line for line as the template writes it: the bite rows break it one part at a time.
+const otelcolWorkspaceDropinBlock = `workspace_mount="$(findmnt -rn -t virtiofs -o TARGET 2>/dev/null || true)"
+workspace_dropin=/etc/systemd/system/otelcol.service.d/workspace-mount.conf
+if [ "$(printf '%s' "${workspace_mount}" | grep -c '')" = 1 ] &&
+  printf '%s\n' "${workspace_mount}" | grep -Eqx '/[A-Za-z0-9._/-]+' &&
+  ! printf '%s\n' "${workspace_mount}" | grep -Eq '(^|/)\.\.?(/|$)' &&
+  ! printf '%s\n' "${workspace_mount}" | grep -Eq '^/(home|root|run/user)/'; then
+  printf '[Service]\nEnvironment=SHIFT2EU_WORKSPACE_MOUNT=%s\n' "${workspace_mount}" >"${tmp}/workspace-mount.conf"
+  if ! cmp -s "${tmp}/workspace-mount.conf" "${workspace_dropin}"; then
+    install -d -o root -g root -m 0755 /etc/systemd/system/otelcol.service.d
+    install -o root -g root -m 0644 "${tmp}/workspace-mount.conf" "${workspace_dropin}.new"
+    mv -f "${workspace_dropin}.new" "${workspace_dropin}"
+    systemctl daemon-reload
+  fi
+else
+  echo >&2 "otelcol: found no single virtiofs workspace mount with a plain path outside the home directories; the hostmetrics filesystem scraper reads / alone"
+  if [ -e "${workspace_dropin}" ]; then
+    rm -f "${workspace_dropin}"
+    systemctl daemon-reload
+  fi
+fi
+systemctl enable otelcol.service
+`
+
+// TestOtelcolWorkspaceDropinProblemsBites pins that the drop-in rule bites: every part M3.1 asks for - the
+// findmnt read, the drop-in's path, the environment line, root ownership with mode 0644, the single line, the
+// plain-path and dot-segment checks, the compare, the reload and the removal - is one row that breaks it, and the
+// block as the template should write it passes. The rows that write a restart or a start of the Collector into a
+// branch pin that the block runs none: a change of the drop-in reaches the unit by the reload alone, and the
+// telemetry switch restarts the Collector after validate on every provision (PRD #646 M3.1, ADR 0053).
+func TestOtelcolWorkspaceDropinProblemsBites(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		from string // the fragment of the block the row replaces, empty for the block as it is
+		to   string // what the row writes instead
+		want string // the part of the finding the row has to produce, and "" when it has to pass
+	}{
+		{
+			name: "the block as dev/lima.yaml writes it",
+		},
+		{
+			name: "no findmnt read at all",
+			from: `workspace_mount="$(findmnt -rn -t virtiofs -o TARGET 2>/dev/null || true)"`,
+			to:   `workspace_mount="/mnt/lima-shift2eu"`,
+			want: "runs findmnt",
+		},
+		{
+			name: "another file system's mount is read",
+			from: "findmnt -rn -t virtiofs -o TARGET",
+			to:   "findmnt -rn -t ext4 -o TARGET",
+			want: "virtiofs mount",
+		},
+		{
+			name: "the drop-in is written elsewhere",
+			from: "workspace_dropin=/etc/systemd/system/otelcol.service.d/workspace-mount.conf",
+			to:   "workspace_dropin=/etc/systemd/system/otelcol.service.d/mount.conf",
+			want: otelcolWorkspaceDropinPath,
+		},
+		{
+			name: "the environment line names another variable",
+			from: "Environment=SHIFT2EU_WORKSPACE_MOUNT=%s",
+			to:   "Environment=SHIFT2EU_WORKSPACE=%s",
+			want: "SHIFT2EU_WORKSPACE_MOUNT",
+		},
+		{
+			name: "the drop-in is not root-owned",
+			from: `install -o root -g root -m 0644 "${tmp}/workspace-mount.conf"`,
+			to:   `install -m 0644 "${tmp}/workspace-mount.conf"`,
+			want: "root-owned with mode 0644",
+		},
+		{
+			name: "the drop-in is world-writable",
+			from: `install -o root -g root -m 0644 "${tmp}/workspace-mount.conf"`,
+			to:   `install -o root -g root -m 0666 "${tmp}/workspace-mount.conf"`,
+			want: "root-owned with mode 0644",
+		},
+		{
+			name: "the lines are not counted",
+			from: "grep -c ''",
+			to:   "grep -c 'x'",
+			want: "exactly one line",
+		},
+		{
+			name: "any number of lines is accepted",
+			from: "= 1 ]",
+			to:   "-ge 1 ]",
+			want: "exactly one line",
+		},
+		{
+			name: "the path is not held to a plain character class",
+			from: `/[A-Za-z0-9._/-]+`,
+			to:   `/.*`,
+			want: "plain path",
+		},
+		{
+			name: "the drop-in is rewritten on every boot",
+			from: `if ! cmp -s "${tmp}/workspace-mount.conf" "${workspace_dropin}"; then`,
+			to:   "if true; then",
+			want: "without comparing it",
+		},
+		{
+			name: "systemd is never told to reload",
+			from: "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload",
+			to:   "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl restart otelcol.service",
+			want: "never runs `systemctl daemon-reload`",
+		},
+		{
+			// The step's own validate line runs after this block: a try-restart here runs a running Collector on
+			// a configuration nothing has checked yet.
+			name: "the branch that writes the drop-in restarts the Collector before validate",
+			from: "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload\n",
+			to:   "    mv -f \"${workspace_dropin}.new\" \"${workspace_dropin}\"\n    systemctl daemon-reload\n    systemctl try-restart otelcol.service\n",
+			want: "systemctl try-restart otelcol.service",
+		},
+		{
+			name: "the branch that removes the drop-in restarts the Collector",
+			from: "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload\n",
+			to:   "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload\n    systemctl try-restart otelcol.service\n",
+			want: "systemctl try-restart otelcol.service",
+		},
+		{
+			name: "a plain restart of the Collector on change",
+			from: "    systemctl daemon-reload\n  fi\nelse",
+			to:   "    systemctl daemon-reload\n    systemctl restart otelcol.service\n  fi\nelse",
+			want: "systemctl restart otelcol.service",
+		},
+		{
+			// A plain start starts a Collector that is not running, which is what the key file's switch decides.
+			name: "the Collector started on change",
+			from: "    systemctl daemon-reload\n  fi\nelse",
+			to:   "    systemctl daemon-reload\n    systemctl start otelcol.service\n  fi\nelse",
+			want: "systemctl start otelcol.service",
+		},
+		{
+			name: "the branch that removes the drop-in never tells systemd to reload",
+			from: "    rm -f \"${workspace_dropin}\"\n    systemctl daemon-reload",
+			to:   "    rm -f \"${workspace_dropin}\"",
+			want: "the branch that removes the drop-in never runs",
+		},
+		{
+			// A `.` or `..` segment names no mount point as it is written: the kernel resolves the path, so the
+			// drop-in would hold a mount point the workspace mount's own path does not spell.
+			name: "a target with a dot segment is accepted",
+			from: " &&\n  " + otelcolWorkspaceDotSegment,
+			to:   "",
+			want: "`.` or `..` segment",
+		},
+		{
+			name: "the removal spells the drop-in's path out",
+			from: `rm -f "${workspace_dropin}"`,
+			to:   "rm -f " + otelcolWorkspaceDropinPath,
+			want: "spelling its path out",
+		},
+		{
+			// ProtectHome=yes hides /home, /root and /run/user from the unit, so a workspace mount there is no
+			// mount point the scraper can read.
+			name: "a workspace mount under a home directory is accepted",
+			from: " &&\n  ! printf '%s\\n' \"${workspace_mount}\" | grep -Eq '^/(home|root|run/user)/'",
+			to:   "",
+			want: "ProtectHome=yes",
+		},
+		{
+			name: "the drop-in is never removed",
+			from: `rm -f "${workspace_dropin}"`,
+			to:   "true",
+			want: "removes no drop-in",
+		},
+		{
+			name: "the block names the Collector's key file",
+			from: "systemctl enable otelcol.service",
+			to:   "EnvironmentFile=" + otelcolKeyFilePath + "\nsystemctl enable otelcol.service",
+			want: "names " + otelcolKeyFilePath,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			block := otelcolWorkspaceDropinBlock
+
+			if tc.from != "" {
+				if !strings.Contains(block, tc.from) {
+					t.Fatalf("the block the bite rows break holds no %q, so this row breaks nothing and pins nothing (PRD #646 M3.1)", tc.from)
+				}
+
+				block = strings.Replace(block, tc.from, tc.to, 1)
+			}
+
+			problems := otelcolWorkspaceDropinProblems(block)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("otelcolWorkspaceDropinProblems reports %v for the block that writes and removes the drop-in as M3.1 asks, so the rule refuses a correct provisioning (PRD #646 M3.1, ADR 0053)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("otelcolWorkspaceDropinProblems holds no finding with %q for %s, so the rule that part exists for does not bite (PRD #646 M3.1, ADR 0053): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// otelcolWorkspaceDotSegment is the check that refuses a workspace mount's target holding a `.` or `..` segment,
+// which names no mount point as it is spelled: a target that passes it reaches the drop-in, one that fails it
+// reaches the block's else branch, which removes the drop-in (PRD #646 M3.1, ADR 0053).
+const otelcolWorkspaceDotSegment = `! printf '%s\n' "${workspace_mount}" | grep -Eq '(^|/)\.\.?(/|$)'`
+
+// otelcolCollectorStart matches the block starting or restarting the Collector itself, whichever verb it uses:
+// the drop-in's change reaches a running Collector through the telemetry switch, which restarts it after
+// validating the configuration on every provision, and the step's own validate line runs after the block
+// (PRD #646 M3.1, ADR 0053).
+func otelcolCollectorStart(verb string) *regexp.Regexp {
+	return regexp.MustCompile(`systemctl[ \t]+` + regexp.QuoteMeta(verb) + `[ \t]+otelcol\.service`)
+}
+
+// otelcolWorkspaceProtectedTrees is the condition that keeps a findmnt target under a home directory out of the
+// drop-in: ProtectHome=yes hides /home, /root and /run/user from the unit, so a mount point there resolves to
+// nothing and the scraper reads no workspace file system (PRD #646 M3.1, ADR 0053).
+const otelcolWorkspaceProtectedTrees = `! printf '%s\n' "${workspace_mount}" | grep -Eq '^/(home|root|run/user)/'`
+
+// otelcolBeforeElse returns the part of one shell if-branch that runs before its `else`, so a check on a branch
+// does not read what the other one does: the whole block from the branch's start to its first `\nelse`.
+func otelcolBeforeElse(branch string) string {
+	if end := strings.Index(branch, "\nelse"); end >= 0 {
+		return branch[:end]
+	}
+
+	return branch
 }
 
 // limaPortForward is one entry of dev/lima.yaml's top-level portForwards: list.
@@ -675,6 +1406,104 @@ func otelcolWritesKeyFile(line string) bool {
 	}
 
 	return false
+}
+
+// TestDevEnvironmentShowsTheFilesystemQuery pins PRD #646 M3.2 in the runbook: the Observability section of
+// docs/dev-environment.md holds the query that shows the free space of the root file system over time and the Go
+// build cache's share of the disk, so the maintainer can tell from Honeycomb whether the disk is what blocks a run.
+// The section has to name the metric the filesystem scraper sends, the mount point of the root file system and the
+// cache, whichever way the query spells them.
+func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
+	t.Parallel()
+
+	section := otelcolMarkdownSection(t, readRepoFile(t, devEnvironmentDocPath), "## Observability")
+
+	for _, want := range []struct {
+		name      string
+		fragments []string
+		why       string
+	}{
+		{
+			name:      "the filesystem metric",
+			fragments: []string{"system.filesystem.usage"},
+			why:       "the hostmetrics filesystem scraper sends it, and no other point holds the free space of a file system (PRD #646 M3.1)",
+		},
+		{
+			name:      "the root file system",
+			fragments: []string{"mountpoint", "/"},
+			why:       "the query has to name the mount point of the root file system, whose free space M3.2 asks for, on one line with the attribute it filters (PRD #646 M3.2)",
+		},
+		{
+			name:      "the free space",
+			fragments: []string{"state", "free"},
+			why:       "system.filesystem.usage counts the bytes a file system holds by state, and the free space is its state=free point (PRD #646 M3.2)",
+		},
+		{
+			name:      "the Go build cache's size point",
+			fragments: []string{otelcolGoBuildCacheMetric},
+			why:       "the cache is what fills the VM's disk between two agent runs, and M3.2 asks for its size over time beside the root file system's free space: the size point is its own metric now, not a step the cache's growth leaves in `free` (PRD #646 M3.2)",
+		},
+	} {
+		t.Run(want.name, func(t *testing.T) {
+			t.Parallel()
+
+			if !otelcolLineHolds(section, want.fragments...) {
+				t.Errorf("the Observability section of %s holds no line with %s: %s (PRD #646 M3.2)",
+					devEnvironmentDocPath, strings.Join(want.fragments, " and "), want.why)
+			}
+		})
+	}
+
+	// The cache's size is its own point now, so no line may still defer it to a later signal: a runbook that says so
+	// sends a maintainer to a query the section itself calls useless.
+	t.Run("no line defers the cache's size to a later signal", func(t *testing.T) {
+		t.Parallel()
+
+		for _, deferred := range []string{"further signal", "later milestone"} {
+			if otelcolLineHolds(section, deferred) {
+				t.Errorf("the Observability section of %s holds a line with %q: the Go build cache's size is %s, one gauge of its own over time, so the section names that point instead of deferring the cache's share to a later signal (PRD #646 M3.2)",
+					devEnvironmentDocPath, deferred, otelcolGoBuildCacheMetric)
+			}
+		}
+	})
+}
+
+// otelcolMarkdownSection returns one level-two section of a Markdown document - its heading's line to the next
+// level-two heading - and fails the test when the document has no such heading.
+func otelcolMarkdownSection(t *testing.T, document, heading string) string {
+	t.Helper()
+
+	lines := strings.Split(document, "\n")
+
+	start := slices.Index(lines, heading)
+	if start < 0 {
+		t.Fatalf("the document holds no %q heading, so this test cannot pin what the section says (PRD #646 M3.2)", heading)
+	}
+
+	end := len(lines)
+
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "## ") {
+			end = i
+
+			break
+		}
+	}
+
+	return strings.Join(lines[start:end], "\n")
+}
+
+// otelcolLineHolds reports whether one line of text holds every fragment.
+func otelcolLineHolds(text string, fragments ...string) bool {
+	return slices.ContainsFunc(strings.Split(text, "\n"), func(line string) bool {
+		for _, fragment := range fragments {
+			if !strings.Contains(line, fragment) {
+				return false
+			}
+		}
+
+		return true
+	})
 }
 
 // TestClaudeMdRuleThreeNamesTheCollectorsKeyFile pins CLAUDE.md's rule 3 next to the deny rules (PRD #646

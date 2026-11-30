@@ -118,6 +118,13 @@ export TEST_BROWSER_CLI
 DECK_TELEMETRY_SWITCH ?= /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
 override DECK_TELEMETRY_SWITCH := $(value DECK_TELEMETRY_SWITCH)
 
+# The machine metrics' setting make vm-machine-metrics applies in the VM (PRD #646 milestone 3): on, off, or empty
+# to show it. Read raw in this first block for DECK_TELEMETRY_SWITCH's reason: a command-line value is otherwise
+# a recursive variable make expands, so a $(shell ...) in it would run. Not exported; the target refuses every
+# other value before its limactl call.
+MACHINE_METRICS ?=
+override MACHINE_METRICS := $(value MACHINE_METRICS)
+
 # The Go toolchain every go command make runs builds with (issue #347, docs/adr/0035): go.mod's exact go line
 # is the pin, and GOTOOLCHAIN=go<go line> makes the go command run exactly that release, the one on PATH when
 # it is that release, never a newer local Go (a go line alone admits any newer one). When the local Go is not
@@ -196,7 +203,7 @@ REPO_ROOT := $(patsubst %/.git,%,$(shell git rev-parse --path-format=absolute --
 # worktree, git-hooks, ...) is the agents', runs in the workspace inside the VM and never reads these.
 HOST_TARGETS := agents-token agents-token-refresh agents-token-refresh-start agents-token-refresh-install \
 	agents-token-refresh-uninstall deck deck-restart gate-check vm-agents-token-ssh vm-agents-token-ssh-uninstall \
-	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-notify vm-notify-key vm-pi-tester vm-init vm-shell vm-stop vm-telemetry-key vm-up
+	vm-boot-install vm-boot-uninstall vm-claude-settings vm-create vm-delete vm-env vm-env-check vm-gh-wrapper vm-notify vm-notify-key vm-pi-tester vm-init vm-machine-metrics vm-shell vm-stop vm-telemetry-key vm-up
 HOST_WORKSPACE_REPO := $(abspath $(WORKSPACE_REPO))
 HOST_WORKSPACE      := $(patsubst %/,%,$(dir $(HOST_WORKSPACE_REPO)))
 HOST_REPO_NAME      := $(notdir $(HOST_WORKSPACE_REPO))
@@ -2109,6 +2116,22 @@ vm-telemetry-key: ## Copy HONEYCOMB_API_KEY from your shell into the Collector's
 	printf 'HONEYCOMB_API_KEY=%s\n' "$$key" | $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" \
 		sh -c '$(VM_TELEMETRY_KEY_SCRIPT)' || exit 1; \
 	echo "vm-telemetry-key: HONEYCOMB_API_KEY written to /etc/shift2eu/otelcol.env in the VM (root:otelcol, mode 0640, value not shown); run make deck-restart to start the Collector and point the deck at it"
+
+# The VM's machine metrics, on their own (PRD #646 milestone 3, ADR 0053): the Collector's hostmetrics receiver
+# and go-build-cache-size.timer. make vm-machine-metrics shows the setting; MACHINE_METRICS=off removes the
+# receiver from the Collector's metrics pipeline and stops the timer, MACHINE_METRICS=on brings both back; the
+# rest of the telemetry keeps flowing. It runs the installed, root-owned copy of dev/machine-metrics.sh in the VM
+# as the VM user, which records the setting in /etc/shift2eu/machine-metrics (default on), so it survives a reboot,
+# a re-provision and make deck-restart. MACHINE_METRICS_VALID is non-empty for exactly on, off or the empty value:
+# x<value>x is one word and one of xonx, xoffx and xx. Any other value is refused with make code, like
+# $(LIMA_INSTANCE_CHECK), before the recipe's limactl call; the path and the value reach the VM's sh as the
+# script's arguments, never as text in it.
+MACHINE_METRICS_VALID = $(and $(filter xonx xoffx xx,x$(MACHINE_METRICS)x),$(if $(word 2,x$(MACHINE_METRICS)x),,ok))
+.PHONY: vm-machine-metrics
+vm-machine-metrics: ## Show the VM's machine metrics setting, or switch them with MACHINE_METRICS=on or off (hostmetrics and go-build-cache-size.timer)
+	$(LIMA_INSTANCE_CHECK)
+	$(if $(MACHINE_METRICS_VALID),,$(error vm-machine-metrics: MACHINE_METRICS must be on or off (or empty to show the setting); nothing was changed))
+	$(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" sh -c 'if [ -f "$$1" ] && [ -x "$$1" ]; then exec "$$1" "$$2"; fi; echo "vm-machine-metrics: $$1 is not installed in the VM, which was created before it; rebuild the VM (make vm-delete vm-create) from a host clone on main" >&2; exit 1' sh /usr/local/lib/shift2eu/telemetry/machine-metrics.sh $(if $(MACHINE_METRICS),$(MACHINE_METRICS),status)
 
 # The VM side of the account mode (ADR 0031, update of 2026-11-19, 4): make vm-agents-token-ssh lets the
 # account's SSH key run one root-owned writer in the VM and nothing else, and pins the VM's host key for the
