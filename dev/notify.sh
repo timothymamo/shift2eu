@@ -203,7 +203,7 @@ rewrite_queue() {
 
 # refuse <reason> prints the refusal, which never holds the text, and exits 2.
 refuse() {
-  echo "${me}: refused: $1; nothing queued, the text is not shown" >&2
+  echo "${me}: refused: $1; nothing changed, the text is not shown" >&2
   exit 2
 }
 
