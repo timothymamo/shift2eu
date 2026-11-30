@@ -3865,8 +3865,13 @@ systemctl --user start go-build-cache-size.service && systemctl --user is-failed
    configuration, restarts otelcol (with the key file) and checks it still runs, and touches the timer last; a
    step that fails exits 1 with one line saying what did apply, and running the command again converges. With
    the setting off and a `dev/otelcol.yaml` whose metrics pipeline line no longer reads
-   `"receivers": ["otlp", "hostmetrics"],`, a boot keeps the previous live configuration and warns, and the
-   telemetry switch refuses until the line is back. A VM created before this command has no
+   `"receivers": ["otlp", "hostmetrics"],`, a boot keeps the previous live configuration and warns (or, with
+   none yet, says there is no live configuration and validates nothing), and the telemetry switch refuses until
+   the line is back. The command, `make deck-restart` and a boot take one lock, `/etc/shift2eu/otelcol.lock`,
+   so they never write the setting and the live configuration at once: one that waits more than 30 seconds
+   (`SHIFT2EU_OTELCOL_LOCK_WAIT`) says `another run holds /etc/shift2eu/otelcol.lock (...); nothing was changed` and
+   exits 1; run it again when the other is done. A VM provisioned before the lock has no lock file: the
+   command warns in one line and goes on without it. A VM created before this command has no
    `machine-metrics.sh`: rebuild it (`make vm-delete vm-create`).
 
 ```sh

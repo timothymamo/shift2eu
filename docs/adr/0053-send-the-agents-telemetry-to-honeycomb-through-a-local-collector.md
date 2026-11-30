@@ -349,9 +349,33 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   saying what the maintainer asked for, every later writer converges on it, and the run says what did apply.
   Every writer stages a root-owned file under a unique name in its folder (`mktemp`) and moves it into place,
   never at a fixed `.new` name two overlapping runs (a `make vm-machine-metrics` during `make deck-restart` or a
-  boot) would share. With the setting off, a template the render cannot change installs nothing anywhere:
-  provisioning keeps the previous live configuration and warns, and the telemetry switch refuses and leaves
-  telemetry off, so no writer sends the machine metrics against an off setting.
+  boot) would share; the install writes into the file `mktemp` created, by the name it returned, and the scripts
+  keep that name in a variable their EXIT, INT and TERM trap removes through `sudo rm -f` while it is set, so
+  neither a failed nor an interrupted run leaves a staged file. With the setting off, a template the render
+  cannot change installs nothing anywhere: provisioning keeps the previous live configuration and warns (with
+  none yet, it says there is no live configuration and runs no validate on the missing file), and the telemetry
+  switch refuses and leaves telemetry off, so no writer sends the machine metrics against an off setting.
+
+  Unique staged names alone still let two writers interleave: an overlapping `make deck-restart` and
+  `make vm-machine-metrics MACHINE_METRICS=off` can each render, then install in the other order, and end with
+  the setting off and a live configuration that sends the machine metrics. So the three writers take one
+  advisory lock around read-setting, render, validate, install and restart: util-linux's `flock(1)` on
+  `/etc/shift2eu/otelcol.lock`, held on file descriptor 9 until the run ends (the provisioning's subshell, the
+  whole telemetry switch, the machine-metrics switch's `on` and `off`). Provisioning creates the file once,
+  `root:root` and `0644`, and never re-creates it while it exists, since a new inode would be a second lock beside
+  a run holding the first. Root-owned, because the lock file is what the serialisation is taken on: a file the VM
+  user (and so every agent) could replace or remove would let any of them take the writers' lock away; 0644 and a
+  read-only descriptor, because `flock(2)` takes an exclusive lock on any open descriptor, so the VM user's
+  scripts need to read the file and nothing more, and nobody but root writes it. It lives in `/etc/shift2eu`,
+  beside the files it guards, rather than in `/run` (gone at every reboot, so the lock would need re-creating
+  before every writer) or the VM user's home (writable by every agent). The scripts wait at most
+  `SHIFT2EU_OTELCOL_LOCK_WAIT` seconds (default 30, a whole number, else exit 2) and then exit 1 with one line,
+  `another run holds <lock> (...); nothing was changed`, before they write or ask systemd for anything, not even the
+  stop the telemetry switch's other failures run, which would stop the Collector the lock holder is restarting;
+  provisioning, root and unattended, waits 120 seconds and then fails the step the same way. A VM provisioned
+  before the lock existed has no lock file: the scripts warn in one line naming it and go on without the lock,
+  rather than refuse every run until a re-provision, because such a VM ran without the lock until now and the
+  next provisioning creates it. `SHIFT2EU_OTELCOL_LOCK` moves the path for the tests.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.

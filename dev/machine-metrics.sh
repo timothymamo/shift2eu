@@ -21,17 +21,28 @@
 #           configuration validate refuses changes nothing - no setting, no configuration, no timer, no
 #           restart - and says so; a later step that fails says what did apply and exits 1.
 #
+# on and off hold the Collector's lock /etc/shift2eu/otelcol.lock (root:root, 0644, created by provisioning) from
+# before the render to the end, with util-linux's flock(1) on a read-only descriptor: the telemetry switch and the
+# provisioning's live-config block take the same lock, so overlapping runs never interleave their render, install
+# and restart (the last writer would win, and the setting could say off while the live configuration sends the
+# machine metrics). A run that cannot take it within SHIFT2EU_OTELCOL_LOCK_WAIT seconds says another run holds it,
+# changes nothing and exits 1; a VM provisioned before the lock file existed has none, and the run says so in one
+# line and goes on without it. A staged file (see install_staged) is removed by the run's EXIT, INT and TERM trap
+# too, so an interrupted run leaves none behind.
+#
 # The setting persists: provisioning (dev/lima.yaml) and the telemetry switch read it and never write it, so a
 # reboot, a re-provision and make deck-restart keep it. The script only tests that the key file exists; it never
 # reads it.
 #
-# Six variables move its paths and its wait, for the tests (test/devenv/machinemetrics_test.go):
+# Eight variables move its paths and its waits, for the tests (test/devenv/machinemetrics_test.go):
 #   SHIFT2EU_MACHINE_METRICS_SETTING  the setting (default /etc/shift2eu/machine-metrics)
 #   SHIFT2EU_OTELCOL_TEMPLATE         the full configuration (default /usr/local/lib/shift2eu/telemetry/otelcol.yaml)
 #   SHIFT2EU_OTELCOL_CONFIG           the live configuration (default /etc/shift2eu/otelcol.yaml)
 #   SHIFT2EU_OTELCOL_BIN              the Collector's binary (default /usr/local/bin/otelcol-contrib)
 #   SHIFT2EU_OTELCOL_ENV              the key file (default /etc/shift2eu/otelcol.env)
 #   SHIFT2EU_OTELCOL_WAIT             seconds to wait after the restart before asking systemd (default 3, 0 = no wait)
+#   SHIFT2EU_OTELCOL_LOCK             the lock the writers of the live configuration share (default /etc/shift2eu/otelcol.lock)
+#   SHIFT2EU_OTELCOL_LOCK_WAIT        seconds to wait for that lock (default 30, 0 = do not wait)
 set -eu
 
 setting_file="${SHIFT2EU_MACHINE_METRICS_SETTING:-/etc/shift2eu/machine-metrics}"
@@ -39,6 +50,7 @@ otelcol_template="${SHIFT2EU_OTELCOL_TEMPLATE:-/usr/local/lib/shift2eu/telemetry
 otelcol_config="${SHIFT2EU_OTELCOL_CONFIG:-/etc/shift2eu/otelcol.yaml}"
 otelcol_bin="${SHIFT2EU_OTELCOL_BIN:-/usr/local/bin/otelcol-contrib}"
 key_file="${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}"
+otelcol_lock="${SHIFT2EU_OTELCOL_LOCK:-/etc/shift2eu/otelcol.lock}"
 
 usage() {
   echo "machine-metrics: usage: machine-metrics.sh on|off|status" >&2
@@ -76,6 +88,39 @@ render_otelcol_config() {
   fi
 }
 
+# take_otelcol_lock <name> <lock> <seconds> takes the lock the writers of the Collector's live configuration and the
+# machine metrics' setting share (dev/machine-metrics.sh, dev/telemetry-switch.sh and dev/lima.yaml's provisioning)
+# on file descriptor 9, which the run keeps open until it exits: flock(1) on a read-only descriptor, since the lock
+# file is root's and the VM user only reads it. It waits at most <seconds>, and fails with one line when another run
+# still holds the lock then. A missing lock file (a VM provisioned before it existed) is one warning line and no lock.
+# Keep it identical in dev/machine-metrics.sh and dev/telemetry-switch.sh.
+take_otelcol_lock() {
+  if [ ! -e "$2" ]; then
+    echo "$1: the lock file $2 is not there (a VM provisioned before it existed; the next provisioning creates it), so this run goes on without the lock" >&2
+    return 0
+  fi
+  if [ ! -r "$2" ]; then
+    echo "$1: the lock file $2 is not readable; nothing was changed" >&2
+    return 1
+  fi
+  exec 9<"$2"
+  if ! flock -w "$3" 9; then
+    echo "$1: another run holds $2 (make deck-restart, make vm-machine-metrics or a provisioning); nothing was changed, run it again once that one is done" >&2
+    return 1
+  fi
+}
+
+# remove_staged removes the file a run staged beside the setting or the live configuration (sudo mktemp) and has not
+# moved into place yet, and forgets its name: the failure paths call it, and so does the run's EXIT, INT and TERM
+# trap, so neither a failed nor an interrupted run leaves a root-owned file nobody moves.
+# Keep it identical in dev/machine-metrics.sh and dev/telemetry-switch.sh.
+remove_staged() {
+  if [ -n "${staged}" ]; then
+    sudo rm -f "${staged}" || true
+    staged=""
+  fi
+}
+
 if [ "$#" -ne 1 ]; then
   usage
 fi
@@ -101,9 +146,25 @@ case "${wait_seconds}" in
     exit 2
     ;;
 esac
+lock_wait="${SHIFT2EU_OTELCOL_LOCK_WAIT:-30}"
+case "${lock_wait}" in
+  '' | *[!0-9]*)
+    echo "machine-metrics: SHIFT2EU_OTELCOL_LOCK_WAIT=${lock_wait} is no whole number of seconds" >&2
+    exit 2
+    ;;
+esac
 
+# The lock is held from here to the end, so the render, the validate, both installs, the restart and the timer are
+# one step against an overlapping telemetry switch or provisioning.
+if ! take_otelcol_lock machine-metrics "${otelcol_lock}" "${lock_wait}"; then
+  exit 1
+fi
+
+staged=""
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/machine-metrics.XXXXXX")"
-trap 'rm -rf "${tmp}"' EXIT
+trap 'remove_staged; rm -rf "${tmp}"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Nothing is written before the Collector accepts the configuration: a refusal leaves the setting, the live
 # configuration, the timer and otelcol as they were. validate runs as the VM user (the key's ${env:...}
@@ -121,15 +182,18 @@ fi
 
 # install_staged <source> <destination> installs <source> root-owned as <destination>: into a file of a unique
 # name in the destination's folder, then moved into place, so two overlapping runs (this one during make
-# deck-restart or a re-provision) never move each other's file. The staged file is removed when a step fails.
+# deck-restart or a re-provision) never move each other's file. The staged file is removed when a step fails, and
+# by the trap when the run is interrupted before the move.
 install_staged() {
   if ! staged="$(sudo mktemp "$2.XXXXXX")"; then
+    staged=""
     return 1
   fi
   if ! sudo install -o root -g root -m 0644 "$1" "${staged}" || ! sudo mv -f "${staged}" "$2"; then
-    sudo rm -f "${staged}" || true
+    remove_staged
     return 1
   fi
+  staged=""
 }
 
 # The setting is recorded first, the live configuration second: a failure between the two leaves the setting
@@ -159,14 +223,14 @@ fi
 # leaves the setting and the configuration installed: the maintainer fixes the Collector and runs again.
 if [ -f "${key_file}" ]; then
   if ! sudo systemctl restart otelcol.service; then
-    echo "machine-metrics: otelcol did not restart (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed, run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
+    echo "machine-metrics: otelcol did not restart (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed; not applied: the timer; run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
     exit 1
   fi
   if [ "${wait_seconds}" -gt 0 ]; then
     sleep "${wait_seconds}"
   fi
   if ! sudo systemctl is-active --quiet otelcol.service; then
-    echo "machine-metrics: otelcol started and did not stay up (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed, run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
+    echo "machine-metrics: otelcol started and did not stay up (sudo journalctl -u otelcol -n 50 shows why); the setting ${want} and the configuration are installed; not applied: the timer; run make vm-machine-metrics MACHINE_METRICS=${want} again once it is fixed" >&2
     exit 1
   fi
   collector="otelcol restarted"
