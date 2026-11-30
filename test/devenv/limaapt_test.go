@@ -239,21 +239,40 @@ func withoutComments(text string) string {
 // character that ends the word without whitespace, `;`, `&`, `|`, `(` or `)`, where the shell starts one. A # inside
 // single or double quotes is a character of the string the shell reads, so `echo "a #b"` is all code.
 //
+// A backslash escapes the character after it, which is then a character of the word: outside the quotes it also takes
+// the shell's meaning from a quote or a space, so `echo \"a #b` starts no string and `echo \ #b` keeps the # in the
+// word. Inside double quotes it escapes the same characters, and inside single quotes it escapes none, so `'a\'` is a
+// string holding a backslash, closed by the quote after it.
+//
 // A quote that closes on another line is not tracked past the line's end: the caller hands one line at a time, as the
 // provisioning's comments are cut per line too.
 func shellCommentStart(line string) int {
 	var quote byte
 
+	// wordStart says whether the next character would begin a word, which is what makes a # a comment: the line's
+	// start, and a space, tab, `;`, `&`, `|`, `(` or `)` that the shell reads outside the quotes and unescaped.
+	wordStart := true
+
 	for i := 0; i < len(line); i++ {
 		switch {
+		case line[i] == '\\' && quote != '\'':
+			i++
+			wordStart = false
 		case quote != 0:
 			if line[i] == quote {
 				quote = 0
 			}
+
+			wordStart = false
 		case line[i] == '\'' || line[i] == '"':
 			quote = line[i]
-		case line[i] == '#' && (i == 0 || strings.ContainsRune(" \t;&|()", rune(line[i-1]))):
+			wordStart = false
+		case line[i] == '#' && wordStart:
 			return i
+		case strings.ContainsRune(" \t;&|()", rune(line[i])):
+			wordStart = true
+		default:
+			wordStart = false
 		}
 	}
 
@@ -335,6 +354,38 @@ func TestShellCommentStart(t *testing.T) {
 		{
 			name: "a # after a closing single quote and a space", line: `echo 'a' #b`, want: 9,
 			why: "single quotes close the way double quotes do, so the comment after them begins at its #",
+		},
+		{
+			name: "a # a backslash escapes outside the quotes", line: `echo \#x`, want: -1,
+			why: "the backslash takes the shell's meaning from the #, so the word is #x and the line holds no comment",
+		},
+		{
+			name: "an escaped # followed by a comment", line: `echo \#x #y`, want: 9,
+			why: "the escaped # stays part of the word, and the # the space introduces begins the comment",
+		},
+		{
+			name: "a # the escaped space leaves part of the word", line: `echo \ #b`, want: -1,
+			why: "the backslash-escaped space is a character of the word, so the # after it stays part of that word and begins no comment",
+		},
+		{
+			name: "an escaped double quote inside a double-quoted string", line: `echo "a\"#b"`, want: -1,
+			why: "the backslash-escaped quote does not close the string, so the # is a character of it and the line is all code",
+		},
+		{
+			name: "a comment after a string holding an escaped double quote", line: `echo "a\"#b" #c`, want: 13,
+			why: "the escaped quote keeps the first # in the string, and the quote after it closes the string, so the # the space introduces begins the comment",
+		},
+		{
+			name: "an escaped backslash before the closing double quote", line: `echo "a\\" #b`, want: 11,
+			why: "the escaped backslash leaves the next quote to close the string, so the # after the space begins the comment",
+		},
+		{
+			name: "an escaped double quote outside the quotes", line: `echo \"a #b`, want: 9,
+			why: "outside the quotes a backslash takes the shell's meaning from the quote too, so no string starts and the # after the space is a comment",
+		},
+		{
+			name: "a backslash inside a single-quoted string", line: `echo 'a\' #b`, want: 10,
+			why: "single quotes hold no escape, so the backslash is a character of the string and the quote after it closes it",
 		},
 	}
 
