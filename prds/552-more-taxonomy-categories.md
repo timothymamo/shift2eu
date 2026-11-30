@@ -542,7 +542,7 @@ fit `none` with "no offering in the <target> catalog", which is already more pre
    product page, so the snapshot now has six: the sixth, an unpriced *Managed Load Balancer
    Production*, lists `node-high-availability`, and load balancer pricing stays out (decided question
    6). Departures (*To be checked*): neither `udp` nor `ipv6` on the load balancer; the 3-node Valkey plans stay out, so a
-   3-node cache is priced at most 1.9% low; and a cache that needs nothing the tiers differ on ties both
+   3-node cache is priced at most 1.92% low; and a cache that needs nothing the tiers differ on ties both
    tiers, so the estimate can take the 2-node per-node price, up to 5.6% below the 1-node plan, which
    decided question 10 accepts until issue #558 and `SOURCES.md` records. Every existing price was
    re-read from the same copy and none changed, so the snapshot's retrieved date moves to 2026-11-27
