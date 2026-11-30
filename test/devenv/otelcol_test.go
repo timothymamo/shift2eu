@@ -264,7 +264,7 @@ func TestLimaTemplatePinsTheCollector(t *testing.T) {
 			limaTemplateRepoPath, step.header, strings.Join(problems, "; "), code)
 	}
 
-	if problems := otelcolSignatureProblems(code); len(problems) > 0 {
+	if problems := otelcolSignatureProblems(code, version.name); len(problems) > 0 {
 		t.Errorf("%s step %d: the step that installs otelcol-contrib names no signature check of the release, so the archive is installed after its SHA-256 alone, which names no signer: %s (PRD #646 decision 10, ADR 0017; the pinned cosign verifies the release's `.sigstore.json` bundle against the workflow that published it, as the cosign install above verifies its own)\n%s",
 			limaTemplateRepoPath, step.header, strings.Join(problems, "; "), code)
 	}
@@ -440,12 +440,13 @@ func otelcolFirstIndex(code string, fragments ...string) int {
 // own documentation asks for, one message per missing part, and nothing when the step verifies the release's
 // signature before it extracts. The check is cosign's `verify-blob` on the release's `.sigstore.json` bundle, with
 // the OIDC issuer GitHub Actions issues a workflow's certificate from and an identity naming the workflow that
-// published the release - the same style the cosign install above uses.
-func otelcolSignatureProblems(code string) []string {
-	const (
-		issuer   = "https://token.actions.githubusercontent.com"
-		identity = "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/"
-	)
+// published the release at the pinned version's tag - the same style the cosign install above uses.
+func otelcolSignatureProblems(code, versionParam string) []string {
+	const issuer = "https://token.actions.githubusercontent.com"
+
+	// The identity is the whole one, never a prefix or a pattern: the release workflow's own file at the pinned
+	// version's tag, which the shell expands from the version param, so a Renovate bump keeps it exact.
+	identity := "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/${PARAM_" + versionParam + "}"
 
 	var problems []string
 
@@ -471,8 +472,15 @@ func otelcolSignatureProblems(code string) []string {
 		problems = append(problems, fmt.Sprintf("the step names no `--certificate-oidc-issuer %s`, the issuer of the workflow certificate the release was signed with, so any certificate verifies", issuer))
 	}
 
-	if !strings.Contains(block, "--certificate-identity") || !strings.Contains(block, identity) {
-		problems = append(problems, fmt.Sprintf("the step names no `--certificate-identity` (or -regexp) holding %s, so a signature from any workflow of any repository verifies", identity))
+	switch {
+	case otelcolFirstIndex(block, "--certificate-identity-regexp", "--certificate-identity_regexp") >= 0:
+		problems = append(problems, "the step pins the certificate's identity with `--certificate-identity-regexp`, whose pattern also matches another workflow's or another ref's certificate: M1 names the one identity the release was signed with, `--certificate-identity`")
+	case !strings.Contains(block, "--certificate-identity ") && !strings.Contains(block, "--certificate-identity="):
+		problems = append(problems, "the step names no `--certificate-identity`, so a signature from any workflow of any repository verifies")
+	}
+
+	if !strings.Contains(block, identity) {
+		problems = append(problems, fmt.Sprintf("the step's `--certificate-identity` is not %q, the release workflow's file at the pinned version's tag: an identity of another workflow, another ref or another repository verifies an archive that release never built (PRD #646 decision 10, ADR 0017)", identity))
 	}
 
 	checksum := otelcolFirstIndex(block, "check_pinned_sha256", "sha256sum --check", "sha256sum -c")
@@ -489,7 +497,92 @@ func otelcolSignatureProblems(code string) []string {
 	return problems
 }
 
-// limaHereDocumentBodyThatIs returns the body of the one heredoc of dev/lima.yaml's provisioning that is want
+// TestOtelcolSignatureProblemsBites pins that the identity check names the one workflow and the one ref the release
+// was signed with: a check that took any identity under the release's `.github/workflows/` folder, or a regular
+// expression in place of the identity, accepts a signature from another workflow, another ref or another repository,
+// and the archive the digest pins is then the only thing left (PRD #646 decision 10, ADR 0017).
+func TestOtelcolSignatureProblemsBites(t *testing.T) {
+	t.Parallel()
+
+	// collector lays out the Collector's section of the install step as dev/lima.yaml writes it: the asset name, the
+	// digest check, then cosign's `verify-blob` on the release's bundle with flag and identity, then the extraction.
+	collector := func(flag, identity string) string {
+		return "name=\"otelcol-contrib_1.2.3_linux_amd64\"\n" +
+			"check_pinned_sha256 \"${tmp}/${name}.tar.gz\" otelcolContribSha256 a b\n" +
+			"if ! cosign verify-blob \\\n" +
+			"  --bundle \"${tmp}/${name}.tar.gz.sigstore.json\" \\\n" +
+			"  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\\n" +
+			"  " + flag + " \"" + identity + "\" \\\n" +
+			"  \"${tmp}/${name}.tar.gz\"; then\n" +
+			"  exit 1\n" +
+			"fi\n" +
+			"tar -C \"${tmp}/x\" -xzf \"${tmp}/${name}.tar.gz\"\n"
+	}
+
+	const (
+		workflow = "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/"
+		identity = workflow + "base-release.yaml@refs/tags/${PARAM_otelcolContribVersion}"
+	)
+
+	cases := []struct {
+		name     string
+		flag     string
+		identity string
+		want     string // the part of the finding the code has to produce, and "" when it has to pass
+	}{
+		{
+			name:     "the release workflow's identity at the pinned version's tag",
+			flag:     "--certificate-identity",
+			identity: identity,
+		},
+		{
+			name:     "another workflow file of the release's repository",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "a regular expression in place of the identity",
+			flag:     "--certificate-identity-regexp",
+			identity: workflow + "base-release.yaml@refs/tags/.*",
+			want:     "--certificate-identity-regexp",
+		},
+		{
+			name:     "a wildcard where the tag's ref belongs",
+			flag:     "--certificate-identity",
+			identity: workflow + "base-release.yaml@refs/tags/*",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		{
+			name:     "a branch's ref instead of the tag's",
+			flag:     "--certificate-identity",
+			identity: workflow + "base-release.yaml@refs/heads/main",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		{
+			name:     "no ref suffix at all",
+			flag:     "--certificate-identity",
+			identity: workflow + "base-release.yaml",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := otelcolSignatureProblems(collector(tc.flag, tc.identity), "otelcolContribVersion")
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("otelcolSignatureProblems reports %v for the release's own identity at the pinned tag, so the check refuses a correct signature (PRD #646 decision 10, ADR 0017)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("otelcolSignatureProblems holds no finding with %q for %s, so a signature of a widened identity verifies (PRD #646 decision 10, ADR 0017): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
 // byte for byte, and whether the template holds such a body.
 func limaHereDocumentBodyThatIs(t *testing.T, template, want string) bool {
 	t.Helper()
