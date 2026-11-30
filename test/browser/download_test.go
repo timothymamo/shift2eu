@@ -82,12 +82,16 @@ func denyDownloads(t *testing.T, ctx context.Context) {
 // TestPDFDownloadParity pins the download parity criterion (PRD #297, Assessment
 // in the browser, PRD #584 milestone 2): the page's `Download PDF` offers one
 // file, named shift2eu-report.pdf, of the type application/pdf, from a blob: URL,
-// and its bytes are exactly what the CLI of this checkout writes for the same
+// and its bytes are exactly what a shift2eu of the same build writes for the same
 // inventory and options with --format pdf.
 //
-// The CLI is built with a plain `go build` and no -ldflags, and the bundle
-// `make test-browser` builds is untagged, so both sides print the development
-// version line and the bytes match with no stamping.
+// That CLI is the checkout's for a bundle this run built: it is a plain
+// `go build` with no -ldflags, and such a bundle is untagged, so both sides print
+// the development version line and the bytes match with no stamping. For a
+// release's bundle, whose module ci/sitebuild stamped with the release's version,
+// commit and date, it is instead the released CLI the run is given in
+// referenceEnv (SHIFT2EU_REFERENCE_CLI, as the release's site-browser job passes
+// it), so both sides print that release's version line.
 func TestPDFDownloadParity(t *testing.T) {
 	t.Parallel()
 
@@ -198,7 +202,7 @@ func pdfDifference(want []byte, got []byte) string {
 			at, lineOf(want, at), want[at], got[at])
 	}
 
-	return fmt.Sprintf("the two files hold the same %d bytes: the CLI's report is %d bytes, the page's download %d",
+	return fmt.Sprintf("the two files agree on their first %d bytes and then differ in length: the CLI's report is %d bytes, the page's download %d",
 		at, len(want), len(got))
 }
 
