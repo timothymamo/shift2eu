@@ -356,6 +356,19 @@ func (h *notifyHarness) refuseSentTemp(t *testing.T) {
 	h.refuseTemp(t, "*/.sent.XXXXXX")
 }
 
+// sealSentTemp puts a fake mktemp first on PATH that makes the temporary file a send records what it delivered in and
+// then takes every write permission from it, the way a full disk with free inodes leaves it: mktemp still makes the
+// empty file, the post goes out, and the write of the entries that went out into it fails. Every other temporary file
+// - the queue's rewrites and the slot's stamp - is the machine's own, so the case pins what a send makes of a delivered
+// list it could not write into, and of nothing else. It is planted after the queue is built, as refuseSentTemp is
+// (issue #781, point 6).
+func (h *notifyHarness) sealSentTemp(t *testing.T) {
+	t.Helper()
+
+	fake := fmt.Sprintf(notifyFakeSealedMktempFormat, shQuote(realTool(t, "mktemp")))
+	writeFileMode(t, filepath.Join(h.binDir, "mktemp"), []byte(fake), 0o700)
+}
+
 // refuseQueueTemp puts a fake mktemp first on PATH that cannot make the temporary file a rewrite of the queue writes
 // the new queue in, the way a full disk or a state directory the sender cannot write in fails it, while the send's
 // delivered list (.sent.XXXXXX) and the slot's stamp (.last-slot.XXXXXX) are still the machine's own. The queue itself
@@ -421,6 +434,28 @@ case "${template}" in
   ;;
 esac
 exec %s "$@"
+`
+
+// notifyFakeSealedMktempFormat is the mktemp that makes the send's delivered list and then makes it unwritable
+// (sealSentTemp): the machine's own mktemp for every other template, and for the delivered list it makes the file and
+// takes every write permission from it, the state a full disk with free inodes leaves - the file exists, so the post
+// that delivers the entries succeeds, and the write of those entries into it fails.
+const notifyFakeSealedMktempFormat = `#!/bin/sh
+# The machine's own mktemp, but for the delivered list a send records what it delivered in: the file is made and then
+# made unwritable, so the post goes out and recording the entries that went out fails.
+real=%s
+template=
+for a in "$@"; do template="$a"; done
+case "${template}" in
+*/.sent.XXXXXX)
+  made="$("${real}" "$@")" || exit 1
+  chmod 0400 "${made}" || exit 1
+  printf '%%s\n' "${made}"
+  ;;
+*)
+  exec "${real}" "$@"
+  ;;
+esac
 `
 
 // sentTempFiles returns the temporary files a send makes its delivered list in, as the state directory holds them:
@@ -2995,12 +3030,121 @@ func TestNotifySendFailsWhenItCannotWriteTheSlotStamp(t *testing.T) {
 	}
 }
 
+// TestNotifySendFailsWhenItCannotRecordWhatItSent pins the audit's L1 on the notifier (issue #781, point 6): both
+// send paths make the file they record what they delivered in before they post, so a state directory that cannot hold
+// it posts nothing (TestNotifySendFailsWhenItCannotMakeTheDeliveredFile), but the writes of the delivered entries into
+// it, after the post, are unchecked. On a full disk that has free inodes mktemp still makes the empty file and the post
+// goes out, while the write of what went out into it fails: the list stays empty, so drop_entries finds nothing to drop,
+// every entry stays queued, and the run reports a send it could not record - the immediate path exits 0 with no line at
+// all, and the next tick posts the same blocker again. The run exits 1, names on stderr what it could not record and
+// prints no success line. It cannot drop an entry it never recorded, so the entries stay queued for the tick that can
+// drop them: the repost the tick after it makes is what the exit status makes visible, and no case here pins how often
+// it repeats.
+func TestNotifySendFailsWhenItCannotRecordWhatItSent(t *testing.T) {
+	t.Parallel()
+
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a mode 0400 file, so it cannot stand in for the delivered list a full disk will not take")
+	}
+
+	cases := []struct {
+		name string
+		// now is the tick the send runs at: the 18:00 slot's, which sends the digest, or one between slots, which
+		// sends the immediate entries.
+		now int64
+		// want is the one message the tick posts before recording it fails: the blocker's line and the digest, or the
+		// blocker's line alone.
+		want string
+		// success is the fragment of the line a run that recorded what it sent prints, which a run that could not may
+		// not print.
+		success string
+		// again is the next tick with the same fault, or 0 when the case needs none. That tick may post the entry again -
+		// the failed run could not drop it - so the case pins what it says of itself, never how often the repost repeats.
+		again int64
+	}{
+		{
+			name:    "the immediate send between slots",
+			now:     notifyAt(t, notifyZone, "2026-03-30", 11, 0),
+			want:    "Blocker: The publish fails twice",
+			success: notifyImmediateSent,
+			again:   notifyAt(t, notifyZone, "2026-03-30", 11, 1),
+		},
+		{
+			name:    "the 18:00 slot's digest",
+			now:     notifyAt(t, notifyZone, "2026-03-30", 18, 0),
+			want:    "Blocker: The publish fails twice\n\n" + notifyDigest([]string{"PR #101 fix the site check"}, nil),
+			success: fmt.Sprintf(notifySlotSent, "2026-03-30 18:00"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+			// The blocker is the entry both paths deliver - on its own between slots, and in the 18:00 slot's digest
+			// beside the PR that waits for its slot.
+			h.mustQueue(t, tc.now-3600, "blocker", "The publish fails twice")
+			h.mustQueue(t, tc.now-3540, "pr", "101", "fix the site check")
+
+			// From here on the delivered list is made - so the post goes out - and cannot be written into, as a full disk
+			// with free inodes leaves it: the run cannot record what it delivered, while every other write works.
+			h.sealSentTemp(t)
+
+			// A tick of the same fault: the first one, and the immediate case's next one at 11:01, which reposts the entry
+			// the failed run could not drop. Each has to say what it could not record, exit 1 and print no success line.
+			check := func(at int64, nth int) {
+				t.Helper()
+
+				stdout, stderr, err := h.run(t, at, nil, "send")
+
+				if status := exitStatusOf(t, err); status != 1 {
+					t.Errorf("dev/notify.sh send exited %d on its %d. run although it could not record what it sent, want 1: the message went out and the entries it delivered stay queued, so the next tick posts them again, and a run that exits 0 leaves that out of the timer's log - the immediate path's silent 0 is the audit's finding L1 (issue #781, point 6)\nstdout: %s\nstderr: %s",
+						status, nth, stdout, stderr)
+				}
+
+				// The line names the reason on stderr: the timer's log is all the maintainer sees of the tick.
+				if !strings.Contains(stderr, "could not record the sent entries") {
+					t.Errorf("dev/notify.sh send's %d. run exits 1 without a stderr line that says %q: the run stops on the write of the entries that went out, and a line naming that is what tells a maintainer reading the timer's log why the same blocker arrives twice (issue #781, point 6)\nstdout: %s\nstderr: %s",
+						nth, "could not record the sent entries", stdout, stderr)
+				}
+
+				if out := stdout + stderr; strings.Contains(out, tc.success) {
+					t.Errorf("dev/notify.sh send's %d. run prints %q although it could not record what it sent: a run whose entries stay queued must not report that the send went cleanly (issue #781, point 6)\noutput: %s",
+						nth, tc.success, out)
+				}
+			}
+
+			check(tc.now, 1)
+
+			// The post itself went out, and what the tick due carries is what it delivered: the failure is recording it,
+			// never the post.
+			if diff := cmp.Diff([]string{tc.want}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the run posted the messages below (-want +got):\n%s\nBoth paths post before they record what they delivered, so the case pins a write that failed after the message went out (issue #781, point 6)",
+					diff)
+			}
+
+			if tc.again == 0 {
+				return
+			}
+
+			// The next tick, with the same fault. It may post the blocker again - the failed run could not drop it - and
+			// that repost is what the exit status makes visible; what it may not do is claim the send went cleanly.
+			check(tc.again, 2)
+		})
+	}
+}
+
 // TestNotifySendPostsNothingWhenTheQueueCannotBeRewritten pins the audit's Low on the notifier (issue #781, point 7):
-// the immediate path drops the entries it delivered after it posts them, and with a queue it cannot rewrite - a full
-// disk, a state directory the sender cannot write in - a run that posts first keeps the blocker queued for the next
-// tick: one repost every five minutes until the window closes, each run exiting 1. Both send paths make the temporary
-// files their drop needs before they post, so a state whose drop would fail means no post at all: the run exits 1 and
-// every entry stays queued for the tick that can rewrite the queue.
+// the immediate path drops the entries it delivered after it posts them, and with a queue it cannot rewrite - a state
+// directory the sender cannot create files in, as a read-only file system or the wrong permissions leave it (a full
+// disk is no such state: with free inodes mktemp still makes its file) - a run that posts first keeps the blocker
+// queued for the next tick: one repost every five minutes until the window closes, each run exiting 1. Both send paths
+// make the temporary files their drop needs before they post, so a state whose drop would fail means no post at all:
+// the run exits 1, says on stderr which temporary file it could not make, and every entry stays queued for the tick that
+// can rewrite the queue.
 func TestNotifySendPostsNothingWhenTheQueueCannotBeRewritten(t *testing.T) {
 	t.Parallel()
 
@@ -3046,6 +3190,13 @@ func TestNotifySendPostsNothingWhenTheQueueCannotBeRewritten(t *testing.T) {
 				if status := exitStatusOf(t, err); status != 1 {
 					t.Errorf("dev/notify.sh send exited %d although the queue could not be rewritten, want 1: the run makes no post and keeps the queue, and the timer's log has to show that the tick could not do its work (issue #781, point 7)\nstdout: %s\nstderr: %s",
 						status, stdout, stderr)
+				}
+
+				// The line names the queue's temporary file on stderr, besides mktemp's own error: the tick stops there
+				// and the timer's log is all the maintainer sees of it.
+				if !strings.Contains(stderr, "could not make a temporary file") {
+					t.Errorf("dev/notify.sh send exits 1 without a stderr line that says %q: the run stops on the queue's temporary file, and a line naming that is what tells a maintainer reading the timer's log why nothing went out (issue #781, point 7)\nstdout: %s\nstderr: %s",
+						"could not make a temporary file", stdout, stderr)
 				}
 			}
 
