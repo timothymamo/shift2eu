@@ -97,9 +97,10 @@ claude setup-token        # opens the browser, then prints a token valid for a y
 ```bash
 # Mac, host clone: the lines of ~/src/shift2eu-host/.envrc (edit the file; do not run them)
 export WORKSPACE_REPO="$HOME/src/shift2eu-ws/shift2eu"   # absolute: the workspace's checkout
-export CLAUDE_CODE_OAUTH_TOKEN=...                       # the token from step 3
-export DEEPSEEK_API_KEY=...                              # the tester (pi)
 ```
+
+The token from step 3 and the tester's DeepSeek key never go into the `.envrc`: they live in 1Password, and
+the next step reads them for that one command ([Secrets from 1Password](#secrets-from-1password)).
 
 **5. Create the VM**, copy the credentials into it and set it up:
 
@@ -107,7 +108,7 @@ export DEEPSEEK_API_KEY=...                              # the tester (pi)
 # Mac, host clone
 brew install lima          # the LIMA_VERSION in .github/workflows/vm-tools.yml (see below)
 cd ~/src/shift2eu-host
-make vm-create             # several minutes the first time
+make vm-create             # through the switch (Secrets from 1Password); several minutes the first time
 # FAIL "vm-init: gh: cannot read ..." on a new VM: no App token in the VM yet; set up the App (The agents App),
 #   make agents-token-refresh-start in the host clone, then make vm-init again (a LaunchDaemon installed
 #   after that takes over from this refresh: The refresh as a LaunchDaemon)
@@ -698,8 +699,8 @@ trust given to the old paths does not carry over.
 ## Credentials
 
 Nothing from the Mac's home directory is visible in the VM. `make vm-env` copies the variables named in
-`VM_ENV` (Makefile) from the shell you run it in, the host clone's, which its direnv `.envrc` sets
-([The host clone](#the-host-clone)), to `~/.config/dot-agent-deck/daemon.env` in the VM,
+`VM_ENV` (Makefile) from its environment, which the host's switch fills from 1Password for that one command
+([Secrets from 1Password](#secrets-from-1password)), to `~/.config/dot-agent-deck/daemon.env` in the VM,
 readable only by the VM user. The values travel over standard input, never on a command line. Two things
 read the file:
 
@@ -725,14 +726,14 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   check (`make vm-env-check`, which `make vm-env` runs first too) before `make vm-up`, so a missing
   credential, or any `VM_ENV` `make vm-env` would refuse, stops it before any `limactl` call: it creates
   and provisions nothing, instead of leaving a half-set-up VM. A `VM_ENV` on its command line is checked
-  the same way. This keeps a locked login Keychain or an unloaded `.envrc` from wiping the credentials the
-  agents need ([Troubleshooting](#troubleshooting-credentials)). An empty `VM_ENV` (`make vm-env VM_ENV=`)
-  names no credential and is refused the same way; a name listed twice is written once. A `VM_ENV`
-  holding anything but variable names, commas and spaces (a quote, a `$`, a `*`) is refused before any
-  shell reads it; the refusal names `VM_ENV` but never shows its value, which may be a credential typed
-  by mistake. A refusal of one entry (not set, not a variable name) names it only when it is an upper-case
-  variable name, the shape of every credential name; any other entry, such as a token pasted where a name
-  goes, is given by its position alone: `VM_ENV entry 2 (entry 2 is not shown)`, with the reason (it may
+  the same way. This keeps a locked login Keychain, a failed `op run` or an unloaded `.envrc` from wiping the
+  credentials the agents need ([Troubleshooting](#troubleshooting-credentials)). An empty `VM_ENV`
+  (`make vm-env VM_ENV=`) names no credential and is refused the same way; a name listed twice is
+  written once. A `VM_ENV` holding anything but variable names, commas and spaces (a quote, a `$`, a
+  `*`) is refused before any shell reads it; the refusal names `VM_ENV` but never shows its value, which
+  may be a credential typed by mistake. A refusal of one entry (not set, not a variable name) names it
+  only when it is an upper-case variable name, the shape of every credential name; any other entry, such
+  as a token pasted where a name goes, is given by its position alone: `VM_ENV entry 2 (entry 2 is not shown)`, with the reason (it may
   be a credential typed by mistake) said once per message. Entry N is the Nth word of `VM_ENV` as typed:
   commas, spaces, tabs and newlines separate words, a run of them counts once, and a name listed twice
   counts at each of its places (it is still checked and written once). A key can itself have the shape of
@@ -777,15 +778,20 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   for a GitHub token), and nothing is written: make the file readable and run it again. So is a run whose
   `daemon.env` is not a regular file, a directory or a symlink, which the move into place would write into
   or replace: make it a regular file, or remove it, and run it again.
-- **Rotating a credential:** change it on the Mac, then `make vm-env deck-restart`. Restarting the service
-  stops its running agents, so do it between tasks. Run `claude setup-token` again before the year is up.
+- **Rotating a credential:** change its item in 1Password, on the admin machine with your own sign-in,
+  then run `make vm-env deck-restart` through the switch ([Secrets from 1Password](#secrets-from-1password)).
+  Restarting the service stops its running agents, so do it between tasks. Run `claude setup-token` again
+  before the year is up.
 - **Keep the values outside the workspace.** The VM mounts it, so a `.envrc` or `.env` in the
   workspace or the workspace's checkout would be readable by every agent and by the model providers they
-  send files to. Keep them in the host clone's `.envrc`, where `make vm-env` runs and the VM cannot see
-  them. A `.envrc` above the workspace, where they were kept before issue #227, the targets refuse
+  send files to. Keep them in 1Password, read for one command in the host clone, where `make vm-env` runs and
+  the VM cannot see them; the host clone's `.envrc` holds no secret. A `.envrc` above the workspace, where
+  they were kept before issue #227, the targets refuse
   (`make vm-env`, `vm-env-check`, `vm-up`, `vm-create`, `vm-init`, `agents-token`, `agents-token-refresh`,
-  `agents-token-refresh-install`, `agents-token-refresh-start`; [The host clone](#the-host-clone), The `.envrc` guard): move its lines into
-  the host clone's `.envrc` and remove it, so a shell in the workspace does not hold them.
+  `agents-token-refresh-install`, `agents-token-refresh-start`; [The host clone](#the-host-clone), The `.envrc` guard): move only its non-secret
+  lines into the host clone's `.envrc`, put its secrets into 1Password
+  ([Secrets from 1Password](#secrets-from-1password)), and remove it, so a shell in the workspace does not
+  hold them.
 - **No GitHub token in `VM_ENV`.** Never put a personal access token, or any token with
   `write:packages`, into `VM_ENV`: the agents' only GitHub credential is the agents App's token, whose
   permissions (no Packages) are what stop agents pushing to GHCR. `make vm-env-check`, and so `make vm-env`
@@ -814,31 +820,189 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   (`ReadOnlyAccess` or narrower on AWS, `Reader` on Azure, `roles/viewer` or narrower on GCP). Do not
   copy your personal admin credentials in.
 
+### Secrets from 1Password
+
+The host's secrets live in 1Password and are read for the one command that needs them (PRD #730,
+[ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
+shift2eu never calls `op`: every target reads its secrets from its environment, and a switch script in your
+private host-config repository fills that environment. Its one setting picks the backend:
+
+| Backend | What the switch does for one command |
+|---|---|
+| `1password` | `op run --env-file <the repo's env file of references> -- make ...`, with the service account's token read from its file for that run |
+| `keychain` | sets the same variables from `security find-generic-password` for that run, never in `.envrc` |
+
+**What lives where.** Nothing secret is in the host clone's `.envrc` ([The host clone](#the-host-clone)):
+direnv would run `op` at every `cd`, spend the rate limit on shells that need nothing, and put every secret
+into every process started there. So never read 1Password from a direnv hook.
+
+| What | Where |
+|---|---|
+| The items `claude` (`CLAUDE_CODE_OAUTH_TOKEN`) and `deepseek` (`DEEPSEEK_API_KEY`) | The vault `agent-host-shift2eu`, one vault per repository (PRD #730, decision 3) |
+| The service account `<host>-shift2eu` | Read-only (`read_items`) on that vault alone, one per repository and host (decision 4), no expiry (decision 7) |
+| Its token | A mode 0600 file in the host's per-repo config directory, outside the workspace and outside the host clone; never typed on a command line, never in the VM. Its one saved copy is in a vault no service account is granted, never in `agent-host-shift2eu` |
+| The env file of references | Your private host-config repository (decision 10): one `NAME=op://<vault>/<item>/<field>` line per secret, names and paths, no value. Never in shift2eu's git or anywhere the VM mounts |
+| The agents App's key | Still a file the LaunchDaemon reads; 1Password holds only its backup, in a vault no service account is granted ([The agents App](#the-agents-app)) |
+
+The host has only the `op` CLI (`brew install 1password-cli`, 2.18.0 or later;
+[get started](https://www.1password.dev/cli/get-started/), [verify](https://www.1password.dev/cli/verify/)),
+no desktop app and no Touch ID. **Every admin step runs on the admin machine, with your own sign-in**:
+creating the vault and its items, creating the service account (a service account cannot create one, and its
+vault access is fixed when it is made), rotating or revoking its token, and restoring the App's key. No agent
+ever runs `op` or `security`, or reads the env file, the token file or `.envrc`: the VM has no `op`, and
+both agents are refused it (AC7 of PRD #730).
+
+**The one command.** Run every target that needs a secret through the switch. For the `1password` backend
+it amounts to:
+
+```bash
+# Mac, host clone: what the switch's 1password backend runs (run the switch, not this line)
+OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op run --env-file <the repo's env file> -- make vm-env deck-restart
+# PASS: "vm-env: CLAUDE_CODE_OAUTH_TOKEN DEEPSEEK_API_KEY written to ... replacing the whole file", and no error after it
+# FAIL "[ERROR] ...": see Troubleshooting credentials (for a missing item, op run started nothing)
+```
+
+| Targets | Through the switch? |
+|---|---|
+| `make vm-env-check`, `make vm-env`, `make vm-create` (it runs `vm-env`) | Yes: they read `VM_ENV`'s credentials. `make deck-restart` needs none but follows `vm-env` in the same command. `make vm-create` also runs `vm-up` and `vm-init`, which then run under the switch too; milestone 1 keeps every `OP_` variable out of their `limactl` calls, as out of every other |
+| `make vm-telemetry-key` ([Observability](#observability)), `make vm-notify-key` ([Telegram notifications](#telegram-notifications)) | Not yet: they read their keys from the shell until PRD #730 milestone 3 brings their items and references |
+| Every other host target: `make vm-up` and `make vm-init` on their own, `make deck`, `make vm-boot-*`, and above all every `make agents-token*` target | No: never through the switch; they need no secret from 1Password, and the refresh and its LaunchDaemon must not depend on it ([The agents App](#the-agents-app)) |
+
+`op run` makes the secrets environment variables "only for the duration of the subprocess", and hides any it
+sees printed as `<concealed by 1Password>`
+([`op run`](https://www.1password.dev/cli/reference/commands/run/),
+[secrets in the environment](https://www.1password.dev/cli/secrets-environment-variables/),
+[reference syntax](https://www.1password.dev/cli/secret-reference-syntax/)). shift2eu's targets print names
+only, so a `<concealed by 1Password>` in their output means a value was printed: treat it as a leak and rotate
+that secret.
+
+**The token reaches make.** On the host (PRD #730 milestone 2, step 10), `op run` passes
+`OP_SERVICE_ACCOUNT_TOKEN` on to the command it starts: a `sh -c` under it found the variable present. So
+`op run` does not keep the token out of make. What keeps it out of the VM is milestone 1: every `limactl`
+call of the Makefile runs without any variable whose name starts with `OP_`, `make vm-env` refuses an `OP_*`
+name in `VM_ENV` and drops an `OP_*` line from `daemon.env`, and the refresh and its plist get no `OP_*`
+variable ([The host clone](#the-host-clone)). The token is worth more than any secret it reads: it reads every
+item of its vault, from any machine, until it is rotated or revoked
+([security](https://www.1password.dev/service-accounts/security/)).
+
+**Rotation.** The token has no expiry. Rotate it in 1Password, on the admin machine, once a year, at the same
+time as the yearly `claude setup-token` (which renews the Claude token, not this one), and at once on any
+suspicion: **Rotate Token** on the service account gives a new token with the same
+permissions, and you choose when the old one stops; **Revoke Token** stops it at once; **View Item Usage
+Report** shows which items it read and when: read it at every rotation
+([manage service accounts](https://www.1password.dev/service-accounts/manage-service-accounts/)). Save the new
+token in the vault no service account is granted, replace the host's token file (mode 0600, never on a
+command line), and check it:
+
+```bash
+# Mac, host clone
+OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op user get --me
+# PASS: Type: SERVICE_ACCOUNT
+```
+
+A rotated secret (a new Claude token or DeepSeek key) is a changed item: update it on the admin machine, then
+run `make vm-env deck-restart` through the switch.
+
+**An outage.** The VM keeps running: its `daemon.env`, the App token and the LaunchDaemon need nothing from
+1Password. Only a run of the switch is affected. Three failures were tested on the host, each through the
+switch with `make vm-env-check`, which reads the same references and writes nothing: a reference to an item
+that does not exist (`[ERROR] ... could not resolve item UUID for item ...`), a token that is not valid, and
+1Password unreachable (only `op` pointed at a proxy nobody listens on). In each, `op run` refused before make
+with exit status 1, nothing was written, and the deck stayed active in the VM. Should make start all the same,
+`make vm-env-check` refuses an unset or empty variable, or a value still holding its `op://` reference, before
+any `limactl` call: that check is the backstop, and either way `daemon.env` stays as it was. During
+the two-week soak (decision 6), switch the backend to `keychain` for as long as the outage lasts. After the soak the
+Keychain items are gone, so a long outage blocks every run of the switch: no `make vm-env`, no rotation, no
+rebuild. The way out then is a new secret from its source (`claude setup-token`, a new DeepSeek key), passed
+for one command through the `keychain` backend or the shell, and put into 1Password once it is back.
+
+**Rate limits.** Families, the plan here, allows per token 1,000 reads and 100 writes an hour, and for the
+whole account, every service account together, 1,000 reads and writes a day
+([rate limits](https://www.1password.dev/service-accounts/rate-limits/)). On the host (step 9),
+`op service-account ratelimit` showed exactly those (token read 1000/hour, token write 100/hour, account
+read_write 1000/day), and its counters did not move over three runs of `make vm-env` and `make vm-env-check`
+through the switch: token read stayed at 0 used, account read_write at 1, with its reset time unchanged. So
+the reads one run uses cannot be measured this way. One run resolves two references, two secrets, a few times
+a week (a rotation, a rebuild, a new variable): far under either limit. What could reach a limit is a loop:
+never run the switch in a retry loop or from a direnv hook. Over a limit `op` fails with 429, for up to an hour
+(the token's limit) or a day (the account's).
+
+```bash
+# Mac, host clone
+OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op service-account ratelimit
+# PASS: the limits above, with reads remaining
+```
+
+**Switching back.** Set the switch's backend to `keychain` and run `make vm-env deck-restart` through it
+again; shift2eu needs no change. The Keychain items stay for the two-week soak that started with milestone 2's
+host steps (decision 6); after it they are deleted, and switching back then means restoring them from
+1Password with your own sign-in on the admin machine, which works only while 1Password does.
+
+**A new project** needs, from 1Password, all made with your own sign-in on the admin machine: a vault
+`agent-host-<repo>` holding only that project's items; a read-only service account `<host>-<repo>` on that
+vault alone ([get started](https://www.1password.dev/service-accounts/get-started/): its vault access cannot
+change, and its token is shown once), its token in a mode 0600 file in the host's config directory for that
+repository; an env file of the project's references in the host-config repository; and the items themselves (a
+Claude token from `claude setup-token` for that project, a DeepSeek key of its own). Up to 100 service
+accounts are allowed ([service accounts](https://www.1password.dev/service-accounts/)), and a second host gets
+its own, revoked on its own.
+
 ### Troubleshooting credentials
 
 **`make vm-env` or `make vm-create` refuses: `vm-env: not set or empty: CLAUDE_CODE_OAUTH_TOKEN ...`.**
-The shell you ran it in does not have the variables. A refused `make vm-create` has created nothing yet,
-and says so: `vm-create: nothing was created: the credential check runs before the VM is created`. When
-your credentials come from the macOS login Keychain (a `.envrc` that reads them with `security`), an SSH
-session has the Keychain locked, so every lookup comes back empty. Fix it in this order:
+The command's environment does not have the variables: most often it ran without the switch. A refused
+`make vm-create` has created nothing yet, and says so:
+`vm-create: nothing was created: the credential check runs before the VM is created`. With the `1password`
+backend, see the next paragraph. With the `keychain` backend, an SSH session has the login Keychain locked,
+so every lookup comes back empty. Fix it in this order:
 
 ```bash
-# Mac, host clone, only if your credentials come from the Keychain:
+# Mac, host clone, only with the keychain backend:
 security unlock-keychain ~/Library/Keychains/login.keychain-db   # asks for the account password
 ```
 
 ```bash
 # Mac, host clone
-cd ~ && cd ~/src/shift2eu-host                                   # direnv reads the .envrc again
-make vm-env                                                      # or, instead, the target that ran it: make vm-create
-# FAIL "vm-env: not set or empty: ...": check the host clone's .envrc exists, sets the variables and is allowed
-#   (direnv allow), or export them in the shell yourself
+cd ~ && cd ~/src/shift2eu-host                                   # direnv restores only the non-secret variables
+# the .envrc holds no credentials: they come back only by running make vm-env through the switch again
+#   (or, instead, the target that ran it: make vm-create); see Secrets from 1Password
+# FAIL "vm-env: not set or empty: ...": check the switch's backend, and that the env file names both variables,
+#   or export them in the shell yourself for that one command
 ```
+
+Reloading the `.envrc` restores only its non-secret variables, such as `WORKSPACE_REPO`: it holds no
+credentials any more, and they come back only when the command runs through the switch again
+([Secrets from 1Password](#secrets-from-1password)).
 
 The VM's `daemon.env` is untouched by the refused run, so the running agents keep their credentials. The
 refusal's hint also names the 1Password cause, for a value that a run of `op run` left empty, and
 `make vm-env-check` refuses a value that is still an unresolved `op://` reference by the variable's name
 ([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
+
+**The `1password` backend fails** ([Secrets from 1Password](#secrets-from-1password)). For a
+reference to an item that does not exist, a token that is not valid, or 1Password unreachable, the three
+cases tested on the host, `op run` exits 1 and starts nothing (for the missing item with an `[ERROR]`
+line), so make never ran, `daemon.env` is as it was and the VM keeps working. Should make start all the
+same, `make vm-env-check` refuses an unset, empty or unresolved variable before any `limactl` call. Check,
+in this order:
+
+```bash
+# Mac, host clone
+OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op user get --me
+# PASS: Type: SERVICE_ACCOUNT
+# FAIL an authentication or "invalid token" error: the token file is wrong, or the token was rotated or revoked; put the current token in the file (Rotation)
+# FAIL a network error: 1Password cannot be reached; the VM keeps working (An outage)
+OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op service-account ratelimit
+# PASS: reads remaining on every row
+# FAIL a row at 0 remaining, or a 429 "Too Many Requests": wait for its reset; look for a loop or a direnv hook that runs op
+# then, for "could not resolve item UUID for item ...": the env file names an item, vault or field that does
+#   not exist; compare its op:// lines with the vault agent-host-shift2eu on the admin machine
+```
+
+A `vm-env: an unresolved 1Password reference (op://...) instead of a value: ...` refusal means the
+variable reached make still holding its `op://` line: the command ran without `op run`, or the env file's
+line is not one `op run` reads. A `<concealed by 1Password>` anywhere in a target's output is a printed
+value: rotate that secret.
 
 ### The agents App
 
@@ -871,6 +1035,14 @@ script refuses one), readable only by you (`chmod 600`). The App's slug is never
 Copy it into place, then delete the downloaded copy. Here the browser and the host clone must be the same
 Mac; a key the browser saved on another machine is carried as in step 4 of the account mode (The key under a
 separate account).
+
+**The key's backup.** Before deleting the download, attach the `.pem` as a file to an item in a 1Password
+vault **no service account is granted**, with your own sign-in on the machine the browser saved it to (PRD #730,
+decision 5). Never put it in `agent-host-shift2eu`: your uid on the host can read that vault's token file, so
+it would read the key through it, which the account mode forbids. The LaunchDaemon reads only the key file,
+never 1Password ([Secrets from 1Password](#secrets-from-1password)). A restore is the download of that
+attachment on the admin machine, carried to the host as in step 4 of the account mode, and the same checks
+after it; never an `op read` on the host. Replace the backup at every key rotation, and delete the old one.
 
 ```bash
 # Mac (admin): the Mac whose host clone mints the tokens, only when the browser saved the key here
@@ -931,11 +1103,22 @@ outside the workspace, and keep the workspace outside it. Give it its own direnv
 ```bash
 # Mac, host clone: the lines of ~/src/shift2eu-host/.envrc (edit the file; do not run them)
 export WORKSPACE_REPO="$HOME/src/shift2eu-ws/shift2eu"   # absolute path of the workspace's checkout
-export CLAUDE_CODE_OAUTH_TOKEN=...                       # VM_ENV: make vm-env copies these into the VM
-export DEEPSEEK_API_KEY=...
 export SHIFT2EU_AGENTS_APP_ID=...                        # the App's settings page: App ID
 export SHIFT2EU_AGENTS_APP_INSTALLATION_ID=...           # the number at the end of the installation's settings URL
 export SHIFT2EU_AGENTS_APP_KEY_FILE=...                  # the path of the .pem, outside the workspace and the clone
+```
+
+It holds names, paths and IDs only: no secret, no `op://` reference and no `op` call. `CLAUDE_CODE_OAUTH_TOKEN`
+and `DEEPSEEK_API_KEY` come from 1Password for one command
+([Secrets from 1Password](#secrets-from-1password)). After removing a secret line, run `direnv allow` and
+check that a new shell in the host clone holds neither:
+
+```bash
+# Mac, host clone, in a new shell (prints set or unset, never a value)
+[ -n "${CLAUDE_CODE_OAUTH_TOKEN-}" ] && echo "CLAUDE_CODE_OAUTH_TOKEN set" || echo "CLAUDE_CODE_OAUTH_TOKEN unset"
+[ -n "${DEEPSEEK_API_KEY-}" ] && echo "DEEPSEEK_API_KEY set" || echo "DEEPSEEK_API_KEY unset"
+# PASS: both unset
+# FAIL "... set": a line of the .envrc, or of your shell's own startup files, still exports it; remove it
 ```
 
 That is the **single-account mode**: the key is a file of yours. On the unattended Mac Mini the key moves to a
@@ -1566,7 +1749,11 @@ sudo -k
 on another machine (the browser you use for GitHub): carry it to the Mini as a file only you can read, and
 move it in at once. Downloaded on the Mini itself, install it from `~/Downloads` and remove it there instead.
 A Time Machine backup that ran since the download keeps the key: then rotate it (generate another key, repeat
-this step, delete this one on the App's page).
+this step, delete this one on the App's page). Before deleting the download, put the new key's backup in the
+1Password vault no service account is granted, with your own sign-in, and remove the old key's backup there
+once step 10 has deleted the old key ([The agents App](#the-agents-app), The key's backup); the account's
+key file is still the only copy the LaunchDaemon reads. A restore downloads that backup on the admin
+machine and carries it in by this step.
 
 ```bash
 # Mac (admin): the machine the browser saved the key to
@@ -3582,27 +3769,53 @@ with no prompt, file content, tool argument, e-mail address or account id ([Obse
 
 ## Telegram notifications
 
-The dispatcher can tell you on your phone when it needs you (issue #644,
-[ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)): it queues a moment (a PR ready
-for merge, a decision, a restarted unit, a CI job that failed again after its re-run, the scheduled audit,
-a release, the brief file, or something urgent) with the root-owned notifier
-`/usr/local/lib/shift2eu/notify/notify.sh`, and the VM user's timer `shift2eu-notify.timer` runs its
-`send` every five minutes. It sends at most one message every `digest_minutes` (120 by default), listing
-the moments queued since the last one; an urgent moment goes out at the next tick. Notifications are
-**off** until you turn them on, and while off nothing is queued or sent. The notifier only sends
-(`sendMessage`): it reads nothing from Telegram.
+The dispatcher can tell you on your phone what waits on you (issues #644 and #763,
+[ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). It keeps the current state with
+the root-owned notifier `/usr/local/lib/shift2eu/notify/notify.sh`: one entry per PR waiting for your merge
+and one per open decision, each replaced when queued again and removed when you merge or answer it, plus two
+immediate kinds, a blocker (a CI job that failed again after its re-run, a unit stuck on something only you
+can fix, the audit's publish failing twice, a full disk) and "Ready for restart". The VM user's timer
+`shift2eu-notify.timer` runs its `send` every five minutes of every day (`OnCalendar=*:0/5`), and the
+notifier alone decides what a tick does, by the time in `notify.conf`'s `tz=` (Europe/Amsterdam by default,
+never the VM's clock zone), Monday to Friday:
+
+- At **10:00, 12:00, 14:00, 16:00 and 18:00** (each due for its first ten minutes) it sends one message with
+  what is open, and nothing at all when nothing is:
+
+  ```
+  There are 2 PRs and 1 Decision waiting on you:
+
+  PR #101 fix the site check
+  PR #102 add the PDF table
+
+  Decision 1 for Issue #763:
+  Keep digest_minutes as a no-op
+  ```
+
+  A count of one is singular, and then the header opens with "There is" when it is the first count
+  ("There is 1 PR and 2 Decisions waiting on you:"). An empty section is left out, with its blank line and
+  its count ("There is 1 PR waiting on you:"). Open entries go out again at every slot until they are
+  resolved.
+- Between the slots, from 10:00 to before 18:00, a blocker or a restart-ready goes out within five minutes
+  (at the next tick) as one line of its own (`Blocker: <text>`, `Ready for restart`), at most three per
+  tick, oldest first; the rest wait for the next tick. At any other time (before 10:00, after the 18:00
+  slot, all weekend) no line goes out on its own, and those lines lead the next slot's message, before a
+  blank line and the digest.
+
+Notifications are **off** until you turn them on, and while off nothing is queued or sent. The notifier
+only sends (`sendMessage`): it reads nothing from Telegram.
 
 Its files, in the VM user's home, outside every workspace:
 
 | File | Holds |
 |---|---|
-| `~/.config/shift2eu-notify/notify.conf` | `enabled=true\|false`, `digest_minutes=1..1440`; written by `notify.sh on` and `off` |
+| `~/.config/shift2eu-notify/notify.conf` | `enabled=true\|false`, `tz=<zone>` (Europe/Amsterdam when absent); written by `notify.sh on` and `off`, which keep the zone. A `digest_minutes=` line from before issue #763 is ignored, and `on` and `off` drop it |
 | `~/.config/shift2eu-notify/telegram.env` | `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=`, mode 0600; written by `make vm-notify-key` |
-| `~/.local/state/shift2eu-notify/queue` | the queued moments, one line each |
-| `~/.local/state/shift2eu-notify/last-send` | the time of the last successful send |
+| `~/.local/state/shift2eu-notify/queue` | the open entries, one line each; a line of the format before issue #763 is never counted or sent, and the next `queue` or `resolve` drops it (stderr gives the count, never the text) |
+| `~/.local/state/shift2eu-notify/last-slot` | the last slot sent, so a slot goes out once |
 
 The token and the chat id never go into `daemon.env`, which every agent reads. Agents only ever run
-`notify.sh queue`. Both agents' deny rules refuse commands naming `telegram.env` or `shift2eu-notify`
+`notify.sh queue` and `notify.sh resolve`. Both agents' deny rules refuse commands naming `telegram.env` or `shift2eu-notify`
 (CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
 ([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
@@ -3614,13 +3827,17 @@ reload the manager implicitly (`link`, `enable`, `reenable`, `add-wants`, `add-r
 `org.freedesktop.systemd1`, commands naming `$XDG_RUNTIME_DIR/systemd`, and writes under
 `~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (a symlink to it) and
 `~/.config/environment.d/`; the service itself sets
-`UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH`. A program that calls D-Bus itself
+`UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH SHIFT2EU_NOTIFY_NOW TZDIR TZ`, so
+neither a preloaded library nor a planted clock or zone reaches the sender (which unsets `TZDIR` and `TZ`
+itself too). A program that calls D-Bus itself
 is not refused, nor a spelling the rules do not name (`$XDG_CONFIG_HOME`, a verb quoted inside the word such
 as `ed''it` or `ed"it"`), and a drop-in written anyway takes effect at the user manager's next start. curl runs with `--disable`, so it ignores `~/.curlrc`,
 and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
-A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
-`and M more` line and dropped from the queue, not carried to the next digest.
+A message holds at most Telegram's 4096 characters: the header keeps the full counts, the oldest entries
+are shown whole and the rest counted in a last `and N more` line. They stay open, so the next slot counts
+them again. A failed send (curl failing, or a secret missing) keeps everything and leaves the slot due, so
+the slot's next tick tries again.
 
 1. Create the bot: in Telegram, open a chat with **@BotFather**, send `/newbot`, give it a name and a
    username ending in `bot`. BotFather answers with the token (`<digits>:<letters>`). Store it where the
@@ -3653,14 +3870,18 @@ make vm-notify-key
 # VM
 /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh on       # or off
 /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh status
-# PASS: enabled, digest_minutes, queued and last_send lines (never a moment's text or a secret)
+# PASS: enabled, tz, queued and last_slot lines (never an entry's text or a secret)
 systemctl --user list-timers shift2eu-notify.timer
-# PASS: the timer is listed with its next run
+# PASS: the timer is listed with its next run (within five minutes)
 ```
 
-To change the window, edit `digest_minutes=` in `~/.config/shift2eu-notify/notify.conf` (1 to 1440). A
+To read the slots in another zone, set `tz=` in `~/.config/shift2eu-notify/notify.conf` to a name of the
+tz database (`tz=UTC`, say): `tz=` alone decides, as the timer names no zone and no hours. A name whose file
+in the VM's zoneinfo is missing or no zone file (no `TZif` header, such as `leapseconds`) counts as absent;
+if even Europe/Amsterdam is not there, `send` sends nothing, keeps the queue and says so in one stderr line. A
 VM created before issue #644 gets the notifier and its timer with `make vm-notify` from the host clone; run
-it again after every merge that changes `dev/notify.sh` or the units (agents never do).
+it again after every merge that changes `dev/notify.sh` or the units (agents never do); after issue
+#763's merge it installs the new sender and the five-minute timer.
 
 ## Observability
 

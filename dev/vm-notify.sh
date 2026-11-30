@@ -52,12 +52,12 @@ Description=shift2eu: send the dispatcher's Telegram digest when it is due (issu
 [Service]
 Type=oneshot
 Environment=PATH=/usr/bin:/bin
-UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH SHIFT2EU_NOTIFY_NOW TZDIR TZ
 ExecStart=/usr/local/lib/shift2eu/notify/notify.sh send
 SHIFT2EU_NOTIFY_SERVICE
   cat >"${tmp}/shift2eu-notify.timer" <<'SHIFT2EU_NOTIFY_TIMER'
 [Unit]
-Description=shift2eu: run the Telegram digest sender every five minutes (issue #644)
+Description=shift2eu: run the Telegram digest sender every five minutes; the sender owns the weekdays, the window, the slots and the zone (issues #644, #763)
 
 [Timer]
 OnCalendar=*:0/5
