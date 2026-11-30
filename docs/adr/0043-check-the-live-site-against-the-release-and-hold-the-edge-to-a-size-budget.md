@@ -362,17 +362,19 @@ longer the Markdown and JSON reporters (ADR 0035's amendment of 2026-11-28). The
 are unchanged: `TestWebModuleStaysWithinTheSizeBudget` and the live check's 3 MiB transferred and 11 MiB
 decoded limits. Measured with Go 1.27.4 on linux/arm64, by the method of *The module script at this
 commit* (the raw module and the module script file of `bin/site` after `make site`, and that file
-gzip-compressed at Go's default level), before the switch (the branch's base) and after it (the
-milestone's head):
+gzip-compressed at Go's default level), before the switch (`fc50c45b`, the head of PR #726 that the
+branch merged, its base) and after it (the milestone's head after that merge, `4ce0d99a`), each in a clean
+tree. The raw module is built as ADR 0035's test builds it (`go build -trimpath`, with Go's VCS stamp,
+which `make site`'s `-buildvcs=false` build leaves out; it adds 155 bytes):
 
 | | Before | After |
 |---|---|---|
-| Raw module (ADR 0035's test) | 6,767,106 | 7,005,204 |
-| Module script file in `bin/site` (`module.<h>.js`) | 9,022,840 (8.60 MiB, 78% of 11 MiB) | 9,340,096 (8.91 MiB, 81% of 11 MiB) |
-| Gzip-compressed at Go's default level | 2,529,796 (2.41 MiB, 80% of 3 MiB) | 2,620,833 (2.50 MiB, 83% of 3 MiB) |
+| Raw module (ADR 0035's test) | 6,767,259 | 6,972,647 |
+| Module script file in `bin/site` (`module.<h>.js`) | 9,022,840 (8.60 MiB, 78% of 11 MiB) | 9,296,688 (8.87 MiB, 81% of 11 MiB) |
+| Gzip-compressed at Go's default level | 2,529,796 (2.41 MiB, 80% of 3 MiB) | 2,609,895 (2.49 MiB, 83% of 3 MiB) |
 
-The gzip-compressed script grows by 91,037 bytes (88.9 KiB), under the 128 KiB above which PRD #584 raises
+The gzip-compressed script grows by 80,099 bytes (78.2 KiB), under the 128 KiB above which PRD #584 raises
 the growth with the maintainer. It is above the PRD's estimate (below 64 KiB gzip-compressed and below
-200 KiB decoded): the raw module grows by 238,098 bytes (232.5 KiB) and the file by 317,256 bytes
-(309.8 KiB), a third of that the base64 encoding. Both budgets keep their headroom (2.09 MiB decoded,
-0.50 MiB gzip-compressed). Above the budgets TinyGo is still the next step (ADR 0035).
+200 KiB decoded): the raw module grows by 205,388 bytes (200.6 KiB) and the file by 273,848 bytes
+(267.4 KiB), a third more than the module's growth, the base64 encoding. Both budgets keep their headroom
+(2.13 MiB decoded, 0.51 MiB gzip-compressed). Above the budgets TinyGo is still the next step (ADR 0035).
