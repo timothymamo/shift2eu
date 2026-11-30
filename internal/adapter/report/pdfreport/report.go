@@ -19,11 +19,8 @@ import (
 // number of reports, concurrently too.
 type Reporter struct {
 	versionLine string
-	// write is the writer, the layout's last step: it turns the laid-out pages
-	// into the whole file. It is always writeFile outside the package's tests,
-	// whose PanicInLayout gives a reporter of its own a writer that panics, so
-	// a test sees Report and ReportComparison recover a layout panic (PRD #584
-	// decision 10) without swapping any package state.
+	// write is the writer, the layout's last step; writeFile when nil. Only
+	// export_test.go's PanicInLayout sets another.
 	write func([]*page) string
 }
 
@@ -119,7 +116,12 @@ func (r *Reporter) layout(subject []seg, draw func(d *document)) string {
 		furniture.drawLine(pageLine[0], marginLeft, furnitureSize, furnitureLeading)
 	}
 
-	return r.write(d.pages)
+	write := r.write
+	if write == nil {
+		write = writeFile
+	}
+
+	return write(d.pages)
 }
 
 // writeTitle writes the title block's band: the title in Helvetica-Bold,
