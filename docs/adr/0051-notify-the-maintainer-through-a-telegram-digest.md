@@ -64,7 +64,8 @@ digest.
 - **Failure is quiet and retried.** A missing secrets file, token or chat id, or a failing curl, prints one
   line naming what is missing (never a value), keeps the queue for the next tick and exits 0, so the timer's
   unit never fails. This holds for `send`, the timer's run; `test`, the maintainer's setup check, fails
-  loudly instead (amendment of 2026-11-28 below). The digest is capped at Telegram's 4096 characters, the
+  loudly instead (amendment of 2026-11-28 below), and `send` exits 1 when its state directory fails it
+  (amendment of 2026-11-30 below). The digest is capped at Telegram's 4096 characters, the
   oldest moments shown whole and the rest counted in a last `and M more` line. Those M moments leave the
   queue with the rest: they are dropped, not carried to the next digest.
 - **Delivery of the pair (PRD #730, decision 8 (a)).** A host target, `make vm-notify-key`, reads
@@ -192,7 +193,8 @@ digest.
 The maintainer's redesign: the digest is the current state at fixed weekday slots, not a log of moments
 every `digest_minutes`. It replaces the decision's `digest_minutes`, `urgent` kind, eight fixed moments and
 the cap that dropped what it left out; everything else above (the installed copy, the files' parsing, the
-switch, the one way out, the token off argv, the allow-listed curl, the PATH pin, quiet failure) stands.
+switch, the one way out, the token off argv, the allow-listed curl, the PATH pin, quiet failure for a
+missing secret or a failing curl) stands.
 
 - **When.** Monday to Friday, 10:00 to 18:00, in the zone `notify.conf` names with `tz=` (Europe/Amsterdam
   when absent or not a zone file the VM's zoneinfo holds, one opening with the `TZif` header; never the
@@ -244,6 +246,21 @@ switch, the one way out, the token off argv, the allow-listed curl, the PATH pin
   window, the once-per-slot check and the immediate kinds between slots to a second timer, and the sender
   would still need the zone to tell a slot from a retry. One timer every five minutes keeps every rule in
   the sender, where the tests run it against a fixed clock.
+
+## Amendment (2026-11-30, issue #781)
+
+- **`send` fails visibly on a failing state directory.** A missing or malformed secret or a failing curl
+  stays quiet as decided above: nothing went out, the queue is kept, exit 0. A state directory that fails
+  the sender is no longer quiet: `send` exits 1 without the success line, so the timer's
+  unit fails and the maintainer can see it.
+- **Files before the post.** Both send paths make the temporary files the drop needs (the delivered list
+  and the new queue) before the first post. When they cannot be made, nothing is posted: every entry stays
+  queued and the slot stays due.
+- **After the post.** When the sender cannot record what it sent, drop the sent entries or write
+  `last-slot`, the post has gone out and `send` exits 1; the next tick posts it again, at every tick while
+  it is due, until the write succeeds (a full disk, say): an immediate entry at every tick it may go out, a
+  slot's digest at the remaining ticks of the slot's ten-minute window and then at the next slot. A repost is preferred to a lost message.
+- **No leftovers.** The temporary files are removed on exit and on a signal, before the lock is released.
 
 ## Amendment (2026-11-30, issue #770)
 

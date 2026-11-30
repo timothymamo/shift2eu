@@ -70,6 +70,11 @@ queue="${state_dir}/queue"
 last_slot_file="${state_dir}/last-slot"
 lock_dir="${state_dir}/lock"
 locked=0
+# delivered and queue_tmp hold the paths make_send_files makes, and tmp the one write_settings, rewrite_queue or
+# write_last_slot makes before its mv, each empty until then; the EXIT trap removes them.
+delivered=
+queue_tmp=
+tmp=
 
 usage() {
   echo "usage: ${me} queue pr <n> <text> | queue decision <n> <pr|issue> <text> | queue blocker <text> | queue restart-ready | resolve pr <n> | resolve decision <n> <pr|issue> | send | on | off | status | test" >&2
@@ -115,6 +120,7 @@ write_settings() {
   mkdir -p "${config_dir}" || exit 1
   tmp="$(mktemp "${config_dir}/.notify.conf.XXXXXX")" || exit 1
   if printf 'enabled=%s\ntz=%s\n' "$1" "${tz}" >"${tmp}" && mv -f "${tmp}" "${settings}"; then
+    tmp=
     echo "${me}: notifications are $(if [ "$1" = true ]; then echo on; else echo off; fi) (slots in ${tz})"
   else
     rm -f "${tmp}"
@@ -162,7 +168,18 @@ unlock() {
   fi
 }
 
-trap unlock EXIT
+# cleanup removes the temporary files, if any are left (a signal between a mktemp and the file's mv or removal),
+# then releases the lock. A successful mv of tmp clears tmp, so cleanup never removes a name this run gave up and
+# another run (on and off take no lock) may have made since; a queue_tmp an mv already took is missing, which rm -f
+# ignores.
+cleanup() {
+  [ -z "${delivered}" ] || rm -f "${delivered}"
+  [ -z "${queue_tmp}" ] || rm -f "${queue_tmp}"
+  [ -z "${tmp}" ] || rm -f "${tmp}"
+  unlock
+}
+
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 # entry_awk is the awk function every reader of the queue shares: entry() is true for a line of the current
@@ -195,6 +212,7 @@ rewrite_queue() {
     !entry() { if ($0 != "") old++; next }
     '"$1"'
     END { if (old) print me ": dropped " old " queue line(s) of another format (before issue #763); their text is not shown" > "/dev/stderr" }' >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+    tmp=
     return 0
   fi
   rm -f "${tmp}"
@@ -243,16 +261,35 @@ replace_queue() {
     END { if (!done) print kind, key, text }' "$1" "$2" "$3"
 }
 
-# drop_entries <file> removes from the queue each entry the file holds as a whole line, the entries a send
+# make_send_files makes the two temporary files a send needs after its posts, before it posts anything:
+# delivered, the list of the entries that went out, and queue_tmp, the new queue drop_entries writes. A state
+# directory the sender cannot create files in (a read-only file system, wrong permissions) means no post at all,
+# so no tick posts the same digest or blocker again for that reason (issue #781); a write or mv that fails after
+# the post (a full disk) exits 1, and the next tick posts it again, at every tick while it is due (a slot's digest
+# for the rest of its ten-minute window, then at the next slot), until the write succeeds. When
+# either file cannot be made it says so on stderr, leaves neither behind and returns 1.
+make_send_files() {
+  if ! delivered="$(mktemp "${state_dir}/.sent.XXXXXX")"; then
+    echo "${me}: could not make a temporary file in ${state_dir}; nothing sent, the queue is kept" >&2
+    return 1
+  fi
+  if ! queue_tmp="$(mktemp "${state_dir}/.queue.XXXXXX")"; then
+    rm -f "${delivered}"
+    echo "${me}: could not make a temporary file in ${state_dir}; nothing sent, the queue is kept" >&2
+    return 1
+  fi
+}
+
+# drop_entries <file> <tmp> removes from the queue each entry the file holds as a whole line, the entries a send
 # delivered: by their kind, key and text, never by a position counted before the post, so an entry queued,
 # replaced or resolved while the post ran is never lost to another's removal. A replaced entry's new text stays.
+# It writes the new queue in <tmp>, which make_send_files made before the post, and moves it over the queue; the
+# caller removes <tmp> whatever the outcome (a no-op once the move took it).
 drop_entries() {
   [ -s "$1" ] || return 0
-  tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || return 1
-  if awk 'FNR == NR { sent[$0] = 1; next } !($0 in sent)' "$1" "${queue}" >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+  if awk 'FNR == NR { sent[$0] = 1; next } !($0 in sent)' "$1" "${queue}" >"$2" && mv -f "$2" "${queue}"; then
     return 0
   fi
-  rm -f "${tmp}"
   echo "${me}: could not remove the sent entries from ${queue}" >&2
   return 1
 }
@@ -516,6 +553,7 @@ write_last_slot() {
     return 1
   }
   if printf '%s\n' "${slot}" >"${tmp}" && mv -f "${tmp}" "${last_slot_file}"; then
+    tmp=
     return 0
   fi
   rm -f "${tmp}"
@@ -523,9 +561,11 @@ write_last_slot() {
   return 1
 }
 
-# send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. A
-# send that fails leaves everything queued and the slot due, so the next tick of the slot sends it. A post that
-# went out but whose entries cannot be dropped exits 1 before the success line and before the slot is marked.
+# send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. It
+# makes the files the drop needs (make_send_files) before the post, so a state directory the sender cannot create
+# files in exits 1 with nothing posted and the slot due. A send that fails leaves everything queued and the slot due, so
+# the next tick of the slot sends it. A post that went out but whose entries cannot be recorded or dropped, or
+# whose slot cannot be marked, exits 1 without the success line.
 send_slot() {
   if ! built="$(digest)"; then
     exit 0
@@ -535,27 +575,33 @@ send_slot() {
     echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
     exit 0
   fi
+  make_send_files || exit 1
   if ! post "${message}"; then
+    rm -f "${delivered}" "${queue_tmp}"
     echo "${me}: not sent: curl failed; the queue is kept and the slot retried at the next tick" >&2
     exit 0
   fi
-  delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
-    echo "${me}: could not make a temporary file in ${state_dir}; the slot stays due" >&2
-    exit 1
-  }
-  printf '%s\n' "${built}" | tail -n +2 >"${delivered}"
-  if ! drop_entries "${delivered}"; then
-    rm -f "${delivered}"
+  if ! printf '%s\n' "${built}" | tail -n +2 >"${delivered}"; then
+    rm -f "${delivered}" "${queue_tmp}"
+    echo "${me}: could not record the sent entries in ${state_dir}" >&2
     exit 1
   fi
-  rm -f "${delivered}"
-  write_last_slot
+  if ! drop_entries "${delivered}" "${queue_tmp}"; then
+    rm -f "${delivered}" "${queue_tmp}"
+    exit 1
+  fi
+  rm -f "${delivered}" "${queue_tmp}"
+  write_last_slot || exit 1
   echo "${me}: sent the ${slot}:00 slot's message"
 }
 
 # send_immediate sends each immediate entry immediate picks as a message of its own and drops the ones that
-# went out; a failed call stops there and keeps the rest for the next tick. Sent entries that cannot be dropped
-# make the run exit 1 without the success line.
+# went out; a failed call stops there and keeps the rest for the next tick. It makes the files the drop needs
+# (make_send_files) before the first post, so a state directory the sender cannot create files in exits 1 with
+# nothing posted, instead of reposting the same blocker at every tick. A sent entry that cannot be recorded stops
+# the posts there; the recorded ones are still dropped. Sent entries that cannot be recorded or dropped (a write
+# or mv that fails after the post, a full disk) make the run exit 1 without the success line, and the next tick
+# posts them again, at every tick while they are due, until the write succeeds.
 send_immediate() {
   pending="$(immediate)"
   [ -n "${pending}" ] || exit 0
@@ -563,29 +609,34 @@ send_immediate() {
     echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
     exit 0
   fi
-  delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
-    echo "${me}: could not make a temporary file in ${state_dir}; the sent entries stay queued" >&2
-    exit 1
-  }
-  printf '%s\n' "${pending}" | while IFS="${tab}" read -r kind key text; do
+  make_send_files || exit 1
+  # The loop reads a here-document, not a pipe, so it runs in this shell and unrecorded reaches the code after it.
+  unrecorded=0
+  while IFS="${tab}" read -r kind key text; do
     case "${kind}" in
     blocker) line="Blocker: $(printf '%s\n' "${text}" | tr -c 'A-Za-z0-9 #.,:;()/_+=\n-' '?')" ;;
     *) line="Ready for restart" ;;
     esac
-    if post "${line}"; then
-      printf '%s\t%s\t%s\n' "${kind}" "${key}" "${text}" >>"${delivered}"
-    else
+    if ! post "${line}"; then
       echo "${me}: not sent: curl failed; the entry is kept and retried at the next tick" >&2
       break
     fi
-  done
+    if ! printf '%s\t%s\t%s\n' "${kind}" "${key}" "${text}" >>"${delivered}"; then
+      echo "${me}: could not record the sent entries in ${state_dir}" >&2
+      unrecorded=1
+      break
+    fi
+  done <<EOF
+${pending}
+EOF
   sent=0
   [ ! -s "${delivered}" ] || sent=1
-  if ! drop_entries "${delivered}"; then
-    rm -f "${delivered}"
+  if ! drop_entries "${delivered}" "${queue_tmp}"; then
+    rm -f "${delivered}" "${queue_tmp}"
     exit 1
   fi
-  rm -f "${delivered}"
+  rm -f "${delivered}" "${queue_tmp}"
+  [ "${unrecorded}" -eq 0 ] || exit 1
   [ "${sent}" -eq 0 ] || echo "${me}: sent the immediate entries"
 }
 
