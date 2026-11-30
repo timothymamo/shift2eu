@@ -6,8 +6,9 @@ package pdfreport_test
 //
 // Every check here reads what a PDF reader reads — the content stream's colours,
 // paths and text runs — and never the writer's own code. The goldens are the ten
-// milestone-1 fixtures, rendered fresh: after the coder regenerates the golden
-// files with -update, these are exactly their bytes.
+// milestone-1 fixtures of testdata/*.golden.pdf, rendered fresh: after the coder
+// regenerates the golden files with -update, these are exactly their bytes. The
+// two PDF goldens of test/e2e are the CLI's, and are not read here.
 
 import (
 	"fmt"

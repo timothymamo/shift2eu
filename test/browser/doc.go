@@ -3,7 +3,7 @@
 // test/site cannot see. It loads the pages of the bundle from a local
 // httptest origin, drives them with the real controls through the DevTools
 // protocol, and pins the criteria the PRD marks *browser*: the assessment and
-// the comparison in the page, the downloads' parity with the CLI, the two trust
+// the comparison in the page, the PDF download's parity with the CLI, the two trust
 // layers (the glue's text-only errors, the Content Security Policy's refusals
 // on the wire, the routes the policy does not govern), the privacy and
 // verification pages, the module's lifecycle and the accessibility of the flow.
@@ -18,7 +18,14 @@
 // when it ends. `make test-browser TEST_BROWSER_BUNDLE=<dir>` serves that
 // given directory, an unpacked bundle, instead, and builds and removes
 // nothing, as the release's site-browser job and CI's browser job do (PRD #297
-// milestone 3). The run does not run `make site` and leaves bin/site alone, so
+// milestone 3). A bundle whose manifest.json names a release tag is a
+// release's, and ci/sitebuild stamped its module with the release's version,
+// commit and date (PRD #584 milestone 2): the parity tests then compare the
+// page with the released CLI that `make test-browser TEST_BROWSER_CLI=<path>`
+// passes in SHIFT2EU_REFERENCE_CLI, as the release's site-browser job does,
+// and the run fails, naming that variable, without it, since the unstamped
+// CLI of this checkout prints another version line; for an untagged bundle the
+// test builds the checkout's CLI. The run does not run `make site` and leaves bin/site alone, so
 // two runs in the same worktree never rebuild a bundle from under each other's
 // browser (issue #423). The address's browser id makes the test attach to the
 // browser its run started: a correctness guarantee, not access control, since

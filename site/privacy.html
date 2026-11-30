@@ -48,6 +48,11 @@
 <div class="prose">
 <p class="notice with-icon"><svg class="notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg>No cookies, no local storage, no analytics, nothing loaded from a third party.</p>
 
+<h2 id="pdf-report">The PDF report</h2>
+<p>The report you download is a PDF made in your browser, by the same WebAssembly code that runs the assessment, from the inventory already in the page. Nothing is sent to make it: the page hands it to your browser as a file to save, and the browser connects nowhere to do so. It is byte for byte what the shift2eu CLI writes with --format pdf for the same inventory and options.</p>
+<p>The PDF holds no link, action, script or form, and no embedded file or font: opened later in a viewer, it contacts nothing and runs nothing by itself. Some viewers make URL-shaped text clickable on their own, such as the catalog snapshots' source URLs the report prints, or a value in your inventory shaped like a URL; only a click on such text follows it.</p>
+<p>The PDF names your inventory's file name, in its title block and in its About this report section, as the CLI's reports do, since it ties the report to its input. A pasted inventory has no file name, so the PDF names none, and a loaded example is named inventory.json. If the name says more than you want to pass on, rename the file before you load it.</p>
+
 <h2>What the site cannot promise</h2>
 <ul class="card caveats" role="list">
 <li>The hosting provider, Scaleway, sees what any web server sees: your IP address, your user agent and the files you request. It sees nothing of your inventory, which never leaves your browser. To see how much the site is used, the maintainer reads the hosting provider's aggregate request counts (no IP address, no user agent, no cookie, kept 31 days).</li>

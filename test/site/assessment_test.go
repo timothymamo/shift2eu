@@ -453,6 +453,102 @@ func textBeforeChild(t *testing.T, el, child *element) string {
 // one edit.
 const introText = "shift2eu compares an AWS, Azure or GCP inventory with what OVHcloud, Scaleway and UpCloud offer, so you can see how far a move to an EU cloud would go before you plan it. It runs entirely in your browser, and nothing you paste leaves it. shift2eu is provided free to use by Timothy Mamo."
 
+// TestAssessmentPageOffersOnePDFDownload pins the page's one download (PRD #584
+// milestone 2, ADR 0036): a single button, id download-pdf, whose visible label is
+// "Download PDF", disabled until an assessment has run. The Markdown and JSON
+// buttons are gone, since the page offers no report it cannot download.
+func TestAssessmentPageOffersOnePDFDownload(t *testing.T) {
+	t.Parallel()
+
+	doc := theBundle(t).html(t, "index.html")
+
+	var downloads []*element
+
+	for _, button := range doc.find("button") {
+		id, _ := button.attr("id")
+		if strings.HasPrefix(id, "download-") {
+			downloads = append(downloads, button)
+		}
+	}
+
+	if len(downloads) != 1 {
+		ids := make([]string, 0, len(downloads))
+
+		for _, button := range downloads {
+			id, _ := button.attr("id")
+			ids = append(ids, id)
+		}
+
+		t.Fatalf("index.html holds %d download buttons (%v), want exactly one: the PDF (PRD #584, ADR 0036)",
+			len(downloads), ids)
+	}
+
+	button := downloads[0]
+
+	if id, _ := button.attr("id"); id != "download-pdf" {
+		t.Errorf("the page's download button has the id %q, want %q", id, "download-pdf")
+	}
+
+	if got := collapseSpace(button.textContent()); got != "Download PDF" {
+		t.Errorf("the download button reads %q, want %q: the one visible label of the one download", got, "Download PDF")
+	}
+
+	if !button.hasAttr("disabled") {
+		t.Error("the download button is enabled before an assessment has run, want it disabled until there are bytes to download")
+	}
+
+	// No element at all carries the two ids the page used to offer.
+	for _, gone := range []string{"download-markdown", "download-json"} {
+		for _, el := range doc.all() {
+			if id, _ := el.attr("id"); id == gone {
+				t.Errorf("index.html still holds an element with the id %q, want the page to offer the PDF alone (PRD #584, ADR 0036)",
+					gone)
+			}
+		}
+	}
+}
+
+// noDownloadWords are the words a page would carry if it offered a Markdown or
+// JSON report as well as the PDF (PRD #584 milestone 2, ADR 0035): the ids of the
+// buttons the assessment page used to hold, and the labels a download of one
+// would read. They are compared case-insensitively, so a page cannot slip one in
+// as a heading or a link instead of a button.
+var noDownloadWords = []string{
+	"download-markdown",
+	"download-json",
+	"download markdown",
+	"download json",
+	"markdown download",
+	"json download",
+}
+
+// TestOtherPagesMentionNoMarkdownOrJSONDownload pins the other side of the page's
+// one download: the verification page and the inventory guide mention no
+// Markdown or JSON download either, so no page of the site offers a report
+// format the module no longer builds. Each page's text and its markup are read,
+// since an id lives in an attribute and a label in the text.
+func TestOtherPagesMentionNoMarkdownOrJSONDownload(t *testing.T) {
+	t.Parallel()
+
+	bundle := theBundle(t)
+
+	for _, name := range []string{"verify.html", inventoryPageName} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			source := strings.ToLower(string(bundle.read(t, name)))
+			text := strings.ToLower(collapseSpace(bundle.html(t, name).body(t).textContent()))
+
+			for _, words := range noDownloadWords {
+				if strings.Contains(source, words) || strings.Contains(text, words) {
+					t.Errorf("%s mentions %q, want no word of a Markdown or JSON download: the site offers the PDF alone, and a page of the site must not point at a format the module no longer builds (PRD #584 milestone 2, ADR 0035)",
+						name, words)
+				}
+			}
+		})
+	}
+}
+
 // TestAssessmentPageIntro pins the intro paragraph the Assessment page carries
 // between its title and its lead paragraph (issue #528): it says what the site
 // does and who provides it free to use, and its last words, the maintainer's

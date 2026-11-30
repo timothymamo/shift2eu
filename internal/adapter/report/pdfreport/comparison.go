@@ -45,7 +45,7 @@ func (r *Reporter) ReportComparison(ctx context.Context, w io.Writer, c assessme
 	source := assessments[0].Source
 	subject := []seg{words(helvetica, furnitureSize, "comparison of "+strconv.Itoa(len(c.Targets))+" targets")}
 
-	file := r.render(subject, func(d *document) {
+	file, err := r.render(subject, func(d *document) {
 		title := []seg{words(helveticaBold, titleSize, "Migration assessment: ")}
 
 		for i, a := range assessments {
@@ -71,6 +71,9 @@ func (r *Reporter) ReportComparison(ctx context.Context, w io.Writer, c assessme
 		writeHow(d, slices.ContainsFunc(assessments, hasEstimates))
 		writeAbout(d, r.versionLine, meta, source, assessments)
 	})
+	if err != nil {
+		return fmt.Errorf("render pdf comparison: %w", err)
+	}
 
 	if _, err := io.WriteString(w, file); err != nil {
 		return fmt.Errorf("write pdf comparison report: %w", err)

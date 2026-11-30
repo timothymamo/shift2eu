@@ -82,6 +82,18 @@ SITE_VERSION ?=
 override SITE_VERSION := $(value SITE_VERSION)
 export SITE_VERSION
 
+# The commit and date make site stamps the module with when SITE_VERSION is set (PRD #584 milestone 2,
+# docs/adr/0035): the first 12 lowercase hexadecimal digits of the release commit's hash and its date in UTC,
+# RFC 3339, the values .goreleaser.yaml stamps the release's binaries with. Read raw and exported like
+# SITE_VERSION, for the same reason; the builder refuses a stamp that is partial or in any other form. They are
+# not the COMMIT and DATE below, which make build stamps a development binary with.
+SITE_COMMIT ?=
+override SITE_COMMIT := $(value SITE_COMMIT)
+export SITE_COMMIT
+SITE_DATE ?=
+override SITE_DATE := $(value SITE_DATE)
+export SITE_DATE
+
 # The unpacked bundle make test-browser smoke-tests instead of building one (PRD #297 milestone 3), empty by
 # default. Read raw and exported like SITE_VERSION, and for the same reason in this first block: a value given
 # on make's command line is otherwise a recursive variable make expands, so a $(shell ...) in it would run.
@@ -89,6 +101,12 @@ export SITE_VERSION
 TEST_BROWSER_BUNDLE ?=
 override TEST_BROWSER_BUNDLE := $(value TEST_BROWSER_BUNDLE)
 export TEST_BROWSER_BUNDLE
+
+# The released CLI make test-browser compares a tagged bundle's module with (PRD #584 milestone 2), empty by
+# default. Read raw and exported like TEST_BROWSER_BUNDLE, for the same reason.
+TEST_BROWSER_CLI ?=
+override TEST_BROWSER_CLI := $(value TEST_BROWSER_CLI)
+export TEST_BROWSER_CLI
 
 # The telemetry switch make deck-restart runs in the VM, read raw here and its origin kept: the rationale is the
 # block above DECK_TELEMETRY_SWITCH_RULE, next to deck-restart (issues #766 and #769).
@@ -482,12 +500,15 @@ build: ## Build the shift2eu binary into ./bin
 # bin/shift2eu-site_<version>.tar.gz, both git-ignored under /bin/. SITE_VERSION (read raw and exported in the
 # first block) is a release tag, vX.Y.Z, which the pages show and their links name, and which the builder
 # refuses in any other form; empty, the pages show internal/version's development value and link to main, as an
-# untagged build must, and the archive is named for dev. bin/site is removed first: the builder refuses a
-# directory that holds anything, so no stray file is ever bundled.
+# untagged build must, and the archive is named for dev. SITE_COMMIT and SITE_DATE (first block) are passed as
+# -commit and -date whenever each is set, and with SITE_VERSION the module is stamped with all three, as the
+# release's binaries are (PRD #584 milestone 2); the builder refuses a stamp that is not whole, so a commit or
+# date without the version fails rather than building a development bundle. bin/site is removed first: the
+# builder refuses a directory that holds anything, so no stray file is ever bundled.
 .PHONY: site
-site: ## Build the site's bundle into bin/site and its archive into bin/shift2eu-site_<version>.tar.gz (SITE_VERSION=vX.Y.Z for a release's)
+site: ## Build the site's bundle into bin/site and its archive into bin/shift2eu-site_<version>.tar.gz (SITE_VERSION=vX.Y.Z SITE_COMMIT=<12 hex> SITE_DATE=<RFC 3339 UTC> for a release's)
 	rm -rf bin/site
-	go run ./ci/sitebuild -out bin/site -archive "bin/shift2eu-site_$${SITE_VERSION:-dev}.tar.gz" $${SITE_VERSION:+-version "$$SITE_VERSION"}
+	go run ./ci/sitebuild -out bin/site -archive "bin/shift2eu-site_$${SITE_VERSION:-dev}.tar.gz" $${SITE_VERSION:+-version "$$SITE_VERSION"} $${SITE_COMMIT:+-commit "$$SITE_COMMIT"} $${SITE_DATE:+-date "$$SITE_DATE"}
 
 # The site's two programs (PRD #297 milestone 3): the deploy program and the live check that release.yml's
 # site-deploy and site-check jobs run, built here as its site-programs job builds them, static (cgo off) and
@@ -662,6 +683,13 @@ test-e2e: ## Build and run the binary end to end against testdata fixtures
 # expands the recipe, before anything runs: a value that names no directory holding manifest.json (what
 # ci/sitebuild writes), or that holds whitespace, a $ or a character make's wildcard reads (* ? [ \ ~), is
 # refused with $(error), one line on standard error naming the raw value, and exit status 2.
+#
+# TEST_BROWSER_CLI (PRD #584 milestone 2) names the released shift2eu binary the test compares a tagged
+# bundle's module with: a stamped module prints the release's version line, which this checkout's unstamped
+# CLI cannot, so test/browser refuses a tagged bundle without it. Read raw in the first block, it is resolved,
+# like the bundle, to an absolute path with its directory's symbolic links resolved (go test runs in the
+# package's directory, so a relative path would not reach it), refused with exit status 2 unless it names an
+# executable file, and handed to the test as SHIFT2EU_REFERENCE_CLI; empty, the test builds its own CLI.
 TEST_BROWSER_RM_DEADLINE ?= 30
 # test_browser_bundle_served is non-empty when TEST_BROWSER_BUNDLE is one word with no $ or wildcard character
 # and names a directory holding manifest.json.
@@ -688,6 +716,14 @@ test-browser: ## Build the site's bundle into a directory of this run's own, or 
 	else \
 		site="$$bundle_dir/site"; \
 		go run ./ci/sitebuild -out "$$site" -archive "$$bundle_dir/shift2eu-site.tar.gz" >/dev/null; \
+	fi; \
+	cli=; \
+	if [ -n "$$TEST_BROWSER_CLI" ]; then \
+		if [ ! -f "$$TEST_BROWSER_CLI" ] || [ ! -x "$$TEST_BROWSER_CLI" ]; then \
+			printf 'test-browser: TEST_BROWSER_CLI must name an executable file (the released shift2eu binary), not "%s"\n' "$$TEST_BROWSER_CLI" >&2; \
+			exit 2; \
+		fi; \
+		cli="$$(CDPATH= cd -- "$$(dirname -- "$$TEST_BROWSER_CLI")" && pwd -P)/$$(basename -- "$$TEST_BROWSER_CLI")"; \
 	fi; \
 	$(DOCKER) run -d --name "$$name" --network host --entrypoint /headless-shell/headless-shell \
 		$(HEADLESS_SHELL) --no-sandbox --use-gl=angle --use-angle=swiftshader \
@@ -722,7 +758,7 @@ test-browser: ## Build the site's bundle into a directory of this run's own, or 
 		fi; \
 		sleep 1; \
 	done; \
-	SHIFT2EU_DEVTOOLS_URL="$$devtools" SHIFT2EU_SITE_BUNDLE="$$site" \
+	SHIFT2EU_DEVTOOLS_URL="$$devtools" SHIFT2EU_SITE_BUNDLE="$$site" SHIFT2EU_REFERENCE_CLI="$$cli" \
 		go test -count=1 -timeout 20m -tags browser ./test/browser/
 
 # The site front's behaviour test (PRD #297 milestone 4, docs/adr/0045): test/sitefront, behind the sitefront

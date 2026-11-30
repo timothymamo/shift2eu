@@ -71,6 +71,70 @@ func TestPageScriptConfinesTheClipboardWrite(t *testing.T) {
 	}
 }
 
+// TestPageScriptOffersOnePDFDownload pins the one file the page script offers
+// (PRD #584 milestone 2, ADR 0036): exactly one Blob, of the type application/pdf,
+// downloaded under the constant name shift2eu-report.pdf, and the download
+// function still the one place a blob URL is created, a link is clicked and an
+// href is assigned. The Markdown and JSON reports, their types and their file
+// names are gone from the script.
+func TestPageScriptOffersOnePDFDownload(t *testing.T) {
+	t.Parallel()
+
+	bundle := theBundle(t)
+
+	source, err := os.ReadFile(filepath.Join(theRepositoryRoot(t), "site", "page.js"))
+	if err != nil {
+		t.Fatalf("read site/page.js: %v", err)
+	}
+
+	name, built := bundle.asset(t, "page", ".js")
+
+	for _, script := range []struct {
+		name string
+		src  []byte
+	}{
+		{name: "site/page.js", src: source},
+		{name: name, src: built},
+	} {
+		t.Run(script.name, func(t *testing.T) {
+			t.Parallel()
+
+			text := string(script.src)
+
+			if got := strings.Count(text, "new Blob("); got != 1 {
+				t.Errorf("%s creates %d blobs, want exactly one: the PDF the page downloads (PRD #584, ADR 0036)",
+					script.name, got)
+			}
+
+			for _, want := range []string{`type: "application/pdf"`, "shift2eu-report.pdf", "download-pdf"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s holds no %q, want it: the page offers one file, the PDF, under the id and the constant name PRD #584 fixes",
+						script.name, want)
+				}
+			}
+
+			for _, gone := range []string{
+				"text/markdown", "application/json", "shift2eu-report.md", "shift2eu-report.json",
+				"download-markdown", "download-json", "schemaVersion",
+			} {
+				if strings.Contains(text, gone) {
+					t.Errorf("%s still holds %q, want the page to offer the PDF alone: the Markdown and JSON downloads left with the schema version they read (PRD #584, ADR 0035)",
+						script.name, gone)
+				}
+			}
+
+			// The one download function stays the one place the blob URL, the click and
+			// the href assignment appear; the scan below checks they sit in it.
+			for _, once := range []string{"URL.createObjectURL", ".click()", ".href ="} {
+				if got := strings.Count(text, once); got != 1 {
+					t.Errorf("%s holds %q %d times, want exactly once, in the download function",
+						script.name, once, got)
+				}
+			}
+		})
+	}
+}
+
 // copyCommandDeclared matches the declaration of the one function the clipboard
 // write is confined to.
 var copyCommandDeclared = regexp.MustCompile(`function\s+copyCommand\s*\(`)

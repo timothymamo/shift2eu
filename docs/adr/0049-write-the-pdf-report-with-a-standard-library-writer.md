@@ -220,6 +220,19 @@ environment or map iteration.
 The composition roots, `cmd/shift2eu` now and `cmd/shift2eu-web/internal/wire` in milestone 2, pass
 `version.String()`; both already import `internal/version`. The reporter ports and
 `analysis.ReportMeta` do not change.
+*Amended 2026-11-28 (PRD #584 milestone 2):* `wire` does not import `internal/version`, and its strict
+allow list does not name it, so it passes `web.Version()`, which `internal/web` returns as
+`version.String()`: the same line, so the site's PDF names the build the CLI's does. The release stamps
+the module with the release's version, commit and date (ADR 0035's amendment of 2026-11-28), so a
+released module's footer equals the released CLI's.
+
+### A layout panic is an error (milestone 2)
+
+*Amended 2026-11-28 (PRD #584 milestone 2, decided by the maintainer 2026-11-28, 10):* the layout panics
+on a state it never expects, such as `decimal` given a negative number. `pdfreport`'s public render entry
+recovers such a panic and returns it as an error, before any byte is written, so the CLI's
+`--format pdf` fails with that error and the site's download reports a failed run, instead of either
+crashing. A unit test pins that a layout that would write a negative number returns the error.
 
 ### The contents' answers
 

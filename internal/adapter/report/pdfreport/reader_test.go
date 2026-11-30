@@ -337,10 +337,10 @@ func subpathsOf(shapes []pdfShape) []pdfSubpath {
 // pdfContent is what one content stream draws: its text runs, the rectangles its
 // paths hold, the shapes it fills and strokes, and every colour it sets.
 type pdfContent struct {
-	Runs   []pdfTextRun
-	Rules  []pdfRule
-	Shapes []pdfShape
-	Colors []pdfRGB
+	Runs    []pdfTextRun
+	Rules   []pdfRule
+	Shapes  []pdfShape
+	Colours []pdfRGB
 }
 
 // pdfPage is one page of the page tree: what its content stream draws.
@@ -350,7 +350,7 @@ type pdfPage struct {
 	runs    []pdfTextRun
 	rules   []pdfRule
 	shapes  []pdfShape
-	colors  []pdfRGB
+	colours []pdfRGB
 }
 
 // testPDF is the parsed file.
@@ -993,7 +993,7 @@ func parsePageTree(tb testing.TB, file *testPDF) {
 			runs:    drawn.Runs,
 			rules:   drawn.Rules,
 			shapes:  drawn.Shapes,
-			colors:  drawn.Colors,
+			colours: drawn.Colours,
 		})
 	}
 }
@@ -1094,7 +1094,7 @@ func parseContentStream(page int, stream []byte) pdfContent {
 				})
 			case "rg", "RG":
 				colour := pdfRGB{R: operands[0].dec, G: operands[1].dec, B: operands[2].dec}
-				content.Colors = append(content.Colors, colour)
+				content.Colours = append(content.Colours, colour)
 
 				if operator == "rg" {
 					fill = colour

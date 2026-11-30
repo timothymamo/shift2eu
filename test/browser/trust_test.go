@@ -229,8 +229,7 @@ func TestGlueReturnsTextOnlyErrors(t *testing.T) {
 	if (result !== null && typeof result === "object") {
 		entry.error = typeof result.error === "string" ? result.error : "";
 		entry.kind = typeof result.kind === "string" ? result.kind : "";
-		entry.report = typeof result.markdown === "string" && result.markdown !== "" &&
-			typeof result.json === "string" && result.json !== "" &&
+		entry.report = result.pdf !== null && typeof result.pdf === "object" && result.pdf.length > 0 &&
 			typeof result.html === "string" && result.html !== "";
 	}
 	return entry;
@@ -242,7 +241,7 @@ func TestGlueReturnsTextOnlyErrors(t *testing.T) {
 	case after.Error != "" || after.Kind != "":
 		t.Errorf("the assessment after the throwing getter answered the %q error %q, want a report: a valid inventory assessed on the same page", after.Kind, after.Error)
 	case !after.Report:
-		t.Errorf("the assessment after the throwing getter returned %+v, want markdown, json and html for a valid inventory: the module answers normally after the throw", after)
+		t.Errorf("the assessment after the throwing getter returned %+v, want the PDF's bytes and html for a valid inventory: the module answers normally after the throw", after)
 	}
 
 	// None of the calls inserted anything: the module returns data and the page
@@ -681,8 +680,8 @@ func TestNonObjectResultShowsAConstantMessage(t *testing.T) {
 			t.Errorf("the page shows the report %q after the module answered %s, want no report: a result that is no object carries no assessment", report.Text, answer.name)
 		}
 
-		if enabled := eval[bool](t, ctx, `!document.getElementById("download-markdown").disabled || !document.getElementById("download-json").disabled`); enabled {
-			t.Errorf("the page enables a download after the module answered %s, want both disabled: there are no bytes", answer.name)
+		if enabled := eval[bool](t, ctx, `!document.getElementById("download-pdf").disabled`); enabled {
+			t.Errorf("the page enables the download after the module answered %s, want it disabled: there are no bytes", answer.name)
 		}
 	}
 

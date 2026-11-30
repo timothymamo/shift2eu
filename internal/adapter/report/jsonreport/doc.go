@@ -2,8 +2,9 @@
 // assessments, as a stable, versioned JSON document for other tools to consume:
 // the JSON report format, schemaVersion 2 or 3 (docs/adr/0018, docs/adr/0030).
 // It implements the analysis.Reporter and analysis.ComparisonReporter ports.
-// The CLI writes it with --format json (version 3 unless --schema-version 2),
-// and the site's page offers the same document as a download.
+// The CLI writes it with --format json (version 3 unless --schema-version 2).
+// The site offers no JSON download: its one download is the PDF report
+// (PRD #584 milestone 2), and its module does not carry this package.
 //
 // # Versions
 //

@@ -46,13 +46,13 @@ const recordFocus = `(() => {
 
 // mainFlow is the order the main flow's controls take focus in, the one the page
 // lays out: the inventory, the targets with their regions, the estimate switch,
-// the run button and the two downloads.
+// the run button and the one download.
 var mainFlow = []string{
 	"inventory", "inventory-file", "example", "load-example",
 	"target-ovhcloud", "region-ovhcloud",
 	"target-scaleway", "region-scaleway",
 	"target-upcloud", "region-upcloud",
-	"estimate", "run", "download-markdown", "download-json",
+	"estimate", "run", "download-pdf",
 }
 
 // TestTabOrderOfTheMainFlow pins the keyboard criterion (PRD #297,

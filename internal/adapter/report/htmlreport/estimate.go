@@ -94,7 +94,8 @@ func renderPlan(e *estimate.Estimate) rich {
 // renderEstimate renders the Monthly estimate cell of an estimate: its amount
 // alone, or "not estimated" alone (issue #373, item 04). The fixed fee, what
 // it assumed and the storage it leaves out, and why a resource is not
-// estimated, are the Markdown and JSON reports' detail, the site's downloads.
+// estimated, are the Markdown, JSON and PDF reports' detail; the PDF is the
+// site's download (PRD #584 milestone 2).
 // The Cost estimate's closing line names the storage left out, and the
 // reasons only when nothing is estimated.
 func renderEstimate(e *estimate.Estimate) rich {
@@ -258,7 +259,7 @@ func thousands(decimal string) string {
 // box per group of a.Workloads, in its order ("No workload" last), holding its
 // name, one badge per fit with its count, and, when a has estimates, its
 // monthly total and how many of its resources it prices. It names no source
-// cost (item 04): the Markdown and JSON reports keep it. The resources
+// cost (item 04): the Markdown, JSON and PDF reports keep it. The resources
 // themselves are in the Resources table and the blockers in the Blockers
 // section, so a box names none.
 func writeWorkloads(f *fragment, a assessment.Assessment, level int) {

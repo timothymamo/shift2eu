@@ -231,6 +231,48 @@ func TestWebBinaryNeverRunsTheCLI(t *testing.T) {
 	}
 }
 
+// TestWebModuleCarriesThePDFAndTheHTMLReports pins what the site's module renders
+// (PRD #584 milestone 2, ADR 0035): the js/wasm dependency tree of
+// ./cmd/shift2eu-web holds the PDF reporter and the HTML reporter, and neither
+// the Markdown report nor the JSON report, which the page no longer offers. The
+// tree is the one go list -deps reads with GOOS=js GOARCH=wasm, so a format the
+// module stops wiring drops out of the module the page downloads.
+func TestWebModuleCarriesThePDFAndTheHTMLReports(t *testing.T) {
+	t.Parallel()
+
+	root := repositoryRoot(t)
+
+	pkgs, err := check.ListPackages(t.Context(), root, jsWasm, false, nil, webMain)
+	if err != nil {
+		t.Fatalf("ListPackages(%s, %v): %v", webMain, jsWasm, err)
+	}
+
+	listed := make(map[string]bool, len(pkgs))
+	for _, pkg := range pkgs {
+		listed[pkg.ImportPath] = true
+	}
+
+	for _, want := range []string{
+		webModulePath + "/internal/adapter/report/htmlreport",
+		webModulePath + "/internal/adapter/report/pdfreport",
+	} {
+		if !listed[want] {
+			t.Errorf("%s does not reach %s, want the page's PDF and HTML reports in the module (PRD #584, ADR 0035)",
+				webMain, want)
+		}
+	}
+
+	for _, unwanted := range []string{
+		webModulePath + "/internal/adapter/report/jsonreport",
+		webModulePath + "/internal/adapter/report/markdown",
+	} {
+		if listed[unwanted] {
+			t.Errorf("%s reaches %s, want it in neither: the page offers the PDF download and the HTML report alone, so the module carries no format it no longer renders (PRD #584, ADR 0035)",
+				webMain, unwanted)
+		}
+	}
+}
+
 // webModuleSizeBudget is the largest gzip-compressed module script the site may
 // transfer: 3 MiB (PRD #297, Size and speed). Above it, TinyGo is reconsidered;
 // until then the budget fails the test rather than the release.

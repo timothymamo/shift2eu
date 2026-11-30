@@ -210,9 +210,10 @@ const siteJobHead = `  # The site's bundle, built at the tag on a runner of its 
 `
 
 // siteStepTemplates are the site job's steps: the repository at the tag, Go
-// without the Actions cache, make site, the bundle's digest as an output, and
-// the bundle as a workflow artifact for the jobs of this run alone, kept a
-// week as the archives are (PRD #297 milestone 3).
+// without the Actions cache, the commit and date the module is stamped with,
+// make site, the bundle's digest as an output, and the bundle as a workflow
+// artifact for the jobs of this run alone, kept a week as the archives are (PRD
+// #297 milestone 3, PRD #584 milestone 2).
 var siteStepTemplates = []string{
 	`      # The tag's own commit. ci/sitebuild reads no history, so a shallow
       # checkout is enough, and the token is not kept.
@@ -225,12 +226,31 @@ var siteStepTemplates = []string{
           go-version-file: go.mod
           cache: false
 `,
+	`      # The commit and the date ci/sitebuild stamps the module with (PRD #584
+      # milestone 2, ADR 0035), as the image job stamps the container image: the
+      # first 12 hex digits of the full hash, never github.sha (an event field,
+      # which a re-run of another tag's run could hand on) and never git rev-parse
+      # --short, whose length is only a minimum; and the commit's date in UTC, RFC
+      # 3339. A depth-1 checkout holds both, and ci/sitebuild stamps them with -X
+      # .../internal/version.commit and .date, the version being the tag without
+      # its v, so the module and the release's binaries print one version line.
+      - name: The commit and date the module is stamped with
+        id: stamp
+        run: |
+          {
+            echo "commit=$(git rev-parse HEAD | cut -c1-12)"
+            echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+`,
 	`      # The bundle the release publishes, built exactly as make site builds
       # it: bin/site and the archive bin/shift2eu-site_<tag>.tar.gz. The tag
-      # comes through env:, never pasted into the script.
+      # comes through env:, never pasted into the script, and so do the commit
+      # and the date the module is stamped with.
       - name: Build the site's bundle
         env:
           SITE_VERSION: ${{ github.ref_name }}
+          SITE_COMMIT: ${{ steps.stamp.outputs.commit }}
+          SITE_DATE: ${{ steps.stamp.outputs.date }}
         run: make site
 `,
 	`      # The digest of the one file the release publishes beside the CLI's
@@ -257,15 +277,19 @@ var siteStepTemplates = []string{
 
 // siteBrowserJobHead is the site-browser job up to its steps: the smoke test
 // of the very bundle the site job built, checked against that job's digest and
-// served from a directory of its own (PRD #297 milestone 3). No secret and no
-// OIDC token.
+// served from a directory of its own, and of the release's own CLI, which the
+// goreleaser job's archives carry (PRD #297 milestone 3, PRD #584 milestone 2).
+// No secret and no OIDC token.
 const siteBrowserJobHead = `  # The smoke test of that exact bundle (PRD #297 milestone 3): the artifact
   # the site job uploaded, checked against that job's digest, unpacked, and
-  # served to test/browser in the pinned headless Chromium. No secret and no
-  # OIDC token, so nothing in it can publish or deploy.
+  # served to test/browser in the pinned headless Chromium. The module the site
+  # job stamped prints the release's version line, so the run needs the
+  # release's own binary too, from the goreleaser job's archives (PRD #584
+  # milestone 2). No secret and no OIDC token, so nothing in it can publish or
+  # deploy.
   site-browser:
     name: Site browser smoke test
-    needs: site
+    needs: [site, goreleaser]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -275,8 +299,11 @@ const siteBrowserJobHead = `  # The smoke test of that exact bundle (PRD #297 mi
 
 // siteBrowserStepTemplates are the site-browser job's steps: the repository,
 // Go without the Actions cache, the artifact the site job uploaded, the check
-// of it against that job's digest, and make test-browser on the unpacked
-// bundle, which is the bundle the release attests and publishes.
+// of it against that job's digest, the goreleaser job's archives, the
+// linux/amd64 archive checked against its own line of checksums.txt before its
+// binary is unpacked, and make test-browser on the unpacked
+// bundle and that binary, which is the bundle the release attests and publishes
+// and the CLI the release published (PRD #584 milestone 2).
 var siteBrowserStepTemplates = []string{
 	`      - uses: {{pin actions/checkout}}
         with:
@@ -305,10 +332,47 @@ var siteBrowserStepTemplates = []string{
           mkdir bin/release-bundle
           tar -xzf "bin/shift2eu-site_$TAG.tar.gz" -C bin/release-bundle
 `,
+	`      # The archives of this run, from the goreleaser job (PRD #584 milestone
+      # 2): the linux/amd64 binary the release publishes, which the stamped
+      # module's version line is compared with. No new permission: the artifact
+      # is of this run, downloaded with the runner's own token.
+      - uses: {{pin actions/download-artifact}}
+        with:
+          name: archives
+`,
+	`      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The line is picked by its file name compared exactly, as
+      # whole awk fields, never by a regular expression built from the name,
+      # which a tag holding a character of the expression language ('.', '+')
+      # would widen; the line is printed whole, awk's default action, so
+      # sha256sum -c still reads the two spaces GoReleaser writes between the
+      # fields. Exactly one such line is required, so a list that holds the
+      # archive not at all, or twice, fails the step. The list covers the site's
+      # bundle and the archives of the other platforms too, which this job does
+      # not download.
+      - name: Check and unpack the linux/amd64 binary
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' checksums.txt > archive.sha256
+          test "$(wc -l < archive.sha256)" -eq 1
+          sha256sum -c archive.sha256
+          mkdir bin/release-cli
+          tar -xzf "$file" -C bin/release-cli shift2eu
+`,
 	`      # The bundle the release publishes, not one built again: plain make
       # test-browser would build its own with ci/sitebuild and test something
-      # the release never attested.
+      # the release never attested. TEST_BROWSER_CLI names the release's own
+      # binary, which test/browser refuses to go without on a tagged bundle:
+      # the module is stamped, so the unstamped CLI of this checkout is no
+      # reference for its version line.
       - name: Smoke test the release's bundle in a headless Chromium
+        env:
+          TEST_BROWSER_CLI: bin/release-cli/shift2eu
         run: make test-browser TEST_BROWSER_BUNDLE=bin/release-bundle
 `,
 }
@@ -1231,16 +1295,17 @@ const imageJobHead = `  # Builds and pushes the container image to GHCR (ADR 001
 // a build of two platforms from an empty BuildKit, pushed, without BuildKit's
 // own provenance or SBOM, tagged latest by the latest job's decision alone.
 var imageStepTemplates = []string{
-	`      # The whole history and every tag, as GoReleaser checks it out: git picks
-      # the length of a short commit from the number of objects it holds, so the
-      # stamp reads the commit as GoReleaser does.
+	`      # The tagged commit alone, the release's one checkout: the stamp reads
+      # HEAD's hash and date, metadata-action the tag from the event, the build
+      # the files, so no history is fetched.
       - uses: {{pin actions/checkout}}
         with:
-          fetch-depth: 0
           persist-credentials: false
 `,
 	`      # The values GoReleaser stamps into the release binaries: .Version (the
-      # tag without its v), .ShortCommit and .CommitDate (RFC 3339, UTC).
+      # tag without its v), the first 12 hex digits of .FullCommit, the fixed cut
+      # every release binary carries (PRD #584 milestone 2), and .CommitDate (RFC
+      # 3339, UTC).
       # Whether the tag is the latest release is not decided here: the latest
       # job decides it once, and metadata-action reads that output, so the image
       # and GitHub's "Latest" release cannot disagree (issue #173).
@@ -1251,7 +1316,7 @@ var imageStepTemplates = []string{
         run: |
           {
             echo "version=${TAG#v}"
-            echo "commit=$(git rev-parse --short HEAD)"
+            echo "commit=$(git rev-parse HEAD | cut -c1-12)"
             echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
 `,
@@ -1433,20 +1498,73 @@ const verifyJobHead = `  # The independent check of what the release published (
     steps:
 `
 
-// verifyStepTemplates are the verify job's steps: cosign by exact release, a cosign
-// login, the checks of docs/guide/verify-releases.md on the image this run
+// verifyStepTemplates are the verify job's steps: cosign by exact release, the
+// goreleaser job's archives, the linux/amd64 archive checked against its own
+// line of checksums.txt and its binary unpacked, that binary run before any
+// credential the login below writes is on the runner, a cosign login, the checks
+// of docs/guide/verify-releases.md on the image this run
 // built - the tag resolving to that digest, the signature for this tag and
-// commit, the build provenance, the SBOM, and the image itself - and the tag
+// commit, the build provenance, the SBOM, and the image itself - the tag
 // rule, whose highest release tag is read from main's ancestry without a
-// checkout.
+// checkout, and the comparison of the two version lines, one binary each.
 var verifyStepTemplates = []string{
 	`      - uses: {{pin sigstore/cosign-installer}}
         with:
           # renovate: datasource=github-releases depName=sigstore/cosign
           cosign-release: {{release cosign}}
 `,
+	`      # The archives of this run, from the goreleaser job (PRD #584 milestone
+      # 2): the linux/amd64 binary the release publishes, whose version line must
+      # be the one the signed image printed. Downloaded, checked, unpacked and
+      # run before the cosign login below writes a registry credential to
+      # ~/.docker/config.json. No new permission: the artifact is of this run,
+      # downloaded with the runner's own token, as the sign job downloads its
+      # SBOM.
+      - uses: {{pin actions/download-artifact}}
+        with:
+          name: archives
+`,
+	`      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The line is picked by its file name compared exactly, as
+      # whole awk fields, never by a regular expression built from the name,
+      # which a tag holding a character of the expression language ('.', '+')
+      # would widen; the line is printed whole, awk's default action, so
+      # sha256sum -c still reads the two spaces GoReleaser writes between the
+      # fields. Exactly one such line is required, so a list that holds the
+      # archive not at all, or twice, fails the step. The list covers the site's
+      # bundle and the archives of the other platforms too, which this job does
+      # not download.
+      - name: Check and unpack the linux/amd64 archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' checksums.txt > archive.sha256
+          test "$(wc -l < archive.sha256)" -eq 1
+          sha256sum -c archive.sha256
+          mkdir archive
+          tar -xzf "$file" -C archive shift2eu
+`,
+	`      # The archive's binary runs here, before any credential is on the runner,
+      # with no token in its env: and with a HOME of its own: a throwaway
+      # temporary directory, so nothing the binary or a library it loads writes
+      # under $HOME, a Docker credential helper entry included, is the
+      # ~/.docker/config.json the cosign login below writes and the checks after
+      # it read. It prints the version line the signed image prints: one commit
+      # string and one date in every binary the release publishes. version.txt
+      # is the line the image's check below writes.
+      - name: Run the archive's binary
+        run: |
+          set -euo pipefail
+          HOME="$(mktemp -d)" ./archive/shift2eu version > archive-version.txt
+`,
 	`      # cosign writes the registry credential where docker and buildx read it,
-      # so the checks below pull what the job may read with its own token.
+      # so the checks below pull what the job may read with its own token. It
+      # runs after the archive's binary above, so no credential is on the runner
+      # while that binary runs.
       - name: Log in to ghcr.io
         env:
           ACTOR: ${{ github.actor }}
@@ -1588,6 +1706,19 @@ var verifyStepTemplates = []string{
             esac
           }
           check ghcr.io/timothymamo/shift2eu "$CLI_BUILT"
+`,
+	`      # The two lines must be the same one, byte for byte: one commit string
+      # and one date in every binary the release publishes (PRD #584 milestone
+      # 2, ADR 0035). No binary runs in this step: the archive's ran above,
+      # before the login put a credential on the runner.
+      - name: Compare the archive's version line with the image's
+        run: |
+          set -euo pipefail
+          if ! cmp -s version.txt archive-version.txt; then
+            echo "the linux/amd64 archive's binary and the signed image print different version lines:" >&2
+            diff -u version.txt archive-version.txt >&2 || true
+            exit 1
+          fi
 `,
 }
 
@@ -2519,12 +2650,13 @@ func TestReleaseWorkflow(t *testing.T) {
 		{name: "id-token: write for the verify job", workflow: in("verify", "      attestations: read # gh attestation verify reads them through the repository's API\n", "      attestations: read # gh attestation verify reads them through the repository's API\n      id-token: write # sign\n"), wantIn: "id-token"},
 		{name: "id-token: none for the verify job", workflow: in("verify", "      attestations: read # gh attestation verify reads them through the repository's API\n", "      attestations: read # gh attestation verify reads them through the repository's API\n      id-token: none # nothing to sign\n"), wantIn: "id-token"},
 
-		// Its steps are a closed list: cosign by exact release, a cosign login,
-		// the check of the image, and the tag rule, and nothing else. No
+		// Its steps are a closed list: cosign by exact release, the archives of
+		// this run, the archive checked, unpacked and its binary run, a cosign
+		// login, the check of the image, and the tag rule, and nothing else. No
 		// checkout runs repository code, and every action is pinned by commit.
-		{name: "an extra step in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "run: ./scripts/prepare.sh")), wantIn: "holds 5 steps, want exactly 4"},
-		{name: "a checkout in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "uses: {{commit actions/checkout}}")), wantIn: "holds 5 steps, want exactly 4"},
-		{name: "a missing step in the verify job", workflow: steps("verify", withoutStep(t, verifySteps, "name: Log in to ghcr.io")), wantIn: "holds 3 steps, want exactly 4"},
+		{name: "an extra step in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "run: ./scripts/prepare.sh")), wantIn: "holds 9 steps, want exactly 8"},
+		{name: "a checkout in the verify job", workflow: steps("verify", beforeStep(t, verifySteps, "      - name: Log in to ghcr.io", "uses: {{commit actions/checkout}}")), wantIn: "holds 9 steps, want exactly 8"},
+		{name: "a missing step in the verify job", workflow: steps("verify", withoutStep(t, verifySteps, "name: Log in to ghcr.io")), wantIn: "holds 7 steps, want exactly 8"},
 		{name: "two verify steps swapped", workflow: steps("verify", swappedSteps(t, verifySteps, "name: Verify the CLI image", "name: The tags follow the release rule")), wantIn: "want the CLI image's verification: name is"},
 		{name: "a cosign installer pinned by tag in the verify job", workflow: in("verify", "{{commit sigstore/cosign-installer}}", "sigstore/cosign-installer@v4"), wantIn: "cosign-installer@v4"},
 		{name: "a cosign release range in the verify job", workflow: in("verify", "cosign-release: {{release cosign}}", "cosign-release: v3"), wantIn: "cosign-release"},
@@ -2827,8 +2959,8 @@ func TestReleaseWorkflow(t *testing.T) {
 		{name: "the site artifact of a narrower pattern", workflow: in("site", "          path: bin/shift2eu-site_*.tar.gz\n", "          path: bin/site\n"), wantIn: "path"},
 		{name: "the site's digest without set -euo pipefail", workflow: in("site", "          set -euo pipefail\n", ""), wantIn: "set -euo pipefail"},
 		{name: "the site's digest of another file", workflow: in("site", `          sha256="$(sha256sum "bin/shift2eu-site_$TAG.tar.gz" | cut -d' ' -f1)"`+"\n", `          sha256="$(sha256sum "bin/site/index.html" | cut -d' ' -f1)"`+"\n"), wantIn: "sha256sum"},
-		{name: "an extra step in the site job", workflow: steps("site", beforeStep(t, siteSteps, "      - name: Build the site's bundle", "run: ./scripts/prepare.sh")), wantIn: "holds 6 steps, want exactly 5"},
-		{name: "a missing step in the site job", workflow: steps("site", withoutStep(t, siteSteps, "name: The bundle's digest")), wantIn: "holds 4 steps, want exactly 5"},
+		{name: "an extra step in the site job", workflow: steps("site", beforeStep(t, siteSteps, "      - name: Build the site's bundle", "run: ./scripts/prepare.sh")), wantIn: "holds 7 steps, want exactly 6"},
+		{name: "a missing step in the site job", workflow: steps("site", withoutStep(t, siteSteps, "name: The bundle's digest")), wantIn: "holds 5 steps, want exactly 6"},
 		{name: "GITHUB_ENV in the site job", workflow: in("site", "        run: make site\n", "        run: make site && echo X=1 >> \"$GITHUB_ENV\"\n"), wantIn: "GITHUB_ENV"},
 		{name: "GOFLAGS in the site job", workflow: in("site", "        run: make site\n", "        run: make site && go env -w GOFLAGS=-x\n"), wantIn: "GOFLAGS"},
 		{name: "the site job's upload pinned by tag", workflow: in("site", "{{commit actions/upload-artifact}}", "actions/upload-artifact@v7"), wantIn: "upload-artifact@v7"},
@@ -2838,21 +2970,21 @@ func TestReleaseWorkflow(t *testing.T) {
 		// uploaded, checked against that job's digest and unpacked, and
 		// make test-browser pointed at it. No secret and no OIDC token.
 		{name: "the site-browser job on another runner", workflow: in("site-browser", "    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-24.04\n"), wantIn: "jobs: site-browser: runs-on is"},
-		{name: "the site-browser job not needing the site job", workflow: in("site-browser", "    needs: site\n", "    needs: test\n"), wantIn: "jobs: site-browser: needs is"},
-		{name: "an environment on the site-browser job", workflow: in("site-browser", "    needs: site\n", "    needs: site\n    environment: site\n"), wantIn: `key "environment"`},
+		{name: "the site-browser job not needing the site job", workflow: in("site-browser", "    needs: [site, goreleaser]\n", "    needs: test\n"), wantIn: "jobs: site-browser: needs is"},
+		{name: "an environment on the site-browser job", workflow: in("site-browser", "    needs: [site, goreleaser]\n", "    needs: [site, goreleaser]\n    environment: site\n"), wantIn: `key "environment"`},
 		{name: "id-token: write for the site-browser job", workflow: in("site-browser", "      contents: read # check out the repository\n", "      contents: read # check out the repository\n      id-token: write # sign\n"), wantIn: `jobs: site-browser: permissions holds the key "id-token"`},
 		{name: "attestations: write for the site-browser job", workflow: in("site-browser", "      contents: read # check out the repository\n", "      contents: read # check out the repository\n      attestations: write # store it\n"), wantIn: `jobs: site-browser: permissions holds the key "attestations"`},
-		{name: "a secret in the site-browser job", workflow: in("site-browser", "        run: make test-browser TEST_BROWSER_BUNDLE=bin/release-bundle\n", "        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: make test-browser TEST_BROWSER_BUNDLE=bin/release-bundle\n"), wantIn: `holds the key "env"`},
+		{name: "a secret in the site-browser job", workflow: in("site-browser", "          cache: false\n", "          cache: false\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"), wantIn: `holds the key "env"`},
 		{name: "the site-browser job testing a bundle it builds itself", workflow: in("site-browser", "        run: make test-browser TEST_BROWSER_BUNDLE=bin/release-bundle\n", "        run: make test-browser\n"), wantIn: "TEST_BROWSER_BUNDLE"},
 		{name: "the site-browser job testing the bundle make site keeps", workflow: in("site-browser", "TEST_BROWSER_BUNDLE=bin/release-bundle", "TEST_BROWSER_BUNDLE=bin/site"), wantIn: "TEST_BROWSER_BUNDLE"},
 		{name: "the site-browser job without the digest check", workflow: in("site-browser", "          printf '%s  %s\\n' \"$SITE_SHA256\" \"bin/shift2eu-site_$TAG.tar.gz\" | sha256sum -c -\n", ""), wantIn: "sha256sum -c -"},
 		{name: "the site-browser's digest from another job", workflow: in("site-browser", "          SITE_SHA256: ${{ needs.site.outputs.sha256 }}\n", "          SITE_SHA256: ${{ needs.goreleaser.outputs.sha256 }}\n"), wantIn: "needs.site.outputs.sha256"},
 		{name: "the site-browser's checkout keeping the token", workflow: in("site-browser", "          persist-credentials: false\n", "          persist-credentials: true\n"), wantIn: "persist-credentials"},
 		{name: "the bundle unpacked outside bin", workflow: in("site-browser", "          mkdir bin/release-bundle\n", "          mkdir release-bundle\n"), wantIn: "bin/release-bundle"},
-		{name: "an extra step in the site-browser job", workflow: steps("site-browser", beforeStep(t, siteBrowserSteps, "      - name: Check and unpack the bundle", "run: ./scripts/prepare.sh")), wantIn: "holds 6 steps, want exactly 5"},
-		{name: "a missing step in the site-browser job", workflow: steps("site-browser", withoutStep(t, siteBrowserSteps, "name: Check and unpack the bundle")), wantIn: "holds 4 steps, want exactly 5"},
-		{name: "a secret in the site-browser's check step", workflow: in("site-browser", "          TAG: ${{ github.ref_name }}\n", "          TAG: ${{ github.ref_name }}\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"), wantIn: "env holds"},
-		{name: "the site-browser job's download pinned by tag", workflow: in("site-browser", "{{commit actions/download-artifact}}", "actions/download-artifact@v8"), wantIn: "download-artifact@v8"},
+		{name: "an extra step in the site-browser job", workflow: steps("site-browser", beforeStep(t, siteBrowserSteps, "      - name: Check and unpack the bundle", "run: ./scripts/prepare.sh")), wantIn: "holds 8 steps, want exactly 7"},
+		{name: "a missing step in the site-browser job", workflow: steps("site-browser", withoutStep(t, siteBrowserSteps, "name: Check and unpack the bundle")), wantIn: "holds 6 steps, want exactly 7"},
+		{name: "a secret in the site-browser's check step", workflow: in("site-browser", "          TAG: ${{ github.ref_name }}\n          SITE_SHA256: ${{ needs.site.outputs.sha256 }}\n", "          TAG: ${{ github.ref_name }}\n          SITE_SHA256: ${{ needs.site.outputs.sha256 }}\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"), wantIn: "env holds"},
+		{name: "the site-browser job's download pinned by tag", workflow: in("site-browser", "      - uses: {{pin actions/download-artifact}}\n        with:\n          name: archives\n", "      - uses: actions/download-artifact@v8\n        with:\n          name: archives\n"), wantIn: "download-artifact@v8"},
 
 		// goreleaser lists and uploads the bundle the site job built and the
 		// smoke test tested, bound to the site job's digest, and hands on the

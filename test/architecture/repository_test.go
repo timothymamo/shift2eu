@@ -1282,6 +1282,41 @@ func TestReleaseArchivesHoldOneBinary(t *testing.T) {
 	}
 }
 
+// goReleaserStampBlock is the ldflags .goreleaser.yaml's build gives the CLI's
+// binary, exactly: -s -w, and the three values `shift2eu version` prints. The
+// commit is a fixed cut of the full hash, its first 12 hex digits, never
+// .ShortCommit, git's abbreviation, whose length depends on which objects the
+// clone holds; the image job's stamp step and ci/sitebuild's module stamp copy
+// that same cut, so all three binaries the release publishes print one version
+// line (PRD #584 milestone 2, ADR 0015, ADR 0035).
+const goReleaserStampBlock = `    ldflags:
+      - -s -w
+      - -X github.com/timothymamo/shift2eu/internal/version.version={{ .Version }}
+      - -X github.com/timothymamo/shift2eu/internal/version.commit={{ slice .FullCommit 0 12 }}
+      - -X github.com/timothymamo/shift2eu/internal/version.date={{ .CommitDate }}
+`
+
+// TestGoReleaserStampsOneCommit pins .goreleaser.yaml's stamp of the CLI's
+// binary (PRD #584 milestone 2, ADR 0015): the three values the release stamps
+// are the version (the tag without its v), the first 12 hex digits of the full
+// commit hash and the commit's date, so the archives, the container image and
+// the module print one version line. A stamp that names any other variable, or
+// git's abbreviation, would make the release's binaries disagree on a string no
+// check of the release can reconcile.
+func TestGoReleaserStampsOneCommit(t *testing.T) {
+	t.Parallel()
+
+	goreleaser := string(readRepositoryFile(t, ".goreleaser.yaml"))
+
+	if got := strings.Count(goreleaser, goReleaserStampBlock); got != 1 {
+		t.Errorf(".goreleaser.yaml holds the stamp %d times, want exactly once (PRD #584 milestone 2):\n%s", got, goReleaserStampBlock)
+	}
+
+	if strings.Contains(goreleaser, ".ShortCommit") {
+		t.Error(".goreleaser.yaml stamps .ShortCommit: the release's binaries carry the first 12 hex digits of the full hash, the cut the image job and ci/sitebuild make too, so shift2eu version prints one commit string whichever binary runs (PRD #584 milestone 2, ADR 0015)")
+	}
+}
+
 // TestRCTagsArePreReleases pins how .goreleaser.yaml publishes the GitHub
 // release: release.draft: true, so the release is published last, by
 // release.yml (issue #156), and release.prerelease: auto, so a tag with a
