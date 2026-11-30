@@ -14,17 +14,24 @@ import (
 )
 
 // Reporter renders an assessment, or a comparison of several targets'
-// assessments, as a PDF. It holds only the version line it was built with, so
-// one Reporter may render any number of reports, concurrently too.
+// assessments, as a PDF. It holds only the version line it was built with and
+// its writer, neither ever changed after New, so one Reporter may render any
+// number of reports, concurrently too.
 type Reporter struct {
 	versionLine string
+	// write is the writer, the layout's last step: it turns the laid-out pages
+	// into the whole file. It is always writeFile outside the package's tests,
+	// whose PanicInLayout gives a reporter of its own a writer that panics, so
+	// a test sees Report and ReportComparison recover a layout panic (PRD #584
+	// decision 10) without swapping any package state.
+	write func([]*page) string
 }
 
 // New returns a PDF reporter whose every page footer and About this report
 // name versionLine: the line shift2eu version prints for the build, which the
 // composition root passes, since an adapter may not import internal/version.
 func New(versionLine string) *Reporter {
-	return &Reporter{versionLine: versionLine}
+	return &Reporter{versionLine: versionLine, write: writeFile}
 }
 
 // Report writes the PDF report of a and meta to w, laid out as the package
@@ -112,7 +119,7 @@ func (r *Reporter) layout(subject []seg, draw func(d *document)) string {
 		furniture.drawLine(pageLine[0], marginLeft, furnitureSize, furnitureLeading)
 	}
 
-	return writeFile(d.pages)
+	return r.write(d.pages)
 }
 
 // writeTitle writes the title block's band: the title in Helvetica-Bold,
