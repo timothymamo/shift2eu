@@ -121,7 +121,7 @@ func TestOtelcolWritersRemoveTheStagedFileWhenTheyAreInterrupted(t *testing.T) {
 
 			// The held install waits for the marker, and the test may end before it writes one: this releases it, so a
 			// failing case leaves no run behind for the package to wait on.
-			t.Cleanup(func() { _ = os.WriteFile(hold, nil, 0o644) })
+			t.Cleanup(func() { _ = os.WriteFile(hold, nil, 0o600) })
 
 			cmd := h.command(t, w.args...)
 
@@ -144,7 +144,7 @@ func TestOtelcolWritersRemoveTheStagedFileWhenTheyAreInterrupted(t *testing.T) {
 			// The signal is pending in the shell: it runs the trap once the install it waits for finishes, and the install
 			// waits for this marker. So the trap runs with the staged file in place and the move not done, whatever the
 			// machine's speed.
-			writeFileMode(t, hold, nil, 0o644)
+			writeFileMode(t, hold, nil, 0o600)
 
 			// The shell finishes the install the fake sudo held before it runs its trap; the run's exit status is not what
 			// this test pins.
