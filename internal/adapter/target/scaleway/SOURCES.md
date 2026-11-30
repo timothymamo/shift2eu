@@ -162,6 +162,10 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   Kafka sections (saved 2026-11-26 and 2026-11-27, read 2026-11-27); **no page was read again and no new
   page was read**, and its prices are the base offering's recorded Single-AZ prices, so `retrievedOn`
   stays 2026-11-27.
+- **One global offering added on 2026-11-30 for PRD #581 milestone 6.** *Domains and DNS*, for the
+  category `network.dns`, from six documentation pages the maintainer saved on 2026-11-27 (its section
+  below). It is global (no region of its own), carries no price, and changed no other offering,
+  capability, region or price; no price was read, so `retrievedOn` stays 2026-11-27.
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
   region (Paris, Amsterdam, Warsaw, Milan). For a zonal product it gives one mark per zone, and for a
@@ -391,7 +395,9 @@ and their storage per GiB and node (ADR 0047).
     the documentation must name an S3 endpoint in the region.
 
   Where the two disagree, the region is left out until they agree, and the offering's section says so.
-  Zones are not modelled. Regions are within the declared list below.
+  Zones are not modelled. Regions are within the declared list below. A **global** offering (PRD #581,
+  a category the taxonomy marks global, today `network.dns` alone) lists no region: it is not served
+  from a region the user chooses, and is available in every declared region (*Domains and DNS*).
 - **Capabilities:** only from the taxonomy vocabulary, and only when the documentation describes the
   feature as generally available. Features in public or private beta are left out and listed under
   *Left out on purpose*.
@@ -623,9 +629,14 @@ available* (2026-07-01) and *Support for resizing Kafka cluster storage* (2026-1
   nodes or more) and is not listed on this offering, which is the 1-node Single-AZ cluster; the
   replicated Single-AZ cluster is the variant *Clusters for Apache Kafka 3 nodes* (tier-variant rule,
   issue #704).
-- **Node count:** exactly **1 node**, the create page's "single‑node option". An estimate multiplies
-  the plan by the resource's count, so a count above 1 without `node-high-availability` is priced as
-  that many nodes at the same per-node price as the 3-node variant.
+- **Node count:** the offering models the create page's "single‑node option", 1 node. **Known limit:**
+  nothing in the snapshot holds a node count, so a multi-node Kafka resource (a 3-broker MSK cluster,
+  say) that does not list `node-high-availability` still maps `direct` to this offering, priced as its
+  count of nodes at the same per-node price as the 3-node variant. All three Kafka offerings are `direct`
+  for such a resource (it asks for no capability any of them lacks); `mapping.Map` orders equal fits by
+  offering name, so this one comes first, and the estimate's cheapest covering plan ties between this
+  offering and *Clusters for Apache Kafka 3 nodes* (the same plans and prices) and is broken by offering
+  name too, so the price is the same either way.
 - No `encryption-at-rest`: the concepts page's *TLS certificate* is a credential that "encrypts data in
   transit", and no saved page or file under `pages/clusters-for-kafka/` mentions encryption at rest
   (target rule). An MSK cluster, which always encrypts at rest, is `partial` on Scaleway.
@@ -778,6 +789,62 @@ now available in the Milan region* (2026-08-31,
 - **Not priced** (decided question 6 of PRD #552: a registry is not estimated, reason `not-priced`): no
   plan, storage price or fixed fee. For the record, the FAQ gives "Private images | €0.027/GB/month";
   it is not recorded.
+
+### Domains and DNS
+
+Category `network.dns` (PRD #581 milestone 6). A **global** offering (PRD #581, the region model,
+option A): `"global": true` with no region of its own. Pages, each saved by the maintainer from a
+logged-out browser on 2026-11-27 (`www.scaleway.com` refuses automated clients), read as data from a
+scratch directory outside the repository and never committed:
+
+- <https://www.scaleway.com/en/docs/domains-and-dns/concepts/> (reviewed November 17, 2025);
+- <https://www.scaleway.com/en/docs/domains-and-dns/how-to/add-external-domain/> (reviewed September
+  03, 2025);
+- <https://www.scaleway.com/en/docs/domains-and-dns/how-to/manage-external-domain/> (reviewed September
+  09, 2026);
+- <https://www.scaleway.com/en/docs/domains-and-dns/how-to/configure-dnssec-internal-domain/> (reviewed
+  June 11, 2025);
+- <https://www.scaleway.com/en/docs/domains-and-dns/how-to/manage-dns-records/> (reviewed November 17,
+  2025);
+- <https://www.scaleway.com/en/docs/domains-and-dns/faq/> (reviewed September 23, 2025).
+
+- **Category fit: hosted zones for a domain registered elsewhere.** The concepts page: "An external
+  domain is any domain created via an external registrar (i.e. not Scaleway). You can manage DNS zones
+  for external domains from the Scaleway console." and "Scaleway has its own name servers for its
+  managed domains." The add-external-domain page: "Domains and DNS allows you to manage and register
+  your internal and external domains and configure and manage their DNS zones." and "Update the name
+  server information at your current registrar once your domain is validated to link your existing
+  domain name with your Scaleway DNS zone." The manage-external-domain page: "Once your external domains
+  have been created and validated, you can manage them from the Scaleway console." Registering a domain
+  through Scaleway (an internal domain) is domain registration, which `network.dns` does not cover.
+- **General availability:** no saved page marks Domains and DNS beta or preview (the word "beta"
+  appears only in the pages' site navigation, on other products), so it is read as generally available.
+- **Global, and where it is served:** a zone is served from Scaleway's own name servers, which the add
+  external domain page and the FAQ name ("Scaleway's DNS name servers are: ns0.dom.scw.cloud
+  ns1.dom.scw.cloud"), not from a region the user chooses: no page offers a region for a domain or a
+  zone. **No page states where the name servers are located**, so the snapshot claims no residency for
+  them: the offering lists no region, and it is available in every declared region (a `--region`
+  assessment still reaches it).
+- **Location of the name servers (ns0.dom.scw.cloud, ns1.dom.scw.cloud):** not stated by any page
+  checked; treat it as unknown, not as EU.
+- `dns-routing`. The manage-DNS-records page: "Scaleway Domains and DNS provides advanced features for
+  traffic management using your DNS zone. It allows you to redirect users based on their geolocation,
+  the load on your different servers, and more." It documents four kinds of dynamic record: **Weight
+  records** ("These weights are used to proportionally direct requests to each IP", A and AAAA only),
+  **Geo IP records** ("The Geo IP feature provides DNS resolution, based on the user's geographical
+  location", A, AAAA, CNAME and ALIAS), **Health check records** ("If none of the addresses in the IP
+  list has passed the health check, it sends a fallback IP") and **Views records**.
+- No `dnssec`. The DNSSEC page: "You can enable or disable DNSSEC for each of your internal domain
+  names." and "This page shows you how to enable DNSSEC for your Domains and DNS internal domains only."
+  No saved page states DNSSEC signing for an external domain's zone, the case this category covers, so
+  it is not listed (target rule). A source zone signed with DNSSEC is `partial` on Scaleway, missing
+  `dnssec`.
+- **IPv6, for the record:** the FAQ says "Yes, the DNS service is compatible with IPv6." The taxonomy's
+  `ipv6` is IPv6 connectivity of a resource, which no DNS resource lists, so no capability is recorded.
+- **Not priced:** no plan, storage price or fixed fee. No saved page gives a price for a DNS zone: the
+  add-external-domain page shows a step where "The estimated cost summary displays." but no amount, and
+  the FAQ's pricing section covers domain extensions (registration) only. `network.dns` is never priced
+  anyway (PRD #581, open question 5), so a resource of the category is not estimated, reason `not-priced`.
 
 ### Elastic Metal
 
@@ -1746,7 +1813,8 @@ Prices and plans left out (PRD #190 milestone 4, read 2026-11-13):
   Containers and Topics and Events are priced by use (PRD #190) and have no plans or storage prices.
 - **Unpriced offerings** (PRD #552 milestone 6, decided question 6): Load Balancer (sizes LB-S to LB-XL)
   and Container Registry (€0.027 per GB and month of private images) record no plan, storage price or
-  fixed fee; a resource of either category is not estimated, reason `not-priced`.
+  fixed fee; a resource of either category is not estimated, reason `not-priced`. Domains and DNS
+  (PRD #581 milestone 6) records none either: `network.dns` is never priced.
 
 Prices and plans left out (PRD #552 milestone 6, read 2026-11-26):
 

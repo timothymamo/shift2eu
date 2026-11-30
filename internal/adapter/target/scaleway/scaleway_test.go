@@ -12,7 +12,9 @@
 // and messaging.kafka too, each in a Standalone or Single-AZ tier and a
 // node-high-availability tier, prices both by node type and leaves
 // zone-high-availability off, because no page says either product keeps serving
-// through the loss of a zone. The
+// through the loss of a zone; since PRD #581 milestone 6 it serves network.dns
+// through one global offering, Domains and DNS, which lists dns-routing alone,
+// claims no dnssec and carries no plan because a zone is not priced. The
 // storage an offering charges beyond what a plan includes is pinned against the
 // embedded snapshot too (issue #219): every offering in scope carries a per-GiB
 // storage price, or says in SOURCES.md why it has none, and a bare-metal server
@@ -70,8 +72,10 @@ func wantRegions() []string {
 
 // TestCatalogContract runs the target contract suite every target adapter must
 // pass: the display name, every offering only in a declared EU region, the four
-// categories PRD 2 requires, the six PRD #552 milestone 6 adds and the two PRD
-// #571 milestone 7 adds, the same catalog on every call, and cancellation.
+// categories PRD 2 requires, the six PRD #552 milestone 6 adds, the two PRD
+// #571 milestone 7 adds and the one PRD #581 milestone 6 adds, the same catalog
+// on every call, and cancellation. A global offering serves a global category
+// only, which the suite checks and internal/domain/catalog refuses already.
 func TestCatalogContract(t *testing.T) {
 	t.Parallel()
 
@@ -92,6 +96,7 @@ func TestCatalogContract(t *testing.T) {
 			taxonomy.RegistryContainer,
 			taxonomy.SearchOpenSearch,
 			taxonomy.MessagingKafka,
+			taxonomy.NetworkDNS,
 		},
 	})
 }
@@ -828,6 +833,23 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 		}
 	})
 
+	// The 3-node variant sells the base offering's node types at the Single-AZ
+	// tier's per-node price, so the two plan lists are the same table of the page
+	// read twice. Pin that they are equal, read from the real catalog: a refresh
+	// that updates one copy of the node types and not the other fails here, where
+	// two hand-written tables would have been updated together by hand too.
+	t.Run("the 3-node variant repeats the base offering's plans", func(t *testing.T) {
+		t.Parallel()
+
+		base := offeringNamed(t, cat, kafkaSingleAZ)
+		threeNodes := offeringNamed(t, cat, kafkaSingleAZThreeNodes)
+
+		if diff := cmp.Diff(base.Plans, threeNodes.Plans); diff != "" {
+			t.Errorf("plans of %s mismatch (-%s +%s):\n%s",
+				text.Quote(kafkaSingleAZThreeNodes), text.Quote(kafkaSingleAZ), text.Quote(kafkaSingleAZThreeNodes), diff)
+		}
+	})
+
 	// The plans subtest walks the plans the table names, so a plan present in the
 	// snapshot and absent here would go unnoticed: pin each offering's count too.
 	// The two dedicated generations are both in the page's Paris table at the same
@@ -1220,7 +1242,7 @@ func offeringNamed(t *testing.T, cat catalog.Catalog, name string) catalog.Offer
 		}
 	}
 
-	t.Fatalf("the catalog has no offering called %s: the storage-price rule below assumes it", text.Quote(name))
+	t.Fatalf("the catalog has no offering called %s: the test that asks for it assumes the snapshot offers it", text.Quote(name))
 
 	return catalog.Offering{}
 }
@@ -1802,12 +1824,13 @@ func TestKubernetesKapsuleTiers(t *testing.T) {
 }
 
 // TestNewCategoryBestOfferingAndFit pins PRD #552 milestone 6's mapping
-// criterion for the categories the snapshot gains: a resource of each is pointed
-// at the offering that takes it over, with fit direct when the offering lists
-// every capability the resource lists and partial naming each capability it
-// lacks otherwise. Every row goes through mapping.Map on the embedded catalog, so
-// the offerings' capabilities, the tiers the snapshot records and the mapping's
-// ordering (direct before partial, then by offering name) are pinned together.
+// criterion for the categories the snapshot gains, and PRD #581 milestone 6's
+// for network.dns: a resource of each is pointed at the offering that takes it
+// over, with fit direct when the offering lists every capability the resource
+// lists and partial naming each capability it lacks otherwise. Every row goes
+// through mapping.Map on the embedded catalog, so the offerings' capabilities,
+// the tiers the snapshot records and the mapping's ordering (direct before
+// partial, then by offering name) are pinned together.
 //
 // The capabilities are the ones a tier variant exists for, and the ones a
 // source's resource of the category carries. Scaleway serves a sharded Redis
@@ -1835,6 +1858,7 @@ func TestNewCategoryBestOfferingAndFit(t *testing.T) {
 		topicsAndEvents      = "Topics and Events"
 		serverlessContainers = "Serverless Containers"
 		containerRegistry    = "Container Registry"
+		domainsAndDNS        = "Domains and DNS"
 	)
 
 	tests := []struct {
@@ -1977,6 +2001,33 @@ func TestNewCategoryBestOfferingAndFit(t *testing.T) {
 				{Name: containerRegistry, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.EncryptionAtRest}},
 			},
 		},
+		{
+			name:     "network.dns/no capabilities",
+			category: taxonomy.NetworkDNS,
+			wantFit:  mapping.Direct,
+			want:     []candidateExpectation{{Name: domainsAndDNS, Fit: mapping.Direct}},
+		},
+		{
+			// Scaleway's Domains and DNS page documents weighted, Geo IP,
+			// health-check and view records, so a zone that routes its answers is
+			// still direct.
+			name:         "network.dns/dns-routing",
+			category:     taxonomy.NetworkDNS,
+			capabilities: []taxonomy.Capability{taxonomy.DNSRouting},
+			wantFit:      mapping.Direct,
+			want:         []candidateExpectation{{Name: domainsAndDNS, Fit: mapping.Direct}},
+		},
+		{
+			// Scaleway's DNSSEC page covers internal domains alone, so signing an
+			// external zone is not stated and the offering claims no dnssec.
+			name:         "network.dns/dnssec",
+			category:     taxonomy.NetworkDNS,
+			capabilities: []taxonomy.Capability{taxonomy.DNSSEC},
+			wantFit:      mapping.Partial,
+			want: []candidateExpectation{
+				{Name: domainsAndDNS, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.DNSSEC}},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -1986,6 +2037,101 @@ func TestNewCategoryBestOfferingAndFit(t *testing.T) {
 			checkMapping(t, mapping.Map(newResource(t, tc.category, tc.capabilities...), cat), tc.wantFit, tc.want)
 		})
 	}
+}
+
+// TestDomainsAndDNSOffering pins PRD #581 milestone 6 on the embedded snapshot:
+// one offering serves network.dns, Domains and DNS, and it is global (PRD #581's
+// region model, option A): it names no region of its own, is available in every
+// declared Scaleway region, and a region an assessment is scoped to still
+// reaches it, because a zone is served from Scaleway's own name servers and not
+// from a region the user picks. It lists dns-routing, whose weighted,
+// Geo IP, health-check and view records the product's pages document, and not
+// dnssec, which Scaleway's DNSSEC page states for internal domains alone. A zone
+// is not priced, so the offering carries no plan, no storage price and no fixed
+// fee: an estimate reports estimate.NeverPriced for it (ADR 0046).
+func TestDomainsAndDNSOffering(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	const domainsAndDNS = "Domains and DNS"
+
+	t.Run("the offering", func(t *testing.T) {
+		t.Parallel()
+
+		o := offeringNamed(t, cat, domainsAndDNS)
+
+		if diff := cmp.Diff([]taxonomy.Category{taxonomy.NetworkDNS}, o.Categories); diff != "" {
+			t.Errorf("offering %s categories mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		if !o.Global {
+			t.Errorf("offering %s Global = false, want true: Scaleway serves a zone from its own name servers, not from a region the user picks (PRD #581)",
+				text.Quote(o.Name))
+		}
+
+		if len(o.Regions) != 0 {
+			t.Errorf("offering %s lists regions %v, want none: a global offering is in no declared region",
+				text.Quote(o.Name), o.Regions)
+		}
+
+		if diff := cmp.Diff([]taxonomy.Capability{taxonomy.DNSRouting}, o.Capabilities); diff != "" {
+			t.Errorf("offering %s capabilities mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		if o.Has(taxonomy.DNSSEC) {
+			t.Errorf("offering %s lists capability %s, want none: Scaleway's DNSSEC page covers internal domains only, so signing an external zone is not stated",
+				text.Quote(o.Name), text.Quote(string(taxonomy.DNSSEC)))
+		}
+
+		if len(o.Plans) != 0 {
+			t.Errorf("offering %s lists plans %v, want none: network.dns is never priced",
+				text.Quote(o.Name), planNames(o))
+		}
+
+		if len(o.StoragePrices) != 0 {
+			t.Errorf("offering %s lists storage prices %v, want none: network.dns is never priced",
+				text.Quote(o.Name), o.StoragePrices)
+		}
+
+		if len(o.FixedFees) != 0 {
+			t.Errorf("offering %s lists fixed fees %v, want none: network.dns is never priced",
+				text.Quote(o.Name), o.FixedFees)
+		}
+
+		for _, region := range wantRegions() {
+			if !o.AvailableIn(region) {
+				t.Errorf("offering %s reports AvailableIn(%s) = false, want true: a global offering is available in every declared region",
+					text.Quote(o.Name), text.Quote(region))
+			}
+		}
+
+		if o.AvailableIn("") {
+			t.Errorf("offering %s reports AvailableIn(\"\") = true, want false: no region asked, no availability claimed",
+				text.Quote(o.Name))
+		}
+	})
+
+	// The regions a scoped assessment (--region) reaches are the ones the
+	// offering must survive: mapping.MapIn drops every offering not available in
+	// the region, so a global offering has to be a candidate in each of them. The
+	// file has no region-scoped helper, so this goes through mapping.MapIn
+	// directly, as the domain's own tests do.
+	t.Run("best offering in every declared region", func(t *testing.T) {
+		t.Parallel()
+
+		want := []candidateExpectation{{Name: domainsAndDNS, Fit: mapping.Direct}}
+
+		for _, region := range wantRegions() {
+			t.Run(region, func(t *testing.T) {
+				t.Parallel()
+
+				got := mapping.MapIn(newResource(t, taxonomy.NetworkDNS), cat, region)
+
+				checkMapping(t, got, mapping.Direct, want)
+			})
+		}
+	})
 }
 
 // TestOpenSearchAndKafkaBestOfferingAndFit pins PRD #571 milestone 7's mapping
@@ -2229,8 +2375,8 @@ func TestKafkaNodeHighAvailabilityEstimateThroughEmbeddedCatalog(t *testing.T) {
 			t.Errorf("For() Monthly.Exact() = %q, want %q: 3 × 110.96 EUR", got.Monthly.Exact(), want)
 		}
 
-		// The plan is the whole estimate: the resource gives no storage size and
-		// neither Kafka offering charges a fixed fee.
+		// The plan is the whole estimate: the resource gives no storage size and no
+		// Kafka offering charges a fixed fee.
 		if diff := cmp.Diff(estimate.Breakdown{Plan: got.Monthly}, got.Breakdown); diff != "" {
 			t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
 		}

@@ -10,8 +10,8 @@
 | Fit | Resources |
 |---|---|
 | direct | 10 |
-| partial | 3 |
-| none | 3 |
+| partial | 4 |
+| none | 2 |
 | total | 16 |
 
 ## Resources
@@ -33,19 +33,21 @@
 | `shop-web-1` | `compute.googleapis.com/Instance` | `compute.vm` | direct | `Instances` | `PLAY2-MICRO` (4 vCPU, 8 GiB) | €40.21 (count assumed 1) (730 hours assumed) (boot volume not included) | depends-on `shop-orders` | `Instances` offers every capability the resource uses |
 | `shop-web-1-data` | `compute.googleapis.com/Disk` | `storage.block` | direct | `Block Storage` |  | €9.49 (count assumed 1) | attached-to `shop-web-1` | `Block Storage` offers every capability the resource uses |
 | `shop-web-mig` | `compute.googleapis.com/InstanceGroupManager` | `compute.vm` | partial | `Instances` | `PLAY2-MICRO` (4 vCPU, 8 GiB) | €80.42 (730 hours assumed) (boot volume not included) |  | `Instances` does not offer `autoscaling`; `Instances` does not offer `zone-high-availability` |
-| `shop-zone` | `dns.googleapis.com/ManagedZone` | `network.dns` | none |  |  | not estimated: no fit |  | no offering in the `Scaleway` catalog for `network.dns` |
+| `shop-zone` | `dns.googleapis.com/ManagedZone` | `network.dns` | partial | `Domains and DNS` (global) |  | not estimated: not priced |  | `Domains and DNS` does not offer `dnssec` |
+
+`(global)` means not bound to a region you choose, including the one `--region` names: the provider serves the offering from its own locations, which may be outside the EU and which the target's `SOURCES.md` names.
 
 ## Required changes
 
 - `shop-catalog-mysql`: `point-in-time-restore` (not offered by `Managed Database for PostgreSQL and MySQL`)
 - `shop-db`: `point-in-time-restore`, `zone-high-availability` (not offered by `Managed Database for PostgreSQL and MySQL`)
 - `shop-web-mig`: `autoscaling`, `zone-high-availability` (not offered by `Instances`)
+- `shop-zone`: `dnssec` (not offered by `Domains and DNS` (global))
 
 ## Blockers
 
 - `shop-cdn-backend`: not classified
 - `shop-uploads`: no offering in the `Scaleway` catalog for `storage.file`
-- `shop-zone`: no offering in the `Scaleway` catalog for `network.dns`
 
 ## Workloads
 
@@ -58,13 +60,12 @@
 
 ### `shop`
 
-- Fit: 9 direct, 2 partial, 3 none
+- Fit: 9 direct, 3 partial, 2 none
 - Monthly estimate: €728.90 per month for 7 of 14 resources (storage not included in 3 estimates), list prices on 2026-11-27, excluding VAT and discounts
 - Source cost: `USD` $477.31 for 3 of 14 resources
 - Blockers:
   - `shop-cdn-backend`: not classified
   - `shop-uploads`: no offering in the `Scaleway` catalog for `storage.file`
-  - `shop-zone`: no offering in the `Scaleway` catalog for `network.dns`
 
 ## Cost estimate
 
