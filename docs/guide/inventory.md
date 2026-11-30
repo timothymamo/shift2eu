@@ -1298,7 +1298,7 @@ which belong to their instance.
 | `network.dns` (public managed zone) | `dns-routing` | it holds a record set with a `routingPolicy` (weighted round robin, geolocation or failover, any of them with health checks) (optional call: see [GCP permissions](#gcp-permissions)) |
 
 Every load balancer gets `node-high-availability` (issue #707). Google's *Cloud Load Balancing
-overview* (<https://cloud.google.com/load-balancing/docs/load-balancing-overview>, read
+overview* (<https://docs.cloud.google.com/load-balancing/docs/load-balancing-overview>, read
 2026-11-30): "Cloud Load Balancing is a fully distributed, software-defined, managed service for all
 your traffic." and "It is not an instance-based or device-based solution, so you won't be locked into a
 physical load-balancing infrastructure or face the high availability, scale, and management challenges
