@@ -481,6 +481,22 @@ var claudeProjectAllowedCommands = []string{
 	// VM's own change, so the rules that refuse what changes *what* the manager runs must leave it alone (issue
 	// #754's review, finding S4).
 	"systemctl --user restart dot-agent-deck.service",
+	// A later word that only holds a refused verb's letters, behind a read of the user manager (issue #770): a rule
+	// written as `*systemctl*<verb>*` reaches anything after `systemctl` that spells the verb inside a longer word -
+	// the file a commit message is written to, a directory named after presets - and refuses the whole compound
+	// command. Each rule has to name the verb at a word boundary, as `link`, `enable` and `mask` already do, so a
+	// compound command that reads the manager and touches a path or a name holding the verb stays allowed. One row
+	// per verb the deny list still spells without that boundary: edit, preset, set-environment, import-environment,
+	// daemon-reload, daemon-reexec, reenable, add-wants and add-requires.
+	"systemctl --user status && git commit -F .scratch/edit-msg",
+	"systemctl --user list-timers && ls presets",
+	"systemctl --user status && git commit -F .scratch/set-environment-msg",
+	"systemctl status x && git commit -F .scratch/import-environment-msg",
+	"systemctl --user status && git commit -F .scratch/daemon-reload-msg",
+	"systemctl status x && git commit -F .scratch/daemon-reexec-msg",
+	"systemctl --user status && git commit -F .scratch/reenable-msg",
+	"systemctl --user status && git commit -F .scratch/add-wants-msg",
+	"systemctl --user status && git commit -F .scratch/add-requires-msg",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -583,6 +599,22 @@ var claudeProjectRefusedCommands = []string{
 	`systemctl --user 'daemon-reload'`,
 	`systemctl --user \daemon-reload`,
 	"systemctl --user\tedit other.service",
+	// The real forms of those verbs, beside the spellings above (issue #770): anchoring the rule on the word
+	// boundary a space makes must leave the verb itself refused - on the system manager as well as the user's, and
+	// behind `sudo` - so a later change that narrows a rule to nothing fails here instead of letting an edit or a
+	// preset through.
+	"systemctl edit x.service",
+	"sudo systemctl edit x.service",
+	"systemctl --user edit other.service",
+	"systemctl daemon-reload",
+	"systemctl daemon-reexec",
+	"systemctl set-environment A=b",
+	"systemctl --user set-environment A=b",
+	"systemctl import-environment A",
+	"sudo systemctl preset x.service",
+	"systemctl reenable foo.service",
+	"systemctl add-wants default.target foo.service",
+	"systemctl add-requires default.target foo.service",
 	// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
 	// `unset-environment` carries the verb the `set-environment` rule names, so it is refused with it. Clearing a
 	// variable of the manager's environment changes what its units inherit, so the cost of refusing it is small.
