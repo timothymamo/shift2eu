@@ -93,13 +93,13 @@ param:
   # deck and the agents send before it leaves the VM (PRD #646 decisions 2 and 10, ADR 0053). Pinned to a
   # release at least two weeks old when it was chosen; Renovate moves the version and both digests together.
   # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-collector-releases
-  otelcolContribVersion: "v0.165.0"
+  otelcolContribVersion: "v0.166.0"
   # SHA-256 of otelcol-contrib_<version without v>_linux_<arch>.tar.gz, per architecture, as the release's own
   # <asset>.sha256 files publish them; checked as the gh digests are, a digest left behind fails provisioning.
-  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.165.0
-  otelcolContribSha256Amd64: "bd6e73d94bf3359ad6fac25529a8ee308adb9b0b8a0e8af034ed3891fbe5aa33"
-  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.165.0
-  otelcolContribSha256Arm64: "376420729c862230807bc89811d07d10031eaeca3f6481fe371a2bdcefd2c8fa"
+  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.166.0
+  otelcolContribSha256Amd64: "4f29ea6b57f839898598321f25e70bc471b6bd5c2ebbf0f4e10bcf82ed3e77de"
+  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.166.0
+  otelcolContribSha256Arm64: "26054e830e7a8747de28ddc2e5baa8e1ff276df4ae63801f8475d4a0af14dd46"
   # crane resolves a tag to its digest without pulling the image (docs/guide/verify-releases.md).
   # renovate: datasource=go depName=github.com/google/go-containerregistry
   craneVersion: "v0.22.1"
