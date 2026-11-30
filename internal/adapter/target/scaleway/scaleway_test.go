@@ -2134,6 +2134,7 @@ func TestDomainsAndDNSOffering(t *testing.T) {
 	})
 }
 
+// TestOpenSearchAndKafkaBestOfferingAndFit pins PRD #571 milestone 7's mapping
 // criterion for the two categories the snapshot gains: the best offering of a
 // resource of each, with fit direct when the offering lists every capability the
 // resource lists and partial naming each capability it lacks otherwise. Every
