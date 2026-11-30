@@ -813,7 +813,7 @@ they name the operator table (below) or must expect the banner's text where it s
   passes to `URL.createObjectURL`, and the test reads it with `blob.arrayBuffer()` and hands the bytes
   back as an array of byte values, in place of today's `blob.text()`. The page script does not change for
   the test, and the browser still refuses to write the file.
-- [ ] *Browser:* with the network disabled, the PDF download still works. The page makes no request
+- [x] *Browser* (`TestOfflineAssessment`): with the network disabled, the PDF download still works. The page makes no request
   while building or offering it, and the existing network test passes.
 - [x] *Browser* (`TestTabOrderOfTheMainFlow`, `TestControlsHaveAccessibleNames`): the download works with the keyboard alone, and the accessibility checks of the main flow
   pass with the one button.
