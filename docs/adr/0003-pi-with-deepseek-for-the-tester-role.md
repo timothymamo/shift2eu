@@ -3,6 +3,10 @@
 - Status: Accepted; [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)
   adds a project extension that refuses the commands printing the environment (issue #540)
 - Date: 2026-11-09
+- Amended: 2026-11-30, "every other role stays on Claude Code" no longer holds: the reviewer runs pi on
+  DeepSeek V4.1 Flash too, through the tester's wrapper, and the releaser runs Claude Code on Haiku
+  (issue #779, [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)).
+  Tests and their in-unit review now share one model family, so the auditor (Claude) reviews test-only rounds too
 
 ## Context
 

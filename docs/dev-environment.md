@@ -804,7 +804,7 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   one of those names (spaces around the `=`, behind `export` or `declare -x`), not a longer name that
   only ends in one (a `MY_` prefix).
 - **Every Claude Code agent gets every variable.** The Claude roles hold the DeepSeek key too. The tester
-  does not: `dev/pi-tester.sh` starts pi with an allow list (its DeepSeek key, the basics and the deck's
+  and the reviewer do not: `dev/pi-tester.sh` starts pi with an allow list (its DeepSeek key, the basics and the deck's
   pane variables) and no other variable of `daemon.env`, and marks it with `SHIFT2EU_PI_TESTER=1`, which
   makes the login profile skip `daemon.env`. So printing pi's environment shows only the DeepSeek key and
   the pane variables (issue #662,
@@ -1250,7 +1250,7 @@ Run these from the host clone (`cd ~/src/shift2eu-host`):
 | `make deck` | Opens the deck in the VM at `WORKSPACE_REPO`; it starts no refresh |
 | `make deck-restart` | Restarts the deck's daemon service in the VM |
 | `make vm-gh-wrapper` | Gives a VM created before the gh wrapper the wrapper, without recreating it |
-| `make vm-pi-tester` | Installs the host clone's tester wrapper and env-printing refusal, root-owned, in `/usr/local/lib/shift2eu/pi-tester` of the VM, after a merge that changes `dev/pi-tester.sh` or `.pi/deny-env-printing.*`/`.pi/extensions/deny-env-printing.ts`, without recreating it (issue #692) |
+| `make vm-pi-tester` | Installs the host clone's pi wrapper (the tester's and the reviewer's, issue #779) and env-printing refusal, root-owned, in `/usr/local/lib/shift2eu/pi-tester` of the VM, after a merge that changes `dev/pi-tester.sh` or `.pi/deny-env-printing.*`/`.pi/extensions/deny-env-printing.ts`, without recreating it (issue #692) |
 | `make vm-notify` | Installs the host clone's `dev/notify.sh`, root-owned, at `/usr/local/lib/shift2eu/notify/notify.sh` of the VM and its two user units in `/etc/systemd/user`, and enables the timer, after a merge that changes them, without recreating it ([Telegram notifications](#telegram-notifications), issue #644) |
 | `make vm-notify-key` | Copies `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from your shell into the notifier's own file in the VM, never `daemon.env`; refuses a missing or malformed one ([Telegram notifications](#telegram-notifications)) |
 | `make gate-check` | Checks `Protect main` and CODEOWNERS, with your own `gh` login |
@@ -2587,7 +2587,10 @@ typo shows instead of silently picking one.
 `gh workflow disable ai-review.yml --repo timothymamo/shift2eu`). It is never a required check, so
 nothing waits for it. To remove it for good, delete the environment and uninstall the App too.
 
-**Model and usage.** Claude Opus 5.5 (`claude-opus-5-5`), one CLI run per review, no tools. There is
+**Model and usage.** Claude Sonnet 5.5 (`claude-sonnet-5-5`, `review.Model`) since 2026-11-30 (issue #779,
+[ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md);
+Claude Opus 5.5 before), one CLI run per review, no tools. The workflow runs the reviewer's code from main,
+so a change of model takes effect at its merge. There is
 **no per-token bill**: every review draws on your Claude subscription's usage limits, which it shares
 with the agents and, once PRD #175 lands, with the [scheduled security audit](security/README.md), which will ask its model
 through the CLI the same way. When a limit is reached, the check fails with that reason and posts
@@ -3427,9 +3430,15 @@ on the machine's default:
 | Role | Agent | Starts in |
 |---|---|---|
 | orchestrator | Claude Code (Opus) | `--permission-mode auto` |
-| coder, reviewer, auditor | Claude Code (Opus) | `--permission-mode auto --settings .claude/worker-settings.json` |
-| releaser | Claude Code (Sonnet) | `--permission-mode auto --settings .claude/worker-settings.json` |
-| tester | pi | no permission modes (see below) |
+| coder, auditor | Claude Code (Opus) | `--permission-mode auto --settings .claude/worker-settings.json` |
+| releaser | Claude Code (Haiku, the `haiku` alias: Claude Haiku 5.5) | `--permission-mode auto --settings .claude/worker-settings.json` |
+| tester, reviewer | pi (DeepSeek V4.1 Flash) | no permission modes (see below); the reviewer's prompt keeps it read-only |
+
+The reviewer moved from Claude Code on Opus to pi on DeepSeek, and the releaser from Sonnet to Haiku, on
+2026-11-30 (issue #779,
+[ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)).
+The reviewer and the tester then share one model family, so the orchestrator sends every test-only round to
+the auditor too: the auditor (Claude Opus) is the one Opus check before the maintainer.
 
 In auto mode Claude Code checks every action before it runs. It approves routine actions, such as
 reading files, editing in the worktree and running `make`, `go`, `git` and `gh`, without a prompt, so a
@@ -3511,9 +3520,14 @@ never start the deck outside it. An extension that fails to load is logged and s
 then fails open; a TUI pane shows "env-printing refusal loaded" when it is in place. Only tester panes
 started from a dispatch worktree created after the change was merged load it.
 
-The deck does not start pi directly: the tester's `command` in `.dot-agent-deck.toml` is
-`/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with pi's arguments, and `agent = "pi"` tells the deck
-which agent runs behind it (issue #662). That path is a root-owned copy of `dev/pi-tester.sh` that
+The deck does not start pi directly: the tester's and the reviewer's `command` in `.dot-agent-deck.toml` is
+`/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with the role word (`tester` or `reviewer`) first and pi's
+arguments after it, and `agent = "pi"` tells the deck which agent runs behind it (issue #662, issue #779).
+One installed copy serves both roles: the wrapper refuses any other first word (none, `coder`, `Tester`, a
+flag) before pi starts, never passes the word to pi, and gives both roles the same checks, the same
+allow-listed environment and the same pi arguments
+([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)).
+Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that
 `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two files
 (`extensions/deny-env-printing.ts` and `deny-env-printing.json` in the same directory), outside every path
 an agent can write (issue #692, ADR 0044's amendment of 2026-11-27). The wrapper reads only those installed
@@ -3640,6 +3654,14 @@ After merging issue #732's change, which changes the wrapper only (its exec line
 the same), the maintainer runs `make vm-pi-tester` from the host clone, so the installed wrapper drops
 `--agent-dir`. Until then the installed wrapper passes a `--agent-dir` on to pi; the tester command passes
 none, so nothing is open in the meantime (ADR 0044, amendment for issue #732).
+
+After merging issue #779's change, which changes the wrapper (it reads the role word first) and the tester,
+reviewer and releaser commands, the maintainer runs `make vm-pi-tester` from the host clone and
+`dot-agent-deck trust approve` for the changed commands. Until `make vm-pi-tester` runs, the installed wrapper
+is the old one, which passes the role word on to pi as message text: run it right after the merge, before a
+unit is dispatched. To see it work, dispatch one unit and check that its reviewer pane runs pi (its stderr has
+no `pi-tester:` refusal line and the pane shows pi's banner with `deepseek-flash`) and its releaser pane runs
+Claude Code on Haiku.
 
 ## Containers and image verification
 
