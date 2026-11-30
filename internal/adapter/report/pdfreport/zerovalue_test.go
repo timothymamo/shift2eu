@@ -4,7 +4,7 @@ package pdfreport_test
 // The struct is exported and its fields are not, so a caller outside the package
 // can build one without New; before the writer became a field of the reporter
 // such a caller rendered the report with an empty version line, and nothing of
-// that changed: only New's own writer argument is new. The zero value's file is
+// that changed: only the writer field New sets is new. The zero value's file is
 // therefore the one New("") writes for the same input, byte for byte.
 
 import (
