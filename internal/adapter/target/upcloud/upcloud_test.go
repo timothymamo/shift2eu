@@ -551,10 +551,10 @@ const (
 // is sold per GiB, at the page's €0.15 a GiB a month converted to 0.1521, the
 // same for both of its variants since encryption at rest is free (decision D3).
 // Neither load balancer offering is sold by plan and neither carries a price:
-// the maintainer's 2026-11-27 reversal of decision D4, which the plans page's
-// high-availability cluster and its rolling updates justify, gives the product a
-// Production tier variant and leaves D4's pricing half alone, so the estimate of
-// a load balancer stays "not priced" rather than zero.
+// the maintainer's 2026-11-27 reversal of decision D4, which the saved product
+// page's High-availability nodes and its rolling updates justify, gives the
+// product a Production tier variant and leaves D4's pricing half alone, so the
+// estimate of a load balancer stays "not priced" rather than zero.
 //
 // PRD #571 milestone 6 adds the two OpenSearch offerings the subtests below pin:
 // the pricing page's "Search and analytics" tabs, read 2026-11-27, with
@@ -655,8 +655,8 @@ func TestNewCategoryOfferingPrices(t *testing.T) {
 						text.Quote(o.Name), text.Quote(p.Name), p.MemoryMilliGiB, tc.wantMemoryMilliGiB)
 				}
 
-				// No Valkey plan is sold with storage: the page prices no volume,
-				// and its data lives on the nodes' local disk.
+				// No Valkey plan is sold with storage: UpCloud sells no separate
+				// volume for it.
 				if p.IncludedStorageGiB != 0 {
 					t.Errorf("offering %s plan %s included storage = %d GiB, want 0: UpCloud includes no storage volume in a Valkey plan",
 						text.Quote(o.Name), text.Quote(p.Name), p.IncludedStorageGiB)

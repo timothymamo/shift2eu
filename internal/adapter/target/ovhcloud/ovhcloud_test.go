@@ -1705,9 +1705,8 @@ func TestOpenSearchAndKafkaOfferings(t *testing.T) {
 //
 // The storage price is the page's hourly price per GiB per node x 730 and is never
 // multiplied by the tier's node count (PRD #571 milestone 5, decision D4): 0.292
-// EUR for the
-// Essential/Discovery tier and 0.365 for Business/Production and for Kafka, whose
-// two plans share one storage price.
+// EUR for the Essential/Discovery tier and 0.365 for Business/Production and for
+// Kafka, whose two plans share one storage price.
 func TestOpenSearchAndKafkaPlansAndPrices(t *testing.T) {
 	t.Parallel()
 
