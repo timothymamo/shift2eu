@@ -730,11 +730,10 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   credentials the agents need ([Troubleshooting](#troubleshooting-credentials)). An empty `VM_ENV`
   (`make vm-env VM_ENV=`) names no credential and is refused the same way; a name listed twice is
   written once. A `VM_ENV` holding anything but variable names, commas and spaces (a quote, a `$`, a
-  `*`) is refused before any
-  shell reads it; the refusal names `VM_ENV` but never shows its value, which may be a credential typed
-  by mistake. A refusal of one entry (not set, not a variable name) names it only when it is an upper-case
-  variable name, the shape of every credential name; any other entry, such as a token pasted where a name
-  goes, is given by its position alone: `VM_ENV entry 2 (entry 2 is not shown)`, with the reason (it may
+  `*`) is refused before any shell reads it; the refusal names `VM_ENV` but never shows its value, which
+  may be a credential typed by mistake. A refusal of one entry (not set, not a variable name) names it
+  only when it is an upper-case variable name, the shape of every credential name; any other entry, such
+  as a token pasted where a name goes, is given by its position alone: `VM_ENV entry 2 (entry 2 is not shown)`, with the reason (it may
   be a credential typed by mistake) said once per message. Entry N is the Nth word of `VM_ENV` as typed:
   commas, spaces, tabs and newlines separate words, a run of them counts once, and a name listed twice
   counts at each of its places (it is still checked and written once). A key can itself have the shape of
@@ -866,8 +865,8 @@ OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op run --env-file <the repo's
 | Targets | Through the switch? |
 |---|---|
 | `make vm-env-check`, `make vm-env`, `make vm-create` (it runs `vm-env`) | Yes: they read `VM_ENV`'s credentials. `make deck-restart` needs none but follows `vm-env` in the same command. `make vm-create` also runs `vm-up` and `vm-init`, which then run under the switch too; milestone 1 keeps every `OP_` variable out of their `limactl` calls, as out of every other |
-| `make vm-telemetry-key` ([Observability](#observability)), `make vm-notify-key` ([Telegram notifications](#telegram-notifications)) | They read their keys from the shell too; their items and references come with PRD #730 milestone 3 |
-| Every other host target: `make vm-up` and `make vm-init` on their own, `make deck`, `make vm-boot-*`, and above all every `make agents-token*` target | Never on their own: they need no secret from 1Password, and the refresh and its LaunchDaemon must not depend on it ([The agents App](#the-agents-app)) |
+| `make vm-telemetry-key` ([Observability](#observability)), `make vm-notify-key` ([Telegram notifications](#telegram-notifications)) | Not yet: they read their keys from the shell until PRD #730 milestone 3 brings their items and references |
+| Every other host target: `make vm-up` and `make vm-init` on their own, `make deck`, `make vm-boot-*`, and above all every `make agents-token*` target | No: never through the switch; they need no secret from 1Password, and the refresh and its LaunchDaemon must not depend on it ([The agents App](#the-agents-app)) |
 
 `op run` makes the secrets environment variables "only for the duration of the subprocess", and hides any it
 sees printed as `<concealed by 1Password>`
@@ -905,13 +904,13 @@ A rotated secret (a new Claude token or DeepSeek key) is a changed item: update 
 run `make vm-env deck-restart` through the switch.
 
 **An outage.** The VM keeps running: its `daemon.env`, the App token and the LaunchDaemon need nothing from
-1Password. Only a run of the switch is affected. What was tested on the host (step 10) is a reference to an
-item that does not exist: `op run` stopped before make with
-`[ERROR] ... could not resolve item UUID for item ...` and exit status 1, and nothing was written. A run with
-1Password unreachable has not been tested yet, so whether `op run` then also stops before make is not known.
-If make starts all the same, `make vm-env-check` would have refused an unset or empty variable, or a value still
-holding its `op://` reference, before any `limactl` call: that check is the backstop, and either way
-`daemon.env` stays as it was. During
+1Password. Only a run of the switch is affected. Three failures were tested on the host, each through the
+switch with `make vm-env-check`, which reads the same references and writes nothing: a reference to an item
+that does not exist (`[ERROR] ... could not resolve item UUID for item ...`), a token that is not valid, and
+1Password unreachable (only `op` pointed at a proxy nobody listens on). In each, `op run` refused before make
+with exit status 1, nothing was written, and the deck stayed active in the VM. Should make start all the same,
+`make vm-env-check` refuses an unset or empty variable, or a value still holding its `op://` reference, before
+any `limactl` call: that check is the backstop, and either way `daemon.env` stays as it was. During
 the two-week soak (decision 6), switch the backend to `keychain` for as long as the outage lasts. After the soak the
 Keychain items are gone, so a long outage blocks every run of the switch: no `make vm-env`, no rotation, no
 rebuild. The way out then is a new secret from its source (`claude setup-token`, a new DeepSeek key), passed
@@ -981,10 +980,11 @@ refusal's hint also names the 1Password cause, for a value that a run of `op run
 ([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
 
 **The `1password` backend fails** ([Secrets from 1Password](#secrets-from-1password)). For a
-reference to an item that does not exist, the one case tested on the host, `op run` prints an `[ERROR]` line,
-exits 1 and starts nothing, so make never ran and `daemon.env` is as it was. Other failures, such as
-1Password unreachable, have not been tested yet; if make does start, `make vm-env-check` refuses an unset,
-empty or unresolved variable before any `limactl` call. Check, in this order:
+reference to an item that does not exist, a token that is not valid, or 1Password unreachable, the three
+cases tested on the host, `op run` exits 1 and starts nothing (for the missing item with an `[ERROR]`
+line), so make never ran, `daemon.env` is as it was and the VM keeps working. Should make start all the
+same, `make vm-env-check` refuses an unset, empty or unresolved variable before any `limactl` call. Check,
+in this order:
 
 ```bash
 # Mac, host clone
@@ -1752,7 +1752,8 @@ A Time Machine backup that ran since the download keeps the key: then rotate it 
 this step, delete this one on the App's page). Before deleting the download, put the new key's backup in the
 1Password vault no service account is granted, with your own sign-in, and remove the old key's backup there
 once step 10 has deleted the old key ([The agents App](#the-agents-app), The key's backup); the account's
-key file is still the only copy the LaunchDaemon reads. A restore downloads that backup on the admin machine and carries it in by this step.
+key file is still the only copy the LaunchDaemon reads. A restore downloads that backup on the admin
+machine and carries it in by this step.
 
 ```bash
 # Mac (admin): the machine the browser saved the key to
