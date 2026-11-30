@@ -1742,6 +1742,40 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			want:   true,
 			why:    "bash parses a function called `[`, and the call runs it rather than the test, so the file test prints the key",
 		},
+		// The rows below are the two bypasses round 6 found (issue #755 point 4, the reviewer's and the auditor's round
+		// 6): a bare assignment of the path is no allowance once a later word of the line exports the variable to the
+		// programs the script runs, and a nameref the declaring command gives no target reaches the file when a later
+		// command sets the target.
+		{
+			name:   "a bare assignment of the path exported to a bash that sources it reads the file",
+			script: keyFile + `BASH_ENV="${key_file}"; export BASH_ENV; bash -xc :` + "\n",
+			want:   true,
+			why:    "`export BASH_ENV` hands the path to bash, which sources the file BASH_ENV names before it runs anything and traces the key's own line with `-x`, so an assignment whose variable a later word exports is no bare assignment the check may allow",
+		},
+		{
+			name:   "a bare assignment of the path exported to an interactive sh that sources it reads the file",
+			script: keyFile + `ENV="${key_file}"; export ENV; sh -ic :` + "\n",
+			want:   true,
+			why:    "`export ENV` hands the path to sh, which sources the file ENV names when it starts an interactive shell, so the key's lines run as commands",
+		},
+		{
+			name:   "the path itself assigned and exported to a bash that sources it reads the file",
+			script: `BASH_ENV=/etc/shift2eu/otelcol.env; export BASH_ENV; bash -xc :` + "\n",
+			want:   true,
+			why:    "the assignment spells the path in uppercase BASH_ENV and the export hands it on, so bash sources the key file; the switch's own assignments are all lowercase, and the names that make a program load a file are the uppercase ones",
+		},
+		{
+			name:   "a nameref whose target a later command sets reaches the key file",
+			script: keyFile + `declare -n r; r=key_file; cat "$r"` + "\n",
+			want:   true,
+			why:    "`declare -n r` declares r a nameref with no target, `r=key_file` sets the target afterwards, and `cat \"$r\"` reads the key file; the declaring command names no variable, so the check has to refuse every nameref declaration rather than the ones whose target it can read",
+		},
+		{
+			name:   "a bare assignment of the path exported under a name of the line's own reads the file",
+			script: keyFile + `k="${key_file}"; export k; bash -c :` + "\n",
+			want:   true,
+			why:    "`export k` puts the path in every program's environment, so the assignment is no bare assignment any more; the word k is an operand of export and holds a key variable's name, which is what part (b) of the round 6 fix refuses",
+		},
 		// The rows below are what the check still lets through, and refuses to refuse (issue #755 point 4, the
 		// reviewer's and the auditor's round 5).
 		{
