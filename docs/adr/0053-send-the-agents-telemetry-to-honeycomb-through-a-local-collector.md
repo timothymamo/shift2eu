@@ -372,7 +372,10 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   `SHIFT2EU_OTELCOL_LOCK_WAIT` seconds (default 30, a whole number, else exit 2) and then exit 1 with one line,
   `another run holds <lock> (...); nothing was changed`, before they write or ask systemd for anything, not even the
   stop the telemetry switch's other failures run, which would stop the Collector the lock holder is restarting;
-  provisioning, root and unattended, waits 120 seconds and then fails the step the same way. A VM provisioned
+  provisioning, root and unattended, waits 120 seconds and then fails the step the same way. That line is for
+  flock's exit 1 alone (its wait ran out); any other exit is flock's own failure (2, or 127 when it is missing),
+  which no other run caused, so the line says `flock failed (exit <N>)` on the lock instead, and the run still
+  changes nothing and exits 1. A VM provisioned
   before the lock existed has no lock file: the scripts warn in one line naming it and go on without the lock,
   rather than refuse every run until a re-provision, because such a VM ran without the lock until now and the
   next provisioning creates it. `SHIFT2EU_OTELCOL_LOCK` moves the path for the tests.

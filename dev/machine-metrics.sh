@@ -92,8 +92,9 @@ render_otelcol_config() {
 # machine metrics' setting share (dev/machine-metrics.sh, dev/telemetry-switch.sh and dev/lima.yaml's provisioning)
 # on file descriptor 9, which the run keeps open until it exits: flock(1) on a read-only descriptor, since the lock
 # file is root's and the VM user only reads it. It waits at most <seconds>, and fails with one line when another run
-# still holds the lock then. A missing lock file (a VM provisioned before it existed) is one warning line and no lock.
-# Keep it identical in dev/machine-metrics.sh and dev/telemetry-switch.sh.
+# still holds the lock then (flock's exit 1). Any other exit is flock's own failure (2, or 127 when it is not there),
+# which no other run caused: one line names it and the status instead. A missing lock file (a VM provisioned before it
+# existed) is one warning line and no lock. Keep it identical in dev/machine-metrics.sh and dev/telemetry-switch.sh.
 take_otelcol_lock() {
   if [ ! -e "$2" ]; then
     echo "$1: the lock file $2 is not there (a VM provisioned before it existed; the next provisioning creates it), so this run goes on without the lock" >&2
@@ -104,10 +105,17 @@ take_otelcol_lock() {
     return 1
   fi
   exec 9<"$2"
-  if ! flock -w "$3" 9; then
-    echo "$1: another run holds $2 (make deck-restart, make vm-machine-metrics or a provisioning); nothing was changed, run it again once that one is done" >&2
-    return 1
+  if flock -w "$3" 9; then
+    return 0
+  else
+    otelcol_flock_status=$?
   fi
+  if [ "${otelcol_flock_status}" -eq 1 ]; then
+    echo "$1: another run holds $2 (make deck-restart, make vm-machine-metrics or a provisioning); nothing was changed, run it again once that one is done" >&2
+  else
+    echo "$1: flock failed (exit ${otelcol_flock_status}) on $2, so this run took no lock; nothing was changed" >&2
+  fi
+  return 1
 }
 
 # remove_staged removes the file a run staged beside the setting or the live configuration (sudo mktemp) and has not
