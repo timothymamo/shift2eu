@@ -333,6 +333,61 @@ fi
 exec %s "$@"
 `
 
+// refuseSentTemp puts a fake mktemp first on PATH that cannot make the temporary file a send records what it
+// delivered in, the way a state directory the sender cannot write in - a full disk, a read-only file system -
+// fails that mktemp. Every other temporary file is the machine's own mktemp, so the queue's rewrites and the slot's
+// stamp are made as they otherwise would be, and the case pins what a send makes of the delivered list it could not
+// make and of nothing else. It is planted after the queue is built: queue and resolve make temporary files too, and
+// the run under test is a send.
+func (h *notifyHarness) refuseSentTemp(t *testing.T) {
+	t.Helper()
+
+	fake := fmt.Sprintf(notifyFakeMktempFormat, shQuote(realTool(t, "mktemp")))
+	writeFileMode(t, filepath.Join(h.binDir, "mktemp"), []byte(fake), 0o700)
+}
+
+// allowSentTemp takes the fake mktemp away again (refuseSentTemp), so the next send makes its delivered list as
+// usual: the retry of a slot whose earlier run could not make one.
+func (h *notifyHarness) allowSentTemp(t *testing.T) {
+	t.Helper()
+
+	if err := os.Remove(filepath.Join(h.binDir, "mktemp")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("put the machine's own mktemp back in %s: %v", h.binDir, err)
+	}
+}
+
+// notifyFakeMktempFormat is the mktemp that cannot make the send's delivered list (refuseSentTemp): the machine's own
+// mktemp for every other template, and for mktemp's ${state_dir}/.sent.XXXXXX the failure of a directory the sender
+// cannot write in. The template is the last argument mktemp is given, which is the one the sender passes.
+const notifyFakeMktempFormat = `#!/bin/sh
+# The machine's own mktemp, but for the sender's delivered list: a temporary file for the .sent.XXXXXX template cannot
+# be made, as in a state directory the sender cannot write in, so a send that stopped there has nowhere to record what
+# it delivered.
+template=
+for a in "$@"; do template="$a"; done
+case "${template}" in
+*/.sent.XXXXXX)
+  echo "mktemp: cannot make ${template}: the file system is read only" >&2
+  exit 1
+  ;;
+esac
+exec %s "$@"
+`
+
+// sentTempFiles returns the temporary files a send makes its delivered list in, as the state directory holds them:
+// mktemp's ${state_dir}/.sent.XXXXXX leaves .sent.<six characters>, which the sender removes once it has dropped the
+// entries the list holds - on the path that exits 1 included (dev/notify.sh, send_slot and send_immediate).
+func (h *notifyHarness) sentTempFiles(t *testing.T) []string {
+	t.Helper()
+
+	paths, err := filepath.Glob(filepath.Join(h.notifyStateDir(), ".sent.*"))
+	if err != nil {
+		t.Fatalf("list the delivered lists a send leaves in %s: %v", h.notifyStateDir(), err)
+	}
+
+	return paths
+}
+
 // env is the environment one run gets: the fake curl's PATH first, the harness's own HOME and XDG
 // directories, the fixed clock, and the case's extras. No variable of the test process's own environment is
 // passed on, so the maintainer's settings and credentials can never reach the sender (CLAUDE.md rule 3). The
@@ -2582,9 +2637,9 @@ func TestNotifySendFailsWhenTheSentEntriesCannotBeDropped(t *testing.T) {
 			h.refuseQueueRewrite(t)
 
 			stdout, stderr, err := h.run(t, tc.now, nil, "send")
-			if err == nil {
-				t.Errorf("dev/notify.sh send exited 0 although the queue could not be rewritten after the post: the message went out and the entries it delivered are still queued, so a run that reports success hides a line that goes out twice - a slot marked sent while the blocker it led with waits for the next tick, or the same blocker posted again at the next tick between slots (issue #763)\nstdout: %s\nstderr: %s",
-					stdout, stderr)
+			if status := exitStatusOf(t, err); status != 1 {
+				t.Errorf("dev/notify.sh send exited %d although the queue could not be rewritten after the post, want 1: the message went out and the entries it delivered are still queued, so a run that reports success hides a line that goes out twice - a slot marked sent while the blocker it led with waits for the next tick, or the same blocker posted again at the next tick between slots. The sender's own comments fix that failure at 1 (issue #763)\nstdout: %s\nstderr: %s",
+					status, stdout, stderr)
 			}
 
 			if out := stdout + stderr; strings.Contains(out, tc.success) {
@@ -2595,6 +2650,13 @@ func TestNotifySendFailsWhenTheSentEntriesCannotBeDropped(t *testing.T) {
 			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
 				t.Errorf("dev/notify.sh send changed the queue although the entries it delivered could not be removed from it (-want +got):\n%s\nThe entries stay queued for the tick that tries again, and the run says so instead of claiming it sent them (issue #763)",
 					diff)
+			}
+
+			// The delivered list the run made in the state directory is gone: send_slot and send_immediate remove it on
+			// the path that exits 1, so runs that could not drop what they delivered do not fill the state directory.
+			if leftovers := h.sentTempFiles(t); len(leftovers) != 0 {
+				t.Errorf("dev/notify.sh send left the temporary file(s) %v in %s after the entries it delivered could not be removed: the run removes the delivered list it made before it exits 1, so a failing send does not fill the state directory with the lists of its failed runs (issue #763)",
+					leftovers, h.notifyStateDir())
 			}
 
 			messages := h.sentMessages(t)
@@ -2618,6 +2680,102 @@ func TestNotifySendFailsWhenTheSentEntriesCannotBeDropped(t *testing.T) {
 
 			if diff := cmp.Diff([]string{tc.want, tc.want}, h.sentMessages(t)); diff != "" {
 				t.Errorf("the slot's next tick sent the messages below (-want +got):\n%s\nA send that could not remove what it delivered leaves the slot due, so its next tick sends the same message again (issue #763)",
+					diff)
+			}
+		})
+	}
+}
+
+// TestNotifySendFailsWhenItCannotMakeTheDeliveredFile pins what a send makes of a temporary file it cannot make
+// (issue #763): send_slot and send_immediate write what they delivered into a file under the state directory, which
+// drop_entries then reads, and a full disk or a state directory the sender cannot write in fails that mktemp. The run
+// exits 1 and says why on stderr, so a maintainer reading the tick's output knows what stopped the send, and the slot
+// the run was for stays due: nothing was marked sent and nothing left the queue, so its next tick sends the same
+// message again.
+func TestNotifySendFailsWhenItCannotMakeTheDeliveredFile(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// now is the tick the send runs at: the 18:00 slot's, which sends the digest, or one between slots, which
+		// sends the immediate entries.
+		now int64
+		// want is what the run posts before the temporary file fails: the slot's one message, or nothing between
+		// slots, where send_immediate makes the file before it posts the first entry.
+		want []string
+		// retry is the next tick of the same slot, once mktemp works again, or 0 when the case needs none. The 18:00
+		// slot has one: after 18:00 nothing is sent between slots, so a tick that speaks again is a slot left due.
+		retry int64
+	}{
+		{
+			name:  "the 18:00 slot's digest",
+			now:   notifyAt(t, notifyZone, "2026-03-30", 18, 0),
+			want:  []string{"Blocker: The publish fails twice\n\n" + notifyDigest([]string{"PR #101 fix the site check"}, nil)},
+			retry: notifyAt(t, notifyZone, "2026-03-30", 18, 5),
+		},
+		{
+			name: "the immediate send between slots",
+			now:  notifyAt(t, notifyZone, "2026-03-30", 11, 25),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+			// The blocker is the immediate entry the tick leads with; the PR waits for its slot.
+			h.mustQueue(t, tc.now-3600, "blocker", "The publish fails twice")
+			h.mustQueue(t, tc.now-3540, "pr", "101", "fix the site check")
+
+			// The queue as the dispatcher left it: a send that stumbled on the temporary file changes nothing.
+			before := h.queueText(t)
+
+			// From here on no delivered list can be made, while every other temporary file, the queue's and the slot's
+			// stamp included, still is: the case pins what a send makes of that mktemp alone.
+			h.refuseSentTemp(t)
+
+			stdout, stderr, err := h.run(t, tc.now, nil, "send")
+			if status := exitStatusOf(t, err); status != 1 {
+				t.Errorf("dev/notify.sh send exited %d although the temporary file it records what it delivered in could not be made, want 1: a send that cannot make it has delivered nothing it can drop, so it stops with the failure status both of the sender's comments fix (issue #763)\nstdout: %s\nstderr: %s",
+					status, stdout, stderr)
+			}
+
+			// The line names the reason on stderr, and never the failure of a bare mktemp: the timer's log is all the
+			// maintainer sees of the tick.
+			if !strings.Contains(stderr, "could not make a temporary file") {
+				t.Errorf("dev/notify.sh send exits 1 without a stderr line that says %q: the run stops on its own mktemp's failure, and a line naming the reason is what tells a maintainer reading the timer's log what stopped the send (issue #763)\nstdout: %s\nstderr: %s",
+					"could not make a temporary file", stdout, stderr)
+			}
+
+			if out := stdout + stderr; strings.Contains(out, "could not remove the sent entries") {
+				t.Errorf("dev/notify.sh send blames the queue's rewrite for a temporary file it could not make: the run never reached drop_entries, so the line names the temporary file and nothing else (issue #763)\noutput: %s",
+					out)
+			}
+
+			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
+				t.Errorf("dev/notify.sh send changed the queue although it could not make the file it records what it delivered in (-want +got):\n%s\nNothing was dropped, so every entry stays queued for the tick that tries again (issue #763)",
+					diff)
+			}
+
+			if diff := cmp.Diff(tc.want, h.sentMessages(t)); diff != "" {
+				t.Errorf("the run posted the messages below before the temporary file failed (-want +got):\n%s\nThe slot's digest goes out once and is repeated by the slot's next tick, and the immediate send makes its file before it posts anything (issue #763)",
+					diff)
+			}
+
+			if tc.retry == 0 {
+				return
+			}
+
+			// The same slot's next tick, with mktemp working again: a run that could not make its delivered list neither
+			// marks the slot sent nor loses the entries, so the tick sends the same message again.
+			h.allowSentTemp(t)
+			h.mustSend(t, tc.retry, nil)
+
+			if diff := cmp.Diff([]string{tc.want[0], tc.want[0]}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the slot's next tick sent the messages below (-want +got):\n%s\nA send that could not make the file it records what it delivered in leaves the slot due, so its next tick sends the same message again (issue #763)",
 					diff)
 			}
 		})
