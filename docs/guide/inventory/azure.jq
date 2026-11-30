@@ -431,7 +431,9 @@ def zone_count: (.zones // []) | length;
           # A Standard or Basic load balancer (a Gateway one is unclassified).
           # IPv6 only end to end: a rule from an IPv6 frontend to a pool with an
           # IPv6 member. Zone redundant: a Standard one with a frontend, or its
-          # public IP, in two or more zones.
+          # public IP, in two or more zones. Node high availability on the same
+          # condition alone (issue #707; the guide's "Capabilities the programs
+          # derive" cites the page and says when to remove it by hand).
           [.properties.frontendIPConfigurations[]?] as $fe
           | [.properties.backendAddressPools[]?] as $pools
           | [.properties.loadBalancingRules[]?] as $rules
@@ -441,9 +443,11 @@ def zone_count: (.zones // []) | length;
           | ([$pools[] | select(any(.properties.backendIPConfigurations[]?.id | values; ipconfig_v6($byid))
               or any(.properties.loadBalancerBackendAddresses[]?.properties.ipAddress | strings; contains(":")))
               | .id | lid]) as $v6pools
+          | (.sku.name == "Standard"
+              and any($fe[]; zone_count >= 2 or ($byid[.properties.publicIPAddress.id? // "" | lid] | zone_count) >= 2)) as $zr
           | $base + {category: "network.loadbalancer", capabilities: [
-              cap("zone-high-availability"; .sku.name == "Standard"
-                and any($fe[]; zone_count >= 2 or ($byid[.properties.publicIPAddress.id? // "" | lid] | zone_count) >= 2)),
+              cap("zone-high-availability"; $zr),
+              cap("node-high-availability"; $zr),
               cap("udp"; any($rules[]; .properties.protocol? | IN("Udp", "All", "Quic"))),
               cap("ipv6"; any($rules[];
                 (.properties.frontendIPConfiguration.id? // "" | lid | IN($v6fe[]))

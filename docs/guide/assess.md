@@ -74,13 +74,23 @@ Markdown report's content, in the same order and words: the header facts, the su
 the required changes, the blockers, the workloads, the cost estimate, each resource's details, how the
 report is worked out and what it is based on. Every page's header names the target (or the number of
 targets compared), and its footer names the build (the line `shift2eu version` prints) and the page
-number. It is A4, uses the PDF's standard fonts (values from the inventory and the catalogs in Courier)
+number. It has the site's look: its colours, a badge for every fit with an icon beside the word
+(Direct, Partial, None, so a fit reads the same printed in greyscale), summary tiles, the required changes
+and blockers in boxes, and a card per workload. Once per document, after the resource details (in a
+comparison, after the last target's) and before how the report is worked out, it carries the site's
+"Planning a migration?" banner with the project's contact address as plain text, not a link. How the
+report is worked out always starts on a new page.
+It is A4, uses the PDF's standard fonts (values from the inventory and the catalogs in Courier)
 and holds no creation date, link, script, form or embedded file, so the same inventory and options give
 the same bytes on every run of the same build. A resource's estimate details say whether its hours were assumed (730 a
 month) or given by the inventory, and any billing cap, but do not print the hours the inventory gives.
 The PDF goes to standard output or, with `--output`, to the file, exactly as the other formats; use
 `--output` or a redirect to keep it as a file. With several targets
-(`--target all` or a list) it is the comparison report, followed by each target's own report. The PDF
+(`--target all` or a list) it names every target in its title and header facts and then holds one
+section per target, that target's own report one heading level lower, as the site's comparison does;
+unlike the Markdown and JSON comparisons it has no combined section (no table with a column per target,
+no blockers on every target), and the banner, how the report is worked out and what it is based on come
+once, after the last target. The PDF
 has no schema version: `--format pdf --schema-version` is a usage error (exit code 2), and nothing is
 written.
 
@@ -231,10 +241,11 @@ priced.
   included)" for a managed database (`database.*`), a search cluster (`search.opensearch`) or a Kafka
   cluster (`messaging.kafka`). No size is guessed: give `storageGiB` and the storage is priced, and the
   note goes; `storageGiB: 0` says the resource needs none. A total counts the estimates that carry the
-  note, "€587.58 per month for 8 of 19 resources (storage not included in 4 estimates)". In the JSON
-  report the estimate carries `"storageNotIncluded": "boot-volume"` or `"data-storage"` (accept any
-  other value too), and the total `"storageNotIncluded"` with the count; both are left out when there
-  is nothing to say ([ADR 0032](../adr/0032-say-when-an-estimate-leaves-out-storage-its-plan-does-not-include.md)).
+  note, for instance "€587.58 per month for 8 of 11 resources (storage not included in 4 estimates)"
+  (an illustration, not the sample's figure). In the JSON report the estimate carries
+  `"storageNotIncluded": "boot-volume"` or `"data-storage"` (accept any other value too), and the total
+  `"storageNotIncluded"` with the count; both are left out when there is nothing to say
+  ([ADR 0032](../adr/0032-say-when-an-estimate-leaves-out-storage-its-plan-does-not-include.md)).
 - **Hourly prices.** A target that publishes hourly prices has them converted at 730 hours a month in
   its snapshot. UpCloud bills a server at most 672 hours a month, so its plans are priced at no more
   than 672 hours however long they run
@@ -246,12 +257,13 @@ priced.
 - **Not estimated.** A resource that cannot be priced says "not estimated" and why: `no fit`,
   `usage-priced` (`serverless.function`, `serverless.container`, `messaging.queue`,
   `messaging.topic`), `not priced` (`network.loadbalancer`, `registry.container`: billed per size or
-  plan, and `network.dns`: billed per zone and per query, none of which an inventory field records; `not-priced` in the JSON report), `size unknown`, `no plan` (the offering
-  lists none), `no plan large enough`, `not offered in <region>` (the offering is not sold in that
-  region), or `no price in <region>` / `no storage price in <region>` (the offering is sold there but
-  the snapshot has no price for it). It is never priced at €0: totals add only the estimated resources and say how
-  many they cover, "€587.58 per month for 8 of 19 resources". A total that covers none of its
-  resources gives no amount, only why: "none of 2 resources could be estimated (usage-priced, not
+  plan, and `network.dns`: billed per zone and per query, none of which an inventory field records;
+  `not-priced` in the JSON report), `size unknown`, `no plan` (the offering lists none),
+  `no plan large enough`, `not offered in <region>` (the offering is not sold in that region), or
+  `no price in <region>` / `no storage price in <region>` (the offering is sold there but the snapshot
+  has no price for it). It is never priced at €0: totals add only the estimated resources and say how
+  many they cover, for instance "€587.58 per month for 8 of 11 resources". A total that covers none of
+  its resources gives no amount, only why: "none of 2 resources could be estimated (usage-priced, not
   offered in `GRA`)", each reason once, in the order above.
 
 The rules are in [ADR 0027](../adr/0027-match-plans-and-estimate-monthly-prices-in-a-domain-package.md).

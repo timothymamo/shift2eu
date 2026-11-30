@@ -27,32 +27,45 @@ const (
 )
 
 // pdfContentOperators is the writer's fixed content-stream operator table: each
-// operator with the operands it takes, exactly the set contentStream emits (q Q
-// G w re S BT ET Tf Tm Tj). The tests pin it so that a writer cannot slip in an
-// operator of its own: no graphics state dictionary (gs), no XObject (Do), no
-// inline image, and no fill or colour operator (f, g, rg, RG) is in it.
+// operator with the operands it takes, exactly ADR 0049's amended set of sixteen
+// (q Q h f S BT ET w rg RG re m l Tf Tm Tj). The tests pin it so that a writer
+// cannot slip in an operator of its own: no graphics state dictionary (gs), no
+// XObject (Do), no inline image (BI), no clipping, curve, dash or other colour
+// operator, and none of the other text operators. Milestone 1's grey G is gone:
+// RG strokes the palette's colours.
 //
-// Operands are integers, literal strings and font resource names; the reader
-// checks each operator's operands against its row here, and that the font
+// Operands are integers (re, Tf's size and Tm), decimals (w, rg, RG, m and l),
+// literal strings (Tj) and font resource names (Tf), and the reader checks each
+// operator's operands against its row here, that a decimal is digits, a dot and
+// exactly three digits, that an integer is digits alone, and that the font
 // resource a Tf selects is one of the writer's constant names /F1, /F2, /F3.
 var pdfContentOperators = map[string][]pdfValueKind{
-	"BT": {},
-	"ET": {},
-	"Tf": {pdfValueName, pdfValueNumber},
-	"Tm": {pdfValueNumber, pdfValueNumber, pdfValueNumber, pdfValueNumber, pdfValueNumber, pdfValueNumber},
-	"Tj": {pdfValueString},
-	"re": {pdfValueNumber, pdfValueNumber, pdfValueNumber, pdfValueNumber},
-	"S":  {},
-	"w":  {pdfValueNumber},
 	"q":  {},
 	"Q":  {},
-	"G":  {pdfValueNumber},
+	"h":  {},
+	"f":  {},
+	"S":  {},
+	"BT": {},
+	"ET": {},
+	"w":  {pdfValueDecimal},
+	"rg": {pdfValueDecimal, pdfValueDecimal, pdfValueDecimal},
+	"RG": {pdfValueDecimal, pdfValueDecimal, pdfValueDecimal},
+	"re": {pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger},
+	"m":  {pdfValueDecimal, pdfValueDecimal},
+	"l":  {pdfValueDecimal, pdfValueDecimal},
+	"Tf": {pdfValueName, pdfValueInteger},
+	"Tm": {pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger, pdfValueInteger},
+	"Tj": {pdfValueString},
 }
 
 // pdfBannedNames are the names a file must never hold, outside a string: each
-// one would make a reader act on the file, or name metadata that varies between
-// runs (URLs, actions, scripts, forms, embedded files and fonts, dates, the
-// document ID and the producer).
+// one would make a reader act on the file, name an image, a graphic state, a
+// pattern, a shading or a colour space of its own, or name metadata that varies
+// between runs (URLs, actions, scripts, forms, embedded files and fonts, dates,
+// the document ID and the producer). ADR 0049's amendment adds the six names of
+// its own: no /Link beside the banner's address, no /XObject, /ExtGState,
+// /Pattern, /Shading or /ColorSpace anywhere, since each page's /Resources holds
+// only /Font.
 var pdfBannedNames = []string{
 	"Annots",
 	"URI",
@@ -72,6 +85,12 @@ var pdfBannedNames = []string{
 	"ModDate",
 	"ID",
 	"Producer",
+	"Link",
+	"XObject",
+	"ExtGState",
+	"Pattern",
+	"Shading",
+	"ColorSpace",
 }
 
 // pdfTitle is the one constant entry of the /Info dictionary (Decided, as
@@ -91,8 +110,10 @@ func checkPDFStructure(tb testing.TB, data []byte) *testPDF {
 	checkFonts(tb, file)
 	checkInfo(tb, file)
 	checkBannedNames(tb, file)
+	checkColoursComeFromThePalette(tb, file)
 	checkRunsStayInsideTheirBoxes(tb, file)
 	checkNoHeadingEndsAPage(tb, file)
+	checkNoBoxHeaderEndsAPage(tb, file)
 
 	return file
 }
@@ -200,20 +221,27 @@ func checkMediaBox(tb testing.TB, page *pdfPage, obj *pdfObject) {
 	}
 
 	for i, number := range box {
-		if number.kind != pdfValueNumber || number.num != want[i] {
+		if number.kind != pdfValueInteger || number.num != want[i] {
 			tb.Fatalf("pdf: page %d's /MediaBox is not A4 portrait [0 0 595 842]", page.num)
 		}
 	}
 }
 
-// checkPageFonts checks that the page's /Resources names every font its text
-// runs use, as an indirect reference to a font object.
+// checkPageFonts checks that a page's /Resources holds only a /Font dictionary,
+// and that the dictionary names every font its text runs use, as an indirect
+// reference to a font object. ADR 0049's amendment allows no other resource:
+// no /XObject, /ExtGState, /Pattern, /Shading or /ColorSpace.
 func checkPageFonts(tb testing.TB, file *testPDF, page *pdfPage, obj *pdfObject) {
 	tb.Helper()
 
 	resources, ok := obj.dict.get("Resources")
 	if !ok || resources.kind != pdfValueDict {
 		tb.Fatalf("pdf: page %d has no /Resources dictionary", page.num)
+	}
+
+	if names := resources.dict.names(); len(names) != 1 || names[0] != "Font" {
+		tb.Fatalf("pdf: page %d's /Resources holds %q, want only /Font: no XObject, ExtGState, Pattern, Shading or ColorSpace resource is in the file",
+			page.num, names)
 	}
 
 	fonts, ok := resources.dict.get("Font")
@@ -344,7 +372,7 @@ func collectValueNames(value pdfValue, names map[string]bool) {
 		}
 	case pdfValueDict:
 		collectNames(value.dict, names)
-	case pdfValueNumber, pdfValueString, pdfValueRef:
+	case pdfValueInteger, pdfValueDecimal, pdfValueString, pdfValueRef:
 		// A number, a string and a reference hold no name; a value that spells
 		// one inside a string is text, never a name.
 	}
@@ -361,6 +389,19 @@ const courierAdvance = 600
 // first row further below it, so a rule with no line within this gap above it is
 // no table's.
 const headerRuleGap = 9
+
+// tableHeaderFont and tableHeaderSize are what a table's header cells are drawn
+// in: Helvetica-Bold at the table size (PRD, Look: table header cells in
+// Helvetica-Bold). A styled page draws more zero-height rules than a table has —
+// the 0.5 pt rule above a section heading, the gold rules of the title block and
+// the banner — so a header row is recognised by its font and size too, not by
+// its rule alone.
+const tableHeaderFont = "F2"
+
+// tableHeaderSize is the type size the table's header cells are drawn in, from
+// the layout's own tableSize, so a change to the table's type size cannot leave
+// a header row unrecognised.
+var tableHeaderSize = pdfreport.TableSize()
 
 // checkRunsStayInsideTheirBoxes checks that no value the report draws ends past
 // the right edge of its box: a value drawn in a table cell stays inside its
@@ -455,7 +496,7 @@ func pageTables(tb testing.TB, page *pdfPage) []pdfPageTable {
 		}
 
 		header, found := headerLineAbove(lines, rule.Y)
-		if !found || len(header.runs) == 0 {
+		if !found || len(header.runs) == 0 || header.runs[0].Font != tableHeaderFont || header.runs[0].Size != tableHeaderSize {
 			continue
 		}
 
@@ -701,37 +742,473 @@ func checkPageRunsStayInsideTheirBoxes(tb testing.TB, pageIndex int, page *pdfPa
 	}
 }
 
-// headingSizes are the type sizes the writer draws a heading at: a level-1
-// heading at 13 pt, a level-2 heading at 11 and a level-3 heading at 10
-// (layout.go's sectionSize, subsectionSize and blockSize). Every other line of
-// a report is smaller: body text at 9 pt, a table cell and the page furniture at
-// 8. The size alone therefore tells a heading line from a line of text, whatever
-// font it is drawn in, which matters because a heading made of a value is drawn
-// in Courier and a section's own title in Helvetica-Bold.
-var headingSizes = map[int]bool{13: true, 11: true, 10: true}
+// headingSizes are the type sizes the writer draws a heading at, read from the
+// layout through pdfreport.HeadingSizes(): a level-1 heading at layout.go's
+// sectionSize, a level-2 heading at subsectionSize and a level-3 heading at
+// blockSize. Every other line of a report is smaller: body text at bodySize, a
+// table cell and the page furniture at tableSize and furnitureSize. The size
+// alone therefore tells a heading line from a line of text, whatever font it is
+// drawn in, which matters because a heading made of a value is drawn in Courier
+// and a section's own title in Helvetica-Bold. A change to the layout's sizes
+// changes this set too, so a heading cannot quietly stop counting as one.
+var headingSizes = func() map[int]bool {
+	sizes := pdfreport.HeadingSizes()
+	set := make(map[int]bool, len(sizes))
+
+	for _, size := range sizes {
+		set[size] = true
+	}
+
+	return set
+}()
 
 // checkNoHeadingEndsAPage checks the PRD's rule that a heading never ends a page
 // (Tables and page breaks): the last line of a page's body is text, never a
 // heading. A page's furniture, its header above the top rule and its footer below
 // the bottom rule, is no body, so it is left out.
+//
+// One case narrows the rule for a heading no page holds whole, which the
+// maintainer's decision keeps at its own size and shape (PRD #584 milestone 1b,
+// decision 6): such a heading is drawn over as many pages as its lines need, so a
+// page it fills ends with one of its lines, and the maintainer's decision for the
+// heading's last portion lets that portion's last line or lines move on to the next
+// page with the block the heading is kept with, rather than the block going on
+// alone and leaving the heading at the foot of the page before. That page is then
+// short of its foot by the room the moved lines and the block's first kept piece
+// would have taken, and no more. headingCarriesOn excuses that one geometry and
+// nothing else: two headings of one kind in a row are no continuation,
+// a heading that fits a page is checked as strictly as it ever was, and the
+// heading's last line is still on the page its block's first line is on.
 func checkNoHeadingEndsAPage(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
 	for index, page := range file.pages {
-		checkPageDoesNotEndWithAHeading(tb, index, page)
+		var next *pdfPage
+		if index+1 < len(file.pages) {
+			next = file.pages[index+1]
+		}
+
+		checkPageDoesNotEndWithAHeading(tb, index, page, next)
 	}
 }
 
 // checkPageDoesNotEndWithAHeading fails the test when the lowest body line of one
-// page is a heading.
-func checkPageDoesNotEndWithAHeading(tb testing.TB, pageIndex int, page *pdfPage) {
+// page is a heading that does not carry on at the top of the next page.
+func checkPageDoesNotEndWithAHeading(tb testing.TB, pageIndex int, page, next *pdfPage) {
 	tb.Helper()
 
+	last, found := lowestBodyLine(page)
+	if !found || !isHeadingLine(last) {
+		return
+	}
+
+	if headingCarriesOn(page, last, next) {
+		return
+	}
+
+	tb.Errorf("pdf: page %d ends its body with the heading %s at y %d pt, and the next page neither opens with lines of that heading, drawn in the same font, at the same size, in the same ink, nor holds the lines this page left under it: the heading alone sits at the foot of the page. A heading never ends a page (PRD, Tables and page breaks), except a heading whose own lines are taller than a page, which fills the page to its foot, carries on at the top of the next and whose last line(s) move on with the block it is kept with (PRD #584 milestone 1b, decision 6)",
+		pageIndex+1, shortened(lineText(last)), last.Y)
+}
+
+// keepWithHeading is the room the writer keeps under a heading for the block that
+// follows it, in points (layout.go's keepWithHeading, three body leadings). It is
+// the layout's own value, so a change to the leadings cannot leave the excuse
+// here wider than the room the writer keeps.
+var keepWithHeading = pdfreport.KeepWithHeading()
+
+// headingCarriesOn reports whether the page may end its body with the heading
+// line last: the heading carries on at the top of the page next, the heading is
+// one no page holds whole, and this page is filled to its foot but for the lines
+// and the block's first kept piece that moved on to the next page with them.
+//
+// A heading no page holds whole is drawn over as many pages as its lines need, so
+// every page its earlier portions fill ends with one of its lines at the foot of
+// the body. Its last portion is kept with the block that follows it, as a short
+// heading is. When that portion's last line does not fit over the block's first
+// kept piece, the layout moves that line, and as many before it as the block
+// needs, on to the next page with the block, so that they and the piece fit there
+// together (PRD #584 milestone 1b, decision 6). The page before then ends with a
+// heading line, short of its foot by the room those moved lines and the block's
+// first kept piece would have taken under it, and no more. That is the one case
+// this reports true for:
+//
+//   - the page next opens with one or more lines of that heading, in the same
+//     font, at the same size, in the same ink, and its first body text follows
+//     them on that page (headingRunOpening);
+//   - the heading is one no page holds whole: its lines that end this page and
+//     those that open the next, together with the room the block's first kept
+//     piece takes under them, are taller than the page's body less the room it
+//     keeps under itself, so two short headings of one kind in a row — two
+//     Resource details ID headings, say — are no continuation (headingIsOverTall);
+//   - this page is filled to its foot but for the moved lines and the block's
+//     first kept piece, which headingBlockFirst measures on the page next
+//     (headingSitsAtTheFoot) — and, when more than one line moved, the run is one no
+//     shorter run could have served: one line fewer would have left the block over
+//     the foot of the page it opens on.
+//
+// A heading left alone at a page's foot with blank space under it is still no
+// continuation: this page must end with heading lines, the next must open with
+// lines of that very heading, and the block's first kept piece must follow them
+// on that page, or nothing is excused.
+func headingCarriesOn(page *pdfPage, last pdfRunLine, next *pdfPage) bool {
+	if next == nil {
+		return false
+	}
+
+	leading, ok := headingLeadings[headingSizeOf(last)]
+	if !ok {
+		return false
+	}
+
+	opening, followed := headingRunOpening(next, last)
+	if len(opening) == 0 {
+		return false
+	}
+
+	// The next page's heading run ends there and the block follows it: these
+	// lines are the ones that moved on with the block, and the room the block's
+	// first kept piece took under them is the rest of what this page gave up. A
+	// middle portion's next page is the heading's own lines only, and gives the
+	// block nothing.
+	blockFirst := 0
+
+	if followed {
+		var ok bool
+
+		blockFirst, ok = headingBlockFirst(next, opening)
+		if !ok {
+			return false
+		}
+	}
+
+	if !headingIsOverTall(headingRunEnding(page, last), opening, leading, blockFirst, pageBodyHeight(page)) {
+		return false
+	}
+
+	if !followed {
+		// The next page's heading fills it: the heading's own portion, with no
+		// body text after it, moved nothing on, so this page is held to its
+		// foot as strictly as before.
+		return headingSitsAtTheFoot(page, last, leading, 0, 0)
+	}
+
+	return headingSitsAtTheFoot(page, last, leading, len(opening), blockFirst)
+}
+
+// headingRunOpening returns the lines of the heading line last that open the page
+// next — its lines drawn alike (sameLineStyle) from the page's first body line
+// down — and whether a line of another kind follows them on that page. An empty
+// run means the next page does not open with that heading.
+func headingRunOpening(next *pdfPage, last pdfRunLine) (opening []pdfRunLine, followed bool) {
+	lines := pageBodyLines(next)
+
+	end := 0
+
+	for end < len(lines) && sameLineStyle(last, lines[end]) {
+		end++
+	}
+
+	return lines[:end], end < len(lines)
+}
+
+// headingRunEnding returns the lines of the heading line last that end the page's
+// body: its lines drawn alike without a line of another kind between them and the
+// foot.
+func headingRunEnding(page *pdfPage, last pdfRunLine) []pdfRunLine {
+	lines := pageBodyLines(page)
+
+	start := len(lines)
+
+	for start > 0 && sameLineStyle(last, lines[start-1]) {
+		start--
+	}
+
+	return lines[start:]
+}
+
+// headingBlockFirst returns the drawn height, in points, of the block's first
+// kept piece on the page next, from the bottom of the excused heading's last
+// line's slot down to the piece's bottom, and false for a page that holds no body
+// text after the heading run. It is the room the page before the moved lines could
+// not give the block, and so the rest of the room the excused line may stand above
+// that page's foot besides the moved lines themselves.
+//
+// The proxy is drawn from the page's runs and shapes. A block that begins a box — a
+// workload card, a notice box, the summary's tile row — starts a fill or an
+// outline just under the heading run, and that shape's bottom is the kept piece's
+// bottom: the whole card, the box's part on this page, the tile row. Any other
+// block's first kept piece is its first line, whose baseline stands for its bottom.
+// A shape only belongs to the block when it begins at or above the block's second
+// line: a later block's shape begins below the block's own lines, and the
+// heading's own rule, gold rule or band begins above its last line's slot, so
+// neither is measured. A run's baseline stands a line's descent above the piece's
+// own bottom, which headingSitsAtTheFoot's one leading covers.
+func headingBlockFirst(page *pdfPage, opening []pdfRunLine) (int, bool) {
+	lines := pageBodyLines(page)
+	if len(opening) == 0 || len(lines) <= len(opening) {
+		return 0, false
+	}
+
+	last := opening[len(opening)-1]
+	slotBottom := last.Y - (headingLeadings[headingSizeOf(last)] - headingSizeOf(last))
+	block := lines[len(opening):]
+
+	bottom := block[0].Y
+
+	if len(block) > 1 {
+		for _, shape := range page.shapes {
+			top := (shape.Box.Y + shape.Box.H) / milli
+			low := shape.Box.Y / milli
+
+			if top < block[1].Y || top > slotBottom {
+				continue
+			}
+
+			bottom = min(bottom, low)
+		}
+	}
+
+	return slotBottom - bottom, true
+}
+
+// runHeight returns how tall a run of a heading's lines is, in points: from the
+// top of its first line's slot to the bottom of its last one. The lines of one
+// portion are a leading apart, and a heading that follows another heading of the
+// same style leaves the space its call opened with, so the run's own extent is the
+// only honest measure of how much of the page it holds.
+func runHeight(lines []pdfRunLine, leading int) int {
+	if len(lines) == 0 {
+		return 0
+	}
+
+	return lines[0].Y - lines[len(lines)-1].Y + leading
+}
+
+// headingIsOverTall reports whether the heading is one no page holds whole: its
+// lines that end this page, those that open the next and the room the block's
+// first kept piece takes under the heading's last line are together taller than
+// the page's body less the room a heading keeps under itself. blockFirst is 0 for a
+// middle portion, whose next page holds the heading's lines and no block. Two short
+// headings of one kind in a row stay far short of that even with a block under the
+// second: two Resource details ID headings and their block are 28 pt of lines plus
+// at most some 98 pt of block, far below the 684 pt a page's own 720 pt body
+// leaves above the room keepWithHeading keeps, however closed to the foot the
+// first of them sits, and rule 1 still requires the second to be a continuation.
+// The body is the page's own: a report whose header holds sixty lines leaves a
+// body of 130 pt, and a heading of nine lines is taller than that with or
+// without a block.
+func headingIsOverTall(ending, opening []pdfRunLine, leading, blockFirst, bodyHeight int) bool {
+	height := runHeight(ending, leading) + runHeight(opening, leading) + blockFirst
+
+	return height > bodyHeight-keepWithHeading
+}
+
+// pageBodyHeight returns how tall the page's body is, in points, from its top edge
+// below the page's header rule down to its foot above the footer rule, and 0 for a
+// page that draws no rule to measure from.
+func pageBodyHeight(page *pdfPage) int {
 	lowest, highest, ok := pageBand(page)
 	if !ok {
-		// A page that draws no rule, such as the tests' own hand-built minimal
-		// PDF, has no body to measure.
-		return
+		return 0
+	}
+
+	return (highest - bodyTopGap) - (lowest + bodyFootGap)
+}
+
+// pageBodyLines returns the page's lines in drawing order, its highest first: the
+// page's furniture, above its top rule and below its bottom rule, is left out.
+func pageBodyLines(page *pdfPage) []pdfRunLine {
+	lowest, highest, ok := pageBand(page)
+	if !ok {
+		return nil
+	}
+
+	lines := make([]pdfRunLine, 0, len(page.runs))
+
+	for _, line := range pageRunLines(page) {
+		if line.Y <= lowest || line.Y >= highest {
+			// The page's furniture.
+			continue
+		}
+
+		lines = append(lines, line)
+	}
+
+	return lines
+}
+
+// headingLeadings are the leadings the writer draws a heading's lines at, by type
+// size: a level-1 heading each sectionLeading apart, a level-2 heading each
+// subLeading and a level-3 heading each blockLeading, from the layout's own
+// values, so a spacing change moves this map with them.
+var headingLeadings = pdfreport.HeadingLeadings()
+
+// The room a heading's shape adds under its lines, in points (layout.go's
+// headingRuleGap and bandBelow): the gap under a section heading's rule, and the
+// band's foot below a Resource details ID heading's text.
+var (
+	headingRuleExtra = pdfreport.HeadingRuleGap()
+	headingBandExtra = pdfreport.BandBelow()
+)
+
+// headingSitsAtTheFoot reports whether the heading line last is as low on the
+// page as the lines and the block's first kept piece that moved on from it leave
+// it: its baseline stands at most moved leadings, the piece's drawn height, one
+// more leading and the room that leading leaves under the line, plus the extra the
+// heading's shape adds, above the page's body's own bottom edge.
+//
+// A portion of a heading no page holds whole ends its page where its next line
+// would start, so it stands less than one leading above that edge (moved and
+// blockFirst are 0: the next page is the heading's own, with no body text after
+// it). When the last portion's last lines move on to the next page with the block,
+// this page gave up exactly the room those lines and the block's first kept piece
+// would have taken, so the tolerance grows by their leadings and the piece's drawn
+// height and no more (moved is their count, blockFirst the piece's height): a page
+// that keeps back even one line more than it moves still fails, and so does a page
+// that leaves the room a heading keeps under itself (keepWithHeading).
+//
+// A run of more than one moved line must be one no shorter run could have served
+// (document.tailLines moves the fewest that leave the block its room): every line a
+// portion keeps back but the first pushes the block one leading further down the
+// page it opens on, so the page next fits the block under moved lines only when the
+// portion's shape's lead above its first line, every moved line and the block's
+// first kept piece fill the page's body — with one line fewer they would not, and
+// the block would run over the body's foot. The lines count only as moved when they
+// would have fitted in this page's body below the lines that end it, as they did
+// before they moved: a portion that simply filled the page leaves its remainder to
+// the page next, and that page's lines are the heading's next portion, as many as
+// fit there, not a run that made room for the block. A run moved for no want of room
+// would still pass the tolerance above with the count it made up, so it is the page
+// next that holds it to the fewest.
+//
+// The one leading on top covers the rounding a filled portion leaves under its
+// last line and the descent a run's baseline stands above the piece's own bottom.
+func headingSitsAtTheFoot(page *pdfPage, last pdfRunLine, leading, moved, blockFirst int) bool {
+	lowest, _, ok := pageBand(page)
+	if !ok {
+		return false
+	}
+
+	foot := lowest + bodyFootGap
+	lastSlotBottom := last.Y + headingSizeOf(last) - leading
+
+	// The heading lines that open the page next moved from this one only when it
+	// held them before they moved: the last of them stood on the page, its slot's
+	// bottom at the foot or above it. Only then is the count of moved lines the
+	// page next's to hold to the fewest, which the page before cannot see.
+	if moved > 1 && lastSlotBottom-moved*leading >= foot &&
+		headingLeadOn(page, last)+(moved-1)*leading+blockFirst <= pageBodyHeight(page) {
+		return false
+	}
+
+	return last.Y-foot <= moved*leading+blockFirst+leading+(leading-headingSizeOf(last))+headingShapeExtra(page, last)
+}
+
+// headingLeadOn returns the room the heading's shape takes above its first line, in
+// points: the gap under a section heading's --ring rule, which runs above the line.
+// A per-target heading's gold rule stands at the line's left and a Resource details
+// ID heading's band lies behind it, so neither takes any (layout.go's tallTail.lead).
+func headingLeadOn(page *pdfPage, line pdfRunLine) int {
+	for _, shape := range page.shapes {
+		for _, rect := range shape.Rects {
+			if shape.Op == "S" && rect.H == 0 && rect.W >= headingColumnWidth && rect.Y > line.Y {
+				return headingRuleExtra
+			}
+		}
+	}
+
+	return 0
+}
+
+// bodyFootGap is the distance from the footer rule pageBand measures up to the
+// body's own bottom edge, in points, as the layout draws both: the rule sits
+// ruleGap/2 above the footer's top and the body's edge ruleGap+bodyGap above it,
+// so the gap is the rest of the rule's gap and the body's gap (layout.go's
+// ruleGap and bodyGap), 6 - 3 + 14 pt today. The version line's own height moves
+// the rule and the body's edge together, so the gap does not depend on it.
+var bodyFootGap = pdfreport.BodyFootGap()
+
+// bodyTopGap is the distance from the header rule pageBand measures down to the
+// body's own top edge, in points: the same rest of the rule's gap and body gap as
+// bodyFootGap, under the rule the header's last line makes. The header's own
+// height moves the rule and the body's edge together, so the gap does not depend
+// on it either.
+var bodyTopGap = pdfreport.BodyTopGap()
+
+// headingSizeOf returns the largest type size of a line's runs, the size its
+// leading follows from.
+func headingSizeOf(line pdfRunLine) int {
+	size := 0
+
+	for _, run := range line.runs {
+		size = max(size, run.Size)
+	}
+
+	return size
+}
+
+// headingColumnWidth is a quarter of the report's text column, in points, from
+// the layout's own contentWidth: the width a heading's band and its rule span
+// the column, where a per-target heading's --gold rule is only 4 pt wide.
+var headingColumnWidth = pdfreport.ContentWidth() / 4
+
+// headingShapeExtra returns the room the heading's shape adds under the line, in
+// points: the band's foot behind a Resource details ID heading, drawn as a fill as
+// wide as the text column, or the gap under a section heading's rule, drawn
+// exactly as wide just above it. A per-target heading's gold rule at the line's
+// left adds nothing under it.
+func headingShapeExtra(page *pdfPage, line pdfRunLine) int {
+	extra := 0
+
+	for _, shape := range page.shapes {
+		for _, rect := range shape.Rects {
+			switch shape.Op {
+			case "f":
+				// A fill as wide as the column that holds the line is the
+				// heading's band; the gold rule is only a few points wide.
+				if rect.W >= headingColumnWidth && rect.Y <= line.Y && line.Y <= rect.Y+rect.H {
+					extra = max(extra, headingBandExtra)
+				}
+			case "S":
+				// A zero-height rule inside the band that runs above the line
+				// is the heading's own rule.
+				if rect.H == 0 && rect.W >= headingColumnWidth && rect.Y > line.Y {
+					extra = max(extra, headingRuleExtra)
+				}
+			}
+		}
+	}
+
+	return extra
+}
+
+// sameLineStyle reports whether two lines are drawn the same way: as many runs,
+// each in the same font, at the same size, in the same ink. A heading's own
+// lines all are, whatever the heading holds, and two different headings of a
+// report are told apart by it too: a section heading is Helvetica-Bold in
+// --accent, a value heading Courier in --ink, and a block heading is smaller
+// than a section heading.
+func sameLineStyle(a, b pdfRunLine) bool {
+	if len(a.runs) != len(b.runs) {
+		return false
+	}
+
+	for i, run := range a.runs {
+		other := b.runs[i]
+		if run.Font != other.Font || run.Size != other.Size || run.Colour != other.Colour {
+			return false
+		}
+	}
+
+	return true
+}
+
+// lowestBodyLine returns the page's lowest line inside its band, the last line of
+// its body, and false for a page with no body line.
+func lowestBodyLine(page *pdfPage) (pdfRunLine, bool) {
+	lowest, highest, ok := pageBand(page)
+	if !ok {
+		return pdfRunLine{}, false
 	}
 
 	var (
@@ -750,12 +1227,132 @@ func checkPageDoesNotEndWithAHeading(tb testing.TB, pageIndex int, page *pdfPage
 		}
 	}
 
-	if !found || !isHeadingLine(last) {
+	return last, found
+}
+
+// boxMinHeight is how tall a filled shape must be to be a box rather than a
+// badge, a table row's fill, a block's ID band or a rule, in thousandths of a
+// point. A badge is one line of text tall (PRD, Look, Fit badges).
+const boxMinHeight = 24 * milli
+
+// boxSlack is how far a point may lie outside a box and still belong to it, in
+// thousandths of a point: a fill's edge and a line's baseline are computed
+// separately, so a line sits a point or so inside or outside an edge.
+const boxSlack = milli
+
+// boxFills returns the page's boxes: the filled shapes too tall to be a badge, a
+// table row's fill, a block's ID band or a rule (PRD, Look, Boxes across pages).
+func boxFills(page *pdfPage) []pdfShape {
+	boxes := make([]pdfShape, 0, len(page.shapes))
+
+	for _, shape := range page.shapes {
+		if shape.Op == "f" && shape.Box.H > boxMinHeight {
+			boxes = append(boxes, shape)
+		}
+	}
+
+	return boxes
+}
+
+// lineStartsInside reports whether the line's leftmost run starts inside the box:
+// a line of a box begins at the box's padding.
+func lineStartsInside(line pdfRunLine, box pdfShape) bool {
+	if len(line.runs) == 0 {
+		return false
+	}
+
+	left := line.runs[0]
+	for _, run := range line.runs {
+		if run.X < left.X {
+			left = run
+		}
+	}
+
+	return box.Box.contains(pdfPoint{X: left.X * milli, Y: left.Y * milli}, boxSlack)
+}
+
+// checkNoBoxHeaderEndsAPage checks the PRD's rule that a box's header never ends
+// a page (Look, Boxes across pages): a box whose heading is the last line of a
+// page's body would be a heading alone at the foot, with its first row on the
+// next page, and a table's header row is a box's header too.
+func checkNoBoxHeaderEndsAPage(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	for index, page := range file.pages {
+		checkPageDoesNotEndWithABoxHeader(tb, index, page)
+	}
+}
+
+// checkPageDoesNotEndWithABoxHeader fails the test when the lowest body line of
+// one page is a box's first line or a table's header row.
+func checkPageDoesNotEndWithABoxHeader(tb testing.TB, pageIndex int, page *pdfPage) {
+	tb.Helper()
+
+	last, found := lowestBodyLine(page)
+	if !found {
 		return
 	}
 
-	tb.Errorf("pdf: page %d ends its body with the heading %s at y %d pt, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks)",
-		pageIndex+1, shortened(lineText(last)), last.Y)
+	tables := pageTables(tb, page)
+	if table, inTable := tableAt(tables, last.Y); inTable && table.headerY == last.Y {
+		tb.Errorf("pdf: page %d ends its body with the header row %s of the table whose rule is at y %d pt, so the header row alone sits at the foot of the page: a box's header never ends a page (PRD, Look, Boxes across pages)",
+			pageIndex+1, shortened(lineText(last)), table.rule.Y)
+
+		return
+	}
+
+	for _, box := range boxFills(page) {
+		first, ok := highestLineInside(page, box)
+		if !ok || first.Y != last.Y {
+			continue
+		}
+
+		tb.Errorf("pdf: page %d ends its body with the line %s at y %d pt, which is the first line of the %s box (x %s pt, y %s pt, %s × %s pt): the box's header alone sits at the foot of the page, and a box's header never ends a page (PRD, Look, Boxes across pages)",
+			pageIndex+1, shortened(lineText(first)), first.Y, colourName(box.Fill),
+			points(box.Box.X), points(box.Box.Y), points(box.Box.W), points(box.Box.H))
+
+		return
+	}
+}
+
+// highestLineInside returns the highest line of the page that starts inside the
+// box: its first line.
+func highestLineInside(page *pdfPage, box pdfShape) (pdfRunLine, bool) {
+	var (
+		first pdfRunLine
+		found bool
+	)
+
+	for _, line := range pageRunLines(page) {
+		if !lineStartsInside(line, box) {
+			continue
+		}
+
+		if !found || line.Y > first.Y {
+			first, found = line, true
+		}
+	}
+
+	return first, found
+}
+
+// checkColoursComeFromThePalette checks that every colour a content stream sets
+// with rg or RG is one of the palette's rows, written exactly as the palette
+// writes it (PRD, Look: the colours are the site's light-theme tokens, nothing
+// else).
+func checkColoursComeFromThePalette(tb testing.TB, file *testPDF) {
+	tb.Helper()
+
+	for index, page := range file.pages {
+		for _, colour := range page.colors {
+			if _, ok := paletteName(colour); ok {
+				continue
+			}
+
+			tb.Errorf("pdf: page %d sets the colour %s %s %s, which is no row of the palette: the report's colours are the site's light-theme tokens, nothing else (PRD, Look)",
+				index+1, points(colour.R), points(colour.G), points(colour.B))
+		}
+	}
 }
 
 // isHeadingLine reports whether a line is a heading: every run of it is drawn at
@@ -808,7 +1405,7 @@ const (
 
 // TestNoHeadingEndsAPage pins the PRD's rule that a heading never ends a page
 // (Tables and page breaks) on reports built to leave one there. The writer
-// reserves keepWithHeading (36 pt) under a heading, and what follows may need
+// reserves keepWithHeading under a heading, and what follows may need
 // more:
 //
 //   - a level-2 heading asks for 8 pt of space and, with its own 36 pt, 50 pt of
@@ -997,5 +1594,246 @@ func checkValueInsideItsColumn(tb testing.TB, file *testPDF, value string) {
 
 	if checked == 0 {
 		tb.Fatalf("the report draws no table cell holding the value %q", value)
+	}
+}
+
+// operatorWords names the operand kinds as ADR 0049's table words them.
+var operatorWords = map[pdfValueKind]string{
+	pdfValueInteger: "integer",
+	pdfValueDecimal: "decimal",
+	pdfValueName:    "name",
+	pdfValueString:  "string",
+}
+
+// TestContentStreamOperatorTableIsTheADRs pins the operator table's keys and
+// operand shapes against ADR 0049's amended set, which is exactly what the writer
+// may emit: sixteen operators, no more and no fewer, and the two number kinds
+// kept apart.
+//
+// Criterion (PRD #584 milestone 1b, Unit): the test-only reader's operator table
+// is exactly ADR 0049's amended set, each with its operand shape, and nothing
+// else: BT, ET, q, Q, f, S and h with no operand; Tf with a font resource name
+// and an integer; Tm with six integers; Tj with a literal string; re with four
+// integers; w with one decimal; rg and RG with three decimals; m and l with two
+// decimals. G, milestone 1's grey operator, is gone.
+func TestContentStreamOperatorTableIsTheADRs(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]string{
+		"q":  "",
+		"Q":  "",
+		"h":  "",
+		"f":  "",
+		"S":  "",
+		"BT": "",
+		"ET": "",
+		"w":  "decimal",
+		"rg": "decimal decimal decimal",
+		"RG": "decimal decimal decimal",
+		"re": "integer integer integer integer",
+		"m":  "decimal decimal",
+		"l":  "decimal decimal",
+		"Tf": "name integer",
+		"Tm": "integer integer integer integer integer integer",
+		"Tj": "string",
+	}
+
+	if len(pdfContentOperators) != len(want) {
+		keys := make([]string, 0, len(pdfContentOperators))
+		for operator := range pdfContentOperators {
+			keys = append(keys, operator)
+		}
+
+		slices.Sort(keys)
+
+		t.Fatalf("the operator table holds %d operators (%s), want ADR 0049's sixteen",
+			len(pdfContentOperators), strings.Join(keys, " "))
+	}
+
+	for operator, shape := range pdfContentOperators {
+		wantShape, ok := want[operator]
+		if !ok {
+			t.Errorf("the operator table holds %q, which ADR 0049's amended set does not", operator)
+
+			continue
+		}
+
+		words := make([]string, 0, len(shape))
+		for _, kind := range shape {
+			words = append(words, operatorWords[kind])
+		}
+
+		if got := strings.Join(words, " "); got != wantShape {
+			t.Errorf("the operator %s takes %q, want %q", operator, got, wantShape)
+		}
+	}
+}
+
+// TestReaderRejectsWhatTheOperatorTableDoesNotHold feeds hand-written content
+// streams through the reader the invariants use and requires every one of them to
+// fail: an operator outside the table, an operand of the wrong number or shape, a
+// number without its written form, and a colour outside 0.000 to 1.000. For every
+// unlisted operator it also requires the refusal to name the operator, so the
+// stream cannot pass for a syntax error of the case's own making.
+//
+// Criterion (PRD #584 milestone 1b, Unit): a content stream built in-test with an
+// operator outside the table fails the reader, for each of G, g, k, K, B, b, c, v,
+// y, F, f*, W, n, J, j, d, cs, scn, sh, gs, Do, BI, TJ, ' and "; so does a listed
+// operator with an operand of the wrong shape (an integer for rg, a decimal for
+// re, a missing or an extra operand), a signed or exponent number, and a colour
+// component above 1.000.
+func TestReaderRejectsWhatTheOperatorTableDoesNotHold(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		stream string
+		// unlisted is the operator the stream uses outside the table, when the
+		// case is one; the refusal has to name it.
+		unlisted string
+	}{
+		// ADR 0049's amended set, one case per operator of the PRD's list that is
+		// outside it, in the order the PRD gives them.
+		{name: "milestone 1's grey operator G", stream: "q 0.500 G Q", unlisted: "G"},
+		{name: "the grey fill operator g", stream: "q 0.500 g Q", unlisted: "g"},
+		{name: "the CMYK fill operator k", stream: "q 0.043 0.165 0.400 0.000 k Q", unlisted: "k"},
+		{name: "the CMYK stroke operator K", stream: "q 0.043 0.165 0.400 0.000 K Q", unlisted: "K"},
+		{name: "the fill-and-stroke operator B", stream: "q 10 10 100 100 re B Q", unlisted: "B"},
+		{name: "the close-fill-and-stroke operator b", stream: "q 10 10 100 100 re b Q", unlisted: "b"},
+		{name: "the curve operator c", stream: "q 0.000 0.000 m 1.000 1.000 2.000 2.000 3.000 3.000 c S Q", unlisted: "c"},
+		{name: "the curve operator v", stream: "q 0.000 0.000 m 1.000 1.000 2.000 2.000 v S Q", unlisted: "v"},
+		{name: "the curve operator y", stream: "q 0.000 0.000 m 1.000 1.000 2.000 2.000 y S Q", unlisted: "y"},
+		{name: "the obsolete fill operator F", stream: "q 10 10 100 100 re F Q", unlisted: "F"},
+		{name: "the even-odd fill operator f*", stream: "q 10 10 100 100 re f* Q", unlisted: "f*"},
+		{name: "the clipping operator W", stream: "q 10 10 100 100 re W n Q", unlisted: "W"},
+		{name: "the no-op path operator n", stream: "q 10 10 100 100 re n Q", unlisted: "n"},
+		{name: "the line cap operator J", stream: "q 1 J Q", unlisted: "J"},
+		{name: "the line join operator j", stream: "q 1 j Q", unlisted: "j"},
+		{name: "the dash operator d", stream: "q d Q", unlisted: "d"},
+		{name: "the colour space operator cs", stream: "q /DeviceRGB cs Q", unlisted: "cs"},
+		{name: "the colour operator scn", stream: "q 0.500 0.500 0.500 scn Q", unlisted: "scn"},
+		{name: "the shading operator sh", stream: "q sh Q", unlisted: "sh"},
+		{name: "the graphics state operator gs", stream: "q gs Q", unlisted: "gs"},
+		{name: "the XObject operator Do", stream: "q Do Q", unlisted: "Do"},
+		{name: "the inline image operator BI", stream: "q BI Q", unlisted: "BI"},
+		{name: "the unlisted text operator TJ", stream: "BT /F1 8 Tf 1 0 0 1 50 700 Tm (a) TJ ET", unlisted: "TJ"},
+		{name: "the unlisted text operator '", stream: "BT /F1 8 Tf 1 0 0 1 50 700 Tm (a) ' ET", unlisted: "'"},
+		{name: "the unlisted text operator \"", stream: "BT /F1 8 Tf 1 0 0 1 50 700 Tm 1.000 1.000 (a) \" ET", unlisted: "\""},
+		{name: "a missing operand of rg", stream: "q 0.500 0.500 rg Q"},
+		{name: "an extra operand of rg", stream: "q 0.500 0.500 0.500 0.500 rg Q"},
+		{name: "a missing operand of m", stream: "q 1.000 m 2.000 3.000 l S Q"},
+		{name: "an integer for rg's decimal", stream: "q 1 1 1 rg Q"},
+		{name: "a decimal for re's integer", stream: "q 10.000 20.000 30.000 40.000 re f Q"},
+		{name: "a signed number", stream: "q -1.000 0.500 0.500 rg Q"},
+		{name: "a number with an exponent", stream: "q 1e3 0.500 0.500 rg Q"},
+		{name: "a decimal of two places", stream: "q 0.50 0.500 0.500 rg Q"},
+		{name: "a colour component above 1.000", stream: "q 1.001 0.500 0.500 rg Q"},
+		{name: "a stroking colour component above 1.000", stream: "q 0.500 0.500 1.001 RG Q"},
+		{name: "a path coordinate beyond the page", stream: "q 596.000 20.000 m 30.000 40.000 l S Q"},
+		{name: "a font outside F1 to F3", stream: "BT /F4 8 Tf ET"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkContentStream(test.stream)
+			if err == nil {
+				t.Errorf("the reader accepted the content stream %q, want it refused", test.stream)
+
+				return
+			}
+
+			t.Logf("refused: %v", err)
+
+			if test.unlisted == "" {
+				return
+			}
+
+			if want := fmt.Sprintf("the operator %q", test.unlisted); !strings.Contains(err.Error(), want) {
+				t.Errorf("the reader refused the stream %q without naming the unlisted operator %q, so it is refused for its syntax, not for the operator: %v",
+					test.stream, test.unlisted, err)
+			}
+		})
+	}
+}
+
+// TestReaderAcceptsEveryOperatorOfTheTable is the positive case: a content stream
+// holding all sixteen operators, each with the operands its row gives, passes, and
+// the reader reads what it draws — the colour of a fill and of a stroke, a path's
+// subpaths, a rectangle's box and the colour a run is drawn in.
+//
+// Criterion (PRD #584 milestone 1b, Unit): one positive case with all sixteen
+// operators passes.
+func TestReaderAcceptsEveryOperatorOfTheTable(t *testing.T) {
+	t.Parallel()
+
+	stream := strings.Join([]string{
+		"q",
+		"0.500 w",
+		"0.078 0.129 0.239 RG",
+		"0.078 0.129 0.239 rg",
+		"50 100 495 0 re",
+		"S",
+		"50 100 495 20 re",
+		"f",
+		"50.000 100.000 m",
+		"60.000 110.000 l",
+		"70.000 100.000 l",
+		"h",
+		"S",
+		"BT",
+		"/F1 9 Tf",
+		"1 0 0 1 50 700 Tm",
+		"(hello) Tj",
+		"ET",
+		"Q",
+	}, "\n")
+
+	if err := checkContentStream(stream); err != nil {
+		t.Fatalf("the reader refused a content stream holding every operator of the table: %v\n%s", err, stream)
+	}
+
+	// The reader parses a stream it accepts, and fails the test on a departure, so
+	// the drawing it reads is the one the checks of this package measure.
+	file := openTestPDF(t, buildPagePDF(t, stream))
+
+	if len(file.pages) != 1 {
+		t.Fatalf("the file has %d pages, want the one its content stream draws", len(file.pages))
+	}
+
+	page := file.pages[0]
+
+	if len(page.colors) != 2 {
+		t.Fatalf("the page sets %d colours, want the two the stream gives", len(page.colors))
+	}
+
+	ink := pdfRGB{78, 129, 239}
+	if page.colors[0] != ink || page.colors[1] != ink {
+		t.Errorf("the page's colours are %v, want the ink %v twice", page.colors, ink)
+	}
+
+	if len(page.shapes) != 3 {
+		t.Fatalf("the page draws %d shapes, want the rule, the fill and the closed path", len(page.shapes))
+	}
+
+	if rule := page.shapes[0]; rule.Op != "S" || rule.Width != 500 || rule.Stroke != ink || rule.Box != (pdfBox{X: 50000, Y: 100000, W: 495000, H: 0}) {
+		t.Errorf("the first shape is %+v, want the 0.5 pt ink rule from (50, 100) pt, 495 pt long", rule)
+	}
+
+	if fill := page.shapes[1]; fill.Op != "f" || fill.Fill != ink || fill.Box.H != 20000 {
+		t.Errorf("the second shape is %+v, want the 20 pt tall ink fill", fill)
+	}
+
+	if icon := page.shapes[2]; icon.Op != "S" || len(icon.Subpaths) != 1 || !icon.Subpaths[0].Closed || len(icon.Subpaths[0].Points) != 3 {
+		t.Errorf("the third shape is %+v, want the closed three-point path", icon)
+	}
+
+	if len(page.runs) != 1 {
+		t.Fatalf("the page draws %d runs, want the one Tj", len(page.runs))
+	}
+
+	if run := page.runs[0]; run.Text != "hello" || run.Colour != ink || run.Font != "F1" || run.Size != 9 {
+		t.Errorf("the run is %+v, want %q in the ink colour, /F1 at 9 pt", run, "hello")
 	}
 }

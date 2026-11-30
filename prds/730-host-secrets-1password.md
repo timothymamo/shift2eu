@@ -1,7 +1,8 @@
 # PRD #730: The agent host's secrets in 1Password instead of the macOS Keychain
 
-**Status:** In progress: milestone 1 done (the token stays out of the VM, Lima and the refresher), milestone 2
-next. All 10 decisions answered by the maintainer, 2026-11-28
+**Status:** In progress: milestone 1 done (the token stays out of the VM, Lima and the refresher); milestone 2
+done (the docs, AC9, and the switch on the host, AC10, tested by the maintainer 2026-11-29 and 2026-11-30);
+milestone 3 open. All 10 decisions answered by the maintainer, 2026-11-28
 **Issue:** #730
 
 ## Problem
@@ -292,15 +293,22 @@ included.
   the fake `limactl`'s recorded environment (but for the `VM_ENV` write's standard input), the
   refresher's environment, a rendered plist, or (for the token's sentinel) a `daemon.env` written by a
   replacing or a merging `make vm-env` contains a sentinel.
-- [ ] **AC9.** `docs/dev-environment.md` documents the `1password` and `keychain` backends, the `.envrc`
+- [x] **AC9.** `docs/dev-environment.md` documents the `1password` and `keychain` backends, the `.envrc`
   with no secret lines, the env file of references, the one-command form, the targets that need it and
   those that never run under it, the token file, rotation, an outage, the rate limits with the figure
-  measured on the host, switching back, and what a new project needs; every 1Password behaviour it relies
-  on links the page above that states it.
-- [ ] **AC10.** On the host (milestone 2, the maintainer's steps), `make vm-env deck-restart` run through
+  measured on the host or why none could be measured, switching back, and what a new project needs;
+  every 1Password behaviour it relies on links the page above that states it. *Done in milestone 2's docs
+  (Secrets from 1Password).* No figure could be measured: over three runs
+  `op service-account ratelimit`'s counters did not move, and the docs say so instead of naming a number
+  (wording accepted by the maintainer, 2026-11-30).
+- [x] **AC10.** On the host (milestone 2, the maintainer's steps), `make vm-env deck-restart` run through
   the `1password` backend writes both credentials, the agents' `claude auth` and `pi auth check` pass in
   `make vm-init`, and with an unreachable 1Password (network off, or a revoked test token) the same
-  command refuses and the VM keeps working.
+  command refuses and the VM keeps working. *Done on the host:* the run through the switch wrote both
+  credentials (2026-11-29) and `make vm-init`'s `claude auth` and `pi auth check` passed; with a token that
+  is not valid, and with 1Password unreachable (only `op` pointed at a proxy nobody listens on), `op run`
+  refused before make with exit 1 and the deck stayed active in the VM (2026-11-30). The refusal runs used
+  `make vm-env-check`, which reads the same references as `make vm-env` and writes nothing.
 
 ## Milestones
 
@@ -317,7 +325,7 @@ it is ready. The maintainer's host steps are listed per milestone; agents never 
    everything the command starts. Behaviour change and security-sensitive: an orchestration (tester first).
    **Host steps:** after the merge, `make vm-pi-tester` from the host clone (or a VM rebuild), so the
    tester's installed refusal lists `op` (AC7). Nothing of 1Password is installed yet.
-2. [ ] **M2: the docs, and the switch on the host.** AC9 and AC10. `docs/dev-environment.md`: a section
+2. [x] **M2: the docs, and the switch on the host.** AC9 and AC10. `docs/dev-environment.md`: a section
    *Secrets from 1Password* under Credentials, the host clone's `.envrc` lines without secrets,
    Troubleshooting credentials for 1Password, the key's backup in The agents App and The key under a
    separate account, the figure host step 9 measures. Docs only; a single unit, after the maintainer's
@@ -431,3 +439,8 @@ Settled by this PRD, with the reason, unless a decision above overturns them:
 
 Open until milestone 2's host steps: what `op run` does with an unresolved reference, whether it passes the
 token on, and how many requests one run makes (What 1Password's documentation says, Not documented).
+Answered by the maintainer's host steps 9 and 10, in words: with an item that does not exist `op run` stops
+before make with `[ERROR] ... could not resolve item UUID for item ...`, exit status 1, nothing written; it
+passes `OP_SERVICE_ACCOUNT_TOKEN` on to the command, so milestone 1's `OP_` removal is what keeps it out of
+the VM; `op service-account ratelimit`'s counters did not move over three runs, so the requests per run could
+not be measured.

@@ -666,6 +666,13 @@ func planNamed(t *testing.T, o catalog.Offering, name string) catalog.Plan {
 // its High Availability or Multi-AZ counterpart sell the same node types at the
 // same per-node price. Only Kafka's Multi-AZ tier costs more per node, which the
 // page's separate `Multi-AZ option` column gives.
+//
+// Kafka's Single-AZ tier also sells a one-node cluster, so it lists no capability
+// on its own; the create page's replicated, fault-tolerant cluster is three nodes
+// or more ("For highly-available clusters enabling data replication: use at least
+// 3 nodes."), so the tier is split into the one-node base offering and the
+// variant *Clusters for Apache Kafka 3 nodes*, which lists
+// `node-high-availability` (ADR 0011, the tier-variant rule; issue #704).
 func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 	t.Parallel()
 
@@ -673,12 +680,16 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 
 	// The base tier carries the product's name, the tier that adds a capability
 	// takes the tier's name, as "Managed Database for PostgreSQL and MySQL" and
-	// its "... High Availability" do (PRD 14, one offering per tier).
+	// its "... High Availability" do (PRD 14, one offering per tier). Kafka's
+	// Single-AZ tier is split the same way: the base offering is its one-node
+	// cluster, and the replicated cluster of three nodes or more is the variant
+	// (issue #704).
 	const (
-		openSearchStandalone = "Cloud Essentials for OpenSearch"
-		openSearchHA         = "Cloud Essentials for OpenSearch High Availability"
-		kafkaSingleAZ        = "Clusters for Apache Kafka"
-		kafkaMultiAZ         = "Clusters for Apache Kafka Multi-AZ"
+		openSearchStandalone    = "Cloud Essentials for OpenSearch"
+		openSearchHA            = "Cloud Essentials for OpenSearch High Availability"
+		kafkaSingleAZ           = "Clusters for Apache Kafka"
+		kafkaSingleAZThreeNodes = "Clusters for Apache Kafka 3 nodes"
+		kafkaMultiAZ            = "Clusters for Apache Kafka Multi-AZ"
 	)
 
 	// The availability page and the Go SDK must both place an offering: the CSV
@@ -691,7 +702,7 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 	t.Run("regions", func(t *testing.T) {
 		t.Parallel()
 
-		for _, name := range []string{openSearchStandalone, openSearchHA, kafkaSingleAZ, kafkaMultiAZ} {
+		for _, name := range []string{openSearchStandalone, openSearchHA, kafkaSingleAZ, kafkaSingleAZThreeNodes, kafkaMultiAZ} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
@@ -737,6 +748,18 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 			},
 			{
 				offering: kafkaSingleAZ,
+				plans: []planExpectation{
+					{name: "BROKERNODE-SHARED-2C-8G", vcpus: 2, memoryMilliGiB: 8_000, amount: catalog.Amount(1_109_600)},
+					{name: "BROKERNODE-SHARED-4C-16G", vcpus: 4, memoryMilliGiB: 16_000, amount: catalog.Amount(2_211_900)},
+					{name: "BROKERNODE-DEDICATED-2C-8G", vcpus: 2, memoryMilliGiB: 8_000, amount: catalog.Amount(1_387_000)},
+					{name: "BROKERNODE-DEDICATED2-2C-8G", vcpus: 2, memoryMilliGiB: 8_000, amount: catalog.Amount(1_387_000)},
+				},
+			},
+			{
+				// The 3-node variant sells the same node types at the Single-AZ tier's
+				// per-node price: the page's "Price (€/hour)" column, never the Multi-AZ
+				// option's (issue #704).
+				offering: kafkaSingleAZThreeNodes,
 				plans: []planExpectation{
 					{name: "BROKERNODE-SHARED-2C-8G", vcpus: 2, memoryMilliGiB: 8_000, amount: catalog.Amount(1_109_600)},
 					{name: "BROKERNODE-SHARED-4C-16G", vcpus: 4, memoryMilliGiB: 16_000, amount: catalog.Amount(2_211_900)},
@@ -819,6 +842,7 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 			{offering: openSearchStandalone, want: 5},
 			{offering: openSearchHA, want: 5},
 			{offering: kafkaSingleAZ, want: 4},
+			{offering: kafkaSingleAZThreeNodes, want: 4},
 			{offering: kafkaMultiAZ, want: 4},
 		}
 
@@ -843,7 +867,7 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 	t.Run("no plan from a region outside the offering's", func(t *testing.T) {
 		t.Parallel()
 
-		for _, name := range []string{openSearchStandalone, openSearchHA, kafkaSingleAZ, kafkaMultiAZ} {
+		for _, name := range []string{openSearchStandalone, openSearchHA, kafkaSingleAZ, kafkaSingleAZThreeNodes, kafkaMultiAZ} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
@@ -867,7 +891,7 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 
 		want := catalog.Amount(993)
 
-		for _, name := range []string{openSearchStandalone, openSearchHA, kafkaSingleAZ, kafkaMultiAZ} {
+		for _, name := range []string{openSearchStandalone, openSearchHA, kafkaSingleAZ, kafkaSingleAZThreeNodes, kafkaMultiAZ} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
@@ -900,9 +924,12 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 	// tier spreads three brokers "across two Availability Zones" and its concepts
 	// page promises that "if a node fails, data replication means Apache Kafka® can
 	// keep serving data without downtime or data loss", so the Multi-AZ tier keeps
-	// serving through the loss of a node; a Single-AZ cluster may be one node
-	// ("1 - 30, in multiples of 3 (except for a single‑node option)"), so its tier
-	// claims nothing.
+	// serving through the loss of a node. The Single-AZ tier sells a one-node
+	// cluster too ("1 - 30, in multiples of 3 (except for a single‑node option)"),
+	// so the base offering claims nothing; the same create page gives the replicated
+	// cluster as three nodes or more ("For highly-available clusters enabling data
+	// replication: use at least 3 nodes."), which is the 3-node variant's claim
+	// (issue #704).
 	//
 	// Neither Kafka tier lists zone-high-availability. The changelog's "automatic
 	// failover and zero event loss" is not a page saying the cluster keeps serving
@@ -922,6 +949,7 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 			{offering: openSearchStandalone, want: nil},
 			{offering: openSearchHA, want: []taxonomy.Capability{taxonomy.NodeHighAvailability}},
 			{offering: kafkaSingleAZ, want: nil},
+			{offering: kafkaSingleAZThreeNodes, want: []taxonomy.Capability{taxonomy.NodeHighAvailability}},
 			{offering: kafkaMultiAZ, want: []taxonomy.Capability{taxonomy.NodeHighAvailability}},
 		}
 
@@ -941,7 +969,7 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 
 // planExpectation is one plan of TestOpenSearchAndKafkaOfferingsAndPrices: its
 // name, the vCPUs and memory a node has, and the monthly price of one node.
-// Every plan of the four offerings includes no storage.
+// Every plan of the five offerings includes no storage.
 type planExpectation struct {
 	name           string
 	vcpus          int64
@@ -1324,6 +1352,11 @@ func TestElasticMetalExtraStorageIsNotEstimated(t *testing.T) {
 // number returns v as the inventory number the size fields take: a pointer to it.
 func number(v float64) *float64 {
 	return &v
+}
+
+// countOf returns n as the inventory count the size fields take: a pointer to it.
+func countOf(n int) *int {
+	return &n
 }
 
 // sourcesSections returns the body lines of each "### <name>" section of the
@@ -1968,11 +2001,15 @@ func TestNewCategoryBestOfferingAndFit(t *testing.T) {
 // enables encryption on request and takes automated snapshots of every domain),
 // and its MSK cluster always encrypts at rest; no page states either for
 // Scaleway's two products, so such a resource is partial and the missing
-// capability is named. Both categories' tiers differ in node level high
-// availability alone. Nothing here lists zone-high-availability:
-// TestOpenSearchAndKafkaOfferingsAndPrices pins that neither Kafka tier claims
+// capability is named. Kafka's Single-AZ tier is split in two, a one-node base
+// offering and a 3-node variant that lists node level high availability
+// (issue #704), so a resource with that capability is direct on the variant and
+// on Multi-AZ, which tie and are listed by name, and partial on the 1-node base
+// offering. Nothing here lists zone-high-availability:
+// TestOpenSearchAndKafkaOfferingsAndPrices pins that no Kafka offering claims
 // it, so a cluster that spans zones loses only that one against Multi-AZ and
-// both against Single-AZ, and a search cluster that spans zones, PRD #571's
+// against the 3-node Single-AZ variant, and both it and everything else against
+// the 1-node base offering, and a search cluster that spans zones, PRD #571's
 // acceptance example, is partial on both of Scaleway's OpenSearch offerings.
 func TestOpenSearchAndKafkaBestOfferingAndFit(t *testing.T) {
 	t.Parallel()
@@ -1980,10 +2017,11 @@ func TestOpenSearchAndKafkaBestOfferingAndFit(t *testing.T) {
 	cat := catalogOf(t)
 
 	const (
-		openSearchStandalone = "Cloud Essentials for OpenSearch"
-		openSearchHA         = "Cloud Essentials for OpenSearch High Availability"
-		kafkaSingleAZ        = "Clusters for Apache Kafka"
-		kafkaMultiAZ         = "Clusters for Apache Kafka Multi-AZ"
+		openSearchStandalone    = "Cloud Essentials for OpenSearch"
+		openSearchHA            = "Cloud Essentials for OpenSearch High Availability"
+		kafkaSingleAZ           = "Clusters for Apache Kafka"
+		kafkaSingleAZThreeNodes = "Clusters for Apache Kafka 3 nodes"
+		kafkaMultiAZ            = "Clusters for Apache Kafka Multi-AZ"
 	)
 
 	tests := []struct {
@@ -2048,26 +2086,35 @@ func TestOpenSearchAndKafkaBestOfferingAndFit(t *testing.T) {
 			wantFit:  mapping.Direct,
 			want: []candidateExpectation{
 				{Name: kafkaSingleAZ, Fit: mapping.Direct},
+				{Name: kafkaSingleAZThreeNodes, Fit: mapping.Direct},
 				{Name: kafkaMultiAZ, Fit: mapping.Direct},
 			},
 		},
 		{
+			// A replicated Single-AZ cluster of three nodes keeps serving through the
+			// loss of a node, so it is direct on the 3-node Single-AZ variant as well
+			// as on Multi-AZ; the two tie and are listed by name, and only the
+			// 1-node base offering is partial (issue #704).
 			name:         "messaging.kafka/node-high-availability",
 			category:     taxonomy.MessagingKafka,
 			capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 			wantFit:      mapping.Direct,
 			want: []candidateExpectation{
+				{Name: kafkaSingleAZThreeNodes, Fit: mapping.Direct},
 				{Name: kafkaMultiAZ, Fit: mapping.Direct},
 				{Name: kafkaSingleAZ, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.NodeHighAvailability}},
 			},
 		},
 		{
+			// Still not served: no Kafka offering keeps serving through the loss of a
+			// zone, so the cluster is partial on all three.
 			name:         "messaging.kafka/zone-high-availability",
 			category:     taxonomy.MessagingKafka,
 			capabilities: []taxonomy.Capability{taxonomy.ZoneHighAvailability},
 			wantFit:      mapping.Partial,
 			want: []candidateExpectation{
 				{Name: kafkaSingleAZ, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability}},
+				{Name: kafkaSingleAZThreeNodes, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability}},
 				{Name: kafkaMultiAZ, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability}},
 			},
 		},
@@ -2077,6 +2124,7 @@ func TestOpenSearchAndKafkaBestOfferingAndFit(t *testing.T) {
 			capabilities: []taxonomy.Capability{taxonomy.ZoneHighAvailability, taxonomy.NodeHighAvailability},
 			wantFit:      mapping.Partial,
 			want: []candidateExpectation{
+				{Name: kafkaSingleAZThreeNodes, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability}},
 				{Name: kafkaMultiAZ, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability}},
 				{Name: kafkaSingleAZ, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.NodeHighAvailability, taxonomy.ZoneHighAvailability}},
 			},
@@ -2088,6 +2136,7 @@ func TestOpenSearchAndKafkaBestOfferingAndFit(t *testing.T) {
 			wantFit:      mapping.Partial,
 			want: []candidateExpectation{
 				{Name: kafkaSingleAZ, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.EncryptionAtRest}},
+				{Name: kafkaSingleAZThreeNodes, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.EncryptionAtRest}},
 				{Name: kafkaMultiAZ, Fit: mapping.Partial, Missing: []taxonomy.Capability{taxonomy.EncryptionAtRest}},
 			},
 		},
@@ -2100,6 +2149,112 @@ func TestOpenSearchAndKafkaBestOfferingAndFit(t *testing.T) {
 			checkMapping(t, mapping.Map(newResource(t, tc.category, tc.capabilities...), cat), tc.wantFit, tc.want)
 		})
 	}
+}
+
+// TestKafkaNodeHighAvailabilityEstimateThroughEmbeddedCatalog pins issue #704's
+// acceptance on the embedded snapshot through the path an assessment takes: a
+// messaging.kafka resource that keeps serving through the loss of a node and has
+// three brokers is priced on the 3-node Single-AZ variant, not on Multi-AZ, which
+// the same tier's page prices about 10% higher per node. The tier's create page:
+// "For highly-available clusters enabling data replication: use at least 3
+// nodes." A resource that needs zone level high availability is still not served
+// as `direct`: no Kafka offering states it.
+func TestKafkaNodeHighAvailabilityEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	// The cheapest Single-AZ node type: 2 vCPU and 8 GiB at 110.96 EUR a month a
+	// node ("Price (€/hour)" × 730), which three brokers make 332.88. Multi-AZ's
+	// same node type costs 121.91 a month a node, 365.73 for three.
+	const (
+		kafkaSingleAZThreeNodes = "Clusters for Apache Kafka 3 nodes"
+		cheapestPlan            = "BROKERNODE-SHARED-2C-8G"
+	)
+
+	// kafkaResource returns a Kafka resource of 2 vCPU and 8 GiB a broker, three
+	// brokers, that needs the capabilities given.
+	kafkaResource := func(t *testing.T, capabilities ...taxonomy.Capability) inventory.Inventory {
+		t.Helper()
+
+		r := inventory.Resource{
+			ID:           "res-example",
+			RawType:      "AWS::MSK::Cluster",
+			Category:     taxonomy.MessagingKafka,
+			Region:       "eu-west-1",
+			Capabilities: capabilities,
+			Size: &inventory.Size{
+				VCPUs:     number(2),
+				MemoryGiB: number(8),
+				Count:     countOf(3),
+			},
+		}
+
+		inv, err := inventory.New("aws", []inventory.Resource{r})
+		if err != nil {
+			t.Fatalf("inventory.New() returned unexpected error: %v", err)
+		}
+
+		return inv
+	}
+
+	t.Run("node-high-availability with three brokers prices on the 3-node Single-AZ variant", func(t *testing.T) {
+		t.Parallel()
+
+		inv := kafkaResource(t, taxonomy.NodeHighAvailability)
+
+		got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+		if !got.Estimated {
+			t.Fatalf("For() Estimated = false, reason %s, want an estimate on a Clusters for Apache Kafka offering",
+				text.Quote(string(got.Reason)))
+		}
+
+		if got.Offering != kafkaSingleAZThreeNodes {
+			t.Errorf("For() Offering = %s, want %s: a replicated Single-AZ cluster of three nodes lists node-high-availability, and it is cheaper per node than Multi-AZ (issue #704)",
+				text.Quote(got.Offering), text.Quote(kafkaSingleAZThreeNodes))
+		}
+
+		if got.Plan == nil || got.Plan.Name != cheapestPlan {
+			t.Fatalf("For() Plan = %v, want %s: it covers 2 vCPU and 8 GiB a broker",
+				got.Plan, text.Quote(cheapestPlan))
+		}
+
+		if want := "332.88"; got.Monthly.String() != want {
+			t.Errorf("For() Monthly.String() = %q, want %q: 3 brokers × 110.96 EUR a node a month", got.Monthly.String(), want)
+		}
+
+		if want := "8322/25"; got.Monthly.Exact() != want {
+			t.Errorf("For() Monthly.Exact() = %q, want %q: 3 × 110.96 EUR", got.Monthly.Exact(), want)
+		}
+
+		// The plan is the whole estimate: the resource gives no storage size and
+		// neither Kafka offering charges a fixed fee.
+		if diff := cmp.Diff(estimate.Breakdown{Plan: got.Monthly}, got.Breakdown); diff != "" {
+			t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("zone-high-availability is still not served", func(t *testing.T) {
+		t.Parallel()
+
+		inv := kafkaResource(t, taxonomy.ZoneHighAvailability)
+
+		result := mapping.Map(inv.Resources()[0], cat)
+
+		if result.Fit != mapping.Partial {
+			t.Errorf("Map() fit = %q, want %q: no Kafka offering keeps serving through the loss of a zone",
+				result.Fit, mapping.Partial)
+		}
+
+		for _, candidate := range result.Candidates {
+			if candidate.Fit == mapping.Direct {
+				t.Errorf("Map() lists offering %s as %q, want no direct fit: no Kafka page states zone level high availability",
+					text.Quote(candidate.Offering.Name), candidate.Fit)
+			}
+		}
+	})
 }
 
 // TestNoOfferingForUnservedCategories pins PRD #552 milestone 6's decision 4:
