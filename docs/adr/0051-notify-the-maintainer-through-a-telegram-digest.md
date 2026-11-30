@@ -209,7 +209,10 @@ switch, the one way out, the token off argv, the allow-listed curl, the PATH pin
   `queue decision <n> <pr|issue> "<one short sentence>"`; queuing the same target again replaces its text and
   keeps its position, and `resolve pr <n>` / `resolve decision <n> <pr|issue>` removes it (exit 0 when there
   is none). A slot sends the open entries in a fixed format, with no time and no date:
-  `There are P PRs and D Decisions waiting on you:`, then each non-empty section after a blank line, the
+  `There are P PRs and D Decisions waiting on you:`, naming only the non-empty sections' counts, a count of
+  one in the singular and `There is` when the first count is one (`There is 1 PR and 2 Decisions waiting on
+  you:`, `There are 2 PRs and 1 Decision waiting on you:`, `There is 1 Decision waiting on you:`; the
+  maintainer on 2026-11-30), then each non-empty section after a blank line, the
   PRs as `PR #<n> <text>` and the decisions as `Decision <i> for PR #<n>:` (or `Issue #<n>`) with the text on
   the next line, both in first-queued order, the counts and the numbers computed at send time. With nothing
   open, nothing is sent. Entries stay open until resolved, so every slot sends them again.

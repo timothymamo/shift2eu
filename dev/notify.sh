@@ -384,8 +384,8 @@ local_time() {
   TZ=":${tz}" date -d "@$1" '+%u %H %M %Y-%m-%d' 2>/dev/null || TZ=":${tz}" date -r "$1" '+%u %H %M %Y-%m-%d'
 }
 
-# immediate prints the first three immediate entries, in queue order, each as its queue line; cap more with
-# what one tick may post, so one send never holds the lock for long enough for another run to clear it as stale.
+# immediate prints the first three immediate entries, in queue order, each as its queue line: three is what one
+# tick may post, so one send never holds the lock long enough for another run to clear it as stale.
 immediate() {
   awk -F '\t' "${entry_awk}"'
     entry() && ($1 == "blocker" || $1 == "restart-ready") && n < 3 { n++; print }' "${queue}"
@@ -393,10 +393,10 @@ immediate() {
 
 # digest prints the slot's message on its first line, its newlines as the config's \n escapes, and then the
 # queue lines of the immediate entries it holds, which the send removes: the immediate lines and a blank line
-# first, then the header with both counts, each non-empty section after a blank line, the PRs and then the
-# decisions in the order they were first queued, the decisions numbered 1..D. Capped at the limit: the header
-# keeps the full counts, the oldest entries are shown whole, and "and N more" closes it. It exits 1 when
-# nothing is queued.
+# first, then the header with the count of each non-empty section, each such section after a blank line, the
+# PRs and then the decisions in the order they were first queued, the decisions numbered 1..D. Capped at the
+# limit: the header keeps the full counts, the oldest entries are shown whole, and "and N more" closes it. It
+# exits 1 when nothing is queued.
 digest() {
   awk -F '\t' -v limit="${limit}" "${entry_awk}"'
     function clean(s) { gsub(/[^A-Za-z0-9 #.,:;()\/_+=-]/, "?", s); return s }
@@ -437,7 +437,11 @@ digest() {
         ulen[n] = length(l1) + 1 + length(dtext[i])
         usec[n] = 2
       }
-      head = "There are " (np + 0) " PRs and " (nd + 0) " Decisions waiting on you:"
+      # Only the non-empty sections are counted, in the singular for one; the verb follows the first count.
+      head = ""
+      if (np > 0) head = np (np == 1 ? " PR" : " PRs")
+      if (nd > 0) head = head (head == "" ? "" : " and ") nd (nd == 1 ? " Decision" : " Decisions")
+      head = ((np > 0 ? np : nd) == 1 ? "There is " : "There are ") head " waiting on you:"
       used = (plen > 0 ? plen + 2 : 0) + length(head)
       # Each unit costs its newline, and the first of a section the blank line before it too.
       total = used

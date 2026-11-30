@@ -93,12 +93,13 @@ func notifyAt(t *testing.T, zone, date string, hour, minute int) int64 {
 	return time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, loc).Unix()
 }
 
-// notifyDigest is the message the design fixes for a slot (issue #763): the header with both counts, then each
-// section that holds something, each with the blank line before it. An empty section is left out with its
-// blank line, so a digest of nothing but decisions opens with the blank line the header gives it. A decision
-// is a pair of lines - its numbered target and its text - so the header counts decisions, not lines.
+// notifyDigest is the message the design fixes for a slot (issue #763): the header with the count of each
+// section that holds something, then each such section, each with the blank line before it. An empty section
+// is left out with its blank line and its count, so a digest of nothing but decisions opens with the blank
+// line the header gives it. A decision is a pair of lines - its numbered target and its text - so the header
+// counts decisions, not lines.
 func notifyDigest(prs []string, decisions [][2]string) string {
-	lines := []string{fmt.Sprintf("There are %d PRs and %d Decisions waiting on you:", len(prs), len(decisions))}
+	lines := []string{notifyHeader(len(prs), len(decisions))}
 
 	if len(prs) > 0 {
 		lines = append(lines, "")
@@ -114,6 +115,43 @@ func notifyDigest(prs []string, decisions [][2]string) string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+// notifyHeader is the digest's first line the maintainer fixed on 2026-11-30 (issue #763): each non-zero count
+// with its noun, in the singular for one ("1 PR", "1 Decision"), the PRs before the decisions, joined by
+// "and", after "There is" when the first count named is one and "There are" otherwise.
+func notifyHeader(prs, decisions int) string {
+	noun := func(n int, one, many string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+
+		return fmt.Sprintf("%d %s", n, many)
+	}
+
+	var parts []string
+
+	first := 0
+
+	if prs > 0 {
+		parts = append(parts, noun(prs, "PR", "PRs"))
+		first = prs
+	}
+
+	if decisions > 0 {
+		parts = append(parts, noun(decisions, "Decision", "Decisions"))
+
+		if first == 0 {
+			first = decisions
+		}
+	}
+
+	verb := "There are "
+	if first == 1 {
+		verb = "There is "
+	}
+
+	return verb + strings.Join(parts, " and ") + " waiting on you:"
 }
 
 // notifyHarness is one throwaway tree for a run of dev/notify.sh: a HOME, the two XDG directories the
@@ -1455,10 +1493,11 @@ func TestNotifySendsOneDigestPerSlot(t *testing.T) {
 }
 
 // TestNotifyDigestIsTheCurrentStateInTheDesignsFormat pins the message exactly (issue #763, ADR 0051): the
-// header with both counts as the literal words PRs and Decisions, a blank line, the PRs in the order they were
-// first queued, a blank line and the decisions in that order, each numbered 1..D as it is sent. An empty
-// section is left out with the blank line before it. The message holds no time and no date: it is the state,
-// not a log of moments.
+// header with the count of each non-empty section, in the singular for one ("There is 1 PR and 2 Decisions",
+// "There are 2 PRs and 1 Decision", the maintainer on 2026-11-30), a blank line, the PRs in the order they
+// were first queued, a blank line and the decisions in that order, each numbered 1..D as it is sent. An empty
+// section is left out with the blank line before it and its count. The message holds no time and no date: it
+// is the state, not a log of moments.
 func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 	t.Parallel()
 
@@ -1493,12 +1532,72 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 			}, "\n"),
 		},
 		{
+			name: "one PR and one decision",
+			queue: [][]string{
+				{"pr", "101", "fix the site check"},
+				{"decision", "101", "pr", "Merge before or after the release"},
+			},
+			want: strings.Join([]string{
+				"There is 1 PR and 1 Decision waiting on you:",
+				"",
+				"PR #101 fix the site check",
+				"",
+				"Decision 1 for PR #101:",
+				"Merge before or after the release",
+			}, "\n"),
+		},
+		{
+			name: "one PR and two decisions",
+			queue: [][]string{
+				{"pr", "101", "fix the site check"},
+				{"decision", "101", "pr", "Merge before or after the release"},
+				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+			},
+			want: strings.Join([]string{
+				"There is 1 PR and 2 Decisions waiting on you:",
+				"",
+				"PR #101 fix the site check",
+				"",
+				"Decision 1 for PR #101:",
+				"Merge before or after the release",
+				"Decision 2 for Issue #763:",
+				"Keep digest_minutes as a no-op",
+			}, "\n"),
+		},
+		{
+			name: "two PRs and one decision",
+			queue: [][]string{
+				{"pr", "101", "fix the site check"},
+				{"pr", "102", "add the PDF table"},
+				{"decision", "101", "pr", "Merge before or after the release"},
+			},
+			want: strings.Join([]string{
+				"There are 2 PRs and 1 Decision waiting on you:",
+				"",
+				"PR #101 fix the site check",
+				"PR #102 add the PDF table",
+				"",
+				"Decision 1 for PR #101:",
+				"Merge before or after the release",
+			}, "\n"),
+		},
+		{
 			name:  "one PR and no decision",
 			queue: [][]string{{"pr", "101", "fix the site check"}},
 			want: strings.Join([]string{
-				"There are 1 PRs and 0 Decisions waiting on you:",
+				"There is 1 PR waiting on you:",
 				"",
 				"PR #101 fix the site check",
+			}, "\n"),
+		},
+		{
+			name:  "no PR and one decision",
+			queue: [][]string{{"decision", "763", "issue", "Keep digest_minutes as a no-op"}},
+			want: strings.Join([]string{
+				"There is 1 Decision waiting on you:",
+				"",
+				"Decision 1 for Issue #763:",
+				"Keep digest_minutes as a no-op",
 			}, "\n"),
 		},
 		{
@@ -1508,7 +1607,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
 			},
 			want: strings.Join([]string{
-				"There are 0 PRs and 2 Decisions waiting on you:",
+				"There are 2 Decisions waiting on you:",
 				"",
 				"Decision 1 for PR #101:",
 				"Merge before or after the release",
@@ -1525,7 +1624,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 			},
 			resolve: [][]string{{"pr", "101"}, {"decision", "101", "pr"}},
 			want: strings.Join([]string{
-				"There are 1 PRs and 0 Decisions waiting on you:",
+				"There is 1 PR waiting on you:",
 				"",
 				"PR #102 add the PDF table",
 			}, "\n"),
@@ -1539,7 +1638,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 			},
 			resolve: [][]string{{"decision", "101", "pr"}},
 			want: strings.Join([]string{
-				"There are 0 PRs and 2 Decisions waiting on you:",
+				"There are 2 Decisions waiting on you:",
 				"",
 				"Decision 1 for PR #102:",
 				"Merge it after the release",
@@ -1843,7 +1942,7 @@ func TestNotifyKeepsAnImmediateEntryOutsideTheWindow(t *testing.T) {
 	h.mustSend(t, mondayEarly, nil)
 
 	if calls := h.curlCalls(t); len(calls) != 0 {
-		t.Errorf("dev/notify.sh send called curl %d time(s) outside the window, want none: outside Monday to Friday 10:00 to 18:10 local nothing is ever sent, and the queue is kept (issue #763)\nmessages: %v",
+		t.Errorf("dev/notify.sh send called curl %d time(s) outside the window, want none: at the weekend and before a weekday's 10:00 slot nothing is ever sent, and the queue is kept (issue #763)\nmessages: %v",
 			len(calls), h.sentMessages(t))
 	}
 
@@ -2144,7 +2243,7 @@ func TestNotifyDigestIsCappedAtTheMessageLimit(t *testing.T) {
 		t.Fatalf("the digest holds %d line(s), want the header, a blank line, entries and the cap line (issue #763):\n%s", len(lines), text)
 	}
 
-	wantHead := fmt.Sprintf("There are %d PRs and 0 Decisions waiting on you:", queued)
+	wantHead := notifyHeader(queued, 0)
 	if lines[0] != wantHead {
 		t.Errorf("the digest's first line is %q, want %q: it counts every open entry, not only the ones that fit (issue #763)", lines[0], wantHead)
 	}
@@ -3016,14 +3115,14 @@ func notifyUnitCopyFiles(t *testing.T) []struct {
 	}
 }
 
-// TestNotifyTimerFiresAtTheWeekdaySlots pins the timer's schedule in both copies of the unit (issue #763): every
-// five minutes of every day, with no window and no zone of its own - and exactly one OnCalendar line, since a second
-// schedule is a second way the message goes out. The window (Monday to Friday, 10:00 up to 18:10), the five slots in
+// TestNotifyTimerFiresEveryFiveMinutesWithNoZone pins the timer's schedule in both copies of the unit (issue
+// #763): every five minutes of every day, with no window and no zone of its own - and exactly one OnCalendar
+// line, since a second schedule is a second way the message goes out. The window (Monday to Friday, 10:00 up to 18:10), the five slots in
 // it and the zone are the sender's, read from notify.conf's tz=: a timer that pinned its own zone would fire on that
 // zone's ticks, and a tz= other than the timer's would lose slots - with tz=UTC in winter there is no tick at 18:00
 // UTC, because the timer's own 19:00 Amsterdam tick is past the last hour it names. Every tick reaches the sender,
 // and the sender decides.
-func TestNotifyTimerFiresAtTheWeekdaySlots(t *testing.T) {
+func TestNotifyTimerFiresEveryFiveMinutesWithNoZone(t *testing.T) {
 	t.Parallel()
 
 	for _, file := range notifyUnitCopyFiles(t) {

@@ -3596,7 +3596,7 @@ never the VM's clock zone), Monday to Friday:
   what is open, and nothing at all when nothing is:
 
   ```
-  There are 2 PRs and 1 Decisions waiting on you:
+  There are 2 PRs and 1 Decision waiting on you:
 
   PR #101 fix the site check
   PR #102 add the PDF table
@@ -3605,8 +3605,10 @@ never the VM's clock zone), Monday to Friday:
   Keep digest_minutes as a no-op
   ```
 
-  An empty section is left out, with its blank line. Open entries go out again at every slot until they
-  are resolved.
+  A count of one is singular, and then the header opens with "There is" when it is the first count
+  ("There is 1 PR and 2 Decisions waiting on you:"). An empty section is left out, with its blank line and
+  its count ("There is 1 PR waiting on you:"). Open entries go out again at every slot until they are
+  resolved.
 - Between the slots, from 10:00 to before 18:00, a blocker or a restart-ready goes out within five minutes
   (at the next tick) as one line of its own (`Blocker: <text>`, `Ready for restart`), at most three per
   tick, oldest first; the rest wait for the next tick. At any other time (before 10:00, after the 18:00
