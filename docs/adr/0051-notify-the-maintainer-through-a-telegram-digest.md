@@ -257,6 +257,7 @@ missing secret or a failing curl) stands.
   and the new queue) before the first post. When they cannot be made, nothing is posted: every entry stays
   queued and the slot stays due.
 - **After the post.** When the sender cannot record what it sent, drop the sent entries or write
-  `last-slot`, the post has gone out and `send` exits 1; the next tick posts it again, at every tick until
-  the write succeeds (a full disk, say). A repost is preferred to a lost message.
+  `last-slot`, the post has gone out and `send` exits 1; the next tick posts it again, at every tick while
+  it is due, until the write succeeds (a full disk, say): an immediate entry at every tick it may go out, a
+  slot's digest at the remaining ticks of the slot's ten-minute window and then at the next slot. A repost is preferred to a lost message.
 - **No leftovers.** The temporary files are removed on exit and on a signal, before the lock is released.

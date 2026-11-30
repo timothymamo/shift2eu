@@ -120,6 +120,7 @@ write_settings() {
   mkdir -p "${config_dir}" || exit 1
   tmp="$(mktemp "${config_dir}/.notify.conf.XXXXXX")" || exit 1
   if printf 'enabled=%s\ntz=%s\n' "$1" "${tz}" >"${tmp}" && mv -f "${tmp}" "${settings}"; then
+    tmp=
     echo "${me}: notifications are $(if [ "$1" = true ]; then echo on; else echo off; fi) (slots in ${tz})"
   else
     rm -f "${tmp}"
@@ -168,7 +169,9 @@ unlock() {
 }
 
 # cleanup removes the temporary files, if any are left (a signal between a mktemp and the file's mv or removal),
-# then releases the lock. A file an mv already took is missing, which rm -f ignores.
+# then releases the lock. A successful mv of tmp clears tmp, so cleanup never removes a name this run gave up and
+# another run (on and off take no lock) may have made since; a queue_tmp an mv already took is missing, which rm -f
+# ignores.
 cleanup() {
   [ -z "${delivered}" ] || rm -f "${delivered}"
   [ -z "${queue_tmp}" ] || rm -f "${queue_tmp}"
@@ -209,6 +212,7 @@ rewrite_queue() {
     !entry() { if ($0 != "") old++; next }
     '"$1"'
     END { if (old) print me ": dropped " old " queue line(s) of another format (before issue #763); their text is not shown" > "/dev/stderr" }' >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+    tmp=
     return 0
   fi
   rm -f "${tmp}"
@@ -261,7 +265,8 @@ replace_queue() {
 # delivered, the list of the entries that went out, and queue_tmp, the new queue drop_entries writes. A state
 # directory the sender cannot create files in (a read-only file system, wrong permissions) means no post at all,
 # so no tick posts the same digest or blocker again for that reason (issue #781); a write or mv that fails after
-# the post (a full disk) exits 1, and the next tick posts it again, at every tick until the write succeeds. When
+# the post (a full disk) exits 1, and the next tick posts it again, at every tick while it is due (a slot's digest
+# for the rest of its ten-minute window, then at the next slot), until the write succeeds. When
 # either file cannot be made it says so on stderr, leaves neither behind and returns 1.
 make_send_files() {
   if ! delivered="$(mktemp "${state_dir}/.sent.XXXXXX")"; then
@@ -548,6 +553,7 @@ write_last_slot() {
     return 1
   }
   if printf '%s\n' "${slot}" >"${tmp}" && mv -f "${tmp}" "${last_slot_file}"; then
+    tmp=
     return 0
   fi
   rm -f "${tmp}"
@@ -595,7 +601,7 @@ send_slot() {
 # nothing posted, instead of reposting the same blocker at every tick. A sent entry that cannot be recorded stops
 # the posts there; the recorded ones are still dropped. Sent entries that cannot be recorded or dropped (a write
 # or mv that fails after the post, a full disk) make the run exit 1 without the success line, and the next tick
-# posts them again, at every tick until the write succeeds.
+# posts them again, at every tick while they are due, until the write succeeds.
 send_immediate() {
   pending="$(immediate)"
   [ -n "${pending}" ] || exit 0
