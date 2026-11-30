@@ -297,6 +297,42 @@ const notifyFakeSleep = `#!/bin/sh
 exit 0
 `
 
+// refuseQueueRewrite puts a fake mv first on PATH that cannot put a temporary file over the queue, the way a state
+// directory the sender cannot write in - a full disk, a read-only file system - fails that move. Every other move is
+// the machine's own mv, so the slot's stamp is still written as it otherwise would be, and the case pins what a send
+// makes of a drop_entries that returned non-zero and of nothing else. It is planted after the queue is built: queue
+// and resolve move a temporary file over the queue too, and the run under test is a send.
+func (h *notifyHarness) refuseQueueRewrite(t *testing.T) {
+	t.Helper()
+
+	fake := fmt.Sprintf(notifyFakeMoveFormat, shQuote(h.queuePath()), shQuote(realTool(t, "mv")))
+	writeFileMode(t, filepath.Join(h.binDir, "mv"), []byte(fake), 0o700)
+}
+
+// allowQueueRewrite takes the fake mv away again (refuseQueueRewrite), so the next send moves its temporary file over
+// the queue as usual: the retry of a slot whose earlier run could not drop what it delivered.
+func (h *notifyHarness) allowQueueRewrite(t *testing.T) {
+	t.Helper()
+
+	if err := os.Remove(filepath.Join(h.binDir, "mv")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("put the machine's own mv back in %s: %v", h.binDir, err)
+	}
+}
+
+// notifyFakeMoveFormat is the mv that cannot replace the queue (refuseQueueRewrite): the machine's own mv for every
+// other destination, and for the sender's queue the failure of a directory it cannot write in.
+const notifyFakeMoveFormat = `#!/bin/sh
+# The machine's own mv, but for the sender's queue: a temporary file cannot be put over it, as in a state directory
+# the sender cannot write in, so drop_entries reports the queue it could not rewrite.
+dest=
+for a in "$@"; do dest="$a"; done
+if [ "${dest}" = %s ]; then
+  echo "mv: cannot move onto ${dest}: the file system is read only" >&2
+  exit 1
+fi
+exec %s "$@"
+`
+
 // env is the environment one run gets: the fake curl's PATH first, the harness's own HOME and XDG
 // directories, the fixed clock, and the case's extras. No variable of the test process's own environment is
 // passed on, so the maintainer's settings and credentials can never reach the sender (CLAUDE.md rule 3). The
@@ -416,17 +452,28 @@ func (h *notifyHarness) queueText(t *testing.T) string {
 	return string(body)
 }
 
-// writeQueueLines plants the queue file with lines as they stand, one per line with its trailing newline: the one
-// way to put lines in it that no subcommand of the sender can write any more, which is what a queue carried across
-// issue #763 holds (its old <epoch><TAB><kind><TAB><text> lines).
-func (h *notifyHarness) writeQueueLines(t *testing.T, lines []string) {
+// appendQueueLines adds lines to the queue as it stands, one per line with its trailing newline, without reading or
+// rewriting what is already in it: the one way to put there the lines no subcommand of the sender can write any more,
+// which is what a queue carried across issue #763 holds beside the current state's entries (its old
+// <epoch><TAB><kind><TAB><text> lines). The current state's own entries are queued through the sender itself.
+func (h *notifyHarness) appendQueueLines(t *testing.T, lines []string) {
 	t.Helper()
 
-	if err := os.MkdirAll(h.notifyStateDir(), 0o700); err != nil {
-		t.Fatalf("make the sender's state directory %s: %v", h.notifyStateDir(), err)
+	queue, err := os.OpenFile(h.queuePath(), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open the sender's queue %s to plant the old format's line(s): %v", h.queuePath(), err)
 	}
 
-	writeFileMode(t, h.queuePath(), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	_, writeErr := queue.WriteString(strings.Join(lines, "\n") + "\n")
+	closeErr := queue.Close()
+
+	if writeErr != nil {
+		t.Fatalf("plant the old format's line(s) in the sender's queue %s: %v", h.queuePath(), writeErr)
+	}
+
+	if closeErr != nil {
+		t.Fatalf("close the sender's queue %s: %v", h.queuePath(), closeErr)
+	}
 }
 
 // mustQueue runs `queue` with args and fails the test when the sender refuses it: every call the design names
@@ -838,8 +885,8 @@ func TestNotifyQueueAcceptsTheCurrentStateKinds(t *testing.T) {
 		},
 		{
 			name: "a decision on an issue",
-			args: []string{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
-			want: notifyDigest(nil, [][2]string{{"Decision 1 for Issue #763:", "Keep digest_minutes as a no-op"}}),
+			args: []string{"decision", "763", "issue", "Decide the order of the two releases"},
+			want: notifyDigest(nil, [][2]string{{"Decision 1 for Issue #763:", "Decide the order of the two releases"}}),
 		},
 		{
 			name: "a blocker",
@@ -1009,7 +1056,7 @@ func TestNotifyQueueKeepsOneEntryPerTarget(t *testing.T) {
 	h.mustQueue(t, monday-540, "pr", "102", "add the PDF table")
 	h.mustQueue(t, monday-480, "pr", "101", "fix the live site check")
 	h.mustQueue(t, monday-420, "decision", "101", "pr", "Merge before or after the release")
-	h.mustQueue(t, monday-360, "decision", "763", "issue", "Keep digest_minutes as a no-op")
+	h.mustQueue(t, monday-360, "decision", "763", "issue", "Decide the order of the two releases")
 	h.mustQueue(t, monday-300, "decision", "101", "pr", "Merge before the release")
 
 	if got := h.status(t, monday-60).queued; got != 4 {
@@ -1022,7 +1069,7 @@ func TestNotifyQueueKeepsOneEntryPerTarget(t *testing.T) {
 		[]string{"PR #101 fix the live site check", "PR #102 add the PDF table"},
 		[][2]string{
 			{"Decision 1 for PR #101:", "Merge before the release"},
-			{"Decision 2 for Issue #763:", "Keep digest_minutes as a no-op"},
+			{"Decision 2 for Issue #763:", "Decide the order of the two releases"},
 		},
 	)
 
@@ -1047,7 +1094,7 @@ func TestNotifyResolveRemovesTheEntry(t *testing.T) {
 	h.mustQueue(t, monday-600, "pr", "101", "fix the site check")
 	h.mustQueue(t, monday-540, "pr", "102", "add the PDF table")
 	h.mustQueue(t, monday-480, "decision", "101", "pr", "Merge before or after the release")
-	h.mustQueue(t, monday-420, "decision", "763", "issue", "Keep digest_minutes as a no-op")
+	h.mustQueue(t, monday-420, "decision", "763", "issue", "Decide the order of the two releases")
 
 	h.mustResolve(t, monday-300, "pr", "101")
 	h.mustResolve(t, monday-240, "decision", "763", "issue")
@@ -1112,10 +1159,12 @@ func TestNotifyDropsTheOldQueueFormat(t *testing.T) {
 		"The audit job failed again",
 	}
 
-	// The current state's own lines, beside them: what the sender writes today, <kind><TAB><key><TAB><text>.
-	current := []string{
-		"pr\t101\tfix the site check",
-		"decision\t101:pr\tMerge before or after the release",
+	// The current state's own entries, which the sender writes today as <kind><TAB><key><TAB><text>: the calls that
+	// queue them, through the sender's own queue (mustQueue), so this test knows the layout of the old format alone,
+	// the one no subcommand can write any more.
+	current := [][]string{
+		{"pr", "101", "fix the site check"},
+		{"decision", "101", "pr", "Merge before or after the release"},
 	}
 
 	cases := []struct {
@@ -1149,7 +1198,14 @@ func TestNotifyDropsTheOldQueueFormat(t *testing.T) {
 			h := newNotifyHarness(t)
 			h.enable(t)
 			h.writeValidSecrets(t)
-			h.writeQueueLines(t, append(slices.Clone(old), current...))
+
+			for i, args := range current {
+				h.mustQueue(t, monday-1200+int64(i)*60, args...)
+			}
+
+			// The old format's lines beside them, planted by hand: this is the queue a VM carries across issue #763,
+			// and the case's own queue or resolve call below is the rewrite that must drop it.
+			h.appendQueueLines(t, old)
 
 			stdout, stderr, err := h.run(t, monday-180, nil, tc.rewrite...)
 			if err != nil {
@@ -1517,7 +1573,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 				{"pr", "101", "fix the site check"},
 				{"pr", "102", "add the PDF table"},
 				{"decision", "101", "pr", "Merge before or after the release"},
-				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+				{"decision", "763", "issue", "Decide the order of the two releases"},
 			},
 			want: strings.Join([]string{
 				"There are 2 PRs and 2 Decisions waiting on you:",
@@ -1528,7 +1584,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 				"Decision 1 for PR #101:",
 				"Merge before or after the release",
 				"Decision 2 for Issue #763:",
-				"Keep digest_minutes as a no-op",
+				"Decide the order of the two releases",
 			}, "\n"),
 		},
 		{
@@ -1551,7 +1607,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 			queue: [][]string{
 				{"pr", "101", "fix the site check"},
 				{"decision", "101", "pr", "Merge before or after the release"},
-				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+				{"decision", "763", "issue", "Decide the order of the two releases"},
 			},
 			want: strings.Join([]string{
 				"There is 1 PR and 2 Decisions waiting on you:",
@@ -1561,7 +1617,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 				"Decision 1 for PR #101:",
 				"Merge before or after the release",
 				"Decision 2 for Issue #763:",
-				"Keep digest_minutes as a no-op",
+				"Decide the order of the two releases",
 			}, "\n"),
 		},
 		{
@@ -1592,19 +1648,19 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 		},
 		{
 			name:  "no PR and one decision",
-			queue: [][]string{{"decision", "763", "issue", "Keep digest_minutes as a no-op"}},
+			queue: [][]string{{"decision", "763", "issue", "Decide the order of the two releases"}},
 			want: strings.Join([]string{
 				"There is 1 Decision waiting on you:",
 				"",
 				"Decision 1 for Issue #763:",
-				"Keep digest_minutes as a no-op",
+				"Decide the order of the two releases",
 			}, "\n"),
 		},
 		{
 			name: "no PR and two decisions",
 			queue: [][]string{
 				{"decision", "101", "pr", "Merge before or after the release"},
-				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+				{"decision", "763", "issue", "Decide the order of the two releases"},
 			},
 			want: strings.Join([]string{
 				"There are 2 Decisions waiting on you:",
@@ -1612,7 +1668,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 				"Decision 1 for PR #101:",
 				"Merge before or after the release",
 				"Decision 2 for Issue #763:",
-				"Keep digest_minutes as a no-op",
+				"Decide the order of the two releases",
 			}, "\n"),
 		},
 		{
@@ -1634,7 +1690,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 			queue: [][]string{
 				{"decision", "101", "pr", "Merge before or after the release"},
 				{"decision", "102", "pr", "Merge it after the release"},
-				{"decision", "763", "issue", "Keep digest_minutes as a no-op"},
+				{"decision", "763", "issue", "Decide the order of the two releases"},
 			},
 			resolve: [][]string{{"decision", "101", "pr"}},
 			want: strings.Join([]string{
@@ -1643,7 +1699,7 @@ func TestNotifyDigestIsTheCurrentStateInTheDesignsFormat(t *testing.T) {
 				"Decision 1 for PR #102:",
 				"Merge it after the release",
 				"Decision 2 for Issue #763:",
-				"Keep digest_minutes as a no-op",
+				"Decide the order of the two releases",
 			}, "\n"),
 		},
 	}
@@ -2017,7 +2073,7 @@ func TestNotifySwitchTurnsNotificationsOnAndOff(t *testing.T) {
 		}
 	})
 
-	t.Run("on keeps the zone the file holds", func(t *testing.T) {
+	t.Run("on keeps the zone the file holds and drops digest_minutes", func(t *testing.T) {
 		t.Parallel()
 
 		h := newNotifyHarness(t)
@@ -2027,35 +2083,27 @@ func TestNotifySwitchTurnsNotificationsOnAndOff(t *testing.T) {
 			t.Fatalf("dev/notify.sh on exited non-zero: %v\nstderr: %s", err, stderr)
 		}
 
-		values := h.settings(t)
-
-		if values["enabled"] != "true" {
-			t.Errorf("dev/notify.sh on wrote enabled=%q, want true: the switch is what the ON subcommand turns on (issue #763)", values["enabled"])
-		}
-
-		if values["tz"] != "UTC" {
-			t.Errorf("dev/notify.sh on wrote tz=%q, want the UTC the file held: turning notifications on must not move the digest's slots back to another zone (issue #763)", values["tz"])
+		want := map[string]string{"enabled": "true", "tz": "UTC"}
+		if diff := cmp.Diff(want, h.settings(t)); diff != "" {
+			t.Errorf("dev/notify.sh on wrote the settings below (-want +got):\n%s\non writes the switch and keeps the zone the file held, and drops the digest_minutes= line an installed file still carries: the redesign removed it, and no installed file may need editing by hand (issue #763)",
+				diff)
 		}
 	})
 
-	t.Run("off keeps the zone the file holds", func(t *testing.T) {
+	t.Run("off keeps the zone the file holds and drops digest_minutes", func(t *testing.T) {
 		t.Parallel()
 
 		h := newNotifyHarness(t)
-		h.writeSettings(t, "enabled=true", "tz=UTC")
+		h.writeSettings(t, "enabled=true", "tz=UTC", "digest_minutes=45")
 
 		if _, stderr, err := h.run(t, notifyAt(t, notifyZone, "2026-03-30", 10, 0), nil, "off"); err != nil {
 			t.Fatalf("dev/notify.sh off exited non-zero: %v\nstderr: %s", err, stderr)
 		}
 
-		values := h.settings(t)
-
-		if values["enabled"] != "false" {
-			t.Errorf("dev/notify.sh off wrote enabled=%q, want false: the switch is what the OFF subcommand turns off (issue #763)", values["enabled"])
-		}
-
-		if values["tz"] != "UTC" {
-			t.Errorf("dev/notify.sh off wrote tz=%q, want the UTC the file held (issue #763)", values["tz"])
+		want := map[string]string{"enabled": "false", "tz": "UTC"}
+		if diff := cmp.Diff(want, h.settings(t)); diff != "" {
+			t.Errorf("dev/notify.sh off wrote the settings below (-want +got):\n%s\noff writes the switch and keeps the zone the file held, and drops the digest_minutes= line an installed file still carries: the redesign removed it, and no installed file may need editing by hand (issue #763)",
+				diff)
 		}
 	})
 
@@ -2468,6 +2516,108 @@ func TestNotifySendKeepsTheQueueWhenTheSecretsAreUnusable(t *testing.T) {
 
 			if diff := cmp.Diff([]string{notifyDigest([]string{"PR #101 fix the site check"}, nil)}, h.sentMessages(t)); diff != "" {
 				t.Errorf("the tick after the unusable secrets sent the wrong message(s) (-want +got):\n%s\nA send that could not go out leaves the slot due, so the timer's next tick sends it (issue #763)",
+					diff)
+			}
+		})
+	}
+}
+
+// TestNotifySendFailsWhenTheSentEntriesCannotBeDropped pins what a send makes of a queue it cannot rewrite (issue
+// #763): the message went out, and drop_entries could not remove the entries it delivered, as a full disk or a state
+// directory the sender cannot write in fails it. The run has already posted, so a success would hide a line that goes
+// out twice: the slot marked sent while the blocker it led with stays queued for the next tick, or a blocker posted
+// once more five minutes on. So the run exits non-zero, prints no success line, posts one message and no other, leaves
+// the queue as it found it, and leaves the slot due, so the slot's next tick sends the message again.
+func TestNotifySendFailsWhenTheSentEntriesCannotBeDropped(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// now is the tick the send runs at: the 18:00 slot's, which sends the digest, or one between slots, which
+		// sends the immediate entries.
+		now int64
+		// want is the one message the run posts before the drop fails: the blocker's line and the digest, or the
+		// blocker's line alone.
+		want string
+		// success is the fragment of the line the tick prints when the drop works, which a run that could not drop
+		// may not print.
+		success string
+		// retry is the next tick of the same slot, once the queue is writable again, or 0 when the case needs none.
+		// The 18:00 slot has one that tells the two outcomes apart: after 18:00 nothing is sent between slots, so a
+		// tick that speaks again is a slot that was left due.
+		retry int64
+	}{
+		{
+			name:    "the 18:00 slot's digest",
+			now:     notifyAt(t, notifyZone, "2026-03-30", 18, 0),
+			want:    "Blocker: The publish fails twice\n\n" + notifyDigest([]string{"PR #101 fix the site check"}, nil),
+			success: "sent the 2026-03-30 18:00 slot",
+			retry:   notifyAt(t, notifyZone, "2026-03-30", 18, 5),
+		},
+		{
+			name:    "the immediate send between slots",
+			now:     notifyAt(t, notifyZone, "2026-03-30", 11, 25),
+			want:    "Blocker: The publish fails twice",
+			success: "sent the immediate entries",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+			// The blocker is what the sent message delivers and drop_entries then has to remove; the PR waits for its
+			// slot and is the tick after the failed run's own business.
+			h.mustQueue(t, tc.now-3600, "blocker", "The publish fails twice")
+			h.mustQueue(t, tc.now-3540, "pr", "101", "fix the site check")
+
+			// The queue as the dispatcher left it: a send that could not remove what it delivered changes nothing.
+			before := h.queueText(t)
+
+			// From here on the queue cannot be rewritten, while every other write, the slot's stamp included, still
+			// works: the case pins what a send makes of a drop_entries that returned non-zero, and nothing else.
+			h.refuseQueueRewrite(t)
+
+			stdout, stderr, err := h.run(t, tc.now, nil, "send")
+			if err == nil {
+				t.Errorf("dev/notify.sh send exited 0 although the queue could not be rewritten after the post: the message went out and the entries it delivered are still queued, so a run that reports success hides a line that goes out twice - a slot marked sent while the blocker it led with waits for the next tick, or the same blocker posted again at the next tick between slots (issue #763)\nstdout: %s\nstderr: %s",
+					stdout, stderr)
+			}
+
+			if out := stdout + stderr; strings.Contains(out, tc.success) {
+				t.Errorf("dev/notify.sh send prints %q although the queue could not be rewritten: a run that could not remove the entries it delivered must not report that the send went cleanly (issue #763)\noutput: %s",
+					tc.success, out)
+			}
+
+			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
+				t.Errorf("dev/notify.sh send changed the queue although the entries it delivered could not be removed from it (-want +got):\n%s\nThe entries stay queued for the tick that tries again, and the run says so instead of claiming it sent them (issue #763)",
+					diff)
+			}
+
+			messages := h.sentMessages(t)
+			if len(messages) != 1 {
+				t.Fatalf("dev/notify.sh send posted %d message(s), want the 1 it delivered before the drop failed: the sender posts once and does not send again in a run that could not record what it sent (issue #763)\nmessages: %v",
+					len(messages), messages)
+			}
+
+			if messages[0] != tc.want {
+				t.Errorf("the message the run posted is not the one the tick due sends (issue #763).\ngot:\n%s\nwant:\n%s", messages[0], tc.want)
+			}
+
+			if tc.retry == 0 {
+				return
+			}
+
+			// The same slot's next tick, with the queue writable again: a run that could not drop what it delivered
+			// neither marks the slot sent nor loses the entries.
+			h.allowQueueRewrite(t)
+			h.mustSend(t, tc.retry, nil)
+
+			if diff := cmp.Diff([]string{tc.want, tc.want}, h.sentMessages(t)); diff != "" {
+				t.Errorf("the slot's next tick sent the messages below (-want +got):\n%s\nA send that could not remove what it delivered leaves the slot due, so its next tick sends the same message again (issue #763)",
 					diff)
 			}
 		})
