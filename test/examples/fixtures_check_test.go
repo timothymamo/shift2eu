@@ -489,6 +489,9 @@ var publicVendorHosts = []string{
 	"accounts.google.com",
 	"dl.google.com",
 	"management.azure.com",
+	// Microsoft Learn publishes the source pages the guide cites (the Azure
+	// load balancer's, issue #707).
+	"learn.microsoft.com",
 	// Go's module and download hosts.
 	"golang.org",
 	"google.golang.org",

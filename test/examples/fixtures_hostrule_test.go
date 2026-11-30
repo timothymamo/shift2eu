@@ -568,6 +568,16 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 			want: nil,
 		},
 		{
+			// Microsoft Learn publishes the Azure load-balancer page
+			// docs/guide/inventory.md cites (issue #707): the host identifies
+			// the vendor, and a name below it is a customer's name still, so the
+			// listed host sits beside the true subdomain, as in the github.com
+			// case above.
+			name: "Microsoft Learn page beside a name below it",
+			text: "the page is https://learn.microsoft.com/en-us/azure/reliability/reliability-load-balancer, and evil.learn.microsoft.com serves the assets",
+			want: []string{"evil.learn.microsoft.com"},
+		},
+		{
 			name: "documentation domain",
 			text: "the docs use example.com",
 			want: nil,
