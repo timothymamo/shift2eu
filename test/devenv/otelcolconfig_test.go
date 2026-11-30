@@ -711,6 +711,26 @@ func TestOtelcolConfigChecksBite(t *testing.T) {
 			want: "service.telemetry.logs.level",
 		},
 		{
+			// Without the section the Collector serves its own metrics on the default localhost:8888 endpoint, which
+			// the configuration has to say out loud (PRD #646 decision 9).
+			name: "no metrics section of the Collector's own telemetry",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				delete(otelcolTestAt(t, cfg, "service", "telemetry"), "metrics")
+			},
+			want: "service.telemetry.metrics",
+		},
+		{
+			name: "no telemetry section of the service at all",
+			mutate: func(t *testing.T, cfg map[string]any) {
+				t.Helper()
+
+				delete(otelcolTestAt(t, cfg, "service"), "telemetry")
+			},
+			want: "service.telemetry.metrics",
+		},
+		{
 			name: "a pipeline that misses a signal",
 			mutate: func(t *testing.T, cfg map[string]any) {
 				t.Helper()
@@ -1160,25 +1180,31 @@ func otelcolConfigFindings(cfg map[string]any, raw string) []string {
 		add("service.extensions: M1 enables no extension, but the service starts %s", strings.Join(otelcolSortedKeys(extensions), ", "))
 	}
 
-	if telemetry := otelcolObject(service["telemetry"]); telemetry != nil {
-		if metrics := otelcolObject(telemetry["metrics"]); metrics != nil {
-			if level, _ := metrics["level"].(string); level != "none" {
-				addresses := otelcolListenAddresses(metrics)
-				if len(addresses) == 0 {
-					add("service.telemetry.metrics: it names neither level: none nor a reader, so the Collector serves its own metrics on the default localhost:8888 endpoint; M1 switches them off or keeps them on the loopback")
-				}
+	// Without the metrics section the Collector serves its own metrics on the default localhost:8888 endpoint: the
+	// configuration has to switch them off or keep them on the loopback, and a section it never names does neither.
+	telemetry := otelcolObject(service["telemetry"])
+	metrics := otelcolObject(telemetry["metrics"])
 
-				for _, address := range addresses {
-					if host := otelcolListenHost(address); host != "127.0.0.1" {
-						add("service.telemetry.metrics listens on %q: the Collector's own metrics stay on 127.0.0.1 only", address)
-					}
-				}
+	level, _ := metrics["level"].(string)
+
+	switch {
+	case metrics == nil:
+		add("service.telemetry.metrics: the configuration names no metrics section, so the Collector serves its own metrics on the default localhost:8888 endpoint; M1 switches them off or keeps them on the loopback")
+	case level != "none":
+		addresses := otelcolListenAddresses(metrics)
+		if len(addresses) == 0 {
+			add("service.telemetry.metrics: it names neither level: none nor a reader, so the Collector serves its own metrics on the default localhost:8888 endpoint; M1 switches them off or keeps them on the loopback")
+		}
+
+		for _, address := range addresses {
+			if host := otelcolListenHost(address); host != "127.0.0.1" {
+				add("service.telemetry.metrics listens on %q: the Collector's own metrics stay on 127.0.0.1 only", address)
 			}
 		}
+	}
 
-		if level, _ := otelcolObject(telemetry["logs"])["level"].(string); strings.EqualFold(level, "debug") {
-			add("service.telemetry.logs.level = %q: a level below info lets the Collector write its resolved configuration, the exporter's headers among them, to the journal, which the runbook's check reads", level)
-		}
+	if level, _ := otelcolObject(telemetry["logs"])["level"].(string); strings.EqualFold(level, "debug") {
+		add("service.telemetry.logs.level = %q: a level below info lets the Collector write its resolved configuration, the exporter's headers among them, to the journal, which the runbook's check reads", level)
 	}
 
 	exporters := otelcolObject(cfg["exporters"])
