@@ -10,7 +10,6 @@
 package devenv_test
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -75,6 +74,21 @@ const (
 	// path it names, as replacing that root-owned file fails: a machine-metrics run has then recorded the setting
 	// and not installed the live configuration (PR #768, PRD #646 M3).
 	telemetrySudoWriteFailEnv = "SHIFT2EU_TEST_SUDO_WRITE_FAIL"
+
+	// telemetrySudoInstallFailEnv makes the fake sudo fail an `install` whose destination starts with the path it
+	// names, which is the staged file a writer creates beside the live configuration or the setting (`mktemp
+	// <path>.XXXXXX`): both scripts stage their write, so a failure of the install into the staged file is the
+	// write that fails before the move does (PR #768, PRD #646 M3, fix round F3).
+	telemetrySudoInstallFailEnv = "SHIFT2EU_TEST_SUDO_INSTALL_FAIL"
+
+	// telemetrySudoInstallBlockEnv makes the fake sudo hold the `install` whose destination starts with the path it
+	// names for telemetrySudoInstallBlockSeconds: the run then has a staged file and has not moved it yet, which is
+	// the moment a test interrupts it to see what is left (PR #768, PRD #646 M3, fix round F3).
+	telemetrySudoInstallBlockEnv = "SHIFT2EU_TEST_SUDO_INSTALL_BLOCK"
+
+	// telemetrySudoInstallBlockSeconds is how long the held install sleeps: long enough for the test to see the
+	// install in the fakes' log and signal the one process it started.
+	telemetrySudoInstallBlockSeconds = "2"
 
 	// telemetryCollectorBinEnv and telemetryCollectorConfigEnv are the variables the switch reads for the
 	// Collector's binary and its configuration, so a run validates a fake binary and a temporary configuration
@@ -166,6 +180,31 @@ if [ -n "${` + telemetrySudoWriteFailEnv + `:-}" ]; then
       fi
       ;;
   esac
+fi
+# The staged write both scripts make: mktemp creates <path>.XXXXXX and the install writes into it. A test that fails
+# that install, or holds it, names the live configuration or the setting, which the staged name starts with (PR #768,
+# PRD #646 M3, fix round F3).
+if [ "$1" = install ]; then
+  staged_dst=""
+  for a in "$@"; do
+    case "$a" in
+      -*) ;;
+      *) staged_dst="$a" ;;
+    esac
+  done
+  if [ -n "${` + telemetrySudoInstallFailEnv + `:-}" ]; then
+    case "${staged_dst}" in
+      "${` + telemetrySudoInstallFailEnv + `}"*)
+        echo "sudo: cannot write ${staged_dst}" >&2
+        exit 1
+        ;;
+    esac
+  fi
+  if [ -n "${` + telemetrySudoInstallBlockEnv + `:-}" ]; then
+    case "${staged_dst}" in
+      "${` + telemetrySudoInstallBlockEnv + `}"*) sleep ` + telemetrySudoInstallBlockSeconds + ` ;;
+    esac
+  fi
 fi
 if [ "$1" = install ]; then
   shift
@@ -282,9 +321,11 @@ type telemetrySwitchHarness struct {
 	// otelcolTemplate is the full configuration the switch renders the live one from (PRD #646 M3), and
 	// machineMetricsSetting the file whose `on` or `off` says whether the machine metrics are on: both under the
 	// tree too, so no run reads /usr/local/lib/shift2eu/telemetry or /etc/shift2eu/machine-metrics of this
-	// machine.
+	// machine. otelcolLock is the advisory lock the writers of the live configuration and the setting share (PR #768,
+	// PRD #646 M3, fix round F3).
 	otelcolTemplate       string
 	machineMetricsSetting string
+	otelcolLock           string
 
 	// extraEnv is what one case adds to the run's environment.
 	extraEnv map[string]string
@@ -309,6 +350,7 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 
 		otelcolTemplate:       filepath.Join(root, "usr", "local", "lib", "shift2eu", "telemetry", "otelcol.yaml"),
 		machineMetricsSetting: filepath.Join(root, "etc", "shift2eu", "machine-metrics"),
+		otelcolLock:           filepath.Join(root, "etc", "shift2eu", "otelcol.lock"),
 	}
 
 	h.dropin = filepath.Join(h.dropinDir, telemetryDropinName)
@@ -327,6 +369,9 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 	// The template the switch renders the live configuration from (PRD #646 M3): the repository's own file, with
 	// hostmetrics in the metrics pipeline, so the render a setting `off` asks for is the one the VM installs.
 	writeFileMode(t, h.otelcolTemplate, []byte(readRepoFile(t, otelcolConfigPath)), 0o644)
+	// The lock the switch takes beside the machine-metrics script: root-owned and world-readable in the VM, so the
+	// VM user opens it read-only for util-linux's flock(1) (PR #768, PRD #646 M3, fix round F3).
+	writeFileMode(t, h.otelcolLock, []byte(""), 0o644)
 
 	return h
 }
@@ -347,6 +392,8 @@ func (h *telemetrySwitchHarness) env() map[string]string {
 		telemetryCollectorConfigEnv: h.otelcolConfig,
 		machineMetricsSettingEnv:    h.machineMetricsSetting,
 		machineMetricsTemplateEnv:   h.otelcolTemplate,
+		otelcolLockEnv:              h.otelcolLock,
+		otelcolLockWaitEnv:          "1",
 		"SHIFT2EU_TEST_SWITCH_LOG":  h.log,
 	}
 
@@ -357,21 +404,46 @@ func (h *telemetrySwitchHarness) env() map[string]string {
 	return env
 }
 
-// run runs the switch with sh and no arguments.
-func (h *telemetrySwitchHarness) run(t *testing.T) (string, string, error) {
+// command builds one run of the switch, not started: a test that watches what a run asks the fakes for, or
+// interrupts it, starts the process itself. The switch takes no arguments, so a writer case that names some for the
+// machine-metrics script has none here.
+func (h *telemetrySwitchHarness) command(t *testing.T, _ ...string) *exec.Cmd {
 	t.Helper()
 
 	cmd := exec.Command("sh", scriptPath(t, telemetrySwitchScriptPath))
 	cmd.Env = envList(h.env())
 	cmd.Dir = h.root
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	return cmd
+}
 
-	err := cmd.Run()
+// run runs the switch with sh and no arguments.
+func (h *telemetrySwitchHarness) run(t *testing.T) (string, string, error) {
+	t.Helper()
 
-	return stdout.String(), stderr.String(), err
+	return runOtelcolWriter(t, h)
+}
+
+// paths are the setting, the live configuration and the lock one run finds (otelcolWriter, PR #768, PRD #646 M3,
+// fix round F3).
+func (h *telemetrySwitchHarness) paths() (setting, config, lock string) {
+	return h.machineMetricsSetting, h.otelcolConfig, h.otelcolLock
+}
+
+// setEnv adds one variable to the run's environment (otelcolWriter).
+func (h *telemetrySwitchHarness) setEnv(name, value string) {
+	if h.extraEnv == nil {
+		h.extraEnv = map[string]string{}
+	}
+
+	h.extraEnv[name] = value
+}
+
+// calls is what the fakes recorded so far (otelcolWriter), in the order they ran.
+func (h *telemetrySwitchHarness) calls(t *testing.T) []telemetryRecordedCall {
+	t.Helper()
+
+	return telemetryRecordedCalls(t, h.callLog(t))
 }
 
 // callLog is what the two fakes recorded so far.

@@ -33,6 +33,7 @@ const (
 	otelcolSwitchRepoPath  = "dev/telemetry-switch.sh"
 	otelcolInstalledConfig = "/etc/shift2eu/otelcol.yaml"
 	otelcolInstalledSwitch = "/usr/local/lib/shift2eu/telemetry/telemetry-switch.sh"
+	otelcolInstalledBin    = "/usr/local/bin/otelcol-contrib"
 	otelcolKeyFilePath     = "/etc/shift2eu/otelcol.env"
 	otelcolServiceUnit     = "otelcol.service"
 	otelcolSystemUser      = "otelcol"
@@ -524,7 +525,7 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 				limaTemplateRepoPath, otelcolConfigRepoPath)
 		}
 
-		assertLimaInstalls(t, template, otelcolInstalledConfig, "0644")
+		assertLimaStagesTheLiveConfig(t, template)
 	})
 
 	t.Run("the switch", func(t *testing.T) {
@@ -676,6 +677,100 @@ func TestLimaTemplateInstallsTheCollector(t *testing.T) {
 			t.Errorf("%s's provisioning: %s", limaTemplateRepoPath, problem)
 		}
 	})
+}
+
+// otelcolStagedAssignment matches the assignment of the variable that holds mktemp's unique name: the name the
+// install writes into and the move puts in place (PR #768, PRD #646 M3, fix round F3).
+var otelcolStagedAssignment = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)="?\$\(mktemp`)
+
+// assertLimaStagesTheLiveConfig pins how provisioning installs the live configuration (PR #768, PRD #646 M3, fix round
+// F3): mktemp creates a file of a unique name beside it, the install writes into that file - as `"${staged}"`, the
+// name mktemp returned - root-owned with mode 0644, and the move puts it in place. An install that names
+// `<live>.${staged##*.}` instead derives a second name from the first one's suffix: it writes a file the boot never
+// created, and the staged file the run cleans up is then not the file it wrote.
+func assertLimaStagesTheLiveConfig(t *testing.T, template string) {
+	t.Helper()
+
+	lines := limaProvisionShellLines(t, template, provisionScript{})
+
+	var (
+		staged   string
+		stagedAt = -1
+	)
+
+	for i, line := range lines {
+		if !strings.Contains(line, "mktemp") || !strings.Contains(line, "XXXXXX") || !strings.Contains(line, otelcolInstalledConfig) {
+			continue
+		}
+
+		match := otelcolStagedAssignment.FindStringSubmatch(line)
+		if match == nil {
+			t.Fatalf("%s stages the live configuration with %q, which this test cannot read a variable out of: the install and the move have to name the name mktemp returned (PR #768, PRD #646 M3, fix round F3)",
+				limaTemplateRepoPath, line)
+		}
+
+		if stagedAt >= 0 {
+			t.Fatalf("%s holds more than one line that stages the live configuration with mktemp (%q and %q), want exactly one: this test can no longer tell which one a boot installs (PR #768, PRD #646 M3, fix round F3)",
+				limaTemplateRepoPath, lines[stagedAt], line)
+		}
+
+		staged, stagedAt = match[1], i
+	}
+
+	if stagedAt < 0 {
+		t.Fatalf("%s stages the live configuration with no `mktemp %s.XXXXXX`: two overlapping writers - a boot, a make vm-machine-metrics, a make deck-restart - then write one shared file, and the slower one installs the other's unvalidated file (PR #768, PRD #646 M3, fix round F3)",
+			limaTemplateRepoPath, otelcolInstalledConfig)
+	}
+
+	name := `"${` + staged + `}"`
+
+	installAt := slices.IndexFunc(lines, func(line string) bool {
+		return slices.Contains(strings.Fields(line), "install") && machineMetricsNamesStaged(line, staged)
+	})
+	if installAt < 0 {
+		t.Fatalf("%s installs nothing into the file its mktemp created at line %d (%q): the staged file has to be the one written, or the cleanup of a failed or interrupted run removes a file the run never wrote (PR #768, PRD #646 M3, fix round F3)",
+			limaTemplateRepoPath, stagedAt+1, lines[stagedAt])
+	}
+
+	install := lines[installAt]
+	if !strings.Contains(install, name) {
+		t.Errorf("%s installs the live configuration with %q, which does not write into %s itself: naming another file derived from mktemp's name (`<live>.${%s##*.}`) writes a path the boot never created, so the cleanup of a failed or interrupted run removes a staged file that is not the one it wrote (PR #768, PRD #646 M3, fix round F3)\nline %d: %s",
+			limaTemplateRepoPath, install, name, staged, installAt+1, install)
+	}
+
+	fields := strings.Fields(install)
+
+	for _, flag := range []struct{ flag, value, why string }{
+		{flag: "-o", value: "root", why: "root's, so no agent or VM user replaces the live configuration the Collector runs"},
+		{flag: "-g", value: "root", why: "root's group, so the Collector's own account reads it and nobody else writes it"},
+		{flag: "-m", value: "0644", why: "world-readable, so the Collector reads it and no agent writes it"},
+	} {
+		if !otelcolFlagValue(fields, flag.flag, flag.value) {
+			t.Errorf("%s installs the live configuration with %q, which does not carry `%s %s`: the installed file has to be %s (PR #768, PRD #646 M3, fix round F3)",
+				limaTemplateRepoPath, install, flag.flag, flag.value, flag.why)
+		}
+	}
+
+	moveAt := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, "mv ") && machineMetricsNamesStaged(line, staged) && strings.Contains(line, otelcolInstalledConfig)
+	})
+	if moveAt < 0 {
+		t.Errorf("%s moves no file beside the live configuration into place with its mktemp'd name (%s): the staged file has to be moved into place, or the live configuration is never replaced (PR #768, PRD #646 M3, fix round F3)\nline %d: %s",
+			limaTemplateRepoPath, name, installAt+1, install)
+
+		return
+	}
+
+	if moveAt < installAt {
+		t.Errorf("%s moves the staged file into place at line %d, before it installs it at line %d: an empty file from mktemp then becomes the live configuration (PR #768, PRD #646 M3, fix round F3)\nline %d: %s\nline %d: %s",
+			limaTemplateRepoPath, moveAt+1, installAt+1, moveAt+1, lines[moveAt], installAt+1, install)
+	}
+}
+
+// machineMetricsNamesStaged reports whether a shell line names the variable that holds mktemp's unique name, as `$staged`
+// or as `${staged}` and its variants.
+func machineMetricsNamesStaged(line, staged string) bool {
+	return strings.Contains(line, "$"+staged) || strings.Contains(line, "${"+staged)
 }
 
 // otelcolUnitBody returns the body of the heredoc that is the otelcol.service unit - the one naming the unit's

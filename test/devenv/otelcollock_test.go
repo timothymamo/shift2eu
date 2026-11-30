@@ -1,0 +1,366 @@
+// Pins the advisory lock the writers of the Collector's live configuration share (PR #768, PRD #646 M3, fix round
+// F3): an overlapping `make deck-restart` (dev/telemetry-switch.sh), `make vm-machine-metrics`
+// (dev/machine-metrics.sh) and the provisioning's live-config block must not interleave, or the last writer wins and
+// a setting of `off` meets a live configuration that still sends the machine metrics. One root-owned lock file, which
+// the VM user opens read-only for util-linux's flock(1), serialises them: a run that cannot take it within
+// SHIFT2EU_OTELCOL_LOCK_WAIT seconds (default 30, a whole number, else exit 2) exits 1 with one line naming the lock
+// and saying that nothing was changed - no setting, no configuration, no systemctl call. A machine provisioned before
+// the lock file existed still works: the run warns that the file is not there and goes on without the lock.
+package devenv_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+// TestOtelcolWritersRefuseWhileAnotherRunHoldsTheLock pins the lock from the outside (PR #768, PRD #646 M3, fix round
+// F3): the test holds the lock, as an overlapping run does, and each writer has to refuse. The run exits 1, prints
+// exactly one line naming the lock, saying that another run holds it and that nothing was changed, leaves the setting
+// and the live configuration byte for byte as they were, and asks systemd for nothing - not even the stop a failed
+// telemetry switch runs on its other failure paths, which would take the telemetry of the run that does hold the lock
+// with it. The same writer with the lock free runs as it always did.
+func TestOtelcolWritersRefuseWhileAnotherRunHoldsTheLock(t *testing.T) {
+	t.Parallel()
+
+	for _, w := range otelcolWriterCases() {
+		t.Run(w.where, func(t *testing.T) {
+			t.Parallel()
+
+			requireFlock(t)
+
+			t.Run("another run holds the lock", func(t *testing.T) {
+				t.Parallel()
+
+				h := w.build(t)
+				setting, config, lock := h.paths()
+
+				if !holdOtelcolLock(t, lock) {
+					t.Skipf("this platform has no flock(2): the test cannot hold the lock %s as an overlapping run of a writer does (PR #768, PRD #646 M3, fix round F3)", lock)
+				}
+
+				h.setEnv(otelcolLockWaitEnv, "1")
+
+				beforeSetting, beforeConfig := fileContent(t, setting), fileContent(t, config)
+
+				stdout, stderr, err := runOtelcolWriter(t, h, w.args...)
+
+				if got := exitStatus(t, err); got != 1 {
+					t.Errorf("%s exited %d with another run holding %s, want 1: a run that cannot take the lock changes nothing and says so, instead of writing over the run that holds it (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+						w.where, got, lock, stdout, stderr)
+				}
+
+				for _, want := range []struct{ fragment, why string }{
+					{fragment: lock, why: "the lock another run holds, so the maintainer knows which file to wait for"},
+					{fragment: otelcolLockBusy, why: "that another run holds it, which is why this one did nothing"},
+					{fragment: otelcolLockUnchanged, why: "that the refusal changed nothing, so the setting, the configuration and the services are what they were"},
+				} {
+					if !strings.Contains(stderr, want.fragment) {
+						t.Errorf("%s's stderr does not say %q (%s): the refusal is one line, and the maintainer reads there which lock kept the run from writing (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+							w.where, want.fragment, want.why, stdout, stderr)
+					}
+				}
+
+				if lines := nonEmptyLines(stderr); lines != 1 {
+					t.Errorf("%s printed %d non-empty line(s) on stderr with another run holding %s, want exactly one: the refusal is one line, and further lines bury what the maintainer has to read (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+						w.where, lines, lock, stdout, stderr)
+				}
+
+				if got := fileContent(t, setting); got != beforeSetting {
+					t.Errorf("%s changed the setting file to %q although another run holds %s: the run that holds the lock is the one whose setting has to reach the file, and a second writer moving its own in interleaves with it (PR #768, PRD #646 M3, fix round F3)",
+						w.where, got, lock)
+				}
+
+				if got := fileContent(t, config); got != beforeConfig {
+					t.Errorf("%s rewrote the live configuration although another run holds %s: the lock is what keeps a run's render, validate and install one step, and a run that writes beside it is the last-writer-wins the lock exists to stop (PR #768, PRD #646 M3, fix round F3)\nwas:\n%s\nis now:\n%s",
+						w.where, lock, beforeConfig, got)
+				}
+
+				for _, call := range otelcolSystemctlCalls(h.calls(t)) {
+					t.Errorf("%s ran `systemctl %v` although another run holds %s: even the stop a failed telemetry switch runs belongs to the run that holds the lock, which may be restarting the Collector this run would stop (PR #768, PRD #646 M3, fix round F3)\nrecorded calls: %v",
+						w.where, call.args, lock, h.calls(t))
+				}
+
+				if strings.Contains(stdout+stderr, w.success) {
+					t.Errorf("%s printed the line %q although it applied nothing: that line reports the setting as applied (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+						w.where, w.success, stdout, stderr)
+				}
+			})
+
+			t.Run("the lock is free", func(t *testing.T) {
+				t.Parallel()
+
+				h := w.build(t)
+				_, config, _ := h.paths()
+
+				stdout, stderr, err := runOtelcolWriter(t, h, w.args...)
+				if err != nil {
+					t.Fatalf("%s exited non-zero with the lock file in place and nobody holding it: %v. A run that finds the lock free takes it and does what it always did (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+						w.where, err, stdout, stderr)
+				}
+
+				live := machineMetricsLiveConfig(t, config, "the lock was free, so the run installed its render")
+
+				if diff := cmp.Diff(machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), w.hostmetrics), live); diff != "" {
+					t.Errorf("%s's live configuration with the lock free (-want +got):\n%s\nThe lock adds a wait and a refusal, not a different configuration (PR #768, PRD #646 M3, fix round F3)",
+						w.where, diff)
+				}
+			})
+		})
+	}
+}
+
+// TestOtelcolWritersRefuseANonNumericLockWait pins the lock wait's check (PR #768, PRD #646 M3, fix round F3): like
+// the wait for the Collector's restart, SHIFT2EU_OTELCOL_LOCK_WAIT is a whole number of seconds, and any other value -
+// a unit, a fraction, a word, a negative number - is refused before anything is read, rendered, installed or asked of
+// systemd: exit 2, and one line naming the variable and the value that is no whole number.
+func TestOtelcolWritersRefuseANonNumericLockWait(t *testing.T) {
+	t.Parallel()
+
+	for _, w := range otelcolWriterCases() {
+		t.Run(w.where, func(t *testing.T) {
+			t.Parallel()
+
+			for _, value := range []string{"3s", "two", "2.5", "-1", "1 2"} {
+				t.Run(value, func(t *testing.T) {
+					t.Parallel()
+
+					h := w.build(t)
+					setting, config, _ := h.paths()
+
+					h.setEnv(otelcolLockWaitEnv, value)
+
+					beforeSetting, beforeConfig := fileContent(t, setting), fileContent(t, config)
+
+					stdout, stderr, err := runOtelcolWriter(t, h, w.args...)
+
+					if got := exitStatus(t, err); got != 2 {
+						t.Errorf("%s with %s=%q exited %d, want 2: the wait is a whole number of seconds, and a value that is none cannot make any run wait (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+							w.where, otelcolLockWaitEnv, value, got, stdout, stderr)
+					}
+
+					for _, want := range []string{otelcolLockWaitEnv, value, otelcolLockWaitRefusal} {
+						if !strings.Contains(stdout+stderr, want) {
+							t.Errorf("%s with %s=%q does not say %q: the maintainer has to read which variable holds what value that is no whole number of seconds (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+								w.where, otelcolLockWaitEnv, value, want, stdout, stderr)
+						}
+					}
+
+					if got := fileContent(t, setting); got != beforeSetting {
+						t.Errorf("%s with %s=%q changed the setting file to %q although it refused the lock wait: the refusal comes before anything is written (PR #768, PRD #646 M3, fix round F3)",
+							w.where, otelcolLockWaitEnv, value, got)
+					}
+
+					if got := fileContent(t, config); got != beforeConfig {
+						t.Errorf("%s with %s=%q rewrote the live configuration although it refused the lock wait: the refusal comes before anything is rendered or installed (PR #768, PRD #646 M3, fix round F3)\nwas:\n%s\nis now:\n%s",
+							w.where, otelcolLockWaitEnv, value, beforeConfig, got)
+					}
+
+					for _, call := range otelcolSystemctlCalls(h.calls(t)) {
+						t.Errorf("%s with %s=%q ran `systemctl %v` although it refused the lock wait: a wait the script cannot read changes nothing (PR #768, PRD #646 M3, fix round F3)\nrecorded calls: %v",
+							w.where, otelcolLockWaitEnv, value, call.args, h.calls(t))
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestOtelcolWritersWarnButGoOnWhenTheLockFileIsMissing pins the way an old VM keeps working (PR #768, PRD #646 M3,
+// fix round F3): the lock file is created by provisioning, so a VM provisioned before it has none. The writers then
+// warn in one line naming the file, and go on without the lock - the setting applies and the live configuration is
+// installed as it always was - instead of refusing every run until the maintainer re-provisions.
+func TestOtelcolWritersWarnButGoOnWhenTheLockFileIsMissing(t *testing.T) {
+	t.Parallel()
+
+	for _, w := range otelcolWriterCases() {
+		t.Run(w.where, func(t *testing.T) {
+			t.Parallel()
+
+			h := w.build(t)
+			_, config, lock := h.paths()
+
+			if err := os.Remove(lock); err != nil {
+				t.Fatalf("remove the lock file %s: %v: the case pins a VM provisioned before the lock file existed (PR #768, PRD #646 M3, fix round F3)", lock, err)
+			}
+
+			stdout, stderr, err := runOtelcolWriter(t, h, w.args...)
+			if err != nil {
+				t.Fatalf("%s exited non-zero with no lock file at %s: %v. A VM provisioned before the lock file existed still works: the run warns and applies the setting without the lock (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+					w.where, lock, err, stdout, stderr)
+			}
+
+			if !strings.Contains(stderr, lock) {
+				t.Errorf("%s's stderr holds no warning naming %s: the maintainer has to read that the run took no lock, and which file the next re-provision has to create (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+					w.where, lock, stdout, stderr)
+			}
+
+			if lines := nonEmptyLines(stderr); lines != 1 {
+				t.Errorf("%s printed %d non-empty line(s) on stderr with no lock file, want exactly one warning: %s. Further lines are the failure of a run that did change something (PR #768, PRD #646 M3, fix round F3)\nstdout: %s\nstderr: %s",
+					w.where, lines, "the warning names the missing lock and the run goes on", stdout, stderr)
+			}
+
+			live := machineMetricsLiveConfig(t, config, "the run warned about the missing lock and applied the setting anyway")
+
+			if diff := cmp.Diff(machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), w.hostmetrics), live); diff != "" {
+				t.Errorf("%s's live configuration with no lock file (-want +got):\n%s\nA missing lock file is a warning, not a refusal: the setting applies as it did before the lock existed (PR #768, PRD #646 M3, fix round F3)",
+					w.where, diff)
+			}
+		})
+	}
+}
+
+// TestMachineMetricsProvisioningCreatesAndTakesTheLock pins the provisioning's half of the lock (PR #768, PRD #646
+// M3, fix round F3): a VM provisioned from dev/lima.yaml has the lock file root-owned and mode 0644 - root's, so no
+// agent or VM user replaces what the lock is taken on, and readable, which is all flock(1) needs on a read-only
+// descriptor - and the block that renders, installs and validates the live configuration takes it before it reads
+// the setting, renders or writes anything. Both scripts have to name the same default, or a VM whose
+// SHIFT2EU_OTELCOL_LOCK is unset - every VM's - would lock a file the other writer never touches, and the boot would
+// write the live configuration while a make deck-restart does.
+func TestMachineMetricsProvisioningCreatesAndTakesTheLock(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+
+	lock := otelcolLockDefault(t, machineMetricsScriptPath)
+
+	if other := otelcolLockDefault(t, otelcolSwitchRepoPath); other != lock {
+		t.Fatalf("%s's default lock is %q and %s's is %q: the two writers, the provisioning and the switch of a boot all have to take the same lock, or two of them run at once on different files (PR #768, PRD #646 M3, fix round F3)",
+			machineMetricsScriptPath, lock, otelcolSwitchRepoPath, other)
+	}
+
+	assertLimaInstalls(t, template, lock, "0644")
+
+	lines := limaProvisionShellLines(t, template, provisionScript{})
+	lockVariables := machineMetricsLockVariables(lines, lock)
+
+	flockAt := slices.IndexFunc(lines, func(line string) bool {
+		return machineMetricsTakesTheLock(line, lock, lockVariables)
+	})
+	if flockAt < 0 {
+		t.Fatalf("%s's provisioning never takes the lock %s with flock: a boot and re-provision write the live configuration while a make vm-machine-metrics or a make deck-restart may be writing their own, and the slower one wins (PR #768, PRD #646 M3, fix round F3)\nprovisioning lines:\n%s",
+			limaTemplateRepoPath, lock, strings.Join(lines, "\n"))
+
+		return
+	}
+
+	settingAt := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, machineMetricsSettingPath) || strings.Contains(line, machineMetricsSettingEnv)
+	})
+	if settingAt < 0 {
+		t.Fatalf("%s's provisioning never reads the machine-metrics setting (%s): a boot cannot honour the setting, so the lock it would take around the read pins nothing (PR #768, PRD #646 M3)",
+			limaTemplateRepoPath, machineMetricsSettingPath)
+	}
+
+	renderAt := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, "sed '") && strings.Contains(line, otelcolHostmetricsReceiver)
+	})
+	if renderAt < 0 {
+		t.Fatalf("%s's provisioning renders no live configuration with sed and %s: the lock exists to keep that render, its install and the setting it is rendered for one step (PR #768, PRD #646 M3)",
+			limaTemplateRepoPath, otelcolHostmetricsReceiver)
+	}
+
+	if flockAt > settingAt {
+		t.Errorf("%s's provisioning takes the lock at line %d of its code, after it reads the setting at line %d: the setting, the render, the install and the move into place have to be one step under the lock, or an overlapping make vm-machine-metrics records a setting this boot never sees (PR #768, PRD #646 M3, fix round F3)\nline %d: %s\nline %d: %s",
+			limaTemplateRepoPath, flockAt, settingAt, flockAt+1, lines[flockAt], settingAt+1, lines[settingAt])
+	}
+
+	if flockAt > renderAt {
+		t.Errorf("%s's provisioning takes the lock at line %d of its code, after the render at line %d: a render the boot starts before it holds the lock is the render an overlapping run's setting has already changed, and the install that follows can undo it (PR #768, PRD #646 M3, fix round F3)\nline %d: %s\nline %d: %s",
+			limaTemplateRepoPath, flockAt, renderAt, flockAt+1, lines[flockAt], renderAt+1, lines[renderAt])
+	}
+}
+
+// otelcolLockDefault returns the default lock file one of the writers names, and fails the test when the script names
+// none. A writer without a default takes no lock on the VM the environment leaves unset - every VM's - and the
+// provisioning has to create the file it locks.
+func otelcolLockDefault(t *testing.T, script string) string {
+	t.Helper()
+
+	marker := "${" + otelcolLockEnv + ":-"
+
+	path, ok := otelcolLockDefaultIn(script)
+	if !ok {
+		t.Fatalf("%s reads no %s (the lock the writers of the live configuration and the setting share): without one, an overlapping make deck-restart and make vm-machine-metrics end with the setting off and a live configuration that still sends the machine metrics, last writer wins (PR #768, PRD #646 M3, fix round F3)",
+			script, marker+"...}")
+	}
+
+	if !strings.HasPrefix(path, "/") {
+		t.Fatalf("%s's default lock %q is no absolute path: every run of the script has to lock the file the provisioning created, whatever directory it runs in (PR #768, PRD #646 M3, fix round F3)",
+			script, path)
+	}
+
+	return path
+}
+
+// otelcolLockDefaultIn returns the default lock file a writer names, the path after `${SHIFT2EU_OTELCOL_LOCK:-` up to
+// the closing brace, and whether the script names one at all - the case a test that only moves the path into its own
+// sandbox leaves open.
+func otelcolLockDefaultIn(script string) (string, bool) {
+	marker := "${" + otelcolLockEnv + ":-"
+
+	body, err := os.ReadFile(filepath.Join(moduleRoot, script))
+	if err != nil {
+		return "", false
+	}
+
+	at := strings.Index(string(body), marker)
+	if at < 0 {
+		return "", false
+	}
+
+	rest := string(body)[at+len(marker):]
+
+	end := strings.Index(rest, "}")
+	if end < 0 {
+		return "", false
+	}
+
+	return strings.TrimSpace(rest[:end]), true
+}
+
+// otelcolSystemctlCalls returns the recorded calls of the system and user managers: what a writer asked systemd for.
+func otelcolSystemctlCalls(calls []telemetryRecordedCall) []telemetryRecordedCall {
+	return slices.DeleteFunc(slices.Clone(calls), func(call telemetryRecordedCall) bool { return call.tool != "systemctl" })
+}
+
+// machineMetricsLockVariables returns the variables of the provisioning lines that hold the lock file's path, so a
+// flock line that names one of them is read as taking the lock.
+func machineMetricsLockVariables(lines []string, lock string) map[string]struct{} {
+	names := map[string]struct{}{}
+
+	for _, line := range lines {
+		match := machineMetricsAssignment.FindStringSubmatch(line)
+		if match == nil || !strings.Contains(line, lock) {
+			continue
+		}
+
+		names[match[2]] = struct{}{}
+	}
+
+	return names
+}
+
+// machineMetricsTakesTheLock reports whether one provisioning line takes the lock: a line running flock that names the
+// lock file, directly or through the variable that holds its path.
+func machineMetricsTakesTheLock(line, lock string, names map[string]struct{}) bool {
+	if !strings.Contains(line, "flock") {
+		return false
+	}
+
+	if strings.Contains(line, lock) {
+		return true
+	}
+
+	for name := range names {
+		if strings.Contains(line, "$"+name) || strings.Contains(line, "${"+name) {
+			return true
+		}
+	}
+
+	return false
+}
