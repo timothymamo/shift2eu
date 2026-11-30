@@ -199,7 +199,8 @@ It never prints a credential: the checks show only the field they test.
   The telemetry switch it runs first is named by `DECK_TELEMETRY_SWITCH`, which exists for the tests
   (they point it inside their sandbox, issue #766): the maintainer never sets it, and an exported one
   changes which switch runs; `make deck-restart` refuses any value that is not an absolute path of
-  letters, digits, `.`, `_`, `-` and `/`.
+  letters, digits, `.`, `_`, `-` and `/`, and names on stderr, before it runs it, a switch that comes
+  from the environment or the command line rather than the Makefile's default (issue #769).
 
 ### Every day
 
