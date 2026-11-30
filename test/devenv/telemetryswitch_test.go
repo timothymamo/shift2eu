@@ -1167,8 +1167,10 @@ func TestTelemetrySwitchNeverReadsTheKeyFile(t *testing.T) {
 // TestTelemetryKeyFileReadProblemsBites pins the two ways a run reaches the key file, each with a synthetic script:
 // the line that names the file, which the check has always read, and the line that expands the variable the path
 // was assigned to - `cat "$key"` reads the same file as `cat /etc/shift2eu/otelcol.env`, so a check that read only
-// the lines naming the path would pass a switch that prints the key through a variable. The row after them is the
-// shape the switch has, and the last a variable that holds no path to the key at all.
+// the lines naming the path would pass a switch that prints the key through a variable. The rows after them are the
+// programs that read the file without printing it (cp, install, dd and base64), the words that only hold a program's
+// name as a substring (overhead, thread, resource), a redirection to the null device, a comment, the shape the switch
+// has, and a variable that holds no path to the key at all.
 func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 	t.Parallel()
 
@@ -1195,6 +1197,60 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			script: "key=\"${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}\"\npath=\"${key}\"\ngrep -n . \"${path}\"\n",
 			want:   true,
 			why:    "a script that renames the path in one more step keeps the key on the same lines",
+		},
+		{
+			name:   "the copy of the file reads it",
+			script: "cp /etc/shift2eu/otelcol.env /tmp/otelcol.env.copy\n",
+			want:   true,
+			why:    "a copy of the key file puts the key in a second file with the copy's mode, so the command that copies it reads it",
+		},
+		{
+			name:   "an install of the file reads it",
+			script: "install -o root -g otelcol -m 0640 \"/etc/shift2eu/otelcol.env\" /etc/elsewhere.env\n",
+			want:   true,
+			why:    "install reads the file it copies, as cp does, and writes it under another owner",
+		},
+		{
+			name:   "dd reads the file it names beside if=",
+			script: "dd if=/etc/shift2eu/otelcol.env of=/tmp/key.dump\n",
+			want:   true,
+			why:    "dd copies what if= names, so the key lands in the file of= names",
+		},
+		{
+			name:   "base64 reads the file it encodes",
+			script: "base64 /etc/shift2eu/otelcol.env\n",
+			want:   true,
+			why:    "an encoded key is still the key, and one line of it fits in a log",
+		},
+		{
+			name:   "a word that only holds a program's name as a substring",
+			script: "printf '%s\\n' \"the overhead of /etc/shift2eu/otelcol.env\"\n",
+			want:   false,
+			why:    "overhead holds head without running it, so the line only names the key in a message",
+		},
+		{
+			name:   "a word that only holds read as a substring",
+			script: "echo \"no thread reads /etc/shift2eu/otelcol.env\"\n",
+			want:   false,
+			why:    "the line's thread and reads name no program: a check that read the text rather than the words refuses it",
+		},
+		{
+			name:   "a word that only holds source as a substring",
+			script: "echo \"the resource /etc/shift2eu/otelcol.env is the file the switch tests\"\n",
+			want:   false,
+			why:    "resource holds source without sourcing anything, so the line only prints a message naming the key",
+		},
+		{
+			name:   "a redirection of another command's output to the null device",
+			script: "[ -f \"/etc/shift2eu/otelcol.env\" ] && systemctl is-active otelcol >/dev/null 2>&1\n",
+			want:   false,
+			why:    "the line only tests that the file is there and hides systemctl's output: >/dev/null and 2>&1 redirect into the null device, not into or out of the key file",
+		},
+		{
+			name:   "the key file named in a comment",
+			script: "# the switch only tests /etc/shift2eu/otelcol.env\n",
+			want:   false,
+			why:    "a comment runs nothing, so a line the shell never runs reads no file",
 		},
 		{
 			name:   "the shape the switch has: the variable tested for its existence only",
@@ -1226,9 +1282,23 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 	}
 }
 
-// telemetryKeyFileReads are the programs and redirects that read a file: the switch may test that the key file is
-// there, and nothing that prints, sources or redirects it (CLAUDE.md rule 3, PRD #646 decisions 2 and 5).
-var telemetryKeyFileReads = []string{"cat ", "head ", "tail ", "grep ", "sed ", "awk ", "source ", "read ", ". ", "<", ">"}
+// telemetryKeyFileReads are the programs whose command reads a file's content: the switch may test that the key file
+// is there, and nothing that prints, copies, encodes or sources it (CLAUDE.md rule 3, PRD #646 decisions 2 and 5).
+// A line is matched by its tokens, never by its text: a word that holds one of these names as a substring, `overhead`
+// or `thread`, runs no program.
+var telemetryKeyFileReads = map[string]struct{}{
+	"cat": {}, "head": {}, "tail": {}, "grep": {}, "sed": {}, "awk": {},
+	"source": {}, "read": {}, ".": {},
+	"cp": {}, "install": {}, "dd": {}, "base64": {},
+}
+
+// telemetryKeyFileRedirects are the shell's redirection operators, as the tokens a line holds them in: `<` and `>`
+// with the optional digits of a file descriptor in front, and the doubled and combined forms. An operator the target
+// is attached to, `>/dev/null`, `2>/dev/null` or `2>&1`, is one word on the line and redirects to that target, not to
+// the file the line names, so it reads nothing.
+var telemetryKeyFileRedirects = map[string]struct{}{
+	"<": {}, ">": {}, ">>": {}, ">|": {}, "<>": {}, "&>": {}, "&>>": {},
+}
 
 // telemetryAssignedVariable matches a shell line that assigns a variable, and returns the name.
 var telemetryAssignedVariable = regexp.MustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=`)
@@ -1282,17 +1352,104 @@ func telemetryKeyFileReadProblems(text string) []string {
 			continue
 		}
 
-		for _, read := range telemetryKeyFileReads {
-			if strings.Contains(line, read) {
-				problems = append(problems, fmt.Sprintf("line %d runs %q on a line that names the key file, or expands a variable that does: %q. The switch may only test that the file exists; anything that prints, sources or redirects it puts the Honeycomb ingest key in a log, a pane or a process's arguments (CLAUDE.md rule 3, PRD #646 decisions 2 and 5)",
-					i+1, strings.TrimSpace(read), strings.TrimSpace(line)))
-
-				break
-			}
+		if read, reads := telemetryKeyFileRead(line); reads {
+			problems = append(problems, fmt.Sprintf("line %d runs %q on a line that names the key file, or expands a variable that does: %q. The switch may only test that the file exists; anything that prints, copies, encodes or sources it puts the Honeycomb ingest key in a log, a pane or a process's arguments (CLAUDE.md rule 3, PRD #646 decisions 2 and 5)",
+				i+1, read, strings.TrimSpace(line)))
 		}
 	}
 
 	return problems
+}
+
+// telemetryKeyFileRead returns the command token or redirection of one line that reads the key file, and whether the
+// line holds one at all.
+func telemetryKeyFileRead(line string) (string, bool) {
+	for _, token := range telemetryShellWords(line) {
+		if _, ok := telemetryKeyFileRedirects[strings.TrimLeft(token, "0123456789")]; ok {
+			return token, true
+		}
+
+		if telemetryKeyFileCommand(token) {
+			return token, true
+		}
+	}
+
+	return "", false
+}
+
+// telemetryKeyFileCommand reports whether one token names a program that reads a file, as the word the shell runs:
+// its quotes and the `$(`, `(` or `{` a substitution or a group opens with are no part of the name, nor is a folder
+// before it, so `"cat"`, `$(cat` and `/bin/cat` all name cat.
+func telemetryKeyFileCommand(token string) bool {
+	name := strings.Trim(token, `"'`)
+
+	for _, prefix := range []string{"$(", "(", "{"} {
+		name = strings.TrimPrefix(name, prefix)
+	}
+
+	for _, suffix := range []string{")", "}", "`"} {
+		name = strings.TrimSuffix(name, suffix)
+	}
+
+	name = strings.Trim(strings.Trim(name, `"'`), "`")
+
+	if at := strings.LastIndexByte(name, '/'); at >= 0 {
+		name = name[at+1:]
+	}
+
+	_, reads := telemetryKeyFileReads[name]
+
+	return reads
+}
+
+// telemetryShellWords returns the words one line of a shell script holds, and the `;`, `|`, `(` and `)` that start a
+// command of their own as separate tokens: the shell splits a line on the whitespace outside the quotes and on those
+// characters. A quoted string is one word, with its quotes, and a character a backslash escapes stays in the word its
+// backslash is in, as `\ ` is. `&` is no split, so `2>&1` stays the one redirection it is.
+func telemetryShellWords(line string) []string {
+	var (
+		words []string
+		word  strings.Builder
+	)
+
+	flush := func() {
+		if word.Len() > 0 {
+			words = append(words, word.String())
+
+			word.Reset()
+		}
+	}
+
+	var quote byte
+
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '\\' && quote != '\'':
+			word.WriteByte(c)
+
+			if i+1 < len(line) {
+				i++
+				word.WriteByte(line[i])
+			}
+		case quote != 0:
+			word.WriteByte(c)
+
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+			word.WriteByte(c)
+		case c == ' ' || c == '\t' || c == ';' || c == '|' || c == '(' || c == ')':
+			flush()
+		default:
+			word.WriteByte(c)
+		}
+	}
+
+	flush()
+
+	return words
 }
 
 // telemetryExpandsVariable reports whether the line expands one of the variables, in any of the forms a shell reads
