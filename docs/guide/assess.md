@@ -241,7 +241,7 @@ priced.
   included)" for a managed database (`database.*`), a search cluster (`search.opensearch`) or a Kafka
   cluster (`messaging.kafka`). No size is guessed: give `storageGiB` and the storage is priced, and the
   note goes; `storageGiB: 0` says the resource needs none. A total counts the estimates that carry the
-  note, for instance "€587.58 per month for 8 of 13 resources (storage not included in 4 estimates)"
+  note, for instance "€587.58 per month for 8 of 11 resources (storage not included in 4 estimates)"
   (an illustration, not the sample's figure). In the JSON report the estimate carries
   `"storageNotIncluded": "boot-volume"` or `"data-storage"` (accept any other value too), and the total
   `"storageNotIncluded"` with the count; both are left out when there is nothing to say
@@ -262,7 +262,7 @@ priced.
   `no plan large enough`, `not offered in <region>` (the offering is not sold in that region), or
   `no price in <region>` / `no storage price in <region>` (the offering is sold there but the snapshot
   has no price for it). It is never priced at €0: totals add only the estimated resources and say how
-  many they cover, for instance "€587.58 per month for 8 of 13 resources". A total that covers none of
+  many they cover, for instance "€587.58 per month for 8 of 11 resources". A total that covers none of
   its resources gives no amount, only why: "none of 2 resources could be estimated (usage-priced, not
   offered in `GRA`)", each reason once, in the order above.
 
