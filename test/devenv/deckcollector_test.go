@@ -532,11 +532,10 @@ func TestLimaTemplateRunsThePerRunCollectorAsAUserService(t *testing.T) {
 	}
 
 	// The switch enables the unit through the VM user's manager, so provisioning has to write it where that
-	// manager reads a user unit: the VM user's own directory, or /etc/systemd/user, where the notifier's units
-	// live.
-	if !slices.ContainsFunc(lines, perRunCollectorWritesUserUnit) {
-		t.Errorf("%s's provisioning writes no %s into %s or %s: the unit has to be a user unit of the VM user, which is the manager the switch enables it through, and provisioning is what puts it there (PRD #646 M2.1, decision 4)",
-			limaTemplateRepoPath, deckCollectorServiceUnit, deckCollectorUserUnitDirHome, deckCollectorUserUnitDirEtc)
+	// manager reads the root-owned copy it enables: /etc/systemd/user, where the notifier's units live (issue #762).
+	for _, problem := range perRunCollectorUnitPlacementProblems(lines) {
+		t.Errorf("%s's provisioning %s, the user unit the telemetry switch enables (PRD #646 M2.1, decision 4)",
+			limaTemplateRepoPath, problem)
 	}
 
 	// The unit's EnvironmentFile= names the file provisioning writes, and that file's only variable is the local
@@ -563,6 +562,95 @@ func TestLimaTemplateRunsThePerRunCollectorAsAUserService(t *testing.T) {
 		t.Errorf("%s: the per-run resource collector's environment file %s, the one %s's EnvironmentFile= names (PRD #646 M2.1 and its Secrets section, decisions 2 and 5)",
 			limaTemplateRepoPath, problem, deckCollectorServiceUnit)
 	}
+}
+
+// TestPerRunCollectorUnitPlacementChecksBite proves the check on where provisioning writes the collector's user unit,
+// on provisioning that writes it into the VM user's own directory instead: a check that accepted either directory
+// would pass a unit the VM user, not provisioning, owns (issue #762).
+func TestPerRunCollectorUnitPlacementChecksBite(t *testing.T) {
+	t.Parallel()
+
+	// The lines dev/lima.yaml's provisioning writes the unit with: the heredoc that stages it in the step's temporary
+	// directory, the install under the name the move replaces, and the move into place.
+	goodWrite := []string{
+		`cat >"${tmp}/` + deckCollectorServiceUnit + `" <<'DECKCOLLECTORUNIT'`,
+		"[Service]",
+		"DECKCOLLECTORUNIT",
+		`install -o root -g root -m 0644 "${tmp}/` + deckCollectorServiceUnit + `" ` + deckCollectorUserUnitDirEtc + deckCollectorServiceUnit + ".new",
+		`mv -f ` + deckCollectorUserUnitDirEtc + deckCollectorServiceUnit + ".new " + deckCollectorUserUnitDirEtc + deckCollectorServiceUnit,
+	}
+
+	cases := []struct {
+		name string
+		code []string
+		want string
+	}{
+		{
+			name: "the lines the template has",
+			code: goodWrite,
+		},
+		{
+			name: "the unit is written into the VM user's own directory instead",
+			code: slices.Replace(slices.Clone(goodWrite), 3, 5,
+				`install -o root -g root -m 0644 "${tmp}/`+deckCollectorServiceUnit+`" $HOME/`+deckCollectorUserUnitDirHome+deckCollectorServiceUnit+".new",
+				`mv -f $HOME/`+deckCollectorUserUnitDirHome+deckCollectorServiceUnit+".new $HOME/"+deckCollectorUserUnitDirHome+deckCollectorServiceUnit),
+			want: "$HOME/" + deckCollectorUserUnitDirHome + deckCollectorServiceUnit,
+		},
+		{
+			name: "no line writes the unit at all",
+			code: []string{"true"},
+			want: deckCollectorUserUnitDirEtc + deckCollectorServiceUnit,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := perRunCollectorUnitPlacementProblems(tc.code)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("perRunCollectorUnitPlacementProblems reports %v for provisioning that writes the unit where the switch's manager reads it, so the check refuses a correct write", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("perRunCollectorUnitPlacementProblems holds no finding with %q for %s, so the check that rule exists for does not bite (issue #762): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// perRunCollectorUnitPlacementProblems returns what provisioning's lines are missing from writing the collector's
+// user unit where the VM user's manager reads the root-owned copy the telemetry switch enables: a command that puts it
+// at /etc/systemd/user/dot-agent-deck-collector.service, as provisioning puts the notifier's units there. The VM
+// user's own ~/.config/systemd/user is refused: a unit there is the VM user's own file, not provisioning's, so a
+// branch's edit of it changes what the VM runs without a re-provisioning, and the root-owned copy is what keeps an
+// edit of the template off the running unit (dev/lima.yaml, issue #762).
+func perRunCollectorUnitPlacementProblems(lines []string) []string {
+	want := deckCollectorUserUnitDirEtc + deckCollectorServiceUnit
+
+	var written []string
+
+	for _, line := range lines {
+		for _, words := range commandWords(line) {
+			target := commandFileTarget(words)
+			if target == want {
+				return nil
+			}
+
+			if strings.Contains(target, deckCollectorServiceUnit) {
+				written = append(written, target)
+			}
+		}
+	}
+
+	if len(written) == 0 {
+		return []string{fmt.Sprintf("writes no %s anywhere: provisioning is what puts the unit into %s, so a VM created or re-provisioned has it without a hand-written file (PRD #646 M2.1, decision 4, issue #762)",
+			deckCollectorServiceUnit, want)}
+	}
+
+	return []string{fmt.Sprintf("writes the unit to %s, not to %s: the switch enables the root-owned copy in /etc/systemd/user, the one a branch's edit of the template cannot change before the VM is provisioned again, and a unit in the VM user's own directory is the VM user's file (PRD #646 M2.1, decision 4, issue #762)",
+		strings.Join(written, ", "), want)}
 }
 
 // TestPerRunCollectorEnvFileWriteChecksBite proves the check on the line that puts the collector's environment file
@@ -1309,22 +1397,6 @@ func perRunCollectorEnvFileProblems(body string) []string {
 	}
 
 	return problems
-}
-
-// perRunCollectorWritesUserUnit reports whether one provisioning line writes the collector's unit as a systemd
-// user unit, in the VM user's own directory or in /etc/systemd/user.
-func perRunCollectorWritesUserUnit(line string) bool {
-	if !strings.Contains(line, deckCollectorServiceUnit) {
-		return false
-	}
-
-	for _, dir := range []string{deckCollectorUserUnitDirHome, deckCollectorUserUnitDirEtc} {
-		if strings.Contains(line, dir) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // perRunCollectorWritesFile reports whether one provisioning line writes the file a unit's EnvironmentFile=
