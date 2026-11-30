@@ -1,9 +1,6 @@
 package pdfreport
 
-import (
-	"fmt"
-	"testing"
-)
+import "fmt"
 
 // The escaper and the literal string form are unexported: only the writer uses
 // them, and no reporter port opens them. The black-box tests reach them through
@@ -18,21 +15,23 @@ var EscapeValue = escapeValue
 // thousandths of a point, three decimal places and never a sign.
 var Decimal = decimal
 
-// PanicInLayout makes the writer panic with value for the rest of tb's run, so a
+// PanicInLayout returns a reporter whose writer panics with value, so a
 // black-box test can put a layout panic in front of a report's public render
 // entry without an input that happens to reach one: the writer is the layout's
-// last step (report.layout calls writeFile, inside render's recovery), so Report
-// and ReportComparison are entered and the whole report laid out before the
-// panic is raised. The test checks that the entry recovers it and returns it as
-// an error, which is what PRD #584's decision 10 requires. writeFile is a package
-// variable for this.
-func PanicInLayout(tb testing.TB, value any) {
-	tb.Helper()
+// last step (Reporter.layout calls the reporter's own write field, inside
+// render's recovery), so Report and ReportComparison are entered and the whole
+// report laid out before the panic is raised. The test checks that the entry
+// recovers it and returns it as an error, which is what PRD #584's decision 10
+// requires.
+//
+// The writer is a field of the returned reporter alone, so no package state is
+// swapped: the tests that use such a reporter may run in parallel with every
+// other test of the package.
+func PanicInLayout(versionLine string, value any) *Reporter {
+	r := New(versionLine)
+	r.write = func([]*page) string { panic(value) }
 
-	previous := writeFile
-	writeFile = func([]*page) string { panic(value) }
-
-	tb.Cleanup(func() { writeFile = previous })
+	return r
 }
 
 // TextWidth is textWidth, for the tests: the width of text in the font resource
