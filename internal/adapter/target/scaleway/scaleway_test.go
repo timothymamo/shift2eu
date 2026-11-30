@@ -1242,7 +1242,7 @@ func offeringNamed(t *testing.T, cat catalog.Catalog, name string) catalog.Offer
 		}
 	}
 
-	t.Fatalf("the catalog has no offering called %s: the storage-price rule below assumes it", text.Quote(name))
+	t.Fatalf("the catalog has no offering called %s: the test that asks for it assumes the snapshot offers it", text.Quote(name))
 
 	return catalog.Offering{}
 }
