@@ -1554,6 +1554,12 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			why:    "the line only tests that the file is there and hides systemctl's output: >/dev/null and 2>&1 redirect into the null device, not into or out of the key file",
 		},
 		{
+			name:   "a redirection with a space before its null device",
+			script: keyFile + `[ -f "${key_file}" ] > /dev/null` + "\n",
+			want:   false,
+			why:    "the bare > takes the next word, /dev/null, as its target, so the line only tests the file and hides the test's own output",
+		},
+		{
 			name:   "the key file named in a comment",
 			script: "# the switch only tests /etc/shift2eu/otelcol.env\n",
 			want:   false,
