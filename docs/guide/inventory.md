@@ -853,7 +853,15 @@ the schema registry. No source or target offers `point-in-time-restore` for eith
 cluster gets no `snapshots`: MSK takes no backup of a topic's data.
 
 A Classic Load Balancer never gets `udp` or `ipv6`: its listeners are HTTP, HTTPS, TCP or SSL, and it
-has no IP address type. DocumentDB keeps backups and encryption per cluster, and AWS does not say that
+has no IP address type.
+
+No AWS load balancer gets `node-high-availability` (issue #707, decided 2026-11-30): no AWS page read
+says an Application, Network or Classic Load Balancer keeps serving through the loss of a node by
+design. An Application Load Balancer needs two or more zones, and a Network Load Balancer in several
+zones is optional; both are already what `zone-high-availability` reads. Add `node-high-availability` by
+hand when you want a target's highly available load balancer tier priced.
+
+DocumentDB keeps backups and encryption per cluster, and AWS does not say that
 an instance reports its cluster's values, so a cluster gets either capability only when every instance
 reports it.
 
@@ -1277,6 +1285,7 @@ which belong to their instance.
 | `cache.redis` (Redis cluster, Valkey) | `sharding` | always for a Redis cluster; a listed Valkey instance unless its `mode` is `CLUSTER_DISABLED` or its deprecated spelling `STANDALONE` (absent or `MODE_UNSPECIFIED` means `CLUSTER`) |
 | `cache.redis` (Redis cluster, Valkey) | `snapshots` | `persistenceConfig.mode` is `RDB` (an AOF log is not a snapshot) |
 | `network.loadbalancer` | `zone-high-availability` | always: every GCP load balancer is regional or global, and a global one counts only for its zone redundancy within a region |
+| `network.loadbalancer` | `node-high-availability` | always: Cloud Load Balancing is a distributed, managed service, not an instance or a device (see the note below the table) |
 | `network.loadbalancer` | `udp` | one of its backend services has `protocol` `UDP`, or a forwarding rule of `IPProtocol` `UDP` reaches it |
 | `network.loadbalancer` | `ipv6` | a passthrough load balancer when a forwarding rule of `ipVersion` `IPV6` names its backend service directly in `backendService` (not through a target proxy) and that backend service has `loadBalancingScheme` `EXTERNAL` or `INTERNAL`: it delivers IPv6 to dual-stack or IPv6-only backends and has no IP selection policy. A scheme alone is not enough, as a classic Application Load Balancer and a proxy Network Load Balancer are `EXTERNAL` too. A proxy-based load balancer (a URL map, a target proxy, or a backend service of scheme `EXTERNAL_MANAGED` or `INTERNAL_MANAGED`) when a forwarding rule of `ipVersion` `IPV6` reaches it **and** at least one backend service it names has `ipAddressSelectionPolicy` `IPV6_ONLY` or `PREFER_IPV6`: one IPv6 backend service is enough (say, one path of a URL map), the others may stay IPv4, so a load balancer whose main paths are IPv6 is not under-reported. An IPv6 frontend over IPv4 backends only gets none. A target pool takes IPv4 only and gets none |
 | `registry.container` | `encryption-at-rest` | always |
@@ -1287,6 +1296,15 @@ which belong to their instance.
 | `messaging.kafka` | `node-high-availability`, `zone-high-availability` | always: Google runs every cluster's brokers in three zones of its region, with the replicas spread across them |
 | `network.dns` (public managed zone) | `dnssec` | `dnssecConfig.state` is `on` or `transfer` (Google's API reference says DNSSEC is enabled in both, `transfer` being "a \"transfer\" mode"; `off` is "the zone is not signed") |
 | `network.dns` (public managed zone) | `dns-routing` | it holds a record set with a `routingPolicy` (weighted round robin, geolocation or failover, any of them with health checks) (optional call: see [GCP permissions](#gcp-permissions)) |
+
+Every load balancer gets `node-high-availability` (issue #707). Google's *Cloud Load Balancing
+overview* (<https://cloud.google.com/load-balancing/docs/load-balancing-overview>, read
+2026-11-30): "Cloud Load Balancing is a fully distributed, software-defined, managed service for all
+your traffic." and "It is not an instance-based or device-based solution, so you won't be locked into a
+physical load-balancing infrastructure or face the high availability, scale, and management challenges
+inherent in instance-based load balancers." Remove it by hand when you do not want a target's highly
+available load balancer tier, for example for a test or staging load balancer that a single-node
+target load balancer serves well enough: it then maps to the target's cheaper tier.
 
 A Kafka cluster's high availability holds only for topics with a replication factor of 2 or more, which
 no read-only call gives: remove `node-high-availability` and `zone-high-availability` by hand when your
@@ -1744,6 +1762,7 @@ holds data, and stays; so does a share of such a FileStorage account, a persiste
 | `database.mongodb` (DocumentDB) | `zone-high-availability` | `highAvailability.targetMode` is `ZoneRedundantPreferred` (a `SameZone` standby shares its primary's zone) |
 | `database.mongodb` (DocumentDB) | `read-replicas` | another cluster names it in `replicaParameters.sourceResourceId` |
 | `network.loadbalancer` (load balancer) | `zone-high-availability` | SKU `Standard`, and a frontend IP configuration, or its public IP address, in two or more zones |
+| `network.loadbalancer` (load balancer) | `node-high-availability` | the same condition: SKU `Standard` with a zone-redundant frontend (see the note below the table); never a Basic load balancer or an Application Gateway |
 | `network.loadbalancer` (load balancer) | `udp` | a load-balancing rule's protocol is `Udp`, `All` (HA ports) or `Quic` (carried over UDP) |
 | `network.loadbalancer` (load balancer) | `ipv6` | a load-balancing rule leads from an IPv6 frontend to a backend pool with an IPv6 member |
 | `network.loadbalancer` (Application Gateway) | `zone-high-availability` | it spans two or more zones |
@@ -1770,6 +1789,17 @@ A `ZoneRedundantPreferred` cluster in a region without zones falls back to the s
 credited `zone-high-availability` it does not have, as the program cannot see the region's zones:
 remove it by hand there. An Application Gateway is never `ipv6` (it supports no IPv6 backends) and
 never `udp` (it balances HTTP). A `Microsoft.FileShares` share's snapshots are not listed.
+
+A Standard load balancer with a zone-redundant frontend gets `node-high-availability` as well as
+`zone-high-availability` (issue #707). Microsoft Learn, *Reliability in Azure Load Balancer* (the
+page `azure/reliability/reliability-load-balancer`, read 2026-11-30): "A
+zone-redundant front-end IP configuration uses independent infrastructure in multiple zones to serve
+traffic simultaneously. This configuration ensures that zone failures don't affect the load balancer's
+ability to receive and distribute traffic." No page read says the same of a frontend in one zone or in
+none, of the Basic SKU, or of an Application Gateway, so none of them gets it. The program credits the
+load balancer when any one frontend is zone redundant: remove `node-high-availability` (and
+`zone-high-availability`) by hand when the frontend that serves your workload is not that one, or when
+you do not want a target's highly available load balancer tier.
 
 ## Trim what you do not want assessed
 
