@@ -6,6 +6,35 @@
           "endpoint": "127.0.0.1:4318"
         }
       }
+    },
+    "hostmetrics": {
+      "collection_interval": "60s",
+      "scrapers": {
+        "cpu": {},
+        "disk": {
+          "include": {
+            "match_type": "strict",
+            "devices": ["vda"]
+          }
+        },
+        "filesystem": {
+          "include_mount_points": {
+            "match_type": "strict",
+            "mount_points": ["/", "${env:SHIFT2EU_WORKSPACE_MOUNT}"]
+          },
+          "include_virtual_filesystems": true
+        },
+        "load": {},
+        "memory": {},
+        "network": {
+          "include": {
+            "match_type": "strict",
+            "interfaces": ["eth0"]
+          }
+        },
+        "paging": {},
+        "processes": {}
+      }
     }
   },
   "processors": {
@@ -261,6 +290,8 @@
             "delete_key(attributes, \"deck.run.uid\")",
             "delete_key(attributes, \"host.name\")",
             "delete_key(attributes, \"deployment.environment.name\")",
+            "set(attributes[\"mountpoint\"], \"workspace\") where attributes[\"mountpoint\"] != nil and attributes[\"mountpoint\"] != \"/\"",
+            "set(attributes[\"device\"], \"workspace\") where attributes[\"mountpoint\"] == \"workspace\"",
             "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
             "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
           ]
@@ -386,7 +417,7 @@
         "exporters": ["otlp_http/honeycomb"]
       },
       "metrics": {
-        "receivers": ["otlp"],
+        "receivers": ["otlp", "hostmetrics"],
         "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
         "exporters": ["otlp_http/honeycomb"]
       },
