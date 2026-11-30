@@ -24,7 +24,7 @@
     "\\bsudo\\b[^\\n]*shift2e",
     "\\$\\{?HONEYCOMB",
     "\\botelcol[^\\n;&|]*[ \\t]print-config\\b",
-    "\\bsystemctl\\b[^\\n;&|]*(\\\\\\n[^\\n;&|]*){0,8}[ \\t\\n{,]['\"\\\\]*((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"{},])",
+    "\\bsystemctl\\b[^\\n;&|]*((\\\\\\n|[<>]&|>\\||&>)[^\\n;&|]*){0,8}([ \\t\\n{,}`)]|\\$\\{[#!]?[A-Za-z0-9_@*]*(:?[-=+?]|//?[^/}\\n]*/))['\"\\\\$]*((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"{},\\\\$])",
     "systemd/+user\\b",
     "environment\\.d\\b",
     "/run/+user/+[^/\\n;&|]*/+systemd\\b",
