@@ -70,9 +70,11 @@ queue="${state_dir}/queue"
 last_slot_file="${state_dir}/last-slot"
 lock_dir="${state_dir}/lock"
 locked=0
-# delivered and queue_tmp hold the paths make_send_files makes, empty until then; the EXIT trap removes them.
+# delivered and queue_tmp hold the paths make_send_files makes, and tmp the one write_settings, rewrite_queue or
+# write_last_slot makes before its mv, each empty until then; the EXIT trap removes them.
 delivered=
 queue_tmp=
+tmp=
 
 usage() {
   echo "usage: ${me} queue pr <n> <text> | queue decision <n> <pr|issue> <text> | queue blocker <text> | queue restart-ready | resolve pr <n> | resolve decision <n> <pr|issue> | send | on | off | status | test" >&2
@@ -165,11 +167,12 @@ unlock() {
   fi
 }
 
-# cleanup removes a send's temporary files, if any are left (a signal between make_send_files and their removal),
-# then releases the lock. A file drop_entries' mv already took is missing, which rm -f ignores.
+# cleanup removes the temporary files, if any are left (a signal between a mktemp and the file's mv or removal),
+# then releases the lock. A file an mv already took is missing, which rm -f ignores.
 cleanup() {
   [ -z "${delivered}" ] || rm -f "${delivered}"
   [ -z "${queue_tmp}" ] || rm -f "${queue_tmp}"
+  [ -z "${tmp}" ] || rm -f "${tmp}"
   unlock
 }
 
@@ -258,8 +261,8 @@ replace_queue() {
 # delivered, the list of the entries that went out, and queue_tmp, the new queue drop_entries writes. A state
 # directory the sender cannot create files in (a read-only file system, wrong permissions) means no post at all,
 # so no tick posts the same digest or blocker again for that reason (issue #781); a write or mv that fails after
-# the post (a full disk) exits 1, and the next tick may post once more. When either file cannot be made it says
-# so on stderr, leaves neither behind and returns 1.
+# the post (a full disk) exits 1, and the next tick posts it again, at every tick until the write succeeds. When
+# either file cannot be made it says so on stderr, leaves neither behind and returns 1.
 make_send_files() {
   if ! delivered="$(mktemp "${state_dir}/.sent.XXXXXX")"; then
     echo "${me}: could not make a temporary file in ${state_dir}; nothing sent, the queue is kept" >&2
@@ -573,6 +576,7 @@ send_slot() {
     exit 0
   fi
   if ! printf '%s\n' "${built}" | tail -n +2 >"${delivered}"; then
+    rm -f "${delivered}" "${queue_tmp}"
     echo "${me}: could not record the sent entries in ${state_dir}" >&2
     exit 1
   fi
@@ -591,7 +595,7 @@ send_slot() {
 # nothing posted, instead of reposting the same blocker at every tick. A sent entry that cannot be recorded stops
 # the posts there; the recorded ones are still dropped. Sent entries that cannot be recorded or dropped (a write
 # or mv that fails after the post, a full disk) make the run exit 1 without the success line, and the next tick
-# may post them once more.
+# posts them again, at every tick until the write succeeds.
 send_immediate() {
   pending="$(immediate)"
   [ -n "${pending}" ] || exit 0
