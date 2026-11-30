@@ -583,6 +583,8 @@ func TestOtelcolSignatureProblemsBites(t *testing.T) {
 		})
 	}
 }
+
+// limaHereDocumentBodyThatIs returns the body of the one heredoc of dev/lima.yaml's provisioning that is want
 // byte for byte, and whether the template holds such a body.
 func limaHereDocumentBodyThatIs(t *testing.T, template, want string) bool {
 	t.Helper()
