@@ -528,6 +528,7 @@ func TestOtelcolSignatureProblemsBites(t *testing.T) {
 		name     string
 		flag     string
 		identity string
+		comment  string // a line appended to the install step's code, beside the identity the flag names
 		want     string // the part of the finding the code has to produce, and "" when it has to pass
 	}{
 		{
@@ -565,13 +566,44 @@ func TestOtelcolSignatureProblemsBites(t *testing.T) {
 			identity: workflow + "base-release.yaml",
 			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
 		},
+		{
+			name:     "the release's identity in a comment beside another identity",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			comment:  "# the release was signed by " + identity,
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "the release's identity echoed beside another identity",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			comment:  "echo \"" + identity + "\"",
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "a suffix after the pinned tag's ref",
+			flag:     "--certificate-identity",
+			identity: identity + "-rc",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
+		{
+			name:     "a suffix on the version param's closing brace",
+			flag:     "--certificate-identity",
+			identity: identity + "x",
+			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			problems := otelcolSignatureProblems(collector(tc.flag, tc.identity), "otelcolContribVersion")
+			code := collector(tc.flag, tc.identity)
+			if tc.comment != "" {
+				code += tc.comment + "\n"
+			}
+
+			problems := otelcolSignatureProblems(code, "otelcolContribVersion")
 
 			switch {
 			case tc.want == "" && len(problems) > 0:
