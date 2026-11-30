@@ -181,7 +181,7 @@ func TestEstimatePerTargetAndCategory(t *testing.T) {
 	out.WriteString("is no 3-node cluster; a cache is 6 GiB of memory per node, count 2 and `node-high-availability`,\n")
 	out.WriteString("so it is priced on the multi-node tier's per-node price, where that tier serves the cache or ties\n")
 	out.WriteString("with the base offering (Scaleway's Redis Cluster lists no `node-high-availability`: see its\n")
-	out.WriteString("SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer and a\n")
+	out.WriteString("SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer, a\n")
 	out.WriteString("container registry and a DNS zone take no size and are not priced.\n\n")
 
 	for _, target := range targets {
