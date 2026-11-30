@@ -1529,6 +1529,75 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			want:   true,
 			why:    "curl uploads the file -T names, so the key leaves the VM",
 		},
+		// The rows below are the readers a line's second simple command holds (issue #755 point 4, the reviewer's and
+		// the auditor's round 3): a line holds several commands, and the one before the separator decides nothing
+		// about the one after it.
+		{
+			name:   "a reader after a semicolon reads the variable's file",
+			script: keyFile + `echo x; cat "${key_file}"` + "\n",
+			want:   true,
+			why:    "`;` ends the echo and starts a command of its own, and that command runs cat on the key file",
+		},
+		{
+			name:   "a reader after && reads the variable's file",
+			script: keyFile + `echo x && cat "${key_file}"` + "\n",
+			want:   true,
+			why:    "`&&` joins two commands, and the second one runs cat on the key file",
+		},
+		{
+			name:   "a reader after a pipe reads the variable's file",
+			script: keyFile + `printf x | cat "${key_file}"` + "\n",
+			want:   true,
+			why:    "`|` starts a command of its own, and that command runs cat on the key file",
+		},
+		{
+			name:   "a reader after a printed message reads the variable's file",
+			script: keyFile + `echo "$key_file" >/dev/null; cat "$key_file"` + "\n",
+			want:   true,
+			why:    "the first command prints the path into the null device, and the second reads the key file itself",
+		},
+		{
+			name:   "a reader after a test joined by && reads the variable's file",
+			script: keyFile + `[ -f "${key_file}" ] && cat -e "${key_file}"` + "\n",
+			want:   true,
+			why:    "the test's -f belongs to the test, and cat's -e argument is the reader's own operand",
+		},
+		{
+			name:   "a reader after a test joined by || reads the variable's file",
+			script: keyFile + `[ -f "${key_file}" ] || cat -s "${key_file}"` + "\n",
+			want:   true,
+			why:    "`||` starts a command of its own, and cat's -s argument is the reader's own operand",
+		},
+		{
+			name:   "a tail after a test reads the variable's file",
+			script: keyFile + `[ -f "${key_file}" ] && tail -f "${key_file}"` + "\n",
+			want:   true,
+			why:    "tail's -f names a file to follow, not the test's file mode, so tail prints the key",
+		},
+		{
+			name:   "a grep after a test reads the variable's file",
+			script: keyFile + `[ -f "${key_file}" ] && grep -f "${key_file}" /dev/null` + "\n",
+			want:   true,
+			why:    "grep's -f names a pattern file to read, so the line reads the key file",
+		},
+		{
+			name:   "an unquoted command substitution reads the variable's file",
+			script: keyFile + `echo $(cat "${key_file}")` + "\n",
+			want:   true,
+			why:    "the substitution runs a command of its own, and that command runs cat on the key file",
+		},
+		{
+			name:   "a path printed into a pipe reaches a reader",
+			script: keyFile + `echo "${key_file}" | xargs cat` + "\n",
+			want:   true,
+			why:    "echo prints the path into xargs, which runs cat on it, so the key reaches the pane",
+		},
+		{
+			name:   "a printf of the path into a pipe reaches a reader",
+			script: keyFile + `printf '%s\n' "${key_file}" | xargs cat` + "\n",
+			want:   true,
+			why:    "printf prints the path into xargs, which runs cat on it, so the key reaches the pane",
+		},
 		{
 			name:   "a word that only holds a program's name as a substring",
 			script: "printf '%s\\n' \"the overhead of /etc/shift2eu/otelcol.env\"\n",
@@ -1569,6 +1638,11 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			name:   "the shape the switch has: the variable tested for its existence only",
 			script: "key_file=\"${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}\"\nif [ -f \"${key_file}\" ]; then :; fi\n",
 			why:    "the switch must be able to ask whether the file is there without being refused",
+		},
+		{
+			name:   "the shape the switch has: the test's file opened by no command after it",
+			script: keyFile + `if [ -f "${key_file}" ]; then` + "\n",
+			why:    "dev/telemetry-switch.sh:238 asks whether the file is there, and the separator after the test opens no reader",
 		},
 		{
 			name:   "a variable that holds no path to the key",
