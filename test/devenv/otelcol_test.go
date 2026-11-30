@@ -479,7 +479,9 @@ func otelcolSignatureProblems(code, versionParam string) []string {
 		problems = append(problems, "the step names no `--certificate-identity`, so a signature from any workflow of any repository verifies")
 	}
 
-	if !strings.Contains(block, identity) {
+	// The flag's own argument is the identity cosign checks, and the whole of it: a word the block merely holds - in a
+	// comment, an echo or a longer flag - verifies nothing.
+	if argument, named := otelcolCertificateIdentity(block); !named || argument != identity {
 		problems = append(problems, fmt.Sprintf("the step's `--certificate-identity` is not %q, the release workflow's file at the pinned version's tag: an identity of another workflow, another ref or another repository verifies an archive that release never built (PRD #646 decision 10, ADR 0017)", identity))
 	}
 
@@ -497,7 +499,36 @@ func otelcolSignatureProblems(code, versionParam string) []string {
 	return problems
 }
 
-// TestOtelcolSignatureProblemsBites pins that the identity check names the one workflow and the one ref the release
+// otelcolCertificateIdentity returns the argument the code gives `--certificate-identity`, with the quotes a shell
+// allows around it removed, and whether the block names the flag at all. The argument is read rather than the whole
+// block: an identity in a comment, in an echo or after a suffix names another certificate than cosign verifies, and a
+// longer flag such as `--certificate-identity-regexp` names no identity at all.
+func otelcolCertificateIdentity(block string) (string, bool) {
+	for _, prefix := range []string{"--certificate-identity=", "--certificate-identity "} {
+		at := strings.Index(block, prefix)
+		if at < 0 {
+			continue
+		}
+
+		rest := strings.TrimLeft(block[at+len(prefix):], " \t")
+
+		if rest != "" && (rest[0] == '"' || rest[0] == '\'') {
+			if end := strings.IndexByte(rest[1:], rest[0]); end >= 0 {
+				return rest[1 : 1+end], true
+			}
+
+			return rest[1:], true
+		}
+
+		if end := strings.IndexAny(rest, " \t\n\\"); end >= 0 {
+			return rest[:end], true
+		}
+
+		return rest, true
+	}
+
+	return "", false
+}
 // was signed with: a check that took any identity under the release's `.github/workflows/` folder, or a regular
 // expression in place of the identity, accepts a signature from another workflow, another ref or another repository,
 // and the archive the digest pins is then the only thing left (PRD #646 decision 10, ADR 0017).
