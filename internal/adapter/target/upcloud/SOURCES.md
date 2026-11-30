@@ -19,8 +19,10 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   Encrypted*, *Managed Load Balancer*, *Managed Valkey* and *Managed Valkey Multi-node* on 2026-11-27,
   with one page of the API reference (<https://developers.upcloud.com/1.3/17-managed-loadbalancer/>),
   all answering HTTP 200. The pages cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node*
-  were fetched the same way on 2026-11-28 (curl 8.18.0), all answering HTTP 200. No UpCloud API was
-  called, and no UpCloud account was used.
+  were fetched the same way on 2026-11-28 (curl 8.18.0), all answering HTTP 200. The DNS page cited
+  for the missing `network.dns` offering (*Left out on purpose*) was fetched the same way, as an
+  unauthenticated HTTP GET, on 2026-11-25 for PRD #581, and answered an automated client. No
+  UpCloud API was called, and no UpCloud account was used.
 - **`sourceURL`** is UpCloud's pricing page, <https://upcloud.com/pricing/>, in its EUR edition (the page's
   currency switch reads "Currently showing prices in Euros"). Every plan and storage price comes from it
   (*Prices*). `upcloud.com` answers automated clients with HTTP 403 outside `/docs/`, so the prices were

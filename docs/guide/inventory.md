@@ -869,7 +869,7 @@ reports it.
 
 The service calls above, with AWS Config's App Runner and ECR types, cover what the taxonomy
 classifies. What they list but no target can take stays `unclassified`: an RDS instance on any engine
-but PostgreSQL or MySQL (MariaDB, SQL Server, Oracle), an ElastiCache Memcached cluster, a Gateway
+but PostgreSQL, MySQL or DocumentDB (MariaDB, SQL Server, Oracle, Neptune), an ElastiCache Memcached cluster, a Gateway
 Load Balancer, an OpenSearch Service domain on Elasticsearch before 7.0 and a Route 53 private zone.
 Everything else AWS Config records (DynamoDB tables, ECS clusters and services, Kinesis streams,
 CloudFront distributions, Route 53 health checks and Resolver, and also networking and IAM resources)

@@ -359,7 +359,7 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   message naming the field by its path.
 - [x] If open questions 3 and 4 add them: an inventory listing `dnssec` or `dns-routing` is read, and an
   offering that does not list it gives fit `partial` naming it as missing.
-- [x] Inventories without `network.dns` keep their reports: in milestones 1 to 4 no existing golden file
+- [ ] Inventories without `network.dns` keep their reports: in milestones 1 to 4 no existing golden file
   of such an inventory changes (the `examples/` goldens change in milestone 1 only because a sample gains
   a `network.dns` resource); in milestones 5 and 6 such a golden may change only in its catalog line's or
   `snapshot` object's source and retrieved date, as PRD #552's same criterion says.
@@ -511,8 +511,10 @@ catalog", never worse than `unclassified`.
    UpCloud's `SOURCES.md` record, the three-target comparison fixture and its Markdown and JSON
    goldens, the README, the `CLAUDE.md` status line and `docs/architecture.md`'s global offerings.
    Milestone 5 (OVHcloud) has not landed, so this PRD stays in `prds/` and #581 open: milestone 5's PR
-   regenerates the comparison goldens (OVHcloud's DNS rows go from `none` to their fit), then moves
-   this PRD to `prds/done/` and closes #581.
+   regenerates the comparison goldens (OVHcloud's DNS rows go from `none` to their fit) and changes
+   OVHcloud's `network.dns` rows in the fits table of `test/e2e/new_categories_test.go`
+   (`newCategoryCases`), so a failing assertion there before that change is expected, not a
+   regression; then it moves this PRD to `prds/done/` and closes #581.
 
 **Pages the maintainer must save by hand** (from a logged-out browser, into a scratch directory outside
 the repository, never committed, as `internal/adapter/target/upcloud/SOURCES.md` describes), for

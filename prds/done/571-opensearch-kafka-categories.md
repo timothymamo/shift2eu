@@ -8,7 +8,7 @@ Scaleway products generally available since June 2026). Milestone 1's ADR is
 
 ## Problem
 
-PRD #552 ([prds/552-more-taxonomy-categories.md](552-more-taxonomy-categories.md)) added seven taxonomy
+PRD #552 ([prds/done/552-more-taxonomy-categories.md](552-more-taxonomy-categories.md)) added seven taxonomy
 categories ([ADR 0046](../../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md)),
 and its decided question 1 left two well-bounded candidates for a follow-up: managed OpenSearch and
 managed Kafka. Today both are `unclassified`, so fit `none` on every target, by definition:
