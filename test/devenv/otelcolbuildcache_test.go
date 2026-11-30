@@ -31,6 +31,16 @@ const (
 	otelcolGoBuildCacheUnitMode    = "0644"
 )
 
+// otelcolGoBuildCacheIdleScheduling is the service's I/O class: its five-minute du walks the whole cache and reads
+// every file in it, and an idle class keeps that read from competing with the agent runs whose disk it measures
+// (issue #771).
+const otelcolGoBuildCacheIdleScheduling = "IOSchedulingClass=idle"
+
+// otelcolGoBuildCacheUnsetLine is the line that drops the loader variables the VM user's manager environment could
+// carry into the script: the five the notifier's user service also drops (issues #754 and #771, ADR 0051). The
+// notifier drops three more of its own, its clock and zone (issue #763), which the script does not read.
+const otelcolGoBuildCacheUnsetLine = "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH"
+
 // otelcolGoBuildCacheMinuteSchedule is the other spelling of the timer's 300 s that systemd accepts, so the check
 // pins the interval rather than the key: OnUnitActiveSec=300.
 const otelcolGoBuildCacheMinuteSchedule = "OnUnitActiveSec=" + otelcolGoBuildCacheLifetime
@@ -112,6 +122,26 @@ func otelcolGoBuildCacheProblems(code, user string) []string {
 		}) {
 			add("the %s unit sets no NoNewPrivileges=yes: the script measures a directory and posts to the loopback, which needs no privilege, and the line is the one hardening a user manager applies without user namespaces - without it a setuid binary the script started keeps the privilege it gained (PRD #646 M3.2, ADR 0053)",
 				otelcolGoBuildCacheServiceUnit)
+		}
+
+		// The line the notifier's user service carries (issue #754, ADR 0051) and this one lacked: the timer runs the
+		// installed script with the VM user's manager environment, which any process running as that user can change
+		// (`systemctl --user set-environment LD_PRELOAD=...`, `import-environment`, the D-Bus tools that do the
+		// same), so a preloaded library or a redirected GCONV_PATH/LOCPATH would load inside the script (issue #771).
+		if !slices.ContainsFunc(strings.Split(service, "\n"), func(line string) bool {
+			return strings.TrimSpace(line) == otelcolGoBuildCacheUnsetLine
+		}) {
+			add("the %s unit does not carry `%s`: the timer runs the installed script with the VM user's manager environment, which any process running as that user can change (`systemctl --user set-environment LD_PRELOAD=...`, `import-environment`), so a preloaded library or a redirected GCONV_PATH/LOCPATH loads inside the script - the notifier's user service drops the same five loader variables (PRD #646 M3.2, ADR 0051, issue #771)",
+				otelcolGoBuildCacheServiceUnit, otelcolGoBuildCacheUnsetLine)
+		}
+
+		// The five-minute du reads every file of the cache: at the default class it competes with the agent runs
+		// whose disk it measures (issue #771).
+		if !slices.ContainsFunc(strings.Split(service, "\n"), func(line string) bool {
+			return strings.TrimSpace(line) == otelcolGoBuildCacheIdleScheduling
+		}) {
+			add("the %s unit names no `%s`: its du walks the whole cache every five minutes, and an idle I/O class keeps that read from competing with the agent runs whose disk it measures (PRD #646 M3.2, issue #771)",
+				otelcolGoBuildCacheServiceUnit, otelcolGoBuildCacheIdleScheduling)
 		}
 	}
 
@@ -577,53 +607,65 @@ func otelcolFlagValue(fields []string, flag, value string) bool {
 	return false
 }
 
-// otelcolGoBuildCacheBlock is the provisioning block of dev/lima.yaml that installs and enables the Go build cache's
-// size point, line for line as the template should write it, with the units' install lines as the template writes
-// the notifier's. The bite rows break it one part at a time.
-const otelcolGoBuildCacheBlock = `cat >"${tmp}/go-build-cache-size.sh" <<'GOBUILDCACHESIZESH'
-#!/bin/bash
-set -euo pipefail
+// otelcolGoBuildCacheBlock returns the provisioning block of dev/lima.yaml that installs and enables the Go build
+// cache's size point, as the template writes it: the system step's block, comments and all, from the line that
+// writes the script's heredoc through the block's last install line, and after it the user step's one line that
+// enables the timer. The bite rows break that text one part at a time.
+//
+// The block is derived from the template and never copied into a constant of its own: a copy pins a script no VM
+// runs as soon as the template's own script moves on, and every row below would then pass on text nobody installs
+// (issue #771). The derivation stops the test when either end is gone - a restructured or moved block - so the rows
+// never quietly break a shorter block than the one the VM runs.
+func otelcolGoBuildCacheBlock(t *testing.T) string {
+	t.Helper()
 
-cache="${GOCACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/go-build}"
-size=0
-if [ -d "${cache}" ]; then
-  size="$(du -sb -- "${cache}" | cut -f1)"
-fi
-now="$(date +%s%N)"
+	const (
+		opens  = `cat >"${tmp}/go-build-cache-size.sh" <<'GOBUILDCACHESIZESH'`
+		closes = `mv -f /etc/systemd/user/go-build-cache-size.timer.new /etc/systemd/user/go-build-cache-size.timer`
+		enable = "systemctl --user enable --now " + otelcolGoBuildCacheTimerUnit
+	)
 
-env -i PATH=/usr/bin:/bin LC_ALL=C curl --disable --noproxy '*' --proto =http -fsS --max-time 10 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary "{\"resourceMetrics\":[{\"scopeMetrics\":[{\"metrics\":[{\"name\":\"go.build_cache.size\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"timeUnixNano\":\"${now}\",\"asInt\":\"${size}\"}]}}]}]}]}" http://127.0.0.1:4318/v1/metrics 2>/dev/null || true
-exit 0
-GOBUILDCACHESIZESH
-cat >"${tmp}/go-build-cache-size.service" <<'GOBUILDCACHESIZESERVICE'
-[Unit]
-Description=shift2eu: measure the Go build cache's size and send it to the local Collector (PRD #646)
+	var (
+		block    []string
+		enabling []string
+	)
 
-[Service]
-Type=oneshot
-Environment=PATH=/usr/bin:/bin
-Nice=10
-NoNewPrivileges=yes
-ExecStart=/usr/local/lib/shift2eu/go-build-cache-size.sh
-GOBUILDCACHESIZESERVICE
-cat >"${tmp}/go-build-cache-size.timer" <<'GOBUILDCACHESIZETIMER'
-[Unit]
-Description=shift2eu: run the Go build cache's size point every five minutes (PRD #646)
+	for _, provision := range provisionScripts(t, readRepoFile(t, limaTemplateRepoPath)) {
+		lines := provision.script
 
-[Timer]
-OnCalendar=*:0/5
+		if block == nil {
+			for start, line := range lines {
+				if strings.TrimSpace(line) != opens {
+					continue
+				}
 
-[Install]
-WantedBy=timers.target
-GOBUILDCACHESIZETIMER
-install -o root -g root -m 0755 "${tmp}/go-build-cache-size.sh" /usr/local/lib/shift2eu/go-build-cache-size.sh.new
-mv -f /usr/local/lib/shift2eu/go-build-cache-size.sh.new /usr/local/lib/shift2eu/go-build-cache-size.sh
-install -o root -g root -m 0644 "${tmp}/go-build-cache-size.service" /etc/systemd/user/go-build-cache-size.service.new
-mv -f /etc/systemd/user/go-build-cache-size.service.new /etc/systemd/user/go-build-cache-size.service
-install -o root -g root -m 0644 "${tmp}/go-build-cache-size.timer" /etc/systemd/user/go-build-cache-size.timer.new
-mv -f /etc/systemd/user/go-build-cache-size.timer.new /etc/systemd/user/go-build-cache-size.timer
-systemctl --user daemon-reload
-systemctl --user enable --now go-build-cache-size.timer
-`
+				for end := start; end < len(lines); end++ {
+					if strings.TrimSpace(lines[end]) == closes {
+						block = lines[start : end+1]
+					}
+				}
+			}
+		}
+
+		for _, line := range lines {
+			if strings.Contains(line, enable) {
+				enabling = append(enabling, strings.TrimSpace(line))
+			}
+		}
+	}
+
+	if len(block) == 0 {
+		t.Fatalf("%s writes no block from `%s` through `%s`, so the Go build cache's size point is no longer the block these rows break (PRD #646 M3.2, issue #771)",
+			limaTemplateRepoPath, opens, closes)
+	}
+
+	if len(enabling) != 1 {
+		t.Fatalf("%s holds `%s` on %d line(s), want exactly one: these rows break the template's own line, and a second copy would be the copy that leaves the rows passing while the VM runs the other (PRD #646 M3.2, issue #771)",
+			limaTemplateRepoPath, enable, len(enabling))
+	}
+
+	return strings.Join(block, "\n") + "\n" + enabling[0] + "\n"
+}
 
 // TestOtelcolGoBuildCacheProblemsBites pins that the size point's rule bites: every part M3.2 asks for - the script
 // and the cache it measures, the one endpoint, the timeout and the tolerated failure, the payload's name, unit and
@@ -685,8 +727,8 @@ func TestOtelcolGoBuildCacheProblemsBites(t *testing.T) {
 		},
 		{
 			name: "the script reads the Collector's key file",
-			from: "size=0",
-			to:   "size=0\n. /etc/shift2eu/otelcol.env",
+			from: `size="$(du -sb`,
+			to:   ". /etc/shift2eu/otelcol.env\nsize=\"$(du -sb",
 			want: "/etc/shift2eu",
 		},
 		{
@@ -696,9 +738,10 @@ func TestOtelcolGoBuildCacheProblemsBites(t *testing.T) {
 			want: "--max-time",
 		},
 		{
+			// The du call keeps its own `|| true`: this row takes the one off the send.
 			name: "the send's failure fails the unit",
-			from: " || true",
-			to:   "",
+			from: otelcolGoBuildCacheEndpoint + " 2>/dev/null || true",
+			to:   otelcolGoBuildCacheEndpoint + " 2>/dev/null",
 			want: "tolerate a failed send",
 		},
 		{
@@ -736,6 +779,31 @@ func TestOtelcolGoBuildCacheProblemsBites(t *testing.T) {
 			from: "NoNewPrivileges=yes\n",
 			to:   "",
 			want: "NoNewPrivileges=yes",
+		},
+		{
+			// The line the notifier's user service carries (issue #754, ADR 0051).
+			name: "the service inherits the VM user manager's loader variables",
+			from: otelcolGoBuildCacheUnsetLine + "\n",
+			to:   "",
+			want: "does not carry",
+		},
+		{
+			name: "one loader variable left in",
+			from: otelcolGoBuildCacheUnsetLine,
+			to:   "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH",
+			want: "does not carry",
+		},
+		{
+			name: "the five-minute du at the default I/O class",
+			from: otelcolGoBuildCacheIdleScheduling + "\n",
+			to:   "",
+			want: otelcolGoBuildCacheIdleScheduling,
+		},
+		{
+			name: "another I/O class than idle",
+			from: otelcolGoBuildCacheIdleScheduling,
+			to:   "IOSchedulingClass=best-effort",
+			want: otelcolGoBuildCacheIdleScheduling,
 		},
 		{
 			// curl honours --disable only as its first argument (issue #743).
@@ -795,13 +863,16 @@ func TestOtelcolGoBuildCacheProblemsBites(t *testing.T) {
 		},
 	}
 
+	// The template's own block, so no row below pins a script the VM does not install.
+	template := otelcolGoBuildCacheBlock(t)
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			// The payload is a shell double-quoted string, so its JSON quotes carry the shell's backslash: the rows
 			// break the text the check reads, which unescapes that backslash before it reads the JSON.
-			block := strings.ReplaceAll(otelcolGoBuildCacheBlock, `\"`, `"`)
+			block := strings.ReplaceAll(template, `\"`, `"`)
 
 			if tc.from != "" {
 				if !strings.Contains(block, tc.from) {

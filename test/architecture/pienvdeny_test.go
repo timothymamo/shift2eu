@@ -1115,9 +1115,42 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`systemctl --user 'daemon-reload'`,
 		`systemctl --user \daemon-reload`,
 		"systemctl --user\tedit other.service",
-		// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
-		// `unset-environment` carries the verb the `set-environment` pattern names, so it is refused with it.
+		// `unset-environment` has its own rule now, so this row pins that it still refuses the verb itself: clearing a
+		// variable of the manager's environment changes what its units inherit (finding N2).
 		"systemctl --user unset-environment FOO",
+		// The spellings of the verb the pattern's `[ \t]['"\\]*` before it misses (issue #770): a brace expansion, the
+		// comma that separates a brace's words and a backslash-newline continuation all leave bash running the verb
+		// itself, since the shell removes the backslash and the newline after it before it splits the words into a
+		// command. The rows with a bare newline are accepted false refusals, pinned on purpose so that a later change
+		// sees what they cost: after a bare newline bash runs `daemon-reload` or `enable` as a command of its own, not
+		// as systemctl's verb, so no pattern has to reach them (ADR 0051, "A bare newline is a false refusal").
+		// Only the backslash-newline continuation is a real spelling of the verb.
+		"systemctl --user {set-environment,} LD_PRELOAD=/tmp/x.so",
+		"systemctl --user {--user,edit} x.service",
+		"systemctl --user {,edit} other.service",
+		"systemctl --user {,daemon-reload}",
+		"systemctl --user {link,} /tmp/foo.service",
+		"systemctl --user {enable,} /tmp/foo.service",
+		"systemctl --user \\\nedit other.service",
+		"systemctl --user\ndaemon-reload",
+		"systemctl --user \\\nlink /tmp/foo.service",
+		"systemctl --user\nenable /tmp/foo.service",
+		// The spellings a brace, a substitution or a redirection puts in front of the verb without a space (issue
+		// #770's review, round 2): bash removes the empty expansion or the `$'...'` quotes and runs the verb, and a
+		// brace's words reach it too, so a pattern anchored on the character before the verb has to reach each of
+		// them. The redirection rows also pin that the verb is refused when a stream is moved in front of it.
+		`systemctl --user ${e}edit x.service`,
+		"systemctl --user `:`edit x.service",
+		"systemctl --user $(:)edit x.service",
+		"systemctl --user $'edit' x.service",
+		"systemctl --user {{,}edit,} x.service",
+		"systemctl --user 2>&1 edit x.service",
+		"systemctl --user >&2 edit x.service",
+		"systemctl --user >|f edit x.service",
+		"systemctl --user ${x:-edit} x.service",
+		"systemctl --user ${x:=link} /tmp/x.service",
+		`systemctl --user ${e}preset-all`,
+		"systemctl --user preset\\\n x.service",
 	}
 
 	for _, command := range cases {

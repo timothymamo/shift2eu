@@ -71,20 +71,21 @@ machine_metrics_setting() {
   esac
 }
 
-# render_otelcol_config <template> <on|off> <out> writes the Collector's configuration for the setting to <out>:
-# the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
+# render_otelcol_config <name> <template> <on|off> <out> writes the Collector's configuration for the setting to
+# <out>: the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
 # that names it, the metrics pipeline's; the receiver's own settings stay, unused. It fails when off finds no
-# such line, so a template that changed shape is never installed as if the machine metrics were off. Keep it
-# identical in dev/machine-metrics.sh and dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
+# such line, so a template that changed shape is never installed as if the machine metrics were off; its one line
+# starts with <name>, the caller's, as take_otelcol_lock's does. Keep it identical in dev/machine-metrics.sh and
+# dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
 render_otelcol_config() {
-  if [ "$2" = off ]; then
-    sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$1" >"$3"
-    if cmp -s "$1" "$3"; then
-      echo "machine-metrics: $1 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
+  if [ "$3" = off ]; then
+    sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$2" >"$4"
+    if cmp -s "$2" "$4"; then
+      echo "$1: $2 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
       return 1
     fi
   else
-    cat -- "$1" >"$3"
+    cat -- "$2" >"$4"
   fi
 }
 
@@ -178,7 +179,7 @@ trap 'exit 143' TERM
 # configuration, the timer and otelcol as they were. validate runs as the VM user (the key's ${env:...}
 # reference stays unset, which validate accepts, as the telemetry switch's header says); what it prints is shown
 # only when it refuses.
-if ! render_otelcol_config "${otelcol_template}" "${want}" "${tmp}/otelcol.yaml"; then
+if ! render_otelcol_config machine-metrics "${otelcol_template}" "${want}" "${tmp}/otelcol.yaml"; then
   echo "machine-metrics: nothing was changed; the previous state keeps running" >&2
   exit 1
 fi
