@@ -32,6 +32,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -458,15 +459,173 @@ case "${template}" in
 esac
 `
 
+// notifyHeldPost is a `send` a case starts itself, so that it can stop the run with a signal while its post is in
+// flight (holdPost).
+type notifyHeldPost struct {
+	cmd     *exec.Cmd
+	release string // the file that lets the fake curl end its post
+	stdout  *bytes.Buffer
+	stderr  *bytes.Buffer
+	waited  bool // whether Wait has returned; a case that never stopped the run leaves the reaping to the cleanup
+}
+
+// holdPost starts `send` at the fixed clock with a fake curl that holds its post open, and waits, with a bound, for
+// the post to be in flight: the fake curl creates its marker file once it has the message, which is the run's own word
+// that it is inside post - with everything it makes before the post already made (make_send_files) and every path
+// after it yet to run. No process of it outlives the case: the fake curl ends as soon as the case releases it, and the
+// cleanup ends both the post and a run the case did not get to stop itself (issue #781).
+func (h *notifyHarness) holdPost(t *testing.T, now int64) *notifyHeldPost {
+	t.Helper()
+
+	started := filepath.Join(h.curlDir, "started")
+	post := &notifyHeldPost{release: filepath.Join(h.curlDir, "release")}
+
+	writeFileMode(t, filepath.Join(h.binDir, "curl"),
+		[]byte(fmt.Sprintf(notifyHeldCurlFormat, shQuote(h.curlDir), shQuote(started), shQuote(post.release))), 0o700)
+
+	post.cmd, post.stdout, post.stderr = h.command(t, now, nil, "send")
+
+	if err := post.cmd.Start(); err != nil {
+		t.Fatalf("start dev/notify.sh send: %v", err)
+	}
+
+	// Whatever the case does next, its post ends and its run is reaped: a case that fails before it stops the send
+	// itself would otherwise leave the fake curl waiting out its bound, and the run waiting for that post.
+	t.Cleanup(func() {
+		post.releasePost(t)
+
+		if post.waited {
+			return
+		}
+
+		// The case failed before it stopped the run: end the run it started, the way the case would have, so no process
+		// of the test outlives it (CLAUDE.md rule 10: only the process this test started is signalled).
+		if err := post.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("end the run of dev/notify.sh send the case left: %v", err)
+		}
+
+		if err := post.cmd.Wait(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Errorf("wait for the run of dev/notify.sh send the case left: %v", err)
+			}
+		}
+	})
+
+	awaitNotifyFile(t, started,
+		"the run never reached its post, so the case cannot stop it while the temporary files it made before the post are there")
+
+	return post
+}
+
+// stop sends SIGTERM to the run - the run's own shell, never a process group and never a process the test did not
+// start (CLAUDE.md rule 10) - releases its post, so the shell gets to run its trap as soon as the post it waits for
+// ends, and returns the status the run exited with.
+func (post *notifyHeldPost) stop(t *testing.T) int {
+	t.Helper()
+
+	if err := post.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM to the run of dev/notify.sh send: %v", err)
+	}
+
+	post.releasePost(t)
+
+	err := post.cmd.Wait()
+	post.waited = true
+
+	return exitStatusOf(t, err)
+}
+
+// releasePost lets the held fake curl end its post: the case's word that the message may go through.
+func (post *notifyHeldPost) releasePost(t *testing.T) {
+	t.Helper()
+
+	writeFileMode(t, post.release, []byte("released\n"), 0o600)
+}
+
+// output is what the run printed on both streams.
+func (post *notifyHeldPost) output() string { return post.stdout.String() + post.stderr.String() }
+
+// notifyHeldCurlFormat is the fake curl that holds a post open (holdPost): it records the call as notifyFakeCurlFormat
+// does, creates the marker file the case waits for, and then waits for the release file, in short sleeps, so the shell
+// that runs the sender waits for it - as it waits for the real curl - until the case's signal has been taken and the
+// post ends. It gives up after thirty seconds, so no run can wait forever for a case that never releases it.
+const notifyHeldCurlFormat = `#!/bin/sh
+# Records one call of curl and then holds it open: the marker file is the case's word that the post is in flight, and
+# the release file is the case's word that it may end.
+dir=%s
+started=%s
+release=%s
+n=0
+while [ -e "${dir}/argv-${n}" ]; do n=$((n + 1)); done
+{
+  for a in "$@"; do printf 'arg=%%s\n' "$a"; done
+} > "${dir}/argv-${n}" || exit 99
+cat > "${dir}/stdin-${n}" || exit 99
+: > "${started}" || exit 99
+tries=0
+while [ ! -e "${release}" ]; do
+  tries=$((tries + 1))
+  [ "${tries}" -lt 600 ] || exit 98
+  sleep 0.05
+done
+exit 0
+`
+
+// awaitNotifyFile waits, with a bound, for the file at path to appear, and fails the test when it does not, saying
+// what the case needed it for: a run's own marker file in place of a sleep long enough for the run to have got there.
+func awaitNotifyFile(t *testing.T, path, what string) {
+	t.Helper()
+
+	const bound = 10 * time.Second
+
+	deadline := time.Now().Add(bound)
+
+	for {
+		_, err := os.Stat(path)
+		if err == nil {
+			return
+		}
+
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("read %s: %v", path, err)
+		}
+
+		if !time.Now().Before(deadline) {
+			t.Fatalf("%s did not appear within %s: %s", path, bound, what)
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // sentTempFiles returns the temporary files a send makes its delivered list in, as the state directory holds them:
 // mktemp's ${state_dir}/.sent.XXXXXX leaves .sent.<six characters>, which the sender removes once it has dropped the
 // entries the list holds - on the path that exits 1 included (dev/notify.sh, send_slot and send_immediate).
 func (h *notifyHarness) sentTempFiles(t *testing.T) []string {
 	t.Helper()
 
-	paths, err := filepath.Glob(filepath.Join(h.notifyStateDir(), ".sent.*"))
+	return h.stateTempFiles(t, ".sent.*", "the temporary file a send records what it delivered in")
+}
+
+// queueTempFiles returns the temporary files a send makes the new queue in, as the state directory holds them:
+// mktemp's ${state_dir}/.queue.XXXXXX leaves .queue.<six characters>, which the sender removes once it has moved the
+// new queue over the queue - on the path that exits 1 included (dev/notify.sh, send_slot and send_immediate, or a
+// signal's cleanup).
+func (h *notifyHarness) queueTempFiles(t *testing.T) []string {
+	t.Helper()
+
+	return h.stateTempFiles(t, ".queue.*", "the temporary file a send writes the new queue in")
+}
+
+// stateTempFiles returns the files in the state directory whose name matches mktemp's pattern, what being the words
+// that name the file in a failure message.
+func (h *notifyHarness) stateTempFiles(t *testing.T, pattern, what string) []string {
+	t.Helper()
+
+	paths, err := filepath.Glob(filepath.Join(h.notifyStateDir(), pattern))
 	if err != nil {
-		t.Fatalf("list the delivered lists a send leaves in %s: %v", h.notifyStateDir(), err)
+		t.Fatalf("list %s in %s: %v", what, h.notifyStateDir(), err)
 	}
 
 	return paths
@@ -499,6 +658,18 @@ func (h *notifyHarness) env(now int64, extra map[string]string) map[string]strin
 func (h *notifyHarness) run(t *testing.T, now int64, extra map[string]string, args ...string) (string, string, error) {
 	t.Helper()
 
+	cmd, stdout, stderr := h.command(t, now, extra, args...)
+	err := cmd.Run()
+
+	return stdout.String(), stderr.String(), err
+}
+
+// command builds one run of dev/notify.sh with the harness's environment, from the harness's HOME, and its two output
+// buffers, without starting it: run starts it and waits, and a case that stops the run itself - with a signal, while
+// its post is in flight (holdPost) - starts it through Start and waits through Wait.
+func (h *notifyHarness) command(t *testing.T, now int64, extra map[string]string, args ...string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+
 	cmd := exec.Command("sh", append([]string{h.script}, args...)...)
 	cmd.Env = envList(h.env(now, extra))
 	cmd.Dir = h.home
@@ -507,9 +678,7 @@ func (h *notifyHarness) run(t *testing.T, now int64, extra map[string]string, ar
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
-
-	return stdout.String(), stderr.String(), err
+	return cmd, &stdout, &stderr
 }
 
 // enable writes the settings file with notifications on and the zone the design defaults to when tz= is absent.
@@ -3115,6 +3284,18 @@ func TestNotifySendFailsWhenItCannotRecordWhatItSent(t *testing.T) {
 					t.Errorf("dev/notify.sh send's %d. run prints %q although it could not record what it sent: a run whose entries stay queued must not report that the send went cleanly (issue #781, point 6)\noutput: %s",
 						nth, tc.success, out)
 				}
+
+				// The run's own temporary files are gone, so the state directory a run that could not record what it sent
+				// leaves holds neither the delivered list nor the new queue of a run that could not use them (issue #781).
+				if leftovers := h.sentTempFiles(t); len(leftovers) != 0 {
+					t.Errorf("dev/notify.sh send's %d. run left the temporary file(s) %v in %s after it could not record what it sent: the run removes the delivered list it made and the new queue it wrote before it exits 1, so a failing send does not fill the state directory with the files of its failed runs (issue #781)\noutput: %s",
+						nth, leftovers, h.notifyStateDir(), stdout+stderr)
+				}
+
+				if leftovers := h.queueTempFiles(t); len(leftovers) != 0 {
+					t.Errorf("dev/notify.sh send's %d. run left the temporary file(s) %v in %s after it could not record what it sent: the new queue make_send_files made before the post is removed with the delivered list, so a failing send leaves no half-written queue behind (issue #781)\noutput: %s",
+						nth, leftovers, h.notifyStateDir(), stdout+stderr)
+				}
 			}
 
 			check(tc.now, 1)
@@ -3133,6 +3314,85 @@ func TestNotifySendFailsWhenItCannotRecordWhatItSent(t *testing.T) {
 			// The next tick, with the same fault. It may post the blocker again - the failed run could not drop it - and
 			// that repost is what the exit status makes visible; what it may not do is claim the send went cleanly.
 			check(tc.again, 2)
+		})
+	}
+}
+
+// TestNotifySendRemovesItsTempFilesWhenASignalStopsIt pins what a `send` makes of a signal while its post is in
+// flight (issue #781): both paths make the two temporary files their drop needs before they post, and a run that is
+// ended while it waits for curl leaves them there unless it removes them on the way out - the state directory of a
+// run the timer stops fills with one delivered list and one new queue per signal, and the queue's lock stays behind,
+// so the next tick waits for a lock whose holder is gone. The run's EXIT trap removes the files and releases the
+// lock, and the signal's own trap makes it exit 1: a tick that did not finish is a failed tick in the timer's log,
+// and the entries it did not drop stay queued for the next one.
+func TestNotifySendRemovesItsTempFilesWhenASignalStopsIt(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// now is the tick the send runs at: one between slots, which posts the immediate entries one by one, or the
+		// 18:00 slot's, which posts the digest.
+		now int64
+	}{
+		{
+			name: "the immediate send between slots",
+			now:  notifyAt(t, notifyZone, "2026-03-30", 11, 0),
+		},
+		{
+			name: "the 18:00 slot's digest",
+			now:  notifyAt(t, notifyZone, "2026-03-30", 18, 0),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newNotifyHarness(t)
+			h.enable(t)
+			h.writeValidSecrets(t)
+			// The blocker is the entry both paths deliver - on its own between slots, and in the 18:00 slot's digest
+			// beside the PR that waits for its slot.
+			h.mustQueue(t, tc.now-3600, "blocker", "The publish fails twice")
+			h.mustQueue(t, tc.now-3540, "pr", "101", "fix the site check")
+
+			before := h.queueText(t)
+
+			// The post is in flight - the fake curl has the message and holds it - so the temporary files
+			// make_send_files made are there and every path after the post has yet to run.
+			post := h.holdPost(t, tc.now)
+
+			if status := post.stop(t); status != 1 {
+				t.Errorf("dev/notify.sh send exited %d after SIGTERM stopped it in its post, want 1: the run did not finish, so the timer's log has to show a failed tick, and its entries are still queued for the next one (issue #781)\noutput: %s",
+					status, post.output())
+			}
+
+			if leftovers := h.sentTempFiles(t); len(leftovers) != 0 {
+				t.Errorf("dev/notify.sh send left the temporary file(s) %v in %s after a signal stopped it in its post: the run removes the delivered list it made and releases the queue before it exits, so a signal does not fill the state directory with the files of the run it stopped (issue #781)\noutput: %s",
+					leftovers, h.notifyStateDir(), post.output())
+			}
+
+			if leftovers := h.queueTempFiles(t); len(leftovers) != 0 {
+				t.Errorf("dev/notify.sh send left the temporary file(s) %v in %s after a signal stopped it in its post: the new queue make_send_files made before the post is removed with the delivered list, so a signal leaves no half-written queue behind (issue #781)\noutput: %s",
+					leftovers, h.notifyStateDir(), post.output())
+			}
+
+			// The lock the run held is released too: a lock directory left behind blocks the next tick until find
+			// calls it more than five minutes old, so the entries a stopped run kept wait five minutes for a run that
+			// is gone.
+			if _, err := os.Stat(h.lockDir()); err == nil {
+				t.Errorf("dev/notify.sh send left its lock directory %s behind after a signal stopped it in its post: the run releases the lock on the way out, so the next tick does not wait for a lock whose holder is gone (issue #781)\noutput: %s",
+					h.lockDir(), post.output())
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("read the lock directory %s: %v", h.lockDir(), err)
+			}
+
+			// Nothing was dropped: the signal came before the message went through, so every entry stays queued for the
+			// tick that can finish, and the next slot's digest still holds it.
+			if diff := cmp.Diff(before, h.queueText(t)); diff != "" {
+				t.Errorf("dev/notify.sh send changed the queue although a signal stopped it in its post (-want +got):\n%s\nA run that dropped nothing keeps every entry queued, and the next tick posts it again (issue #781)",
+					diff)
+			}
 		})
 	}
 }
