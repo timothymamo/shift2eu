@@ -828,6 +828,23 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 		}
 	})
 
+	// The 3-node variant sells the base offering's node types at the Single-AZ
+	// tier's per-node price, so the two plan lists are the same table of the page
+	// read twice. Pin that they are equal, read from the real catalog: a refresh
+	// that updates one copy of the node types and not the other fails here, where
+	// two hand-written tables would have been updated together by hand too.
+	t.Run("the 3-node variant repeats the base offering's plans", func(t *testing.T) {
+		t.Parallel()
+
+		base := offeringNamed(t, cat, kafkaSingleAZ)
+		threeNodes := offeringNamed(t, cat, kafkaSingleAZThreeNodes)
+
+		if diff := cmp.Diff(base.Plans, threeNodes.Plans); diff != "" {
+			t.Errorf("plans of %s mismatch (-%s +%s):\n%s",
+				text.Quote(kafkaSingleAZThreeNodes), text.Quote(kafkaSingleAZ), text.Quote(kafkaSingleAZThreeNodes), diff)
+		}
+	})
+
 	// The plans subtest walks the plans the table names, so a plan present in the
 	// snapshot and absent here would go unnoticed: pin each offering's count too.
 	// The two dedicated generations are both in the page's Paris table at the same
@@ -2229,8 +2246,8 @@ func TestKafkaNodeHighAvailabilityEstimateThroughEmbeddedCatalog(t *testing.T) {
 			t.Errorf("For() Monthly.Exact() = %q, want %q: 3 × 110.96 EUR", got.Monthly.Exact(), want)
 		}
 
-		// The plan is the whole estimate: the resource gives no storage size and
-		// neither Kafka offering charges a fixed fee.
+		// The plan is the whole estimate: the resource gives no storage size and no
+		// Kafka offering charges a fixed fee.
 		if diff := cmp.Diff(estimate.Breakdown{Plan: got.Monthly}, got.Breakdown); diff != "" {
 			t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
 		}
