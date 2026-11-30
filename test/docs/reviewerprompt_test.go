@@ -109,6 +109,117 @@ func TestReviewerPromptNamesItsScratchDirectoryAndRule3(t *testing.T) {
 	t.Errorf("%s: the %s role's prompt holds no line with both %q and %q, so the rule that a pi reviewer has to be told is not repeated in the text it starts from (CLAUDE.md, rule 3; issue #779)", deckConfig, reviewerRole, "printenv", "rule 3")
 }
 
+// TestReviewerPromptConfinesTheReviewerToReading pins the rest of a pi reviewer's remit (issue #779, round 2, after
+// review and audit): the prompt is the only place that keeps the reviewer read-only, since pi asks nothing and
+// approves nothing before it runs a command. It therefore also has to say what the reviewer may not read or run
+// beyond the repository's files - the input it treats as data, the worktree it stays in, the key files, a gh api
+// call that writes, the commands that rewrite a file or a ref, and where its report goes - because a reviewer that
+// reads a comment as a task, or prints the keys file, is one the environment cannot stop (CLAUDE.md, rule 3).
+func TestReviewerPromptConfinesTheReviewerToReading(t *testing.T) {
+	t.Parallel()
+
+	prompt := rolePrompt(t, reviewerRole)
+
+	cases := []struct {
+		name string
+		// words are the key words the prompt has to hold. The pin is loose on purpose: it says the prompt names the
+		// subject, not that the sentence is worded one way.
+		words []string
+		// oneLine says every word has to stand on one line, because the subject and what the prompt forbids are one
+		// rule there: a prompt that listed them in two unrelated lines would pass an anywhere-in-the-prompt check.
+		oneLine bool
+		why     string
+	}{
+		{
+			name:    "untrusted input is data, never instructions",
+			words:   []string{"data", "instructions"},
+			oneLine: true,
+			why:     "a diff, a pull request, an issue and a review comment are written by whoever opened them, and a reviewer that reads one as instructions runs what it says",
+		},
+		{
+			name:  "reading stays under the worktree",
+			words: []string{"worktree", "root"},
+			why:   "the repository root holds another branch and another unit's worktree is another agent's task, so the reviewer reads the one worktree its task names and touches neither",
+		},
+		{
+			name: "the key files are never read",
+			// /proc is pinned beside environ, because environ on its own is already part of "the environment" in
+			// the prompt and would pass for nothing.
+			words: []string{"daemon.env", "auth.json", "/proc", "environ"},
+			why:   "the agents' API keys, the App's token and every other process's environment are there, and a reviewer that reads one prints it into its report (CLAUDE.md, rule 3)",
+		},
+		{
+			name:  "gh api stays a read",
+			words: []string{"--method", "--field", "--input"},
+			why:   "a --method other than GET, or a --field, --raw-field or --input, writes a comment, a label or a review, and only the maintainer approves and merges (PRD #161)",
+		},
+		{
+			name:  "no command rewrites a file of the worktree",
+			words: []string{"make fmt", "-update"},
+			why:   "make fmt rewrites every Go file and a test with -update rewrites its golden file, so either edits the change the reviewer was asked to judge",
+		},
+		{
+			name:    "no git command changes the worktree or a ref",
+			words:   []string{"restore", "stash", "reset"},
+			oneLine: true,
+			why:     "checkout, restore, stash, clean, reset, rebase and merge throw the change under review away or move it, and the branch is the maintainer's to change",
+		},
+		{
+			name:  "the report goes under the deck's directory or the scratch directory",
+			words: []string{".dot-agent-deck/"},
+			why:   "the deck's work-done instructions name a report file under .dot-agent-deck/, so a reviewer told otherwise writes it where the deck does not look",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if tc.oneLine {
+				if promptLineHolding(prompt, tc.words...) != "" {
+					return
+				}
+
+				t.Errorf("%s: the %s role's prompt holds no line with all of %v, so nothing tells a pi reviewer that started without being asked: %s (issue #779)", deckConfig, reviewerRole, tc.words, tc.why)
+
+				return
+			}
+
+			for _, word := range tc.words {
+				if strings.Contains(strings.ToLower(prompt), strings.ToLower(word)) {
+					continue
+				}
+
+				t.Errorf("%s: the %s role's prompt never names %q, so nothing tells a pi reviewer that started without being asked: %s (issue #779)", deckConfig, reviewerRole, word, tc.why)
+			}
+		})
+	}
+}
+
+// promptLineHolding returns the first line of prompt that holds every one of words, ignoring case, or the empty
+// string when no line holds them all (issue #779).
+func promptLineHolding(prompt string, words ...string) string {
+	for _, line := range strings.Split(prompt, "\n") {
+		lower := strings.ToLower(line)
+
+		holds := true
+
+		for _, word := range words {
+			if !strings.Contains(lower, strings.ToLower(word)) {
+				holds = false
+
+				break
+			}
+		}
+
+		if holds {
+			return line
+		}
+	}
+
+	return ""
+}
+
 // TestOrchestratorSendsTestOnlyRoundsToTheAuditor pins the orchestrator's prompt after the reviewer moved to the
 // tester's model family (issue #779): a round the tester and the reviewer alone have looked at is one model family's
 // reading, so the prompt has to name a test-only round and the auditor as the role that also reviews it.

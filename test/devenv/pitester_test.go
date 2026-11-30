@@ -521,6 +521,20 @@ func piTesterBasePath(t *testing.T) string {
 	return filepath.Dir(piTesterJqPath(t)) + ":/usr/local/bin:/usr/bin:/bin"
 }
 
+// piTesterForEachRole runs run once for each role the one wrapper starts (issue #779), as the subtest
+// name/role: the tester and the reviewer get the same checks, the same allow-listed environment and the same
+// refusals, so a table pins the tester's rows by running them for the reviewer too rather than repeating them. run
+// calls t.Parallel itself where it may, as the case it replaced did.
+func piTesterForEachRole(t *testing.T, name string, run func(t *testing.T, role string)) {
+	t.Helper()
+
+	for _, role := range piTesterRoles {
+		t.Run(name+"/"+role, func(t *testing.T) {
+			run(t, role)
+		})
+	}
+}
+
 // runPiTester runs the wrapper as the tester (issue #779): the role word first and then args, under sh, from dir -
 // the directory pi starts in, where it loads the project - under env alone, so no variable of the machine the test
 // runs on reaches it.
@@ -777,10 +791,12 @@ func TestPiTesterHandsNodeAnAllowListedEnvironment(t *testing.T) {
 
 // TestPiTesterRefusesAPathWithAnEmptyOrRelativeEntry pins the audit's finding N-1 (issue #662): the wrapper copies
 // PATH as it is, and an empty entry or a relative one is the working directory, which is the unit's folder. A
-// command the wrapper or pi looks up then runs one from the folder the tester reads tasks from, whatever the VM's
-// own PATH holds, so the wrapper refuses such a PATH before pi or node starts instead of running with it.
+// command the wrapper or pi looks up then runs one from the folder the agent reads tasks from, whatever the VM's
+// own PATH holds, so the wrapper refuses such a PATH before pi or node starts instead of running with it. The path
+// check comes before anything that looks the role up, so both roles the one wrapper starts are refused alike
+// (issue #779), and each case runs as each of them.
 //
-// Each case's PATH keeps the fake tools' directory, so the wrapper would find jq, node and pi and start the tester
+// Each case's PATH keeps the fake tools' directory, so the wrapper would find jq, node and pi and start pi
 // without the refusal: finding them is what makes a missing refusal visible, rather than a run that stops on a
 // tool it could not find.
 func TestPiTesterRefusesAPathWithAnEmptyOrRelativeEntry(t *testing.T) {
@@ -802,7 +818,7 @@ func TestPiTesterRefusesAPathWithAnEmptyOrRelativeEntry(t *testing.T) {
 	base := piTesterBasePath(t)
 
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		piTesterForEachRole(t, tc.name, func(t *testing.T, role string) {
 			t.Parallel()
 
 			root := t.TempDir()
@@ -830,10 +846,10 @@ func TestPiTesterRefusesAPathWithAnEmptyOrRelativeEntry(t *testing.T) {
 			env := piTesterEnv(binDir, homeDir, base)
 			env["PATH"] = tc.path(binDir, base)
 
-			stdout, stderr, err := runPiTester(t, installed.script, project, piTesterArgs, env)
+			stdout, stderr, err := runPiTesterAs(t, installed.script, role, project, piTesterArgs, env)
 
 			if err == nil {
-				t.Fatalf("the wrapper exited 0 with PATH %q, which holds an entry the shell resolves to the working directory: a command it starts is then one from the unit's folder, so pi must not start and node must not run (issue #662)\nstdout: %s\nstderr: %s", env["PATH"], stdout, stderr)
+				t.Fatalf("the wrapper exited 0 as the %s role with PATH %q, which holds an entry the shell resolves to the working directory: a command it starts is then one from the unit's folder, so pi must not start and node must not run (issue #662, issue #779)\nstdout: %s\nstderr: %s", role, env["PATH"], stdout, stderr)
 			}
 
 			if !strings.Contains(stderr, "PATH") {
@@ -841,11 +857,11 @@ func TestPiTesterRefusesAPathWithAnEmptyOrRelativeEntry(t *testing.T) {
 			}
 
 			if _, statErr := os.Stat(record); statErr == nil {
-				t.Errorf("the wrapper started pi with PATH %q: the refusal is meant to stop the tester before pi runs, since pi's own bash tool would find the folder's commands on such a PATH (issue #662)\nstdout: %s\nstderr: %s", env["PATH"], stdout, stderr)
+				t.Errorf("the wrapper started pi as the %s role with PATH %q: the refusal is meant to stop it before pi runs, since pi's own bash tool would find the folder's commands on such a PATH (issue #662, issue #779)\nstdout: %s\nstderr: %s", role, env["PATH"], stdout, stderr)
 			}
 
 			if _, statErr := os.Stat(piTesterNodeRecord(record)); statErr == nil {
-				t.Errorf("the wrapper ran node with PATH %q: node loads the env-printing refusal, and a command found in the unit's folder is no part of that load (issue #662)\nstdout: %s\nstderr: %s", env["PATH"], stdout, stderr)
+				t.Errorf("the wrapper ran node as the %s role with PATH %q: node loads the env-printing refusal, and a command found in the unit's folder is no part of that load (issue #662, issue #779)\nstdout: %s\nstderr: %s", role, env["PATH"], stdout, stderr)
 			}
 
 			assertNoSecrets(t, "the wrapper's stdout", stdout, piTesterSecrets())
@@ -1341,19 +1357,14 @@ var deckCommandLine = deckRoleSettingLine("command")
 // deckAgentLine matches the agent line of a role block of the deck's configuration, and the agent it names.
 var deckAgentLine = deckRoleSettingLine("agent")
 
-// piTesterRoleSkillDir is the skill directory a role's command may name in an --skill of its own after the flags:
-// the wrapper already passes the unit folder's whole .claude/skills by --skill, so a command need not repeat one, and
-// a role's own --skill, when the deck's command carries one, names that role's skill (issue #779).
-var piTesterRoleSkillDir = map[string]string{
-	deckTesterRole:   "go-tdd",
-	deckReviewerRole: "review-change",
-}
-
 // TestPiTesterCommandRunsTheLaunchWrapper pins the wiring for both roles the wrapper starts (issue #691, issue #779):
 // the deck's tester and reviewer roles run the installed wrapper by its absolute, root-owned path, never the unit
 // folder's copy, or a branch could weaken what it checks before it starts (issue #662, issue #692); the wrapper's
-// first argument is the role word, then the same provider, model and thinking flags for both, and the role's agent
-// line names the agent the deck cannot see behind that launcher (issue #691).
+// first argument is the role word, then the same provider, model and thinking flags for both, and nothing else - the
+// whole word list is compared - and the role's agent line names the agent the deck cannot see behind that launcher
+// (issue #691). A command that adds an argument of its own is no small matter: a trailing `--skill /tmp/x/.claude/
+// skills/review-change` passed a pin that allowed an `--skill` after the flags, and the wrapper then reads that path
+// as one of its own (issue #779).
 func TestPiTesterCommandRunsTheLaunchWrapper(t *testing.T) {
 	t.Parallel()
 
@@ -1362,30 +1373,15 @@ func TestPiTesterCommandRunsTheLaunchWrapper(t *testing.T) {
 			t.Parallel()
 
 			command := deckRoleSetting(t, role, deckCommandLine)
-			words := strings.Fields(command)
 
-			// A role's own --skill, when the command passes one, follows the flags: the wrapper names the whole skills
-			// directory itself, so this is the only argument either command may add (issue #779).
-			base, skill := words, []string(nil)
-
-			if at := slices.Index(words, "--skill"); at >= 0 {
-				base, skill = words[:at], words[at:]
-			}
-
+			// The whole word list, word for word: the wrapper passes the unit folder's whole .claude/skills itself, so
+			// a command needs no --skill of its own, and any argument after the flags is one the wrapper reads as its
+			// own (issue #779).
 			want := append([]string{piTesterInstalledScript, role}, piTesterArgs...)
 
-			if diff := cmp.Diff(want, base); diff != "" {
+			if diff := cmp.Diff(want, strings.Fields(command)); diff != "" {
 				t.Errorf("%s: the %s role's command is %q, want it to start with the installed wrapper %s and the role word %q, then pass it %v: a command starting anywhere else runs a copy the unit folder can change, and the wrapper is what keeps the pane's environment to its own credential and stops it when the env-printing refusal cannot be loaded (issue #779, -want +got):\n%s",
 					deckConfigPath, role, command, piTesterInstalledScript, role, piTesterArgs, diff)
-			}
-
-			if skill != nil {
-				wantSkill := filepath.Join(".claude", "skills", piTesterRoleSkillDir[role])
-
-				if len(skill) != 2 || !strings.HasSuffix(skill[1], wantSkill) {
-					t.Errorf("%s: the %s role's command passes %v, want a --skill whose value names %s or no --skill at all: the wrapper loads the unit folder's skills itself, so an --skill of the command names the one skill of the role it adds to that (issue #779)",
-						deckConfigPath, role, skill, wantSkill)
-				}
 			}
 
 			if agent := deckRoleSetting(t, role, deckAgentLine); agent != deckTesterAgent {
@@ -1557,7 +1553,8 @@ const piTesterDroppedArgumentNotice = "pi-tester: argument %s dropped: the teste
 // still passes: `--approve` and `-a` are dropped, each with one line on stderr, and pi starts without them, since
 // either would undo `--no-approve` (pi keeps the last) and a trusted .pi/settings.json can run commands the
 // env-printing refusal never sees. The argument is dropped wherever it stands, also after a `--`, and every other
-// spelling reaches pi unchanged.
+// spelling reaches pi unchanged. Both roles the one wrapper starts go through the same table (issue #779): the
+// wrapper drops these arguments before it looks at anything the role changes.
 func TestPiTesterDropsTheApproveArguments(t *testing.T) {
 	t.Parallel()
 
@@ -1584,7 +1581,7 @@ func TestPiTesterDropsTheApproveArguments(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		piTesterForEachRole(t, tc.name, func(t *testing.T, role string) {
 			t.Parallel()
 
 			root := t.TempDir()
@@ -1610,10 +1607,10 @@ func TestPiTesterDropsTheApproveArguments(t *testing.T) {
 				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
 				piFile{present: true, content: readRepoFile(t, denyListFile)})
 
-			stdout, stderr, err := runPiTester(t, installed.script, project, tc.args, piTesterEnv(binDir, homeDir, piTesterBasePath(t)))
+			stdout, stderr, err := runPiTesterAs(t, installed.script, role, project, tc.args, piTesterEnv(binDir, homeDir, piTesterBasePath(t)))
 			if err != nil {
-				t.Fatalf("the wrapper exited non-zero with %v: a unit whose command still passes --approve must keep a working tester, so the wrapper drops the argument and starts pi (issue #702): %v\nstdout: %s\nstderr: %s",
-					tc.args, err, stdout, stderr)
+				t.Fatalf("the wrapper exited non-zero as the %s role with %v: a unit whose command still passes --approve must keep a working agent, so the wrapper drops the argument and starts pi (issue #702, issue #779): %v\nstdout: %s\nstderr: %s",
+					role, tc.args, err, stdout, stderr)
 			}
 
 			got := readPiRecord(t, record)
@@ -1625,8 +1622,8 @@ func TestPiTesterDropsTheApproveArguments(t *testing.T) {
 			lines := piTesterOutputLines(stderr)
 
 			if len(lines) != len(tc.dropped) {
-				t.Fatalf("the wrapper printed %d line(s) on stderr with %v, want one per dropped argument (%d): a unit whose tester command still passes --approve is told once, and a run with nothing to drop prints nothing (issue #702): %q",
-					len(lines), tc.args, len(tc.dropped), lines)
+				t.Fatalf("the wrapper printed %d line(s) on stderr as the %s role with %v, want one per dropped argument (%d): a unit whose command still passes --approve is told once, and a run with nothing to drop prints nothing (issue #702, issue #779): %q",
+					len(lines), role, tc.args, len(tc.dropped), lines)
 			}
 
 			for i, arg := range tc.dropped {
@@ -1720,8 +1717,9 @@ func TestPiTesterDropsTheAgentDirArguments(t *testing.T) {
 }
 
 // piTesterAssertDropsThePinnedFlag runs the shapes a flag the wrapper decides itself comes in against the wrapper,
-// once for each of piTesterSessionDirFlag and piTesterAgentDirFlag: the shared table is the point, since a pinned
-// flag is dropped the same way whatever pi reads it for.
+// once for each of piTesterSessionDirFlag and piTesterAgentDirFlag and, inside that, once for each role the wrapper
+// starts (issue #779): the shared table is the point, since a pinned flag is dropped the same way whatever pi reads
+// it for and whichever role asked for the pane - the wrapper drops it before it looks at anything the role changes.
 func piTesterAssertDropsThePinnedFlag(t *testing.T, flag piTesterPinnedFlag) {
 	t.Helper()
 
@@ -1808,10 +1806,10 @@ func piTesterAssertDropsThePinnedFlag(t *testing.T, flag piTesterPinnedFlag) {
 	}
 
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		piTesterForEachRole(t, tc.name, func(t *testing.T, role string) {
 			t.Parallel()
 
-			run := piTesterRunDropCase(t, "a "+flag.name+" of the deck's command", tc.args)
+			run := piTesterRunDropCase(t, role, "a "+flag.name+" of the deck's command", tc.args)
 
 			if diff := cmp.Diff(run.wantArgv(t, tc.passed), run.argv); diff != "" {
 				t.Errorf("pi's argv is not the wrapper's start with exactly the arguments that are not %s, unchanged and in their order: %s (-want +got):\n%s", flag.name, flag.pinned, diff)
@@ -1832,8 +1830,8 @@ func piTesterAssertDropsThePinnedFlag(t *testing.T, flag piTesterPinnedFlag) {
 			}
 
 			if len(run.lines) != tc.dropped {
-				t.Fatalf("the wrapper printed %d line(s) on stderr with %v, want one per dropped %s (%d): the maintainer is told what the wrapper overruled, and a run with nothing to drop prints nothing (issue #717, issue #732): %q",
-					len(run.lines), tc.args, flag.name, tc.dropped, run.lines)
+				t.Fatalf("the wrapper printed %d line(s) on stderr as the %s role with %v, want one per dropped %s (%d): the maintainer is told what the wrapper overruled, and a run with nothing to drop prints nothing (issue #717, issue #732, issue #779): %q",
+					len(run.lines), role, tc.args, flag.name, tc.dropped, run.lines)
 			}
 
 			for i, line := range run.lines {
@@ -1876,9 +1874,9 @@ func (run piTesterDropRun) wantArgv(t *testing.T, passed []string) []string {
 
 // piTesterRunDropCase lays out the fixture every case against the wrapper's dropped arguments needs - the fake pi
 // and the record it writes, the deck's extension under HOME, the installed layout and the project's copies, and the
-// environment with an invented PI_CODING_AGENT_DIR - and runs the wrapper with args. what names the shape of the case
-// for the failure message of a wrapper that refuses the run instead of dropping the word.
-func piTesterRunDropCase(t *testing.T, what string, args []string) piTesterDropRun {
+// environment with an invented PI_CODING_AGENT_DIR - and runs the wrapper as role with args. what names the shape of
+// the case for the failure message of a wrapper that refuses the run instead of dropping the word.
+func piTesterRunDropCase(t *testing.T, role, what string, args []string) piTesterDropRun {
 	t.Helper()
 
 	root := t.TempDir()
@@ -1910,10 +1908,10 @@ func piTesterRunDropCase(t *testing.T, what string, args []string) piTesterDropR
 	// nor this variable reaches pi.
 	env["PI_CODING_AGENT_DIR"] = piTesterAgentDirEnvValue
 
-	stdout, stderr, err := runPiTester(t, installed.script, project, args, env)
+	stdout, stderr, err := runPiTesterAs(t, installed.script, role, project, args, env)
 	if err != nil {
-		t.Fatalf("the wrapper exited non-zero with %v: %s is dropped with a line, not a refusal, so the tester keeps starting (issue #717, issue #732): %v\nstdout: %s\nstderr: %s",
-			args, what, err, stdout, stderr)
+		t.Fatalf("the wrapper exited non-zero as the %s role with %v: %s is dropped with a line, not a refusal, so the pane keeps starting (issue #717, issue #732, issue #779): %v\nstdout: %s\nstderr: %s",
+			role, args, what, err, stdout, stderr)
 	}
 
 	got := readPiRecord(t, record)
@@ -1966,7 +1964,7 @@ func TestPiTesterDropsAPinnedFlagGivenAsTheOtherOnesValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			run := piTesterRunDropCase(t, "a pinned flag given as the other one's value", tc.args)
+			run := piTesterRunDropCase(t, deckTesterRole, "a pinned flag given as the other one's value", tc.args)
 
 			if diff := cmp.Diff(run.wantArgv(t, tc.passed), run.argv); diff != "" {
 				t.Errorf("pi's argv is not the wrapper's start with the words the wrapper kept right after it: the flag it recognised is dropped with its value, and the word meant as that value reaches pi as an argument (issue #732) (-want +got):\n%s", diff)
@@ -2972,11 +2970,42 @@ func TestPiTesterServesBothRolesTheSame(t *testing.T) {
 	}
 }
 
+// piTesterStderrPrefix starts every line the wrapper prints on stderr. A test that asks whether a line names a
+// subject has to read past it: the prefix holds the word `tester`, so that word alone says nothing about the
+// message, and an assertion on it passed for every refusal the wrapper has (issue #779).
+const piTesterStderrPrefix = "pi-tester:"
+
+// piTesterStderrText returns stderr with piTesterStderrPrefix taken off every line, so a case can ask what the
+// wrapper's message says and not what the name of the program that printed it is (issue #779).
+func piTesterStderrText(stderr string) string {
+	lines := strings.Split(stderr, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimPrefix(line, piTesterStderrPrefix)
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// piTesterNamesBothRolesInOneLine reports whether one line of stderr, read past piTesterStderrPrefix, names both
+// roles the wrapper starts: the refusal has to tell a maintainer which two words the first argument may be, and one
+// line is where it does it (issue #779).
+func piTesterNamesBothRolesInOneLine(stderr string) bool {
+	for _, line := range strings.Split(piTesterStderrText(stderr), "\n") {
+		if strings.Contains(line, deckTesterRole) && strings.Contains(line, deckReviewerRole) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // TestPiTesterRefusesAnUnknownRole pins issue #779's first check: the wrapper's first argument names the role it
 // starts, and a word that names neither the tester nor the reviewer - no word at all, an empty one, another role of
 // the deck, a capitalised spelling, or a flag where the role belongs - stops the wrapper with a non-zero exit and a
-// line on stderr naming the two roles it serves, before pi starts. The installed files are the repository's copies
-// and the project is whole, so a wrapper that ignored the role would start pi and pass this test's cases.
+// line on stderr naming the two roles it serves, before pi starts. The line is read without piTesterStderrPrefix:
+// the prefix holds the word `tester` itself, so an assertion on the whole line passed for any message at all, and
+// what it has to pin is that one line names both role words (issue #779). The installed files are the repository's
+// copies and the project is whole, so a wrapper that ignored the role would start pi and pass this test's cases.
 func TestPiTesterRefusesAnUnknownRole(t *testing.T) {
 	t.Parallel()
 
@@ -3031,10 +3060,12 @@ func TestPiTesterRefusesAnUnknownRole(t *testing.T) {
 					tc.args, stdout, stderr)
 			}
 
-			for _, role := range piTesterRoles {
-				if !strings.Contains(stderr, role) {
-					t.Errorf("the wrapper's stderr does not name %q, one of the two roles it serves: the line has to tell a maintainer which words the first argument may be (issue #779): %s", role, stderr)
-				}
+			// The refusal names both role words in one line, read past the wrapper's own prefix: the line exists to
+			// tell a maintainer which two words the first argument may be, and `tester` from the prefix would satisfy
+			// an assertion that never looked further (issue #779).
+			if !piTesterNamesBothRolesInOneLine(stderr) {
+				t.Errorf("no line of the wrapper's stderr names both %q and %q once piTesterStderrPrefix is taken off, so the line does not tell a maintainer which words the first argument may be: a check on the prefixed line passed for every refusal, since the prefix holds the word %q itself (issue #779): %s",
+					deckTesterRole, deckReviewerRole, deckTesterRole, stderr)
 			}
 
 			assertNoSecrets(t, "the wrapper's stdout", stdout, piTesterSecrets())
