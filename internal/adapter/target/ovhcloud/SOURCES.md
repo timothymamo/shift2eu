@@ -189,20 +189,10 @@ read on 2026-11-13, or on 2026-11-14 where a section says so (issue #219). "The 
   page says the figure is per node (OpenSearch Gen 3) none is recorded: each offering's section says
   which. **One rule for both products' Gen 3 plans (issue #698, decision D2 kept):** a plan above one
   node records the "Usable storage" lower bound as its per-node included storage only where an OVHcloud
-  source states that the range is per node, and records none otherwise. The prices page decides
-  neither product: its OpenSearch and Kafka tables have the same header ("Service information |
-  Information per node | Total price", with "Usable storage" under "Service information") and the same
-  range pattern on every tier (OpenSearch `B3-8` "From 80 GiB to 400 GiB" at 1, 3 and 6 nodes). Kafka's
-  per-node reading rests on the Analytics pricing guide's Kafka example, "| Kafka | Production | B3-8 |
-  320 GB | 180 GB |", billed "180 GB × 30 days × 24 hours × 3 nodes", so Kafka Gen 3 records the lower
-  bound per node. The guide gives OpenSearch no example (its examples are Kafka, Kafka Connect and
-  ClickHouse; read 2026-11-29 in `ovh/ovhcloud-docs` `develop` at ff5c06a8, `pricing.mdx` unchanged
-  since 2026-11-05), the OpenSearch capabilities page says nothing on storage ("Business/Production: 3
-  nodes"), the Analytics troubleshooting page's "Analytics services include storage within each node
-  flavor" is generic to every engine and does not say the page's range is per node, and the OpenSearch
-  product page's Production card ("7 GB RAM per node | 240 GB storage") is the Gen 2 `Business DB1-7`
-  cluster total. So the 3-node OpenSearch Gen 3 plans record none until a source states the figure per
-  node, and a catalog refresh re-checks the guide.
+  source states that the range is per node, and records none otherwise. Such a source exists for Kafka
+  (the Analytics pricing guide's Kafka example), so Kafka Gen 3 records the lower bound per node; none
+  exists for OpenSearch, so its 3-node Gen 3 plans record none. The evidence is in *Left out on purpose*
+  (OpenSearch Gen 3 included storage at 3 nodes, "Why Kafka differs").
 - **Not priced.** Load Balancer and Managed Private Registry are sold by size or plan (S, M, L, XL;
   Small, Medium, Large), which no inventory field records, so their offerings carry no plan, storage
   price or fixed fee, and an estimate reports them "not priced" (PRD #552, decided question 6). The
@@ -445,7 +435,7 @@ Analytics pricing guide), the regions page and the prices page.
   term.
 
 - **Prices** (prices page, *Analytics*, table "Business/Production Plan - Analytics with Kafka", read 2026-11-27, each price read per region from the page's embedded data, never from the table's default "All regions" view, which can show an Asia-Pacific price). Plans: the Gen 2 Business flavours (DB1), priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 Production flavours (B3), in all five 1-AZ regions at one price; the table says "Gen 2 instances will still be available under our Essential/Business/Enterprise plans". vCPU ("vCore") and memory are per node, under the page's "Information per node". The plan's price is the page's "Price(excl. VAT/hour/node)" × 730 (the data's `per-node` price), so an estimate multiplies it by the resource's count, its brokers (ADR 0025); the tier runs 3 nodes, and the page's total is the per-node price × 3 in every row. No price needed rounding. Kafka sells no B3-64 or larger flavour.
-- **Included storage, per node** (PRD #571 milestone 5, decision D2): Gen 3 is the lower bound of the page's "Usable storage" range, which is **per node**: the Analytics pricing guide's example "| Kafka | Production | B3-8 | 320 GB | 180 GB |" (base and additional storage) bills the additional storage as "180 GB × 30 days × 24 hours × 3 nodes", and the same B3 flavour has the same range on the 3- and 6-node plans. This example, not the prices page, is what makes the reading per node: OpenSearch's tables share the column and the range pattern, but the guide gives OpenSearch no example, so its 3-node Gen 3 plans record none (*Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; issue #698). Gen 2 is **derived**: the page's lower bound is the cluster's total (DB1-7: 960 GiB at 3 nodes, 1.875 TiB = 1920 GiB at 6 nodes, both 320 GiB × nodes), so the snapshot records the lower bound ÷ 3. No page states the Gen 2 figure per node; the division rests on that pattern alone. TiB × 1024.
+- **Included storage, per node** (PRD #571 milestone 5, decision D2): Gen 3 is the lower bound of the page's "Usable storage" range, which is **per node**: the Analytics pricing guide's example "| Kafka | Production | B3-8 | 320 GB | 180 GB |" (base and additional storage) bills the additional storage as "180 GB × 30 days × 24 hours × 3 nodes", and the same B3 flavour has the same range on the 3- and 6-node plans. This example, not the prices page, is what makes the reading per node (*Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; evidence in *Left out on purpose*, "Why Kafka differs"; issue #698). Gen 2 is **derived**: the page's lower bound is the cluster's total (DB1-7: 960 GiB at 3 nodes, 1.875 TiB = 1920 GiB at 6 nodes, both 320 GiB × nodes), so the snapshot records the lower bound ÷ 3. No page states the Gen 2 figure per node; the division rests on that pattern alone. TiB × 1024.
 
 | Plan | vCPU | Memory | Usable storage on the page | Included GiB per node | EUR/hour per node | EUR/hour total (3 nodes) | EUR/month per node (× 730) | Price regions |
 |---|---|---|---|---|---|---|---|---|
@@ -556,7 +546,7 @@ Analytics pricing guide), the regions page and the prices page.
   second (Analytics pricing guide), with no minimum term.
 
 - **Prices** (prices page, *Analytics*, table "Essential/Discovery Plan - Analytics with OpenSearch", read 2026-11-27, each price read per region from the page's embedded data: the table's default "All regions" view shows "€0.074788" for `Discovery B3-4`, the Asia-Pacific price, against the EU 0.0903). Plans: the Gen 2 Essential flavours (DB1), priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 Discovery flavours (B3), in all five 1-AZ regions at one price. vCPU ("vCore") and memory per node; the plan's price is the page's "Price(excl. VAT/hour/node)" × 730 (ADR 0025); the tier runs 1 node, and the total equals the per-node price. No price needed rounding.
-- **Included storage, per node** (PRD #571 milestone 5, decision D2): the lower bound of the page's "Usable storage" range, for both generations. At 1 node the cluster's total and the node's are the same figure, so whether the lower bound is per node or per cluster does not matter here. For Gen 2 the 3- and 6-node tiers show that the lower bound is the cluster total (DB1-7 is 80, 240 and 480 GiB at 1, 3 and 6 nodes). For Gen 3 (Discovery) the same argument holds at one node, and the product page's Discovery card says "1 node included … 40 GB storage", `Discovery B3-4`'s lower bound. The 3-node Gen 3 plans (*Analytics for OpenSearch Multi-node* and its *3-AZ* form) are another matter: there the per-node reading of the same range is an inference no OpenSearch page states, so they record none (*Left out on purpose*). Kafka Gen 3 differs only because the Analytics pricing guide's Kafka example bills its storage per node; the guide gives OpenSearch no example (*Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; issue #698).
+- **Included storage, per node** (PRD #571 milestone 5, decision D2): the lower bound of the page's "Usable storage" range, for both generations. At 1 node the cluster's total and the node's are the same figure, so whether the lower bound is per node or per cluster does not matter here. For Gen 2 the 3- and 6-node tiers show that the lower bound is the cluster total (DB1-7 is 80, 240 and 480 GiB at 1, 3 and 6 nodes). For Gen 3 (Discovery) the same argument holds at one node, and the product page's Discovery card says "1 node included … 40 GB storage", `Discovery B3-4`'s lower bound. The 3-node Gen 3 plans (*Analytics for OpenSearch Multi-node* and its *3-AZ* form) record none (*Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; evidence and why Kafka differs in *Left out on purpose*; issue #698).
 
 | Plan | vCPU | Memory | Usable storage on the page | Included GiB per node | EUR/hour per node | EUR/month per node (× 730) | Price regions |
 |---|---|---|---|---|---|---|---|
@@ -608,7 +598,7 @@ the prices page.
   this snapshot does not record.
 
 - **Prices** (prices page, *Analytics*, table "Business/Production Plan - Analytics with OpenSearch", read 2026-11-27, per region from the embedded data). Plans: the Gen 2 Business flavours, priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 Production flavours, in all five 1-AZ regions at one price. vCPU and memory per node; the plan's price is the page's price per node × 730 (ADR 0025); the tier runs 3 nodes, and the total is the per-node price × 3 in every row. No price needed rounding.
-- **Included storage, per node:** Gen 2 is **derived**, the page's lower bound (the cluster's total) ÷ 3, as for *Analytics for Kafka*'s Gen 2 flavours: no page states the per-node figure. Gen 3 records none: at 3 nodes, reading the range as per node is an inference no OpenSearch page states (*Left out on purpose*, OpenSearch Gen 3 included storage). *Analytics for Kafka*'s Production B3 flavours show the same column and range pattern and do record the lower bound, because the Analytics pricing guide's Kafka example bills storage "× 3 nodes"; the guide has no OpenSearch example, the OpenSearch capabilities page says nothing on storage, and the product page's Production card is a Gen 2 cluster total (*Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; issue #698).
+- **Included storage, per node:** Gen 2 is **derived**, the page's lower bound (the cluster's total) ÷ 3, as for *Analytics for Kafka*'s Gen 2 flavours: no page states the per-node figure. Gen 3 records none: at 3 nodes, no OpenSearch source states the range per node (*Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; evidence and why Kafka differs in *Left out on purpose*, OpenSearch Gen 3 included storage at 3 nodes; issue #698).
 
 | Plan | vCPU | Memory | Usable storage on the page | Included GiB per node | EUR/hour per node | EUR/hour total (3 nodes) | EUR/month per node (× 730) | Price regions |
 |---|---|---|---|---|---|---|---|---|
@@ -653,7 +643,7 @@ the prices page.
   prices the Production flavours there (`EU-WEST-PAR`, `EU-SOUTH-MIL`).
 - **Fixed node count:** exactly 3 nodes, as for *Analytics for OpenSearch Multi-node*.
 
-- **Prices** (prices page, *Analytics*, table "Business/Production Plan - Analytics with OpenSearch", read per region from the embedded data for `EU-WEST-PAR` and `EU-SOUTH-MIL`, the same in both, read 2026-11-27). Plans: the Gen 3 Production flavours; the page prices no Business (Gen 2) flavour there. vCPU and memory per node; the plan's price is the page's price per node × 730 (ADR 0025); the tier runs 3 nodes. No included storage is recorded (as for *Analytics for OpenSearch Multi-node*'s Gen 3 flavours, and for the same reason: no source states OpenSearch's range per node, while *Analytics for Kafka 3-AZ* rests on the pricing guide's Kafka example; *Rules applied*, the one rule for both, issue #698). No price needed rounding.
+- **Prices** (prices page, *Analytics*, table "Business/Production Plan - Analytics with OpenSearch", read per region from the embedded data for `EU-WEST-PAR` and `EU-SOUTH-MIL`, the same in both, read 2026-11-27). Plans: the Gen 3 Production flavours; the page prices no Business (Gen 2) flavour there. vCPU and memory per node; the plan's price is the page's price per node × 730 (ADR 0025); the tier runs 3 nodes. No included storage is recorded (as for *Analytics for OpenSearch Multi-node*'s Gen 3 flavours: no source states OpenSearch's range per node; *Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; evidence in *Left out on purpose*; issue #698). No price needed rounding.
 
 | Plan | vCPU | Memory | Usable storage on the page | Included GiB per node | EUR/hour per node | EUR/hour total (3 nodes) | EUR/month per node (× 730) | Price regions |
 |---|---|---|---|---|---|---|---|---|
@@ -2178,16 +2168,20 @@ Active Archive, and Cold Archive in Paris only). Pages: <https://www.ovhcloud.co
   0 GiB (PRD #571 milestone 5, decision D2), and an estimate prices all their storage at the storage
   price: a resource gets an estimate above OVHcloud's price by up to the lower bound × the storage price
   per node. A later refresh that finds a per-node statement records it. **Why Kafka differs** (issue
-  #698, re-read 2026-11-29, D2 kept): the prices page's OpenSearch and Kafka tables share the header and
-  the range pattern, so the page settles neither; Kafka's per-node reading rests on the pricing guide's
-  Kafka example ("| Kafka | Production | B3-8 | 320 GB | 180 GB |", billed "180 GB × 30 days × 24 hours ×
-  3 nodes"), and the guide gives OpenSearch none (its examples are Kafka, Kafka Connect and ClickHouse;
-  `ovh/ovhcloud-docs` `develop` at ff5c06a8, `pricing.mdx` unchanged since 2026-11-05). The OpenSearch
-  capabilities page says nothing on storage, the Analytics troubleshooting page
+  #698, re-read 2026-11-29, D2 kept): the prices page decides neither product: its OpenSearch and Kafka
+  tables have the same header ("Service information | Information per node | Total price", with "Usable
+  storage" under "Service information") and the same range pattern on every tier (OpenSearch `B3-8`
+  "From 80 GiB to 400 GiB" at 1, 3 and 6 nodes). Kafka's per-node reading rests on the Analytics pricing
+  guide's Kafka example ("| Kafka | Production | B3-8 | 320 GB | 180 GB |", billed "180 GB × 30 days × 24
+  hours × 3 nodes"), and the guide gives OpenSearch none (its examples are Kafka, Kafka Connect and
+  ClickHouse; read 2026-11-29 in `ovh/ovhcloud-docs` `develop` at ff5c06a8, `pricing.mdx` unchanged since
+  2026-11-05). The OpenSearch capabilities page says nothing on storage ("Business/Production: 3
+  nodes"), the Analytics troubleshooting page
   (<https://docs.ovhcloud.com/en/guides/public-cloud/data-analytics/analytics/troubleshooting>) says only
-  "Analytics services include storage within each node flavor", for every engine, and the OpenSearch
-  product page's Production card ("7 GB RAM per node | 240 GB storage") is the Gen 2 `Business DB1-7`
-  cluster total. A catalog refresh re-checks the guide for an OpenSearch example.
+  "Analytics services include storage within each node flavor", generic to every engine and silent on
+  whether the page's range is per node, and the OpenSearch product page's Production card ("7 GB RAM per
+  node | 240 GB storage") is the Gen 2 `Business DB1-7` cluster total. A catalog refresh re-checks the
+  guide for an OpenSearch example.
 - **The Discovery plan of OpenSearch in Paris and Milan:** the OpenSearch capabilities page lists
   Discovery among the plans "In 3-AZ regions", and the prices page prices it there (`Discovery B3-4`
   €0.09562 an hour), but it is one node with no high availability, so it would add no capability to the
