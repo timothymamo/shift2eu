@@ -1795,7 +1795,10 @@ A Standard load balancer with a zone-redundant frontend gets `node-high-availabi
 (<https://learn.microsoft.com/en-us/azure/reliability/reliability-load-balancer>, read 2026-11-30): "A
 zone-redundant front-end IP configuration uses independent infrastructure in multiple zones to serve
 traffic simultaneously. This configuration ensures that zone failures don't affect the load balancer's
-ability to receive and distribute traffic." No page read says the same of a frontend in one zone or in
+ability to receive and distribute traffic." The page's opening sentence, "Load Balancer provides high
+availability and ultra-low-latency network performance.", is not taken as the rule: it describes
+spreading traffic over healthy backends, not the frontend's own redundancy, and the same page says "If
+the region experiences an outage, your nonzonal load balancers might experience downtime." No page read says the same of a frontend in one zone or in
 none, of the Basic SKU, or of an Application Gateway, so none of them gets it. The program credits the
 load balancer when any one frontend is zone redundant: remove `node-high-availability` (and
 `zone-high-availability`) by hand when the frontend that serves your workload is not that one, or when
