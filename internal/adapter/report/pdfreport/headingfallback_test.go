@@ -653,10 +653,9 @@ const tallValueAlphabet = "exampl-coud"
 
 // isTallHeadingRun reports whether the run is one line of the sweep's tall heading
 // of the kind given: drawn in the kind's font at the kind's size, and made of the
-// heading's own characters alone. No block the sweep draws after it is. It is the
-// same rule as layoutRunIsHeadingLine, on the reader's pdfTextRun of a rendered
-// file rather than on the TestRun a layout test draws; the two are kept apart
-// because the runs are different types, and both must agree.
+// heading's own characters alone. No block the sweep draws after it is. A layout
+// test's TestRun is read with it too, through layoutTextRun, so a rendered file
+// and the layout are held to one rule.
 func isTallHeadingRun(reference shortHeading, run pdfTextRun) bool {
 	return run.Text != "" && run.Font == reference.font && run.Size == reference.size &&
 		strings.Trim(run.Text, tallValueAlphabet) == ""
@@ -667,7 +666,7 @@ func isTallHeadingRun(reference shortHeading, run pdfTextRun) bool {
 func tallHeadingLastLine(reference shortHeading, pages [][]pdfreport.TestRun) (page, y int, ok bool) {
 	for index, runs := range pages {
 		for _, run := range runs {
-			if !layoutRunIsHeadingLine(reference, run) {
+			if !isTallHeadingRun(reference, layoutTextRun(index, run)) {
 				continue
 			}
 
@@ -676,16 +675,6 @@ func tallHeadingLastLine(reference shortHeading, pages [][]pdfreport.TestRun) (p
 	}
 
 	return page, y, ok
-}
-
-// layoutRunIsHeadingLine reports whether the drawn run is a line of the tall
-// heading of the kind whose short heading is reference. It is the same rule as
-// isTallHeadingRun, on the TestRun a layout test draws rather than on the
-// reader's pdfTextRun of a rendered file; the two are kept apart because the runs
-// are different types, and both must agree.
-func layoutRunIsHeadingLine(reference shortHeading, run pdfreport.TestRun) bool {
-	return run.Text != "" && run.Font == reference.font && run.Size == reference.size &&
-		strings.Trim(run.Text, tallValueAlphabet) == ""
 }
 
 // tallHeadingIsFollowedByItsBlock reports whether the tall heading's last line is
@@ -726,13 +715,15 @@ func checkTallHeadingPagesEndWithAContinuation(t *testing.T, kind headingKind, r
 
 	ended := 0
 
-	for index, page := range pages {
-		last := lowestLine(page)
-		if len(last) == 0 || !layoutRunIsHeadingLine(reference, last[0]) {
+	read := layoutPages(pages, shapes)
+
+	for index, page := range read {
+		last, found := lowestBodyLine(page)
+		if !found || !isTallHeadingRun(reference, last.runs[0]) {
 			continue
 		}
 
-		if index+1 < len(pages) && layoutHeadingCarriesOn(index, pages, shapes) {
+		if index+1 < len(read) && headingCarriesOn(page, last, read[index+1]) {
 			continue
 		}
 
@@ -740,8 +731,8 @@ func checkTallHeadingPagesEndWithAContinuation(t *testing.T, kind headingKind, r
 
 		if reported+ended <= tallHeadingReported {
 			t.Errorf("%s of %d repeats draws %d page(s) with %s after it, and page %d ends its body with the heading line %s at y %d pt in the %d pt size, %d pt above the body's foot: no page of the next one continues that heading, so a heading alone sits at the foot of page %d (PRD, Tables and page breaks; PRD #584 milestone 1b, decision 6)",
-				kind.name, n, len(pages), block.name, index+1, shortened(last[0].Text), last[0].Y, last[0].Size,
-				last[0].Y-pdfreport.BodyBottom(), index+1)
+				kind.name, n, len(pages), block.name, index+1, shortened(last.runs[0].Text), last.Y, last.runs[0].Size,
+				last.Y-pdfreport.BodyBottom(), index+1)
 		}
 	}
 
