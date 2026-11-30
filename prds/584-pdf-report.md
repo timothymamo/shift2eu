@@ -783,7 +783,9 @@ they name the operator table (below) or must expect the banner's text where it s
   Every other row is unchanged.
 - [x] *Unit* (`TestReportRecoversALayoutPanic`): a layout that would write a negative number makes `pdfreport`'s render return an error,
   not panic: its public render entry recovers the layout's panic, so the CLI (`cmd/shift2eu --format
-  pdf`) and the web adapter both get the error (*Decided by the maintainer (2026-11-28)*, 10).
+  pdf`) and the web adapter both get the error (*Decided by the maintainer (2026-11-28)*, 10). The test
+  injects the panic at the writer, which runs last in `layout`, so the region it shows recovered spans
+  `layout` as a whole, `decimal` included.
 - [x] *Static* (`TestWebModuleCarriesThePDFAndTheHTMLReports`): `go list -deps` of `./cmd/shift2eu-web` with `GOOS=js GOARCH=wasm` holds `pdfreport` and
   `htmlreport`, and neither `markdown` nor `jsonreport`.
 - [x] *Static* (`TestAssessmentPageOffersOnePDFDownload`): the assessment page has exactly one download button, `download-pdf`, with the visible
