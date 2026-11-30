@@ -529,6 +529,8 @@ func otelcolCertificateIdentity(block string) (string, bool) {
 
 	return "", false
 }
+
+// TestOtelcolSignatureProblemsBites pins that the identity check names the one workflow and the one ref the release
 // was signed with: a check that took any identity under the release's `.github/workflows/` folder, or a regular
 // expression in place of the identity, accepts a signature from another workflow, another ref or another repository,
 // and the archive the digest pins is then the only thing left (PRD #646 decision 10, ADR 0017).
