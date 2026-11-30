@@ -1791,8 +1791,8 @@ remove it by hand there. An Application Gateway is never `ipv6` (it supports no 
 never `udp` (it balances HTTP). A `Microsoft.FileShares` share's snapshots are not listed.
 
 A Standard load balancer with a zone-redundant frontend gets `node-high-availability` as well as
-`zone-high-availability` (issue #707). Microsoft Learn, *Reliability in Azure Load Balancer* (the
-page `azure/reliability/reliability-load-balancer`, read 2026-11-30): "A
+`zone-high-availability` (issue #707). Microsoft Learn, *Reliability in Azure Load Balancer*
+(<https://learn.microsoft.com/en-us/azure/reliability/reliability-load-balancer>, read 2026-11-30): "A
 zone-redundant front-end IP configuration uses independent infrastructure in multiple zones to serve
 traffic simultaneously. This configuration ensures that zone failures don't affect the load balancer's
 ability to receive and distribute traffic." No page read says the same of a frontend in one zone or in
