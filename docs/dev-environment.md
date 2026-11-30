@@ -788,8 +788,10 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   the VM cannot see them; the host clone's `.envrc` holds no secret. A `.envrc` above the workspace, where
   they were kept before issue #227, the targets refuse
   (`make vm-env`, `vm-env-check`, `vm-up`, `vm-create`, `vm-init`, `agents-token`, `agents-token-refresh`,
-  `agents-token-refresh-install`, `agents-token-refresh-start`; [The host clone](#the-host-clone), The `.envrc` guard): move its lines into
-  the host clone's `.envrc` and remove it, so a shell in the workspace does not hold them.
+  `agents-token-refresh-install`, `agents-token-refresh-start`; [The host clone](#the-host-clone), The `.envrc` guard): move only its non-secret
+  lines into the host clone's `.envrc`, put its secrets into 1Password
+  ([Secrets from 1Password](#secrets-from-1password)), and remove it, so a shell in the workspace does not
+  hold them.
 - **No GitHub token in `VM_ENV`.** Never put a personal access token, or any token with
   `write:packages`, into `VM_ENV`: the agents' only GitHub credential is the agents App's token, whose
   permissions (no Packages) are what stop agents pushing to GHCR. `make vm-env-check`, and so `make vm-env`
@@ -857,14 +859,14 @@ it amounts to:
 # Mac, host clone: what the switch's 1password backend runs (run the switch, not this line)
 OP_SERVICE_ACCOUNT_TOKEN="$(cat <the token file>)" op run --env-file <the repo's env file> -- make vm-env deck-restart
 # PASS: "vm-env: CLAUDE_CODE_OAUTH_TOKEN DEEPSEEK_API_KEY written to ... replacing the whole file", and no error after it
-# FAIL "[ERROR] ...": op run started nothing; see Troubleshooting credentials
+# FAIL "[ERROR] ...": see Troubleshooting credentials (for a missing item, op run started nothing)
 ```
 
 | Targets | Through the switch? |
 |---|---|
-| `make vm-env-check`, `make vm-env`, `make vm-create` (it runs `vm-env`) | Yes: they read `VM_ENV`'s credentials. `make deck-restart` needs none but follows `vm-env` in the same command |
+| `make vm-env-check`, `make vm-env`, `make vm-create` (it runs `vm-env`) | Yes: they read `VM_ENV`'s credentials. `make deck-restart` needs none but follows `vm-env` in the same command. `make vm-create` also runs `vm-up` and `vm-init`, which then run under the switch too; milestone 1 keeps every `OP_` variable out of their `limactl` calls, as out of every other |
 | `make vm-telemetry-key` ([Observability](#observability)), `make vm-notify-key` ([Telegram notifications](#telegram-notifications)) | They read their keys from the shell too; their items and references come with PRD #730 milestone 3 |
-| Every other host target: `make vm-up`, `make deck`, `make vm-init`, `make vm-boot-*`, and above all every `make agents-token*` target | Never: they need no secret from 1Password, and the refresh and its LaunchDaemon must not depend on it ([The agents App](#the-agents-app)) |
+| Every other host target: `make vm-up` and `make vm-init` on their own, `make deck`, `make vm-boot-*`, and above all every `make agents-token*` target | Never on their own: they need no secret from 1Password, and the refresh and its LaunchDaemon must not depend on it ([The agents App](#the-agents-app)) |
 
 `op run` makes the secrets environment variables "only for the duration of the subprocess", and hides any it
 sees printed as `<concealed by 1Password>`
@@ -883,8 +885,9 @@ variable ([The host clone](#the-host-clone)). The token is worth more than any s
 item of its vault, from any machine, until it is rotated or revoked
 ([security](https://www.1password.dev/service-accounts/security/)).
 
-**Rotation.** The token has no expiry. Rotate it once a year, with `claude setup-token`, and at once on any
-suspicion, on the admin machine: **Rotate Token** on the service account gives a new token with the same
+**Rotation.** The token has no expiry. Rotate it in 1Password, on the admin machine, once a year, at the same
+time as the yearly `claude setup-token` (which renews the Claude token, not this one), and at once on any
+suspicion: **Rotate Token** on the service account gives a new token with the same
 permissions, and you choose when the old one stops; **Revoke Token** stops it at once; **View Item Usage
 Report** shows which items it read and when: read it at every rotation
 ([manage service accounts](https://www.1password.dev/service-accounts/manage-service-accounts/)). Save the new
@@ -901,11 +904,13 @@ A rotated secret (a new Claude token or DeepSeek key) is a changed item: update 
 run `make vm-env deck-restart` through the switch.
 
 **An outage.** The VM keeps running: its `daemon.env`, the App token and the LaunchDaemon need nothing from
-1Password. Only a run of the switch fails, and it fails closed. On the host (step 10), with a reference to an
-item that does not exist, `op run` stopped before make with
-`[ERROR] ... could not resolve item UUID for item ...` and exit status 1, and nothing was written. Had make
-started all the same, `make vm-env-check` would have refused an unset or empty variable, or a value still
-holding its `op://` reference, before any `limactl` call; either way `daemon.env` stays as it was. During
+1Password. Only a run of the switch is affected. What was tested on the host (step 10) is a reference to an
+item that does not exist: `op run` stopped before make with
+`[ERROR] ... could not resolve item UUID for item ...` and exit status 1, and nothing was written. A run with
+1Password unreachable has not been tested yet, so whether `op run` then also stops before make is not known.
+If make starts all the same, `make vm-env-check` would have refused an unset or empty variable, or a value still
+holding its `op://` reference, before any `limactl` call: that check is the backstop, and either way
+`daemon.env` stays as it was. During
 the two-week soak (decision 6), switch the backend to `keychain` for as long as the outage lasts. After the soak the
 Keychain items are gone, so a long outage blocks every run of the switch: no `make vm-env`, no rotation, no
 rebuild. The way out then is a new secret from its source (`claude setup-token`, a new DeepSeek key), passed
@@ -969,9 +974,11 @@ refusal's hint also names the 1Password cause, for a value that a run of `op run
 `make vm-env-check` refuses a value that is still an unresolved `op://` reference by the variable's name
 ([ADR 0052](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)).
 
-**The `1password` backend fails** ([Secrets from 1Password](#secrets-from-1password)). An `[ERROR]` line
-from `op run` means it started nothing, so make never ran and `daemon.env` is as it was. Check, in this
-order:
+**The `1password` backend fails** ([Secrets from 1Password](#secrets-from-1password)). For a
+reference to an item that does not exist, the one case tested on the host, `op run` prints an `[ERROR]` line,
+exits 1 and starts nothing, so make never ran and `daemon.env` is as it was. Other failures, such as
+1Password unreachable, have not been tested yet; if make does start, `make vm-env-check` refuses an unset,
+empty or unresolved variable before any `limactl` call. Check, in this order:
 
 ```bash
 # Mac, host clone
