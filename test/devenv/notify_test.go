@@ -2743,8 +2743,8 @@ func TestNotifySendFailsWhenItCannotMakeTheDeliveredFile(t *testing.T) {
 					status, stdout, stderr)
 			}
 
-			// The line names the reason on stderr, and never the failure of a bare mktemp: the timer's log is all the
-			// maintainer sees of the tick.
+			// The line names the reason on stderr, besides mktemp's own error: the timer's log is all the maintainer
+			// sees of the tick.
 			if !strings.Contains(stderr, "could not make a temporary file") {
 				t.Errorf("dev/notify.sh send exits 1 without a stderr line that says %q: the run stops on its own mktemp's failure, and a line naming the reason is what tells a maintainer reading the timer's log what stopped the send (issue #763)\nstdout: %s\nstderr: %s",
 					"could not make a temporary file", stdout, stderr)
