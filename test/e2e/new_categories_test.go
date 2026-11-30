@@ -18,9 +18,11 @@ package e2e_test
 // region and no size, because a zone is served from the provider's own name
 // servers and no inventory field sizes it.
 //
-// OVHcloud serves no network.dns offering yet (PRD #581 milestone 5 is still
-// open), so its DNS rows are fit none; a target that serves none of a category
-// is none too, which is what UpCloud's rows for messaging.topic,
+// OVHcloud has no network.dns offering yet: PRD #581 milestone 5 will add one,
+// and its PR then changes these fits rows and regenerates the goldens. UpCloud
+// has none either (its SOURCES.md records the omission under *Left out on
+// purpose*), so its DNS rows are fit none. A target that serves none of a
+// category is none too, which is what UpCloud's rows for messaging.topic,
 // serverless.container, registry.container, database.mongodb and messaging.kafka
 // and OVHcloud's and Scaleway's rows for storage.file show.
 
@@ -56,6 +58,9 @@ const (
 	// globalOfferingCell is how the comparison marks a global best offering:
 	// the offering's name in a code span, then the mark (ADR 0048).
 	globalOfferingCell = "`Domains and DNS` (global)"
+	// noFitReason is the estimate reason a target that serves no offering of a
+	// resource's category records: fits none, so nothing could be priced.
+	noFitReason = "no-fit"
 )
 
 // newCategories are the taxonomy categories the three PRDs add: seven for PRD
@@ -174,8 +179,10 @@ func newCategoryCases() []newCategoryCase {
 		},
 		{
 			// A public zone with no capability: Scaleway's Domains and DNS is
-			// direct, and it is global, so the comparison marks it. No OVHcloud
-			// or UpCloud catalog has a network.dns offering yet, so those are
+			// direct, and it is global, so the comparison marks it. OVHcloud has no
+			// network.dns offering yet (PRD #581 milestone 5 adds one, and its PR
+			// then changes these rows and regenerates the goldens) and UpCloud has
+			// none either (its SOURCES.md, *Left out on purpose*), so those are
 			// none.
 			id:       "zone-public",
 			category: "network.dns",
@@ -424,8 +431,6 @@ func checkNewCategoryFits(t *testing.T, report string) {
 			column := "`" + target.name + "` fit"
 			if _, ok := columns[column]; !ok {
 				t.Fatalf("the comparison's Resources table has no %q column: %v", column, columns)
-
-				continue
 			}
 
 			if got := row[columns[column]]; got != tc.fits[target.key] {
@@ -437,7 +442,16 @@ func checkNewCategoryFits(t *testing.T, report string) {
 			continue
 		}
 
-		column := "`" + targets()[1].name + "` best offering"
+		// The Scaleway column, looked up by key: the zones are the only rows
+		// whose best offering carries the global mark.
+		scalewayIndex := slices.IndexFunc(targets(), func(target targetCase) bool {
+			return target.key == scalewayKey
+		})
+		if scalewayIndex < 0 {
+			t.Fatalf("the targets hold no %q: the zones' best offering is the global one of Scaleway", scalewayKey)
+		}
+
+		column := "`" + targets()[scalewayIndex].name + "` best offering"
 		if got := row[columns[column]]; got != globalOfferingCell {
 			t.Errorf("%s best offering on %s = %q, want %q: a zone is served from the provider's own name servers (ADR 0048)",
 				tc.id, scalewayKey, got, globalOfferingCell)
@@ -574,8 +588,9 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 
 // checkNewCategoryEstimate checks one target's estimate for one resource: a
 // target that serves a priced category estimates the sized resource and holds an
-// amount; a target that does not serve the category estimates nothing, and a
-// category no target prices holds the reason the estimate gives it.
+// amount; a target that does not serve the category estimates nothing and gives
+// the reason no-fit; and a category no target prices holds the reason the
+// estimate gives it.
 func checkNewCategoryEstimate(t *testing.T, got comparisonResource, tc newCategoryCase, target string) {
 	t.Helper()
 
@@ -583,6 +598,11 @@ func checkNewCategoryEstimate(t *testing.T, got comparisonResource, tc newCatego
 		if got.Estimate.Estimated {
 			t.Errorf("%s %s is estimated at %q although no offering serves its category",
 				target, tc.id, got.Estimate.Amount)
+		}
+
+		if got.Estimate.Reason != noFitReason {
+			t.Errorf("%s %s estimate reason = %q, want %q: no offering serves its category",
+				target, tc.id, got.Estimate.Reason, noFitReason)
 		}
 
 		return
