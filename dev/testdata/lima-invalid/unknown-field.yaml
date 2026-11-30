@@ -1398,7 +1398,8 @@ provision:
       # the weekdays, the window and the slots, in notify.conf's tz=, so the timer names no hours and no zone.
       # Root-owned and outside the workspace mount, like the tester's wrapper above, so a branch's edit of
       # dev/notify.sh changes nothing the timer runs until the maintainer runs make vm-notify (dev/vm-notify.sh)
-      # or rebuilds the VM; plumbing, not a security boundary, as the VM user has sudo. The two units are system-wide user units in /etc/systemd/user, root-owned too.
+      # or rebuilds the VM; plumbing, not a security boundary, as the VM user has sudo. The two units are
+      # system-wide user units in /etc/systemd/user, root-owned too.
       # Keep the text between the NOTIFYSH lines identical to dev/notify.sh, which the tests run, and the two
       # units identical to dev/vm-notify.sh's. As above, a boot installs nothing over a file already there, so
       # it keeps what make vm-notify installed last.
