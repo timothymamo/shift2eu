@@ -1373,7 +1373,7 @@ func TestCategoryBestOfferingAndFit(t *testing.T) {
 	}
 }
 
-// TestNewCategoryPlansAndPrices pins PRD #552 milestone 5's prices for the two
+// TestValkeyAndMongoDBPlansAndPrices pins PRD #552 milestone 5's prices for the two
 // categories OVHcloud prices by plan, on the embedded snapshot. A plan's price is
 // the prices page's "Price (excl. VAT / hour / node)" x 730, stored per node and
 // in ten-thousandths of a EUR (ADR 0024): the Valkey Discovery, Essential and
@@ -1382,7 +1382,7 @@ func TestCategoryBestOfferingAndFit(t *testing.T) {
 // per node x the node count) or plan fails here. The MongoDB offerings price the
 // storage above what a plan includes per GiB: 0.657 EUR on Production and 0.876
 // on Advanced, the page's hourly price x 3 nodes x 730.
-func TestNewCategoryPlansAndPrices(t *testing.T) {
+func TestValkeyAndMongoDBPlansAndPrices(t *testing.T) {
 	t.Parallel()
 
 	cat := catalogOf(t)
@@ -1705,9 +1705,8 @@ func TestOpenSearchAndKafkaOfferings(t *testing.T) {
 //
 // The storage price is the page's hourly price per GiB per node x 730 and is never
 // multiplied by the tier's node count (PRD #571 milestone 5, decision D4): 0.292
-// EUR for the
-// Essential/Discovery tier and 0.365 for Business/Production and for Kafka, whose
-// two plans share one storage price.
+// EUR for the Essential/Discovery tier and 0.365 for Business/Production and for
+// Kafka, whose two plans share one storage price.
 func TestOpenSearchAndKafkaPlansAndPrices(t *testing.T) {
 	t.Parallel()
 

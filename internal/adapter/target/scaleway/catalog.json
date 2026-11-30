@@ -56,6 +56,19 @@
       "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }]
     },
     {
+      "name": "Clusters for Apache Kafka 3 nodes",
+      "categories": ["messaging.kafka"],
+      "capabilities": ["node-high-availability"],
+      "regions": ["fr-par"],
+      "plans": [
+        { "name": "BROKERNODE-SHARED-2C-8G", "vcpus": 2, "memoryGiB": 8, "storageGiB": 0, "prices": [{ "amount": 110.96, "currency": "EUR", "regions": [] }] },
+        { "name": "BROKERNODE-SHARED-4C-16G", "vcpus": 4, "memoryGiB": 16, "storageGiB": 0, "prices": [{ "amount": 221.19, "currency": "EUR", "regions": [] }] },
+        { "name": "BROKERNODE-DEDICATED-2C-8G", "vcpus": 2, "memoryGiB": 8, "storageGiB": 0, "prices": [{ "amount": 138.70, "currency": "EUR", "regions": [] }] },
+        { "name": "BROKERNODE-DEDICATED2-2C-8G", "vcpus": 2, "memoryGiB": 8, "storageGiB": 0, "prices": [{ "amount": 138.70, "currency": "EUR", "regions": [] }] }
+      ],
+      "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }]
+    },
+    {
       "name": "Clusters for Apache Kafka Multi-AZ",
       "categories": ["messaging.kafka"],
       "capabilities": ["node-high-availability"],

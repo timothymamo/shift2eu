@@ -13,8 +13,11 @@ import (
 
 // ReportComparison writes the PDF comparison report of c and meta to w, laid
 // out as the package documentation describes: the title block naming every
-// target, the comparison, one section per target, then How this report is
-// worked out and About this report once.
+// target, one section per target holding that target's single-target sections
+// one heading level lower, the contact banner, then How this report is worked
+// out, on a new page, and About this report once. Nothing combines the
+// targets: the report has no comparison section of its own, as the site's
+// comparison has none (PRD #584 milestone 1b, decision 12).
 //
 // The comparison must hold at least one target, and every target must assess
 // the same resources in the same order (assessment.Comparison.Validate).
@@ -53,26 +56,18 @@ func (r *Reporter) ReportComparison(ctx context.Context, w io.Writer, c assessme
 			title = append(title, value(titleSize, a.Target))
 		}
 
-		d.paragraph(0, titleSize, titleLeading, title...)
+		writeTitle(d, title...)
 		writeFacts(d, meta, source, assessments, true)
-
-		d.title(1, "Comparison")
-		writeComparisonSummary(d, assessments)
-		writeComparisonResources(d, assessments)
 
 		noted := new(bool)
 		for _, a := range assessments {
-			writeGlobalNote(d, a.Verdicts, noted)
-		}
-
-		writeSharedBlockers(d, c)
-
-		for _, a := range assessments {
-			d.section(1, value(sectionSize, a.Target))
+			d.styledSection(headingStyle{ink: inkColour, goldLeft: true}, 1, value(sectionSize, a.Target))
 			writeBody(d, a, 2, noted)
 			writeDetails(d, a, 2)
 		}
 
+		d.banner()
+		d.freshPage()
 		writeHow(d, slices.ContainsFunc(assessments, hasEstimates))
 		writeAbout(d, r.versionLine, meta, source, assessments)
 	})
@@ -82,138 +77,4 @@ func (r *Reporter) ReportComparison(ctx context.Context, w io.Writer, c assessme
 	}
 
 	return nil
-}
-
-// targetColumns returns n column widths sharing what is left of the content
-// width after used points, each at most most points.
-func targetColumns(n, used, most int) []int {
-	width := min(most, (contentWidth-used)/n)
-
-	widths := make([]int, n)
-	for i := range widths {
-		widths[i] = width
-	}
-
-	return widths
-}
-
-// writeComparisonSummary writes the counts per fit with one column per target,
-// then one estimate row per target with estimates. It ranks no target.
-func writeComparisonSummary(d *document, assessments []assessment.Assessment) {
-	d.title(2, "Summary")
-
-	t := table{widths: append([]int{90}, targetColumns(len(assessments), 90, 120)...), header: headerRow("Fit")}
-
-	for _, a := range assessments {
-		t.header = append(t.header, cell{{value(tableSize, a.Target)}})
-	}
-
-	counts := make([][][2]string, len(assessments))
-	for i, a := range assessments {
-		counts[i] = fitCounts(a.Summary)
-	}
-
-	for row, label := range counts[0] {
-		cells := []cell{{{words(helvetica, tableSize, label[0])}}}
-
-		for _, c := range counts {
-			cells = append(cells, cell{{words(helvetica, tableSize, c[row][1])}})
-		}
-
-		t.rows = append(t.rows, cells)
-	}
-
-	for i, a := range assessments {
-		if !hasEstimates(a) {
-			continue
-		}
-
-		cells := make([]cell, len(assessments)+1)
-		cells[0] = cell{{value(tableSize, a.Target), words(helvetica, tableSize, " estimate")}}
-		cells[i+1] = cell{totalSegs(tableSize, *a.Total, estimatesOf(a.Verdicts))}
-		t.rows = append(t.rows, cells)
-	}
-
-	d.drawTable(t)
-
-	if slices.ContainsFunc(assessments, hasEstimates) {
-		d.body(plain("Estimates are list prices on each catalog's retrieval date, " + excludedNote +
-			"; each target's own section gives its basis."))
-	}
-}
-
-// writeComparisonResources writes one row per resource, in the inventory's
-// order: the ID and category, then one cell per target that stacks its fit,
-// its best offering and, with estimates, its monthly estimate.
-func writeComparisonResources(d *document, assessments []assessment.Assessment) {
-	d.title(2, "Resources")
-
-	first := assessments[0]
-	if len(first.Verdicts) == 0 {
-		none(d)
-
-		return
-	}
-
-	t := table{widths: append([]int{95, 95}, targetColumns(len(assessments), 190, 305)...), header: headerRow("ID", "Category")}
-
-	for _, a := range assessments {
-		t.header = append(t.header, cell{{value(tableSize, a.Target)}})
-	}
-
-	for i, v := range first.Verdicts {
-		row := []cell{
-			{{value(tableSize, v.Resource.ID)}},
-			{{value(tableSize, string(v.Resource.Category))}},
-		}
-
-		for _, a := range assessments {
-			tv := a.Verdicts[i]
-			stacked := cell{{words(helvetica, tableSize, string(tv.Fit))}}
-
-			if tv.BestOffering != "" {
-				stacked = append(stacked, append([]seg{value(tableSize, tv.BestOffering)},
-					globalMark(tableSize, tv.BestOfferingGlobal())...))
-			}
-
-			if hasEstimates(a) && tv.Estimate != nil {
-				stacked = append(stacked, estimateCellSegs(tableSize, tv.Estimate))
-			}
-
-			row = append(row, stacked)
-		}
-
-		t.rows = append(t.rows, row)
-	}
-
-	d.drawTable(t)
-}
-
-// writeSharedBlockers writes one item per resource blocked on every target,
-// with one nested item per target, named by its display name, giving its
-// reasons, or "None.".
-func writeSharedBlockers(d *document, c assessment.Comparison) {
-	d.title(2, "Blockers on every target")
-
-	if len(c.SharedBlockers) == 0 {
-		none(d)
-
-		return
-	}
-
-	// Target keys are unique by contract, and Validate has checked that every
-	// key a shared blocker names is compared.
-	names := make(map[string]string, len(c.Targets))
-	for _, t := range c.Targets {
-		names[t.Key] = t.Assessment.Target
-	}
-
-	for _, blocker := range c.SharedBlockers {
-		d.item(0, value(bodySize, blocker.ResourceID))
-
-		for _, t := range blocker.Targets {
-			d.item(bulletIndent, append([]seg{value(bodySize, names[t.Key]), plain(": ")},
-				reasonsSegs(bodySize, t.Reasons)...)...)
-		}
-	}
 }

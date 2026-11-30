@@ -10,7 +10,6 @@
 package devenv_test
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // The switch's paths (PRD #646 decision 4) and the two variables it reads for the tests, so a run reaches no
@@ -62,6 +63,37 @@ const (
 	// user unit, as the user manager does when the unit file is missing: the switch's enable then fails before its
 	// restart runs, which is the other half of the same report.
 	telemetryCollectorEnableFailEnv = "SHIFT2EU_TEST_COLLECTOR_ENABLE_FAIL"
+
+	// telemetryTimerFailEnv makes the fake systemctl fail the `--user` call that names
+	// go-build-cache-size.timer, as the user manager does when the timer's unit is not there: the
+	// machine-metrics switch's run then applies the setting and the configuration but not the timer, which is
+	// what it has to report (PR #768, PRD #646 M3).
+	telemetryTimerFailEnv = "SHIFT2EU_TEST_TIMER_FAIL"
+
+	// telemetrySudoWriteFailEnv makes the fake sudo fail a write - install, mv or cp - whose destination is the
+	// path it names, as replacing that root-owned file fails: a machine-metrics run has then recorded the setting
+	// and not installed the live configuration (PR #768, PRD #646 M3).
+	telemetrySudoWriteFailEnv = "SHIFT2EU_TEST_SUDO_WRITE_FAIL"
+
+	// telemetrySudoInstallFailEnv makes the fake sudo fail an `install` whose destination starts with the path it
+	// names, which is the staged file a writer creates beside the live configuration or the setting (`mktemp
+	// <path>.XXXXXX`): both scripts stage their write, so a failure of the install into the staged file is the
+	// write that fails before the move does (PR #768, PRD #646 M3, fix round F3).
+	telemetrySudoInstallFailEnv = "SHIFT2EU_TEST_SUDO_INSTALL_FAIL"
+
+	// telemetrySudoInstallBlockEnv makes the fake sudo hold the `install` whose destination starts with the path it
+	// names until the file telemetrySudoInstallHoldEnv names is there: the run then has a staged file and has not
+	// moved it yet, which is the moment a test interrupts it to see what is left (PR #768, PRD #646 M3, fix rounds F3
+	// and F4).
+	telemetrySudoInstallBlockEnv = "SHIFT2EU_TEST_SUDO_INSTALL_BLOCK"
+
+	// telemetrySudoInstallHoldEnv names the marker file the held install waits for, and the test writes once it has
+	// signalled the run: the window the test interrupts the run in is the test's own, not a sleep long enough for a
+	// slow machine to miss it. telemetrySudoInstallHoldTenths caps the wait - two minutes, a generous upper bound that
+	// keeps a test which never writes the marker from hanging the package, and stays under `go test`'s own timeout -
+	// after which the install runs on and the run finishes as it would have.
+	telemetrySudoInstallHoldEnv    = "SHIFT2EU_TEST_SUDO_INSTALL_HOLD"
+	telemetrySudoInstallHoldTenths = "1200"
 
 	// telemetryCollectorBinEnv and telemetryCollectorConfigEnv are the variables the switch reads for the
 	// Collector's binary and its configuration, so a run validates a fake binary and a temporary configuration
@@ -117,12 +149,94 @@ var telemetryContentSwitches = []string{
 var telemetryDropinForbidden = slices.Concat(telemetryKeyNames, telemetryContentSwitches)
 
 // telemetryFakeSudo stands in for the VM user's sudo: it records its argv and runs what it was given, so the
-// systemctl the script reaches through it is the fake below.
+// systemctl the script reaches through it is the fake below. The scripts install root-owned files through sudo
+// (`install -o root -g root ...`, a `chown`), which no unprivileged test user may do: the fake keeps the write
+// and drops only the ownership, so the file and the atomic temp-plus-move the scripts write are the ones the tests
+// read, while the ownership itself is pinned as the provisioning's own text.
 const telemetryFakeSudo = `#!/bin/sh
 {
   printf 'tool=sudo\n'
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
 } >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -n | -E | -H | -k | -S | -A | -b) shift ;;
+    --) shift; break ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+case "$1" in
+  chown | chgrp) exit 0 ;;
+esac
+if [ -n "${` + telemetrySudoWriteFailEnv + `:-}" ]; then
+  case "$1" in
+    install | mv | cp)
+      dst=""
+      for a in "$@"; do
+        case "$a" in
+          -*) ;;
+          *) dst="$a" ;;
+        esac
+      done
+      if [ "${dst}" = "${` + telemetrySudoWriteFailEnv + `}" ]; then
+        echo "sudo: cannot write ${dst}" >&2
+        exit 1
+      fi
+      ;;
+  esac
+fi
+# The staged write both scripts make: mktemp creates <path>.XXXXXX and the install writes into it. A test that fails
+# that install, or holds it, names the live configuration or the setting, which the staged name starts with (PR #768,
+# PRD #646 M3, fix round F3).
+if [ "$1" = install ]; then
+  staged_dst=""
+  for a in "$@"; do
+    case "$a" in
+      -*) ;;
+      *) staged_dst="$a" ;;
+    esac
+  done
+  if [ -n "${` + telemetrySudoInstallFailEnv + `:-}" ]; then
+    case "${staged_dst}" in
+      "${` + telemetrySudoInstallFailEnv + `}"*)
+        echo "sudo: cannot write ${staged_dst}" >&2
+        exit 1
+        ;;
+    esac
+  fi
+  if [ -n "${` + telemetrySudoInstallBlockEnv + `:-}" ]; then
+    case "${staged_dst}" in
+      "${` + telemetrySudoInstallBlockEnv + `}"*)
+        if [ -n "${` + telemetrySudoInstallHoldEnv + `:-}" ]; then
+          waited=0
+          while [ ! -e "${` + telemetrySudoInstallHoldEnv + `}" ] && [ "${waited}" -lt ` + telemetrySudoInstallHoldTenths + ` ]; do
+            sleep 0.1
+            waited=$((waited + 1))
+          done
+        fi
+        ;;
+    esac
+  fi
+fi
+if [ "$1" = install ]; then
+  shift
+  mode= src= dst= directory=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -o | -g | --owner | --group) shift 2 ;;
+      -o* | -g* | --owner=* | --group=*) shift ;;
+      -m) mode=$2; shift 2 ;;
+      -m*) mode=${1#-m}; shift ;;
+      -d) directory=1; shift ;;
+      --) shift ;;
+      *) if [ -z "${src}" ]; then src=$1; else dst=$1; fi; shift ;;
+    esac
+  done
+  if [ "${directory}" = 1 ]; then exec install -d "${src}"; fi
+  if [ -n "${mode}" ]; then exec install -m "${mode}" "${src}" "${dst}"; fi
+  exec install "${src}" "${dst}"
+fi
 exec "$@"
 `
 
@@ -132,12 +246,20 @@ exec "$@"
 // systemd cannot start the unit, `restart` of the per-run resource collector's unit, which fails when
 // telemetryCollectorFailEnv is set, as it does when that unit is not installed or the user manager is not there,
 // and `enable` of that unit, which fails when telemetryCollectorEnableFailEnv is set, as it does when the user
-// manager finds no unit file of that name.
+// manager finds no unit file of that name, and the `--user` call that names go-build-cache-size.timer, which fails
+// when telemetryTimerFailEnv is set.
 const telemetryFakeSystemctl = `#!/bin/sh
 {
   printf 'tool=systemctl\n'
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
 } >> "${SHIFT2EU_TEST_SWITCH_LOG:?set SHIFT2EU_TEST_SWITCH_LOG}"
+if [ -n "${` + telemetryTimerFailEnv + `:-}" ]; then
+  timer=0
+  for a in "$@"; do
+    if [ "$a" = "` + otelcolGoBuildCacheTimerUnit + `" ]; then timer=1; fi
+  done
+  if [ "$timer" = 1 ]; then exit 1; fi
+fi
 if [ -n "${` + telemetryCollectorEnableFailEnv + `:-}" ]; then
   collector_enable=0
   collector_unit=0
@@ -209,6 +331,15 @@ type telemetrySwitchHarness struct {
 	otelcolBin    string
 	otelcolConfig string
 
+	// otelcolTemplate is the full configuration the switch renders the live one from (PRD #646 M3), and
+	// machineMetricsSetting the file whose `on` or `off` says whether the machine metrics are on: both under the
+	// tree too, so no run reads /usr/local/lib/shift2eu/telemetry or /etc/shift2eu/machine-metrics of this
+	// machine. otelcolLock is the advisory lock the writers of the live configuration and the setting share (PR #768,
+	// PRD #646 M3, fix round F3).
+	otelcolTemplate       string
+	machineMetricsSetting string
+	otelcolLock           string
+
 	// extraEnv is what one case adds to the run's environment.
 	extraEnv map[string]string
 }
@@ -229,11 +360,15 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 
 		otelcolBin:    filepath.Join(root, "bin", telemetryCollectorBinName),
 		otelcolConfig: filepath.Join(root, "etc", "shift2eu", "otelcol.yaml"),
+
+		otelcolTemplate:       filepath.Join(root, "usr", "local", "lib", "shift2eu", "telemetry", "otelcol.yaml"),
+		machineMetricsSetting: filepath.Join(root, "etc", "shift2eu", "machine-metrics"),
+		otelcolLock:           filepath.Join(root, "etc", "shift2eu", "otelcol.lock"),
 	}
 
 	h.dropin = filepath.Join(h.dropinDir, telemetryDropinName)
 
-	for _, dir := range []string{h.bin, h.home, h.dropinDir, filepath.Join(root, "tmp"), filepath.Dir(h.keyFile)} {
+	for _, dir := range []string{h.bin, h.home, h.dropinDir, filepath.Join(root, "tmp"), filepath.Dir(h.keyFile), filepath.Dir(h.otelcolTemplate)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatalf("create %s: %v", dir, err)
 		}
@@ -242,8 +377,18 @@ func newTelemetrySwitchHarness(t *testing.T) *telemetrySwitchHarness {
 	writeFileMode(t, filepath.Join(h.bin, "sudo"), []byte(telemetryFakeSudo), 0o700)
 	writeFileMode(t, filepath.Join(h.bin, "systemctl"), []byte(telemetryFakeSystemctl), 0o700)
 	writeFileMode(t, h.otelcolBin, []byte(telemetryFakeOtelcol), 0o700)
+	// util-linux's flock(1), which the writers take their lock with: the host's own where it has one (the VM's Linux),
+	// and this sandbox's fake - a lock nobody holds - on a host without it (macOS), so the rest of the tests still run
+	// there (PR #768, PRD #646 M3, fix round F4).
+	installOtelcolFlock(t, h.bin)
 	// The configuration the switch validates: the fake reads nothing of it, so its content only has to be there.
 	writeFileMode(t, h.otelcolConfig, []byte("receivers:\n  otlp: {}\n"), 0o644)
+	// The template the switch renders the live configuration from (PRD #646 M3): the repository's own file, with
+	// hostmetrics in the metrics pipeline, so the render a setting `off` asks for is the one the VM installs.
+	writeFileMode(t, h.otelcolTemplate, []byte(readRepoFile(t, otelcolConfigPath)), 0o644)
+	// The lock the switch takes beside the machine-metrics script: root-owned and world-readable in the VM, so the
+	// VM user opens it read-only for util-linux's flock(1) (PR #768, PRD #646 M3, fix round F3).
+	writeFileMode(t, h.otelcolLock, []byte(""), 0o644)
 
 	return h
 }
@@ -262,6 +407,10 @@ func (h *telemetrySwitchHarness) env() map[string]string {
 		telemetryCollectorWaitEnv:   "0",
 		telemetryCollectorBinEnv:    h.otelcolBin,
 		telemetryCollectorConfigEnv: h.otelcolConfig,
+		machineMetricsSettingEnv:    h.machineMetricsSetting,
+		machineMetricsTemplateEnv:   h.otelcolTemplate,
+		otelcolLockEnv:              h.otelcolLock,
+		otelcolLockWaitEnv:          "1",
 		"SHIFT2EU_TEST_SWITCH_LOG":  h.log,
 	}
 
@@ -272,21 +421,51 @@ func (h *telemetrySwitchHarness) env() map[string]string {
 	return env
 }
 
-// run runs the switch with sh and no arguments.
-func (h *telemetrySwitchHarness) run(t *testing.T) (string, string, error) {
+// fakeBin is the sandbox's fake bin directory, first on the run's PATH (otelcolWriter, PR #768, PRD #646 M3).
+func (h *telemetrySwitchHarness) fakeBin() string {
+	return h.bin
+}
+
+// command builds one run of the switch, not started: a test that watches what a run asks the fakes for, or
+// interrupts it, starts the process itself. The switch takes no arguments, so a writer case that names some for the
+// machine-metrics script has none here.
+func (h *telemetrySwitchHarness) command(t *testing.T, _ ...string) *exec.Cmd {
 	t.Helper()
 
 	cmd := exec.Command("sh", scriptPath(t, telemetrySwitchScriptPath))
 	cmd.Env = envList(h.env())
 	cmd.Dir = h.root
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	return cmd
+}
 
-	err := cmd.Run()
+// run runs the switch with sh and no arguments.
+func (h *telemetrySwitchHarness) run(t *testing.T) (string, string, error) {
+	t.Helper()
 
-	return stdout.String(), stderr.String(), err
+	return runOtelcolWriter(t, h)
+}
+
+// paths are the setting, the live configuration and the lock one run finds (otelcolWriter, PR #768, PRD #646 M3,
+// fix round F3).
+func (h *telemetrySwitchHarness) paths() (setting, config, lock string) {
+	return h.machineMetricsSetting, h.otelcolConfig, h.otelcolLock
+}
+
+// setEnv adds one variable to the run's environment (otelcolWriter).
+func (h *telemetrySwitchHarness) setEnv(name, value string) {
+	if h.extraEnv == nil {
+		h.extraEnv = map[string]string{}
+	}
+
+	h.extraEnv[name] = value
+}
+
+// calls is what the fakes recorded so far (otelcolWriter), in the order they ran.
+func (h *telemetrySwitchHarness) calls(t *testing.T) []telemetryRecordedCall {
+	t.Helper()
+
+	return telemetryRecordedCalls(t, h.callLog(t))
 }
 
 // callLog is what the two fakes recorded so far.
@@ -358,18 +537,37 @@ func telemetryRecordedCalls(t *testing.T, log string) []telemetryRecordedCall {
 
 // telemetryCollectorValidatedAt returns where in the run the switch asked the Collector's own binary whether it
 // accepts the configuration - `<binary> validate --config <path>`, or --config=<path> - and -1 when it never did.
+// The path is the live configuration itself or a file in its folder: since PRD #646 M3 the switch renders the live
+// configuration from the template the machine-metrics setting names, and a render it installs through a temporary
+// file beside it is the same configuration.
 func telemetryCollectorValidatedAt(calls []telemetryRecordedCall, config string) int {
 	for i, call := range calls {
 		if call.tool != telemetryCollectorBinName || !slices.Contains(call.args, "validate") {
 			continue
 		}
 
-		if slices.Contains(call.args, "--config") && slices.Contains(call.args, config) || slices.Contains(call.args, "--config="+config) {
+		if path := telemetryValidatedConfig(call.args); path != "" && filepath.Dir(path) == filepath.Dir(config) {
 			return i
 		}
 	}
 
 	return -1
+}
+
+// telemetryValidatedConfig returns the configuration a validate call names, with --config <path> as well as
+// --config=<path>, and the empty string when the call names none.
+func telemetryValidatedConfig(args []string) string {
+	for i, arg := range args {
+		if arg == "--config" && i+1 < len(args) {
+			return args[i+1]
+		}
+
+		if path, ok := strings.CutPrefix(arg, "--config="); ok {
+			return path
+		}
+	}
+
+	return ""
 }
 
 // telemetryCollectorValidatedThroughSudo reports whether a sudo call names the Collector's binary: the switch
@@ -1709,4 +1907,267 @@ func TestLimaProvisioningSwitchesTelemetryWithTheInstalledSwitch(t *testing.T) {
 
 	t.Errorf("%s has no user-mode provisioning step that runs %s: provisioning writes the daemon's drop-ins, so it is the other writer of decision 4, and it runs the installed copy, never the workspace's dev/telemetry-switch.sh",
 		limaTemplateRepoPath, otelcolInstalledSwitch)
+}
+
+// TestTelemetrySwitchHonoursTheMachineMetricsSetting pins the switch's half of PRD #646 milestone 3 (PR #768):
+// the switch is the other reader of the machine-metrics setting, and on the key-file path it renders the live
+// configuration from the template per the setting before it validates anything - so a VM whose machine metrics are
+// off keeps them off at the next switch run, and a VM that never recorded a setting gets them, the default - and
+// it enables go-build-cache-size.timer only while the setting is on and disables it when it is off. On the
+// no-key path it never enables the timer.
+func TestTelemetrySwitchHonoursTheMachineMetricsSetting(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// setting is the machine-metrics setting file's content; a case that names none leaves it missing, which
+		// means on.
+		setting string
+		// keyFile says whether the run sees the Collector's key file.
+		keyFile bool
+		// hostmetrics says whether the live configuration the run installs keeps the machine metrics.
+		hostmetrics bool
+		// timerVerb is what the run has to ask the user manager about go-build-cache-size.timer; empty says the
+		// run may not enable it at all.
+		timerVerb string
+		why       string
+	}{
+		{
+			name:        "the setting is off",
+			setting:     "off\n",
+			keyFile:     true,
+			hostmetrics: false,
+			timerVerb:   "disable",
+			why:         "the switch is the other reader of the setting: with `off` it installs the configuration without the hostmetrics receiver, so the machine metrics stay off across a deck-restart and a re-provision, and the timer stays stopped",
+		},
+		{
+			name:        "no setting file: the machine metrics are on",
+			keyFile:     true,
+			hostmetrics: true,
+			timerVerb:   "enable",
+			why:         "a missing setting is the default, on: the switch installs the template as it is and keeps the timer enabled, or a VM that never ran make vm-machine-metrics would lose its machine metrics at its next switch run",
+		},
+		{
+			name:        "the setting is on",
+			setting:     "on\n",
+			keyFile:     true,
+			hostmetrics: true,
+			timerVerb:   "enable",
+			why:         "the recorded `on` is the default too, and a switch run must keep it: the configuration keeps the receiver and the timer stays enabled",
+		},
+		{
+			name:    "the key file is gone and the setting is off",
+			setting: "off\n",
+			why:     "without the key file the switch stops the Collector and removes the drop-in as it always did, and it starts no timer for telemetry that forwards nothing",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newTelemetrySwitchHarness(t)
+
+			if tc.setting != "" {
+				writeFileMode(t, h.machineMetricsSetting, []byte(tc.setting), 0o644)
+			}
+
+			if tc.keyFile {
+				writeFileMode(t, h.keyFile, []byte(telemetryKeyFileMarker+"\n"), 0o640)
+			}
+
+			stdout, stderr, err := h.run(t)
+			if err != nil {
+				t.Fatalf("dev/telemetry-switch.sh exited non-zero with the machine-metrics setting %q: %v. %s (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+					tc.setting, err, tc.why, stdout, stderr)
+			}
+
+			calls := telemetryRecordedCalls(t, h.callLog(t))
+			systemctl := h.systemctlCalls(t)
+
+			if tc.keyFile {
+				// The live configuration is the template rendered per the setting, and nothing else of it changed.
+				body, readErr := os.ReadFile(h.otelcolConfig)
+				if readErr != nil {
+					t.Fatalf("dev/telemetry-switch.sh installed no configuration at %s although the key file is there: %v (PR #768, PRD #646 M3)",
+						h.otelcolConfig, readErr)
+				}
+
+				live, decodeErr := otelcolDecode(string(body))
+				if decodeErr != nil {
+					t.Fatalf("dev/telemetry-switch.sh installed no configuration the tests can read at %s: %v. %s (PR #768, PRD #646 M3)\n%s",
+						h.otelcolConfig, decodeErr, tc.why, string(body))
+				}
+
+				want := machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), tc.hostmetrics)
+
+				if diff := cmp.Diff(want, live); diff != "" {
+					t.Errorf("dev/telemetry-switch.sh installed the configuration (-want +got):\n%s\n%s\nThe switch renders the live configuration from the template per the machine-metrics setting, and `off` removes hostmetrics from service.pipelines.metrics.receivers alone: no other pipeline, receiver, processor or exporter may change (PR #768, PRD #646 M3)",
+						diff, tc.why)
+				}
+
+				// The rendered configuration is validated before the unit is restarted, as the switch always did.
+				validateAt := telemetryCollectorValidatedAt(calls, h.otelcolConfig)
+				if validateAt < 0 {
+					t.Errorf("dev/telemetry-switch.sh ran no `%s validate --config %s` (or a temporary file beside it) although the key file is there, so the configuration it rendered is never checked before systemd runs it (PR #768, PRD #646 M3)\nrecorded calls: %v",
+						h.otelcolBin, h.otelcolConfig, calls)
+				} else if restartAt := telemetryCollectorRestartedAt(calls); restartAt >= 0 && validateAt > restartAt {
+					t.Errorf("dev/telemetry-switch.sh validates the rendered configuration after it restarted the unit (the validate ran at call %d, the restart at call %d): a configuration the Collector refuses is then found only after systemd started it on that configuration (PR #768, PRD #646 M3)\nrecorded calls: %v",
+						validateAt, restartAt, calls)
+				}
+
+				// Everything else the switch does stays as it was: the drop-in that points the deck at the local
+				// Collector, and the per-run resource collector enabled and restarted after otelcol.
+				if _, statErr := os.Stat(h.dropin); statErr != nil {
+					t.Errorf("dev/telemetry-switch.sh wrote no %s although the key file is there: the machine-metrics setting must change nothing about the deck's telemetry (PR #768, PRD #646 M3): %v",
+						h.dropin, statErr)
+				}
+
+				collectorCalls := telemetryDeckCollectorUserCalls(systemctl)
+
+				for _, verb := range []string{"enable", "restart"} {
+					if !telemetryDeckCollectorCalled(collectorCalls, verb) {
+						t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user %s %s` although the key file is there: the setting is the machine metrics', and the per-run resource collector keeps running whatever it says (PR #768, PRD #646 M3)\nsystemctl calls: %v",
+							verb, telemetryDeckCollectorUnit, systemctl)
+					}
+				}
+			}
+
+			// The timer follows the setting: disabled when the machine metrics are off, enabled (and kept enabled)
+			// otherwise. On the no-key path the switch never enables it.
+			timerCalls := machineMetricsTimerCalls(calls)
+
+			switch {
+			case tc.timerVerb != "":
+				if !machineMetricsTimerCalled(timerCalls, tc.timerVerb) {
+					t.Errorf("dev/telemetry-switch.sh ran no `systemctl --user %s --now %s` with the machine-metrics setting %q: %s (PR #768, PRD #646 M3)\nsystemctl calls: %v",
+						tc.timerVerb, otelcolGoBuildCacheTimerUnit, tc.setting, tc.why, systemctl)
+				}
+			case machineMetricsTimerCalled(timerCalls, "enable"):
+				t.Errorf("dev/telemetry-switch.sh enabled %s although the key file is gone: %s (PR #768, PRD #646 M3)\nsystemctl calls: %v",
+					otelcolGoBuildCacheTimerUnit, tc.why, systemctl)
+			}
+
+			if strings.Contains(stdout+stderr, telemetryKeyFileMarker) {
+				t.Errorf("dev/telemetry-switch.sh's output holds the key file's content: it only tests that the file exists (CLAUDE.md rule 3, PRD #646 decision 5)")
+			}
+		})
+	}
+}
+
+// TestTelemetrySwitchLeavesAnotherWritersStagedConfig pins the telemetry switch's half of the staging the two
+// scripts share (PR #768, PRD #646 M3, fix round F2): the live configuration is rendered into a file under a unique
+// name in its own folder and moved into place only once validate accepts it, so a file another writer staged at the
+// fixed `<live config>.new` name - a make vm-machine-metrics that overlaps a make deck-restart - is never validated
+// as this run's configuration and never moved into place. The switch succeeds with its own render, and the planted
+// file stays where it is, byte for byte: a fixed name is one two runs share, and the slower run would move the
+// other's unvalidated file into place.
+func TestTelemetrySwitchLeavesAnotherWritersStagedConfig(t *testing.T) {
+	t.Parallel()
+
+	h := newTelemetrySwitchHarness(t)
+	writeFileMode(t, h.machineMetricsSetting, []byte("off\n"), 0o644)
+	writeFileMode(t, h.keyFile, []byte(telemetryKeyFileMarker+"\n"), 0o640)
+
+	planted := machineMetricsStagedPlant + "config=off\n"
+	writeFileMode(t, h.otelcolConfig+".new", []byte(planted), 0o644)
+
+	stdout, stderr, err := h.run(t)
+	if err != nil {
+		t.Fatalf("dev/telemetry-switch.sh exited non-zero with another writer's %s.new in place: %v (PR #768, PRD #646 M3, fix round F2)\nstdout: %s\nstderr: %s",
+			h.otelcolConfig, err, stdout, stderr)
+	}
+
+	if got := fileContent(t, h.otelcolConfig+".new"); got != planted {
+		t.Errorf("dev/telemetry-switch.sh left %q at %s.new, want the planted content byte for byte: that file is another writer's, staged under the fixed name two overlapping runs share, and a switch that installs at that name overwrites it or validates and moves it into place as its own (PR #768, PRD #646 M3, fix round F2)\nwas:\n%s\nis now:\n%s",
+			got, h.otelcolConfig, planted, got)
+	}
+
+	live := machineMetricsLiveConfig(t, h.otelcolConfig, "the switch installs its render of the template for the setting off")
+
+	if diff := cmp.Diff(machineMetricsRenderedConfig(t, readRepoFile(t, otelcolConfigPath), false), live); diff != "" {
+		t.Errorf("dev/telemetry-switch.sh's live configuration (-want +got):\n%s\nThe switch installs the render it validated, never another writer's staged file (PR #768, PRD #646 M3, fix round F2)",
+			diff)
+	}
+
+	if calls := telemetryRecordedCalls(t, h.callLog(t)); telemetryCollectorValidatedAt(calls, h.otelcolConfig) < 0 {
+		t.Errorf("dev/telemetry-switch.sh ran no `%s validate --config ...` on a file in %s's folder although the key file is there: the staged configuration is what the Collector has to accept before it is moved into place (PR #768, PRD #646 M3)\nrecorded calls: %v",
+			h.otelcolBin, filepath.Dir(h.otelcolConfig), calls)
+	}
+}
+
+// TestTelemetrySwitchRefusesATemplateWithoutTheMachineMetricsLine pins the switch's half of the render that is no
+// copy it would install anyway (PR #768, PRD #646 M3): with the setting off it renders the live configuration from the
+// template, and a template without the metrics pipeline's `"receivers": ["otlp", "hostmetrics"],` - the one line
+// `off` rewrites - makes that render fail. The switch then stops the Collector and takes telemetry off as it does on
+// every failure that would leave nothing on the loopback: it exits 1, says which template it could not render, removes
+// an earlier run's drop-in, installs no configuration (the live one stays byte for byte), runs no validate and no
+// restart, and starts no timer. A switch that installed the template anyway would record a setting it did not apply
+// and send the machine metrics the maintainer turned off.
+func TestTelemetrySwitchRefusesATemplateWithoutTheMachineMetricsLine(t *testing.T) {
+	t.Parallel()
+
+	h := newTelemetrySwitchHarness(t)
+	writeFileMode(t, h.machineMetricsSetting, []byte("off\n"), 0o644)
+	writeFileMode(t, h.keyFile, []byte(telemetryKeyFileMarker+"\n"), 0o640)
+	writeFileMode(t, h.otelcolTemplate, []byte(machineMetricsTemplateWithoutTheReceiversLine(t, readRepoFile(t, otelcolConfigPath))), 0o644)
+	// An earlier run's drop-in, which the failure has to remove: a drop-in left behind points the deck and every agent
+	// at a Collector this run does not run.
+	writeFileMode(t, h.dropin, []byte(telemetryDropinService+"\n"), 0o644)
+
+	before := fileContent(t, h.otelcolConfig)
+
+	stdout, stderr, err := h.run(t)
+
+	if got := exitStatus(t, err); got != 1 {
+		t.Errorf("dev/telemetry-switch.sh exited %d on a template without the line the render of the machine-metrics setting `off` rewrites, want 1: the switch cannot install the configuration the setting asks for, and a run that succeeded would leave the hostmetrics receiver in the live configuration while the setting says off (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+			got, stdout, stderr)
+	}
+
+	for _, want := range []struct{ fragment, why string }{
+		{fragment: h.otelcolTemplate, why: "the template the switch could not render, so the maintainer fixes the file the VM reads"},
+		{fragment: machineMetricsNoReceiversLine, why: "the line the render looked for, so the maintainer reads what the template has to hold"},
+	} {
+		if !strings.Contains(stdout+stderr, want.fragment) {
+			t.Errorf("dev/telemetry-switch.sh's output does not name %q (%s): the run has to say which template could not be rendered and why (PR #768, PRD #646 M3)\nstdout: %s\nstderr: %s",
+				want.fragment, want.why, stdout, stderr)
+		}
+	}
+
+	if got := fileContent(t, h.otelcolConfig); got != before {
+		t.Errorf("dev/telemetry-switch.sh rewrote the live configuration although it rendered none: the previous state has to keep running byte for byte (PR #768, PRD #646 M3)\nwas:\n%s\nis now:\n%s",
+			before, got)
+	}
+
+	if body, statErr := os.ReadFile(h.dropin); statErr == nil {
+		t.Errorf("dev/telemetry-switch.sh left %s in place although it could not render the configuration: %q. The drop-in points the deck and every agent at a Collector this run does not run (PR #768, PRD #646 M3)",
+			h.dropin, string(body))
+	}
+
+	calls := telemetryRecordedCalls(t, h.callLog(t))
+
+	for _, call := range calls {
+		if call.tool == telemetryCollectorBinName {
+			t.Errorf("dev/telemetry-switch.sh ran `%s %v` although the render failed: there is no configuration to validate, so the Collector's binary runs nothing (PR #768, PRD #646 M3)\nrecorded calls: %v",
+				call.tool, call.args, calls)
+		}
+
+		if call.tool != "systemctl" {
+			continue
+		}
+
+		if slices.Contains(call.args, "restart") && slices.Contains(call.args, otelcolServiceUnit) {
+			t.Errorf("dev/telemetry-switch.sh restarted %s although it rendered no configuration: systemd would then run the Collector on the configuration the run did not choose (PR #768, PRD #646 M3)\nrecorded calls: %v",
+				otelcolServiceUnit, calls)
+		}
+	}
+
+	if machineMetricsTimerCalled(machineMetricsTimerCalls(calls), "enable") {
+		t.Errorf("dev/telemetry-switch.sh enabled %s although the machine metrics could not be turned off: the timer then keeps measuring a build cache whose point the maintainer asked to stop (PR #768, PRD #646 M3)\nrecorded calls: %v",
+			otelcolGoBuildCacheTimerUnit, calls)
+	}
+
+	if strings.Contains(stdout+stderr, telemetryKeyFileMarker) {
+		t.Errorf("dev/telemetry-switch.sh's output holds the key file's content: it only tests that the file exists (CLAUDE.md rule 3, PRD #646 decision 5)")
+	}
 }

@@ -234,6 +234,7 @@
       "category": "network.loadbalancer",
       "region": "europe-west1",
       "capabilities": [
+        "node-high-availability",
         "udp",
         "zone-high-availability"
       ]
@@ -244,6 +245,7 @@
       "category": "network.loadbalancer",
       "capabilities": [
         "ipv6",
+        "node-high-availability",
         "zone-high-availability"
       ]
     },
@@ -286,6 +288,7 @@
       "category": "network.loadbalancer",
       "region": "europe-west1",
       "capabilities": [
+        "node-high-availability",
         "zone-high-availability"
       ]
     },
@@ -337,6 +340,7 @@
       "rawType": "compute.googleapis.com/UrlMap",
       "category": "network.loadbalancer",
       "capabilities": [
+        "node-high-availability",
         "zone-high-availability"
       ]
     },
@@ -346,6 +350,7 @@
       "category": "network.loadbalancer",
       "region": "europe-west1",
       "capabilities": [
+        "node-high-availability",
         "udp",
         "zone-high-availability"
       ]
@@ -356,6 +361,7 @@
       "category": "network.loadbalancer",
       "capabilities": [
         "ipv6",
+        "node-high-availability",
         "zone-high-availability"
       ]
     },
@@ -366,6 +372,7 @@
       "region": "europe-west1",
       "capabilities": [
         "ipv6",
+        "node-high-availability",
         "udp",
         "zone-high-availability"
       ]
@@ -418,6 +425,7 @@
       "category": "network.loadbalancer",
       "region": "europe-west1",
       "capabilities": [
+        "node-high-availability",
         "udp",
         "zone-high-availability"
       ]
@@ -466,6 +474,7 @@
       "category": "network.loadbalancer",
       "capabilities": [
         "ipv6",
+        "node-high-availability",
         "zone-high-availability"
       ]
     },

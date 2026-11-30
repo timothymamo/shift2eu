@@ -156,6 +156,12 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   (8 servers), and the *Block Storage* 5K and *Object Storage* Standard Multi-AZ storage prices. **None
   changed**, so no existing amount in `catalog.json` changed. Because the new prices were read and every
   existing one re-read that day, **`retrievedOn` is 2026-11-27** (ADR 0007).
+- **One offering split off on 2026-11-30 for issue #704.** *Clusters for Apache Kafka 3 nodes*, a tier
+  variant of *Clusters for Apache Kafka* (its section below), after the maintainer accepted, on
+  2026-11-27, the follow-up to PR #701's decision 1. It was compiled from the pages already cited in the
+  Kafka sections (saved 2026-11-26 and 2026-11-27, read 2026-11-27); **no page was read again and no new
+  page was read**, and its prices are the base offering's recorded Single-AZ prices, so `retrievedOn`
+  stays 2026-11-27.
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
   region (Paris, Amsterdam, Warsaw, Milan). For a zonal product it gives one mark per zone, and for a
@@ -233,7 +239,7 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   `d5b724367ac9d6a0e9b39f91a9aabf0b55216360`, still the head of `main` that day:
   - `api/searchdb/v1alpha1/searchdb_sdk.go` (`98f831386b`, 2026-10-27), both OpenSearch offerings:
     `Regions()` is fr-par.
-  - `api/kafka/v1alpha1/kafka_sdk.go` (`c3617e177d`, 2026-11-24), both Kafka offerings: `Regions()` is
+  - `api/kafka/v1alpha1/kafka_sdk.go` (`c3617e177d`, 2026-11-24), every Kafka offering: `Regions()` is
     fr-par, so no Milan, although the availability page marks the product available there.
 - **`sourceURL`** is Scaleway's pricing page, <https://www.scaleway.com/en/pricing/>, the index of the
   per-product price pages every plan and storage price comes from (*Prices*). Until the prices were added
@@ -405,7 +411,9 @@ and their storage per GiB and node (ADR 0047).
   *Managed Database for Redis Cluster* and *Managed MongoDB Replica Set*. Since PRD #571 milestone 7
   it gives Standalone (Cloud Essentials for OpenSearch) and Single-AZ (Clusters for Apache Kafka) as
   base tiers, and the variants *Cloud Essentials for OpenSearch High Availability* and *Clusters for
-  Apache Kafka Multi-AZ*. A **Needs:** line names the tier its offering is named after, or the
+  Apache Kafka Multi-AZ*. Since issue #704 a Single-AZ Kafka cluster of three nodes or more is the
+  variant *Clusters for Apache Kafka 3 nodes*: the same tier, split by node count because only the
+  replicated cluster holds `node-high-availability`. A **Needs:** line names the tier its offering is named after, or the
   base tier.
 - **Tier-variant regions:** a tier variant lists only the regions where a source states that tier, or
   where the tier's general availability predates the region's opening; the product's availability row
@@ -459,8 +467,8 @@ Poland).
 `fr-par` (Paris, France) is the snapshot's `defaultRegion`: the region a cost estimate uses when the user names
 none (PRD #190, ADR 0024). Chosen provisionally in milestone 2, it was **confirmed in milestone 4**, when the
 prices were added, because it hosts the most offerings: all 10 of the snapshot. Since PRD #552 milestone 6
-it hosts all 18, and since PRD #571 milestone 7 all 22 (the two OpenSearch and the two Kafka offerings are
-in Paris alone). `nl-ams` hosts 16 (not the two MongoDB offerings), `pl-waw` 14 (no Queues, Topics and
+it hosts all 18, since PRD #571 milestone 7 all 22 and since issue #704 all 23 (the two OpenSearch and the
+three Kafka offerings are in Paris alone). `nl-ams` hosts 16 (not the two MongoDB offerings), `pl-waw` 14 (no Queues, Topics and
 Events or MongoDB) and `it-mil` 6 (Block Storage, Instances, Kubernetes Kapsule, Kubernetes Kapsule
 Dedicated, since issue #211, Object Storage and, since milestone 6, Serverless Containers).
 `fr-par` and `nl-ams` tie on prices for every offering both host: each plan and storage price they share
@@ -612,7 +620,12 @@ available* (2026-07-01) and *Support for resizing Kafka cluster storage* (2026-1
   nodes: 1 - 30, in multiples of 3 (except for a single‑node option)", "For testing and development: 1
   node is sufficient", and only Multi-AZ excludes it ("A single‑node cluster is not compatible with a
   multi‑AZ configuration."). So `node-high-availability` holds on some Single-AZ clusters only (three
-  nodes or more) and is not listed on this tier (tier-variant rule); see **Estimate effect**.
+  nodes or more) and is not listed on this offering, which is the 1-node Single-AZ cluster; the
+  replicated Single-AZ cluster is the variant *Clusters for Apache Kafka 3 nodes* (tier-variant rule,
+  issue #704).
+- **Node count:** exactly **1 node**, the create page's "single‑node option". An estimate multiplies
+  the plan by the resource's count, so a count above 1 without `node-high-availability` is priced as
+  that many nodes at the same per-node price as the 3-node variant.
 - No `encryption-at-rest`: the concepts page's *TLS certificate* is a credential that "encrypts data in
   transit", and no saved page or file under `pages/clusters-for-kafka/` mentions encryption at rest
   (target rule). An MSK cluster, which always encrypts at rest, is `partial` on Scaleway.
@@ -620,7 +633,7 @@ available* (2026-07-01) and *Support for resizing Kafka cluster storage* (2026-1
   "all data stored on its nodes".
 - No `ipv6`: "all nodes in the cluster receive a private IPv4 endpoint" (concepts page), and
   "Connectivity to the cluster is facilitated exclusively through Private Networks" (FAQ).
-- Regions `fr-par` only (both Kafka offerings): the availability page's embedded row marks Clusters for
+- Regions `fr-par` only (all three Kafka offerings): the availability page's embedded row marks Clusters for
   Apache Kafka® "available" in fr-par and it-mil, and the CSV (2026-11-27) "Available across the region"
   in par1 to par3 and mil1 to mil3, but SDK `api/kafka/v1alpha1/kafka_sdk.go` declares `Regions()` as
   fr-par alone (*API reference and SDK*), so Milan is left out (regions rule), as for Load Balancer and
@@ -647,16 +660,52 @@ available* (2026-07-01) and *Support for resizing Kafka cluster storage* (2026-1
   Paris node types; the visible Paris table states the price for Paris, and the amounts agree, so the
   price is recorded for `fr-par`. Volumes of 10 GB to 10 TB (`minSize` 10000000000). No plan includes
   storage.
-- **Estimate effect: an over-estimate for a replicated Single-AZ cluster.** A Kafka resource with
-  `node-high-availability` (three or more brokers that replicate data) maps `direct` to *Clusters for
-  Apache Kafka Multi-AZ* only and is priced at the Multi-AZ per-node price, about 10 % above a
-  three-node Single-AZ cluster, which the pages say is replicated and fault tolerant too: the create page
-  offers Single-AZ "without compromising on fault-tolerance and replication" and, for the node count,
-  says "For highly‑available clusters enabling data replication: use at least 3 nodes." (the saved
-  create page, and `pages/clusters-for-kafka/how-to/create-cluster.mdx` line 36 at `839dd366`). The
-  snapshot cannot price that cluster on this tier without listing the capability for a single node as
-  well, so the Single-AZ tier lists no capability and a node-HA Kafka resource prices on Multi-AZ; this
-  reading awaits the maintainer's accept-or-follow-up.
+- **Estimate effect (until issue #704): an over-estimate for a replicated Single-AZ cluster.** Until
+  the split, a Kafka resource with `node-high-availability` mapped `direct` to *Clusters for Apache
+  Kafka Multi-AZ* only and was priced at the Multi-AZ per-node price, about 10 % above a three-node
+  Single-AZ cluster. The maintainer accepted that reading on 2026-11-27 with issue #704 as its
+  follow-up, which split the replicated Single-AZ cluster off as *Clusters for Apache Kafka 3 nodes*, so
+  such a resource is now `direct` on both and priced on the cheaper 3-node variant.
+
+### Clusters for Apache Kafka 3 nodes
+
+Category `messaging.kafka` (issue #704, compiled 2026-11-30 from pages read 2026-11-27). A variant of
+*Clusters for Apache Kafka* (tier-variant rule): a cluster created with the **Single-AZ** configuration
+and three nodes or more. Pages: the saved copies of
+<https://www.scaleway.com/en/docs/clusters-for-kafka/how-to/create-cluster/>,
+<https://www.scaleway.com/en/docs/clusters-for-kafka/concepts/> and
+<https://www.scaleway.com/en/pricing/managed-databases/>, and the base offering's other pages, all read
+2026-11-27; no page was read again.
+
+- `node-high-availability`. **Needs:** Single-AZ, with at least three nodes. The create page's
+  node-count step, which applies to either configuration: "For highly‑available clusters enabling data
+  replication: use at least 3 nodes." (the saved create page, and
+  `pages/clusters-for-kafka/how-to/create-cluster.mdx` line 36 at `839dd366`); its Single-AZ
+  configuration provisions a cluster "without compromising on fault-tolerance and replication"; and the
+  concepts page, *Data replication*: "If a node fails, data replication means Apache Kafka® can keep
+  serving data without downtime or data loss." **Scope: node level only**: a Single-AZ cluster is "in a
+  single AZ", so no `zone-high-availability`.
+- **Node count:** **3 to 30 nodes, in multiples of 3** (create page: "Allowed number of nodes: 1 - 30,
+  in multiples of 3 (except for a single‑node option)"). The snapshot format cannot hold the bounds, so
+  an inventory count is priced as given; three nodes is the cluster the create page names.
+- No `encryption-at-rest`, no `snapshots`, no `ipv6`: as the base offering.
+- Regions `fr-par` only: the base offering's single region (tier-variant regions rule: the price page
+  prices the Single-AZ node types there, and the node count is a choice on the same create page).
+- **Prices:** the base offering's, per node: the price page's "Price (€/hour)" column × 730, never the
+  "Multi-AZ option" column, since Scaleway prices a Single-AZ cluster per node whatever its count.
+
+| Plan | vCPU | Memory | EUR/hour | EUR/month (× 730) |
+|---|---|---|---|---|
+| `BROKERNODE-SHARED-2C-8G` | 2 | 8 GB | 0.152 | `110.96` |
+| `BROKERNODE-SHARED-4C-16G` | 4 | 16 GB | 0.303 | `221.19` |
+| `BROKERNODE-DEDICATED-2C-8G` | 2 | 8 GB | 0.19 | `138.70` |
+| `BROKERNODE-DEDICATED2-2C-8G` | 2 | 8 GB | 0.19 | `138.70` |
+
+- **Storage price:** `0.0993` per GiB a month and node, as for the base offering.
+- **Estimate effect.** A Kafka resource with `node-high-availability` is `direct` on this variant and on
+  *Clusters for Apache Kafka Multi-AZ*; the estimate takes the cheaper, this variant, about 10 % below
+  Multi-AZ (three `BROKERNODE-SHARED-2C-8G` nodes: €332.88 against €365.73 a month). A count below 3
+  is priced as given, below what a replicated cluster costs.
 
 ### Clusters for Apache Kafka Multi-AZ
 
@@ -1617,16 +1666,16 @@ Category `messaging.topic` (PRD #552 milestone 6, read 2026-11-26). Pages:
 - **Milan for Load Balancer, Container Registry and Clusters for Apache Kafka® (both tiers):** the
   availability page marks each available there, but their SDKs do not declare `it-mil` (regions rule;
   each offering's section).
-- **`encryption-at-rest` and `snapshots` on both OpenSearch and both Kafka offerings (PRD #571
-  milestone 7):** no saved page and no file of their documentation source mentions encryption at rest,
+- **`encryption-at-rest` and `snapshots` on both OpenSearch and the three Kafka offerings (PRD #571
+  milestone 7, issue #704):** no saved page and no file of their documentation source mentions encryption at rest,
   backups or snapshots (Kafka names TLS in transit only). Their sections say what was checked.
 - **`zone-high-availability` on *Clusters for Apache Kafka Multi-AZ*:** the brokers are spread over two
   zones with "automatic failover and zero event loss" (changelog, 2026-07-01), but no page says the
   cluster keeps serving through the loss of a zone (that offering's section). No OpenSearch page
   mentions zones at all.
-- **`node-high-availability` on *Clusters for Apache Kafka* (Single-AZ):** it holds on a Single-AZ
-  cluster of three nodes or more, but the tier also sells a single node, so it is not listed (tier-variant
-  rule; that offering's **Estimate effect**).
+- **`node-high-availability` on *Clusters for Apache Kafka* (Single-AZ, 1 node):** it holds on a
+  Single-AZ cluster of three nodes or more, which since issue #704 is the variant *Clusters for Apache
+  Kafka 3 nodes*; the base offering is the single node, so it is not listed there (tier-variant rule).
 - **Serverless SQL Database, removed from the snapshot (PRD #14, target rule).** It is a
   PostgreSQL-compatible database with documented differences from standard PostgreSQL: the
   known-differences page
@@ -1721,9 +1770,4 @@ Prices and plans left out (PRD #571 milestone 7, read 2026-11-27):
 - **Kafka in Milan:** the price data prices the shared node types in `it-mil` too, at the Paris prices,
   and sells `BROKERNODE-DEDICATED3-2C-8G`, `-4C-16G` and `-8C-32G` (€0.209, €0.418 and €0.836 an hour)
   in `it-mil` alone, with no Multi-AZ price; the Paris table shows them "Not available in this region".
-  Milan is not a region of either Kafka offering (regions rule), so none of these is recorded.
-- **Kafka's three-node Single-AZ cluster priced on Multi-AZ** when it lists `node-high-availability`
-  (*Clusters for Apache Kafka*, **Estimate effect**): an over-estimate of about 10 %, though the create
-  page's node-count step, which applies to either configuration, says "For highly‑available clusters
-  enabling data replication: use at least 3 nodes." The reading awaits the maintainer's
-  accept-or-follow-up.
+  Milan is not a region of any Kafka offering (regions rule), so none of these is recorded.

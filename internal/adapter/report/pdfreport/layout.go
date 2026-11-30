@@ -43,13 +43,16 @@ const (
 const milli = 1000
 
 // seg is one piece of a paragraph: the report's own words (prose), which wrap
-// at spaces, or a value, already escaped, drawn in Courier and wrapped at the
-// boundaries of its escaped form.
+// at spaces, a value, already escaped, drawn in Courier and wrapped at the
+// boundaries of its escaped form, or a fit badge, which never wraps. colour,
+// when set, overrides the document's ink for the segment.
 type seg struct {
-	font  font
-	size  int
-	text  string
-	value bool
+	font   font
+	size   int
+	text   string
+	value  bool
+	colour colour
+	badge  *fitStyle
 }
 
 // words returns the report's own words in f at size.
@@ -62,13 +65,15 @@ func value(size int, raw string) seg {
 }
 
 // piece is one Tj of a laid-out line: its offset from the line's start, in
-// whole points, and its text.
+// whole points, and its text; or, for a badge, the badge drawn there.
 type piece struct {
-	font  font
-	size  int
-	x     int
-	text  string
-	value bool
+	font   font
+	size   int
+	x      int
+	text   string
+	value  bool
+	colour colour
+	badge  *fitStyle
 }
 
 // textLine is one laid-out line.
@@ -112,7 +117,7 @@ func (lb *lineBuilder) addWords(s seg, text string) {
 
 	if n := len(line.pieces); n > 0 {
 		last := &line.pieces[n-1]
-		if !last.value && last.font == s.font && last.size == s.size {
+		if !last.value && last.badge == nil && last.font == s.font && last.size == s.size && last.colour == s.colour {
 			last.text += text
 			lb.width += w
 
@@ -121,7 +126,29 @@ func (lb *lineBuilder) addWords(s seg, text string) {
 	}
 
 	x := lb.start()
-	line.pieces = append(line.pieces, piece{font: s.font, size: s.size, x: x / milli, text: text})
+	line.pieces = append(line.pieces, piece{font: s.font, size: s.size, x: x / milli, text: text, colour: s.colour})
+	lb.width = x + w
+}
+
+// addBadge adds a fit badge: a unit that never wraps, set a gap apart from a
+// badge or words before it on its line, and starting a new line when it does
+// not fit in what is left of this one.
+func (lb *lineBuilder) addBadge(s seg) {
+	w := badgeWidth(s.text) * milli
+
+	if lb.width > 0 {
+		if lb.start()+badgeGap*milli+w > lb.limit {
+			lb.newline()
+		} else {
+			lb.width = lb.start() + badgeGap*milli
+		}
+	}
+
+	x := lb.start()
+	line := lb.current()
+	line.pieces = append(line.pieces, piece{
+		font: helveticaBold, size: badgeSize, x: x / milli, text: s.text, badge: s.badge,
+	})
 	lb.width = x + w
 }
 
@@ -208,6 +235,7 @@ func (lb *lineBuilder) addValue(s seg) {
 			line := lb.current()
 			line.pieces = append(line.pieces, piece{
 				font: s.font, size: s.size, x: x / milli, text: strings.Join(units[:upTo], ""), value: true,
+				colour: s.colour,
 			})
 		}
 	}
@@ -267,9 +295,12 @@ func layoutSegs(width int, segs ...seg) []textLine {
 	lb := newLineBuilder(width)
 
 	for _, s := range segs {
-		if s.value {
+		switch {
+		case s.badge != nil:
+			lb.addBadge(s)
+		case s.value:
 			lb.addValue(s)
-		} else {
+		default:
 			lb.addProse(s)
 		}
 	}
@@ -295,19 +326,62 @@ type document struct {
 	kept keptHeadings
 	// inHeading is true while a heading's own lines are drawn.
 	inHeading bool
+	// left and width are the text column: the content area, or the inside of
+	// the box being drawn.
+	left, width int
+	// ink is the colour text is drawn in unless its segment sets its own.
+	ink colour
+	// box is the box being drawn, if any: a page break inside it closes its
+	// part on the old page and opens a part on the new one.
+	box *openBox
 }
 
 // keptHeadings marks the headings at the foot of the current page that no
-// body line has followed yet: they start at run index run of the page, at y.
+// body line has followed yet: they start at run index run and shape index
+// shape of the page, at y. tail, when set, is the last portion of a heading
+// drawn over pages among them, whose last lines can move to the next page
+// with the block that follows.
 type keptHeadings struct {
 	active bool
 	run    int
+	shape  int
 	y      int
+	tail   *tallTail
 }
 
-// newDocument returns a document whose body runs from top down to bottom.
+// tallTail is the last portion of a heading drawn over pages: its style, its
+// column and line height, the page it is on, its top and the index of its
+// shape among that page's shapes, and where each of its lines starts.
+type tallTail struct {
+	style       headingStyle
+	left, width int
+	leading     int
+	page        *page
+	top         int
+	slot        int
+	lines       []tailLine
+}
+
+// tailLine is where one line of a tall heading's last portion starts: the
+// page's run and shape counts before it is drawn and the top of the line.
+type tailLine struct {
+	run, shape, y int
+}
+
+// lead returns the room the portion's shape takes above its first line: the
+// gap under a section heading's rule.
+func (t *tallTail) lead() int {
+	if t.style.rule {
+		return headingRuleGap
+	}
+
+	return 0
+}
+
+// newDocument returns a document whose body runs from top down to bottom, its
+// text column the content area, drawn in --ink.
 func newDocument(top, bottom int) *document {
-	d := &document{top: top, bottom: bottom}
+	d := &document{top: top, bottom: bottom, left: marginLeft, width: contentWidth, ink: inkColour}
 	d.newPage()
 
 	return d
@@ -316,11 +390,28 @@ func newDocument(top, bottom int) *document {
 // page returns the page being drawn.
 func (d *document) page() *page { return d.pages[len(d.pages)-1] }
 
-// newPage starts a new page.
+// addShape adds a shape to the page being drawn and returns its index.
+func (d *document) addShape(s shape) int {
+	p := d.page()
+	p.shapes = append(p.shapes, s)
+
+	return len(p.shapes) - 1
+}
+
+// newPage starts a new page. A box being drawn closes its part on the old page
+// and opens its part on the new one first.
 func (d *document) newPage() {
+	if d.box != nil && len(d.pages) > 0 {
+		d.box.closePart(max(d.y-boxBreakGap, d.bottom-boxBreakGap))
+	}
+
 	d.pages = append(d.pages, &page{})
 	d.y = d.top
 	d.atTop = true
+
+	if d.box != nil {
+		d.box.openPart(d, d.top+boxContinueTop)
+	}
 
 	if d.onNewPage != nil {
 		draw := d.onNewPage
@@ -335,6 +426,15 @@ func (d *document) newPage() {
 // them, so a heading never ends a page. heading makes sure the moved chain and
 // the heading that asks leave room under them on the new page.
 //
+// When the chain holds the last portion of a heading drawn over pages, the
+// fewest last lines of that portion (at least one, never all of them) that
+// leave room for height on the new page move there instead, with what follows
+// them: the portion's shape is drawn again for the lines left on the old page
+// and for the lines moved. The portion's earlier lines stay, so the old page
+// ends with heading lines that carry on at the top of the next one. When no
+// such count leaves room, the whole chain moves, or, when it already starts
+// its page, the block alone starts the next page.
+//
 // The move assumes onNewPage is nil whenever headings are pending: a table
 // sets it only after drawing its header row (a body line, which ends the
 // chain) and clears it when the table ends; no heading is drawn inside a
@@ -344,28 +444,169 @@ func (d *document) ensure(height int) {
 		return
 	}
 
-	if !d.kept.active || d.inHeading || d.kept.y >= d.top {
+	if !d.kept.active || d.inHeading {
 		d.newPage()
 
 		return
 	}
 
+	if t := d.kept.tail; t != nil && t.page == d.page() {
+		if moved, ok := d.tailLines(t, height); ok {
+			d.moveTail(t, moved)
+
+			return
+		}
+	}
+
+	if d.kept.y >= d.top {
+		d.newPage()
+
+		return
+	}
+
+	d.moveFrom(d.kept.run, d.kept.shape, d.top-d.kept.y, nil)
+}
+
+// tailLines returns the fewest last lines of the tall heading's last portion
+// t, at least one and fewer than all, that leave room for height under what
+// follows them on a new page, and whether there is such a count.
+func (d *document) tailLines(t *tallTail, height int) (int, bool) {
+	n := len(t.lines)
+
+	for moved := 1; moved < n; moved++ {
+		shift := d.top - t.lead() - t.lines[n-moved].y
+		if d.y+shift-height >= d.bottom {
+			return moved, true
+		}
+	}
+
+	return 0, false
+}
+
+// moveTail moves the last moved lines of the tall heading's last portion t,
+// and everything drawn after them, to a new page: the portion's shape on the
+// old page shrinks to the lines left there and a shape of its own heads the
+// lines moved.
+func (d *document) moveTail(t *tallTail, moved int) {
+	n := len(t.lines)
+	cut := t.lines[n-moved]
+	shift := d.top - t.lead() - cut.y
+
+	var lead *shape
+
+	headed := 0
+
+	if t.slot >= 0 {
+		t.page.shapes[t.slot] = portionShape(t.style, t.left, t.width, t.top, (n-moved)*t.leading)
+		s := portionShape(t.style, t.left, t.width, d.top, moved*t.leading)
+		lead = &s
+		headed = 1
+	}
+
+	d.moveFrom(cut.run, cut.shape, shift, lead)
+
+	tail := &tallTail{
+		style: t.style, left: t.left, width: t.width, leading: t.leading,
+		page: d.page(), top: d.top, slot: -1,
+	}
+
+	if lead != nil {
+		tail.slot = d.kept.shape
+	}
+
+	for _, line := range t.lines[n-moved:] {
+		tail.lines = append(tail.lines, tailLine{
+			run:   d.kept.run + line.run - cut.run,
+			shape: d.kept.shape + headed + line.shape - cut.shape,
+			y:     line.y + shift,
+		})
+	}
+
+	d.kept.tail = tail
+}
+
+// moveFrom moves the runs from index fromRun and the shapes from index
+// fromShape of the current page to a new page, up by shift points, lead first
+// when it is given, and leaves the kept chain starting at the first of them,
+// at the new page's top; the position moves with them. A tall heading's tail
+// kept among the moved shapes and runs moves with them.
+func (d *document) moveFrom(fromRun, fromShape, shift int, lead *shape) {
 	old := d.page()
-	moved := slices.Clone(old.runs[d.kept.run:])
-	old.runs = old.runs[:d.kept.run]
-	shift := d.top - d.kept.y
+	moved := slices.Clone(old.runs[fromRun:])
+	movedShapes := slices.Clone(old.shapes[fromShape:])
+	old.runs = old.runs[:fromRun]
+	old.shapes = old.shapes[:fromShape]
 	y := d.y + shift
+
+	// A box opened under the chain has its fill's placeholder among the
+	// shapes that move: the box opens on the new page with the chain, so it
+	// has no part on the old page to close and newPage must not open a second
+	// one. The box is set aside while newPage runs and its part follows its
+	// placeholder. A box opened before the chain keeps its placeholder on the
+	// old page, and newPage closes and opens its parts as for any break.
+	box := d.box
+	movesBox := box != nil && box.page == old && box.slot >= fromShape
+
+	if movesBox {
+		d.box = nil
+	}
 
 	d.newPage()
 
-	for _, run := range moved {
-		run.y += shift
-		d.page().runs = append(d.page().runs, run)
+	first := len(d.page().shapes)
+	base := first
+
+	if lead != nil {
+		d.page().shapes = append(d.page().shapes, *lead)
+		base++
 	}
 
-	d.kept = keptHeadings{active: true, run: 0, y: d.top}
+	for _, s := range movedShapes {
+		s.shift(shift)
+		d.page().shapes = append(d.page().shapes, s)
+	}
+
+	runBase := len(d.page().runs)
+
+	for _, r := range moved {
+		r.y += shift
+		d.page().runs = append(d.page().runs, r)
+	}
+
+	if movesBox {
+		box.page = d.page()
+		box.slot = base + box.slot - fromShape
+		box.top += shift
+		d.box = box
+	}
+
+	if t := d.kept.tail; t != nil && t.page == old && t.lines[0].run >= fromRun {
+		t.page = d.page()
+		t.top += shift
+
+		if t.slot >= 0 {
+			t.slot = base + t.slot - fromShape
+		}
+
+		for i := range t.lines {
+			t.lines[i].run = runBase + t.lines[i].run - fromRun
+			t.lines[i].shape = base + t.lines[i].shape - fromShape
+			t.lines[i].y += shift
+		}
+	}
+
+	d.kept = keptHeadings{active: true, run: runBase, shape: first, y: d.top, tail: d.kept.tail}
 	d.y = y
 	d.atTop = false
+}
+
+// freshPage starts a new page unless the page is still empty, so what follows
+// is the first body line of its page: How this report is worked out starts a
+// page in every PDF (PRD #584 milestone 1b, decision 14).
+func (d *document) freshPage() {
+	if !d.atTop {
+		d.newPage()
+	}
 }
 
 // space moves down by points, unless the page is still empty.
@@ -385,11 +626,25 @@ func (d *document) drawLine(line textLine, x, size, leading int) {
 
 // drawLineHere draws one line at the current position without moving down.
 func (d *document) drawLineHere(line textLine, x, size int) {
-	baseline := d.y - size
-	p := d.page()
+	d.drawLineAt(line, x, d.y-size)
+}
 
+// drawLineAt draws one line with its baseline at the y given, its badges
+// included.
+func (d *document) drawLineAt(line textLine, x, baseline int) {
 	for _, pc := range line.pieces {
-		p.runs = append(p.runs, textRun{font: pc.font, size: pc.size, x: x + pc.x, y: baseline, text: pc.text})
+		if pc.badge != nil {
+			d.drawBadge(x+pc.x, baseline, pc.badge, pc.text)
+
+			continue
+		}
+
+		ink := pc.colour
+		if ink == 0 {
+			ink = d.ink
+		}
+
+		d.run(textRun{font: pc.font, size: pc.size, x: x + pc.x, y: baseline, text: pc.text, colour: ink})
 	}
 
 	d.atTop = false
@@ -399,10 +654,24 @@ func (d *document) drawLineHere(line textLine, x, size int) {
 	}
 }
 
-// paragraph lays out segs at the left edge plus indent and draws them.
+// run draws one text run as it is given and marks the page as drawn on: a
+// body run ends a chain of kept headings.
+func (d *document) run(r textRun) {
+	p := d.page()
+	p.runs = append(p.runs, r)
+
+	d.atTop = false
+
+	if !d.inHeading {
+		d.kept = keptHeadings{}
+	}
+}
+
+// paragraph lays out segs at the text column's left edge plus indent and draws
+// them.
 func (d *document) paragraph(indent, size, leading int, segs ...seg) {
-	for _, line := range layoutSegs(contentWidth-indent, segs...) {
-		d.drawLine(line, marginLeft+indent, size, leading)
+	for _, line := range layoutSegs(d.width-indent, segs...) {
+		d.drawLine(line, d.left+indent, size, leading)
 	}
 }
 
@@ -413,17 +682,51 @@ func (d *document) body(segs ...seg) {
 
 // item draws a list item: a bullet, and the item's text indented after it.
 func (d *document) item(indent int, segs ...seg) {
-	lines := layoutSegs(contentWidth-indent-bulletIndent, segs...)
+	lines := layoutSegs(d.width-indent-bulletIndent, segs...)
 
 	for i, line := range lines {
 		d.ensure(bodyLeading)
 
 		if i == 0 {
 			d.drawLineHere(textLine{pieces: []piece{{font: helvetica, size: bodySize, text: "•"}}},
-				marginLeft+indent, bodySize)
+				d.left+indent, bodySize)
 		}
 
-		d.drawLine(line, marginLeft+indent+bulletIndent, bodySize, bodyLeading)
+		d.drawLine(line, d.left+indent+bulletIndent, bodySize, bodyLeading)
+	}
+}
+
+// headingStyle is how a heading is drawn: its ink, and whether a --ring rule
+// runs above it (a section heading), a 4 pt --gold rule stands at its left (a
+// comparison's per-target heading) or a --surface-2 band lies behind it (a
+// Resource details block's ID).
+type headingStyle struct {
+	ink      colour
+	rule     bool
+	goldLeft bool
+	band     bool
+}
+
+// The headings' shapes, in points: the gap under a section heading's rule, the
+// gold rule's width and the text's offset after it, and the band's padding.
+const (
+	headingRuleGap = 4
+	goldRuleWidth  = 4
+	goldRuleOffset = 10
+	bandPad        = 4
+	bandBelow      = 3
+)
+
+// indentOf returns how far a heading's text stands in from the column's left
+// edge, and the space its shapes add under its lines.
+func (s headingStyle) indentOf() (indent, extra int) {
+	switch {
+	case s.goldLeft:
+		return goldRuleOffset, 0
+	case s.band:
+		return bandPad, bandBelow
+	default:
+		return 0, 0
 	}
 }
 
@@ -431,29 +734,28 @@ func (d *document) item(indent int, segs ...seg) {
 // the block that follows it: a heading never ends a page. It asks for room for
 // itself and keepWithHeading more; when the block that follows needs more than
 // that, the page break that block's ensure makes moves the heading along
-// (document.ensure).
-func (d *document) heading(size, leading, before int, segs ...seg) {
-	lines := layoutSegs(contentWidth, segs...)
+// (document.ensure). A heading no page holds whole is drawn over pages instead
+// (document.tallHeading).
+func (d *document) heading(style headingStyle, size, leading, before int, segs ...seg) {
+	indent, extra := style.indentOf()
+	lines := layoutSegs(d.width-indent, segs...)
 
 	d.space(before)
 
-	need := len(lines)*leading + keepWithHeading
-
-	chain := 0
-	if d.kept.active {
-		chain = d.kept.y - d.y
+	if style.rule {
+		extra += headingRuleGap
 	}
 
-	if chain+need > d.top-d.bottom {
+	need := len(lines)*leading + extra + keepWithHeading
+
+	if d.chainHeight()+need > d.top-d.bottom {
 		// A heading too tall to fit a page with the room kept under it and
 		// the headings kept above it, which only a very long value makes it,
-		// would end a page whatever is done: moving the chain to a new page
-		// leaves no room for it either. It is drawn at the body size as a
-		// paragraph instead, where it stands, so no page ends with heading
-		// lines; its first line follows the chain, and moves it along once
-		// when the page has no room for that line (a chain at the top of a
-		// page always leaves room for it).
-		d.body(resized(bodySize, segs)...)
+		// cannot be kept whole above its block: moving the chain to a new
+		// page leaves no room for it either. It keeps its size and its shape
+		// all the same (PRD #584, decision 6) and is drawn over pages
+		// (document.tallHeading).
+		d.tallHeading(style, size, leading, indent, lines)
 		d.y -= 2
 
 		return
@@ -462,30 +764,175 @@ func (d *document) heading(size, leading, before int, segs ...seg) {
 	d.ensure(need)
 
 	if !d.kept.active {
-		d.kept = keptHeadings{active: true, run: len(d.page().runs), y: d.y}
+		d.kept = keptHeadings{active: true, run: len(d.page().runs), shape: len(d.page().shapes), y: d.y}
 	}
+
+	d.headingShapes(style, len(lines)*leading)
 
 	// The ensure above left room for every line, so none of them breaks the
 	// page.
 	d.inHeading = true
 
+	ink := d.ink
+	d.ink = style.ink
+
 	for _, line := range lines {
-		d.drawLine(line, marginLeft, size, leading)
+		d.drawLine(line, d.left+indent, size, leading)
 	}
 
+	d.ink = ink
 	d.inHeading = false
+
+	if style.band {
+		d.y -= bandBelow
+	}
+
 	d.y -= 2
 }
 
-// resized returns segs drawn at size, in their own fonts.
-func resized(size int, segs []seg) []seg {
-	out := make([]seg, len(segs))
-	for i, s := range segs {
-		s.size = size
-		out[i] = s
+// chainHeight returns how much of the page the kept chain takes when it moves
+// to a new page: from its top to the current position, or, when it holds a
+// tall heading's last portion of more than one line, from that portion's last
+// line, the least that moves with the block (document.ensure).
+func (d *document) chainHeight() int {
+	if !d.kept.active {
+		return 0
 	}
 
-	return out
+	if t := d.kept.tail; t != nil && t.page == d.page() && len(t.lines) > 1 {
+		return t.lead() + t.lines[len(t.lines)-1].y - d.y
+	}
+
+	return d.kept.y - d.y
+}
+
+// tallHeading draws a heading no page holds whole, in its own size and ink,
+// over as many pages as its lines need. Each page's portion has the heading's
+// shape, as a short heading has it: the --ring rule above the portion, the
+// --gold rule at its left or the --surface-2 band behind it. Its first line
+// follows the chain of headings kept above it when the page has room for that
+// line; otherwise the chain moves to a new page with it (document.ensure). A
+// page whose room is less than a line starts a new page, and a new page always
+// takes at least one line, so the heading ends for any page height.
+//
+// Each portion fills its page. The last portion is kept with the block that
+// follows it, as a short heading is: when that block does not fit under it,
+// the fewest of its last lines that leave room for the block move to the next
+// page with it (document.ensure), so the heading's last page is followed by
+// its block and every page it ends carries it on at the top of the next one.
+//
+// One case is left: a chain of headings, none too tall for a page, that
+// starts a page and nearly fills it leaves no room for a one-line heading's
+// first line; the chain then stays at that page's foot. No real report reaches
+// it: a chain is constant titles and at most one value heading.
+func (d *document) tallHeading(style headingStyle, size, leading, indent int, lines []textLine) {
+	// The room a portion's shape takes besides its lines: the gap under the
+	// rule, or the band's foot.
+	extra := 0
+
+	switch {
+	case style.rule:
+		extra = headingRuleGap
+	case style.band:
+		extra = bandBelow
+	}
+
+	d.ensure(extra + leading)
+
+	d.inHeading = true
+
+	ink := d.ink
+	d.ink = style.ink
+
+	// first is true while the heading is drawn on the page it starts on.
+	first := true
+
+	for len(lines) > 0 {
+		room := d.y - d.bottom - extra
+		if room < leading && !d.atTop {
+			d.newPage()
+
+			first = false
+
+			continue
+		}
+
+		// A fresh page shorter than one leading still takes one line, so the
+		// loop ends: the line's baseline lands at the body's top and only its
+		// leading runs past d.bottom (TestTallHeadingFinishesOnAShortPage).
+		fit := min(len(lines), max(1, room/leading))
+
+		var tail *tallTail
+
+		if fit == len(lines) {
+			if !first || !d.kept.active {
+				// The last portion is kept with the block that follows it,
+				// with the chain above it when that chain is on its page.
+				d.kept = keptHeadings{active: true, run: len(d.page().runs), shape: len(d.page().shapes), y: d.y}
+			}
+
+			tail = &tallTail{
+				style: style, left: d.left, width: d.width, leading: leading,
+				page: d.page(), top: d.y, slot: -1,
+			}
+
+			if style.rule || style.goldLeft || style.band {
+				tail.slot = len(d.page().shapes)
+			}
+
+			d.kept.tail = tail
+		}
+
+		d.headingShapes(style, fit*leading)
+
+		for _, line := range lines[:fit] {
+			if tail != nil {
+				// The shape index holds because a heading line draws no shape of its own (no badges).
+				tail.lines = append(tail.lines, tailLine{run: len(d.page().runs), shape: len(d.page().shapes), y: d.y})
+			}
+
+			d.drawLine(line, d.left+indent, size, leading)
+		}
+
+		if style.band {
+			d.y -= bandBelow
+		}
+
+		lines = lines[fit:]
+		first = false
+	}
+
+	d.ink = ink
+	d.inHeading = false
+}
+
+// headingShapes draws a heading's shapes for its lines, height points tall,
+// starting at the current position: the rule above it, which moves the text
+// down, the gold rule at its left, or the band behind it.
+func (d *document) headingShapes(style headingStyle, height int) {
+	if !style.rule && !style.goldLeft && !style.band {
+		return
+	}
+
+	d.addShape(portionShape(style, d.left, d.width, d.y, height))
+
+	if style.rule {
+		d.y -= headingRuleGap
+	}
+}
+
+// portionShape returns a heading's shape for lines height points tall in the
+// column from left, width points wide, starting at top: the rule above them,
+// the gold rule at their left, or the band behind them. style has one of them.
+func portionShape(style headingStyle, left, width, top, height int) shape {
+	switch {
+	case style.rule:
+		return ruleLine(left, top, width)
+	case style.goldLeft:
+		return fillRect(left, top-height, goldRuleWidth, height, goldColour)
+	default:
+		return fillRect(left, top-height-bandBelow, width, height+bandBelow, surface2Colour)
+	}
 }
 
 // headingSize returns the type size of a heading of level 1, 2 or 3.
@@ -501,22 +948,28 @@ func headingSize(level int) int {
 }
 
 // section draws a heading of level 1, 2 or 3 made of segs, which are sized
-// with headingSize.
+// with headingSize, in --accent.
 func (d *document) section(level int, segs ...seg) {
+	d.styledSection(headingStyle{ink: accentColour}, level, segs...)
+}
+
+// styledSection draws a heading of level 1, 2 or 3 made of segs in style.
+func (d *document) styledSection(style headingStyle, level int, segs ...seg) {
 	switch level {
 	case 1:
-		d.heading(sectionSize, sectionLeading, 10, segs...)
+		d.heading(style, sectionSize, sectionLeading, 10, segs...)
 	case 2:
-		d.heading(subsectionSize, subLeading, 8, segs...)
+		d.heading(style, subsectionSize, subLeading, 8, segs...)
 	default:
-		d.heading(blockSize, blockLeading, 8, segs...)
+		d.heading(style, blockSize, blockLeading, 8, segs...)
 	}
 }
 
-// title draws a heading of the given level holding only the report's own
-// words.
+// title draws a section heading of the given level holding only the report's
+// own words: Helvetica-Bold in --accent under a --ring rule, as the site's
+// report parts.
 func (d *document) title(level int, text string) {
-	d.section(level, words(helveticaBold, headingSize(level), text))
+	d.styledSection(headingStyle{ink: accentColour, rule: true}, level, words(helveticaBold, headingSize(level), text))
 }
 
 // cell is one table cell: its paragraphs, stacked.
@@ -575,15 +1028,28 @@ func (d *document) drawTable(t table) {
 		tableWidth += w
 	}
 
+	left := d.left
+
+	// drawHeader draws the header row on its --surface-2 fill, with the
+	// --ring rule under it.
 	drawHeader := func() {
-		d.drawRowLines(t.widths, header, 0, tallest(header))
-		d.page().rules = append(d.page().rules, rule{x: marginLeft, y: d.y - 1, w: tableWidth})
+		d.addShape(fillRect(left, d.y-headerHeight, tableWidth, headerHeight, surface2Colour))
+		d.drawRowLines(left, t.widths, header, 0, tallest(header))
 		d.y -= rowGap
+		d.addShape(ruleLine(left, d.y, tableWidth))
 	}
 
+	// The header row is a box's header: it never ends a page. It asks for room
+	// for itself and its first row, or the first row's first line when the
+	// row is taller than a page and is split anyway.
 	first := headerHeight
 	if len(rows) > 0 {
-		first += min(tallest(rows[0]), 3) * tableLeading
+		height := tallest(rows[0]) * tableLeading
+		if height > d.top-d.bottom-headerHeight {
+			height = tableLeading
+		}
+
+		first += height
 	}
 
 	d.ensure(first)
@@ -591,7 +1057,7 @@ func (d *document) drawTable(t table) {
 
 	d.onNewPage = drawHeader
 
-	for _, row := range rows {
+	for r, row := range rows {
 		n := tallest(row)
 		height := n * tableLeading
 
@@ -606,11 +1072,24 @@ func (d *document) drawTable(t table) {
 
 			fit := max(1, (d.y-d.bottom)/tableLeading)
 			end := min(n, i+fit)
-			d.drawRowLines(t.widths, row, i, end)
+
+			// An even row (the second, the fourth, ...) lies on --bg, its
+			// part on each page filled where it is drawn.
+			part := (end - i) * tableLeading
+			if end == n {
+				part += rowGap
+			}
+
+			if r%2 == 1 {
+				d.addShape(fillRect(left, d.y-part, tableWidth, part, bgColour))
+			}
+
+			d.drawRowLines(left, t.widths, row, i, end)
 			i = end
 		}
 
 		d.y -= rowGap
+		d.addShape(ruleLine(left, d.y, tableWidth))
 	}
 
 	d.onNewPage = nil
@@ -628,9 +1107,9 @@ func tallest(row [][]textLine) int {
 
 // drawRowLines draws the lines from to end of every cell of a row, line by
 // line across the cells, so that each line's runs are drawn together.
-func (d *document) drawRowLines(widths []int, row [][]textLine, from, end int) {
+func (d *document) drawRowLines(left int, widths []int, row [][]textLine, from, end int) {
 	for i := from; i < end; i++ {
-		x := marginLeft
+		x := left
 
 		for c, lines := range row {
 			if i < len(lines) {
