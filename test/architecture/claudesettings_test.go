@@ -615,10 +615,47 @@ var claudeProjectRefusedCommands = []string{
 	"systemctl reenable foo.service",
 	"systemctl add-wants default.target foo.service",
 	"systemctl add-requires default.target foo.service",
-	// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
-	// `unset-environment` carries the verb the `set-environment` rule names, so it is refused with it. Clearing a
-	// variable of the manager's environment changes what its units inherit, so the cost of refusing it is small.
+	// `unset-environment` has its own rules now, so this row pins that they still refuse the verb itself: clearing
+	// a variable of the manager's environment changes what its units inherit (finding N2).
 	"systemctl --user unset-environment FOO",
+	// The spellings a shell builds the same verb with (issue #770): a brace expansion, a line continuation and a bare
+	// newline put the verb after a character no rule above names, while bash runs the verb itself. Every verb the
+	// deny list refuses gets at least the brace form, and every form appears for several verbs, `link`, `enable` and
+	// `mask` included, whose rules of issue #754 name no `$(`, `}` or backtick spelling yet.
+	"systemctl --user {set-environment,} LD_PRELOAD=/tmp/x.so",
+	"systemctl --user {unset-environment,} LD_PRELOAD",
+	"systemctl --user {import-environment,} LD_PRELOAD",
+	"systemctl {--user,edit} x.service",
+	"systemctl --user {,daemon-reload}",
+	"systemctl --user {daemon-reexec,}",
+	"systemctl --user {reenable,} foo.service",
+	"systemctl --user {add-wants,} default.target foo.service",
+	"systemctl --user {add-requires,} default.target foo.service",
+	"systemctl --user {preset,} x.service",
+	"systemctl --user {preset-all,}",
+	"systemctl --user {link,} /tmp/x.service",
+	"systemctl --user {enable,} /tmp/x.service",
+	"systemctl --user {mask,} foo.service",
+	"systemctl --user preset{,} x.service",
+	"systemctl --user \\\nedit x.service",
+	"systemctl --user\ndaemon-reload",
+	"systemctl --user \\\nlink /tmp/x.service",
+	"systemctl --user\nenable /tmp/x.service",
+	"systemctl --user \\\nmask foo.service",
+	// The same verb behind the spellings the ten newer verbs' rules already name, pinned for the three that have none
+	// (issue #770's review, findings S1 and S2; the audit's L1), so a later narrowing of a rule fails here.
+	"systemctl --user ${e}set-environment A=b",
+	"systemctl --user `:`daemon-reload",
+	"systemctl --user $(:)edit x.service",
+	"systemctl --user ${e}link /tmp/x.service",
+	"systemctl --user ${e}enable /tmp/x.service",
+	"systemctl --user ${e}mask foo.service",
+	"systemctl --user `:`link /tmp/x.service",
+	"systemctl --user `:`enable /tmp/x.service",
+	"systemctl --user `:`mask foo.service",
+	"systemctl --user $(:)link /tmp/x.service",
+	"systemctl --user $(:)enable /tmp/x.service",
+	"systemctl --user $(:)mask foo.service",
 }
 
 // TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue

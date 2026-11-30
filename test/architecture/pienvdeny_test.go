@@ -1118,6 +1118,18 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
 		// `unset-environment` carries the verb the `set-environment` pattern names, so it is refused with it.
 		"systemctl --user unset-environment FOO",
+		// The spellings of the verb the pattern's `[ \t]['"\\]*` before it misses (issue #770): a brace expansion, the
+		// comma that separates a brace's words and a newline before the verb all leave bash running the verb itself.
+		"systemctl --user {set-environment,} LD_PRELOAD=/tmp/x.so",
+		"systemctl --user {--user,edit} x.service",
+		"systemctl --user {,edit} other.service",
+		"systemctl --user {,daemon-reload}",
+		"systemctl --user {link,} /tmp/foo.service",
+		"systemctl --user {enable,} /tmp/foo.service",
+		"systemctl --user \\\nedit other.service",
+		"systemctl --user\ndaemon-reload",
+		"systemctl --user \\\nlink /tmp/foo.service",
+		"systemctl --user\nenable /tmp/foo.service",
 	}
 
 	for _, command := range cases {
