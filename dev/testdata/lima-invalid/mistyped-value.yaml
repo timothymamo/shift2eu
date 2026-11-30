@@ -1652,16 +1652,33 @@ provision:
           END { if (!done) print kind, key, text }' "$1" "$2" "$3"
       }
 
-      # drop_entries <file> removes from the queue each entry the file holds as a whole line, the entries a send
+      # make_send_files makes the two temporary files a send needs after its posts, before it posts anything:
+      # delivered, the list of the entries that went out, and queue_tmp, the new queue drop_entries writes. A state
+      # directory that cannot hold them (a full disk, a read-only file system) means no post at all, so nothing goes out
+      # that the run could not then drop, and no tick posts the same digest or blocker again (issue #781). When either
+      # cannot be made it says so on stderr, leaves neither behind and returns 1.
+      make_send_files() {
+        if ! delivered="$(mktemp "${state_dir}/.sent.XXXXXX")"; then
+          echo "${me}: could not make a temporary file in ${state_dir}; nothing sent, the queue is kept" >&2
+          return 1
+        fi
+        if ! queue_tmp="$(mktemp "${state_dir}/.queue.XXXXXX")"; then
+          rm -f "${delivered}"
+          echo "${me}: could not make a temporary file in ${state_dir}; nothing sent, the queue is kept" >&2
+          return 1
+        fi
+      }
+
+      # drop_entries <file> <tmp> removes from the queue each entry the file holds as a whole line, the entries a send
       # delivered: by their kind, key and text, never by a position counted before the post, so an entry queued,
       # replaced or resolved while the post ran is never lost to another's removal. A replaced entry's new text stays.
+      # It writes the new queue in <tmp>, which make_send_files made before the post, and moves it over the queue; the
+      # caller removes <tmp> whatever the outcome (a no-op once the move took it).
       drop_entries() {
         [ -s "$1" ] || return 0
-        tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || return 1
-        if awk 'FNR == NR { sent[$0] = 1; next } !($0 in sent)' "$1" "${queue}" >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+        if awk 'FNR == NR { sent[$0] = 1; next } !($0 in sent)' "$1" "${queue}" >"$2" && mv -f "$2" "${queue}"; then
           return 0
         fi
-        rm -f "${tmp}"
         echo "${me}: could not remove the sent entries from ${queue}" >&2
         return 1
       }
@@ -1932,9 +1949,11 @@ provision:
         return 1
       }
 
-      # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. A
-      # send that fails leaves everything queued and the slot due, so the next tick of the slot sends it. A post that
-      # went out but whose entries cannot be dropped exits 1 before the success line and before the slot is marked.
+      # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. It
+      # makes the files the drop needs (make_send_files) before the post, so a state directory that cannot hold them
+      # exits 1 with nothing posted and the slot due. A send that fails leaves everything queued and the slot due, so
+      # the next tick of the slot sends it. A post that went out but whose entries cannot be dropped, or whose slot
+      # cannot be marked, exits 1 without the success line.
       send_slot() {
         if ! built="$(digest)"; then
           exit 0
@@ -1944,27 +1963,27 @@ provision:
           echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
           exit 0
         fi
+        make_send_files || exit 1
         if ! post "${message}"; then
+          rm -f "${delivered}" "${queue_tmp}"
           echo "${me}: not sent: curl failed; the queue is kept and the slot retried at the next tick" >&2
           exit 0
         fi
-        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
-          echo "${me}: could not make a temporary file in ${state_dir}; the slot stays due" >&2
-          exit 1
-        }
         printf '%s\n' "${built}" | tail -n +2 >"${delivered}"
-        if ! drop_entries "${delivered}"; then
-          rm -f "${delivered}"
+        if ! drop_entries "${delivered}" "${queue_tmp}"; then
+          rm -f "${delivered}" "${queue_tmp}"
           exit 1
         fi
-        rm -f "${delivered}"
-        write_last_slot
+        rm -f "${delivered}" "${queue_tmp}"
+        write_last_slot || exit 1
         echo "${me}: sent the ${slot}:00 slot's message"
       }
 
       # send_immediate sends each immediate entry immediate picks as a message of its own and drops the ones that
-      # went out; a failed call stops there and keeps the rest for the next tick. Sent entries that cannot be dropped
-      # make the run exit 1 without the success line.
+      # went out; a failed call stops there and keeps the rest for the next tick. It makes the files the drop needs
+      # (make_send_files) before the first post, so a state directory that cannot hold them exits 1 with nothing
+      # posted, instead of reposting the same blocker at every tick. Sent entries that cannot be dropped make the run
+      # exit 1 without the success line.
       send_immediate() {
         pending="$(immediate)"
         [ -n "${pending}" ] || exit 0
@@ -1972,10 +1991,7 @@ provision:
           echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
           exit 0
         fi
-        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
-          echo "${me}: could not make a temporary file in ${state_dir}; the sent entries stay queued" >&2
-          exit 1
-        }
+        make_send_files || exit 1
         printf '%s\n' "${pending}" | while IFS="${tab}" read -r kind key text; do
           case "${kind}" in
           blocker) line="Blocker: $(printf '%s\n' "${text}" | tr -c 'A-Za-z0-9 #.,:;()/_+=\n-' '?')" ;;
@@ -1990,11 +2006,11 @@ provision:
         done
         sent=0
         [ ! -s "${delivered}" ] || sent=1
-        if ! drop_entries "${delivered}"; then
-          rm -f "${delivered}"
+        if ! drop_entries "${delivered}" "${queue_tmp}"; then
+          rm -f "${delivered}" "${queue_tmp}"
           exit 1
         fi
-        rm -f "${delivered}"
+        rm -f "${delivered}" "${queue_tmp}"
         [ "${sent}" -eq 0 ] || echo "${me}: sent the immediate entries"
       }
 
