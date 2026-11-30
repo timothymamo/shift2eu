@@ -163,7 +163,7 @@ digest.
   The whole of each directory is refused, not the notifier's unit names: a top-level drop-in under
   `service.d/` applies to every user service, and a file in `~/.config/environment.d/`, configuration the
   user manager's environment generator reads, sets a variable for every unit the manager starts.
-  `unset-environment` is refused on purpose with `set-environment`: losing it costs nothing. Reading a unit
+  `unset-environment` and `preset-all` are refused by rules of their own (issue #770, below). Reading a unit
   stays allowed to pi's read tool, and `systemctl --user status`, `list-timers`, `restart` of another unit
   (pinned by the tests), `busctl --user list` and `journalctl --user` stay allowed to both agents. The broad
   `shift2eu-notify` rule of issue #644 is kept as it is: a security fix does not narrow a deny.
@@ -186,3 +186,31 @@ digest.
   is no route here, as `notify.sh` runs under `/bin/sh` (dash), which ignores it and reads `ENV` only when
   interactive. A boundary would need the sender to run under another user, as a system service: a possible
   follow-up.
+
+## Amendment (2026-11-30, issue #770)
+
+- **The verb rules are anchored, and name every start bash builds the verb after.** The `*systemctl*<verb>*`
+  globs of issue #754 refused `systemctl --user status && git commit -F .scratch/edit-msg`, so Claude Code's
+  rules now name the verb only after a character that starts a word for bash. For each of the fourteen verbs
+  (`set-environment`, `unset-environment`, `import-environment`, `edit`, `daemon-reload`, `daemon-reexec`,
+  `link`, `enable`, `reenable`, `add-wants`, `add-requires`, `preset`, `preset-all`, `mask`) a rule
+  `*systemctl*<c><verb>*` exists for every start `<c>` of: a space, a tab, `'`, `"`, `\`, `}` (the end of
+  `${e}`), a backtick, `$(` (any `$(...)` before the verb), `{` and `,` (a brace expansion, `{verb,}`,
+  `{,verb}`, `{--user,verb}`) and a newline (a bare one, or the second half of a line continuation; a JSON `\n`
+  in the rule, which the test's `claudeBashRuleMatches` compares as one literal character; whether Claude
+  Code's own matcher lets a `*` and that literal reach across a newline is not visible from this repository,
+  see below). `unset-environment` and `preset-all` have rules of their own, not only a prefix of
+  `set-environment` and `preset`; `preset-all`'s non-space starts are those of `preset`, which reach it as a
+  prefix. `preset` alone is also bounded at its end, so `presets` stays allowed: after the space start it must
+  be followed by a space, a tab, `'`, `"`, `$`, a backtick, `{` (`preset{,}`, which bash expands to
+  `preset preset`), a newline, or end the command. pi's pattern gets the same starts as one class,
+  `[ \t\n{,]` after up to eight line continuations (`\` and a newline), with `'`, `"` and `\` allowed before the
+  verb, and `{`, `}` and `,` added to the characters that may end it.
+- **What stays open.** Claude Code splits a compound command, and may split a command substitution, before it
+  matches a rule against each part; how it does so is not visible from this repository, so the rules for a
+  bare newline and for `$(`/backtick starts guard the spelling the test pins, not a verified behaviour of
+  Claude Code (review finding S3). The `$(*<verb>*` rules reach anything after a `$(`, so
+  `systemctl status $(cat x) && git commit -F .scratch/edit-msg` is refused: an accepted false refusal. A verb
+  quoted inside the word (`ed''it`) or built at run time still slips both agents, as the amendment above says.
+  The pattern's change reaches pi only after the maintainer runs `make vm-pi-tester`, since the tester runs the
+  installed, root-owned copy.
