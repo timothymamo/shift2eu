@@ -36,6 +36,11 @@ const (
 // (issue #771).
 const otelcolGoBuildCacheIdleScheduling = "IOSchedulingClass=idle"
 
+// otelcolGoBuildCacheUnsetLine is the line that drops the loader variables the VM user's manager environment could
+// carry into the script: the five the notifier's user service also drops (issues #754 and #771, ADR 0051). The
+// notifier drops three more of its own, its clock and zone (issue #763), which the script does not read.
+const otelcolGoBuildCacheUnsetLine = "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH"
+
 // otelcolGoBuildCacheMinuteSchedule is the other spelling of the timer's 300 s that systemd accepts, so the check
 // pins the interval rather than the key: OnUnitActiveSec=300.
 const otelcolGoBuildCacheMinuteSchedule = "OnUnitActiveSec=" + otelcolGoBuildCacheLifetime
@@ -124,10 +129,10 @@ func otelcolGoBuildCacheProblems(code, user string) []string {
 		// (`systemctl --user set-environment LD_PRELOAD=...`, `import-environment`, the D-Bus tools that do the
 		// same), so a preloaded library or a redirected GCONV_PATH/LOCPATH would load inside the script (issue #771).
 		if !slices.ContainsFunc(strings.Split(service, "\n"), func(line string) bool {
-			return strings.TrimSpace(line) == notifyServiceUnsetLine
+			return strings.TrimSpace(line) == otelcolGoBuildCacheUnsetLine
 		}) {
-			add("the %s unit does not carry `%s`: the timer runs the installed script with the VM user's manager environment, which any process running as that user can change (`systemctl --user set-environment LD_PRELOAD=...`, `import-environment`), so a preloaded library or a redirected GCONV_PATH/LOCPATH loads inside the script - the notifier's user service drops the same five (PRD #646 M3.2, ADR 0051, issue #771)",
-				otelcolGoBuildCacheServiceUnit, notifyServiceUnsetLine)
+			add("the %s unit does not carry `%s`: the timer runs the installed script with the VM user's manager environment, which any process running as that user can change (`systemctl --user set-environment LD_PRELOAD=...`, `import-environment`), so a preloaded library or a redirected GCONV_PATH/LOCPATH loads inside the script - the notifier's user service drops the same five loader variables (PRD #646 M3.2, ADR 0051, issue #771)",
+				otelcolGoBuildCacheServiceUnit, otelcolGoBuildCacheUnsetLine)
 		}
 
 		// The five-minute du reads every file of the cache: at the default class it competes with the agent runs
@@ -778,13 +783,13 @@ func TestOtelcolGoBuildCacheProblemsBites(t *testing.T) {
 		{
 			// The line the notifier's user service carries (issue #754, ADR 0051).
 			name: "the service inherits the VM user manager's loader variables",
-			from: notifyServiceUnsetLine + "\n",
+			from: otelcolGoBuildCacheUnsetLine + "\n",
 			to:   "",
 			want: "does not carry",
 		},
 		{
 			name: "one loader variable left in",
-			from: notifyServiceUnsetLine,
+			from: otelcolGoBuildCacheUnsetLine,
 			to:   "UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH",
 			want: "does not carry",
 		},

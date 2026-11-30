@@ -3770,27 +3770,53 @@ with no prompt, file content, tool argument, e-mail address or account id ([Obse
 
 ## Telegram notifications
 
-The dispatcher can tell you on your phone when it needs you (issue #644,
-[ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)): it queues a moment (a PR ready
-for merge, a decision, a restarted unit, a CI job that failed again after its re-run, the scheduled audit,
-a release, the brief file, or something urgent) with the root-owned notifier
-`/usr/local/lib/shift2eu/notify/notify.sh`, and the VM user's timer `shift2eu-notify.timer` runs its
-`send` every five minutes. It sends at most one message every `digest_minutes` (120 by default), listing
-the moments queued since the last one; an urgent moment goes out at the next tick. Notifications are
-**off** until you turn them on, and while off nothing is queued or sent. The notifier only sends
-(`sendMessage`): it reads nothing from Telegram.
+The dispatcher can tell you on your phone what waits on you (issues #644 and #763,
+[ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). It keeps the current state with
+the root-owned notifier `/usr/local/lib/shift2eu/notify/notify.sh`: one entry per PR waiting for your merge
+and one per open decision, each replaced when queued again and removed when you merge or answer it, plus two
+immediate kinds, a blocker (a CI job that failed again after its re-run, a unit stuck on something only you
+can fix, the audit's publish failing twice, a full disk) and "Ready for restart". The VM user's timer
+`shift2eu-notify.timer` runs its `send` every five minutes of every day (`OnCalendar=*:0/5`), and the
+notifier alone decides what a tick does, by the time in `notify.conf`'s `tz=` (Europe/Amsterdam by default,
+never the VM's clock zone), Monday to Friday:
+
+- At **10:00, 12:00, 14:00, 16:00 and 18:00** (each due for its first ten minutes) it sends one message with
+  what is open, and nothing at all when nothing is:
+
+  ```
+  There are 2 PRs and 1 Decision waiting on you:
+
+  PR #101 fix the site check
+  PR #102 add the PDF table
+
+  Decision 1 for Issue #763:
+  Keep digest_minutes as a no-op
+  ```
+
+  A count of one is singular, and then the header opens with "There is" when it is the first count
+  ("There is 1 PR and 2 Decisions waiting on you:"). An empty section is left out, with its blank line and
+  its count ("There is 1 PR waiting on you:"). Open entries go out again at every slot until they are
+  resolved.
+- Between the slots, from 10:00 to before 18:00, a blocker or a restart-ready goes out within five minutes
+  (at the next tick) as one line of its own (`Blocker: <text>`, `Ready for restart`), at most three per
+  tick, oldest first; the rest wait for the next tick. At any other time (before 10:00, after the 18:00
+  slot, all weekend) no line goes out on its own, and those lines lead the next slot's message, before a
+  blank line and the digest.
+
+Notifications are **off** until you turn them on, and while off nothing is queued or sent. The notifier
+only sends (`sendMessage`): it reads nothing from Telegram.
 
 Its files, in the VM user's home, outside every workspace:
 
 | File | Holds |
 |---|---|
-| `~/.config/shift2eu-notify/notify.conf` | `enabled=true\|false`, `digest_minutes=1..1440`; written by `notify.sh on` and `off` |
+| `~/.config/shift2eu-notify/notify.conf` | `enabled=true\|false`, `tz=<zone>` (Europe/Amsterdam when absent); written by `notify.sh on` and `off`, which keep the zone. A `digest_minutes=` line from before issue #763 is ignored, and `on` and `off` drop it |
 | `~/.config/shift2eu-notify/telegram.env` | `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=`, mode 0600; written by `make vm-notify-key` |
-| `~/.local/state/shift2eu-notify/queue` | the queued moments, one line each |
-| `~/.local/state/shift2eu-notify/last-send` | the time of the last successful send |
+| `~/.local/state/shift2eu-notify/queue` | the open entries, one line each; a line of the format before issue #763 is never counted or sent, and the next `queue` or `resolve` drops it (stderr gives the count, never the text) |
+| `~/.local/state/shift2eu-notify/last-slot` | the last slot sent, so a slot goes out once |
 
 The token and the chat id never go into `daemon.env`, which every agent reads. Agents only ever run
-`notify.sh queue`. Both agents' deny rules refuse commands naming `telegram.env` or `shift2eu-notify`
+`notify.sh queue` and `notify.sh resolve`. Both agents' deny rules refuse commands naming `telegram.env` or `shift2eu-notify`
 (CLAUDE.md rule 3), but they are a guard, not a boundary: agents run as the VM user, who owns these files
 ([ADR 0051](adr/0051-notify-the-maintainer-through-a-telegram-digest.md)). The same rules refuse the
 timer's journal (`journalctl --user -u shift2eu-notify.service`) and `systemctl --user status
@@ -3802,13 +3828,17 @@ reload the manager implicitly (`link`, `enable`, `reenable`, `add-wants`, `add-r
 `org.freedesktop.systemd1`, commands naming `$XDG_RUNTIME_DIR/systemd`, and writes under
 `~/.config/systemd/`, `~/.local/share/systemd/`, `/run/user/`, `/var/run/user/` (a symlink to it) and
 `~/.config/environment.d/`; the service itself sets
-`UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH`. A program that calls D-Bus itself
+`UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH SHIFT2EU_NOTIFY_NOW TZDIR TZ`, so
+neither a preloaded library nor a planted clock or zone reaches the sender (which unsets `TZDIR` and `TZ`
+itself too). A program that calls D-Bus itself
 is not refused, nor a spelling the rules do not name (`$XDG_CONFIG_HOME`, a verb quoted inside the word such
 as `ed''it` or `ed"it"`), and a drop-in written anyway takes effect at the user manager's next start. curl runs with `--disable`, so it ignores `~/.curlrc`,
 and under `env -i` with only `PATH` and `LC_ALL=C`, so no proxy, CA or key-log variable reaches it.
 
-A digest holds at most Telegram's 4096 characters: the moments that do not fit are counted in a last
-`and M more` line and dropped from the queue, not carried to the next digest.
+A message holds at most Telegram's 4096 characters: the header keeps the full counts, the oldest entries
+are shown whole and the rest counted in a last `and N more` line. They stay open, so the next slot counts
+them again. A failed send (curl failing, or a secret missing) keeps everything and leaves the slot due, so
+the slot's next tick tries again.
 
 1. Create the bot: in Telegram, open a chat with **@BotFather**, send `/newbot`, give it a name and a
    username ending in `bot`. BotFather answers with the token (`<digits>:<letters>`). Store it where the
@@ -3841,14 +3871,18 @@ make vm-notify-key
 # VM
 /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh on       # or off
 /usr/bin/env PATH=/usr/bin:/bin /usr/local/lib/shift2eu/notify/notify.sh status
-# PASS: enabled, digest_minutes, queued and last_send lines (never a moment's text or a secret)
+# PASS: enabled, tz, queued and last_slot lines (never an entry's text or a secret)
 systemctl --user list-timers shift2eu-notify.timer
-# PASS: the timer is listed with its next run
+# PASS: the timer is listed with its next run (within five minutes)
 ```
 
-To change the window, edit `digest_minutes=` in `~/.config/shift2eu-notify/notify.conf` (1 to 1440). A
+To read the slots in another zone, set `tz=` in `~/.config/shift2eu-notify/notify.conf` to a name of the
+tz database (`tz=UTC`, say): `tz=` alone decides, as the timer names no zone and no hours. A name whose file
+in the VM's zoneinfo is missing or no zone file (no `TZif` header, such as `leapseconds`) counts as absent;
+if even Europe/Amsterdam is not there, `send` sends nothing, keeps the queue and says so in one stderr line. A
 VM created before issue #644 gets the notifier and its timer with `make vm-notify` from the host clone; run
-it again after every merge that changes `dev/notify.sh` or the units (agents never do).
+it again after every merge that changes `dev/notify.sh` or the units (agents never do); after issue
+#763's merge it installs the new sender and the five-minute timer.
 
 ## Observability
 

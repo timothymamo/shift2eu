@@ -187,6 +187,64 @@ digest.
   interactive. A boundary would need the sender to run under another user, as a system service: a possible
   follow-up.
 
+## Amendment (2026-11-29, issue #763)
+
+The maintainer's redesign: the digest is the current state at fixed weekday slots, not a log of moments
+every `digest_minutes`. It replaces the decision's `digest_minutes`, `urgent` kind, eight fixed moments and
+the cap that dropped what it left out; everything else above (the installed copy, the files' parsing, the
+switch, the one way out, the token off argv, the allow-listed curl, the PATH pin, quiet failure) stands.
+
+- **When.** Monday to Friday, 10:00 to 18:00, in the zone `notify.conf` names with `tz=` (Europe/Amsterdam
+  when absent or not a zone file the VM's zoneinfo holds, one opening with the `TZif` header; never the
+  VM's clock zone, so the sender unsets `TZDIR` and `TZ` and runs `date` under its own `TZ`; if even the
+  default zone is missing, `send` sends nothing, keeps the queue and says so in one stderr line). The timer
+  fires every five minutes of every day, `OnCalendar=*:0/5`, in both copies of the unit (`dev/lima.yaml`,
+  `dev/vm-notify.sh`), and owns no weekday, window or zone: `tz=` alone decides, and the sender decides
+  which tick is a slot: 10:00, 12:00, 14:00, 16:00 and 18:00, each due for its first ten minutes. A slot
+  goes out once (`last-slot` under the state directory holds the last one sent, written through a temporary
+  file and `mv`); a send that fails, for curl or for a missing secret, does not mark it, so the slot's next
+  tick tries again. The service unsets `SHIFT2EU_NOTIFY_NOW`, `TZDIR` and `TZ` beside the loader
+  variables, so the user manager's environment cannot move the clock or the zone.
+- **What.** One entry per target: `queue pr <n> "<at most six words>"` and
+  `queue decision <n> <pr|issue> "<one short sentence>"`; queuing the same target again replaces its text and
+  keeps its position, and `resolve pr <n>` / `resolve decision <n> <pr|issue>` removes it (exit 0 when there
+  is none). A slot sends the open entries in a fixed format, with no time and no date:
+  `There are P PRs and D Decisions waiting on you:`, naming only the non-empty sections' counts, a count of
+  one in the singular and `There is` when the first count is one (`There is 1 PR and 2 Decisions waiting on
+  you:`, `There are 2 PRs and 1 Decision waiting on you:`, `There is 1 Decision waiting on you:`; the
+  maintainer on 2026-11-30), then each non-empty section after a blank line, the
+  PRs as `PR #<n> <text>` and the decisions as `Decision <i> for PR #<n>:` (or `Issue #<n>`) with the text on
+  the next line, both in first-queued order, the counts and the numbers computed at send time. With nothing
+  open, nothing is sent. Entries stay open until resolved, so every slot sends them again.
+- **Immediate kinds.** `queue blocker "<text>"` (a CI job that failed again after its re-run, a unit stuck
+  on something only the maintainer can fix, the audit's publish failing twice, a full disk; never a
+  decision) and `queue restart-ready`. Between slots, from 10:00 to before 18:00 on a weekday, each goes
+  out within five minutes (the next tick) as one line, `Blocker: <text>` or `Ready for restart`, at most
+  three per tick, oldest first, so one send never holds the lock long enough to be cleared as stale; each
+  is removed once sent; the same blocker text or a second restart-ready is one entry. At any other time,
+  after the 18:00 slot included, they wait and lead the next slot's message, their lines, a blank line,
+  then the digest (just their lines when nothing else is open), and that send removes them. A send removes
+  what it delivered by kind, key and text, never by a line position counted before the post, so an entry
+  queued or resolved while a post ran is not lost.
+- **The old queue format.** A line of the format before this amendment (`<epoch><TAB><kind><TAB><text>`)
+  is never counted or sent, and the next `queue` or `resolve` rewrite drops it, saying how many on stderr,
+  never their text.
+- **The cap.** A message stays within Telegram's 4096 characters: the header keeps the full counts, the
+  oldest entries are shown whole and a last `and N more` line counts the rest. Unlike the decision above,
+  the cap consumes nothing: what it left out stays open for the next slot.
+- **Dropped.** Unit restarts, CI moments other than blockers, the audit's and releases' outcomes and the
+  brief file no longer go to Telegram; `ready`, `restart`, `ci`, `audit`, `release`, `brief` and `urgent`
+  are refused with exit 2, so a dispatcher still on the old table hears it. Every other shape (a number
+  that is not 1 to 9 digits, a target that is neither `pr` nor `issue`, a PR text of more than six words, a
+  text outside the character set or over 200 characters) is refused the same way, and a refused text is
+  never printed.
+- **`digest_minutes` is removed.** An installed `notify.conf` that still holds the line keeps working: the
+  sender ignores it, and `on` and `off`, which write `enabled=` and keep `tz=`, drop it. No migration step.
+- **Not taken.** Systemd's own calendar for the slots (`Mon..Fri 10..18/2:00`) alone: it would leave the
+  window, the once-per-slot check and the immediate kinds between slots to a second timer, and the sender
+  would still need the zone to tell a slot from a retry. One timer every five minutes keeps every rule in
+  the sender, where the tests run it against a fixed clock.
+
 ## Amendment (2026-11-30, issue #770)
 
 - **The verb rules are anchored, and name every start bash builds the verb after.** The `*systemctl*<verb>*`
@@ -235,12 +293,12 @@ digest.
   matches a rule against each part; how it does so is not visible from this repository, so the rules for a
   bare newline and for `$(`/backtick starts guard the spelling the test pins, not a verified behaviour of
   Claude Code (review finding S3). A verb quoted inside the word (`ed''it`), brace-expanded inside the word
-  (`ed{,}it`) or built at run time still slips both agents, as the amendment above says. So does a positional
-  or special parameter that expands to nothing, glued before the verb (`systemctl --user $@edit x.service`,
-  `$1edit`, `$*mask`): bash runs it as the verb (`printf '[%s]\n' $@edit $1edit $*mask` prints `[edit]`,
-  `[edit]`, `[mask]`), and neither pi's pattern nor any of Claude Code's rules names `@`, `*` or a digit as a
-  start. These forms, and the quote-after-a-word starts pi lacks, are left for a follow-up issue on the
-  parity of pi's pattern and Claude Code's rules.
+  (`ed{,}it`) or built at run time still slips both agents, as the amendment of issue #754 says. So does a
+  positional or special parameter that expands to nothing, glued before the verb
+  (`systemctl --user $@edit x.service`, `$1edit`, `$*mask`): bash runs it as the verb
+  (`printf '[%s]\n' $@edit $1edit $*mask` prints `[edit]`, `[edit]`, `[mask]`), and neither pi's pattern nor
+  any of Claude Code's rules names `@`, `*` or a digit as a start. These forms, and the quote-after-a-word
+  starts pi lacks, are left for a follow-up issue on the parity of pi's pattern and Claude Code's rules.
 - **Accepted false refusals.** The `$(*<verb>*` and `${*<verb>*` rules reach anything after a `$(` or `${`,
   so `systemctl status $(cat x) && git commit -F .scratch/edit-msg` is refused. The `,` start refuses
   `systemctl --user list-units --type=service,mask`, a read whose type list names `mask`. And a read-only
