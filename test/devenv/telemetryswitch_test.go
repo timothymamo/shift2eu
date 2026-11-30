@@ -1987,6 +1987,20 @@ func telemetryKeyFileReadProblems(text string) []string {
 			continue
 		}
 
+		// An export needs no path of its own to hand the key on: `key_file=...` and `export key_file` on the next line,
+		// `k="${key_file}"` and `export k`, and `key_file=...` and `declare -gx key_file` all put the path in the
+		// environment of every program the script starts, and the exporting line spells neither the path nor the
+		// expansion of one. The check therefore reads every line's export, before it asks whether the line names the
+		// file, as it reads every line's nameref declaration. `readonly` is refused as well, though it exports nothing,
+		// and so is `export -n k`, which only takes the export off a name: the switch runs none of them, so refusing
+		// every one costs it nothing, and the refusal is the conservative side of a name the check cannot follow.
+		if name := telemetryKeyFileExportedVariable(words, keyVariables); name != "" {
+			problems = append(problems, fmt.Sprintf("line %d exports %q, which holds the key file's path: a bare assignment of the path is the whole of what a line may do with it, and an export hands it to every program the line and the lines after it start, as `export BASH_ENV` hands it to a bash that sources the file (CLAUDE.md rule 3, PRD #646 decisions 2 and 5)",
+				line.number, name))
+
+			continue
+		}
+
 		if !telemetryKeyFileNamed(line.text, keyVariables) {
 			continue
 		}
@@ -2063,9 +2077,11 @@ func telemetryKeyFileContinues(line string) bool {
 }
 
 // telemetryKeyFileUnallowedUse returns the first word of one line that names the key file or expands one of its
-// variables and is no use the switch may make of it, and whether the line holds one at all: a word of the line, as
-// `export`'s operand k is, or the name of the variable the line exports. The words a line's text holds are read,
-// never its characters: `overhead` holds head without running it.
+// variables and is no use the switch may make of it, and whether the line holds one at all: a word of the line, as the
+// operand k of `export k` on the line that exports it is. A line's export of a key variable is refused by
+// telemetryKeyFileReadProblems itself, on every line and before this check reads one, since the line that exports the
+// variable names no path. The words a line's text holds are read, never its characters: `overhead` holds head without
+// running it.
 func telemetryKeyFileUnallowedUse(line string, keyVariables map[string]struct{}) (string, bool) {
 	words := telemetryShellWords(line)
 
@@ -2076,13 +2092,6 @@ func telemetryKeyFileUnallowedUse(line string, keyVariables map[string]struct{})
 	// later line calls under a name of its own.
 	if name := telemetryKeyFileFunctionName(words); name != "" {
 		return name + "()", true
-	}
-
-	// An exported variable holding the path is no bare assignment any more: `export k` puts it in the environment of
-	// every program the line starts, and `export BASH_ENV` is what makes a bash source the file. The switch exports
-	// none of its variables, so refusing every one costs it nothing.
-	if name := telemetryKeyFileExportedVariable(words, keyVariables); name != "" {
-		return name, true
 	}
 
 	for at, word := range words {
@@ -2289,11 +2298,16 @@ func telemetryKeyFileNamerefsOf(segment []string) (names []string, declared bool
 	return names, true
 }
 
-// telemetryKeyFileExportedVariable returns the name of the key variable one line puts in the environment of the programs
-// it starts, and "" when it puts none there: an operand of `export` or `readonly`, or one of `declare -x`,
-// `typeset -x` and `local -x`. A bare assignment of the path is allowed, but an export of it is no bare assignment any
-// more: `k="${key_file}"; export k` hands the path to every program the line starts, and `export BASH_ENV` is what
-// makes a bash source the file. The switch exports none of its variables, so refusing every one costs it nothing.
+// telemetryKeyFileExportedVariable returns the name of the key variable one line puts in the environment of the
+// programs it starts, and "" when it puts none there: an operand of `export`, or one of `declare -x`, `typeset -x`
+// and `local -x`. A bare assignment of the path is allowed, but an export of it is no bare assignment any more:
+// `k="${key_file}"; export k` hands the path to every program the line starts, and `export BASH_ENV` is what makes a
+// bash source the file. The switch exports none of its variables, so refusing every one costs it nothing.
+//
+// Two commands name such a variable without exporting anything, and the check refuses them as well: `readonly k` only
+// forbids a later assignment to k, and `export -n k` only takes the export off a name. Neither puts the path anywhere
+// itself, but both name a variable that holds it in a command that changes what the script's names mean, the switch
+// runs neither, and refusing both is the conservative side of a name the check cannot follow past the line.
 func telemetryKeyFileExportedVariable(words []string, keyVariables map[string]struct{}) string {
 	for start := 0; start < len(words); {
 		end := start
