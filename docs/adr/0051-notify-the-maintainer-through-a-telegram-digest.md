@@ -203,14 +203,41 @@ digest.
   `set-environment` and `preset`; `preset-all`'s non-space starts are those of `preset`, which reach it as a
   prefix. `preset` alone is also bounded at its end, so `presets` stays allowed: after the space start it must
   be followed by a space, a tab, `'`, `"`, `$`, a backtick, `{` (`preset{,}`, which bash expands to
-  `preset preset`), a newline, or end the command. pi's pattern gets the same starts as one class,
-  `[ \t\n{,]` after up to eight line continuations (`\` and a newline), with `'`, `"` and `\` allowed before the
-  verb, and `{`, `}` and `,` added to the characters that may end it.
+  `preset preset`), a newline, or end the command; `>` and `<` (a redirection glued to the verb,
+  `preset>/dev/null`) and `\` and a newline (`preset\` continued on the next line) end it too. A
+  parameter expansion holding the verb as its default, alternative or assigned value (`${x:-edit}`,
+  `${x-daemon-reload}`, `${x:=link}`, `${x:+enable}`) is refused by a rule `*systemctl*${*<verb>*` for each of
+  the fourteen verbs, in the style of the `$(` rules.
+- **pi's starts, exactly.** pi's one pattern reaches the verb, after `systemctl`, across any text but a
+  newline, `;`, `&` or `|`, and across up to eight separators in all, each a line continuation (`\` and a
+  newline) or a redirection whose own characters would otherwise end the scan (`2>&1`, `>&2`, `<&3`, `>|f`,
+  `&>f`). The verb must then start after one of: a space, a tab, a newline, `{`, `,`, `}` (the end of `${e}`
+  or of a brace, `{{,}edit,}`), a backtick (`` `:`edit ``) or `)` (`$(:)edit`), or after a parameter
+  expansion's operator, `${` and a name followed by `-`, `=`, `+` or `?` (with or without `:`), or by a
+  `/pattern/` or `//pattern/` substitution (`${x/a/edit}`). Any run of `'`, `"`, `\` and `$` may sit between
+  that start and the verb, so `$'edit'` is reached. The verb ends at the end of the command or at a space, `;`,
+  `&`, `|`, `(`, `)`, `<`, `>`, a backtick, `'`, `"`, `{`, `}`, `,`, `\` or `$`. pi still lacks two starts
+  Claude Code's rules have: a `$(` whose substitution holds a `;`, `&` or `|` before the verb
+  (`$(:;echo edit)`), since the scan stops at those characters, and a verb after more than eight separators.
+  The parameter expansion is written as a name and an operator, not as any text up to `}`: the looser form
+  cost Node 7.9 s on 20,000 characters of repeated `systemctl ${`, the bounded one 87 ms, and no worst case
+  measured on 20,000 characters (long runs of spaces, of continuations, of redirections, of `${`, and repeated
+  `systemctl`) took more than 110 ms, against 74 ms for the pattern before this change, so `TestPiEnvDenyListPatternsCannotBacktrackWithoutBound`
+  (issue #540) holds by structure and by measurement.
+- **A bare newline is a false refusal, not a bypass.** `systemctl --user` followed by a newline and
+  `daemon-reload` is refused by both agents, but bash runs the second line as a command of its own, not as
+  systemctl's verb: the refusal costs a command nobody needs. Only the backslash-newline continuation
+  (`systemctl --user \` and `daemon-reload` on the next line) is a real spelling of the verb.
 - **What stays open.** Claude Code splits a compound command, and may split a command substitution, before it
   matches a rule against each part; how it does so is not visible from this repository, so the rules for a
   bare newline and for `$(`/backtick starts guard the spelling the test pins, not a verified behaviour of
-  Claude Code (review finding S3). The `$(*<verb>*` rules reach anything after a `$(`, so
-  `systemctl status $(cat x) && git commit -F .scratch/edit-msg` is refused: an accepted false refusal. A verb
-  quoted inside the word (`ed''it`) or built at run time still slips both agents, as the amendment above says.
+  Claude Code (review finding S3). A verb quoted inside the word (`ed''it`), brace-expanded inside the word
+  (`ed{,}it`) or built at run time still slips both agents, as the amendment above says.
+- **Accepted false refusals.** The `$(*<verb>*` and `${*<verb>*` rules reach anything after a `$(` or `${`,
+  so `systemctl status $(cat x) && git commit -F .scratch/edit-msg` is refused. The `,` start refuses
+  `systemctl --user list-units --type=service,mask`, a read whose type list names `mask`. And a read-only
+  command whose argument holds a rule's text is refused like the command it names: a `grep` for
+  `systemctl --user edit` in the repository, for one, is refused in both agents; search with the agent's grep
+  tool instead.
   The pattern's change reaches pi only after the maintainer runs `make vm-pi-tester`, since the tester runs the
   installed, root-owned copy.
