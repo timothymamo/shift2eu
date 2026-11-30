@@ -1,0 +1,931 @@
+// Pins the per-run resource collector of PRD #646 milestone 2, dot-agent-deck-collector (issue #646), in
+// dev/lima.yaml: the asset of the deck's own release, checked against that release's checksums.txt before it is
+// installed into ~/.local/bin, where `dot-agent-deck upgrade` replaces it, so a Renovate bump of
+// dotAgentDeckVersion moves both (M2.2); the systemd user unit that runs it against the local Collector every
+// 60 s (decision 8), without the flags that would send a worktree's path or every user's processes (M2.1); and
+// the environment file the unit reads, whose only variable is the local Collector's endpoint - no key, no
+// headers - and the variables the unit unsets, so nothing the user manager's environment carries overrides that
+// file. The guard that decides on a reinstall compares the whole version line, as a fixed string, because
+// `--version` prints "<binary> <version>" and a substring match takes an installed 0.51.40 for a pin of 0.51.4.
+// The probe waits for the collector, so a VM that did not get it fails make vm-create rather than the switch.
+//
+// The tests read dev/lima.yaml only: nothing is installed, no release is fetched and no key is read (CLAUDE.md
+// rules 2 and 3).
+package devenv_test
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The per-run collector's names and paths, as PRD #646's milestone 2 and its decision 8 fix them. "Collector"
+// alone is otelcol-contrib in the other files of this package; here it is the resource collector.
+const (
+	deckCollectorBinary = "dot-agent-deck-collector"
+	deckCollectorAsset  = "dot-agent-deck-collector-linux-"
+
+	// deckCollectorReleaseBase is the release the collector comes from: the deck's own, pinned by the one param
+	// that moves both (M2.2, decision 11).
+	deckCollectorReleaseBase = "https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"
+
+	// deckCollectorVersionMatch is what the reinstall compares the installed binary's version with: the same
+	// param, without its leading v, as the deck's own install does.
+	deckCollectorVersionMatch = "${PARAM_dotAgentDeckVersion#v}"
+
+	// deckCollectorVersionLine is the whole line the installed collector prints for the pinned release, which is
+	// what the guard has to match: clap's version flag writes "<binary> <version>", and the release's version
+	// carries no leading v (PRD #646 M2.2).
+	deckCollectorVersionLine = deckCollectorBinary + " " + deckCollectorVersionMatch
+
+	// deckCollectorInstalledBinDir is the directory the collector is installed into: the one `dot-agent-deck
+	// upgrade` replaces a collector in, beside the deck's own binary (the collector's documentation, Upgrading).
+	deckCollectorInstalledBinDir = ".local/bin"
+
+	deckCollectorServiceUnit = "dot-agent-deck-collector.service"
+	deckCollectorEndpoint    = "http://127.0.0.1:4318"
+
+	// deckCollectorUserUnitDirs are the directories a systemd user unit is provisioned into: the VM user's own,
+	// which the unit file of the maintenance-free case uses, or /etc/systemd/user, where the notifier's units
+	// live. Provisioning writes the unit into one of them, and the switch enables it through `systemctl --user`.
+	deckCollectorUserUnitDirHome = ".config/systemd/user/"
+	deckCollectorUserUnitDirEtc  = "/etc/systemd/user/"
+)
+
+// deckCollectorGrepGuard matches a grep that takes the pinned version line as its pattern, capturing its flags, so
+// the check can demand the two that make the comparison exact: the whole line (-x) and a fixed string (-F).
+var deckCollectorGrepGuard = regexp.MustCompile(`\bgrep((?:\s+-[A-Za-z]+)+)\s+["']` + regexp.QuoteMeta(deckCollectorVersionLine) + `["']`)
+
+// deckCollectorShellGuard matches the other exact form the guard may take: a test of the collector's whole
+// `--version` output against the pinned line, as in `[ "$(... --version)" = "<the pinned line>" ]`.
+var deckCollectorShellGuard = regexp.MustCompile(`\[\s+["']\$\([^()]*` + regexp.QuoteMeta(deckCollectorBinary) +
+	`[^()]*--version[^()]*\)["']\s+(?:=|==|!=)\s+["']` + regexp.QuoteMeta(deckCollectorVersionLine) + `["']\s+\]`)
+
+// deckCollectorUnsetEnv is one variable the unit has to unset, with the reason a user manager's copy of it
+// breaks the collector: systemd applies UnsetEnvironment= after EnvironmentFile= (systemd.exec(5)), so the
+// unit is what keeps every source but that file from reaching the collector (PRD #646 M2.1, Secrets).
+type deckCollectorUnsetEnv struct {
+	name string
+	why  string
+}
+
+// deckCollectorUnsetEnvNames are the variables the unit has to unset: the endpoint-only file it reads is the one
+// switch (decision 4), and nothing the user manager's environment carries may send the samples elsewhere, hold a
+// key, add a resource attribute, change the protocol or turn the export off.
+var deckCollectorUnsetEnvNames = []deckCollectorUnsetEnv{
+	{name: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", why: "an inherited metrics endpoint sends the samples somewhere other than the local Collector"},
+	{name: "OTEL_EXPORTER_OTLP_HEADERS", why: "an inherited header carries a key the unit's file must not hold"},
+	{name: "OTEL_EXPORTER_OTLP_METRICS_HEADERS", why: "an inherited metrics header carries a key the unit's file must not hold"},
+	{name: "OTEL_RESOURCE_ATTRIBUTES", why: "an inherited resource attribute travels with every sample the Collector forwards"},
+	{name: "OTEL_EXPORTER_OTLP_PROTOCOL", why: "an inherited protocol such as grpc makes the collector refuse to start (upstream returns UnsupportedProtocol for it)"},
+	{name: "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", why: "an inherited metrics protocol such as grpc makes the collector refuse to start (upstream returns UnsupportedProtocol for it)"},
+	{name: "OTEL_SDK_DISABLED", why: "an inherited true turns the export off while the switch reads on, and the key file is the one switch"},
+	{name: "OTEL_METRICS_EXPORTER", why: "an inherited value such as none drops every sample while the switch reads on, and the key file is the one switch"},
+	{name: "OTEL_SERVICE_NAME", why: "an inherited free-form value becomes service.name on every sample and reaches Honeycomb, and the runbook queries the default dot-agent-deck-collector"},
+}
+
+// deckCollectorUnsetEnvList returns the names of deckCollectorUnsetEnvNames, in the order the unit is to name them.
+func deckCollectorUnsetEnvList() []string {
+	names := make([]string, 0, len(deckCollectorUnsetEnvNames))
+
+	for _, env := range deckCollectorUnsetEnvNames {
+		names = append(names, env.name)
+	}
+
+	return names
+}
+
+// deckCollectorForbiddenFlags are the collector's flags that would send more than PRD #646's Privacy table
+// allows: each worktree's path, every user's processes with their numeric user id, or a sample printed to the
+// journal. The unit passes none of them (M2.1).
+var deckCollectorForbiddenFlags = []string{"--send-worktree-paths", "--all-users", "--stdout"}
+
+// deckCollectorForbiddenEnvNames are the names the collector's environment file may never carry: the key, its
+// headers and the variables that would hold either. The collector sends to the local Collector, which holds the
+// key, so its own file needs no more than the endpoint (PRD #646's Secrets section, decisions 2 and 5).
+var deckCollectorForbiddenEnvNames = []string{
+	"OTEL_EXPORTER_OTLP_HEADERS",
+	"OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+	"HONEYCOMB",
+	"x-honeycomb-team",
+}
+
+// TestLimaTemplatePinsThePerRunCollector pins M2.2: dev/lima.yaml installs the per-run resource collector from the
+// release dotAgentDeckVersion pins, checked against that release's checksums.txt before it is installed, into the
+// directory the deck's own upgrade replaces it in, and reinstalls it from the collector's own version - so a
+// Renovate bump moves both, and a VM that has the deck already gets a collector it lacks or has left behind.
+func TestLimaTemplatePinsThePerRunCollector(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+
+	// The collector has no pin of its own: it is the deck's release's asset, so a second version or checksum
+	// param would let the two drift apart, which M2.2 exists to prevent.
+	for _, entry := range limaParamEntries(t, template) {
+		if strings.Contains(strings.ToLower(entry.name), "collector") {
+			t.Errorf("%s line %d: the param: block holds %s, a pin of its own for the per-run resource collector: the collector comes from the release dotAgentDeckVersion pins, so that one Renovate bump moves both, and a separate version or checksum param lets the deck and its collector move apart (PRD #646 M2.2)\n\t%s",
+				limaTemplateRepoPath, entry.line, entry.name, entry.comment)
+		}
+	}
+
+	code := strings.Join(limaProvisionCodeLines(t, template), "\n")
+
+	for _, problem := range perRunCollectorInstallProblems(code) {
+		t.Errorf("%s's provisioning installs the per-run resource collector in a way PRD #646 M2.2 does not hold: %s",
+			limaTemplateRepoPath, problem)
+	}
+}
+
+// TestPerRunCollectorInstallChecksBite proves each check of perRunCollectorInstallProblems on code that breaks
+// one thing: a check no broken install trips would pass the template without checking anything.
+func TestPerRunCollectorInstallChecksBite(t *testing.T) {
+	t.Parallel()
+
+	// goodInstall is the install as the deck's own binary is installed, with the collector's names: the guard,
+	// the per-architecture asset, the release's checksums, the check, the install and the cleanup. The guard
+	// matches the whole version line as a fixed string, because the binary prints "<name> <version>".
+	const goodInstall = `if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -qxF "dot-agent-deck-collector ${PARAM_dotAgentDeckVersion#v}"; then
+  arch="$(dpkg --print-architecture)"
+  asset="dot-agent-deck-collector-linux-${arch}"
+  base="https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"
+  curl -fsSL -o "${tmp}/checksums.txt" "${base}/checksums.txt"
+  (cd "${tmp}" && grep " ${asset}\$" checksums.txt | sha256sum --check --strict)
+  install -m 0755 "${tmp}/${asset}" "$HOME/.local/bin/dot-agent-deck-collector"
+  rm -rf "${tmp}"
+fi`
+
+	cases := []struct {
+		name string
+		code string
+		// want is the fragment of the finding the code has to produce, and "" when the code has to pass.
+		want string
+	}{
+		{
+			name: "the install the template has",
+			code: goodInstall,
+		},
+		{
+			name: "the checksum check is gone",
+			code: strings.Replace(goodInstall, "  (cd \"${tmp}\" && grep \" ${asset}\\$\" checksums.txt | sha256sum --check --strict)\n", "", 1),
+			want: "sha256sum --check --strict",
+		},
+		{
+			name: "the check runs before checksums.txt is downloaded",
+			code: strings.Replace(strings.Replace(goodInstall,
+				"  (cd \"${tmp}\" && grep \" ${asset}\\$\" checksums.txt | sha256sum --check --strict)\n", "", 1),
+				"  asset=\"dot-agent-deck-collector-linux-${arch}\"\n",
+				"  asset=\"dot-agent-deck-collector-linux-${arch}\"\n  grep \" ${asset}\\$\" checksums.txt | sha256sum --check --strict\n", 1),
+			want: "before checksums.txt is downloaded",
+		},
+		{
+			name: "the guard tests the whole version line instead of grepping it",
+			code: strings.Replace(goodInstall,
+				`if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -qxF "`+deckCollectorVersionLine+`"; then`,
+				`if [ "$("$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null)" != "`+deckCollectorVersionLine+`" ]; then`, 1),
+		},
+		{
+			name: "the guard greps for the pin anywhere in the version output",
+			code: strings.Replace(goodInstall, "grep -qxF ", "grep -q ", 1),
+			want: "-F",
+		},
+		{
+			name: "the guard matches a substring of the version line",
+			code: strings.Replace(goodInstall, "grep -qxF ", "grep -qF ", 1),
+			want: "-x",
+		},
+		{
+			name: "the guard matches the version line with whole-line and fixed-string flags but only the version as the pattern",
+			code: strings.Replace(goodInstall, "grep -qxF \""+deckCollectorVersionLine+"\"", "grep -qxF \""+deckCollectorVersionMatch+"\"", 1),
+			want: "in no form this test can call exact",
+		},
+		{
+			name: "the release's checksums.txt is never downloaded",
+			code: strings.Replace(goodInstall, "  curl -fsSL -o \"${tmp}/checksums.txt\" \"${base}/checksums.txt\"\n", "", 1),
+			want: "against the release's checksums.txt",
+		},
+		{
+			name: "the download is on another version expression",
+			code: strings.ReplaceAll(goodInstall, deckCollectorReleaseBase,
+				"https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckCollectorVersion}"),
+			want: "releases/download/${PARAM_dotAgentDeckVersion}",
+		},
+		{
+			name: "the binary is installed without its mode",
+			code: strings.Replace(goodInstall, "install -m 0755 ", "install ", 1),
+			want: "0755",
+		},
+		{
+			name: "the binary is installed where the deck's upgrade does not replace it",
+			code: strings.ReplaceAll(goodInstall, "$HOME/.local/bin/dot-agent-deck-collector", "/usr/local/bin/dot-agent-deck-collector"),
+			want: "~/" + deckCollectorInstalledBinDir,
+		},
+		{
+			name: "no line asks the installed collector for its version",
+			code: `if ! dot-agent-deck --version 2>/dev/null | grep -q "${PARAM_dotAgentDeckVersion#v}"; then
+  install -m 0755 "${tmp}/dot-agent-deck-collector-linux-${arch}" "$HOME/.local/bin/dot-agent-deck-collector"
+fi`,
+			want: "`" + deckCollectorBinary + " --version`",
+		},
+		{
+			name: "the guard compares no version with the pinned release",
+			code: strings.Replace(goodInstall, "grep -qxF \""+deckCollectorVersionLine+"\"", "true", 1),
+			want: "compare its version with " + deckCollectorVersionMatch,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := perRunCollectorInstallProblems(tc.code)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("perRunCollectorInstallProblems reports %v for an install that does everything M2.2 asks, so the check refuses a correct provisioning (PRD #646 M2.2)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("perRunCollectorInstallProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646 M2.2): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// TestLimaTemplateRunsThePerRunCollectorAsAUserService pins M2.1 and decision 8: provisioning writes the
+// collector's systemd user unit, runs the installed binary with --interval 60 - never with the flags that would
+// send a worktree's path or every user's processes - and gives it the environment file whose only variable is
+// the local Collector's endpoint, so it sends to the Collector that holds the key and needs no key of its own.
+func TestLimaTemplateRunsThePerRunCollectorAsAUserService(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+	lines := limaProvisionCodeLines(t, template)
+
+	unit, ok := perRunCollectorUnit(t, template)
+	if !ok {
+		t.Fatalf("%s's provisioning writes no systemd user unit whose ExecStart runs %s (as a heredoc, as it writes every file of the VM, so the VM's copy cannot drift from the repository's): nothing samples the runs' CPU, memory and disk, so the M2.1 figures never arrive (PRD #646 M2.1 and decision 8)",
+			limaTemplateRepoPath, deckCollectorBinary)
+	}
+
+	for _, problem := range perRunCollectorUnitProblems(unit) {
+		t.Errorf("%s: the per-run resource collector's user unit %s (PRD #646 M2.1 and decision 8)",
+			limaTemplateRepoPath, problem)
+	}
+
+	// The switch enables the unit through the VM user's manager, so provisioning has to write it where that
+	// manager reads a user unit: the VM user's own directory, or /etc/systemd/user, where the notifier's units
+	// live.
+	if !slices.ContainsFunc(lines, perRunCollectorWritesUserUnit) {
+		t.Errorf("%s's provisioning writes no %s into %s or %s: the unit has to be a user unit of the VM user, which is the manager the switch enables it through, and provisioning is what puts it there (PRD #646 M2.1, decision 4)",
+			limaTemplateRepoPath, deckCollectorServiceUnit, deckCollectorUserUnitDirHome, deckCollectorUserUnitDirEtc)
+	}
+
+	// The unit's EnvironmentFile= names the file provisioning writes, and that file's only variable is the local
+	// Collector's endpoint: no key, no headers, and no address that reaches Honeycomb without the local Collector
+	// (PRD #646's Secrets section).
+	envPath := perRunCollectorEnvPath(unit)
+	if envPath == "" {
+		t.Fatalf("%s's %s names no EnvironmentFile=, so the collector starts with no endpoint at all (PRD #646 M2.1, decision 8)\n%s",
+			limaTemplateRepoPath, deckCollectorServiceUnit, unit)
+	}
+
+	envBody, ok := perRunCollectorEnvFile(t, template)
+	if !ok {
+		t.Fatalf("%s's provisioning writes no environment file whose only variable is OTEL_EXPORTER_OTLP_ENDPOINT=%s (a heredoc of NAME=value lines, as it writes the Collector's key file's neighbours): that file is what %s's EnvironmentFile= names, and without the endpoint the collector sends nothing (PRD #646 M2.1 and its Secrets section)",
+			limaTemplateRepoPath, deckCollectorEndpoint, deckCollectorServiceUnit)
+	}
+
+	for _, problem := range perRunCollectorEnvFileProblems(envBody) {
+		t.Errorf("%s: the per-run resource collector's environment file %s, the one %s's EnvironmentFile= names (PRD #646 M2.1 and its Secrets section, decisions 2 and 5)",
+			limaTemplateRepoPath, problem, deckCollectorServiceUnit)
+	}
+
+	base := perRunCollectorBaseName(envPath)
+
+	if !slices.ContainsFunc(lines, func(line string) bool { return perRunCollectorWritesFile(line, base) }) {
+		t.Errorf("%s's provisioning writes no %s: %s's EnvironmentFile= names it, and provisioning is its only writer, so a VM created or re-provisioned has the endpoint without a hand-written file (PRD #646's Secrets section, M2.1)",
+			limaTemplateRepoPath, base, deckCollectorServiceUnit)
+	}
+}
+
+// TestPerRunCollectorUnitChecksBite proves each check of perRunCollectorUnitProblems on a unit that breaks one
+// rule: the interval, each forbidden flag, the priority, the restart, the environment file and the install
+// target.
+func TestPerRunCollectorUnitChecksBite(t *testing.T) {
+	t.Parallel()
+
+	const goodUnit = `[Unit]
+Description=dot-agent-deck per-run resource collector
+
+[Service]
+ExecStart=%h/.local/bin/dot-agent-deck-collector --interval 60
+EnvironmentFile=%h/.config/dot-agent-deck/collector.env
+UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL OTEL_SDK_DISABLED OTEL_METRICS_EXPORTER OTEL_SERVICE_NAME
+Nice=10
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+`
+
+	cases := []struct {
+		name string
+		unit string
+		want string
+	}{
+		{
+			name: "the unit the checks accept",
+			unit: goodUnit,
+		},
+		{
+			name: "the collector runs at the default interval",
+			unit: strings.Replace(goodUnit, "--interval 60", "--interval 15", 1),
+			want: "does not sample every 60 s",
+		},
+		{
+			name: "the unit sends each worktree's path",
+			unit: strings.Replace(goodUnit, "--interval 60", "--interval 60 --send-worktree-paths", 1),
+			want: "--send-worktree-paths",
+		},
+		{
+			name: "the unit collects every user's processes",
+			unit: strings.Replace(goodUnit, "--interval 60", "--interval 60 --all-users", 1),
+			want: "--all-users",
+		},
+		{
+			name: "the unit prints its samples instead of sending them",
+			unit: strings.Replace(goodUnit, "--interval 60", "--interval 60 --stdout", 1),
+			want: "--stdout",
+		},
+		{
+			name: "the unit runs at the agents' priority",
+			unit: strings.Replace(goodUnit, "Nice=10\n", "", 1),
+			want: "Nice=10",
+		},
+		{
+			name: "the unit is not restarted when the collector dies",
+			unit: strings.Replace(goodUnit, "Restart=on-failure\n", "", 1),
+			want: "Restart=on-failure",
+		},
+		{
+			name: "the unit reads no environment file",
+			unit: strings.Replace(goodUnit, "EnvironmentFile=%h/.config/dot-agent-deck/collector.env\n", "", 1),
+			want: "EnvironmentFile=",
+		},
+		{
+			name: "the unit leaves the environment it inherits in place",
+			unit: strings.Replace(goodUnit, "UnsetEnvironment="+strings.Join(deckCollectorUnsetEnvList(), " ")+"\n", "", 1),
+			want: "UnsetEnvironment=",
+		},
+		{
+			name: "the unit unsets the endpoint but not every inherited variable",
+			unit: strings.Replace(goodUnit, " OTEL_RESOURCE_ATTRIBUTES", "", 1),
+			want: "OTEL_RESOURCE_ATTRIBUTES",
+		},
+		{
+			name: "the unit lets an inherited OTEL_SDK_DISABLED switch the export off",
+			unit: strings.Replace(goodUnit, " OTEL_SDK_DISABLED", "", 1),
+			want: "OTEL_SDK_DISABLED",
+		},
+		{
+			name: "the unit unsets the metrics headers but not the headers themselves",
+			unit: strings.Replace(goodUnit, "OTEL_EXPORTER_OTLP_HEADERS ", "", 1),
+			want: "OTEL_EXPORTER_OTLP_HEADERS",
+		},
+		{
+			name: "the unit starts only with a user logged in",
+			unit: strings.Replace(goodUnit, "WantedBy=default.target\n", "", 1),
+			want: "WantedBy=default.target",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := perRunCollectorUnitProblems(tc.unit)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("perRunCollectorUnitProblems reports %v for a unit that does everything M2.1 and decision 8 ask, so the check refuses a correct unit", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("perRunCollectorUnitProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646 M2.1 and decision 8): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// TestPerRunCollectorEnvFileChecksBite proves each check of perRunCollectorEnvFileProblems on a file that breaks
+// one rule: a second variable, the key under any of its names, and an endpoint that reaches Honeycomb without
+// the local Collector.
+func TestPerRunCollectorEnvFileChecksBite(t *testing.T) {
+	t.Parallel()
+
+	const goodEnvFile = "OTEL_EXPORTER_OTLP_ENDPOINT=" + deckCollectorEndpoint + "\n"
+
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "the file the checks accept",
+			body: goodEnvFile,
+		},
+		{
+			name: "a second variable",
+			body: goodEnvFile + "OTEL_SERVICE_NAME=dot-agent-deck-collector\n",
+			want: "OTEL_SERVICE_NAME",
+		},
+		{
+			name: "the headers variable",
+			body: goodEnvFile + "OTEL_EXPORTER_OTLP_HEADERS=x-honeycomb-team=placeholder\n",
+			want: "OTEL_EXPORTER_OTLP_HEADERS",
+		},
+		{
+			name: "the metrics headers variable",
+			body: goodEnvFile + "OTEL_EXPORTER_OTLP_METRICS_HEADERS=x-honeycomb-team=placeholder\n",
+			want: "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+		},
+		{
+			name: "the key itself",
+			body: goodEnvFile + "HONEYCOMB_API_KEY=placeholder\n",
+			want: "HONEYCOMB",
+		},
+		{
+			name: "the endpoint of Honeycomb instead of the local Collector",
+			body: "OTEL_EXPORTER_OTLP_ENDPOINT=https://api.eu1.honeycomb.io\n",
+			want: "https://",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := perRunCollectorEnvFileProblems(tc.body)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("perRunCollectorEnvFileProblems reports %v for the endpoint-only file the collector is given, so the check refuses a correct file (PRD #646's Secrets section)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("perRunCollectorEnvFileProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646's Secrets section, decisions 2 and 5): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// TestLimaProbeWaitsForThePerRunCollector pins that make vm-create fails visibly when the collector did not
+// install (PRD #646 M2.2): the probe is what limactl start waits on, so a VM whose collector is missing passes
+// provisioning only if the probe never asks for it, and the user unit the switch enables then has no binary.
+func TestLimaProbeWaitsForThePerRunCollector(t *testing.T) {
+	t.Parallel()
+
+	probe := limaProbeScript(t, readRepoFile(t, limaTemplateRepoPath))
+
+	for _, problem := range perRunCollectorProbeProblems(probe) {
+		t.Errorf("%s's probe %s", limaTemplateRepoPath, problem)
+	}
+}
+
+// TestPerRunCollectorProbeChecksBite proves perRunCollectorProbeProblems on the two forms it accepts and on a
+// probe that waits for the deck alone: a check that accepted any probe would pass a template whose VM never gets
+// the collector.
+func TestPerRunCollectorProbeChecksBite(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		probe []string
+		want  string
+	}{
+		{
+			name:  "the probe the check accepts",
+			probe: []string{"for bin in go " + deckCollectorBinary + " gh; do", "  true", "done"},
+		},
+		{
+			name:  "the probe checks the collector is executable",
+			probe: []string{"for bin in go gh; do", "  true", "done", `test -x "$HOME/` + deckCollectorInstalledBinDir + `/` + deckCollectorBinary + `"`},
+		},
+		{
+			name:  "the probe waits for the deck but not for its collector",
+			probe: []string{"for bin in go dot-agent-deck gh; do", "  true", "done"},
+			want:  "waits for no " + deckCollectorBinary,
+		},
+		{
+			name:  "the probe checks another file is executable",
+			probe: []string{"for bin in go gh; do", "  true", "done", `test -x "$HOME/.local/bin/dot-agent-deck"`},
+			want:  "waits for no " + deckCollectorBinary,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := perRunCollectorProbeProblems(tc.probe)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("perRunCollectorProbeProblems reports %v for a probe that waits for the collector, so the check refuses a correct probe (PRD #646 M2.2)", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("perRunCollectorProbeProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646 M2.2): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// perRunCollectorProbeProblems returns what dev/lima.yaml's probe is missing to wait for the per-run resource
+// collector: the binary in the loop that waits for every tool, or a line that checks it is executable. It reports
+// nothing when the probe waits for it.
+func perRunCollectorProbeProblems(probe []string) []string {
+	for _, line := range probe {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "for bin in "); ok && strings.Contains(rest, deckCollectorBinary) {
+			return nil
+		}
+
+		for _, words := range commandWords(line) {
+			if len(words) == 3 && words[0] == "test" && words[1] == "-x" && strings.Contains(words[2], deckCollectorBinary) {
+				return nil
+			}
+		}
+	}
+
+	return []string{fmt.Sprintf("waits for no %s: the loop that waits for the tools names none of it, and no `test -x` line checks ~/%s/%s, so a VM whose collector did not install passes the probe and make vm-create reports success while the switch then enables a unit whose binary is missing (PRD #646 M2.2)",
+		deckCollectorBinary, deckCollectorInstalledBinDir, deckCollectorBinary)}
+}
+
+// perRunCollectorVersionGuardProblems returns what a guard that does compare the installed version with the deck's
+// pin is missing from comparing it exactly, and nothing when it is one of the two exact forms: `grep -qxF` of the
+// whole version line, or a test of the whole `--version` output against that line. Anything looser is not exact:
+// the binary prints "<name> <version>", so an installed 0.51.40 satisfies a substring or regexp match for a pin of
+// 0.51.4 and provisioning skips the reinstall M2.2 exists for.
+func perRunCollectorVersionGuardProblems(line string) []string {
+	if deckCollectorShellGuard.MatchString(line) {
+		return nil
+	}
+
+	guard := deckCollectorGrepGuard.FindStringSubmatch(line)
+	if guard == nil {
+		return []string{fmt.Sprintf("the line that decides whether to (re)install the collector, %q, compares its version with %s in no form this test can call exact: it has to grep the whole version line as a fixed string (`grep -qxF %q`) or test the whole `--version` output against it (`[ \"$(... --version)\" = %q ]`), or an installed 0.51.40 satisfies a pin of 0.51.4 and the reinstall is skipped (PRD #646 M2.2)",
+			line, deckCollectorVersionMatch, deckCollectorVersionLine, deckCollectorVersionLine)}
+	}
+
+	flags := guard[1]
+
+	var problems []string
+
+	if !strings.Contains(flags, "x") {
+		problems = append(problems, fmt.Sprintf("compares the installed version with %s without matching the whole line (-x), so that pin is satisfied by an installed 0.51.40 as well and provisioning skips the reinstall the collector needs (PRD #646 M2.2)",
+			deckCollectorVersionMatch))
+	}
+
+	if !strings.Contains(flags, "F") {
+		problems = append(problems, fmt.Sprintf("compares the installed version with %s as a regular expression (-F is missing), so a version holding a regexp metacharacter matches a line it does not name (PRD #646 M2.2)",
+			deckCollectorVersionMatch))
+	}
+
+	return problems
+}
+
+// perRunCollectorUnsetNames returns the variable names the unit's UnsetEnvironment= lines hold, in the order they
+// name them.
+func perRunCollectorUnsetNames(lines []string) []string {
+	var names []string
+
+	for _, line := range lines {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), "UnsetEnvironment=")
+		if !ok {
+			continue
+		}
+
+		for _, name := range strings.Fields(value) {
+			names = append(names, strings.Trim(name, `"'`))
+		}
+	}
+
+	return names
+}
+
+// perRunCollectorInstallProblems returns what the provisioning's code is missing from the install of the per-run
+// resource collector (M2.2): the guard that asks the installed binary for its version and compares it with the
+// deck's pin, the download of the release's asset and its checksums.txt from that same pin, the SHA-256 check
+// before the install, and the install itself into ~/.local/bin with the mode the unit needs. It reports nothing
+// when the install holds all of it.
+func perRunCollectorInstallProblems(code string) []string {
+	lines := strings.Split(code, "\n")
+
+	guard := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, deckCollectorBinary) && strings.Contains(line, "--version")
+	})
+	if guard < 0 {
+		return []string{fmt.Sprintf("no line runs `%s --version` to decide whether the installed copy is the pinned release: a VM whose deck is current but whose collector is missing or older never gets one (PRD #646 M2.2)",
+			deckCollectorBinary)}
+	}
+
+	var problems []string
+
+	if !strings.Contains(lines[guard], deckCollectorVersionMatch) {
+		problems = append(problems, fmt.Sprintf("the line that decides whether to (re)install the collector, %q, does not compare its version with %s - the deck's own pin - so a collector left on an older release when the deck moved is never replaced (PRD #646 M2.2)",
+			strings.TrimSpace(lines[guard]), deckCollectorVersionMatch))
+	} else {
+		problems = append(problems, perRunCollectorVersionGuardProblems(strings.TrimSpace(lines[guard]))...)
+	}
+
+	install := -1
+
+	for i := guard + 1; i < len(lines); i++ {
+		if perRunCollectorInstallsHere(lines[i]) {
+			install = i
+
+			break
+		}
+	}
+
+	if install < 0 {
+		return append(problems, fmt.Sprintf("no line installs the collector into ~/%s/%s, the directory `dot-agent-deck upgrade` replaces it in, so an upgrade of the deck leaves the collector behind (PRD #646 M2.2)",
+			deckCollectorInstalledBinDir, deckCollectorBinary))
+	}
+
+	block := lines[guard : install+1]
+
+	problems = append(problems, perRunCollectorDownloadProblems(block)...)
+
+	if line := strings.TrimSpace(lines[install]); !strings.Contains(line, "0755") {
+		problems = append(problems, fmt.Sprintf("the install line %q installs the collector without `-m 0755`: the unit runs that file, so it has to be executable (PRD #646 M2.2, M2.1)",
+			line))
+	}
+
+	return problems
+}
+
+// perRunCollectorInstallsHere reports whether one provisioning line installs the collector binary into
+// ~/.local/bin, where the deck's own binary lives and its upgrade replaces the collector.
+func perRunCollectorInstallsHere(line string) bool {
+	return strings.Contains(line, "install ") &&
+		strings.Contains(line, deckCollectorBinary) &&
+		strings.Contains(line, deckCollectorInstalledBinDir)
+}
+
+// perRunCollectorDownloadProblems returns what the guard-to-install block of the collector's step is missing from
+// its download and its check: the release's URL on the deck's pin, the per-architecture asset, the release's
+// checksums.txt and the SHA-256 check of the asset before it is installed.
+func perRunCollectorDownloadProblems(block []string) []string {
+	var problems []string
+
+	if !slices.ContainsFunc(block, func(line string) bool { return strings.Contains(line, deckCollectorReleaseBase) }) {
+		problems = append(problems, fmt.Sprintf("no line downloads it from %q: the collector is an asset of the deck's own release, so any other version expression lets a Renovate bump move the deck and leave the collector behind (PRD #646 M2.2, decision 11)",
+			deckCollectorReleaseBase))
+	}
+
+	if !slices.ContainsFunc(block, func(line string) bool { return strings.Contains(line, deckCollectorAsset) }) {
+		problems = append(problems, fmt.Sprintf("no line names the release's per-architecture asset, %s${arch}, which is what the release's checksums.txt lists (PRD #646 M2.2)",
+			deckCollectorAsset))
+	}
+
+	checksums := slices.IndexFunc(block, func(line string) bool {
+		return strings.Contains(line, "checksums.txt") && strings.Contains(line, "curl")
+	})
+	if checksums < 0 {
+		problems = append(problems, "no line downloads the release's checksums.txt, so nothing checks the collector's binary against the release's checksums.txt: the file comes from the same release, so it guards integrity, not authenticity (PRD #646 M2.2)")
+	}
+
+	check := slices.IndexFunc(block, func(line string) bool {
+		return strings.Contains(line, "checksums.txt") && strings.Contains(line, "sha256sum") && strings.Contains(line, "--strict")
+	})
+	if check < 0 {
+		problems = append(problems, "no line runs `sha256sum --check --strict` on the release's checksums.txt, the check the deck's own binary is installed after, so an unverified collector is installed (PRD #646 M2.2, ADR 0017)")
+	} else if checksums >= 0 && check < checksums {
+		problems = append(problems, "the checksum check runs before checksums.txt is downloaded, so it checks nothing (PRD #646 M2.2, ADR 0017)")
+	}
+
+	return problems
+}
+
+// perRunCollectorUnit returns the text of the systemd user unit that runs the per-run resource collector, as
+// dev/lima.yaml writes it into the VM (a heredoc body, or a repository file it embeds byte for byte), and
+// whether the template holds one.
+func perRunCollectorUnit(t *testing.T, template string) (string, bool) {
+	t.Helper()
+
+	for _, body := range limaHereDocumentBodies(t, template) {
+		if !strings.Contains(body, "[Service]") || !strings.Contains(body, "ExecStart=") {
+			continue
+		}
+
+		if !strings.Contains(body, deckCollectorBinary) {
+			continue
+		}
+
+		return body, true
+	}
+
+	return "", false
+}
+
+// perRunCollectorEnvPath returns the value of the unit's EnvironmentFile= line, without its quotes, and "" when
+// the unit names none.
+func perRunCollectorEnvPath(unit string) string {
+	for _, line := range strings.Split(unit, "\n") {
+		line = strings.TrimSpace(line)
+
+		if value, ok := strings.CutPrefix(line, "EnvironmentFile="); ok {
+			return strings.Trim(value, `"'`)
+		}
+	}
+
+	return ""
+}
+
+// perRunCollectorBaseName returns the last element of a file path, so a unit's EnvironmentFile=%h/... and the
+// line provisioning writes that file with can be compared.
+func perRunCollectorBaseName(path string) string {
+	return path[strings.LastIndex(path, "/")+1:]
+}
+
+// perRunCollectorEnvFile returns the body of the environment file the per-run collector's unit reads, and whether
+// the template writes one: the one heredoc whose every line is blank, a comment or a NAME=value assignment, and
+// whose names hold the endpoint.
+func perRunCollectorEnvFile(t *testing.T, template string) (string, bool) {
+	t.Helper()
+
+	for _, body := range limaHereDocumentBodies(t, template) {
+		names, ok := perRunCollectorEnvNames(body)
+		if !ok || !slices.Contains(names, "OTEL_EXPORTER_OTLP_ENDPOINT") {
+			continue
+		}
+
+		return body, true
+	}
+
+	return "", false
+}
+
+// perRunCollectorEnvNames returns the names a body assigns, and whether the body has the shape of an environment
+// file: every line of it is blank, a comment or a NAME=value assignment.
+func perRunCollectorEnvNames(body string) ([]string, bool) {
+	var names []string
+
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		name, _, ok := strings.Cut(line, "=")
+		if !ok || name == "" || strings.ContainsAny(name, " \t\"'$") {
+			return nil, false
+		}
+
+		names = append(names, name)
+	}
+
+	return names, true
+}
+
+// perRunCollectorEnvValue returns the value one variable of an environment file's body is set to, without its
+// quotes, and "" when the body sets it not.
+func perRunCollectorEnvValue(body, name string) string {
+	for _, line := range strings.Split(body, "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), name+"="); ok {
+			return strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+
+	return ""
+}
+
+// perRunCollectorUnitProblems returns what a systemd user unit of the per-run resource collector is missing from
+// PRD #646's M2.1 and decision 8, and every flag and variable it may not hold. It reports nothing for a unit that
+// samples every 60 s, at a lower priority, restarts on failure, reads its endpoint file and starts with the
+// user's manager.
+func perRunCollectorUnitProblems(unit string) []string {
+	lines := strings.Split(unit, "\n")
+
+	var problems []string
+
+	execStart := ""
+
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "ExecStart=") && strings.Contains(trimmed, deckCollectorBinary) {
+			execStart = trimmed
+
+			break
+		}
+	}
+
+	switch {
+	case execStart == "":
+		problems = append(problems, fmt.Sprintf("holds no ExecStart= running %s, so the unit starts nothing", deckCollectorBinary))
+	case !strings.Contains(execStart, "--interval 60") && !strings.Contains(execStart, "--interval=60"):
+		problems = append(problems, fmt.Sprintf("runs %q, which does not sample every 60 s: decision 8 fixed the interval at 60 s, one sample a minute rather than the default's four, and the questions are about runs that last hours",
+			execStart))
+	}
+
+	for _, flag := range deckCollectorForbiddenFlags {
+		if slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, flag) }) {
+			problems = append(problems, fmt.Sprintf("names %s, so it would send more than PRD #646's Privacy table allows: each worktree's path holds the maintainer's user name, every user's processes come with their numeric user id, and a sample in the journal is a sample nobody asked for (M2.1)",
+				flag))
+		}
+	}
+
+	if unset := perRunCollectorUnsetNames(lines); len(unset) == 0 {
+		problems = append(problems, fmt.Sprintf("holds no UnsetEnvironment= line: the unit inherits the VM user manager's environment, and anything it holds under %s overrides the endpoint-only environment file the collector reads (PRD #646 M2.1 and its Secrets section)",
+			strings.Join(deckCollectorUnsetEnvList(), ", ")))
+	} else {
+		for _, env := range deckCollectorUnsetEnvNames {
+			if !slices.Contains(unset, env.name) {
+				problems = append(problems, fmt.Sprintf("names no %s in its UnsetEnvironment= line: %s (decision 4)",
+					env.name, env.why))
+			}
+		}
+	}
+
+	for _, want := range []struct{ setting, why string }{
+		{setting: "Nice=10", why: "the collector gives way to the agents when the VM is busy"},
+		{setting: "Restart=on-failure", why: "a collector that dies is started again, so the figures do not stop silently"},
+		{setting: "EnvironmentFile=", why: "it reads its endpoint from the file whose only variable the endpoint is"},
+		{setting: "WantedBy=default.target", why: "a user unit is enabled through the user's default target, which is what the switch's `systemctl --user enable` marks"},
+	} {
+		if !slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(strings.TrimSpace(line), want.setting) }) {
+			problems = append(problems, fmt.Sprintf("holds no %s line: %s (decision 8, M2.1)", want.setting, want.why))
+		}
+	}
+
+	return problems
+}
+
+// perRunCollectorEnvFileProblems returns what the per-run collector's environment file holds that it may not, and
+// what it is missing: one variable, the local Collector's endpoint, and no name of the key, no header and no
+// address that reaches Honeycomb without the local Collector.
+func perRunCollectorEnvFileProblems(body string) []string {
+	names, ok := perRunCollectorEnvNames(body)
+	if !ok {
+		return []string{"is no environment file: every line of it has to be blank, a comment or a NAME=value assignment"}
+	}
+
+	var problems []string
+
+	if len(names) != 1 || names[0] != "OTEL_EXPORTER_OTLP_ENDPOINT" {
+		problems = append(problems, fmt.Sprintf("sets %s, and the collector's file sets OTEL_EXPORTER_OTLP_ENDPOINT alone: it sends through the local Collector, which holds the key, so its own file needs no other variable (PRD #646's Secrets section)",
+			strings.Join(names, ", ")))
+	}
+
+	if value := perRunCollectorEnvValue(body, "OTEL_EXPORTER_OTLP_ENDPOINT"); value != deckCollectorEndpoint {
+		problems = append(problems, fmt.Sprintf("sets OTEL_EXPORTER_OTLP_ENDPOINT=%q, want %q: the per-run collector sends to the local Collector, which trims what it forwards and holds the key (PRD #646's Secrets section, decision 2)",
+			value, deckCollectorEndpoint))
+	}
+
+	for _, forbidden := range deckCollectorForbiddenEnvNames {
+		if strings.Contains(strings.ToUpper(body), strings.ToUpper(forbidden)) {
+			problems = append(problems, fmt.Sprintf("names %s: the per-run collector needs no key and no header, because the local Collector is what holds them, and a file the VM user can read must not carry either (PRD #646's Secrets section, decisions 2 and 5)",
+				forbidden))
+		}
+	}
+
+	if strings.Contains(body, "https://") {
+		problems = append(problems, fmt.Sprintf("names an https:// address: it sends to the local Collector at %s, and an endpoint of its own would spend the key without the trim (PRD #646 decisions 2 and 9)",
+			deckCollectorEndpoint))
+	}
+
+	return problems
+}
+
+// perRunCollectorWritesUserUnit reports whether one provisioning line writes the collector's unit as a systemd
+// user unit, in the VM user's own directory or in /etc/systemd/user.
+func perRunCollectorWritesUserUnit(line string) bool {
+	if !strings.Contains(line, deckCollectorServiceUnit) {
+		return false
+	}
+
+	for _, dir := range []string{deckCollectorUserUnitDirHome, deckCollectorUserUnitDirEtc} {
+		if strings.Contains(line, dir) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// perRunCollectorWritesFile reports whether one provisioning line writes the file a unit's EnvironmentFile=
+// names, so provisioning - not the maintainer's hand - puts it on the VM.
+func perRunCollectorWritesFile(line, base string) bool {
+	if base == "" || !strings.Contains(line, base) || strings.HasPrefix(line, "EnvironmentFile=") {
+		return false
+	}
+
+	for _, verb := range []string{"install ", "cat >", "tee ", "printf ", "echo ", ">"} {
+		if strings.Contains(line, verb) {
+			return true
+		}
+	}
+
+	return false
+}

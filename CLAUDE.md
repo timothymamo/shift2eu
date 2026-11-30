@@ -120,8 +120,9 @@ provider (checked against `infra/site/.terraform.lock.hcl`); it fetches nothing 
    sanitised (`123456789012`, `192.0.2.0/24`, `example.com`).
 3. **Never handle credentials yourself.** Use the SDK's default credential chain. Never read, print, log or
    persist credentials or the files that hold them. The agents' API keys and tokens are in the
-   environment and in `~/.config/dot-agent-deck/daemon.env`: never print the environment (`env`,
-   `printenv`, `set`), never read that file, and never copy either into files, output or tests.
+   environment and in `~/.config/dot-agent-deck/daemon.env`, and the local OpenTelemetry Collector's
+   Honeycomb ingest key is in `/etc/shift2eu/otelcol.env` (ADR 0053): never print the environment (`env`,
+   `printenv`, `set`), never read those files, and never copy any of them into files, output or tests.
 4. **Never work on `main`.** Every PRD milestone or issue gets its own branch, `<type>/<issue>-<slug>`, in
    its own worktree under `.worktrees/` (`make worktree BRANCH=...`, skill: `start-work`); a Renovate
    PR's existing `renovate/<name>` branch is resumed with `make worktree BRANCH=renovate/<name>`, never

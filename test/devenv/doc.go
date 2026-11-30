@@ -80,6 +80,19 @@
 // gate check says when jq itself cannot run, with the jq's path and its error, instead of blaming GitHub's
 // answer (issue #321).
 //
+// The 1Password tests (optoken_test.go, PRD #730 milestone 1, ADR 0052) pin that the service account's token, which
+// `op run` hands make, never reaches the VM, Lima or the token refresher: vm-env-check and vm-env refuse an OP_ name
+// in VM_ENV and a value that is still an unresolved op:// reference before any limactl call, a merge drops every
+// OP_ line of the VM's daemon.env with a warning that names it and never a fragment of a kept line's value, every
+// limactl of every host target runs without any OP_ variable (by prefix: the fake limactl records the OP_ names of
+// its own environment and two controls, OPX_KEEP and MY_OP_KEEP, sandbox_test.go), the limactl that
+// dev/agents-app-token.sh calls for make agents-token and make agents-token-refresh among them, which still gets
+// the agents App's three variables, no limactl runs when the filter's awk cannot run (fail closed), limactl start
+// and limactl shell --start run without the default VM_ENV credentials, the refresh agents-token-refresh-start
+// starts and the plist agents-token-refresh-install renders hold no OP_ variable, no sentinel value reaches any
+// output, recorded environment, daemon.env or plist, and dev/lima.yaml installs no `op`. The refusal hint's 1Password
+// causes are pinned beside the Keychain's (decksetup_test.go, vmcreate_credentials_test.go).
+//
 // Every test that runs the Makefile runs the make SHIFT2EU_TEST_MAKE names
 // (make_test.go, issue #314), make when it is unset, so the suite can run under
 // the Mac's /usr/bin/make, GNU Make 3.81, which reads some recipes differently

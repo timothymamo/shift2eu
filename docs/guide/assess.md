@@ -76,16 +76,21 @@ report is worked out and what it is based on. Every page's header names the targ
 targets compared), and its footer names the build (the line `shift2eu version` prints) and the page
 number. It has the site's look: its colours, a badge for every fit with an icon beside the word
 (Direct, Partial, None, so a fit reads the same printed in greyscale), summary tiles, the required changes
-and blockers in boxes, and a card per workload. Once per document, after the results (in a comparison,
-after the Comparison section) and before the resource details, it carries the site's "Planning a
-migration?" banner with the project's contact address as plain text, not a link.
+and blockers in boxes, and a card per workload. Once per document, after the resource details (in a
+comparison, after the last target's) and before how the report is worked out, it carries the site's
+"Planning a migration?" banner with the project's contact address as plain text, not a link. How the
+report is worked out always starts on a new page.
 It is A4, uses the PDF's standard fonts (values from the inventory and the catalogs in Courier)
 and holds no creation date, link, script, form or embedded file, so the same inventory and options give
 the same bytes on every run of the same build. A resource's estimate details say whether its hours were assumed (730 a
 month) or given by the inventory, and any billing cap, but do not print the hours the inventory gives.
 The PDF goes to standard output or, with `--output`, to the file, exactly as the other formats; use
 `--output` or a redirect to keep it as a file. With several targets
-(`--target all` or a list) it is the comparison report, followed by each target's own report. The PDF
+(`--target all` or a list) it names every target in its title and header facts and then holds one
+section per target, that target's own report one heading level lower, as the site's comparison does;
+unlike the Markdown and JSON comparisons it has no combined section (no table with a column per target,
+no blockers on every target), and the banner, how the report is worked out and what it is based on come
+once, after the last target. The PDF
 has no schema version: `--format pdf --schema-version` is a usage error (exit code 2), and nothing is
 written. The site (see the [README](../../README.md)) offers this PDF as its one
 download, made in the browser and byte for byte what `--format pdf` writes for the same inventory and

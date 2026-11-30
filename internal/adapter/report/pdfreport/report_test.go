@@ -513,21 +513,21 @@ func TestReportTallestHeader(t *testing.T) {
 		want string
 		take func(run pdfTextRun) bool
 	}{
-		{ // The ID heading, as details.go draws it: Courier at a level-2 heading's 11 pt.
+		{ // The ID heading, as details.go draws it: Courier at a level-2 heading's size.
 			name: "the resource ID's heading",
 			want: pdfreport.EscapeValue(tallestID),
-			take: func(run pdfTextRun) bool { return run.Font == "F3" && run.Size == 11 },
+			take: func(run pdfTextRun) bool { return run.Font == "F3" && run.Size == pdfreport.HeadingSize(2) },
 		},
-		{ // The target's name in the title band: Courier at the title's 12 pt.
+		{ // The target's name in the title band: Courier at the title's size.
 			name: "the target's name in the title",
 			want: pdfreport.EscapeValue(tallestTarget),
-			take: func(run pdfTextRun) bool { return run.Font == "F3" && run.Size == 12 },
+			take: func(run pdfTextRun) bool { return run.Font == "F3" && run.Size == pdfreport.TitleSize() },
 		},
-		{ // The raw type: Courier at the body's 9 pt, and its escaped form holds only backslashes.
+		{ // The raw type: Courier at the body's size, and its escaped form holds only backslashes.
 			name: "the raw type",
 			want: pdfreport.EscapeValue(tallestRawType),
 			take: func(run pdfTextRun) bool {
-				return run.Font == "F3" && run.Size == 9 && strings.Trim(run.Text, `\`) == ""
+				return run.Font == "F3" && run.Size == pdfreport.BodySize() && strings.Trim(run.Text, `\`) == ""
 			},
 		},
 	}
@@ -545,7 +545,7 @@ func TestReportTallestHeader(t *testing.T) {
 
 	for _, page := range file.pages {
 		for _, run := range page.runs {
-			if run.Font == "F3" && run.Size == 11 {
+			if run.Font == "F3" && run.Size == pdfreport.HeadingSize(2) {
 				pages++
 
 				break

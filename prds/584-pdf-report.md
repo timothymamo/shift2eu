@@ -144,7 +144,7 @@ thousandth in integer arithmetic (`(byte × 1000 + 127) / 255`, ADR 0049); the c
 
 | Name (`site/style.css`) | Hex | Written as | Where used |
 |---|---|---|---|
-| `--ink` | `#14213d` | `0.078 0.129 0.239` | Body text and values, table cells, the total tile's rule and figure |
+| `--ink` | `#14213d` | `0.078 0.129 0.239` | Body text and values, table cells |
 | `--muted` | `#4a5568` | `0.290 0.333 0.408` | Page header and footer, the title block's header facts, tile captions, "none" and "not estimated" notes |
 | `--mast` | `#0b2a66` | `0.043 0.165 0.400` | The title band and the contact banner's fill |
 | `--mast-ink` | `#ffffff` | `1.000 1.000 1.000` | The title and the banner heading on navy |
@@ -180,20 +180,20 @@ corners.
 - **Fit badges:** a filled rectangle in the fit's `-bg` colour, holding the fit's icon and its word,
   "Direct", "Partial" or "None", in Helvetica-Bold, both in the fit's `-ink` colour. A badge can carry a
   count before the word ("3 Direct"), as a workload card's fit counts do. Badges stand wherever a fit is
-  shown: the resources table's Fit cell, the comparison's stacked cells, the candidate table of
+  shown: the resources table's Fit cell, the candidate table of
   *Resource details*, the summary tiles and the workload cards. The word is always there.
-- **Summary tiles:** the summary table becomes one row of tiles: one per fit, then the total, then, with
-  estimates on, the monthly estimate. Each tile has a 0.5 pt `--ring` outline and a 3 pt rule along its
-  top in its fit's ink (`--ink` for the total, `--accent` for the estimate); it holds the fit's badge
-  (the total and estimate tiles: their label), the count as a big Helvetica-Bold figure in the same
-  colour as the rule, and its caption ("of N resources", "resources in total", "per month, estimated") in
-  `--muted`. The comparison's summary table stays a table (one column per target), with badges in its
-  row labels.
+- **Summary tiles:** the summary table becomes one row of tiles: one per fit, then, with estimates on,
+  the monthly estimate; no total tile (decision 13, F2). Each tile has a 0.5 pt `--ring` outline and a
+  3 pt rule along its top in its fit's ink (`--accent` for the estimate); it holds the fit's badge (the
+  estimate tile: its label), the count as a big Helvetica-Bold figure in the same colour as the rule,
+  and its caption ("of N resources", "per month, estimated", "per month, M of N priced") in `--muted`.
+  With no resource priced the estimate's figure is an em dash and its caption "none of N estimated"
+  (decision 15, F4). Each comparison target's Summary is the same tile row (decision 12, F1).
 - **Required-changes box:** the section on an `--info-bg` fill with a 4 pt `--info-rule` rule at its
   left edge, as the site's `.notice`.
 - **Blockers box:** the section on a `--warn-bg` fill with a 4 pt `--warn-rule` rule at its left edge,
   as the site's `.notice.warn`, its heading in `--warn-ink` after the warning icon. The "affected by a
-  blocker on" notes stay inside it. The comparison's blockers on every target use the same box.
+  blocker on" notes stay inside it.
 - **Workload cards:** one card per workload, the text width wide, stacked: a `--bg` fill with a 0.5 pt
   `--ring` outline, the workload's name in Courier, then its fit counts as badges, its estimate total and
   source cost, and its blockers, as today's lines.
@@ -244,15 +244,14 @@ A viewer may make the address clickable on its own, as with any URL-shaped text 
 
 Where it sits:
 
-- **Single-target report:** right after the last of the sections from Summary to Cost estimate that the
-  report shows (Cost estimate with estimates on; otherwise Workloads, Blockers, Required changes or
-  Resources, whichever is last), and before *Resource details*.
-- **Comparison:** right after the *Comparison* section (its summary, resources and blockers tables) and
-  before the first per-target section. The per-target sections hold no banner.
+- **Single-target report:** right after *Resource details* and before *How this report is worked out*,
+  which starts a new page.
+- **Comparison:** right after the last target's *Resource details* and before *How this report is worked
+  out*. The per-target sections hold no banner.
 
-The reason: that is where the site places it, right after the results it shows. At the very end it would
-sit behind pages of resource details, how-it-works and about text for a large inventory, where few
-readers would reach it.
+*Amended 2026-11-29* (the maintainer's decision 17, F6): the banner first stood after Cost estimate (in a
+comparison, after the *Comparison* section); the maintainer moved it after *Resource details*, so the
+report reads body, details, banner, How, About.
 
 **Boxes across pages.** A box is the blockers box, the required-changes box, a workload card, a summary
 tile row, a *Resource details* block's ID band and the banner.
@@ -275,15 +274,15 @@ then add the detail sections. With the layout of today's reports:
 | PDF section | Markdown report | HTML fragment (the page) | What the PDF adds |
 |---|---|---|---|
 | Title block: "Migration assessment: <target>", then the header facts (inventory file, source, catalog snapshot URL and retrieval date, region line) | Title and header lines | h2 title and header line | Nothing |
-| Summary: a table of the resources per fit and in total; with estimates on, the monthly total | `## Summary` | Summary boxes | Nothing |
+| Summary: the resources per fit, "of N resources" each, with no total tile (decision 13, F2); with estimates on, the monthly total | `## Summary` | Summary boxes | Nothing |
 | Resources: one table row per resource, in the assessment's order: ID, category, fit, best offering with its tie note, then, with estimates on, the plan and the monthly estimate cell as the Markdown report words it | `## Resources` (also raw type, relations and reasons) | Resources table | Raw type, relations and reasons move to *Resource details*, so the table fits A4 portrait |
 | Required changes | `## Required changes` | In one box with Blockers | Nothing |
 | Blockers, the "affected by a blocker on" notes included | `## Blockers` | In one box | Nothing |
 | Workloads, only when the assessment shows workloads: per workload its fit counts, with estimates on its total and the source's cost per currency, and its blockers | `## Workloads` | Workload boxes (no source cost) | Nothing beyond the Markdown report |
 | Cost estimate, only with estimates on: total, basis, region, hours basis, billing caps, source cost | `## Cost estimate` | Total and one line | Nothing beyond the Markdown report |
-| **Contact banner** (milestone 1b), right after the last of the sections above that the report shows | Not shown | The site's "Planning a migration?" band, after the report | The banner's plain text on a filled box (*Look*) |
 | **Resource details** (new): one block per resource, in the assessment's order | Not shown | Not shown | See below |
-| **How this report is worked out** (new) | Not shown | Not shown | See below |
+| **Contact banner** (milestone 1b), right after Resource details (decision 17, F6) | Not shown | The site's "Planning a migration?" band, after the report | The banner's plain text on a filled box (*Look*) |
+| **How this report is worked out** (new), on a new page (decision 14, F3) | Not shown | Not shown | See below |
 | **About this report** (new) | Header lines only | Header line only | See below |
 
 **Resource details.** One block per resource, headed by its ID. Each block holds:
@@ -339,21 +338,19 @@ section says so in one sentence, and explains the fits instead (*Decided, as rec
 
 ### Comparison report (several targets)
 
-The comparison follows the Markdown comparison report's order:
+The comparison follows the site's comparison (`htmlreport`) order (decision 12, F1; it followed the
+Markdown comparison report's order before):
 
 1. The title block naming every target, with one catalog line and one region line per target.
-2. **Comparison:**
-   - a summary table with one column per target and one estimate row per target with estimates;
-   - a resources table, one row per resource in the inventory's order, with the ID and category, then
-     one cell per target that stacks the fit, the best offering and, with estimates on, the monthly
-     estimate. Stacking keeps three targets readable on A4 portrait, where the Markdown table's column
-     per value would not fit;
-   - the blockers on every target.
-3. **The contact banner** (milestone 1b), once, right after the *Comparison* section and before the
-   first per-target section (*Look*).
-4. One section per target, headed by its display name, holding that target's single-target sections
-   from Summary to Resource details, one heading level lower, without the banner.
-5. **How this report is worked out** and **About this report**, once, at the end, covering every target.
+2. One section per target, headed by its display name, holding that target's single-target sections
+   from Summary to Resource details, one heading level lower, without the banner, as the site's
+   comparison (`htmlreport`) does. There is no *Comparison* section: no summary or resources table with
+   a column per target and no blockers on every target (decision 12, F1, 2026-11-29; the Markdown and
+   JSON comparisons keep theirs).
+3. **The contact banner** (milestone 1b), once, right after the last target's *Resource details*
+   (*Look*; decision 17, F6).
+4. **How this report is worked out**, on a new page (decision 14, F3), and **About this report**, once,
+   at the end, covering every target.
 
 The comparison ranks no target and recommends none, as today.
 
@@ -723,17 +720,18 @@ they name the operator table (below) or must expect the banner's text where it s
 - [x] *Unit:* badge words: in every golden, every rectangle filled in a fit's `-bg` colour is a badge,
   holding one icon path and one text run, both in that fit's `-ink` colour, the text being the fit's word
   ("Direct", "Partial", "None"), alone or after a count. Every fit the page shows as a word in a Fit cell,
-  a stacked comparison cell, a candidate table, a tile or a workload card is in such a badge. No `-bg`
-  fill holds another fit's word.
+  a candidate table, a tile or a workload card is in such a badge. No `-bg` fill holds another fit's
+  word. (*Amended 2026-11-29*, decision 12, F1: the stacked comparison cell it named is gone.)
 - [x] *Unit:* icons: each badge's icon is its fit's shape: three points stroked for direct; a 16-sided
   closed polygon stroked plus a filled half for partial; two separate stroked lines for none. The
   blockers box's heading carries the filled triangle. No icon is a font glyph.
 - [x] *Unit:* the banner: every golden holds, once, the four runs "Planning a migration?", "Questions
   about your results, or how to move forward?", the text paragraph (its wrapped lines joined, the ASCII
   apostrophe included) and "info@shift2eu.com", in that order, all on one page and inside one `--mast`
-  rectangle, the address inside a `--gold` one. In a single-target golden they follow the last section
-  from Summary to Cost estimate that the golden shows and precede *Resource details*; in a comparison
-  golden they follow the *Comparison* section and precede the first per-target section.
+  rectangle, the address inside a `--gold` one. In a single-target golden they follow *Resource details*
+  and precede *How this report is worked out*; in a comparison golden they follow the last target's
+  *Resource details* and precede *How this report is worked out* (*amended 2026-11-29*, decision 17,
+  F6: they stood after Cost estimate, and in a comparison after the *Comparison* section, before).
 - [x] *Unit:* boxes across pages, in the long golden and the hostile ones and in a layout test that
   builds a box near a page's end: a box's heading or header row is never the last text on a page; every
   text run of a box that spans pages lies inside a fill or outline of that box drawn on its own page; the
@@ -747,14 +745,18 @@ they name the operator table (below) or must expect the banner's text where it s
   1's text tests check, in the same order. The only changes to the text are: the banner's text; the
   summary table's "Fit" and "Resources" header replaced by the tiles, which show the same counts, with
   their labels "Total" and "Estimate" and their captions "of N resources", "resources in total" and "per
-  month, estimated"; the fit words capitalised in their badges (Direct, Partial, None); and the workload
+  month, estimated" (before decision 13); the fit words capitalised in their badges (Direct, Partial, None); and the workload
   line's badges ("Fit: " then "1 Direct" and so on). Milestone 1's text tests, unchanged, and the
   banner's test hold the first sentence; they check that text is shown, not that no other text is.
   The reviewer held the second once: the text the test-only reader extracts from each of the 10
   goldens, `origin/main` against 29ec99a1, holds every milestone 1 line in order, and differs only by
   the changes above (the estimate tile's figure equal to the "Monthly estimate:" total) and by one wrap
   point in `report-estimates` and `report-region`, where the workload card's narrower text column
-  breaks before "VAT".
+  breaks before "VAT". *Amended 2026-11-29* (decisions 12 to 17): the "Total" tile and its caption
+  "resources in total" are gone, the comparison's *Comparison* section (its tables and *Blockers on
+  every target*) is gone from the PDF, the estimate tile's caption may read "per month, M of N priced" or
+  "none of N estimated" over an em dash, and the banner and *How this report is worked out* move as
+  those decisions say.
 - [ ] *Review:* the PR states every golden PDF's size before and after, and the WebAssembly module's raw
   size and gzip size before and after. The module does not construct `pdfreport` until milestone 2, so
   both are expected unchanged; the budget tests are unchanged and pass.
@@ -973,7 +975,7 @@ the content streams' operator set.
      `RG` take three-place decimals.
    - The vector icons: check mark, half-filled disc, cross, and the blockers' warning triangle.
    - Fit badges that always carry their word beside colour and icon.
-   - The summary tiles with the big fit counts, the total and the estimate.
+   - The summary tiles with the big fit counts and the estimate (no total tile, decision 13).
    - The required-changes box, the blockers box with the warning rule, and the workload cards.
    - The title band, section headings, table header shading and row rules, and the *Resource details*
      ID bands.
@@ -1019,7 +1021,7 @@ the content streams' operator set.
    milestone 4.
    - The maintainer reviews the PDFs of the bundled examples and of a large inventory, and their
      feedback on layout, typography, the detail sections' order and wording, and the comparison's
-     stacked cells is applied.
+     layout is applied (the comparison's stacked cells are gone: *superseded* by decision 12, F1).
    - The goldens are updated, and the parity holds.
    - The questions this PRD defers are decided and done or filed: compression (5), tagged PDF (9).
      Milestone 3's PR amends milestone 1's ADR with both final decisions, in place of their interim
@@ -1086,9 +1088,11 @@ decided:
    colour and icon, and the PDF reads the same printed in greyscale.
 5. **Not a copy of the site:** the PDF keeps every section and detail it has today (the detail sections,
    *How this report is worked out*, the escapes, the header and footer, the comparison tables), in the
-   new styling. Nothing is dropped.
+   new styling. Nothing is dropped. (*Superseded in part by decision 12*, F1: the comparison tables and
+   *Blockers on every target* are gone from the PDF.)
 
-**The banner's placement** (decided by the orchestrator, within decision 2): in a single-target report,
+**The banner's placement** (decided by the orchestrator, within decision 2; *superseded 2026-11-29* by
+the maintainer's decision 17, F6, below: the banner now follows *Resource details*): in a single-target report,
 right after the last of the sections from Summary to Cost estimate that the report shows and before
 *Resource details*; in a comparison, right after the *Comparison* section and before the per-target
 sections; once per document, never split across pages. The reason: that is where the site places it,
@@ -1113,6 +1117,33 @@ Reviewing milestone 1b's PDFs (PR #726) the same day, the maintainer decided:
     passes:** the sizes item and the four-viewer and greyscale look of *The PDF's styling (milestone 1b)*,
     and milestone 1b's own box. Until then they stay open.
 
+Reviewing milestone 1b's PDFs (PR #726) on 2026-11-29, the maintainer decided (all PDF-only: the
+Markdown and JSON reports keep their combined sections):
+
+12. **The comparison is laid out like the site's (F1).** A comparison (`--target all` or any list) has
+    no combined section: no combined Summary, no Resources table with a column per target and no
+    "Blockers on every target". The title and the header facts name every target, then one section per
+    target holds that target's single-target sections (Summary, Resources, Required changes, Blockers,
+    Workloads, Cost estimate, Resource details) one heading level lower, as `htmlreport` does.
+13. **No Total tile (F2).** The summary's tiles are Direct, Partial and None, and the Estimate with
+    estimates on, in every PDF; no tile and no caption counts the resources in total ("resources in
+    total" is gone; each fit's caption keeps "of N resources").
+14. **How this report is worked out starts on a new page (F3)** in every PDF.
+15. **An estimate of nothing shows no amount (F4).** With estimates on and no resource priced, the
+    Estimate tile's figure is an em dash (U+2014) and its caption "none of N estimated", N the resources;
+    a partial total keeps its amount and its caption says "per month, M of N priced". No summary shows
+    €0.00. *The orchestrator's reading of F4 (2026-11-29; the maintainer can overrule it):* neither the
+    Summary nor the Cost estimate ever shows €0.00 when nothing was estimated, an empty inventory (N is
+    0) included: the Summary then draws no "Monthly estimate" words line (the tile says it), and the Cost
+    estimate's total reads "none of N resources could be estimated" instead of an amount. The Markdown
+    and JSON reports keep their wording (issue #246).
+16. **report-long and report-workloads keep estimates off (F5).** No change: those goldens are assessed
+    with estimates off on purpose.
+17. **The banner moves to after Resource details (F6):** body, Resource details, banner, How this report
+    is worked out (on a new page), About this report. In a comparison it follows the last target's
+    Resource details. It stays once per PDF, never split by a page break, plain text. This supersedes
+    the orchestrator's placement above.
+
 ### Decided in this PRD (the maintainer can overrule them)
 
 - **PRD #297 is amended in milestone 2, in place, not now.** Until milestone 2 ships, PRD #297 describes
@@ -1124,7 +1155,8 @@ Reviewing milestone 1b's PDFs (PR #726) the same day, the maintainer decided:
   code spans do, and a fixed-width font makes escapes and look-alike values easier to compare.
 - **The resources overview drops raw type, relations and reasons to *Resource details*, and the
   comparison stacks each target's fit, best offering and estimate in one cell.** Otherwise the tables do
-  not fit A4 portrait with three targets.
+  not fit A4 portrait with three targets. (*Superseded 2026-11-29* for the comparison by decision 12,
+  F1: it has no combined table; each target's Resources table is a single-target one.)
 - **The file is printable ASCII plus line feeds,** so writing it to a terminal is harmless and
   `--format pdf` behaves like the other formats on standard output, with no terminal check.
 - **The glue hands the PDF over as a `Uint8Array`,** so byte-exactness does not rest on string

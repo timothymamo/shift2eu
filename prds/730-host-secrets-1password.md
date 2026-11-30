@@ -1,6 +1,7 @@
 # PRD #730: The agent host's secrets in 1Password instead of the macOS Keychain
 
-**Status:** Draft; all 10 decisions answered by the maintainer, 2026-11-28
+**Status:** In progress: milestone 1 done (the token stays out of the VM, Lima and the refresher), milestone 2
+next. All 10 decisions answered by the maintainer, 2026-11-28
 **Issue:** #730
 
 ## Problem
@@ -257,36 +258,37 @@ project's service account reads, and no write-capable service account at all (de
 
 ## Acceptance criteria
 
-Each criterion is observable from outside the code; `make check` runs the tests that pin the first eight.
+Each criterion is observable from outside the code; `make check` runs the tests that pin AC1 to AC8, AC1b
+included.
 
-- [ ] **AC1.** Given `make vm-env-check VM_ENV=OP_SERVICE_ACCOUNT_TOKEN` (or any `OP_*` name, alone or
+- [x] **AC1.** Given `make vm-env-check VM_ENV=OP_SERVICE_ACCOUNT_TOKEN` (or any `OP_*` name, alone or
   beside valid ones), it exits non-zero before any `limactl` call, names the variable and not its value,
   and `make vm-env` with the same `VM_ENV` leaves `daemon.env` byte for byte as it was.
-- [ ] **AC1b.** Given a `VM_ENV` variable whose value starts with `op://` (an unresolved secret reference,
+- [x] **AC1b.** Given a `VM_ENV` variable whose value starts with `op://` (an unresolved secret reference,
   in any letter case, after leading spaces), `make vm-env-check`, and so `vm-env` and `vm-create`, exits
   non-zero before any `limactl` call, names the variable and never its value, says the value is an
   unresolved 1Password reference, and `daemon.env` stays byte for byte as it was. A value that holds
   `op://` later on (not at its start) is accepted.
-- [ ] **AC2.** Given a VM `daemon.env` holding an `OP_SERVICE_ACCOUNT_TOKEN=` line, a merging
+- [x] **AC2.** Given a VM `daemon.env` holding an `OP_SERVICE_ACCOUNT_TOKEN=` line, a merging
   `make vm-env VM_ENV=...` drops it and warns on stderr, naming the variable and never its value.
-- [ ] **AC3.** Given `OP_SERVICE_ACCOUNT_TOKEN` and other `OP_*` variables set in make's environment,
+- [x] **AC3.** Given `OP_SERVICE_ACCOUNT_TOKEN` and other `OP_*` variables set in make's environment,
   every `limactl` call of every host target (fake `limactl` recording its environment) sees none of them.
   The test sets names no list could know in advance (`OP_SERVICE_ACCOUNT_TOKEN`, `OP_TEST_UNLISTED_1`,
   `OP_X`) beside a non-`OP_` control (`OPX_KEEP`, `MY_OP_KEEP`), and asserts that every `OP_` name is gone
   and both controls reach the fake `limactl`, so only a prefix filter passes.
-- [ ] **AC4.** Given the default `VM_ENV` credentials set, `make vm-up`'s `limactl start` and
+- [x] **AC4.** Given the default `VM_ENV` credentials set, `make vm-up`'s `limactl start` and
   `limactl shell --start` see neither of them; `make vm-env`'s write still delivers both.
-- [ ] **AC5.** Given `OP_SERVICE_ACCOUNT_TOKEN` set, the refresh `make agents-token-refresh-start` starts
+- [x] **AC5.** Given `OP_SERVICE_ACCOUNT_TOKEN` set, the refresh `make agents-token-refresh-start` starts
   has no `OP_*` variable, and `make agents-token-refresh-install` writes none into the plist it renders.
-- [ ] **AC6.** Given an unset or empty default credential, `make vm-env`'s refusal hint names both the
+- [x] **AC6.** Given an unset or empty default credential, `make vm-env`'s refusal hint names both the
   Keychain and 1Password causes (`op run`'s error, `op user get --me`, `op service-account ratelimit`) and
   says the VM's credentials are unchanged.
-- [ ] **AC7.** `.claude/settings.json` denies `op` commands and `.pi/deny-env-printing.json` lists `op`;
+- [x] **AC7.** `.claude/settings.json` denies `op` commands and `.pi/deny-env-printing.json` lists `op`;
   the existing deny-rule tests cover the new entries, and `dev/lima.yaml` installs no `op`. The
   tester's refusal takes effect only once the maintainer has run `make vm-pi-tester` after the merge (or
   rebuilt the VM), since the tester reads a root-owned installed copy of `.pi/deny-env-printing.json`
   (CLAUDE.md, issue #692); the ADR says so.
-- [ ] **AC8.** With sentinel values in every secret variable and the token, no host target's output,
+- [x] **AC8.** With sentinel values in every secret variable and the token, no host target's output,
   the fake `limactl`'s recorded environment (but for the `VM_ENV` write's standard input), the
   refresher's environment, a rendered plist, or (for the token's sentinel) a `daemon.env` written by a
   replacing or a merging `make vm-env` contains a sentinel.
@@ -305,12 +307,12 @@ Each criterion is observable from outside the code; `make check` runs the tests 
 Each milestone is one PR with its tests, and each gets the security audit (skill `security-audit`) before
 it is ready. The maintainer's host steps are listed per milestone; agents never run them.
 
-1. [ ] **M1: the token stays out of the VM, Lima and the refresher.** AC1 to AC8 (AC1b included). The
+1. [x] **M1: the token stays out of the VM, Lima and the refresher.** AC1 to AC8 (AC1b included). The
    `OP_*` refusal and merge drop in `vm-env-check` and `vm-env`; the refusal of a value that starts with `op://`;
    `VM_SHELL_ENV` removes every `OP_` variable by prefix; `limactl start`
    and `limactl shell --start` without the `VM_ENV` credentials; the refresh and the plist without
    `OP_*`; the refusal hint; the deny entries in both agents; the `test/devenv` tests; one ADR (skill
-   `adr`) recording the decisions of this PRD: secrets for one command through a host-side switch,
+   `adr`, [ADR 0052](../docs/adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)) recording the decisions of this PRD: secrets for one command through a host-side switch,
    shift2eu backend-neutral, the key a file with a backup outside the host's vault, the token kept out of
    everything the command starts. Behaviour change and security-sensitive: an orchestration (tester first).
    **Host steps:** after the merge, `make vm-pi-tester` from the host clone (or a VM rebuild), so the

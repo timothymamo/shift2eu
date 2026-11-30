@@ -528,8 +528,8 @@ func (d *document) moveTail(t *tallTail, moved int) {
 // moveFrom moves the runs from index fromRun and the shapes from index
 // fromShape of the current page to a new page, up by shift points, lead first
 // when it is given, and leaves the kept chain starting at the first of them,
-// at the new page's top; the position moves with them. A tall heading's tail kept among the moved
-// shapes and runs moves with them.
+// at the new page's top; the position moves with them. A tall heading's tail
+// kept among the moved shapes and runs moves with them.
 func (d *document) moveFrom(fromRun, fromShape, shift int, lead *shape) {
 	old := d.page()
 	moved := slices.Clone(old.runs[fromRun:])
@@ -598,6 +598,15 @@ func (d *document) moveFrom(fromRun, fromShape, shift int, lead *shape) {
 	d.kept = keptHeadings{active: true, run: runBase, shape: first, y: d.top, tail: d.kept.tail}
 	d.y = y
 	d.atTop = false
+}
+
+// freshPage starts a new page unless the page is still empty, so what follows
+// is the first body line of its page: How this report is worked out starts a
+// page in every PDF (PRD #584 milestone 1b, decision 14).
+func (d *document) freshPage() {
+	if !d.atTop {
+		d.newPage()
+	}
 }
 
 // space moves down by points, unless the page is still empty.
@@ -848,6 +857,9 @@ func (d *document) tallHeading(style headingStyle, size, leading, indent int, li
 			continue
 		}
 
+		// A fresh page shorter than one leading still takes one line, so the
+		// loop ends: the line's baseline lands at the body's top and only its
+		// leading runs past d.bottom (TestTallHeadingFinishesOnAShortPage).
 		fit := min(len(lines), max(1, room/leading))
 
 		var tail *tallTail

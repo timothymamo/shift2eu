@@ -289,7 +289,52 @@ func (sb *sandbox) baseEnv() map[string]string {
 		"XDG_STATE_HOME": filepath.Join(sb.root, "state"),
 		"LIMA_INSTANCE":  "shift2eu",
 		"LIMACTL":        filepath.Join(sb.binDir, "limactl"),
+		// The telemetry switch make deck-restart runs, named through the Makefile's variable: a path inside the
+		// sandbox, and a file no test writes unless it means to, so no deck-restart test runs the switch the
+		// machine the tests run on has installed (issue #766).
+		telemetrySwitchMakeVar: sb.telemetrySwitchPath(),
 	}
+}
+
+// telemetrySwitchMakeVar is the Makefile variable that names the telemetry switch make deck-restart runs: the
+// installed, root-owned copy of dev/telemetry-switch.sh in the VM by default, and a path inside the sandbox in
+// these tests (PRD #646 decision 4, issue #766). It carries the deck's prefix because make reads a variable of that
+// name from the environment too, and a bare TELEMETRY_SWITCH would be a name any other tool on the machine may set
+// for itself: the prefix is what keeps a deck-restart run from executing another program's switch (issue #766's
+// review).
+const telemetrySwitchMakeVar = "DECK_TELEMETRY_SWITCH"
+
+// telemetrySwitchSandboxPath is the telemetry switch a sandbox hands make, under the sandbox's root: one layout for
+// every sandbox of this package, the tests' own environment (baseEnv) and makeEnv's, so the two cannot drift apart
+// (issue #766's review). It is never the installed copy, /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh, which
+// the machine the tests run on may hold. The recipe runs the switch only while that path is executable, so this
+// path alone already keeps a deck-restart test from running the installed copy, whose systemctl calls a test that
+// pins the reload and the restart alone used to record (issue #766); writeFakeTelemetrySwitch puts a switch there for
+// a test that pins the switch branch itself.
+func telemetrySwitchSandboxPath(root string) string {
+	return filepath.Join(root, "telemetry-switch.sh")
+}
+
+// telemetrySwitchPath is the path baseEnv hands make as the telemetry switch (telemetrySwitchSandboxPath).
+func (sb *sandbox) telemetrySwitchPath() string {
+	return telemetrySwitchSandboxPath(sb.root)
+}
+
+// writeFakeTelemetrySwitch writes an executable switch at telemetrySwitchPath, the path baseEnv names in
+// telemetrySwitchMakeVar, and returns it: it records that it ran and with which arguments, and changes nothing else,
+// so a test pins that make deck-restart ran the switch its variable names without running a telemetry switch at all.
+func (sb *sandbox) writeFakeTelemetrySwitch(t *testing.T) string {
+	t.Helper()
+
+	path := sb.telemetrySwitchPath()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("create %s: %v", filepath.Dir(path), err)
+	}
+
+	writeFileMode(t, path, []byte(fakeTelemetrySwitch), 0o700)
+
+	return path
 }
 
 // vmPath is a path inside the fake VM user's home, such as agentsTokenFile.
@@ -373,11 +418,32 @@ func envList(env map[string]string) []string {
 	return list
 }
 
+// probeNamesVar names the extra variables the fake limactl's probe records (limactlEnvProbe): a space-separated
+// list of variable names, whose values the fake never reads. A name the Makefile only knows at run time - the
+// credentials VM_ENV's default lists, which a test derives from the Makefile's own text - is one the probe's fixed
+// list cannot hold, and a test that watched such a name without the probe recording it would check nothing
+// (PRD #730 M1, AC4).
+const probeNamesVar = "SHIFT2EU_TEST_PROBE_NAMES"
+
 // limactlEnvProbe is the part of a fake limactl that records which of the credentials these tests work with
 // are set in its own environment, for a test that pins what a process on the Mac does not need: the App's key,
 // its path and its IDs, and the two credentials vm-env copies into the VM. It records the Names only, never a
 // value: ${NAME+NAME} expands to the name when NAME is set and to nothing when it is not, so no value of the
 // environment ever reaches the log (CLAUDE.md rule 3). envNamesSet reads what it records.
+//
+// A variable whose name starts with OP_ is recorded too (PRD #730 M1, AC3): the 1Password CLI's credentials are
+// OP_-prefixed, and a test needs names no list can hold in advance (OP_TEST_UNLISTED_1, OP_X), so this probe
+// reads the names out of its own environment at run time, as the Makefile's filter does: awk's ENVIRON holds the
+// names, and each is written alone, so no value reaches a file (CLAUDE.md rule 3). Reading the names from ENVIRON
+// rather than from the `/usr/bin/env` command's output is what keeps a value that spans lines from printing as a
+// second name. The two controls OPX_KEEP and MY_OP_KEEP are read the same way beside them: a name that begins with
+// OP and a letter that is no underscore is no OP_ variable, so a filter that dropped it would be no prefix filter
+// at all (AC3).
+//
+// Every name probeNamesVar lists is recorded the same way, and only a listed name that is set: a test that derives
+// a name at run time, such as a credential the Makefile's default VM_ENV lists, can make the probe record it
+// without a fixed list here to keep in step, and the list variable itself names no credential, so it is no name to
+// record.
 const limactlEnvProbe = `for name in \
   "${SHIFT2EU_AGENTS_APP_ID+SHIFT2EU_AGENTS_APP_ID}" \
   "${SHIFT2EU_AGENTS_APP_INSTALLATION_ID+SHIFT2EU_AGENTS_APP_INSTALLATION_ID}" \
@@ -386,6 +452,17 @@ const limactlEnvProbe = `for name in \
   "${DEEPSEEK_API_KEY+DEEPSEEK_API_KEY}"; do
   if [ -n "${name}" ]; then printf 'envset=%s\n' "${name}"; fi
 done >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
+awk -v listed="${SHIFT2EU_TEST_PROBE_NAMES:-}" 'BEGIN {
+  for (name in ENVIRON) {
+    if (name ~ /^OP_/ || name == "OPX_KEEP" || name == "MY_OP_KEEP") { printf "envset=%s\n", name }
+  }
+  # Every name a test lists in probeNamesVar, and only one that is set: the list holds a name of a variable, never
+  # a value, and the list variable itself names no credential, so it is no name to record.
+  n = split(listed, names, " ")
+  for (i = 1; i <= n; i++) {
+    if (names[i] != "" && names[i] != "SHIFT2EU_TEST_PROBE_NAMES" && (names[i] in ENVIRON)) { printf "envset=%s\n", names[i] }
+  }
+}' >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
 `
 
 // envNamesSet returns the names the fake limactl recorded as set in its own environment, sorted and without
@@ -415,6 +492,58 @@ func envNamesSet(t *testing.T, log string) []string {
 	slices.Sort(names)
 
 	return names
+}
+
+// TestLimactlEnvProbeRecordsTheNamesItIsGiven pins the probe's side of what TestMakeUpAndEnvKeepTheCredentialsOutOfLima
+// relies on: a test lists the names it watches in probeNamesVar, and the probe records each listed name that is set
+// in its own environment - here FOO_KEY, a name no fixed list of the probe holds - and only those: never a name no
+// test listed, never the list variable itself, and no value of any of them (PRD #730 M1, AC4).
+func TestLimactlEnvProbeRecordsTheNamesItIsGiven(t *testing.T) {
+	t.Parallel()
+
+	// A made-up name the probe's fixed list does not hold, and one it must not record because no test lists it.
+	const listed, unlisted = "FOO_KEY", "FOO_UNLISTED_KEY"
+
+	sb := newSandbox(t)
+
+	env := sb.baseEnv()
+	env[probeNamesVar] = listed + " " + probeNamesVar
+	env[listed] = fakeEnvValue(listed)
+	env[unlisted] = fakeEnvValue(unlisted)
+	// Capture mode: the fake records its argv and its probe, and runs nothing on this machine.
+	env["SHIFT2EU_TEST_LIMA_CAPTURE"] = "1"
+
+	cmd := exec.Command(filepath.Join(sb.binDir, "limactl"), "shell", "--workdir", "/", "shift2eu", "true")
+	cmd.Env = envList(env)
+	cmd.Dir = sb.hostHome
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run the fake limactl with %s set to %q and %s set: %v\nstdout: %s\nstderr: %s",
+			probeNamesVar, env[probeNamesVar], listed, err, stdout.String(), stderr.String())
+	}
+
+	names := envNamesSet(t, sb.argvLogText(t))
+
+	if !slices.Contains(names, listed) {
+		t.Errorf("the fake limactl recorded no %s although %s lists it and its own environment sets it: a test that watches a name the Makefile only knows at run time would then check nothing about it, so a credential added to VM_ENV's default and left out of VM_START_ENV would pass silently (PRD #730 M1, AC4). It recorded: %v",
+			listed, probeNamesVar, names)
+	}
+
+	for _, name := range []string{unlisted, probeNamesVar} {
+		if slices.Contains(names, name) {
+			t.Errorf("the fake limactl recorded %s, which it must not: it records only a name %s lists, and the list variable itself names no credential (PRD #730 M1, AC4). It recorded: %v",
+				name, probeNamesVar, names)
+		}
+	}
+
+	assertNoSecrets(t, "the fake limactl's argv log", sb.argvLogText(t), []secret{
+		{kind: "value of " + listed, value: env[listed]},
+		{kind: "value of " + unlisted, value: env[unlisted]},
+	})
 }
 
 // fakeLimactl is dev/limactl for the tests: it records its argv and then runs the sh -c command the host
@@ -913,6 +1042,17 @@ func (sb *sandbox) useFakeSystemctl(t *testing.T) {
 
 	writeFileMode(t, path, []byte(fakeSystemctl), 0o700)
 }
+
+// fakeTelemetrySwitch is the switch a test puts at telemetrySwitchPath: it records that it ran and its argv and
+// exits 0, so a test proves that make deck-restart ran the switch its variable names without a Collector, a unit
+// or a key file of the machine the tests run on.
+const fakeTelemetrySwitch = `#!/bin/sh
+{
+  printf 'tool=telemetry-switch\n'
+  for a in "$@"; do printf 'arg=%s\n' "$a"; done
+} >> "${SHIFT2EU_TEST_ARGV_LOG:?set SHIFT2EU_TEST_ARGV_LOG}"
+exit 0
+`
 
 // fakeLaunchctl stands in for launchctl in the devenv tests: it records its argv, answers `print` with
 // SHIFT2EU_TEST_LAUNCHCTL_STATUS (0 stands for a loaded job) and every other verb with status 113, which is

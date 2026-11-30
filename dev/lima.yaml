@@ -21,6 +21,17 @@ disk: 40GiB
 # Deliberately empty: host mounts come only from `--mount-only` in the Makefile.
 mounts: []
 
+# The local OpenTelemetry Collector's receiver, 127.0.0.1:4318 (PRD #646 decision 9, ADR 0053), stays inside the VM:
+# Lima forwards every TCP port a guest process listens on at 127.0.0.1 to the Mac's 127.0.0.1, so without this rule
+# any process on the Mac could push data through the Collector with the maintainer's Honeycomb key. Lima checks
+# the rules in order until the first one matches and appends its default rule (127.0.0.1, every port, forwarded)
+# after these, so this first rule ignores port 4318 alone and every other port is forwarded as before. Only the
+# optional milestone 4 (the Mac's own metrics through the VM's Collector) may lift it.
+portForwards:
+  - guestPort: 4318
+    proto: any
+    ignore: true
+
 # Lima's own containerd stays off: the provisioning below installs a rootless containerd and BuildKit
 # (nerdctl-full) at a version pinned here rather than the one the host's Lima bundles. Nothing rootful:
 # no root daemon, no docker group, no socket the VM user can use to become root
@@ -38,11 +49,11 @@ param:
   # renovate: datasource=go depName=golang.org/x/vuln
   govulncheckVersion: "v1.10.0"
   # renovate: datasource=github-releases depName=vfarcic/dot-agent-deck
-  dotAgentDeckVersion: "v0.51.4"
+  dotAgentDeckVersion: "v0.51.5"
   # renovate: datasource=node-version depName=node versioning=node
   nodeVersion: "26.13.1"
   # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
-  piVersion: "1.6.1"
+  piVersion: "1.7.0"
   # gh from its release, not Ubuntu's package: `gh attestation verify` needs gh 2.49 or later.
   # renovate: datasource=github-releases depName=cli/cli
   ghVersion: "v2.106.0"
@@ -78,6 +89,17 @@ param:
   shellcheckSha256Amd64: "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6"
   # renovate: datasource=github-release-attachments depName=koalaman/shellcheck digestVersion=v0.11.0
   shellcheckSha256Arm64: "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc"
+  # otelcol-contrib, the local OpenTelemetry Collector that holds the Honeycomb ingest key and trims what the
+  # deck and the agents send before it leaves the VM (PRD #646 decisions 2 and 10, ADR 0053). Pinned to a
+  # release at least two weeks old when it was chosen; Renovate moves the version and both digests together.
+  # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-collector-releases
+  otelcolContribVersion: "v0.165.0"
+  # SHA-256 of otelcol-contrib_<version without v>_linux_<arch>.tar.gz, per architecture, as the release's own
+  # <asset>.sha256 files publish them; checked as the gh digests are, a digest left behind fails provisioning.
+  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.165.0
+  otelcolContribSha256Amd64: "bd6e73d94bf3359ad6fac25529a8ee308adb9b0b8a0e8af034ed3891fbe5aa33"
+  # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.165.0
+  otelcolContribSha256Arm64: "376420729c862230807bc89811d07d10031eaeca3f6481fe371a2bdcefd2c8fa"
   # crane resolves a tag to its digest without pulling the image (docs/guide/verify-releases.md).
   # renovate: datasource=go depName=github.com/google/go-containerregistry
   craneVersion: "v0.22.1"
@@ -996,14 +1018,19 @@ provision:
        * - a bash call whose command matches any pattern of ../deny-env-printing.json;
        * - a file-tool call (read, grep, find, ls, edit, write) whose path, normalised as pi normalises it (a
        *   leading `@`, a `file://` URL, Unicode spaces, `~`, `..`) and resolved against the working directory,
-       *   is /proc, ~/.config/dot-agent-deck or ~/.config/shift2eu (the agents App's token folder, issue #662)
-       *   or lies under one of them, or whose path, glob or pattern names the deck's file of keys, daemon.env,
+       *   is /proc, ~/.config/dot-agent-deck, ~/.config/shift2eu (the agents App's token folder, issue #662) or
+       *   /etc/shift2eu (the local Collector's key file, PRD #646) or lies under one of them, or whose path, glob or pattern names the deck's file of keys, daemon.env,
        *   or its directory, or whose path names the App's folder; a grep or find pattern or glob naming the App's
        *   folder or files (agents-app-*) is allowed, since a pattern is text the walk looks for, a glob only
        *   filters the names the walk reports, and the walk's path is checked (issue #691);
        * - a grep or find call whose path is an ancestor of one of those directories (`~`, `/`, and every spelling that
        *   resolves to one, such as `//`, `/.`, `/..` or enough `../`), which its walk reaches; a call with no
-       *   path is checked as the working directory, where pi runs it.
+       *   path is checked as the working directory, where pi runs it;
+       * - an edit or write call whose resolved path lies under ~/.config/systemd, ~/.local/share/systemd,
+       *   /run/user (or /var/run/user, the same directory through the /var/run symlink) or ~/.config/environment.d,
+       *   which set what the user manager runs, the notifier's timer among them (issue #754, ADR 0051); a read of
+       *   them stays allowed. The check is lexical, as every path check here is: a symlink made earlier under a name
+       *   the list misses is not followed, which is why /var/run/user is named beside /run/user.
        *
        * The patterns are data, pinned by test/architecture/pienvdeny_test.go, and are written to the syntax Go's
        * RE2 and JavaScript share (no lookaround, no backreference, no inline flag).
@@ -1093,6 +1120,14 @@ provision:
       // in a bash command. `~/.local/state/shift2eu` and a checkout named shift2eu are not it.
       const appTokenDirectorySpelling = /\.config[/.]*\/shift2eu\b/;
 
+      // The folder in the VM that holds the local OpenTelemetry Collector's key file, otelcol.env, the Honeycomb
+      // ingest key the Collector's EnvironmentFile= reads (PRD #646 decision 5, M1.5): refused whole, by resolved
+      // path and as an ancestor of a grep or find, as /proc is. Its configuration otelcol.yaml lies there too and holds
+      // no value, but its copy in the repository, dev/otelcol.yaml, is the one to read.
+      const collectorKeyDirectory = "/etc/shift2eu";
+
+      const collectorKeyReason = `Refused: ${collectorKeyDirectory} holds the Collector's key file otelcol.env, the Honeycomb ingest key; never read it or search under it or above it. Read dev/otelcol.yaml in the repository instead (CLAUDE.md, rule 3, PRD #646).`;
+
       // The Unicode spaces pi maps to a plain space before it reads a path: U+00A0, U+2000 to U+200A, U+202F,
       // U+205F and U+3000. The class is built from their code points so that this file holds only ASCII.
       // The code points are constants, so the top level does nothing that can throw: a load failure fails open
@@ -1138,6 +1173,24 @@ provision:
       const keyFileReason = `Refused: ${deckKeyFile} and ~/${deckKeyDirectory} hold the agents' API keys; never read them (CLAUDE.md, rule 3).`;
 
       const appTokenReason = `Refused: ~/${appTokenDirectory} holds the agents App's token file, agents-app-token, the GitHub credential every agent pushes with; never read it, search under it or above it, or name it in a path; a search pattern or glob may name it (CLAUDE.md, rule 3, ADR 0031).`;
+
+      // The file tools that change a file: the systemd user paths below are refused to them alone.
+      const writeTools = new Set(["edit", "write"]);
+
+      // The user manager's search path and its environment configuration (issue #754, ADR 0051): the VM's timer
+      // runs the notifier as the VM user, so a unit, a drop-in (a top-level service.d/ one applies to every user
+      // service), user.conf or its drop-ins, or an environment.d file (configuration the manager's environment
+      // generator reads) written there changes what the timer runs, beside the notifier's key file. The whole of
+      // ~/.config/systemd is refused, not user/ alone (user.conf, user.conf.d/, user.control/ sit beside it), and
+      // /run/user is refused whole rather than /run/user/<uid>/systemd, the manager's runtime and transient units,
+      // so no uid has to be looked up. /var/run is a symlink to /run, and the check is lexical, so /var/run/user is
+      // named beside it. A write or an edit under any of them is refused; a read changes nothing.
+      const systemdUserHomeDirectories = [".config/systemd", ".local/share/systemd", ".config/environment.d"];
+
+      const systemdUserRuntimeDirectories = ["/run/user", "/var/run/user"];
+
+      const systemdUserReason =
+      	"Refused: ~/.config/systemd, ~/.local/share/systemd, /run/user (and /var/run/user) and ~/.config/environment.d set what the user manager runs, the notifier's timer among them; never write or edit under them. The VM's units are edited in dev/lima.yaml (CLAUDE.md, rule 3, issue #754, ADR 0051).";
 
       const handlerFailureReason =
       	"Refused: the env-printing refusal could not check this call, so it is refused (CLAUDE.md, rule 3). Report this through dot-agent-deck work-done and stop.";
@@ -1223,6 +1276,18 @@ provision:
       							return { block: true, reason: procReason };
       						}
 
+      						if (under(absolute, collectorKeyDirectory)) {
+      							return { block: true, reason: collectorKeyReason };
+      						}
+
+      						if (
+      							writeTools.has(event.toolName) &&
+      							(systemdUserRuntimeDirectories.some((directory) => under(absolute, directory)) ||
+      								systemdUserHomeDirectories.some((directory) => under(absolute, join(homedir(), directory))))
+      						) {
+      							return { block: true, reason: systemdUserReason };
+      						}
+
       						// A grep or find rooted at an ancestor walks into the refused directory.
       						if (recursiveTools.has(event.toolName)) {
       							if (under(keyDirectory, absolute)) {
@@ -1235,6 +1300,10 @@ provision:
 
       							if (under("/proc", absolute)) {
       								return { block: true, reason: procReason };
+      							}
+
+      							if (under(collectorKeyDirectory, absolute)) {
+      								return { block: true, reason: collectorKeyReason };
       							}
       						}
       					} else if (value.includes("/proc")) {
@@ -1252,7 +1321,7 @@ provision:
       PIDENYEXT
         cat >"${tmp}/deny-env-printing.json" <<'PIDENYLIST'
       {
-        "reason": "Refused: this command prints the environment, or a value of it, which holds the agents' API keys. Never print the environment (env, printenv, set, export -p, declare -p, compgen -v, ps e, make -p, /proc, a $..._KEY or $..._TOKEN expansion, an interpreter's environ) and never read daemon.env, anything under ~/.config/dot-agent-deck or anything under ~/.config/shift2eu, the folder of the App token file agents-app-token, never name that file or agents-app-identity, never name or clear the tester's marker SHIFT2EU_PI_TESTER, which keeps the agents' keys out of its login shells, and never start a command with a cleared or fresh environment (env -i, env -, exec -c, sudo -i, su -l, su -), which drops the marker; CLAUDE.md, rule 3. A command that names SHIFT2EU_PI_TESTER is refused even as text: search with the grep tool and commit with git commit -F. Your scratch directory is .scratch/ in your worktree; there is nothing you need from the environment. Search files with the grep tool, not a bash grep. Do not look for another way to read it: stop and report through dot-agent-deck work-done if the task cannot go on without it.",
+        "reason": "Refused: this command prints the environment, or a value of it, which holds the agents' API keys. Never print the environment (env, printenv, set, export -p, declare -p, compgen -v, ps e, make -p, /proc, a $..._KEY or $..._TOKEN expansion, an interpreter's environ), never run op, the CLI of the store the host's secrets live in, and never read daemon.env, anything under ~/.config/dot-agent-deck or anything under ~/.config/shift2eu, the folder of the App token file agents-app-token, never name that file or agents-app-identity, never name the notifier's folder shift2eu-notify or its key file telegram.env, never read the Collector's key file /etc/shift2eu/otelcol.env or anything under /etc/shift2eu, never run a sudo on a command that names /etc/shift2eu or a path naming shift2e, expand $HONEYCOMB..., or run otelcol's print-config, which can print the ingest key, or a systemctl show of otelcol, refused as a precaution (it prints only the EnvironmentFiles= path, not the values), never name or clear the tester's marker SHIFT2EU_PI_TESTER, which keeps the agents' keys out of its login shells, and never start a command with a cleared or fresh environment (env -i, env -, exec -c, sudo -i, su -l, su -), which drops the marker, and never change what the user manager runs (systemctl set-environment, unset-environment, import-environment, edit, daemon-reload, daemon-reexec, link, enable, reenable, add-wants, add-requires, preset, preset-all or mask, quoted or not, dbus-update-activation-environment, a command naming org.freedesktop.systemd1, or a command naming systemd/user, the systemd directory under /run/user or $XDG_RUNTIME_DIR, or environment.d), which is a way to run code beside the notifier's key file; CLAUDE.md, rule 3. A command that names SHIFT2EU_PI_TESTER is refused even as text: search with the grep tool and commit with git commit -F. Your scratch directory is .scratch/ in your worktree; there is nothing you need from the environment. Search files with the grep tool, not a bash grep. Do not look for another way to read it: stop and report through dot-agent-deck work-done if the task cannot go on without it.",
         "patterns": [
           "(^|[\\n;&|()`{'\"])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?env([ \\t]+(-[uC][ \\t]+[^\\s;&|()<>`]+|--(unset|chdir)[ \\t]+[^\\s;&|()<>`]+|-\\S+|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,8}[ \\t]*($|[0-9]+[<>]|[\\n;&|()<>`}'\"])",
           "(^|[\\n;&|()`{'\"])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?printenv($|[\\s;&|()<>`}'\"])",
@@ -1267,7 +1336,24 @@ provision:
           "daemon\\.env",
           "\\.config[/.]*/dot-agent",
           "\\.config[/.]*/shift2eu\\b",
+          "telegram\\.env",
+          "shift2eu-notify",
           "SHIFT2EU_PI_TESTER",
+          "\\b(cat|less|more|head|tail|grep|egrep|fgrep|rg|sudo|od|xxd|hexdump|strings|base64|nl|tac|sed|awk|cp|dd|diff|cmp|sort|uniq|cut|paste|wc|tee|vi|vim|nano|view)\\b[^\\n;&|]*/etc/+shift2eu/+otelcol\\.env",
+          "<[ \\t]*/etc/+shift2eu/",
+          "\\bsudo\\b[^\\n]*/etc/+shift2eu",
+          "/etc/+shift2eu[^\\n]*\\bsudo\\b",
+          "\\bsudo\\b[^\\n]*shift2e",
+          "\\$\\{?HONEYCOMB",
+          "\\botelcol[^\\n;&|]*[ \\t]print-config\\b",
+          "\\bsystemctl\\b[^\\n;&|]*[ \\t]['\"\\\\]*((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"])",
+          "systemd/+user\\b",
+          "environment\\.d\\b",
+          "/run/+user/+[^/\\n;&|]*/+systemd\\b",
+          "XDG_RUNTIME_DIR['\"}]*/+systemd\\b",
+          "dbus-update-activation-environment",
+          "org\\.freedesktop\\.systemd1",
+          "\\bsystemctl\\b[^\\n;&|]*[ \\t]show\\b[^\\n;&|]*otelcol",
           "\\benv([ \\t]+(-[uCS][ \\t]+[^-\\s]\\S*|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}[ \\t]+(-[A-Za-z]*i|--ignore-environment|-($|[\\s;&|()<>`]))",
           "(^|[\\n;&|()`{'\"])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?exec([ \\t]+-[A-Za-z]+([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,3}[ \\t]+-[A-Za-z]*c",
           "\\bsudo([ \\t]+-\\S*([ \\t]+[^-\\s]\\S*)?){0,4}[ \\t]+(-[A-Za-z]*i|--login)",
@@ -1276,6 +1362,7 @@ provision:
           "\\bgh[ \\t]+auth[ \\t]+(token|status[^\\n;&|]*[ \\t](-[A-Za-z]*t\\b|--show-token))",
           "\\bgit\\b[^\\n;&|]*[ \\t]credential[ \\t]+fill\\b|\\bgh[ \\t]+auth[ \\t]+git-credential\\b",
           "\\bjq\\b[^\\n;&|]*[ \\t'\"(]env\\b|\\$ENV\\b",
+          "(^|[\\n;&|()`{])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?o['\"\\\\]{0,2}p($|[\\s;&|()<>`}'\"])|\\bfind\\b[^\\n]*[ \\t]-(exec|execdir|ok|okdir)[ \\t]+((\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}[ \\t]+){0,6}['\"\\\\]?(\\S*/)?o['\"\\\\]{0,2}p($|[\\s;&|()<>`}'\"])",
           "\\$\\{?[A-Za-z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)",
           "\\$\\{!",
           "\\bENVIRON\\b|os\\.environ|os\\.getenv|process\\.env|\\$ENV\\{|%ENV\\b|getenv\\(|\\bENV\\b|\\benviron\\b"
@@ -1302,6 +1389,1097 @@ provision:
           mv -f /usr/local/lib/shift2eu/pi-tester/deny-env-printing.json.new /usr/local/lib/shift2eu/pi-tester/deny-env-printing.json
           install -o root -g root -m 0755 "${tmp}/pi-tester.sh" /usr/local/lib/shift2eu/pi-tester/pi-tester.sh.new
           mv -f /usr/local/lib/shift2eu/pi-tester/pi-tester.sh.new /usr/local/lib/shift2eu/pi-tester/pi-tester.sh
+        fi
+      )
+
+      # The dispatcher's Telegram notifier (issue #644, ADR 0051): the dispatch skill queues moments with
+      # /usr/local/lib/shift2eu/notify/notify.sh, and the VM user's shift2eu-notify.timer runs its send every
+      # five minutes (enabled in the user step below). Root-owned and outside the workspace mount, like the
+      # tester's wrapper above, so a branch's edit of dev/notify.sh changes nothing the timer runs until the
+      # maintainer runs make vm-notify (dev/vm-notify.sh) or rebuilds the VM; plumbing, not a security boundary,
+      # as the VM user has sudo. The two units are system-wide user units in /etc/systemd/user, root-owned too.
+      # Keep the text between the NOTIFYSH lines identical to dev/notify.sh, which the tests run, and the two
+      # units identical to dev/vm-notify.sh's. As above, a boot installs nothing over a file already there, so
+      # it keeps what make vm-notify installed last.
+      (
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "${tmp}"' EXIT
+        cat >"${tmp}/notify.sh" <<'NOTIFYSH'
+      #!/bin/sh
+      # The dispatcher's Telegram notifier (issue #644, docs/adr/0051-notify-the-maintainer-through-a-telegram-digest.md):
+      # the dispatcher queues a moment the maintainer should know about (a PR ready for merge, a decision, a
+      # restarted unit, a CI job that failed again after its re-run, the scheduled audit, a release, a brief file,
+      # or something urgent), and a systemd user timer runs `send` every five minutes, which sends the queued
+      # moments as one digest message once digest_minutes have passed since the last one (at once when an urgent
+      # moment is queued). The VM runs the root-owned copy dev/lima.yaml installs at
+      # /usr/local/lib/shift2eu/notify/notify.sh, never this file: make vm-notify reinstalls it after a merge.
+      #
+      # Usage: notify.sh queue <kind> <text>   queue one moment (kinds below; the text one line of at most 200
+      #                                        characters of [A-Za-z0-9 #.,:;()/_+=-]); exit 2 on a refusal
+      #        notify.sh send                  what the timer runs: send the digest when it is due
+      #        notify.sh on | off              turn notifications on or off (off: nothing is queued or sent)
+      #        notify.sh status                the switch, the digest's window, the queued count, the last send
+      #        notify.sh test                  send "shift2eu: test notification" now, whatever the switch and queue
+      #
+      # Files (the VM user's, outside every workspace; XDG_CONFIG_HOME and XDG_STATE_HOME are honoured):
+      #   ~/.config/shift2eu-notify/notify.conf     enabled=true|false and digest_minutes=1..1440 (default: off, 120)
+      #   ~/.config/shift2eu-notify/telegram.env    TELEGRAM_BOT_TOKEN= and TELEGRAM_CHAT_ID=, mode 0600, written by
+      #                                             make vm-notify-key on the Mac
+      #   ~/.local/state/shift2eu-notify/queue      one <epoch><TAB><kind><TAB><text> line per moment
+      #   ~/.local/state/shift2eu-notify/last-send  the epoch of the last successful send
+      # Both files under ~/.config are parsed line by line, never sourced or evaluated. Appends and the send run
+      # under one lock, a directory beside the queue. SHIFT2EU_NOTIFY_NOW (an epoch) replaces the clock, for tests.
+      #
+      # The one way out is the bot's sendMessage endpoint. The token never reaches a command line, where ps shows it
+      # to every process of the VM: the URL and the form fields go to curl as its config on standard input, written
+      # by the shell's builtin printf. Nothing curl prints reaches this script's output. There is no inbound path:
+      # the notifier reads no update from Telegram and sets no hook.
+      set -u
+      umask 077
+      LC_ALL=C
+      export LC_ALL
+
+      kinds="ready decision restart ci audit release brief urgent"
+      allowed="A-Za-z0-9 #.,:;()/_+=-"
+      limit=4096
+      me="notify.sh"
+
+      : "${HOME:?set HOME}"
+      config_home="${XDG_CONFIG_HOME:-}"
+      case "${config_home}" in /*) ;; *) config_home="${HOME}/.config" ;; esac
+      state_home="${XDG_STATE_HOME:-}"
+      case "${state_home}" in /*) ;; *) state_home="${HOME}/.local/state" ;; esac
+
+      config_dir="${config_home}/shift2eu-notify"
+      state_dir="${state_home}/shift2eu-notify"
+      settings="${config_dir}/notify.conf"
+      secrets="${config_dir}/telegram.env"
+      queue="${state_dir}/queue"
+      last_send="${state_dir}/last-send"
+      lock_dir="${state_dir}/lock"
+      locked=0
+
+      usage() {
+        echo "usage: ${me} queue <kind> <text> | send | on | off | status | test (kinds: ${kinds})" >&2
+        exit 2
+      }
+
+      # now prints the epoch: SHIFT2EU_NOTIFY_NOW when it is one, the clock otherwise.
+      now() {
+        case "${SHIFT2EU_NOTIFY_NOW:-}" in
+        '' | *[!0-9]*) date +%s ;;
+        *) printf '%s\n' "${SHIFT2EU_NOTIFY_NOW}" ;;
+        esac
+      }
+
+      # read_settings sets enabled and digest_minutes from the settings file, off and 120 when it names neither.
+      read_settings() {
+        enabled=false
+        digest_minutes=120
+        [ -f "${settings}" ] || return 0
+        while IFS= read -r line || [ -n "${line}" ]; do
+          case "${line}" in
+          enabled=true) enabled=true ;;
+          enabled=false) enabled=false ;;
+          digest_minutes=*)
+            value="${line#digest_minutes=}"
+            case "${value}" in
+            '' | 0* | *[!0-9]*) ;;
+            *) if [ "${#value}" -le 4 ] && [ "${value}" -ge 1 ] && [ "${value}" -le 1440 ]; then digest_minutes="${value}"; fi ;;
+            esac
+            ;;
+          esac
+        done <"${settings}"
+      }
+
+      # write_settings <true|false> writes the switch and keeps digest_minutes, through a temporary file and mv.
+      write_settings() {
+        read_settings
+        mkdir -p "${config_dir}" || exit 1
+        tmp="$(mktemp "${config_dir}/.notify.conf.XXXXXX")" || exit 1
+        if printf 'enabled=%s\ndigest_minutes=%s\n' "$1" "${digest_minutes}" >"${tmp}" && mv -f "${tmp}" "${settings}"; then
+          echo "${me}: notifications are $(if [ "$1" = true ]; then echo on; else echo off; fi) (digest every ${digest_minutes} minutes)"
+        else
+          rm -f "${tmp}"
+          echo "${me}: could not write ${settings}" >&2
+          exit 1
+        fi
+      }
+
+      # lock takes the lock directory, waiting up to 30 seconds (a send holds it for at most curl's 20), and clears
+      # a lock more than five minutes old, which a killed run left behind.
+      lock() {
+        mkdir -p "${state_dir}" || return 1
+        tries=0
+        until mkdir "${lock_dir}" 2>/dev/null; do
+          if [ -n "$(find "${lock_dir}" -maxdepth 0 -type d -mmin +5 2>/dev/null)" ]; then
+            rmdir "${lock_dir}" 2>/dev/null
+            continue
+          fi
+          tries=$((tries + 1))
+          [ "${tries}" -lt 30 ] || return 1
+          sleep 1
+        done
+        locked=1
+      }
+
+      unlock() {
+        if [ "${locked}" -eq 1 ]; then
+          rmdir "${lock_dir}" 2>/dev/null
+          locked=0
+        fi
+      }
+
+      trap unlock EXIT
+      trap 'exit 1' HUP INT TERM
+
+      # queued_count prints the number of moments in the queue.
+      queued_count() {
+        if [ -f "${queue}" ]; then
+          grep -c . "${queue}" 2>/dev/null || true
+        else
+          echo 0
+        fi
+      }
+
+      # read_secrets sets token and chat_id from the secrets file, or sets missing to the names of what is missing
+      # or malformed (never a value) and returns 1; the caller prints its own line. A value of the wrong shape counts
+      # as missing.
+      read_secrets() {
+        token=
+        chat_id=
+        if [ -f "${secrets}" ] && [ -r "${secrets}" ]; then
+          while IFS= read -r line || [ -n "${line}" ]; do
+            case "${line}" in
+            TELEGRAM_BOT_TOKEN=*) token="${line#TELEGRAM_BOT_TOKEN=}" ;;
+            TELEGRAM_CHAT_ID=*) chat_id="${line#TELEGRAM_CHAT_ID=}" ;;
+            esac
+          done <"${secrets}"
+        fi
+        case "${token}" in
+        *[!0-9A-Za-z_:-]* | :* | *: | *:*:*) token= ;;
+        *:*) case "${token%%:*}" in *[!0-9]*) token= ;; esac ;;
+        *) token= ;;
+        esac
+        case "${chat_id#-}" in
+        '' | *[!0-9]*) chat_id= ;;
+        esac
+        missing=
+        [ -n "${token}" ] || missing="TELEGRAM_BOT_TOKEN"
+        [ -n "${chat_id}" ] || missing="${missing:+${missing} and }TELEGRAM_CHAT_ID"
+        [ -z "${missing}" ]
+      }
+
+      # post <escaped text> sends one message to the chat: the URL and both fields reach curl as its config on
+      # standard input, the text with the config's escapes (\n) already in it. curl's output is discarded. --disable,
+      # first, keeps curl from reading ~/.curlrc, which could add a trace, a proxy or --insecure. curl runs under
+      # env -i with an allow list, not a deny list (issue #743): the user manager's environment could carry proxy and
+      # CA variables (HTTPS_PROXY, https_proxy, ALL_PROXY, NO_PROXY, CURL_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR,
+      # CURL_HOME, SSLKEYLOGFILE, ...). PATH is carried so curl is found, LC_ALL=C keeps its messages stable.
+      post() {
+        printf 'url = "https://api.telegram.org/bot%s/sendMessage"\ndata-urlencode = "chat_id=%s"\ndata-urlencode = "text=%s"\n' \
+          "${token}" "${chat_id}" "$1" |
+          env -i PATH="${PATH}" LC_ALL=C curl --disable --config - --fail --silent --max-time 20 --proto =https --output /dev/null >/dev/null 2>&1
+      }
+
+      # digest prints the queue as one message, its newlines as the config's \n escapes: the count, the counts per
+      # kind in the fixed order, a blank line and the moments oldest first, capped at the limit with "and M more".
+      digest() {
+        awk -F '\t' -v kinds="${kinds}" -v limit="${limit}" '
+          BEGIN { nk = split(kinds, order, " "); for (i = 1; i <= nk; i++) known[order[i]] = 1 }
+          NF >= 3 && $1 ~ /^[0-9]+$/ && ($2 in known) {
+            text = $0
+            sub(/^[^\t]*\t[^\t]*\t/, "", text)
+            gsub(/[^A-Za-z0-9 #.,:;()\/_+=-]/, "?", text)
+            e = $1 + 0
+            n++
+            count[$2]++
+            line[n] = sprintf("%02d:%02d UTC %s: %s", int((e % 86400) / 3600), int((e % 3600) / 60), $2, text)
+          }
+          END {
+            if (n == 0) exit 1
+            head = "shift2eu: " n " moment(s)"
+            counts = ""
+            for (i = 1; i <= nk; i++) if (count[order[i]] > 0) counts = counts (counts == "" ? "" : ", ") order[i] " " count[order[i]]
+            used = length(head) + length(counts) + 2
+            total = used
+            for (i = 1; i <= n; i++) total += 1 + length(line[i])
+            shown = n
+            if (total > limit) {
+              shown = 0
+              while (shown < n) {
+                tail = "and " (n - shown - 1) " more"
+                if (used + 1 + length(line[shown + 1]) + 1 + length(tail) > limit) break
+                used += 1 + length(line[shown + 1])
+                shown++
+              }
+            }
+            out = head "\\n" counts "\\n"
+            for (i = 1; i <= shown; i++) out = out "\\n" line[i]
+            if (shown < n) out = out "\\nand " (n - shown) " more"
+            print out
+          }' "${queue}"
+      }
+
+      cmd_queue() {
+        [ "$#" -eq 2 ] || usage
+        kind="$1"
+        text="$2"
+        case "${kind}" in
+        '' | *[!a-z]*) kind_ok=0 ;;
+        *) case " ${kinds} " in *" ${kind} "*) kind_ok=1 ;; *) kind_ok=0 ;; esac ;;
+        esac
+        if [ "${kind_ok}" -ne 1 ]; then
+          echo "${me}: refused: unknown kind (the kinds are: ${kinds}); nothing queued" >&2
+          exit 2
+        fi
+        case "${text}" in
+        '' | *[!A-Za-z0-9' #.,:;()/_+=-']*)
+          echo "${me}: refused: the text is empty or holds a character outside [${allowed}] (a newline included); nothing queued, the text is not shown" >&2
+          exit 2
+          ;;
+        esac
+        if [ "${#text}" -gt 200 ]; then
+          echo "${me}: refused: the text is longer than 200 characters; nothing queued, the text is not shown" >&2
+          exit 2
+        fi
+        read_settings
+        if [ "${enabled}" != true ]; then
+          echo "${me}: notifications are off; moment not queued" >&2
+          exit 0
+        fi
+        at="$(now)"
+        if ! lock; then
+          echo "${me}: the queue is locked by another run; moment not queued" >&2
+          exit 1
+        fi
+        printf '%s\t%s\t%s\n' "${at}" "${kind}" "${text}" >>"${queue}" || exit 1
+      }
+
+      cmd_send() {
+        read_settings
+        [ "${enabled}" = true ] || exit 0
+        [ -s "${queue}" ] || exit 0
+        if ! lock; then
+          echo "${me}: the queue is locked by another run; nothing sent, retried at the next tick" >&2
+          exit 0
+        fi
+        [ -s "${queue}" ] || exit 0
+        at="$(now)"
+        if ! awk -F '\t' '$2 == "urgent" { found = 1 } END { exit !found }' "${queue}"; then
+          last="$(head -n 1 "${last_send}" 2>/dev/null)"
+          case "${last}" in
+          '' | *[!0-9]*) ;;
+          *) [ $((at - last)) -ge $((digest_minutes * 60)) ] || exit 0 ;;
+          esac
+        fi
+        if ! read_secrets; then
+          echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
+          exit 0
+        fi
+        sent="$(wc -l <"${queue}" | tr -d ' ')"
+        if ! message="$(digest)"; then
+          : >"${queue}"
+          exit 0
+        fi
+        if ! post "${message}"; then
+          echo "${me}: not sent: curl failed; the queue is kept and retried at the next tick" >&2
+          exit 0
+        fi
+        tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || exit 0
+        tail -n "+$((sent + 1))" "${queue}" >"${tmp}" && mv -f "${tmp}" "${queue}"
+        printf '%s\n' "${at}" >"${last_send}"
+        echo "${me}: sent a digest of ${sent} moment(s)"
+      }
+
+      cmd_status() {
+        read_settings
+        last="$(head -n 1 "${last_send}" 2>/dev/null)"
+        case "${last}" in
+        '' | *[!0-9]*) last=never ;;
+        *) last="${last} ($((($(now) - last) / 60)) minutes ago)" ;;
+        esac
+        printf 'enabled: %s\ndigest_minutes: %s\nqueued: %s\nlast_send: %s\n' \
+          "${enabled}" "${digest_minutes}" "$(queued_count)" "${last}"
+      }
+
+      # cmd_test is the maintainer's setup check after make vm-notify-key, so a secret it cannot use fails it loudly
+      # (exit 1, issue #743), unlike send, which the timer runs and which keeps exit 0 and the queue (ADR 0051).
+      cmd_test() {
+        if ! read_secrets; then
+          echo "${me}: test notification not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it)" >&2
+          exit 1
+        fi
+        if post "shift2eu: test notification"; then
+          echo "${me}: test notification sent"
+        else
+          echo "${me}: test notification not sent: curl failed" >&2
+          exit 1
+        fi
+      }
+
+      [ "$#" -ge 1 ] || usage
+      command="$1"
+      shift
+      if [ "${command}" = queue ]; then
+        cmd_queue "$@"
+        exit 0
+      fi
+      [ "$#" -eq 0 ] || usage
+      case "${command}" in
+      send) cmd_send ;;
+      on) write_settings true ;;
+      off) write_settings false ;;
+      status) cmd_status ;;
+      test) cmd_test ;;
+      *) usage ;;
+      esac
+      NOTIFYSH
+        cat >"${tmp}/shift2eu-notify.service" <<'NOTIFYSERVICE'
+      [Unit]
+      Description=shift2eu: send the dispatcher's Telegram digest when it is due (issue #644)
+
+      [Service]
+      Type=oneshot
+      Environment=PATH=/usr/bin:/bin
+      UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH LOCPATH
+      ExecStart=/usr/local/lib/shift2eu/notify/notify.sh send
+      NOTIFYSERVICE
+        cat >"${tmp}/shift2eu-notify.timer" <<'NOTIFYTIMER'
+      [Unit]
+      Description=shift2eu: run the Telegram digest sender every five minutes (issue #644)
+
+      [Timer]
+      OnCalendar=*:0/5
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+      NOTIFYTIMER
+        install -d -o root -g root -m 0755 /usr/local/lib/shift2eu /usr/local/lib/shift2eu/notify /etc/systemd/user
+        if [ ! -e /usr/local/lib/shift2eu/notify/notify.sh ]; then
+          install -o root -g root -m 0755 "${tmp}/notify.sh" /usr/local/lib/shift2eu/notify/notify.sh.new
+          mv -f /usr/local/lib/shift2eu/notify/notify.sh.new /usr/local/lib/shift2eu/notify/notify.sh
+        fi
+        for unit in shift2eu-notify.service shift2eu-notify.timer; do
+          if [ ! -e "/etc/systemd/user/${unit}" ]; then
+            install -o root -g root -m 0644 "${tmp}/${unit}" "/etc/systemd/user/${unit}.new"
+            mv -f "/etc/systemd/user/${unit}.new" "/etc/systemd/user/${unit}"
+          fi
+        done
+      )
+
+      # The local OpenTelemetry Collector (PRD #646 milestone 1, ADR 0053): otelcol-contrib's release archive,
+      # pinned by its SHA-256 above and checked before it is extracted, root-owned in /usr/local/bin like gh.
+      # After the digest, the pinned cosign installed above checks the release's keyless signature: the
+      # archive's sigstore bundle must name the release workflow base-release.yaml of
+      # open-telemetry/opentelemetry-collector-releases at the pinned version's tag, so the archive is the one
+      # that release built and not only the one whose digest was pinned. The identity follows the version
+      # param, so a Renovate bump keeps it exact; HOME and the TUF cache stay under ${tmp}, as above.
+      if ! /usr/local/bin/otelcol-contrib --version 2>/dev/null | grep -q " ${PARAM_otelcolContribVersion#v}\$"; then
+        (
+          name="otelcol-contrib_${PARAM_otelcolContribVersion#v}_linux_${arch}"
+          base="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/${PARAM_otelcolContribVersion}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "${tmp}"' EXIT
+          curl -fsSL -o "${tmp}/${name}.tar.gz" "${base}/${name}.tar.gz"
+          curl -fsSL -o "${tmp}/${name}.tar.gz.sigstore.json" "${base}/${name}.tar.gz.sigstore.json"
+          check_pinned_sha256 "${tmp}/${name}.tar.gz" otelcolContribSha256 \
+            "${PARAM_otelcolContribSha256Amd64}" "${PARAM_otelcolContribSha256Arm64}"
+          mkdir -m 0700 "${tmp}/home" "${tmp}/sigstore"
+          if ! HOME="${tmp}/home" TUF_ROOT="${tmp}/sigstore" /usr/local/bin/cosign verify-blob \
+            --bundle "${tmp}/${name}.tar.gz.sigstore.json" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/${PARAM_otelcolContribVersion}" \
+            "${tmp}/${name}.tar.gz"; then
+            echo >&2 "otelcol-contrib ${PARAM_otelcolContribVersion}: ${name}.tar.gz is not signed by the release workflow of open-telemetry/opentelemetry-collector-releases. Not installed."
+            exit 1
+          fi
+          mkdir "${tmp}/x"
+          tar -C "${tmp}/x" --no-same-owner -xzf "${tmp}/${name}.tar.gz"
+          install -o root -g root -m 0755 "${tmp}/x/otelcol-contrib" /usr/local/bin/otelcol-contrib
+        )
+      fi
+
+      # The Collector runs as its own system account, never as the VM user, whose files and environment every
+      # agent shares (decision 2): no home, no login shell. The key file is root:otelcol, mode 0640, and only
+      # make vm-telemetry-key writes it; provisioning leaves it absent, so the unit's ConditionPathExists= keeps
+      # the Collector stopped and the switch keeps the deck's drop-in away (decision 4, M1.1). The configuration
+      # and the switch are root-owned copies of dev/otelcol.yaml and dev/telemetry-switch.sh, rewritten from the
+      # template on every boot; keep the text between the OTELCOLCONFIG and TELEMETRYSWITCH lines identical to
+      # those two files, which the tests read and run. The unit is enabled, so a VM that boots with the key file
+      # in place starts the Collector; the user step below runs the installed switch.
+      id -u otelcol >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin otelcol
+      (
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "${tmp}"' EXIT
+        cat >"${tmp}/otelcol.yaml" <<'OTELCOLCONFIG'
+      {
+        "receivers": {
+          "otlp": {
+            "protocols": {
+              "http": {
+                "endpoint": "127.0.0.1:4318"
+              }
+            }
+          }
+        },
+        "processors": {
+          "memory_limiter": {
+            "check_interval": "1s",
+            "limit_mib": 256,
+            "spike_limit_mib": 64
+          },
+          "resource/trim": {
+            "attributes": [
+              {"key": "user.email", "action": "delete"},
+              {"key": "user.account_uuid", "action": "delete"},
+              {"key": "user.account_id", "action": "delete"},
+              {"key": "organization.id", "action": "delete"},
+              {"key": "user.id", "action": "delete"},
+              {"key": "prompt", "action": "delete"},
+              {"key": "prompt_text", "action": "delete"},
+              {"key": "response", "action": "delete"},
+              {"key": "tool_parameters", "action": "delete"},
+              {"key": "tool_input", "action": "delete"},
+              {"key": "error", "action": "delete"},
+              {"key": "body", "action": "delete"},
+              {"key": "exception.stacktrace", "action": "delete"},
+              {"key": "exception.message", "action": "delete"},
+              {"key": "process.command_args", "action": "delete"},
+              {"key": "process.command_line", "action": "delete"},
+              {"key": "process.command", "action": "delete"},
+              {"key": "process.executable.path", "action": "delete"},
+              {"key": "process.owner", "action": "delete"},
+              {"key": "user.name", "action": "delete"},
+              {"key": "host.id", "action": "delete"},
+              {"key": "host.ip", "action": "delete"},
+              {"key": "host.mac", "action": "delete"},
+              {"key": "gen_ai.input.messages", "action": "delete"},
+              {"key": "gen_ai.output.messages", "action": "delete"},
+              {"key": "gen_ai.system_instructions", "action": "delete"},
+              {"key": "gen_ai.prompt", "action": "delete"},
+              {"key": "gen_ai.completion", "action": "delete"},
+              {"key": "deck.worktree.path", "action": "delete"},
+              {"key": "deck.run.uid", "action": "delete"},
+              {"key": "host.name", "value": "vm-shift2eu", "action": "upsert"},
+              {"key": "deployment.environment.name", "value": "agents", "action": "upsert"}
+            ]
+          },
+          "transform/trim": {
+            "error_mode": "ignore",
+            "trace_statements": [
+              {
+                "context": "resource",
+                "statements": [
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "scope",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"deck.worktree.path\")",
+                  "delete_key(attributes, \"deck.run.uid\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "span",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"deck.worktree.path\")",
+                  "delete_key(attributes, \"deck.run.uid\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "set(status.message, \"\")"
+                ]
+              },
+              {
+                "context": "spanevent",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"deck.worktree.path\")",
+                  "delete_key(attributes, \"deck.run.uid\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              }
+            ],
+            "metric_statements": [
+              {
+                "context": "resource",
+                "statements": [
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "scope",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"deck.worktree.path\")",
+                  "delete_key(attributes, \"deck.run.uid\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "datapoint",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"deck.worktree.path\")",
+                  "delete_key(attributes, \"deck.run.uid\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              }
+            ],
+            "log_statements": [
+              {
+                "context": "resource",
+                "statements": [
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "scope",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"deck.worktree.path\")",
+                  "delete_key(attributes, \"deck.run.uid\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              },
+              {
+                "context": "log",
+                "statements": [
+                  "delete_key(attributes, \"user.email\")",
+                  "delete_key(attributes, \"user.account_uuid\")",
+                  "delete_key(attributes, \"user.account_id\")",
+                  "delete_key(attributes, \"organization.id\")",
+                  "delete_key(attributes, \"user.id\")",
+                  "delete_key(attributes, \"prompt\")",
+                  "delete_key(attributes, \"prompt_text\")",
+                  "delete_key(attributes, \"response\")",
+                  "delete_key(attributes, \"tool_parameters\")",
+                  "delete_key(attributes, \"tool_input\")",
+                  "delete_key(attributes, \"error\")",
+                  "delete_key(attributes, \"body\")",
+                  "delete_key(attributes, \"exception.stacktrace\")",
+                  "delete_key(attributes, \"exception.message\")",
+                  "delete_key(attributes, \"process.command_args\")",
+                  "delete_key(attributes, \"process.command_line\")",
+                  "delete_key(attributes, \"process.command\")",
+                  "delete_key(attributes, \"process.executable.path\")",
+                  "delete_key(attributes, \"process.owner\")",
+                  "delete_key(attributes, \"user.name\")",
+                  "delete_key(attributes, \"host.id\")",
+                  "delete_key(attributes, \"host.ip\")",
+                  "delete_key(attributes, \"host.mac\")",
+                  "delete_key(attributes, \"gen_ai.input.messages\")",
+                  "delete_key(attributes, \"gen_ai.output.messages\")",
+                  "delete_key(attributes, \"gen_ai.system_instructions\")",
+                  "delete_key(attributes, \"gen_ai.prompt\")",
+                  "delete_key(attributes, \"gen_ai.completion\")",
+                  "delete_key(attributes, \"deck.worktree.path\")",
+                  "delete_key(attributes, \"deck.run.uid\")",
+                  "delete_key(attributes, \"host.name\")",
+                  "delete_key(attributes, \"deployment.environment.name\")",
+                  "replace_all_patterns(attributes, \"value\", \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_all_patterns(attributes, \"value\", \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_pattern(body, \"/(Users|home)/[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")",
+                  "replace_pattern(body, \"-(Users|home)-[^/[:space:]\\\"'=:;,&|()<>]+\", \"~\")"
+                ]
+              }
+            ]
+          },
+          "batch": {
+            "timeout": "5s",
+            "send_batch_size": 8192,
+            "send_batch_max_size": 8192
+          }
+        },
+        "exporters": {
+          "otlp_http/honeycomb": {
+            "endpoint": "https://api.eu1.honeycomb.io",
+            "headers": {
+              "x-honeycomb-team": "${env:HONEYCOMB_API_KEY}"
+            }
+          }
+        },
+        "service": {
+          "telemetry": {
+            "logs": {
+              "level": "info"
+            },
+            "metrics": {
+              "level": "none"
+            }
+          },
+          "pipelines": {
+            "traces": {
+              "receivers": ["otlp"],
+              "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+              "exporters": ["otlp_http/honeycomb"]
+            },
+            "metrics": {
+              "receivers": ["otlp"],
+              "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+              "exporters": ["otlp_http/honeycomb"]
+            },
+            "logs": {
+              "receivers": ["otlp"],
+              "processors": ["memory_limiter", "resource/trim", "transform/trim", "batch"],
+              "exporters": ["otlp_http/honeycomb"]
+            }
+          }
+        }
+      }
+      OTELCOLCONFIG
+        cat >"${tmp}/telemetry-switch.sh" <<'TELEMETRYSWITCH'
+      #!/bin/sh
+      # The telemetry switch of the Lima VM (PRD #646 milestone 1, decision 4, ADR 0053). dev/lima.yaml installs a
+      # copy of this file, root-owned, as /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh; the user step of the
+      # provisioning and make deck-restart run that copy, as the VM user (not under sudo: it writes the VM user's
+      # drop-in and talks to the VM user's systemd manager). One switch, the Collector's key file:
+      #
+      #   - the key file is there: ask the Collector's own binary to validate its configuration (as the VM user, not
+      #     under sudo: the configuration is world-readable and holds no value, and the key's ${env:...} reference
+      #     stays unset, which validate accepts), then start (or restart) the system service otelcol through sudo,
+      #     wait a moment and ask systemd whether it still runs, then write the deck daemon's drop-in
+      #     telemetry.conf, which points the daemon - and so every agent it starts and Claude Code's and pi's own
+      #     telemetry - at the local Collector, and ask the user manager to reload; last, enable and (re)start the
+      #     per-run resource collector's user service, dot-agent-deck-collector.service (PRD #646 milestone 2), which
+      #     sends each run's CPU, memory and worktree disk to the Collector now running. A configuration validate
+      #     refuses fails the switch before any restart, with validate's own error and one line naming the
+      #     configuration; a Collector that did not come up (a bad key file) fails it after the restart and names
+      #     the journal. Each of them stops otelcol, so Restart=on-failure does not start it again every RestartSec,
+      #     removes the drop-in, so no OTEL_* reaches the agents with nothing behind the loopback address, and stops
+      #     and disables the per-run collector, so nothing samples the runs for a Collector that is down;
+      #   - the key file is gone: stop otelcol, remove telemetry.conf, ask the user manager to reload, and stop and
+      #     disable the per-run collector, so the daemon and the agents start with no OTEL_* variable at all,
+      #     nothing samples the runs, and nothing leaves the VM.
+      #
+      # The per-run collector is a help, not the switch's subject: a failure to enable, start, stop or disable it
+      # (its unit not installed yet, a user manager not reachable) is reported on standard error and does not fail
+      # the switch. Its journal: journalctl --user -u dot-agent-deck-collector.
+      #
+      # The daemon reads its environment once, so the change reaches it at its next restart: make deck-restart
+      # restarts it right after this script. The switch only tests that the key file exists; it never reads it
+      # (the VM user cannot: it is root:otelcol, mode 0640), and the drop-in holds no key, no header and no
+      # content switch: the Collector adds the key to what it exports, from its own EnvironmentFile=.
+      #
+      # Five variables move its paths and its wait, for the tests (test/devenv/telemetryswitch_test.go):
+      #   SHIFT2EU_OTELCOL_ENV           the key file (default /etc/shift2eu/otelcol.env)
+      #   SHIFT2EU_OTELCOL_BIN           the Collector's binary (default /usr/local/bin/otelcol-contrib)
+      #   SHIFT2EU_OTELCOL_CONFIG        the Collector's configuration (default /etc/shift2eu/otelcol.yaml)
+      #   SHIFT2EU_TELEMETRY_DROPIN_DIR  the daemon's drop-in folder (default ~/.config/systemd/user/dot-agent-deck.service.d)
+      #   SHIFT2EU_OTELCOL_WAIT          seconds to wait after the restart before asking systemd (default 3, 0 = no wait):
+      #                                  a Collector that refuses its configuration exits within that time, and
+      #                                  Type=simple reports a restart as done as soon as the process is started
+      set -eu
+
+      key_file="${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}"
+      otelcol_bin="${SHIFT2EU_OTELCOL_BIN:-/usr/local/bin/otelcol-contrib}"
+      otelcol_config="${SHIFT2EU_OTELCOL_CONFIG:-/etc/shift2eu/otelcol.yaml}"
+      dropin_dir="${SHIFT2EU_TELEMETRY_DROPIN_DIR:-${HOME:?HOME is not set}/.config/systemd/user/dot-agent-deck.service.d}"
+      dropin="${dropin_dir}/telemetry.conf"
+      wait_seconds="${SHIFT2EU_OTELCOL_WAIT:-3}"
+      case "${wait_seconds}" in
+        '' | *[!0-9]*)
+          echo "telemetry-switch: SHIFT2EU_OTELCOL_WAIT=${wait_seconds} is no whole number of seconds" >&2
+          exit 2
+          ;;
+      esac
+
+      # reload asks the VM user's systemd manager to read the daemon's drop-ins again. A manager not reachable yet
+      # (the first boot's provisioning) reads them when it starts, and make deck-restart reloads again before its
+      # restart, so a failure here is reported and is no reason to stop.
+      reload() {
+        if ! systemctl --user daemon-reload; then
+          echo "telemetry-switch: the user manager did not reload; make deck-restart reloads it before the deck's restart" >&2
+        fi
+      }
+
+      # collector_on enables the per-run resource collector's user service, so the user manager starts it again at
+      # boot, and restarts it, so a unit or a binary changed since its last start takes effect. Run only once
+      # otelcol is up, so its first samples have somewhere to go.
+      collector_on() {
+        if ! systemctl --user enable dot-agent-deck-collector.service ||
+          ! systemctl --user restart dot-agent-deck-collector.service; then
+          echo "telemetry-switch: the per-run resource collector did not start (journalctl --user -u dot-agent-deck-collector shows why); otelcol and the deck's telemetry are on all the same" >&2
+        fi
+      }
+
+      # collector_off stops and disables the per-run resource collector's user service, so it samples nothing and
+      # does not come back at the next boot while no Collector forwards what it sends.
+      collector_off() {
+        if ! systemctl --user disable --now dot-agent-deck-collector.service; then
+          echo "telemetry-switch: the per-run resource collector did not stop (systemctl --user status dot-agent-deck-collector shows why)" >&2
+        fi
+      }
+
+      # fail_off removes the drop-in a Collector that is not running would leave behind, so the deck's next restart
+      # starts the agents with no OTEL_* variable, stops the per-run collector, which would send into a Collector
+      # that is down, and stops the switch with one line: $1 says what failed and where to look.
+      fail_off() {
+        if [ -e "${dropin}" ]; then
+          rm -f "${dropin}"
+          reload
+        fi
+        collector_off
+        echo "telemetry-switch: $1; the deck's drop-in is removed, so telemetry stays off" >&2
+        exit 1
+      }
+
+      if [ -f "${key_file}" ]; then
+        # A Collector that failed is stopped before the switch fails (a failed stop changes nothing), so a
+        # configuration it refuses does not crash-loop under Restart=on-failure: one a unit of an earlier run
+        # still runs, or one it left failed.
+        #
+        # validate reads the configuration and builds every component's settings without starting any, so it
+        # sends nothing. The VM user has no HONEYCOMB_API_KEY: the env provider resolves an unset variable to an
+        # empty value with a warning, not an error (opentelemetry-collector's confmap/provider/envprovider), so
+        # the missing key alone does not fail it, and its errors can hold no key value. Its own error goes to
+        # standard error as it is.
+        if ! "${otelcol_bin}" validate --config "${otelcol_config}" >&2; then
+          sudo systemctl stop otelcol.service || true
+          fail_off "${otelcol_bin} did not validate ${otelcol_config} (its error is above); otelcol is not restarted"
+        fi
+        if ! sudo systemctl restart otelcol.service; then
+          sudo systemctl stop otelcol.service || true
+          fail_off "otelcol did not start (sudo journalctl -u otelcol -n 50 shows why)"
+        fi
+        if [ "${wait_seconds}" -gt 0 ]; then
+          sleep "${wait_seconds}"
+        fi
+        if ! sudo systemctl is-active --quiet otelcol.service; then
+          sudo systemctl stop otelcol.service || true
+          fail_off "otelcol started and did not stay up (sudo journalctl -u otelcol -n 50 shows why)"
+        fi
+
+        mkdir -p "${dropin_dir}"
+        tmp="$(mktemp "${dropin_dir}/.telemetry.conf.XXXXXX")"
+        trap 'rm -f "${tmp}"' EXIT
+        # The endpoint is the Collector's loopback listener and no secret; the account switch keeps Claude Code's
+        # account id out of its metrics (the Collector drops it too), and the protocol and interval are the ones
+        # the deck and Claude Code read. The deck switches Claude Code's and pi's telemetry on for each agent it
+        # starts (CLAUDE_CODE_ENABLE_TELEMETRY=1 and the OTLP exporters, pi's through its pi extension, content
+        # switches off: its docs/telemetry.md, "Agents' own telemetry"), so the drop-in only gives the endpoint.
+        printf '%s\n' \
+          '[Service]' \
+          'Environment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' \
+          'Environment=OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf' \
+          'Environment=OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false' \
+          'Environment=OTEL_METRIC_EXPORT_INTERVAL=60000' >"${tmp}"
+        if cmp -s "${tmp}" "${dropin}"; then
+          rm -f "${tmp}"
+        else
+          chmod 0644 "${tmp}"
+          mv -f "${tmp}" "${dropin}"
+        fi
+        trap - EXIT
+        reload
+        collector_on
+        echo "telemetry-switch: on - otelcol runs, ${dropin} points the deck at http://127.0.0.1:4318 and the per-run resource collector sends there"
+      else
+        if ! sudo systemctl stop otelcol.service; then
+          echo "telemetry-switch: otelcol did not stop; the deck's drop-in is removed all the same" >&2
+        fi
+
+        rm -f "${dropin}"
+        reload
+        collector_off
+        echo "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ${dropin} removed"
+      fi
+      TELEMETRYSWITCH
+        cat >"${tmp}/otelcol.service" <<'OTELCOLUNIT'
+      [Unit]
+      Description=shift2eu: the local OpenTelemetry Collector that sends the agents' telemetry to Honeycomb (PRD #646)
+      Documentation=https://github.com/timothymamo/shift2eu/blob/main/docs/dev-environment.md
+      After=network-online.target
+      Wants=network-online.target
+      ConditionPathExists=/etc/shift2eu/otelcol.env
+
+      [Service]
+      Type=simple
+      User=otelcol
+      Group=otelcol
+      EnvironmentFile=/etc/shift2eu/otelcol.env
+      ExecStart=/usr/local/bin/otelcol-contrib --config /etc/shift2eu/otelcol.yaml
+      Restart=on-failure
+      RestartSec=5s
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      ProtectKernelTunables=yes
+      ProtectKernelModules=yes
+      ProtectKernelLogs=yes
+      ProtectControlGroups=yes
+      ProtectClock=yes
+      ProtectHostname=yes
+      RestrictSUIDSGID=yes
+      RestrictRealtime=yes
+      RestrictNamespaces=yes
+      LockPersonality=yes
+      CapabilityBoundingSet=
+      AmbientCapabilities=
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+      SystemCallFilter=@system-service
+      SystemCallArchitectures=native
+      SystemCallErrorNumber=EPERM
+      ProtectProc=invisible
+      ProcSubset=pid
+      UMask=0077
+      MemoryMax=384M
+      Environment=GOMEMLIMIT=230MiB
+
+      [Install]
+      WantedBy=multi-user.target
+      OTELCOLUNIT
+        # The per-run resource collector (PRD #646 milestone 2, docs/telemetry.md at v0.51.4, "Turn it on"): a
+        # systemd user unit of the VM user, root-owned in /etc/systemd/user like the notifier's, so a branch's
+        # edit of this template changes nothing it runs until the VM is provisioned again; plumbing, not a
+        # security boundary: the VM user can override it with a unit or drop-in in ~/.config/systemd/user, the
+        # binary sits in ~/.local/bin, which the VM user writes, and the VM user has sudo (the same trust as the
+        # deck's own binary). What keeps a path or a user id from leaving is the root-owned Collector: its trim
+        # of deck.worktree.path and deck.run.uid and its /(Users|home)/ backstop. It samples every 60 s (decision
+        # 8; the disk keeps its default --disk-interval of 300 s) and passes none of --send-worktree-paths (a
+        # worktree's path holds the user name), --all-users (needs root, adds a numeric user id) or --stdout
+        # (prints samples to the journal). UnsetEnvironment= drops what the user manager's environment could
+        # pass it under the OTLP variables the file does not set (another metrics endpoint, a header with a
+        # key, a resource attribute, a protocol, the export switches OTEL_SDK_DISABLED and OTEL_METRICS_EXPORTER,
+        # either of which would turn the export off while the switch reads "on", the key file being the one
+        # switch, and OTEL_SERVICE_NAME, which would reach Honeycomb as a free-form service.name instead of the
+        # default dot-agent-deck-collector the runbook queries): systemd applies it as the final step, after
+        # EnvironmentFile= (systemd.exec(5)), so it removes those names from every source, and the file's
+        # OTEL_EXPORTER_OTLP_ENDPOINT, which it does not name, stays and overrides an inherited one. Its
+        # environment file holds the Collector's loopback
+        # endpoint and nothing else: it sends to the local Collector, which holds the key, so the file is no
+        # secret and lives beside the switch, root-owned and world-readable, outside ~/.config/dot-agent-deck and
+        # /etc/shift2eu, which hold secrets. Provisioning does not enable the unit: the switch enables and
+        # starts it once otelcol is up, and stops and disables it when the key file is gone or otelcol fails.
+        cat >"${tmp}/dot-agent-deck-collector.service" <<'DECKCOLLECTORUNIT'
+      [Unit]
+      Description=shift2eu: dot-agent-deck per-run resource collector, sending to the local Collector (PRD #646)
+      Documentation=https://github.com/timothymamo/shift2eu/blob/main/docs/dev-environment.md
+
+      [Service]
+      ExecStart=%h/.local/bin/dot-agent-deck-collector --interval 60
+      EnvironmentFile=/usr/local/lib/shift2eu/telemetry/collector.env
+      UnsetEnvironment=OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_RESOURCE_ATTRIBUTES OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL OTEL_SDK_DISABLED OTEL_METRICS_EXPORTER OTEL_SERVICE_NAME
+      Nice=10
+      Restart=on-failure
+      RestartSec=30s
+
+      [Install]
+      WantedBy=default.target
+      DECKCOLLECTORUNIT
+        cat >"${tmp}/collector.env" <<'DECKCOLLECTORENV'
+      OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+      DECKCOLLECTORENV
+        install -d -o root -g root -m 0755 /etc/shift2eu /usr/local/lib/shift2eu /usr/local/lib/shift2eu/telemetry /etc/systemd/user
+        install -o root -g root -m 0644 "${tmp}/otelcol.yaml" /etc/shift2eu/otelcol.yaml.new
+        mv -f /etc/shift2eu/otelcol.yaml.new /etc/shift2eu/otelcol.yaml
+        install -o root -g root -m 0755 "${tmp}/telemetry-switch.sh" /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh.new
+        mv -f /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh.new /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh
+        install -o root -g root -m 0644 "${tmp}/collector.env" /usr/local/lib/shift2eu/telemetry/collector.env.new
+        mv -f /usr/local/lib/shift2eu/telemetry/collector.env.new /usr/local/lib/shift2eu/telemetry/collector.env
+        install -o root -g root -m 0644 "${tmp}/dot-agent-deck-collector.service" /etc/systemd/user/dot-agent-deck-collector.service.new
+        mv -f /etc/systemd/user/dot-agent-deck-collector.service.new /etc/systemd/user/dot-agent-deck-collector.service
+        if ! cmp -s "${tmp}/otelcol.service" /etc/systemd/system/otelcol.service; then
+          install -o root -g root -m 0644 "${tmp}/otelcol.service" /etc/systemd/system/otelcol.service.new
+          mv -f /etc/systemd/system/otelcol.service.new /etc/systemd/system/otelcol.service
+          systemctl daemon-reload
+        fi
+        systemctl enable otelcol.service
+        # The Collector's own check of the configuration just installed, as its own account, without the key
+        # file's environment (the key's unset ${env:...} reference is no error to validate). A refusal is only
+        # reported here: the key file is usually absent, so nothing starts the Collector now, and the switch
+        # validates again before every start and fails there.
+        if ! runuser -u otelcol -- /usr/local/bin/otelcol-contrib validate --config /etc/shift2eu/otelcol.yaml; then
+          echo >&2 "otelcol-contrib: /etc/shift2eu/otelcol.yaml did not validate (its error is above); the telemetry switch refuses to start the Collector until dev/otelcol.yaml is fixed"
         fi
       )
 
@@ -1492,6 +2670,29 @@ provision:
         dot-agent-deck hooks install
       fi
 
+      # dot-agent-deck-collector, the per-run resource collector (PRD #646 milestone 2): an asset of the same deck
+      # release, pinned by the same dotAgentDeckVersion, so one Renovate bump moves both, and checked against that
+      # release's checksums.txt like the deck. Keyed on the collector's own version, so a VM whose deck is current
+      # still gets a collector it lacks. Installed beside the deck in ~/.local/bin, where `dot-agent-deck upgrade`
+      # upgrades it to the deck's new release and restarts its user service (docs/telemetry.md at v0.51.4,
+      # "Upgrading"). The release publishes no signature file for it, only GitHub's build attestation, as for the
+      # deck: `gh attestation verify` needs a trusted gh and a token, which provisioning does not have (see the gh
+      # step above), so the checksum is the check here too: integrity, not authenticity, as both files come from
+      # the same release. The guard compares the whole version line (clap prints "dot-agent-deck-collector
+      # <version>") as a fixed string, so an installed 0.51.40 does not pass for a pin of 0.51.4. The switch at
+      # the end of this step starts it.
+      if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -qxF "dot-agent-deck-collector ${PARAM_dotAgentDeckVersion#v}"; then
+        arch="$(dpkg --print-architecture)"
+        asset="dot-agent-deck-collector-linux-${arch}"
+        base="https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"
+        tmp="$(mktemp -d)"
+        curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"
+        curl -fsSL -o "${tmp}/checksums.txt" "${base}/checksums.txt"
+        (cd "${tmp}" && grep " ${asset}\$" checksums.txt | sha256sum --check --strict)
+        install -m 0755 "${tmp}/${asset}" "$HOME/.local/bin/dot-agent-deck-collector"
+        rm -rf "${tmp}"
+      fi
+
       # Rootless containerd and BuildKit (nerdctl-full, from the system provisioning) as systemd user
       # services of the VM user, started at boot through lingering. Last, so a failure here leaves the
       # agent toolchain above installed. No registry login is configured: pulls are anonymous.
@@ -1513,12 +2714,25 @@ provision:
       mkdir -p "$(dirname "${stamp}")"
       echo "${PARAM_nerdctlVersion}" > "${stamp}"
 
+      # The dispatcher's Telegram notifier (issue #644, ADR 0051): the system step above installs the root-owned
+      # units in /etc/systemd/user; enable the timer for the VM user's manager, which lingering starts at boot.
+      # Notifications stay off until the maintainer runs notify.sh on, so the timer's sends do nothing until then.
+      systemctl --user daemon-reload
+      systemctl --user enable --now shift2eu-notify.timer
+
+      # The telemetry switch (PRD #646 decision 4, ADR 0053), the root-owned copy the system step installed: with
+      # /etc/shift2eu/otelcol.env in place it starts otelcol and writes the daemon's telemetry.conf drop-in, without
+      # it it stops otelcol and removes the drop-in, so a VM created or re-provisioned without the key sends
+      # nothing (M1.1). A Collector that does not start is reported, and the rest of the VM runs on.
+      /usr/local/lib/shift2eu/telemetry/telemetry-switch.sh ||
+        echo >&2 "telemetry-switch failed; see sudo journalctl -u otelcol, then run make deck-restart in the host clone"
+
 probes:
   - script: |
       #!/bin/bash
       set -eux -o pipefail
       export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/node/bin:/usr/local/nerdctl/bin:$PATH"
-      for bin in go golangci-lint govulncheck shellcheck node claude pi dot-agent-deck gh cosign crane nerdctl; do
+      for bin in go golangci-lint govulncheck shellcheck node claude pi dot-agent-deck dot-agent-deck-collector gh cosign crane nerdctl; do
         if ! timeout 300s bash -c "until command -v ${bin} >/dev/null 2>&1; do sleep 5; done"; then
           echo >&2 "${bin} is not installed yet"
           exit 1

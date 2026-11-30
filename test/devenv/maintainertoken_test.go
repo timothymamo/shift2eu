@@ -307,7 +307,8 @@ func TestMakeVMCreateRefusesAGitHubToken(t *testing.T) {
 // without ever printing the value, which is the credential itself. So must a line in one of the other shapes a
 // login shell reads a variable in (nonCanonicalTokenLines): the auditor found that the VM-side name read missed
 // them, so the token left the file with no word. A daemon.env that holds no such line gets no such note, and a
-// name that only holds a token's spelling (MY_GITHUB_TOKEN) is no token line at all.
+// name that only holds a token's spelling (MY_GITHUB_TOKEN) is no token line at all - nor is a token's name inside
+// another line's value, which the note must never read as a removal it made (issue #746).
 func TestMakeVMEnvMergeDropsAGitHubToken(t *testing.T) {
 	t.Parallel()
 
@@ -325,6 +326,14 @@ func TestMakeVMEnvMergeDropsAGitHubToken(t *testing.T) {
 		line string
 		// kept are further lines of the earlier daemon.env that the merge must keep as they were.
 		kept []string
+		// secrets are the invented values of the lines this case seeds, which no output of the run may
+		// print: the kept lines' values among them.
+		secrets []secret
+		// alsoTokens are further variables the stale line assigns, beside token, when the line holds more
+		// than one GitHub token: a merge drops the whole line, so its note must name every token the line
+		// held - a maintainer told of one revokes one token and leaves the other in the VM (issue #746,
+		// review round 2).
+		alsoTokens []string
 	}
 
 	cases := make([]mergeCase, 0, len(gitHubTokens)+len(nonCanonicalTokenLines)+2)
@@ -344,11 +353,38 @@ func TestMakeVMEnvMergeDropsAGitHubToken(t *testing.T) {
 
 	cases = append(cases, mergeCase{name: "a merge of a daemon.env with no GitHub token says nothing about one"})
 
+	// A line a hand edit or another tool wrote that sets two tokens at once: the VM-side name read reported only
+	// one of them, so the note named one token while the other left the file unmentioned, although the merge
+	// dropped the line and both tokens with it (issue #746, review round 2). Each value is the invented one of its
+	// own name, so a note that printed either is caught (gosec G101, CLAUDE.md rule 3).
+	firstToken, secondToken := gitHubTokens[0], gitHubTokens[1]
+	twoTokenLine := "export " + firstToken + "=" + fakeEnvValue(firstToken) + " " + secondToken + "=" + fakeEnvValue(secondToken)
+
+	cases = append(cases, mergeCase{
+		name:       "a merge drops a line that sets two GitHub tokens and names both",
+		token:      firstToken,
+		line:       twoTokenLine,
+		alsoTokens: []string{secondToken},
+	})
+
 	// A name that holds a token's spelling without being one: it is a plain line, so the merge keeps it and
 	// reports no GitHub token - and a maintainer is sent to revoke nothing (PRD #161 milestone 3).
 	cases = append(cases, mergeCase{
 		name: "a merge keeps a MY_GITHUB_TOKEN line and reports no GitHub token",
 		kept: []string{"MY_GITHUB_TOKEN=" + fakeEnvValue("MY_GITHUB_TOKEN")},
+	})
+
+	// A kept line whose value spells a token's name is no token line: it is a plain NAME=value assignment, so the
+	// merge keeps it byte for byte and there is no token line to drop - and the note that names the token lines a
+	// merge drops must not read a variable out of the middle of another line's value (issue #746). A note about a
+	// token that was never there sends a maintainer to revoke a credential the VM never held, which is the read
+	// the OP_ warning beside it was already held to.
+	keptFragmentValue := fakeEnvValue("INVENTED_SETTING")
+
+	cases = append(cases, mergeCase{
+		name:    "a merge keeps a line whose value spells a token name and reports no GitHub token",
+		kept:    []string{"INVENTED_SETTING=abc/GITHUB_TOKEN=" + keptFragmentValue},
+		secrets: []secret{{kind: "the value of the kept INVENTED_SETTING line", value: keptFragmentValue}},
 	})
 
 	for _, tc := range cases {
@@ -426,12 +462,33 @@ func TestMakeVMEnvMergeDropsAGitHubToken(t *testing.T) {
 						narrowed, stdout, stderr)
 				}
 
+				assertNoSecrets(t, "make vm-env VM_ENV="+narrowed+"'s output", text, tc.secrets)
+
 				return
 			}
 
-			if !strings.Contains(text, tc.token) {
-				t.Errorf("make vm-env VM_ENV=%s dropped the stale %s line from the VM's daemon.env without telling the maintainer: that line sat where the login shell of every agent the VM starts read it, so make must name the variable it dropped (PRD #161 milestone 3)\nstdout: %s\nstderr: %s",
-					narrowed, tc.token, stdout, stderr)
+			for _, name := range append([]string{tc.token}, tc.alsoTokens...) {
+				if !strings.Contains(text, name) {
+					t.Errorf("make vm-env VM_ENV=%s dropped the stale %s line from the VM's daemon.env without telling the maintainer: that line sat where the login shell of every agent the VM starts read it, so make must name every token the line held - %s among them - or a maintainer revokes one and leaves the other (PRD #161 milestone 3, issue #746)\nstdout: %s\nstderr: %s",
+						narrowed, tc.token, name, stdout, stderr)
+				}
+			}
+
+			// The note names the one variable the earlier file assigned in a token's name, and none of the other
+			// spellings: the four names are what the VM-side read looks for, and naming one of them beside the line
+			// it dropped marks a credential for revocation that the file never held (issue #746, PRD #161
+			// milestone 3).
+			warnings := strings.Join(vmEnvWarnings(text), "\n")
+
+			for _, token := range gitHubTokens {
+				if token == tc.token || slices.Contains(tc.alsoTokens, token) {
+					continue
+				}
+
+				if strings.Contains(warnings, token) {
+					t.Errorf("make vm-env VM_ENV=%s dropped one %s line of the VM's daemon.env and warns about %s beside it: the note names a variable the earlier file never assigned, so a maintainer revokes a token that did not exist there (issue #746, PRD #161 milestone 3)\nstdout: %s\nstderr: %s",
+						narrowed, tc.token, token, stdout, stderr)
+				}
 			}
 
 			if !strings.Contains(strings.ToLower(text), "revoke") {
@@ -439,9 +496,13 @@ func TestMakeVMEnvMergeDropsAGitHubToken(t *testing.T) {
 					narrowed, tc.token, stdout, stderr)
 			}
 
-			assertNoSecrets(t, "make vm-env VM_ENV="+narrowed+"'s output", text, []secret{
-				{kind: "the stale " + tc.token + " line's value", value: stale},
-			})
+			secrets := []secret{{kind: "the stale " + tc.token + " line's value", value: stale}}
+
+			for _, name := range tc.alsoTokens {
+				secrets = append(secrets, secret{kind: "the value of " + name + ", which the same line holds", value: fakeEnvValue(name)})
+			}
+
+			assertNoSecrets(t, "make vm-env VM_ENV="+narrowed+"'s output", text, append(secrets, tc.secrets...))
 		})
 	}
 }

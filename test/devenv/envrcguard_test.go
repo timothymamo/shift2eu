@@ -6,7 +6,7 @@
 // a .envrc there - or above it, which direnv finds with source_up - hands the credentials to every Mac shell the
 // maintainer opens in it, and the VM's credentials are meant for the VM alone (issue #227, ADR 0031).
 //
-// Every row runs one of the eight host targets that load the credentials in a sandbox layout - the host clone make
+// Every row runs one of the nine host targets that load the credentials in a sandbox layout - the host clone make
 // runs in, and the workspace whose checkout WORKSPACE_REPO names - and pins one of two things: a refusal (a
 // non-zero exit, a message on stderr naming the file the maintainer must move, and no call of any tool the fakes
 // record, so the guard ran before anything else), or a pass (the target reaches its next step, which is what the
@@ -31,10 +31,11 @@ import (
 	"testing"
 )
 
-// envrcGuardTargets are the eight host targets issue #402 gives the guard to: the ones that load the VM's
-// credentials, directly (vm-env) or through the checks and sub-makes around it, and the four that run the agents
+// envrcGuardTargets are the nine host targets issue #402 gives the guard to: the ones that load the VM's
+// credentials, directly (vm-env) or through the checks and sub-makes around it, the four that run the agents
 // App's token script with the App's key in reach (the two that mint in the foreground and the two that start or
-// install the background refresh).
+// install the background refresh), and vm-notify-key, which carries the notifier's bot token from the
+// maintainer's shell into the VM (issue #644).
 var envrcGuardTargets = []string{
 	"agents-token",
 	"agents-token-refresh",
@@ -43,6 +44,7 @@ var envrcGuardTargets = []string{
 	"vm-create",
 	"vm-env",
 	"vm-init",
+	"vm-notify-key",
 	"vm-up",
 }
 
@@ -70,7 +72,7 @@ func plantedEnvrcLines() string {
 // the sandbox record each call, so one call of any of them proves the guard did not run first (issue #402).
 var envrcGuardTools = []string{"dscl", "dseditgroup", "ssh"}
 
-// envrcNextStep is what one of the eight targets reaches once the guard lets it through: the first tool it runs, or
+// envrcNextStep is what one of the nine targets reaches once the guard lets it through: the first tool it runs, or
 // the message of the credential check it prints when the sandbox sets no agents App variable, which is as far as
 // a target the sandbox cannot take further gets. Reaching it is what "the guard passed" means here.
 type envrcNextStep struct {
@@ -78,9 +80,11 @@ type envrcNextStep struct {
 	message string
 }
 
-// envrcNextSteps is the next step of each of the eight targets. The four token targets print the same message
+// envrcNextSteps is the next step of each of the nine targets. The four token targets print the same message
 // once the guard lets them through: the sandbox sets no agents App variable, and dev/agents-app-token.sh's
-// check_inputs dies on the missing SHIFT2EU_AGENTS_APP_ID before it mints anything or runs a tool.
+// check_inputs dies on the missing SHIFT2EU_AGENTS_APP_ID before it mints anything or runs a tool. vm-notify-key
+// prints the refusal of its own value check for the same reason: the sandbox sets no TELEGRAM_BOT_TOKEN, so the
+// recipe stops before it calls limactl (issue #644).
 var envrcNextSteps = map[string]envrcNextStep{
 	"agents-token":                 {message: "SHIFT2EU_AGENTS_APP_ID"},
 	"agents-token-refresh":         {message: "SHIFT2EU_AGENTS_APP_ID"},
@@ -89,10 +93,11 @@ var envrcNextSteps = map[string]envrcNextStep{
 	"vm-create":                    {tool: "limactl"},
 	"vm-env":                       {tool: "limactl"},
 	"vm-init":                      {tool: "limactl"},
+	"vm-notify-key":                {message: "TELEGRAM_BOT_TOKEN"},
 	"vm-up":                        {tool: "limactl"},
 }
 
-// envrcLayoutCase is one layout the guard is run in, for one or more of the eight targets: the .envrc files a
+// envrcLayoutCase is one layout the guard is run in, for one or more of the nine targets: the .envrc files a
 // maintainer's machine would have, and the files a refusal must name.
 type envrcLayoutCase struct {
 	name string
@@ -102,7 +107,7 @@ type envrcLayoutCase struct {
 	// setup writes the files of the layout hostEnvrc cannot spell, such as a file outside the clone whose path
 	// only the sandbox knows, and returns the paths a refusal must name.
 	setup func(t *testing.T, l *hostLayout) []string
-	// targets narrows the case to some of the eight targets, and empty runs it against all of them.
+	// targets narrows the case to some of the nine targets, and empty runs it against all of them.
 	targets []string
 	// want is what a refusal's stderr must say beyond the paths, such as the docs section that holds the fix.
 	want []string
@@ -134,7 +139,7 @@ func (tc envrcLayoutCase) runs() []string {
 // `dotenv;source_env ../x` holds two, and <, > and a backtick end a word as well, so a directive glued to a
 // redirection (`source_up>/dev/null`) or sitting inside backticks is a directive of its own. `source_url <url>
 // <hash>` downloads a script and sources it, another file the guard never reads, so it is refused whatever it
-// names. Every one of the eight targets must refuse such a clone, and the refusal must name the clone's
+// names. Every one of the nine targets must refuse such a clone, and the refusal must name the clone's
 // .envrc, the line the maintainer has to change, and docs/dev-environment.md, The host clone, where every line
 // belongs.
 func TestHostTargetsRefuseAHostCloneEnvrcThatRunsAnotherFile(t *testing.T) {
@@ -186,6 +191,15 @@ func TestHostTargetsRefuseAHostCloneEnvrcThatRunsAnotherFile(t *testing.T) {
 			name:      "the host clone's .envrc says source_env_if_exists ../secrets.env",
 			hostEnvrc: "source_env_if_exists ../secrets.env\n",
 			targets:   []string{"vm-env"},
+			want:      []string{"The host clone"},
+		},
+		{
+			// make vm-notify-key carries the notifier's bot token from the maintainer's shell into the VM, so
+			// its recipe runs with a credential in reach and gets the guard as the VM's own credentials do
+			// (issue #644). A clone whose .envrc reads a parent is refused before a value is read.
+			name:      "the host clone's .envrc says source_up for make vm-notify-key",
+			hostEnvrc: "source_up\n",
+			targets:   []string{"vm-notify-key"},
 			want:      []string{"The host clone"},
 		},
 		{

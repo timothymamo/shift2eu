@@ -80,11 +80,11 @@ func kindName(kind pdfValueKind) string {
 // reference, an array or a dictionary.
 type pdfValue struct {
 	kind  pdfValueKind
-	num   int // an integer, or the object number of an indirect reference
+	num   int // an integer
 	dec   int // a decimal, in thousandths of a point
 	name  string
 	str   string
-	ref   int
+	ref   int // the object number of an indirect reference
 	array []pdfValue
 	dict  pdfDict
 }

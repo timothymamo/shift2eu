@@ -123,6 +123,11 @@ func BodyHeight() int { return bodyTop - bodyBottom }
 // edge, as NewTestDocument gives it: the foot a page's body ends at.
 func BodyBottom() int { return bodyBottom }
 
+// BodyTop is the document's top edge, in points from the page's bottom edge, as
+// NewTestDocument gives it: the head a page's body starts at, where the first
+// line a fresh page takes stands.
+func BodyTop() int { return bodyTop }
+
 // BodyFootGap is the distance from a page's footer rule up to the document's
 // bottom edge, in points, as report.render draws both: the rule sits ruleGap/2
 // above footerTop and the body's edge ruleGap+bodyGap above it, so the gap is
@@ -170,6 +175,56 @@ func BandBelow() int { return bandBelow }
 // ContentWidth is the report's text column, in points, from the left margin to
 // the right edge (layout.go's contentWidth).
 func ContentWidth() int { return contentWidth }
+
+// MarginLeft is the distance from a page's left edge to the text column, in
+// points (layout.go's marginLeft).
+func MarginLeft() int { return marginLeft }
+
+// GoldRuleWidth is the width of the --gold rule at a per-target heading's left,
+// and of the title band's and the banner's rule, in points (layout.go's
+// goldRuleWidth).
+func GoldRuleWidth() int { return goldRuleWidth }
+
+// GoldRuleOffset is how far a per-target heading's text stands in from its
+// --gold rule, in points (layout.go's goldRuleOffset).
+func GoldRuleOffset() int { return goldRuleOffset }
+
+// BandPad is how far a Resource details ID heading's text stands in from the
+// left edge of its --surface-2 band, in points (layout.go's bandPad).
+func BandPad() int { return bandPad }
+
+// TitleSize is the type size of the report's title, in points (layout.go's
+// titleSize).
+func TitleSize() int { return titleSize }
+
+// BodySize is the type size of the report's own words in the body, in points
+// (layout.go's bodySize).
+func BodySize() int { return bodySize }
+
+// BodyLeading is the leading of a body line, in points (layout.go's
+// bodyLeading).
+func BodyLeading() int { return bodyLeading }
+
+// FurnitureSize is the type size of the page's header and footer, of a tile's
+// caption and of the banner's eyebrow, in points (layout.go's furnitureSize).
+func FurnitureSize() int { return furnitureSize }
+
+// HeadingSize is the type size of a heading of level 1, 2 or 3, in points
+// (layout.go's sectionSize, subsectionSize and blockSize).
+func HeadingSize(level int) int { return headingSize(level) }
+
+// HeadingLeading is the leading a heading of level 1, 2 or 3 is drawn at, in
+// points (layout.go's sectionLeading, subLeading and blockLeading).
+func HeadingLeading(level int) int {
+	switch level {
+	case 1:
+		return sectionLeading
+	case 2:
+		return subLeading
+	default:
+		return blockLeading
+	}
+}
 
 // TableSize is the type size a table's cells, its header row included, are
 // drawn in, in points (layout.go's tableSize).
@@ -255,32 +310,34 @@ func (d *TestDocument) Box(heading string, lines int) {
 	d.doc.noticeBox(infoBox, 3, accentColour, false, heading, items)
 }
 
-// Tiles draws the summary's tile row: one tile per fit, then the total, as the
-// report's Summary draws it. A layout test can put the row near a page's end.
+// Tiles draws the summary's tile row of a report without estimates: one tile per
+// fit, as the report's Summary draws it (PRD #584 milestone 1b, decision 13: no
+// tile counts the resources in total). A layout test can put the row near a
+// page's end.
 func (d *TestDocument) Tiles() {
 	d.doc.tileRow(fitTiles(1, 2, 3, 6))
 }
 
 // TilesWithEstimateAndCounts draws the summary's tile row of an assessment with
-// estimates and the counts given: one tile per fit, the total, then the
-// estimate's tile holding figure, as report.writeSummary draws it. A layout test
+// estimates and the counts given: one tile per fit, then the estimate's tile
+// holding figure under caption, as report.writeSummary draws it. A layout test
 // can then give the row a caption longer than any real inventory holds, "of N
-// resources" with an N of as many digits as it likes, beside an estimate.
-func (d *TestDocument) TilesWithEstimateAndCounts(direct, partial, none, total int, figure string) {
+// resources" with an N of as many digits as it likes, beside an estimate whose
+// caption is any of the three the report draws.
+func (d *TestDocument) TilesWithEstimateAndCounts(direct, partial, none, total int, figure, caption string) {
 	d.doc.tileRow(append(fitTiles(direct, partial, none, total), tile{
-		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: "per month, estimated",
+		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: caption,
 	}))
 }
 
 // TilesWithEstimate draws the summary's tile row of an assessment with
-// estimates: one tile per fit, the total, then the estimate's tile holding
-// figure, as report.writeSummary draws it. A layout test can then give the row a
-// figure longer than any real one, which no other hook reaches: the report takes
-// it from the assessment's monthly total.
+// estimates: one tile per fit, then the estimate's tile holding figure under the
+// caption of a report that priced every resource, as report.writeSummary draws
+// it. A layout test can then give the row a figure longer than any real one,
+// which no other hook reaches: the report takes it from the assessment's monthly
+// total.
 func (d *TestDocument) TilesWithEstimate(figure string) {
-	d.doc.tileRow(append(fitTiles(1, 2, 3, 6), tile{
-		label: tileLabel("Estimate"), figure: figure, ink: accentColour, caption: "per month, estimated",
-	}))
+	d.TilesWithEstimateAndCounts(1, 2, 3, 6, figure, "per month, estimated")
 }
 
 // BoxAfterHeading draws a section heading, a box straight after it, the box's
