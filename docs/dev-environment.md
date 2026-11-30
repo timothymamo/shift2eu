@@ -2604,8 +2604,8 @@ The usage, from ADR 0033:
 | Typical review | 75 KB of diff, about 33,000 input and 2,500 output tokens |
 
 That is about 1,260 reviews and 45 million tokens a month, and a burst day uses about three times an
-average one. For comparison only, at the API's Opus 5.5 prices ($4 per million input tokens, $20 per
-million output tokens) that would be about $0.18 a typical review and about $230 a month. If reviews
+average one. For comparison only, at the API's Opus 5.5 prices (priced at Opus 5.5, the model until
+issue #779: $4 per million input tokens, $20 per million output tokens) that would be about $0.18 a typical review and about $230 a month. If reviews
 start to crowd the agents out of the subscription's limits, the narrower trigger below is the lever.
 
 **Switching to a narrower trigger** (an option ADR 0033 considered; the workflow keeps `synchronize`).
@@ -3659,7 +3659,10 @@ After merging issue #779's change, which changes the wrapper (it reads the role 
 reviewer and releaser commands, the maintainer runs `make vm-pi-tester` from the host clone and
 `dot-agent-deck trust approve` for the changed commands. Until `make vm-pi-tester` runs, the installed wrapper
 is the old one, which passes the role word on to pi as message text: run it right after the merge, before a
-unit is dispatched. To see it work, dispatch one unit and check that its reviewer pane runs pi (its stderr has
+unit is dispatched. The window also runs the other way: once `make vm-pi-tester` has installed the new
+wrapper, a unit cut before the merge still passes no role word, and its tester pane is refused on any start
+or restart. Run `make vm-pi-tester` when no such unit is running, or close and re-dispatch those units after
+it. To see it work, dispatch one unit and check that its reviewer pane runs pi (its stderr has
 no `pi-tester:` refusal line and the pane shows pi's banner with `deepseek-flash`) and its releaser pane runs
 Claude Code on Haiku.
 

@@ -331,8 +331,8 @@ Assumptions (the prices are for comparison only, what the same usage would cost 
 
 | Assumption | Value |
 |---|---|
-| Price, input, for comparison | $4 per million tokens (Opus 5.5) |
-| Price, output, for comparison | $20 per million tokens (Opus 5.5) |
+| Price, input, for comparison | $4 per million tokens (priced at Opus 5.5, the model until issue #779) |
+| Price, output, for comparison | $20 per million tokens (priced at Opus 5.5, the model until issue #779) |
 | Pull requests opened per day | 14 (143 squash merges on `main` from 2026-11-09 to 2026-11-18) |
 | Reviews per pull request | 3 (opened, and two pushes after the unit's review rounds) |
 | Typical diff | 75 KB, about 25,000 tokens |

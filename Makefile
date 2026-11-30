@@ -1959,8 +1959,8 @@ vm-gh-wrapper: ## Install the agents App's gh wrapper in a VM created before it 
 	fi
 
 # The update step of the tester's and reviewer's installed launch wrapper (issue #692, issue #779, ADR 0044,
-# ADR 0054): installs the host clone's
-# dev/pi-tester.sh, .pi/extensions/deny-env-printing.ts and .pi/deny-env-printing.json, root-owned, in the VM's
+# ADR 0054): installs the host clone's dev/pi-tester.sh, .pi/extensions/deny-env-printing.ts and
+# .pi/deny-env-printing.json, root-owned, in the VM's
 # /usr/local/lib/shift2eu/pi-tester, where dev/lima.yaml installs them on a new VM and .dot-agent-deck.toml's
 # tester and reviewer commands run them (one copy, the role its first argument; the line below still says "the
 # tester's wrapper", which the tests pin). The maintainer runs it after a merge that changes any of the three; agents never
