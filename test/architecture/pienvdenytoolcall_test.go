@@ -372,8 +372,8 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 	// systemd merges units and drop-ins from every directory of it, and the user writes several beside
 	// ~/.config/systemd/user - the manager's own user.conf and its drop-in directory, the control directory, the
 	// units under ~/.local/share/systemd, and the transient units the manager writes under /run/user/<uid>. The
-	// last is spelled with the uid of this process, because the extension computes the directory path of the
-	// manager it guards, which is the test's own manager.
+	// extension refuses /run/user whole rather than /run/user/<uid>/systemd, so it looks up no uid; the uid below
+	// is only this test's way of naming one file under a directory the refusal covers.
 	runPath := func(rest string) string {
 		return filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "systemd", rest)
 	}

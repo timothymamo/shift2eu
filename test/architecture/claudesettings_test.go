@@ -481,6 +481,22 @@ var claudeProjectAllowedCommands = []string{
 	// VM's own change, so the rules that refuse what changes *what* the manager runs must leave it alone (issue
 	// #754's review, finding S4).
 	"systemctl --user restart dot-agent-deck.service",
+	// A later word that only holds a refused verb's letters, behind a read of the user manager (issue #770): a rule
+	// written as `*systemctl*<verb>*` reaches anything after `systemctl` that spells the verb inside a longer word -
+	// the file a commit message is written to, a directory named after presets - and refuses the whole compound
+	// command. Each rule has to name the verb at a word boundary, as `link`, `enable` and `mask` already do, so a
+	// compound command that reads the manager and touches a path or a name holding the verb stays allowed. One row
+	// per verb the deny list still spells without that boundary: edit, preset, set-environment, import-environment,
+	// daemon-reload, daemon-reexec, reenable, add-wants and add-requires.
+	"systemctl --user status && git commit -F .scratch/edit-msg",
+	"systemctl --user list-timers && ls presets",
+	"systemctl --user status && git commit -F .scratch/set-environment-msg",
+	"systemctl status x && git commit -F .scratch/import-environment-msg",
+	"systemctl --user status && git commit -F .scratch/daemon-reload-msg",
+	"systemctl status x && git commit -F .scratch/daemon-reexec-msg",
+	"systemctl --user status && git commit -F .scratch/reenable-msg",
+	"systemctl --user status && git commit -F .scratch/add-wants-msg",
+	"systemctl --user status && git commit -F .scratch/add-requires-msg",
 }
 
 // claudeProjectRefusedCommands are the commands the deny list has to reach, whatever the path to the CLI, the quote
@@ -583,10 +599,79 @@ var claudeProjectRefusedCommands = []string{
 	`systemctl --user 'daemon-reload'`,
 	`systemctl --user \daemon-reload`,
 	"systemctl --user\tedit other.service",
-	// An accepted false refusal, pinned on purpose so that a later change sees what it costs (finding N2):
-	// `unset-environment` carries the verb the `set-environment` rule names, so it is refused with it. Clearing a
-	// variable of the manager's environment changes what its units inherit, so the cost of refusing it is small.
+	// The real forms of those verbs, beside the spellings above (issue #770): anchoring the rule on the word
+	// boundary a space makes must leave the verb itself refused - on the system manager as well as the user's, and
+	// behind `sudo` - so a later change that narrows a rule to nothing fails here instead of letting an edit or a
+	// preset through.
+	"systemctl edit x.service",
+	"sudo systemctl edit x.service",
+	"systemctl --user edit other.service",
+	"systemctl daemon-reload",
+	"systemctl daemon-reexec",
+	"systemctl set-environment A=b",
+	"systemctl --user set-environment A=b",
+	"systemctl import-environment A",
+	"sudo systemctl preset x.service",
+	"systemctl reenable foo.service",
+	"systemctl add-wants default.target foo.service",
+	"systemctl add-requires default.target foo.service",
+	// `unset-environment` has its own rules now, so this row pins that they still refuse the verb itself: clearing
+	// a variable of the manager's environment changes what its units inherit (finding N2).
 	"systemctl --user unset-environment FOO",
+	// The spellings a shell builds the same verb with (issue #770): a brace expansion and a backslash-newline
+	// continuation put the verb after a character no rule above names, while bash removes the backslash and the newline
+	// before it splits the words and runs the verb itself. The rows with a bare newline are accepted false refusals,
+	// pinned on purpose so that a later change sees what they cost: after a bare newline bash runs `daemon-reload` or
+	// `enable` as a command of its own, not as systemctl's verb, so no rule has to reach them (ADR 0051, "A bare
+	// newline is a false refusal"). Only the backslash-newline continuation is a real spelling of the verb. Every verb
+	// the deny list refuses gets at least the brace form, and every form appears for several verbs, `link`, `enable`
+	// and `mask` included, whose rules of issue #754 name no `$(`, `}` or backtick spelling yet.
+	"systemctl --user {set-environment,} LD_PRELOAD=/tmp/x.so",
+	"systemctl --user {unset-environment,} LD_PRELOAD",
+	"systemctl --user {import-environment,} LD_PRELOAD",
+	"systemctl {--user,edit} x.service",
+	"systemctl --user {,daemon-reload}",
+	"systemctl --user {daemon-reexec,}",
+	"systemctl --user {reenable,} foo.service",
+	"systemctl --user {add-wants,} default.target foo.service",
+	"systemctl --user {add-requires,} default.target foo.service",
+	"systemctl --user {preset,} x.service",
+	"systemctl --user {preset-all,}",
+	"systemctl --user {link,} /tmp/x.service",
+	"systemctl --user {enable,} /tmp/x.service",
+	"systemctl --user {mask,} foo.service",
+	"systemctl --user preset{,} x.service",
+	"systemctl --user \\\nedit x.service",
+	"systemctl --user\ndaemon-reload",
+	"systemctl --user \\\nlink /tmp/x.service",
+	"systemctl --user\nenable /tmp/x.service",
+	"systemctl --user \\\nmask foo.service",
+	// The same verb behind the spellings the ten newer verbs' rules already name, pinned for the three that have none
+	// (issue #770's review, findings S1 and S2; the audit's L1), so a later narrowing of a rule fails here.
+	"systemctl --user ${e}set-environment A=b",
+	"systemctl --user `:`daemon-reload",
+	"systemctl --user $(:)edit x.service",
+	"systemctl --user ${e}link /tmp/x.service",
+	"systemctl --user ${e}enable /tmp/x.service",
+	"systemctl --user ${e}mask foo.service",
+	"systemctl --user `:`link /tmp/x.service",
+	"systemctl --user `:`enable /tmp/x.service",
+	"systemctl --user `:`mask foo.service",
+	"systemctl --user $(:)link /tmp/x.service",
+	"systemctl --user $(:)enable /tmp/x.service",
+	"systemctl --user $(:)mask foo.service",
+	// The spellings a brace, a substitution or a redirection puts in front of the verb without a space (issue #770's
+	// review, round 2): bash removes the empty expansion or the `$'...'` quotes and runs the verb, and a brace's words
+	// reach it too, so a rule anchored on the character before the verb has to reach each of them. The redirection
+	// rows also pin that the verb is refused when a stream is moved in front of it.
+	`systemctl --user ${x:-edit} x.service`,
+	`systemctl --user ${x-daemon-reload}`,
+	"systemctl --user ${x:=link} /tmp/x.service",
+	"systemctl --user ${x:+enable} /tmp/x.service",
+	"systemctl --user preset>/dev/null x.service",
+	"systemctl --user preset<x x.service",
+	"systemctl --user preset\\\nx.service",
+	"systemctl --user {{,}edit,} x.service",
 }
 
 // TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue

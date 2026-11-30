@@ -22,10 +22,12 @@
 #     configuration; a Collector that did not come up (a bad key file) fails it after the restart and names
 #     the journal. Each of them stops otelcol, so Restart=on-failure does not start it again every RestartSec,
 #     removes the drop-in, so no OTEL_* reaches the agents with nothing behind the loopback address, and stops
-#     and disables the per-run collector, so nothing samples the runs for a Collector that is down;
+#     and disables the per-run collector and go-build-cache-size.timer, so nothing samples the runs or the
+#     build cache for a Collector that is down;
 #   - the key file is gone: stop otelcol, remove telemetry.conf, ask the user manager to reload, and stop and
-#     disable the per-run collector, so the daemon and the agents start with no OTEL_* variable at all,
-#     nothing samples the runs, and nothing leaves the VM. It never enables go-build-cache-size.timer here.
+#     disable the per-run collector and go-build-cache-size.timer, so the daemon and the agents start with no
+#     OTEL_* variable at all, nothing samples the runs or the build cache, and nothing leaves the VM. It never
+#     enables go-build-cache-size.timer here; the key file's return and the next run enable it again.
 #
 # The per-run collector is a help, not the switch's subject: a failure to enable, start, stop or disable it
 # (its unit not installed yet, a user manager not reachable) is reported on standard error and does not fail
@@ -122,20 +124,21 @@ machine_metrics_setting() {
   esac
 }
 
-# render_otelcol_config <template> <on|off> <out> writes the Collector's configuration for the setting to <out>:
-# the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
+# render_otelcol_config <name> <template> <on|off> <out> writes the Collector's configuration for the setting to
+# <out>: the template as it is for on, and for off the template with hostmetrics removed from the one receivers list
 # that names it, the metrics pipeline's; the receiver's own settings stay, unused. It fails when off finds no
-# such line, so a template that changed shape is never installed as if the machine metrics were off. Keep it
-# identical in dev/machine-metrics.sh and dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
+# such line, so a template that changed shape is never installed as if the machine metrics were off; its one line
+# starts with <name>, the caller's, as take_otelcol_lock's does. Keep it identical in dev/machine-metrics.sh and
+# dev/telemetry-switch.sh, and its sed in dev/lima.yaml's provisioning.
 render_otelcol_config() {
-  if [ "$2" = off ]; then
-    sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$1" >"$3"
-    if cmp -s "$1" "$3"; then
-      echo "machine-metrics: $1 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
+  if [ "$3" = off ]; then
+    sed 's/^\([[:space:]]*"receivers": \["otlp"\), "hostmetrics"\],$/\1],/' "$2" >"$4"
+    if cmp -s "$2" "$4"; then
+      echo "$1: $2 holds no metrics pipeline line \"receivers\": [\"otlp\", \"hostmetrics\"], to remove the machine metrics from" >&2
       return 1
     fi
   else
-    cat -- "$1" >"$3"
+    cat -- "$2" >"$4"
   fi
 }
 
@@ -194,15 +197,26 @@ cache_timer_follow() {
   fi
 }
 
+# cache_timer_off stops and disables go-build-cache-size.timer while no Collector runs, so it measures nothing and
+# posts nothing into the loopback, and does not come back at the next boot: disabled, not only stopped, as the
+# per-run collector is, since an enabled timer starts again with timers.target. The switch's on path
+# (cache_timer_follow) and provisioning enable it again with the machine metrics on. A help: a failure is one line.
+cache_timer_off() {
+  if ! systemctl --user disable --now go-build-cache-size.timer; then
+    echo "telemetry-switch: go-build-cache-size.timer did not stop (systemctl --user status go-build-cache-size.timer shows why)" >&2
+  fi
+}
+
 # fail_off removes the drop-in a Collector that is not running would leave behind, so the deck's next restart
-# starts the agents with no OTEL_* variable, stops the per-run collector, which would send into a Collector
-# that is down, and stops the switch with one line: $1 says what failed and where to look.
+# starts the agents with no OTEL_* variable, stops the per-run collector and the cache's timer, which would send
+# into a Collector that is down, and stops the switch with one line: $1 says what failed and where to look.
 fail_off() {
   if [ -e "${dropin}" ]; then
     rm -f "${dropin}"
     reload
   fi
   collector_off
+  cache_timer_off
   echo "telemetry-switch: $1; the deck's drop-in is removed, so telemetry stays off" >&2
   exit 1
 }
@@ -242,7 +256,7 @@ if [ -f "${key_file}" ]; then
     machine_metrics=on
   fi
   render_dir="$(mktemp -d "${TMPDIR:-/tmp}/telemetry-switch.XXXXXX")"
-  if ! render_otelcol_config "${otelcol_template}" "${machine_metrics}" "${render_dir}/otelcol.yaml"; then
+  if ! render_otelcol_config telemetry-switch "${otelcol_template}" "${machine_metrics}" "${render_dir}/otelcol.yaml"; then
     sudo systemctl stop otelcol.service || true
     fail_off "the Collector's configuration could not be rendered from ${otelcol_template} (above); otelcol is not restarted"
   fi
@@ -319,5 +333,6 @@ else
   rm -f "${dropin}"
   reload
   collector_off
-  echo "telemetry-switch: off - no key file, otelcol and the per-run resource collector stopped and ${dropin} removed"
+  cache_timer_off
+  echo "telemetry-switch: off - no key file, otelcol, the per-run resource collector and go-build-cache-size.timer stopped and ${dropin} removed"
 fi
