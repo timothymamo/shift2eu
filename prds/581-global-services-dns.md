@@ -1,11 +1,12 @@
 # PRD #581: Global services and public DNS zones
 
-**Status:** Draft
+**Status:** In progress, milestones 1, 2, 3, 4 and 6 done, milestone 7 done but its close, which
+waits for milestone 5 (OVHcloud).
 **Issue:** #581
 
 ## Problem
 
-PRD #552 ([prds/552-more-taxonomy-categories.md](552-more-taxonomy-categories.md)) left DNS zones and
+PRD #552 ([prds/done/552-more-taxonomy-categories.md](done/552-more-taxonomy-categories.md)) left DNS zones and
 CDNs out, and its decided question 2 asked for this follow-up: "a follow-up PRD on global services that
 first decides how a snapshot records an offering with no region (and what `--region` does with it),
 then adds public DNS zones (`network.dns`, OVHcloud and Scaleway). CDNs stay out even then."
@@ -321,74 +322,74 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 **Region model**
 
-- [ ] A version 2 snapshot whose offering has `"global": true` and `"regions": []`, of category
+- [x] A version 2 snapshot whose offering has `"global": true` and `"regions": []`, of category
   `network.dns`, is read. One with `"global": true` and a non-empty `regions`, with `"global": false`,
   or with `"global": true` on an offering of any category not marked global (`compute.vm`, say), is
   refused with an error naming the offering; a regional offering with `"regions": []` is still refused
   as available in no region.
-- [ ] A global offering's price or fixed fee that names a region is refused.
-- [ ] Every existing snapshot reads as before, and its parsed-catalog golden does not change.
+- [x] A global offering's price or fixed fee that names a region is refused.
+- [x] Every existing snapshot reads as before, and its parsed-catalog golden does not change.
 - [ ] `shift2eu assess --target ovhcloud --region ovhcloud=<a declared region>` on an inventory with a
   `network.dns` resource gives that resource the global offering as its best offering, never "not
   offered in `<region>`"; `--region ovhcloud=global` is refused with exit 2 and the usual unknown-region
   message, as for any region the catalog does not list.
-- [ ] The target's region list (`Catalog.Regions`, the site's region choice, the error that lists a
+- [x] The target's region list (`Catalog.Regions`, the site's region choice, the error that lists a
   target's regions) contains no `global` and no new entry.
-- [ ] Markdown and the site's HTML report write "(global)" after the name of a global best offering and
+- [x] Markdown and the site's HTML report write "(global)" after the name of a global best offering and
   of a global tie, and in the required-changes list's "(not offered by X)" when X is global, with the
   note saying "not bound to a region you choose" and pointing to the target's `SOURCES.md` (goldens).
-- [ ] The Markdown comparison report writes "(global)" in a target's best-offering cell when that
+- [x] The Markdown comparison report writes "(global)" in a target's best-offering cell when that
   target's best offering is global, and the HTML comparison report in each target's section (goldens).
-- [ ] The JSON report version 3, assessment and comparison, writes `"bestOfferingGlobal": true` on a
+- [x] The JSON report version 3, assessment and comparison, writes `"bestOfferingGlobal": true` on a
   resource whose best offering is global and `globalTies` with the global ties' names, and omits each
   key otherwise; `assessment-v3.schema.json` and `comparison-v3.schema.json` declare both, optional;
   a comparison golden with a global best offering exists, and every golden document validates against
   its schema. Version 2 never writes either key; the frozen version 1 and 2 schemas are unchanged.
-- [ ] `Offering.AvailableIn("")` is false on a global offering and `AvailableIn(r)` true for every
+- [x] `Offering.AvailableIn("")` is false on a global offering and `AvailableIn(r)` true for every
   non-empty `r`; `PlanPrice`, `StoragePrice` and `FixedFee` of a global offering apply in any non-empty
   region;
   `targettest`'s offering equality and dump compare and print the global flag.
 
 **Taxonomy and inventory**
 
-- [ ] An inventory (schema version 1 or 2) with a `network.dns` resource with no `region` is read, and
+- [x] An inventory (schema version 1 or 2) with a `network.dns` resource with no `region` is read, and
   `shift2eu assess` exits 0. An unknown value such as `network.cdn` or `network.privatedns` is still
   refused with exit 1 and "unknown taxonomy category".
-- [ ] A version 2 `network.dns` resource with any size or usage field is refused with exit 1 and a
+- [x] A version 2 `network.dns` resource with any size or usage field is refused with exit 1 and a
   message naming the field by its path.
-- [ ] If open questions 3 and 4 add them: an inventory listing `dnssec` or `dns-routing` is read, and an
+- [x] If open questions 3 and 4 add them: an inventory listing `dnssec` or `dns-routing` is read, and an
   offering that does not list it gives fit `partial` naming it as missing.
-- [ ] Inventories without `network.dns` keep their reports: in milestones 1 to 4 no existing golden file
+- [x] Inventories without `network.dns` keep their reports: in milestones 1 to 4 no existing golden file
   of such an inventory changes (the `examples/` goldens change in milestone 1 only because a sample gains
   a `network.dns` resource); in milestones 5 and 6 such a golden may change only in its catalog line's or
   `snapshot` object's source and retrieved date, as PRD #552's same criterion says.
-- [ ] The sample inventories under `examples/` together use every taxonomy category, `network.dns`
+- [x] The sample inventories under `examples/` together use every taxonomy category, `network.dns`
   included, and every capability, `dnssec` and `dns-routing` included if added: milestone 1's
   `network.dns` resource (or resources) in `examples/` list both (the existing checks in
   `test/examples`).
 
 **Mapping and estimates**
 
-- [ ] On UpCloud a `network.dns` resource has fit `none`, the NoOffering reason as the reports write it,
+- [x] On UpCloud a `network.dns` resource has fit `none`, the NoOffering reason as the reports write it,
   "no offering in the `UpCloud` catalog for `network.dns`", and is a blocker; on Scaleway the same until milestone 6 lands.
 - [ ] On OVHcloud a `network.dns` resource with no capability has fit `direct` and the DNS zone as best
   offering; one listing a capability the offering does not list is `partial` naming it (for example
   `dns-routing`, if added and if milestone 5 confirms OVHcloud has no routing policies).
-- [ ] A `network.dns` resource with a fit is not estimated, "not priced" in the Markdown and HTML reports
+- [x] A `network.dns` resource with a fit is not estimated, "not priced" in the Markdown and HTML reports
   and `not-priced` in the JSON report, and is not counted as 0 in a total.
 
 **Inventory guide**
 
-- [ ] Run as the guide runs them, against synthetic fixtures (zones under `example.com`, account
+- [x] Run as the guide runs them, against synthetic fixtures (zones under `example.com`, account
   `123456789012`, all-zero GUIDs), each source's jq program writes a public zone as `network.dns` with
   no `region`, with the capabilities the table gives, and a private zone as `unclassified` with its
   `rawType`; AWS Config's `AWS::Route53::HostedZone` and `AWS::Route53::DNSSEC` rows for the same zones
   are dropped, and on GCP each zone is the asset
   search's row joined to its `managed-zones list` details (`unclassified` when they are missing), so
   each zone is listed once.
-- [ ] A Route 53 zone whose fixture count of routed record sets is above 0 gets `dns-routing` (if
+- [x] A Route 53 zone whose fixture count of routed record sets is above 0 gets `dns-routing` (if
   added); one whose count is 0 does not. A zone with `ServeSignature` `SIGNING` gets `dnssec` (if added).
-- [ ] No fixture, no collected sample and no program output holds record data or a DNSSEC key: a test
+- [x] No fixture, no collected sample and no program output holds record data or a DNSSEC key: a test
   scans them recursively and finds none of the keys `rrdatas`, `signatureRrdatas`,
   `healthCheckedTargets`, `ResourceRecords`, `AliasTarget`, `KeySigningKeys`, `SetIdentifier`,
   `signingKeys`, `publicKey` or `delegationSignerInfo`. (`name` is not banned: every GCP asset row and
@@ -397,11 +398,11 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   the synthetic zones (for example `www.example.com.`) appears as a value anywhere in the fixtures, the
   collected samples or the program output. Every call's `--query`, `--format` or Resource Graph projection keeps only the fields
   the programs read.
-- [ ] Every new command in the guide only lists, describes or gets; the AWS policy, GCP roles and Azure
+- [x] Every new command in the guide only lists, describes or gets; the AWS policy, GCP roles and Azure
   role in the guide cover it (*review*, and the existing `cloud-read-only` checks where they apply).
-- [ ] The site's inventory page shows the guide's new commands, and no command holds an unquoted loop
+- [x] The site's inventory page shows the guide's new commands, and no command holds an unquoted loop
   variable, `$zone`, `$id`, `$project` or `$rg` (`test/site`).
-- [ ] The guide marks the record-set permission optional, for `dns-routing` only, says it lets its
+- [x] The guide marks the record-set permission optional, for `dns-routing` only, says it lets its
   holder read every record, and its collected-directory paragraph and *Privacy* section say that zone
   names are the user's domains and the record-set output is a count only (*review*).
 
@@ -414,16 +415,16 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   capability and the statement that it is global, with where its name servers are as the pages say.
 - [x] Scaleway's catalog, after milestone 6, does the same, or its `SOURCES.md` *Left out on purpose*
   records why not, with the pages checked.
-- [ ] UpCloud's `SOURCES.md` *Left out on purpose* names `network.dns` with the page above.
+- [x] UpCloud's `SOURCES.md` *Left out on purpose* names `network.dns` with the page above.
 - [ ] *Review:* no fact in a snapshot comes from a page that was neither fetched from public
   documentation nor saved by the maintainer; no saved page is committed (`TestNoTrackedSavedPages`).
 
 **Architecture and formats**
 
 - [ ] `make check` passes, including depguard and `test/architecture` for every release target.
-- [ ] *Review:* the inventory format stays at version 2, the snapshot format at version 2 with the one
+- [x] *Review:* the inventory format stays at version 2, the snapshot format at version 2 with the one
   optional key, and the JSON report at its current versions; milestone 1's ADR records why.
-- [ ] *Review:* no direct source-service-to-target-service table exists: the guide maps `rawType` to a
+- [x] *Review:* no direct source-service-to-target-service table exists: the guide maps `rawType` to a
   category, the catalogs map offerings to categories, and only the taxonomy joins them.
 
 ## Milestones
@@ -506,6 +507,12 @@ catalog", never worse than `unclassified`.
    #552 milestones 7 (UpCloud catalog) and 8 (comparison, docs and close), and PRD #571 milestones 6
    (UpCloud catalog) and 8 (comparison, docs and close): all of them change UpCloud's `SOURCES.md`, the
    three-target e2e comparison fixtures and goldens, the README and the `CLAUDE.md` status line.
+   On 2026-11-30 the PR that closed PRD #552 and PRD #571 did all of this milestone but the close:
+   UpCloud's `SOURCES.md` record, the three-target comparison fixture and its Markdown and JSON
+   goldens, the README, the `CLAUDE.md` status line and `docs/architecture.md`'s global offerings.
+   Milestone 5 (OVHcloud) has not landed, so this PRD stays in `prds/` and #581 open: milestone 5's PR
+   regenerates the comparison goldens (OVHcloud's DNS rows go from `none` to their fit), then moves
+   this PRD to `prds/done/` and closes #581.
 
 **Pages the maintainer must save by hand** (from a logged-out browser, into a scratch directory outside
 the repository, never committed, as `internal/adapter/target/upcloud/SOURCES.md` describes), for

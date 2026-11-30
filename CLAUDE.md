@@ -18,7 +18,11 @@ schema versions 1 and 2 (ADR 0006, ADR 0025). From a sized inventory it names a 
 monthly list price per resource, per workload and in total from the snapshots' dated prices (on by
 default, `--no-estimate` turns it off), groups resources by workload, notes blockers on related
 resources, and scopes a target to one region with `--region` (PRD #190, ADRs 0024 and 0026-0030, in
-`prds/done/`). The HTTP API (PRD #103) is retired (ADR 0037). A WebAssembly module,
+`prds/done/`). The taxonomy adds `cache.redis`, `database.mongodb`, `network.loadbalancer`,
+`messaging.topic`, `serverless.container`, `registry.container` and `storage.file` (PRD #552, ADR 0046),
+`search.opensearch` and `messaging.kafka` (PRD #571, ADR 0047), both in `prds/done/`, and `network.dns`, served by
+global offerings bound to no region (PRD #581, ADR 0048, open until its OVHcloud milestone). The HTTP
+API (PRD #103) is retired (ADR 0037). A WebAssembly module,
 `cmd/shift2eu-web` (ADR 0035), runs the same assessment in the browser and renders it as HTML. The site's
 pages (`site/`) load it under a strict Content Security Policy, and `make site` (`ci/sitebuild`) assembles
 them into a reproducible bundle that a headless-browser smoke test (`test/browser`, `make test-browser`)

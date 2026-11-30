@@ -1389,6 +1389,12 @@ The 3-node plans, for reference (pricing page, tab "3 Nodes"; configurations pag
   (<https://upcloud.com/docs/products/>, and `llms.txt`, both fetched 2026-11-28) has no Kafka, streaming
   or broker product: its managed databases are MySQL, PostgreSQL, Valkey and OpenSearch, and Managed
   Valkey is no Kafka broker (above). So a Kafka cluster gets fit none on UpCloud.
+- **No `network.dns` offering (PRD #581 milestone 7).** The DNS page of the networking documentation
+  (<https://upcloud.com/docs/products/networking/dns/>, read for PRD #581 on 2026-11-25) says "We do not
+  currently offer a user-configurable authoritative DNS service for hosting your domain names". What
+  it does describe hosts no zone: a resolver for the servers' own lookups ("UpCloud network includes a
+  Domain Name Service resolver at each location") and reverse DNS per IP address. Neither serves a
+  public zone on UpCloud's name servers, so a public DNS zone gets fit none on UpCloud.
 - **Other products not in the snapshot:** CDN, GPU Servers (Cloud Servers already serve `compute.vm`),
   NAT Gateway, Private Cloud and VPN Gateway: no matching taxonomy category in scope.
 - **Managed OpenSearch Premium plans (PRD #571 milestone 6, decision D3).** The pricing page's

@@ -1,8 +1,8 @@
 # PRD #552: More taxonomy categories
 
-**Status:** In progress, milestones 1, 2, 3, 4, 5 and 6 done. The maintainer decided questions 1-11 under *Decisions and
+**Status:** Complete (milestones 1 to 8 done; milestone 8 on 2026-11-30). The maintainer decided questions 1-11 under *Decisions and
 decided questions* on 2026-11-24, as recommended, and 12-13 on 2026-11-25 (issue #600). Milestone 1's ADR is
-[0046](../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md).
+[0046](../../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md).
 **Issue:** #552
 
 ## Problem
@@ -379,26 +379,26 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 **Inventory guide**
 
-- [ ] Run as the guide runs them, against recorded, sanitised fixtures, each source's jq program
+- [x] Run as the guide runs them, against recorded, sanitised fixtures, each source's jq program
   classifies every `rawType` in *How the sources classify* into its category, with the capabilities
   and sizes the tables give, and writes a schema version 2 inventory the binary accepts (the existing
   e2e test, with its category list per source from milestone 1: GCP has no `database.mongodb`).
-- [ ] A GCP Pub/Sub topic is `messaging.topic` and its subscription stays `messaging.queue`; an Azure
+- [x] A GCP Pub/Sub topic is `messaging.topic` and its subscription stays `messaging.queue`; an Azure
   Service Bus topic is `messaging.topic` and its subscription is `messaging.queue` with
   `dead-letter-queue`; a Cloud Run service that is not behind a Cloud Function is
   `serverless.container`.
 - [x] A DocumentDB cluster of three instances is one `database.mongodb` resource, `rawType`
   `AWS::DocDB::DBCluster`, `count` 3; its instances are not in the inventory.
-- [ ] A load balancer with an IPv6 frontend and IPv4 backends only has no `ipv6`; one with a UDP
+- [x] A load balancer with an IPv6 frontend and IPv4 backends only has no `ipv6`; one with a UDP
   listener or rule has `udp`.
-- [ ] An ElastiCache Memcached cluster, a MemoryDB cluster, a DynamoDB table, an RDS MariaDB instance and
+- [x] An ElastiCache Memcached cluster, a MemoryDB cluster, a DynamoDB table, an RDS MariaDB instance and
   an Azure Files SMB share in the fixtures stay `unclassified` (MemoryDB and Memcached only when
   collected); a load balancer a Kubernetes cluster created (AWS, Azure; GCP keeps them, see *To be
   checked*), a GCP forwarding rule, an ElastiCache group's
   member cluster and a DocumentDB cluster's member instance are not in the inventory.
-- [ ] Every new command in the guide only lists, describes or gets, and the AWS policy, GCP roles and
+- [x] Every new command in the guide only lists, describes or gets, and the AWS policy, GCP roles and
   Azure role in the guide cover it (*review*, and the existing `cloud-read-only` checks where they apply).
-- [ ] The site's inventory page shows the guide's new commands (`test/site`, which compares the page
+- [x] The site's inventory page shows the guide's new commands (`test/site`, which compares the page
   with the guide).
 
 **Catalogs**
@@ -415,15 +415,15 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 - [x] A golden file per target pins the parsed catalog with the new offerings.
 - [x] Each target's `SOURCES.md` *Left out on purpose* names every new category it does not serve, with
   the pages checked (for example UpCloud's Container Registry, open beta).
-- [ ] *Review:* no price in a snapshot comes from a page that was neither fetched from public
+- [x] *Review:* no price in a snapshot comes from a page that was neither fetched from public
   documentation nor saved by the maintainer; no saved page is committed (`TestNoTrackedSavedPages`).
 
 **Architecture and formats**
 
 - [ ] `make check` passes, including depguard and `test/architecture` for every release target.
-- [ ] *Review:* the inventory file format stays at schema version 2, the catalog snapshot format at
+- [x] *Review:* the inventory file format stays at schema version 2, the catalog snapshot format at
   version 2 and the JSON report at its current versions; the ADR of milestone 1 records why.
-- [ ] *Review:* no direct source-service-to-target-service table exists anywhere: the guide maps
+- [x] *Review:* no direct source-service-to-target-service table exists anywhere: the guide maps
   `rawType` to a category, the catalogs map offerings to categories, and only the taxonomy joins them.
 
 ## Milestones
@@ -454,7 +454,7 @@ fit `none` with "no offering in the <target> catalog", which is already more pre
    the ADR decides the plan format for `cache.redis` (for example a plan whose vCPU count is optional for
    a memory-matched category), since `catalog.Plan` requires at least 1 vCPU today; no milestone invents
    a vCPU count. Checked on 2026-11-24 (*To be checked*): Scaleway's pages were not reachable, so
-   [ADR 0046](../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md) makes a
+   [ADR 0046](../../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md) makes a
    plan's `vcpus` optional on a `cache.redis`-only offering and names the new reason
    `estimate.NeverPriced`.
 2. [x] **AWS classification in the guide.** New read-only calls for ElastiCache (replication groups,
@@ -547,7 +547,7 @@ fit `none` with "no offering in the <target> catalog", which is already more pre
    decided question 10 accepts until issue #558 and `SOURCES.md` records. Every existing price was
    re-read from the same copy and none changed, so the snapshot's retrieved date moves to 2026-11-27
    (UpCloud's `SOURCES.md`).
-8. [ ] **Comparison, docs and close.** An e2e fixture inventory with a resource of every new category,
+8. [x] **Comparison, docs and close.** An e2e fixture inventory with a resource of every new category,
    assessed against all three targets, golden for Markdown and JSON, so each target's `direct`,
    `partial` and `none` for the new categories show side by side; the guide's *Everything else on AWS*
    text, the README and the `CLAUDE.md` status line updated. Moves this PRD to `prds/done/` and closes
@@ -709,7 +709,7 @@ text as the decision)
   - UpCloud Managed Valkey: given, a "CPU cores" column per plan (`1x1xCPU-1GB`: 1 GiB, 1 core;
     `2x4xCPU-28GB`: 28 GiB, 4 cores), <https://upcloud.com/docs/products/managed-valkey/configurations/>.
   - So the plan format of
-    [ADR 0046](../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md) applies:
+    [ADR 0046](../../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md) applies:
     `vcpus` optional on a `cache.redis`-only offering; milestone 6 checks the Scaleway node types again.
 - Milestone 2: that every DocumentDB instance in `rds describe-db-instances` (engine `docdb`) carries a
   `DBClusterIdentifier` and the `BackupRetentionPeriod` and `StorageEncrypted` of its cluster, and
