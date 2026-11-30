@@ -216,9 +216,12 @@ digest.
   expansion's operator, `${` and a name followed by `-`, `=`, `+` or `?` (with or without `:`), or by a
   `/pattern/` or `//pattern/` substitution (`${x/a/edit}`). Any run of `'`, `"`, `\` and `$` may sit between
   that start and the verb, so `$'edit'` is reached. The verb ends at the end of the command or at a space, `;`,
-  `&`, `|`, `(`, `)`, `<`, `>`, a backtick, `'`, `"`, `{`, `}`, `,`, `\` or `$`. pi still lacks two starts
+  `&`, `|`, `(`, `)`, `<`, `>`, a backtick, `'`, `"`, `{`, `}`, `,`, `\` or `$`. pi still lacks three starts
   Claude Code's rules have: a `$(` whose substitution holds a `;`, `&` or `|` before the verb
-  (`$(:;echo edit)`), since the scan stops at those characters, and a verb after more than eight separators.
+  (`$(:;echo edit)`), since the scan stops at those characters; a verb after more than eight separators; and a
+  `'`, `"` or `\` right after a word character (`"$x"edit`, `$x"edit"`, `$x'edit'`, `$x\edit`, for every one
+  of the fourteen verbs), since pi counts a quote or backslash only after one of its own starts, while Claude
+  Code's `'<verb>`, `"<verb>` and `\<verb>` rules take it anywhere after `systemctl`.
   The parameter expansion is written as a name and an operator, not as any text up to `}`: the looser form
   cost Node 7.9 s on 20,000 characters of repeated `systemctl ${`, the bounded one 87 ms, and no worst case
   measured on 20,000 characters (long runs of spaces, of continuations, of redirections, of `${`, and repeated
@@ -232,7 +235,12 @@ digest.
   matches a rule against each part; how it does so is not visible from this repository, so the rules for a
   bare newline and for `$(`/backtick starts guard the spelling the test pins, not a verified behaviour of
   Claude Code (review finding S3). A verb quoted inside the word (`ed''it`), brace-expanded inside the word
-  (`ed{,}it`) or built at run time still slips both agents, as the amendment above says.
+  (`ed{,}it`) or built at run time still slips both agents, as the amendment above says. So does a positional
+  or special parameter that expands to nothing, glued before the verb (`systemctl --user $@edit x.service`,
+  `$1edit`, `$*mask`): bash runs it as the verb (`printf '[%s]\n' $@edit $1edit $*mask` prints `[edit]`,
+  `[edit]`, `[mask]`), and neither pi's pattern nor any of Claude Code's rules names `@`, `*` or a digit as a
+  start. These forms, and the quote-after-a-word starts pi lacks, are left for a follow-up issue on the
+  parity of pi's pattern and Claude Code's rules.
 - **Accepted false refusals.** The `$(*<verb>*` and `${*<verb>*` rules reach anything after a `$(` or `${`,
   so `systemctl status $(cat x) && git commit -F .scratch/edit-msg` is refused. The `,` start refuses
   `systemctl --user list-units --type=service,mask`, a read whose type list names `mask`. And a read-only
