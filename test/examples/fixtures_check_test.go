@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"testing"
 	"unicode/utf16"
 )
 
@@ -211,6 +212,29 @@ var realDataAllowList = []allowListEntry{
 		value: "api.eu1.honeycomb.io",
 		why:   "Honeycomb's public EU ingest endpoint the Collector exports to, in this copy of dev/lima.yaml",
 	},
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-hostile.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-three.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/comparison-two.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-empty.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-estimates.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-hostile.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-long.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-no-estimates.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-region.golden.pdf"),
+	pdfBannerAddress("internal/adapter/report/pdfreport/testdata/report-workloads.golden.pdf"),
+	pdfBannerAddress("test/e2e/testdata/assess-all.pdf.golden"),
+	pdfBannerAddress("test/e2e/testdata/assess-ovhcloud.pdf.golden"),
+}
+
+// pdfBannerAddress is the allow-list entry of one PDF golden for the project's
+// own contact address, info@shift2eu.com, which every PDF's contact banner
+// shows (PRD #584 milestone 1b, The contact banner).
+func pdfBannerAddress(file string) allowListEntry {
+	return allowListEntry{
+		file:  file,
+		value: "shift2eu.com",
+		why:   "the project's own contact address in the PDF's contact banner (PRD #584 milestone 1b), the site's own words; no inventory value",
+	}
 }
 
 // checkedFiles returns every file the real-data check reads, sorted by path:
@@ -1377,4 +1401,146 @@ func staleAllowListEntries(root string, list []allowListEntry) ([]staleAllowList
 	}
 
 	return stale, errors.Join(read...)
+}
+
+// TestAllowListExcusesOnlyTheExactValue pins that an allow-list entry excuses
+// the exact value it names in the exact file, and no look-alike: the PDF
+// goldens' banner entries excuse the host "shift2eu.com" only as that whole
+// host and only in the golden the entry names, so a subdomain of it, a domain
+// it is a prefix of, a host that merely ends in it, and the same host in
+// another file all still reach the check's report. The second table runs the
+// check's own path over a text, sanitisationProblems and the allow list's
+// filter together, so the look-alikes are judged on the values the extraction
+// really reports.
+func TestAllowListExcusesOnlyTheExactValue(t *testing.T) {
+	t.Parallel()
+
+	// A PDF golden whose banner entry excuses "shift2eu.com".
+	const golden = "internal/adapter/report/pdfreport/testdata/report-empty.golden.pdf"
+
+	tests := []struct {
+		name  string
+		file  string
+		value string
+		want  bool
+	}{
+		{
+			name:  "the listed golden's own host is excused",
+			file:  golden,
+			value: "shift2eu.com",
+			want:  true,
+		},
+		{
+			name:  "a subdomain of the excused host is not",
+			file:  golden,
+			value: "x.shift2eu.com",
+			want:  false,
+		},
+		{
+			name:  "a domain the excused host is a prefix of is not",
+			file:  golden,
+			value: "shift2eu.com.evil.example",
+			want:  false,
+		},
+		{
+			name:  "a host that merely ends in the excused host is not",
+			file:  golden,
+			value: "notshift2eu.com",
+			want:  false,
+		},
+		{
+			name:  "the excused host in a file the entry does not name is not",
+			file:  "test/e2e/testdata/planted-leak.txt",
+			value: "shift2eu.com",
+			want:  false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := allowListed(test.file, test.value); got != test.want {
+				t.Errorf("allowListed(%q, %q) = %t, want %t: an entry excuses one exact value in one exact file",
+					test.file, test.value, got, test.want)
+			}
+		})
+	}
+
+	// The allow list is judged on the values the check itself extracts from a
+	// file's text, so each case below runs the check's own path over a text, as
+	// fixtureProblems runs it over a file: sanitisationProblems, then the allow
+	// list's filter (unexcusedValues). A look-alike must therefore reach the
+	// report as the whole host the extraction found, never shortened to the bare
+	// suffix the entry names, which would excuse it.
+	extracted := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{
+			name: "the banner's own address leaves no problem once the check extracts it",
+			text: "Email info@shift2eu.com.",
+			want: nil,
+		},
+		{
+			name: "a subdomain's address stays a problem, as the whole subdomain",
+			text: "Email info@x.shift2eu.com.",
+			want: []string{"x.shift2eu.com"},
+		},
+		{
+			name: "a subdomain outside an address stays a problem, as the whole subdomain",
+			text: "The dashboard is at mail.shift2eu.com.",
+			want: []string{"mail.shift2eu.com"},
+		},
+		{
+			name: "a host without a dot before the excused host stays a problem",
+			text: "The dashboard is at notshift2eu.com.",
+			want: []string{"notshift2eu.com"},
+		},
+		{
+			name: "a host the excused host is a prefix of stays a problem, as the whole host",
+			text: "The dashboard is at shift2eu.com.evil.net.",
+			want: []string{"shift2eu.com.evil.net"},
+		},
+		{
+			// Any name under the reserved documentation domain .example is no
+			// host to the host rule (hostnameProblems' allowedHostnames), so this
+			// look-alike never reaches the allow list at all: it is neither
+			// excused nor reported.
+			name: "a host under the documentation domain is no host to the rule",
+			text: "The dashboard is at shift2eu.com.evil.example.",
+			want: nil,
+		},
+	}
+
+	for _, test := range extracted {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := unexcusedValues(golden, test.text); !slices.Equal(got, test.want) {
+				t.Errorf("the check reports %v in %q after the allow list, want %v: an entry excuses the value the check extracts, exactly as that whole value, in the file it names and in no other text",
+					got, test.text, test.want)
+			}
+		})
+	}
+}
+
+// unexcusedValues returns the values the real-data check reports in text that
+// the allow list does not excuse in file: the path fixtureProblems takes over a
+// file's text, sanitisationProblems then allowListed, so a case that runs it
+// exercises the extraction and the excuse together rather than the comparison
+// alone.
+func unexcusedValues(file, text string) []string {
+	var values []string
+
+	for _, p := range sanitisationProblems(text) {
+		if allowListed(file, p.value) {
+			continue
+		}
+
+		values = append(values, p.value)
+	}
+
+	return values
 }

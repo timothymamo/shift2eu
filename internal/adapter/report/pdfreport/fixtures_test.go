@@ -234,6 +234,49 @@ func estimateAssessment(tb testing.TB, region string, estimate bool) assessment.
 		testutil.ReportCatalog(tb), assessment.Options{Region: region, Estimate: estimate})
 }
 
+// nonePricedResources is an inventory the report prices none of, with estimates
+// on: a serverless function, which the catalog prices by usage, and a messaging
+// queue, which no offering serves, so the report's monthly total is none of two
+// resources and its amount is never €0.00 (PRD #584 milestone 1b, F4).
+func nonePricedResources() []inventory.Resource {
+	return []inventory.Resource{
+		{
+			ID:       "function-orders",
+			RawType:  "AWS::Lambda::Function",
+			Category: taxonomy.ServerlessFunction,
+			Region:   "eu-west-1",
+		},
+		{
+			ID:       "queue-jobs",
+			RawType:  "AWS::SQS::Queue",
+			Category: taxonomy.MessagingQueue,
+			Region:   "eu-west-1",
+		},
+	}
+}
+
+// partlyPricedResources is an inventory the report prices one of two resources
+// of, with estimates on: a compute instance on the catalog's smallest plan, and
+// a serverless function, which it prices by usage (PRD #584 milestone 1b, F4).
+func partlyPricedResources() []inventory.Resource {
+	return []inventory.Resource{
+		{
+			ID:           "server-small",
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Size:         &inventory.Size{VCPUs: sized(1), MemoryGiB: sized(2)},
+		},
+		{
+			ID:       "function-orders",
+			RawType:  "AWS::Lambda::Function",
+			Category: taxonomy.ServerlessFunction,
+			Region:   "eu-west-1",
+		},
+	}
+}
+
 // workloadResources is the inventory the workloads fixture assesses: two named
 // workloads plus the resources that name none, so the report has a Workloads
 // section with a "No workload" group.
@@ -575,15 +618,24 @@ func comparisonFixtureCatalog(tb testing.TB, key string) catalog.Catalog {
 	}
 }
 
-// assessTargets assesses inv against the fixture catalog of each key.
+// assessTargets assesses inv against the fixture catalog of each key, without
+// estimates.
 func assessTargets(tb testing.TB, inv inventory.Inventory, keys []string) []assessment.TargetAssessment {
+	tb.Helper()
+
+	return assessTargetsWith(tb, inv, keys, assessment.Options{})
+}
+
+// assessTargetsWith assesses inv against the fixture catalog of each key with
+// opts, so a test can turn estimates on for every target.
+func assessTargetsWith(tb testing.TB, inv inventory.Inventory, keys []string, opts assessment.Options) []assessment.TargetAssessment {
 	tb.Helper()
 
 	targets := make([]assessment.TargetAssessment, 0, len(keys))
 	for _, key := range keys {
 		targets = append(targets, assessment.TargetAssessment{
 			Key:        key,
-			Assessment: assessment.Assess(inv, comparisonFixtureCatalog(tb, key)),
+			Assessment: assessment.AssessWith(inv, comparisonFixtureCatalog(tb, key), opts),
 		})
 	}
 
