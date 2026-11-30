@@ -1514,15 +1514,13 @@ var telemetryKeyFileReads = map[string]struct{}{
 	"cat": {}, "head": {}, "tail": {}, "grep": {}, "sed": {}, "awk": {},
 	"source": {}, "read": {}, ".": {},
 	"cp": {}, "install": {}, "dd": {}, "base64": {},
+	"mapfile": {}, "readarray": {}, "tr": {}, "xxd": {}, "od": {}, "tee": {}, "strings": {},
 }
 
-// telemetryKeyFileRedirects are the shell's redirection operators, as the tokens a line holds them in: `<` and `>`
-// with the optional digits of a file descriptor in front, and the doubled and combined forms. An operator the target
-// is attached to, `>/dev/null`, `2>/dev/null` or `2>&1`, is one word on the line and redirects to that target, not to
-// the file the line names, so it reads nothing.
-var telemetryKeyFileRedirects = map[string]struct{}{
-	"<": {}, ">": {}, ">>": {}, ">|": {}, "<>": {}, "&>": {}, "&>>": {},
-}
+// telemetryKeyFileRedirectOperators are the shell's redirection operators, longest first: `<` and `>` with the doubled
+// and combined forms, and the `&>` that redirects both streams. An operator sits in front of its target in the same
+// word, `>/dev/null`, `2>/dev/null` or `2>&1`, so the word either redirects into the file it names or hides output.
+var telemetryKeyFileRedirectOperators = []string{"&>>", "<<<", "&>", ">>", ">|", "<>", "<<", "<", ">"}
 
 // telemetryAssignedVariable matches a shell line that assigns a variable, and returns the name.
 var telemetryAssignedVariable = regexp.MustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=`)
@@ -1559,7 +1557,7 @@ func telemetryKeyFileReadProblems(text string) []string {
 				continue
 			}
 
-			if !strings.Contains(line, "otelcol.env") && !strings.Contains(line, telemetryKeyFileEnv) && !telemetryExpandsVariable(line, keyVariables) {
+			if !telemetryKeyFileNamed(line, keyVariables) {
 				continue
 			}
 
@@ -1572,11 +1570,11 @@ func telemetryKeyFileReadProblems(text string) []string {
 	var problems []string
 
 	for i, line := range lines {
-		if !strings.Contains(line, "otelcol.env") && !strings.Contains(line, telemetryKeyFileEnv) && !telemetryExpandsVariable(line, keyVariables) {
+		if !telemetryKeyFileNamed(line, keyVariables) {
 			continue
 		}
 
-		if read, reads := telemetryKeyFileRead(line); reads {
+		if read, reads := telemetryKeyFileRead(line, keyVariables); reads {
 			problems = append(problems, fmt.Sprintf("line %d runs %q on a line that names the key file, or expands a variable that does: %q. The switch may only test that the file exists; anything that prints, copies, encodes or sources it puts the Honeycomb ingest key in a log, a pane or a process's arguments (CLAUDE.md rule 3, PRD #646 decisions 2 and 5)",
 				i+1, read, strings.TrimSpace(line)))
 		}
@@ -1586,19 +1584,108 @@ func telemetryKeyFileReadProblems(text string) []string {
 }
 
 // telemetryKeyFileRead returns the command token or redirection of one line that reads the key file, and whether the
-// line holds one at all.
-func telemetryKeyFileRead(line string) (string, bool) {
-	for _, token := range telemetryShellWords(line) {
-		if _, ok := telemetryKeyFileRedirects[strings.TrimLeft(token, "0123456789")]; ok {
-			return token, true
-		}
-
-		if telemetryKeyFileCommand(token) {
-			return token, true
+// line holds one at all. It reads the line's words and the words inside every command substitution the line holds,
+// since the shell expands a `$(...)` or a backtick wherever it sits, inside double quotes too.
+func telemetryKeyFileRead(line string, keyVariables map[string]struct{}) (string, bool) {
+	for _, token := range telemetryShellTokens(line) {
+		if read, reads := telemetryKeyFileToken(token, keyVariables); reads {
+			return read, true
 		}
 	}
 
 	return "", false
+}
+
+// telemetryKeyFileToken reports whether one word runs a program on the key file or redirects the key file: its command
+// part, an attached redirection, or a `@`-prefixed argument that names the file as curl's `--data-binary @file` does.
+func telemetryKeyFileToken(token string, keyVariables map[string]struct{}) (string, bool) {
+	quoted := strings.Trim(token, `"'`)
+
+	if file, at := strings.CutPrefix(quoted, "@"); at && telemetryKeyFileNamed(file, keyVariables) {
+		return token, true
+	}
+
+	command, redirects := telemetryKeyFileCommandWord(token)
+
+	if telemetryKeyFileCommand(command) {
+		return token, true
+	}
+
+	for _, redirect := range redirects {
+		if read, reads := telemetryKeyFileRedirect(redirect); reads {
+			return read, true
+		}
+	}
+
+	return "", false
+}
+
+// telemetryKeyFileCommandWord splits one word at the first redirection operator that sits outside the quotes, as
+// `cat<file` and `3<file` place it, and returns the word's command part, which is "" when the word is a redirection.
+func telemetryKeyFileCommandWord(token string) (string, []string) {
+	var quote byte
+
+	for i := 0; i < len(token); i++ {
+		switch c := token[i]; {
+		case c == '\\' && quote != '\'':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '<' || c == '>':
+			return token[:i], []string{token[i:]}
+		}
+	}
+
+	return token, nil
+}
+
+// telemetryKeyFileRedirect reports whether one attached redirection reaches the key file, and the redirection when it
+// does: the operator is counted as a read or a write unless its target is the null device, `/dev/null`, or a copy of a
+// file descriptor, `&1`, which opens no file.
+func telemetryKeyFileRedirect(redirect string) (string, bool) {
+	rest := strings.TrimLeft(redirect, "0123456789")
+
+	for _, operator := range telemetryKeyFileRedirectOperators {
+		if !strings.HasPrefix(rest, operator) {
+			continue
+		}
+
+		target := strings.Trim(rest[len(operator):], `"'`)
+
+		if target == "/dev/null" || telemetryNullDescriptor(target) {
+			return "", false
+		}
+
+		return redirect, true
+	}
+
+	return "", false
+}
+
+// telemetryNullDescriptor reports whether a redirection's target duplicates a file descriptor, as `&1` and `&2` do.
+func telemetryNullDescriptor(target string) bool {
+	digits, descriptor := strings.CutPrefix(target, "&")
+	if !descriptor || digits == "" {
+		return false
+	}
+
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
+// telemetryKeyFileNamed reports whether a line or a word names the key file: the path, the environment variable the path
+// comes from, or one of the variables the script assigns the path to.
+func telemetryKeyFileNamed(text string, keyVariables map[string]struct{}) bool {
+	return strings.Contains(text, "otelcol.env") || strings.Contains(text, telemetryKeyFileEnv) || telemetryExpandsVariable(text, keyVariables)
 }
 
 // telemetryKeyFileCommand reports whether one token names a program that reads a file, as the word the shell runs:
@@ -1626,10 +1713,11 @@ func telemetryKeyFileCommand(token string) bool {
 	return reads
 }
 
-// telemetryShellWords returns the words one line of a shell script holds, and the `;`, `|`, `(` and `)` that start a
-// command of their own as separate tokens: the shell splits a line on the whitespace outside the quotes and on those
-// characters. A quoted string is one word, with its quotes, and a character a backslash escapes stays in the word its
-// backslash is in, as `\ ` is. `&` is no split, so `2>&1` stays the one redirection it is.
+// telemetryShellWords returns the words one line of a shell script holds, and the `;`, `&&`, `&`, `|`, `(` and `)` that
+// start a command of their own as separate tokens: the shell splits a line on the whitespace outside the quotes and on
+// those characters. A quoted string is one word, with its quotes, and a character a backslash escapes stays in the word
+// its backslash is in, as `\ ` is. An `&` beside a `<` or a `>` stays in the word, so `2>&1` and `&>/dev/null` are the
+// one redirection they are.
 func telemetryShellWords(line string) []string {
 	var (
 		words []string
@@ -1664,6 +1752,8 @@ func telemetryShellWords(line string) []string {
 		case c == '\'' || c == '"':
 			quote = c
 			word.WriteByte(c)
+		case c == '&' && !telemetryJoinsAmpersand(word.String(), line, i):
+			flush()
 		case c == ' ' || c == '\t' || c == ';' || c == '|' || c == '(' || c == ')':
 			flush()
 		default:
@@ -1674,6 +1764,95 @@ func telemetryShellWords(line string) []string {
 	flush()
 
 	return words
+}
+
+// telemetryJoinsAmpersand reports whether the `&` at one position is part of a redirection rather than a control
+// operator: `&>` redirects both streams, and the `&` after a `<` or a `>` is the file descriptor a redirect duplicates.
+func telemetryJoinsAmpersand(word, line string, at int) bool {
+	if at+1 < len(line) && line[at+1] == '>' {
+		return true
+	}
+
+	if word == "" {
+		return false
+	}
+
+	last := word[len(word)-1]
+
+	return last == '<' || last == '>'
+}
+
+// telemetryShellTokens returns the words one line holds, and the words of every command substitution it holds: a
+// `$(...)` or a backtick runs a command of its own wherever it sits, inside double quotes too, and a substitution
+// inside a substitution's text is read as well.
+func telemetryShellTokens(line string) []string {
+	tokens := telemetryShellWords(line)
+
+	for _, inner := range telemetryShellSubstitutions(line) {
+		tokens = append(tokens, telemetryShellTokens(inner)...)
+	}
+
+	return tokens
+}
+
+// telemetryShellSubstitutions returns the text inside the command substitutions one line holds, `$(...)` and backtick
+// spans. A `$(` or a backtick inside single quotes expands nothing, so neither is a substitution; a double quote does
+// not hide one, since the shell expands it there too.
+func telemetryShellSubstitutions(line string) []string {
+	var (
+		substitutions []string
+		singleQuoted  bool
+	)
+
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '\\' && !singleQuoted:
+			i++
+		case c == '\'':
+			singleQuoted = !singleQuoted
+		case singleQuoted:
+		case c == '$' && i+1 < len(line) && line[i+1] == '(':
+			body, end := telemetryParenthesised(line, i+2)
+			if end < 0 {
+				return substitutions
+			}
+
+			substitutions = append(substitutions, body)
+
+			i = end
+		case c == '`':
+			end := strings.IndexByte(line[i+1:], '`')
+			if end < 0 {
+				return append(substitutions, line[i+1:])
+			}
+
+			substitutions = append(substitutions, line[i+1:i+1+end])
+
+			i += end + 1
+		}
+	}
+
+	return substitutions
+}
+
+// telemetryParenthesised returns the text between the `(` at one position and its matching `)`, and the position of
+// that `)`, or -1 when the line holds no closing parenthesis.
+func telemetryParenthesised(line string, start int) (string, int) {
+	depth := 1
+
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return line[start:i], i
+			}
+		}
+	}
+
+	return "", -1
 }
 
 // telemetryExpandsVariable reports whether the line expands one of the variables, in any of the forms a shell reads
