@@ -1381,7 +1381,9 @@ test of ours (Decision 3's reason).
   `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` and the `Env` entries: nothing is inherited.
   `--mcp-config {"mcpServers":{}}` is new for both callers; the reviewer's launch gains it with the
   audit's fields, in the pull request that adds them, and its test then pins it.
-- **What stays the reviewer's.** `review.Model` (`claude-opus-5-5`), `review.NewClaudeCLI(path, token,
+- **What stays the reviewer's.** `review.Model` (`claude-opus-5-5` then; `claude-sonnet-5-5` since issue #779,
+  2026-11-30, [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)),
+  `review.NewClaudeCLI(path, token,
   timeout)`, which is `claudecode.New` with that model and every other field at its zero value (no
   tools, safe mode, replaced system prompt, fresh directories, `json`), the `Asker` interface, the
   prompt's text and everything after the answer. `review.ErrModel` is `claudecode.ErrModel`, so its

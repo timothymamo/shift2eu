@@ -1,7 +1,10 @@
 #!/bin/sh
-# Starts pi for the tester role (issue #662, issue #692,
-# docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md): .dot-agent-deck.toml's
-# tester command runs this script, never pi itself, and runs the copy dev/lima.yaml installs root-owned:
+# Starts pi for the tester and the reviewer roles (issue #662, issue #692, issue #779,
+# docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md,
+# docs/adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md):
+# .dot-agent-deck.toml's tester and reviewer commands run this script, never pi itself, with the role word first
+# (tester or reviewer; anything else exits 1 before pi starts, and the word never reaches pi), and run the copy
+# dev/lima.yaml installs root-owned, one copy for both roles:
 #   /usr/local/lib/shift2eu/pi-tester/pi-tester.sh                         this script
 #   /usr/local/lib/shift2eu/pi-tester/extensions/deny-env-printing.ts      .pi/extensions/deny-env-printing.ts
 #   /usr/local/lib/shift2eu/pi-tester/deny-env-printing.json               .pi/deny-env-printing.json
@@ -77,11 +80,11 @@
 #    headers that carry a backend's API key, any name this list does not know - is not in pi's environment,
 #    so printing it shows only the DeepSeek key and the pane's variables.
 #    The marker makes the VM's login profile (/etc/profile.d/shift2eu.sh, dev/lima.yaml) leave the agents'
-#    keys file unsourced, so a `bash -l` from the tester's bash tool does not put them back.
+#    keys file unsourced, so a `bash -l` from the tester's or reviewer's bash tool does not put them back.
 #
-# What this does not do: the tester still runs as the VM's one user, so the keys file, the agents App's
-# token file and other processes' /proc/<pid>/environ stay readable to it, guarded only by the deny
-# patterns of .pi/deny-env-printing.json, which a program the tester writes and runs can bypass. Keeping
+# What this does not do: the tester and the reviewer still run as the VM's one user, so the keys file, the agents
+# App's token file and other processes' /proc/<pid>/environ stay readable to them, guarded only by the deny
+# patterns of .pi/deny-env-printing.json, which a program the tester or reviewer writes and runs can bypass. Keeping
 # them from it needs a separate uid or the egress stage (ADR 0044, Alternatives). The skills under
 # <working directory>/.claude/skills are still the branch's text, which pi reads as instructions (not code).
 # gh and git push keep working for a command the tester runs: the VM's gh (dev/gh-app-token.sh, ADR 0031)
@@ -97,9 +100,9 @@
 # process of the same uid, branch code that make check runs included, so a write there runs at the next
 # tester start, outside the refusal. A refusal of those keys was considered and not taken: it could break a
 # legitimate deck setup and moves no trust boundary while the tester shares the uid.
-# The later arguments of the deck's tester command (--extension, --system-prompt and the like; a --session-dir
-# or --agent-dir among them is dropped) come from .dot-agent-deck.toml, which
-# TestPiTesterCommandRunsTheLaunchWrapper pins word for word.
+# The later arguments of the deck's tester and reviewer commands (--extension, --system-prompt and the like; a
+# --session-dir or --agent-dir among them is dropped) come from .dot-agent-deck.toml, which
+# TestPiTesterCommandRunsTheLaunchWrapper pins word for word for both roles.
 #
 # PATH is checked first, before anything that looks a command up: an empty entry (a leading, middle or
 # trailing `:`) or one that is not absolute (`.`, `bin`) is the working directory or under it, the unit's
@@ -110,7 +113,7 @@
 # The refusals print paths built from $0, PWD and HOME; no variable's value on its own and no credential is
 # ever printed.
 #
-# Usage: /usr/local/lib/shift2eu/pi-tester/pi-tester.sh <pi arguments...>
+# Usage: /usr/local/lib/shift2eu/pi-tester/pi-tester.sh tester|reviewer <pi arguments...>
 #        (by its absolute path, from the directory pi loads the project from)
 set -eu
 
@@ -147,6 +150,17 @@ case "$0" in
 esac
 installed=${0%/*}
 script=$0
+
+# The role this pane starts: the first argument, exactly tester or reviewer, as the deck's commands spell it (issue
+# #779). It changes nothing else: both roles get the same checks, environment and pi arguments. It is removed before
+# the arguments are read, so pi never sees it, and any other first word, or none, stops the wrapper before pi starts.
+case "${1-}" in
+tester | reviewer) shift ;;
+*)
+  echo "pi-tester: the first argument names no role this wrapper starts: pass tester or reviewer first, as .dot-agent-deck.toml's commands do; pi is not started (issue #779)" >&2
+  exit 1
+  ;;
+esac
 extension=${installed}/extensions/deny-env-printing.ts
 list=${installed}/deny-env-printing.json
 skills=${PWD}/.claude/skills
@@ -248,7 +262,7 @@ DOT_AGENT_DECK_USAGE_FILE
 DOT_AGENT_DECK_INBOX_WATCHER_BACKOFF_MS
 "
 # Why each one:
-#   DEEPSEEK_API_KEY      pi's DeepSeek provider credential, the tester's one key (ADR 0003).
+#   DEEPSEEK_API_KEY      pi's DeepSeek provider credential, the one key of both roles (ADR 0003, ADR 0054).
 #   HOME                  pi's ~/.pi/agent (settings, the deck's extension), git's config, Go's caches, and
 #                         the agents App token file the VM's gh reads.
 #   PATH                  finds node, go, make, git, gh, jq and dot-agent-deck (dev/lima.yaml's profile).
@@ -282,7 +296,7 @@ DOT_AGENT_DECK_INBOX_WATCHER_BACKOFF_MS
 #   SHIFT2EU_PI_TESTER=1  the marker the VM's login profile reads to leave the agents' keys file unsourced.
 # Left out on purpose: GH_TOKEN and every other GitHub token variable; ANTHROPIC_API_KEY,
 # CLAUDE_CODE_OAUTH_TOKEN and every other agent's key; OTEL_* and DOT_AGENT_DECK_PI_TELEMETRY, because
-# OTEL_EXPORTER_OTLP_HEADERS carries the telemetry backend's API key (the tester's pane exports no telemetry
+# OTEL_EXPORTER_OTLP_HEADERS carries the telemetry backend's API key (the pi panes export no telemetry
 # of pi's own); and no Go variable, since dev/lima.yaml sets none (Go's defaults under HOME apply).
 
 # allowlisted <run|exec> <command> [<argument>...] runs the command under `env -i` and the allow list alone.
