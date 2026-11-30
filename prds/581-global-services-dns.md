@@ -158,7 +158,7 @@ The definition is what the taxonomy's doc comment will say (`internal/domain/tax
 
 | Category | Definition | OVHcloud | Scaleway | UpCloud |
 |---|---|---|---|---|
-| `network.dns` | A public DNS zone the provider's authoritative name servers serve on the internet: the records of one domain or subdomain, delegated to the provider by NS records at the parent | DNS zone (Web Cloud "Domains", standalone or with a domain), global | Domains and DNS, external or Scaleway-registered domain, global (to be checked from saved pages) | none |
+| `network.dns` | A public DNS zone the provider's authoritative name servers serve on the internet: the records of one domain or subdomain, delegated to the provider by NS records at the parent | DNS zone (Web Cloud "Domains", standalone or with a domain), global | Domains and DNS, a zone for an external domain, global, `dns-routing` (milestone 6, from the saved pages) | none |
 
 **What counts.** Route 53 public hosted zones (`Config.PrivateZone` false), Cloud DNS managed zones of
 visibility `public`, and Azure DNS zones (`Microsoft.Network/dnszones`; zone type `Public`, the only one
@@ -207,7 +207,14 @@ Found on 2026-11-25 (milestones 5 and 6 re-read each page and cite it in `SOURCE
   <https://www.scaleway.com/en/docs/domains-and-dns/concepts/> among them, so nothing about it is
   confirmed here: milestone 6 is gated on the maintainer's saved pages (*Pages the maintainer must save
   by hand*), which must state external domains, DNSSEC, and dynamic records (geolocation, weighted or
-  health-checked answers) if any.
+  health-checked answers) if any. **Milestone 6 read them** (saved 2026-11-27): an external domain's
+  zone is hosted on Scaleway's name servers, ns0.dom.scw.cloud and ns1.dom.scw.cloud, from the console
+  after a TXT validation, and no page marks the product beta; no page says where the name servers are,
+  and none offers a region for a zone, so the offering is global with no residency claimed. The
+  dynamic records (weight, Geo IP, health check and views) give `dns-routing`; DNSSEC is documented
+  "for your Domains and DNS internal domains only" (domains registered through Scaleway), so no
+  `dnssec`; no page prices a zone. The pages and quotes are in Scaleway's `SOURCES.md`, *Domains and
+  DNS*.
 - **UpCloud: none.** "We do not currently offer a user-configurable authoritative DNS service for
   hosting your domain names." Its network has resolvers ("a Domain Name Service resolver at each
   location") and reverse DNS per IP address, neither of which hosts a zone.
@@ -288,7 +295,7 @@ on any target, a plain record or a CNAME: that is a required change the guide na
 
 | Category | Size fields (inventory version 2) | Priced by | Why |
 |---|---|---|---|
-| `network.dns` | none | not estimated: not priced (`not-priced`, `estimate.NeverPriced`, ADR 0046) | OVHcloud bills a zone yearly (a standalone zone; the zone of a domain registered with it comes with the domain) with Anycast as a €1.09-a-year option, Scaleway's billing is to be read from saved pages, and the sources bill per zone and per query, which no inventory field records. A per-zone price is a few euros a year, and pricing it would need a per-resource fixed-fee method no category has (ADR 0026's fee is on top of a plan); open question 5 |
+| `network.dns` | none | not estimated: not priced (`not-priced`, `estimate.NeverPriced`, ADR 0046) | OVHcloud bills a zone yearly (a standalone zone; the zone of a domain registered with it comes with the domain) with Anycast as a €1.09-a-year option, Scaleway's saved pages price no zone (milestone 6), and the sources bill per zone and per query, which no inventory field records. A per-zone price is a few euros a year, and pricing it would need a per-resource fixed-fee method no category has (ADR 0026's fee is on top of a plan); open question 5 |
 
 `usage` is refused on `network.dns`, as on every category it is not for. A size field on a
 `network.dns` resource is refused with exit 1, naming its path, as for `network.loadbalancer`.
@@ -300,7 +307,7 @@ on any target, a plain record or a CNAME: that is a required change the guide na
 | CDNs (CloudFront, Cloud CDN, Front Door, Azure CDN) | As PRD #552 decided: too vague to assess. Scaleway Edge Services fronts only Scaleway origins, UpCloud CDN is a closed beta with no API, OVHcloud's CDN is a Network product sold by traffic quota, Cloud CDN is a flag on a backend and not a resource, and CloudFront's features (edge functions, WAF) have no vocabulary. The region model here would let a later PRD record one as global; this PRD does not |
 | Private DNS zones, resolvers, DNS firewalls | *What does not, and why* above |
 | Domain registrations | Not a zone; a registrar transfer is not a catalog offering |
-| `ipv6` on `network.dns` | Every source zone is served over IPv6 and holds AAAA records without the user choosing it, so a derived `ipv6` would be on every zone and mark a target `partial` for something no user decided; OVHcloud lists AAAA records, and Scaleway's is to be read. Not proposed |
+| `ipv6` on `network.dns` | Every source zone is served over IPv6 and holds AAAA records without the user choosing it, so a derived `ipv6` would be on every zone and mark a target `partial` for something no user decided; OVHcloud lists AAAA records, and Scaleway's FAQ says "the DNS service is compatible with IPv6" (milestone 6). Not proposed |
 | Global offerings of other categories | `catalog.New` refuses them (*The region model*); a regional product stays regional |
 
 **Later candidates** for the region model, each its own PRD if wanted: a global load balancer front
@@ -405,7 +412,7 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   offering serves only global categories.
 - [ ] The offering has its own section in `SOURCES.md` naming the pages, the fact behind each
   capability and the statement that it is global, with where its name servers are as the pages say.
-- [ ] Scaleway's catalog, after milestone 6, does the same, or its `SOURCES.md` *Left out on purpose*
+- [x] Scaleway's catalog, after milestone 6, does the same, or its `SOURCES.md` *Left out on purpose*
   records why not, with the pages checked.
 - [ ] UpCloud's `SOURCES.md` *Left out on purpose* names `network.dns` with the page above.
 - [ ] *Review:* no fact in a snapshot comes from a page that was neither fetched from public
@@ -486,7 +493,7 @@ catalog", never worse than `unclassified`.
    categories. Pages: the documentation above and the Anycast page, fetchable (`www.ovhcloud.com`
    answered an automated client on 2026-11-25); saved by the maintainer only if they then refuse one.
    Depends on 1 and PRD #571 milestone 5.
-6. [ ] **Scaleway catalog, or its record of absence.** **Gated on the maintainer's saved pages** (below).
+6. [x] **Scaleway catalog, or its record of absence.** **Gated on the maintainer's saved pages** (below).
    If they confirm that a zone for an external domain is hosted and generally available: one global
    `network.dns` offering, *Domains and DNS*, with `dnssec` and `dns-routing` where the pages state them;
    otherwise `SOURCES.md` *Left out on purpose* records it with the pages checked. Depends on 1, PRD #552
@@ -543,6 +550,15 @@ also wait on its answer)
   of routed record sets per zone, and the DNSSEC reads to the signed state, as PRD
   #571's *Only the fields the program reads* keeps the guide to what it uses.
 
+**Decided in a milestone**
+
+- **Milestone 6: Scaleway gets the offering, not a record of absence** (2026-11-30, from the pages the
+  maintainer saved on 2026-11-27). The pages confirm that a zone for an external domain is hosted and
+  generally available, so Scaleway's catalog serves `network.dns` with one global offering, *Domains and
+  DNS*, listing `dns-routing` (weight, Geo IP, health check and views records) and not `dnssec` (its
+  DNSSEC page covers internal domains only), with no plan, storage price or fixed fee (not priced). A
+  signed source zone is therefore `partial` on Scaleway, missing `dnssec`.
+
 **Open questions for the maintainer** (each with a recommendation)
 
 1. **The region model.** Options A to E under *The region model*. *Recommendation:* A, an explicit
@@ -559,7 +575,7 @@ also wait on its answer)
    is; (a') hides a global tie from every reader; (c) is a breaking change for one flag.
 3. **`dnssec` as a capability.** A signed source zone moved to a provider that cannot sign it must be
    unsigned first (the DS record removed at the registrar), or validating resolvers fail it. Route 53
-   and Cloud DNS sign, and milestone 4 checks Azure DNS signing; OVHcloud signs an external zone through its API; Scaleway is to be read. *Recommendation:* add
+   and Cloud DNS sign, and milestone 4 checks Azure DNS signing; OVHcloud signs an external zone through its API; Scaleway documents DNSSEC for internal domains only (milestone 6). *Recommendation:* add
    `dnssec`, "the provider signs the zone with DNSSEC and publishes the keys the parent's DS record
    points at", derived read-only from each source's DNSSEC state. It costs one call per zone and names
    a real dependency; if both targets sign, it still keeps a signed zone from mapping `direct` to a later
@@ -567,7 +583,7 @@ also wait on its answer)
 4. **`dns-routing` as a capability.** Route 53 weighted, latency, failover, geolocation and
    multivalue records, and Cloud DNS routing policies, answer differently by client or by health; a target
    with plain records would serve them `direct` and hide that failover stops working. OVHcloud documents
-   no such answers (milestone 5 checks), Scaleway's dynamic records are to be read. *Recommendation:*
+   no such answers (milestone 5 checks), Scaleway's dynamic records (weight, Geo IP, health check, views) route answers (milestone 6). *Recommendation:*
    add `dns-routing`, "the zone answers depend on the client's location, on weights or on the health of
    the endpoints", derived from a count of routed record sets per zone, with no record data written.
    The cost is one more call per zone and a record-set permission (`route53:ListResourceRecordSets`,
@@ -575,7 +591,7 @@ also wait on its answer)
    the guide marks it optional, for `dns-routing` only; the alternative is no capability and a guide
    note telling the user to add it by hand.
 5. **Pricing zones.** *Recommendation:* not priced (`not-priced`) in this PRD: a zone costs a few euros
-   a year on OVHcloud, is included with a domain registered there, and Scaleway's billing is unknown;
+   a year on OVHcloud, is included with a domain registered there, and Scaleway's saved pages price no zone (milestone 6);
    pricing it needs a per-resource fee method no category has. A follow-up issue can add one if wanted.
 6. **Order against PRDs #552 and #571.** All three change the same guide sections, jq programs,
    fixtures, catalogs and goldens (PRD #571 is merged as a PRD, PR #580, with all eight milestones
@@ -624,5 +640,9 @@ also wait on its answer)
 - Milestone 5: OVHcloud's name server locations for a zone without Anycast; whether any OVHcloud page
   offers geolocation, weighted or failover answers; that the DNSSEC API covers a standalone zone; that
   a standalone zone is a generally available product (an order tile, not a beta).
-- Milestone 6: from the saved pages, Scaleway's external domain hosting, its DNSSEC for an external
-  domain, its dynamic records and their kinds, and whether any of it is in beta.
+- Milestone 6 (settled): from the saved pages, Scaleway's external domain hosting, its DNSSEC for an external
+  domain, its dynamic records and their kinds, and whether any of it is in beta. External zones are
+  hosted and generally available (no page marks them beta); DNSSEC is documented for internal domains
+  only, so no `dnssec`; weight, Geo IP, health check and views records give `dns-routing`; no page says
+  where the name servers (ns0.dom.scw.cloud, ns1.dom.scw.cloud) are; no page prices a zone. Scaleway's
+  `SOURCES.md`, *Domains and DNS*, quotes each page.

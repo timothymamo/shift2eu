@@ -13,7 +13,10 @@
 // Topics and Events and Serverless Containers are usage-priced (PRD 552);
 // the snapshot serves no storage.file, since Scaleway's File Storage mounts
 // over virtiofs, not NFS. The OpenSearch and Kafka offerings (PRD 571) are
-// priced per node, with their storage per GiB and node (ADR 0047).
+// priced per node, with their storage per GiB and node (ADR 0047). Domains
+// and DNS (PRD 581) is the snapshot's one global offering ("global": true, no
+// region of its own, ADR 0048): it serves network.dns, is available in every
+// declared region and records no plan or price.
 //
 // catalog.json is a target catalog snapshot of schema version 2, the format
 // every target with an embedded snapshot shares (ADR 0007, ADR 0024).
