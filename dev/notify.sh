@@ -524,7 +524,8 @@ write_last_slot() {
 }
 
 # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. A
-# send that fails leaves everything queued and the slot due, so the next tick of the slot sends it.
+# send that fails leaves everything queued and the slot due, so the next tick of the slot sends it. A post that
+# went out but whose entries cannot be dropped exits 1 with the slot still due: the run never claims a clean send.
 send_slot() {
   if ! built="$(digest)"; then
     exit 0
@@ -540,14 +541,18 @@ send_slot() {
   fi
   delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || exit 1
   printf '%s\n' "${built}" | tail -n +2 >"${delivered}"
-  drop_entries "${delivered}"
+  if ! drop_entries "${delivered}"; then
+    rm -f "${delivered}"
+    exit 1
+  fi
   rm -f "${delivered}"
   write_last_slot
   echo "${me}: sent the ${slot}:00 slot's message"
 }
 
 # send_immediate sends each immediate entry immediate picks as a message of its own and drops the ones that
-# went out; a failed call stops there and keeps the rest for the next tick.
+# went out; a failed call stops there and keeps the rest for the next tick. Sent entries that cannot be dropped
+# make the run exit 1 without the success line.
 send_immediate() {
   pending="$(immediate)"
   [ -n "${pending}" ] || exit 0
@@ -570,7 +575,10 @@ send_immediate() {
   done
   sent=0
   [ ! -s "${delivered}" ] || sent=1
-  drop_entries "${delivered}"
+  if ! drop_entries "${delivered}"; then
+    rm -f "${delivered}"
+    exit 1
+  fi
   rm -f "${delivered}"
   [ "${sent}" -eq 0 ] || echo "${me}: sent the immediate entries"
 }
