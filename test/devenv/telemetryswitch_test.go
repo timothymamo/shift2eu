@@ -1829,6 +1829,53 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			want:   true,
 			why:    "`readonly k` exports nothing, so nothing reads the key through it, but the check refuses it as it refuses `export k`: the switch marks none of its variables readonly, and a line that takes a name out of the script's hands is worth the refusal (PRD #646 decisions 2 and 5)",
 		},
+		// The rows below are the uses a per-line guard cannot see (issue #777 point 2): an attribute that exports the
+		// path without the exporting word, a builtin the check does not name, a glob over the folder, the command a
+		// string builds, and the value that crosses a line. Each one reaches the key with no line that spells it in
+		// one of the two shapes the switch is allowed, so the check has to read the script's structure rather than
+		// its lines alone.
+		{
+			name:   "set -a makes a later assignment of the path exported, and a bash runs with it",
+			script: keyFile + "set -a\nk=\"${key_file}\"\nbash -c :\n",
+			want:   true,
+			why:    "`set -a` marks every later assignment exported, so `k=\"${key_file}\"` hands the path to every program the script starts, as `export k` would, and the assignment is no bare assignment the check may allow (issue #777)",
+		},
+		{
+			name:   "a command prefix does not stop export from handing the path on",
+			script: keyFile + "command export key_file\n",
+			want:   true,
+			why:    "`command export` runs the builtin `export` as plainly as the bare word does, so the path reaches every later program's environment, and a check that reads the first word alone misses it (issue #777)",
+		},
+		{
+			name:   "a command-prefixed export of a variable holding the path",
+			script: keyFile + "k=\"${key_file}\"\ncommand export k\n",
+			want:   true,
+			why:    "the second line names no path and no expansion, and its first word is `command`, so the path reaches every later program's environment unseen (issue #777)",
+		},
+		{
+			name:   "a builtin prefix does not stop declare from declaring a nameref",
+			script: keyFile + `builtin declare -n r=key_file; cat "$r"` + "\n",
+			want:   true,
+			why:    "`builtin declare -n r=key_file` declares the nameref as the bare `declare` does, so `cat \"$r\"` reads the key file whatever word stands in front of the declaration (issue #777)",
+		},
+		{
+			name:   "a glob over the folder reads the key file",
+			script: "cat /etc/shift2eu/otelcol.e*\n",
+			want:   true,
+			why:    "`otelcol.e*` is the key file to the shell, whichever file of that name the folder holds, so a check that compares the path's text against the one spelling of the name reads nothing (issue #777)",
+		},
+		{
+			name:   "the command eval builds reads the key file",
+			script: keyFile + "n=key_file\neval \"cat \\\"\\$$n\\\"\"\n",
+			why:    "eval resolves the escaped expansion when it runs the command it built, so `cat \"$key_file\"` runs on the last line although no line spells the path or its expansion: the command's text is the shell's to build, not the check's to read (issue #777)",
+			want:   true,
+		},
+		{
+			name:   "a path built on one line and read on a later one through a new name",
+			script: keyFile + "a=/etc/shift2eu/otelcol\nk=\"$a.env\"\ncat \"$k\"\n",
+			want:   true,
+			why:    "the folder and the suffix are joined on the second line, so no line spells the path the read names, and the value crosses three lines: a guard that follows one line at a time follows none of them (issue #777)",
+		},
 		// The rows below are what the check still lets through, and refuses to refuse (issue #755 point 4, the
 		// reviewer's and the auditor's round 5).
 		{

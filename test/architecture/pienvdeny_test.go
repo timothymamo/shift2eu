@@ -49,7 +49,46 @@ const (
 type piEnvDenyList struct {
 	Reason   string   `json:"reason"`
 	Patterns []string `json:"patterns"`
+	// ReviewerPatterns are the patterns the extension refuses for the reviewer role alone (issue #784): a
+	// reviewer reads diffs, commit messages, PR bodies and comments other agents wrote, and pi asks it for no
+	// permission, so the writes it never needs - git's and gh's - are refused beside the env-printing commands
+	// while the tester keeps today's list (the tester commits).
+	ReviewerPatterns []string `json:"reviewerPatterns"`
 }
+
+// piSystemdWriteVerbs are the fourteen verbs of the user manager the list refuses (issue #754, issue #770, ADR
+// 0051). Each one has to be refused when a quote or a backslash stands right after a word character, which leaves
+// bash running the verb itself (issue #777).
+var piSystemdWriteVerbs = []string{
+	"set-environment",
+	"unset-environment",
+	"import-environment",
+	"edit",
+	"daemon-reload",
+	"daemon-reexec",
+	"link",
+	"enable",
+	"reenable",
+	"add-wants",
+	"add-requires",
+	"preset",
+	"preset-all",
+	"mask",
+}
+
+// piSystemdVerbQuoteSpellings are the spells a quote or a backslash right after a word character puts in front of
+// a verb without a space (issue #777): `"$x"edit`, `$x"edit"`, `$x'edit'` and `$x\edit` each run the verb itself,
+// since the shell removes the quotes and the backslash before it splits the words into a command.
+var piSystemdVerbQuoteSpellings = []struct{ prefix, suffix string }{
+	{prefix: `"$x"`},
+	{prefix: `$x"`, suffix: `"`},
+	{prefix: `$x'`, suffix: `'`},
+	{prefix: `$x\`},
+}
+
+// piSystemdVerbParameterStarts are the positional-parameter starts neither agent refuses today (issue #777):
+// `$@edit`, `$1edit` and `$*mask` are the verb itself to the shell, and no pattern or rule names them.
+var piSystemdVerbParameterStarts = []string{`$@`, `$1`, `$*`}
 
 // TestPiEnvDenyListIsARefusalDocument pins the pattern list as a document: it
 // decodes, it holds no key the extension does not read (a misspelt `pattern`
@@ -1151,6 +1190,55 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"systemctl --user ${x:=link} /tmp/x.service",
 		`systemctl --user ${e}preset-all`,
 		"systemctl --user preset\\\n x.service",
+		// The starts Claude Code's rules have and pi's patterns lacked (issue #777, ADR 0051's open gaps, point 1):
+		// a `$(` whose body holds a separator, a verb after more than eight separators, and a quote or a backslash
+		// right after a word character. Each one leaves bash running `systemctl --user <verb>`, so a pattern that
+		// misses one leaves a route into the user manager's environment open, which is a way to run code beside the
+		// notifier's key file (issue #754).
+		"systemctl --user $(:;echo edit) x.service",
+		"systemctl --user $(:&echo mask)",
+		"systemctl --user $(:|echo daemon-reload)",
+		// The spellings neither agent refuses today (issue #777, ADR 0051): the positional parameters, a quote
+		// inside the verb and a brace expansion inside it are the verb itself to the shell.
+		"systemctl --user ed''it x.service",
+		`systemctl --user e""dit x.service`,
+		"systemctl --user mas''k x.service",
+		"systemctl --user daemon-rel''oad x.service",
+		"systemctl --user ed{,}it x.service",
+		"systemctl --user ma{,}sk x.service",
+		"systemctl --user en{,}able x.service",
+		// The verbs that end at `)`, `}` and `,` (issue #777's comment, point 4): the space-start `preset` rules stop
+		// at a space, a `{`, a redirect or the end of the command, so `(systemctl --user preset)` and its siblings were
+		// refused by nothing, while `presets` and any other longer word must stay allowed below.
+		"(systemctl --user preset)",
+		"$(systemctl --user preset)",
+		"{ systemctl --user preset;}",
+		"systemctl --user preset}",
+		"systemctl --user preset,x",
+	}
+
+	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
+	// every verb the list refuses (issue #777): Claude Code's rules name each of the quote spellings, and pi's
+	// patterns have to reach them wherever the verb is.
+	for _, verb := range piSystemdWriteVerbs {
+		for _, spelling := range piSystemdVerbQuoteSpellings {
+			cases = append(cases, "systemctl --user "+spelling.prefix+verb+spelling.suffix+" x.service")
+		}
+
+		for _, start := range piSystemdVerbParameterStarts {
+			switch verb {
+			case "edit", "mask", "daemon-reload", "enable", "set-environment":
+				// The two starts issue #777 names - `$@edit` and `$*mask` - and the three it asks for beside them.
+				cases = append(cases, "systemctl --user "+start+verb+" x.service")
+			}
+		}
+	}
+
+	// A verb after more than eight separators (issue #777): the prefix patterns bound a group repeat at eight, so
+	// nine and twelve backslash-newline continuations put `edit` beyond what they reach, and bash runs it all the
+	// same - a backslash and a newline after it are removed before the words are split.
+	for _, continuations := range []int{9, 12} {
+		cases = append(cases, "systemctl --user "+strings.Repeat("\\\n", continuations)+"edit x.service")
 	}
 
 	for _, command := range cases {
@@ -1348,6 +1436,10 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// `*unit-files*` would stop the work this refusal exists to let happen.
 		"systemctl --user is-enabled dot-agent-deck.service",
 		"systemctl --user list-unit-files",
+		// A word that only holds the verb `preset` as its start (issue #777's comment, point 4): the verb ends at a
+		// word boundary, so a unit named `presets.service` stays a read of the user manager, as `list-timers && ls
+		// presets` above does.
+		"systemctl --user status presets.service",
 		// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
 		// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
 		"busctl --user list",

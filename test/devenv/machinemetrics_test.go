@@ -426,7 +426,8 @@ func TestMachineMetricsScriptRendersTheCollectorConfig(t *testing.T) {
 		keyFile bool
 		// hostmetrics says whether the installed configuration keeps the machine metrics.
 		hostmetrics bool
-		// timerVerb is what the run has to ask the user manager about go-build-cache-size.timer.
+		// timerVerb is what the run has to ask the user manager about go-build-cache-size.timer; empty means the run
+		// asks it nothing at all.
 		timerVerb string
 		why       string
 	}{
@@ -469,8 +470,7 @@ func TestMachineMetricsScriptRendersTheCollectorConfig(t *testing.T) {
 			arg:         "on",
 			setting:     "off\n",
 			hostmetrics: true,
-			timerVerb:   "enable",
-			why:         "on without a key file still records the setting and the timer, and starts no Collector that the key file's absence keeps stopped",
+			why:         "on without a key file still records the setting and the pipeline, but enables no timer: telemetry is off, so the timer would post to a Collector that is not running until the next switch run (issue #777)",
 		},
 	}
 
@@ -517,21 +517,34 @@ func TestMachineMetricsScriptRendersTheCollectorConfig(t *testing.T) {
 			}
 
 			// The timer, in the VM user's own manager: `disable --now` stops the running timer and keeps it
-			// stopped at the next login, `enable --now` is what makes it fire again.
+			// stopped at the next login, `enable --now` is what makes it fire again. Without the key file telemetry
+			// is off and the Collector is not running, so `on` enables no timer: the point the timer posts would
+			// reach a stopped Collector until the telemetry switch runs again (issue #777). `off` still stops and
+			// disables it, which the setting asks for whatever the Collector is doing.
 			timerCalls := machineMetricsTimerCalls(h.calls(t))
-			if !machineMetricsTimerCalled(timerCalls, tc.timerVerb) {
-				t.Errorf("dev/machine-metrics.sh %s ran no `systemctl --user %s ... %s`, so the timer keeps its former state and the cache's size point keeps (or stops) going out whatever the setting says: %s (PR #768, PRD #646 M3)\nrecorded calls:\n%s",
-					tc.arg, tc.timerVerb, otelcolGoBuildCacheTimerUnit, tc.why, h.readCallLog(t))
-			}
 
-			other := "enable"
-			if tc.timerVerb == "enable" {
-				other = "disable"
-			}
+			if tc.timerVerb == "" {
+				for _, verb := range []string{"enable", "disable"} {
+					if machineMetricsTimerCalled(timerCalls, verb) {
+						t.Errorf("dev/machine-metrics.sh %s ran `systemctl --user %s --now %s` although there is no key file, so telemetry is off and the Collector stays stopped: the timer would keep posting the cache's size point to a Collector that is not running until the telemetry switch runs again (issue #777); %s (PR #768, PRD #646 M3)\nrecorded calls:\n%s",
+							tc.arg, verb, otelcolGoBuildCacheTimerUnit, tc.why, h.readCallLog(t))
+					}
+				}
+			} else {
+				if !machineMetricsTimerCalled(timerCalls, tc.timerVerb) {
+					t.Errorf("dev/machine-metrics.sh %s ran no `systemctl --user %s ... %s`, so the timer keeps its former state and the cache's size point keeps (or stops) going out whatever the setting says: %s (PR #768, PRD #646 M3)\nrecorded calls:\n%s",
+						tc.arg, tc.timerVerb, otelcolGoBuildCacheTimerUnit, tc.why, h.readCallLog(t))
+				}
 
-			if machineMetricsTimerCalled(timerCalls, other) {
-				t.Errorf("dev/machine-metrics.sh %s also asked the user manager to %s %s: %s, and a run that does both leaves the timer where the second call puts it (PR #768, PRD #646 M3)\nrecorded calls:\n%s",
-					tc.arg, other, otelcolGoBuildCacheTimerUnit, tc.why, h.readCallLog(t))
+				other := "enable"
+				if tc.timerVerb == "enable" {
+					other = "disable"
+				}
+
+				if machineMetricsTimerCalled(timerCalls, other) {
+					t.Errorf("dev/machine-metrics.sh %s also asked the user manager to %s %s: %s, and a run that does both leaves the timer where the second call puts it (PR #768, PRD #646 M3)\nrecorded calls:\n%s",
+						tc.arg, other, otelcolGoBuildCacheTimerUnit, tc.why, h.readCallLog(t))
+				}
 			}
 
 			// The Collector: the configuration is validated by its own binary, as the VM user, before the unit is

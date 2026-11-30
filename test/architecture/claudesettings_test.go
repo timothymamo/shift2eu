@@ -474,6 +474,10 @@ var claudeProjectAllowedCommands = []string{
 	// the work this denial exists to let happen.
 	"systemctl --user is-enabled dot-agent-deck.service",
 	"systemctl --user list-unit-files",
+	// A word that only holds the verb `preset` as its start (issue #777's comment, point 4): the verb ends at a word
+	// boundary, so a unit named `presets.service` stays a read of the user manager, as `list-timers && ls presets`
+	// above does.
+	"systemctl --user status presets.service",
 	// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
 	// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
 	"busctl --user list",
@@ -672,6 +676,37 @@ var claudeProjectRefusedCommands = []string{
 	"systemctl --user preset<x x.service",
 	"systemctl --user preset\\\nx.service",
 	"systemctl --user {{,}edit,} x.service",
+	// The spellings neither agent refuses today (issue #777, ADR 0051): a positional-parameter start, a quote
+	// inside the verb and a brace expansion inside it all leave bash running the verb itself, and no rule names
+	// one of them.
+	"systemctl --user $@edit x.service",
+	"systemctl --user $1edit x.service",
+	"systemctl --user $*mask x.service",
+	"systemctl --user $@daemon-reload",
+	"systemctl --user $1daemon-reload",
+	"systemctl --user $*daemon-reload",
+	"systemctl --user $@enable /tmp/x.service",
+	"systemctl --user $1enable /tmp/x.service",
+	"systemctl --user $*enable /tmp/x.service",
+	"systemctl --user $@set-environment A=b",
+	"systemctl --user $1set-environment A=b",
+	"systemctl --user $*set-environment A=b",
+	"systemctl --user ed''it x.service",
+	`systemctl --user e""dit x.service`,
+	"systemctl --user mas''k x.service",
+	"systemctl --user daemon-rel''oad x.service",
+	"systemctl --user ed{,}it x.service",
+	"systemctl --user ma{,}sk x.service",
+	"systemctl --user en{,}able x.service",
+	// The verbs that end at `)`, `}` and `,` (issue #777's comment, point 4): the space-start `preset` rules stop at
+	// a space, a `{`, a redirect or the end of the command, so these are refused by nothing although bash runs
+	// `systemctl --user preset` in each of them. `systemctl --user status presets.service` stays allowed below, as
+	// the verb has to end at a word boundary.
+	"(systemctl --user preset)",
+	"$(systemctl --user preset)",
+	"{ systemctl --user preset;}",
+	"systemctl --user preset}",
+	"systemctl --user preset,x",
 }
 
 // TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue

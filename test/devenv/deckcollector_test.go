@@ -597,6 +597,18 @@ func TestPerRunCollectorUnitPlacementChecksBite(t *testing.T) {
 			want: "$HOME/" + deckCollectorUserUnitDirHome + deckCollectorServiceUnit,
 		},
 		{
+			// A branch that adds a user-owned copy beside the root-owned one (issue #777's comment, point 5): the
+			// /etc write is what the switch enables, and the copy under the VM user's ~/.config/systemd/user is the
+			// VM user's own file, which a branch's edit changes before the VM is provisioned again. A check that stops
+			// at the first /etc write passes this template, so every target that is not the /etc path is a problem.
+			name: "the unit is written under /etc/systemd/user and again into the VM user's own directory",
+			code: slices.Concat(slices.Clone(goodWrite), []string{
+				`install -o root -g root -m 0644 "${tmp}/` + deckCollectorServiceUnit + `" $HOME/` + deckCollectorUserUnitDirHome + deckCollectorServiceUnit + ".new",
+				`mv -f $HOME/` + deckCollectorUserUnitDirHome + deckCollectorServiceUnit + ".new $HOME/" + deckCollectorUserUnitDirHome + deckCollectorServiceUnit,
+			}),
+			want: "$HOME/" + deckCollectorUserUnitDirHome + deckCollectorServiceUnit,
+		},
+		{
 			name: "no line writes the unit at all",
 			code: []string{"true"},
 			want: deckCollectorUserUnitDirEtc + deckCollectorServiceUnit,
