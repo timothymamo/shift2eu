@@ -7,6 +7,8 @@
 // headers - and the variables the unit unsets, so nothing the user manager's environment carries overrides that
 // file. The guard that decides on a reinstall compares the whole version line, as a fixed string, because
 // `--version` prints "<binary> <version>" and a substring match takes an installed 0.51.40 for a pin of 0.51.4.
+// The deck's own guard is the release's other install and compares the same way (issue #761), so the checks below
+// run over both binaries.
 // The probe waits for the collector, so a VM that did not get it fails make vm-create rather than the switch.
 //
 // The tests read dev/lima.yaml only: nothing is installed, no release is fetched and no key is read (CLAUDE.md
@@ -14,7 +16,9 @@
 package devenv_test
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,16 +56,68 @@ const (
 	// live. Provisioning writes the unit into one of them, and the switch enables it through `systemctl --user`.
 	deckCollectorUserUnitDirHome = ".config/systemd/user/"
 	deckCollectorUserUnitDirEtc  = "/etc/systemd/user/"
+
+	// deckBinary is the deck's own binary, the release's other install: its version flag prints
+	// "dot-agent-deck <version>", as `~/.local/bin/dot-agent-deck --version` shows at the pinned release
+	// (issue #761).
+	deckBinary = "dot-agent-deck"
+	// deckAsset is the name of the deck's per-architecture asset in that release, up to the architecture.
+	deckAsset = "dot-agent-deck-linux-"
+	// deckVersionLine is the whole line the installed deck prints for the pinned release, which its guard has to
+	// match: the release's version carries no leading v, as the collector's does not.
+	deckVersionLine = deckBinary + " " + deckCollectorVersionMatch
 )
 
-// deckCollectorGrepGuard matches a grep that takes the pinned version line as its pattern, capturing its flags, so
-// the check can demand the two that make the comparison exact: the whole line (-x) and a fixed string (-F).
-var deckCollectorGrepGuard = regexp.MustCompile(`\bgrep((?:\s+-[A-Za-z]+)+)\s+["']` + regexp.QuoteMeta(deckCollectorVersionLine) + `["']`)
+// deckReleaseInstall is one of the two binaries dev/lima.yaml installs from the deck's release into ~/.local/bin,
+// the deck itself and the per-run resource collector beside it: both guards compare the same pin, so one check
+// covers both (PRD #646 M2.2, issue #761).
+type deckReleaseInstall struct {
+	// name is the binary's name, which its `--version` prints in front of its version.
+	name string
+	// asset is the name of the release's per-architecture asset, up to the architecture.
+	asset string
+	// versionLine is the whole line the installed binary prints for the pinned release.
+	versionLine string
+	// versionMatch is what the guard compares that line with: dotAgentDeckVersion without its leading v.
+	versionMatch string
+}
 
-// deckCollectorShellGuard matches the other exact form the guard may take: a test of the collector's whole
-// `--version` output against the pinned line, as in `[ "$(... --version)" = "<the pinned line>" ]`.
-var deckCollectorShellGuard = regexp.MustCompile(`\[\s+["']\$\([^()]*` + regexp.QuoteMeta(deckCollectorBinary) +
-	`[^()]*--version[^()]*\)["']\s+(?:=|==|!=)\s+["']` + regexp.QuoteMeta(deckCollectorVersionLine) + `["']\s+\]`)
+var (
+	// deckInstall is the deck's own binary (issue #761).
+	deckInstall = deckReleaseInstall{name: deckBinary, asset: deckAsset, versionLine: deckVersionLine, versionMatch: deckCollectorVersionMatch}
+
+	// deckCollectorInstall is the per-run resource collector beside it (PRD #646 M2.2).
+	deckCollectorInstall = deckReleaseInstall{name: deckCollectorBinary, asset: deckCollectorAsset, versionLine: deckCollectorVersionLine, versionMatch: deckCollectorVersionMatch}
+)
+
+// names reports whether one shell line runs the binary this install replaces: by its name alone (`dot-agent-deck
+// --version`) or inside a quoted path (`"$HOME/.local/bin/dot-agent-deck" --version`). The name has to be the
+// whole word, or the deck's guard is found in the collector's line, whose name starts with the deck's.
+func (install deckReleaseInstall) names(line string) bool {
+	for _, command := range commandWords(line) {
+		for _, word := range command {
+			word = strings.Trim(word, `"'`)
+
+			if word == install.name || strings.HasSuffix(word, "/"+install.name) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// versionGrep matches a grep that compares an installed version with the pin, capturing its flags and the pattern it
+// takes, so a check can demand both that the pattern is the whole version line and the two flags that make the
+// comparison exact: the whole line (-x) and a fixed string (-F).
+var versionGrep = regexp.MustCompile(`\bgrep((?:\s+-[A-Za-z]+)+)\s+("[^"]*"|'[^']*')`)
+
+// versionShellGuard matches the other exact form the guard may take: a test of the binary's whole `--version`
+// output against the pinned line, as in `[ "$(... --version)" = "<the pinned line>" ]`.
+func versionShellGuard(install deckReleaseInstall) *regexp.Regexp {
+	return regexp.MustCompile(`\[\s+["']\$\([^()]*` + regexp.QuoteMeta(install.name) +
+		`[^()]*--version[^()]*\)["']\s+(?:=|==|!=)\s+["']` + regexp.QuoteMeta(install.versionLine) + `["']\s+\]`)
+}
 
 // deckCollectorUnsetEnv is one variable the unit has to unset, with the reason a user manager's copy of it
 // breaks the collector: systemd applies UnsetEnvironment= after EnvironmentFile= (systemd.exec(5)), so the
@@ -132,31 +188,18 @@ func TestLimaTemplatePinsThePerRunCollector(t *testing.T) {
 
 	code := strings.Join(limaProvisionCodeLines(t, template), "\n")
 
-	for _, problem := range perRunCollectorInstallProblems(code) {
+	for _, problem := range installProblems(deckCollectorInstall, code) {
 		t.Errorf("%s's provisioning installs the per-run resource collector in a way PRD #646 M2.2 does not hold: %s",
 			limaTemplateRepoPath, problem)
 	}
 }
 
-// TestPerRunCollectorInstallChecksBite proves each check of perRunCollectorInstallProblems on code that breaks
-// one thing: a check no broken install trips would pass the template without checking anything.
+// TestPerRunCollectorInstallChecksBite proves each check of installProblems on the collector's install, on code
+// that breaks one thing: a check no broken install trips would pass the template without checking anything.
 func TestPerRunCollectorInstallChecksBite(t *testing.T) {
 	t.Parallel()
 
-	// goodInstall is the install as the deck's own binary is installed, with the collector's names: the guard,
-	// the per-architecture asset, the release's checksums, the check, the install and the cleanup. The guard
-	// matches the whole version line as a fixed string, because the binary prints "<name> <version>".
-	const goodInstall = `if ! "$HOME/.local/bin/dot-agent-deck-collector" --version 2>/dev/null | grep -qxF "dot-agent-deck-collector ${PARAM_dotAgentDeckVersion#v}"; then
-  arch="$(dpkg --print-architecture)"
-  asset="dot-agent-deck-collector-linux-${arch}"
-  base="https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"
-  tmp="$(mktemp -d)"
-  curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"
-  curl -fsSL -o "${tmp}/checksums.txt" "${base}/checksums.txt"
-  (cd "${tmp}" && grep " ${asset}\$" checksums.txt | sha256sum --check --strict)
-  install -m 0755 "${tmp}/${asset}" "$HOME/.local/bin/dot-agent-deck-collector"
-  rm -rf "${tmp}"
-fi`
+	goodInstall := deckReleaseGoodInstall(deckCollectorInstall)
 
 	cases := []struct {
 		name string
@@ -241,13 +284,208 @@ fi`,
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			problems := perRunCollectorInstallProblems(tc.code)
+			problems := installProblems(deckCollectorInstall, tc.code)
 
 			switch {
 			case tc.want == "" && len(problems) > 0:
-				t.Errorf("perRunCollectorInstallProblems reports %v for an install that does everything M2.2 asks, so the check refuses a correct provisioning (PRD #646 M2.2)", problems)
+				t.Errorf("installProblems reports %v for an install that does everything M2.2 asks, so the check refuses a correct provisioning (PRD #646 M2.2)", problems)
 			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
-				t.Errorf("perRunCollectorInstallProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646 M2.2): %v",
+				t.Errorf("installProblems holds no finding with %q for %s, so the check that rule exists for does not bite (PRD #646 M2.2): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// deckReleaseGoodInstall returns the install of one of the deck release's binaries as dev/lima.yaml is to write it:
+// the guard that asks the installed binary for its version and compares the whole line with the pin as a fixed
+// string, the release's per-architecture asset and its checksums.txt from that same pin, the SHA-256 check before
+// the install, the install into ~/.local/bin with the execute bit, and the cleanup. The bite tests break one thing
+// in it at a time.
+func deckReleaseGoodInstall(install deckReleaseInstall) string {
+	return fmt.Sprintf(`if ! "%[4]s" --version 2>/dev/null | grep -qxF "%[1]s %[2]s"; then
+  arch="$(dpkg --print-architecture)"
+  asset="%[3]s${arch}"
+  base="%[5]s"
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"
+  curl -fsSL -o "${tmp}/checksums.txt" "${base}/checksums.txt"
+  (cd "${tmp}" && grep " ${asset}\$" checksums.txt | sha256sum --check --strict)
+  install -m 0755 "${tmp}/${asset}" "%[4]s"
+  rm -rf "${tmp}"
+fi`,
+		install.name, install.versionMatch, install.asset, "$HOME/"+deckCollectorInstalledBinDir+"/"+install.name, deckCollectorReleaseBase)
+}
+
+// deckPin returns dotAgentDeckVersion from the template's param: block without its leading v: the version every
+// asset of that release prints after its name.
+func deckPin(t *testing.T, template string) string {
+	t.Helper()
+
+	for _, entry := range limaParamEntries(t, template) {
+		if entry.name == "dotAgentDeckVersion" {
+			return strings.TrimPrefix(entry.value, "v")
+		}
+	}
+
+	t.Fatalf("%s's param: block holds no dotAgentDeckVersion, so neither the deck nor its collector is pinned to a release", limaTemplateRepoPath)
+
+	return ""
+}
+
+// grepAccepts runs a guard's grep under bash over one version line and reports whether it accepted it, failing the
+// test when the command fails for another reason than a line it does not match.
+func grepAccepts(t *testing.T, grepCommand, versionOutput string) bool {
+	t.Helper()
+
+	cmd := exec.Command("bash", "-c", grepCommand)
+	cmd.Env = envList(map[string]string{"PATH": "/usr/bin:/bin:/usr/local/bin"})
+	cmd.Stdin = strings.NewReader(versionOutput + "\n")
+
+	err := cmd.Run()
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false
+	}
+
+	if err != nil {
+		t.Fatalf("run %q over %q: %v", grepCommand, versionOutput, err)
+	}
+
+	return true
+}
+
+// TestLimaTemplatePinsTheDeckBinaryExactly pins issue #761: dev/lima.yaml decides whether to reinstall the deck by
+// comparing the whole line its `--version` prints with dotAgentDeckVersion as a fixed string, the way the collector
+// beside it compares its own (PRD #646 M2.2). A guard that matches the pin anywhere in the line takes an installed
+// `dot-agent-deck 0.51.50` for the pin `dot-agent-deck 0.51.5`, so the VM keeps a release nobody pinned and nothing
+// says so.
+func TestLimaTemplatePinsTheDeckBinaryExactly(t *testing.T) {
+	t.Parallel()
+
+	template := readRepoFile(t, limaTemplateRepoPath)
+	code := strings.Join(limaProvisionCodeLines(t, template), "\n")
+
+	t.Run("the guard compares the whole version line", func(t *testing.T) {
+		t.Parallel()
+
+		for _, problem := range installProblems(deckInstall, code) {
+			t.Errorf("%s's provisioning installs the deck in a way issue #761 does not hold: %s", limaTemplateRepoPath, problem)
+		}
+	})
+
+	t.Run("a near-miss version is stale", func(t *testing.T) {
+		t.Parallel()
+
+		pin := deckPin(t, template)
+		lines := strings.Split(code, "\n")
+
+		guard := installGuard(lines, deckInstall)
+		if guard < 0 {
+			t.Fatalf("%s runs no `%s --version` line, so nothing decides whether to reinstall the deck (issue #761)", limaTemplateRepoPath, deckBinary)
+		}
+
+		match := versionGrep.FindStringSubmatch(lines[guard])
+		if match == nil {
+			t.Fatalf("%s's guard for the deck, %q, greps no version line, so the verdict it reaches cannot be run here: the guard has to grep the whole version line as a fixed string, as the collector's does (issue #761)",
+				limaTemplateRepoPath, strings.TrimSpace(lines[guard]))
+		}
+
+		grepCommand := strings.ReplaceAll(match[0], "${PARAM_dotAgentDeckVersion#v}", pin)
+		grepCommand = strings.ReplaceAll(grepCommand, "${PARAM_dotAgentDeckVersion}", "v"+pin)
+
+		pinned := deckBinary + " " + pin
+
+		if !grepAccepts(t, grepCommand, pinned) {
+			t.Errorf("%s's guard for the deck, %q, judges an installed %q stale, so every boot reinstalls the deck (issue #761)",
+				limaTemplateRepoPath, grepCommand, pinned)
+		}
+
+		if nearMiss := deckBinary + " " + pin + "0"; grepAccepts(t, grepCommand, nearMiss) {
+			t.Errorf("%s's guard for the deck, %q, judges an installed %q current against the pin %q, so a substring match leaves the VM on a release nobody pinned and the reinstall never happens (issue #761)",
+				limaTemplateRepoPath, grepCommand, nearMiss, pinned)
+		}
+	})
+}
+
+// TestDeckInstallChecksBite proves every check of installProblems on the deck's own install, on code that breaks one
+// thing: a guard that takes a near-miss version for the pin, one that matches only the version rather than the whole
+// line, the collector's guard in the deck's place, and the download, the checksum check and the install (issue #761).
+func TestDeckInstallChecksBite(t *testing.T) {
+	t.Parallel()
+
+	goodInstall := deckReleaseGoodInstall(deckInstall)
+
+	cases := []struct {
+		name string
+		code string
+		// want is the fragment of the finding the code has to produce, and "" when the code has to pass.
+		want string
+	}{
+		{
+			name: "the install the template is to have",
+			code: goodInstall,
+		},
+		{
+			name: "the guard takes a near-miss version for the pin",
+			code: strings.Replace(goodInstall, "grep -qxF ", "grep -q ", 1),
+			want: "-x",
+		},
+		{
+			name: "the guard takes a near-miss version for the pin, matching whole lines as a regular expression",
+			code: strings.Replace(goodInstall, "grep -qxF ", "grep -qx ", 1),
+			want: "-F",
+		},
+		{
+			name: "the guard matches only the version rather than the whole version line",
+			code: strings.Replace(goodInstall, "grep -qxF \""+deckVersionLine+"\"", "grep -qxF \""+deckCollectorVersionMatch+"\"", 1),
+			want: "in no form this test can call exact",
+		},
+		{
+			name: "the guard is the collector's, which the deck's version line never satisfies",
+			code: deckReleaseGoodInstall(deckCollectorInstall),
+			want: "`" + deckBinary + " --version`",
+		},
+		{
+			name: "the guard compares no version with the pinned release",
+			code: strings.Replace(goodInstall, "grep -qxF \""+deckVersionLine+"\"", "true", 1),
+			want: "compare its version with " + deckCollectorVersionMatch,
+		},
+		{
+			name: "the release's checksums.txt is never downloaded",
+			code: strings.Replace(goodInstall, "  curl -fsSL -o \"${tmp}/checksums.txt\" \"${base}/checksums.txt\"\n", "", 1),
+			want: "against the release's checksums.txt",
+		},
+		{
+			name: "the download is on another version expression",
+			code: strings.ReplaceAll(goodInstall, deckCollectorReleaseBase,
+				"https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersionUnpinned}"),
+			want: "releases/download/${PARAM_dotAgentDeckVersion}",
+		},
+		{
+			name: "the binary is installed without its mode",
+			code: strings.Replace(goodInstall, "install -m 0755 ", "install ", 1),
+			want: "0755",
+		},
+		{
+			name: "the binary is installed where the deck's upgrade does not replace it",
+			code: strings.ReplaceAll(goodInstall, "$HOME/.local/bin/"+deckBinary, "/usr/local/bin/"+deckBinary),
+			want: "~/" + deckCollectorInstalledBinDir,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := installProblems(deckInstall, tc.code)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("installProblems reports %v for the deck's install holding everything issue #761 asks, so the check refuses a correct provisioning", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("installProblems holds no finding with %q for %s, so the check that rule exists for does not bite (issue #761): %v",
 					tc.want, tc.name, problems)
 			}
 		})
@@ -561,20 +799,20 @@ func perRunCollectorProbeProblems(probe []string) []string {
 		deckCollectorBinary, deckCollectorInstalledBinDir, deckCollectorBinary)}
 }
 
-// perRunCollectorVersionGuardProblems returns what a guard that does compare the installed version with the deck's
-// pin is missing from comparing it exactly, and nothing when it is one of the two exact forms: `grep -qxF` of the
-// whole version line, or a test of the whole `--version` output against that line. Anything looser is not exact:
-// the binary prints "<name> <version>", so an installed 0.51.40 satisfies a substring or regexp match for a pin of
-// 0.51.4 and provisioning skips the reinstall M2.2 exists for.
-func perRunCollectorVersionGuardProblems(line string) []string {
-	if deckCollectorShellGuard.MatchString(line) {
+// versionGuardProblems returns what a guard that does compare one binary's installed version with the deck's pin is
+// missing from comparing it exactly, and nothing when it is one of the two exact forms: `grep -qxF` of the whole
+// version line, or a test of the whole `--version` output against that line. Anything looser is not exact: the
+// binary prints "<name> <version>", so an installed 0.51.50 satisfies a substring or regexp match for a pin of
+// 0.51.5 and provisioning skips the reinstall the pin exists for (PRD #646 M2.2, issue #761).
+func versionGuardProblems(install deckReleaseInstall, line string) []string {
+	if versionShellGuard(install).MatchString(line) {
 		return nil
 	}
 
-	guard := deckCollectorGrepGuard.FindStringSubmatch(line)
-	if guard == nil {
-		return []string{fmt.Sprintf("the line that decides whether to (re)install the collector, %q, compares its version with %s in no form this test can call exact: it has to grep the whole version line as a fixed string (`grep -qxF %q`) or test the whole `--version` output against it (`[ \"$(... --version)\" = %q ]`), or an installed 0.51.40 satisfies a pin of 0.51.4 and the reinstall is skipped (PRD #646 M2.2)",
-			line, deckCollectorVersionMatch, deckCollectorVersionLine, deckCollectorVersionLine)}
+	guard := versionGrep.FindStringSubmatch(line)
+	if guard == nil || strings.Trim(guard[2], `"'`) != install.versionLine {
+		return []string{fmt.Sprintf("the line that decides whether to (re)install %s, %q, compares its version with %s in no form this test can call exact: it has to grep the whole version line as a fixed string (`grep -qxF %q`) or test the whole `--version` output against it (`[ \"$(... --version)\" = %q ]`), or an installed 0.51.50 satisfies a pin of 0.51.5 and the reinstall is skipped (PRD #646 M2.2, issue #761)",
+			install.name, line, install.versionMatch, install.versionLine, install.versionLine)}
 	}
 
 	flags := guard[1]
@@ -582,13 +820,13 @@ func perRunCollectorVersionGuardProblems(line string) []string {
 	var problems []string
 
 	if !strings.Contains(flags, "x") {
-		problems = append(problems, fmt.Sprintf("compares the installed version with %s without matching the whole line (-x), so that pin is satisfied by an installed 0.51.40 as well and provisioning skips the reinstall the collector needs (PRD #646 M2.2)",
-			deckCollectorVersionMatch))
+		problems = append(problems, fmt.Sprintf("compares the installed version of %s with %s without matching the whole line (-x), so an installed 0.51.50 passes for the pin 0.51.5 and provisioning skips the reinstall %s needs (PRD #646 M2.2, issue #761)",
+			install.name, install.versionMatch, install.name))
 	}
 
 	if !strings.Contains(flags, "F") {
-		problems = append(problems, fmt.Sprintf("compares the installed version with %s as a regular expression (-F is missing), so a version holding a regexp metacharacter matches a line it does not name (PRD #646 M2.2)",
-			deckCollectorVersionMatch))
+		problems = append(problems, fmt.Sprintf("compares the installed version of %s with %s as a regular expression (-F is missing), so a version holding a regexp metacharacter matches a line it does not name (PRD #646 M2.2, issue #761)",
+			install.name, install.versionMatch))
 	}
 
 	return problems
@@ -613,94 +851,102 @@ func perRunCollectorUnsetNames(lines []string) []string {
 	return names
 }
 
-// perRunCollectorInstallProblems returns what the provisioning's code is missing from the install of the per-run
-// resource collector (M2.2): the guard that asks the installed binary for its version and compares it with the
-// deck's pin, the download of the release's asset and its checksums.txt from that same pin, the SHA-256 check
-// before the install, and the install itself into ~/.local/bin with the mode the unit needs. It reports nothing
-// when the install holds all of it.
-func perRunCollectorInstallProblems(code string) []string {
+// installProblems returns what the provisioning's code is missing from the install of one of the deck release's
+// binaries into ~/.local/bin (M2.2, issue #761): the guard that asks the installed binary for its version and
+// compares the whole line with the deck's pin, the download of the release's asset and its checksums.txt from that
+// same pin, the SHA-256 check before the install, and the install itself into ~/.local/bin with the execute bit.
+// It reports nothing when the install holds all of it.
+func installProblems(install deckReleaseInstall, code string) []string {
 	lines := strings.Split(code, "\n")
 
-	guard := slices.IndexFunc(lines, func(line string) bool {
-		return strings.Contains(line, deckCollectorBinary) && strings.Contains(line, "--version")
-	})
+	guard := installGuard(lines, install)
 	if guard < 0 {
-		return []string{fmt.Sprintf("no line runs `%s --version` to decide whether the installed copy is the pinned release: a VM whose deck is current but whose collector is missing or older never gets one (PRD #646 M2.2)",
-			deckCollectorBinary)}
+		return []string{fmt.Sprintf("no line runs `%s --version` to decide whether the installed copy is the pinned release, so a VM whose copy is missing or older never gets one (PRD #646 M2.2, issue #761)",
+			install.name)}
 	}
 
 	var problems []string
 
-	if !strings.Contains(lines[guard], deckCollectorVersionMatch) {
-		problems = append(problems, fmt.Sprintf("the line that decides whether to (re)install the collector, %q, does not compare its version with %s - the deck's own pin - so a collector left on an older release when the deck moved is never replaced (PRD #646 M2.2)",
-			strings.TrimSpace(lines[guard]), deckCollectorVersionMatch))
+	if !strings.Contains(lines[guard], install.versionMatch) {
+		problems = append(problems, fmt.Sprintf("the line that decides whether to (re)install %s, %q, does not compare its version with %s - the deck's own pin - so a copy left on an older release when the deck moved is never replaced (PRD #646 M2.2, issue #761)",
+			install.name, strings.TrimSpace(lines[guard]), install.versionMatch))
 	} else {
-		problems = append(problems, perRunCollectorVersionGuardProblems(strings.TrimSpace(lines[guard]))...)
+		problems = append(problems, versionGuardProblems(install, strings.TrimSpace(lines[guard]))...)
 	}
 
-	install := -1
+	installLine := -1
 
 	for i := guard + 1; i < len(lines); i++ {
-		if perRunCollectorInstallsHere(lines[i]) {
-			install = i
+		if installInstallsHere(install, lines[i]) {
+			installLine = i
 
 			break
 		}
 	}
 
-	if install < 0 {
-		return append(problems, fmt.Sprintf("no line installs the collector into ~/%s/%s, the directory `dot-agent-deck upgrade` replaces it in, so an upgrade of the deck leaves the collector behind (PRD #646 M2.2)",
-			deckCollectorInstalledBinDir, deckCollectorBinary))
+	if installLine < 0 {
+		return append(problems, fmt.Sprintf("no line installs %s into ~/%s/%s, the directory `dot-agent-deck upgrade` replaces it in, so an upgrade of the deck leaves it behind (PRD #646 M2.2, issue #761)",
+			install.name, deckCollectorInstalledBinDir, install.name))
 	}
 
-	block := lines[guard : install+1]
+	block := lines[guard : installLine+1]
 
-	problems = append(problems, perRunCollectorDownloadProblems(block)...)
+	problems = append(problems, installDownloadProblems(install, block)...)
 
-	if line := strings.TrimSpace(lines[install]); !strings.Contains(line, "0755") {
-		problems = append(problems, fmt.Sprintf("the install line %q installs the collector without `-m 0755`: the unit runs that file, so it has to be executable (PRD #646 M2.2, M2.1)",
-			line))
+	if line := strings.TrimSpace(lines[installLine]); !strings.Contains(line, "0755") {
+		problems = append(problems, fmt.Sprintf("the install line %q installs %s without `-m 0755`: the file is run, so it has to be executable (PRD #646 M2.2, issue #761)",
+			line, install.name))
 	}
 
 	return problems
 }
 
-// perRunCollectorInstallsHere reports whether one provisioning line installs the collector binary into
-// ~/.local/bin, where the deck's own binary lives and its upgrade replaces the collector.
-func perRunCollectorInstallsHere(line string) bool {
+// installGuard returns the index of the provisioning line that asks one of the release's binaries for its version,
+// and -1 when the code holds none.
+func installGuard(lines []string, install deckReleaseInstall) int {
+	return slices.IndexFunc(lines, func(line string) bool {
+		return install.names(line) && strings.Contains(line, "--version")
+	})
+}
+
+// installInstallsHere reports whether one provisioning line installs one of the release's binaries into
+// ~/.local/bin, where the deck lives and its upgrade replaces both of them.
+func installInstallsHere(install deckReleaseInstall, line string) bool {
 	return strings.Contains(line, "install ") &&
-		strings.Contains(line, deckCollectorBinary) &&
+		install.names(line) &&
 		strings.Contains(line, deckCollectorInstalledBinDir)
 }
 
-// perRunCollectorDownloadProblems returns what the guard-to-install block of the collector's step is missing from
-// its download and its check: the release's URL on the deck's pin, the per-architecture asset, the release's
-// checksums.txt and the SHA-256 check of the asset before it is installed.
-func perRunCollectorDownloadProblems(block []string) []string {
+// installDownloadProblems returns what the guard-to-install block of one binary's step is missing from its download
+// and its check: the release's URL on the deck's pin, the per-architecture asset, the release's checksums.txt and
+// the SHA-256 check of the asset before it is installed.
+func installDownloadProblems(install deckReleaseInstall, block []string) []string {
 	var problems []string
 
 	if !slices.ContainsFunc(block, func(line string) bool { return strings.Contains(line, deckCollectorReleaseBase) }) {
-		problems = append(problems, fmt.Sprintf("no line downloads it from %q: the collector is an asset of the deck's own release, so any other version expression lets a Renovate bump move the deck and leave the collector behind (PRD #646 M2.2, decision 11)",
-			deckCollectorReleaseBase))
+		problems = append(problems, fmt.Sprintf("no line downloads it from %q: %s is an asset of the deck's own release, so any other version expression lets a Renovate bump move the deck and leave it behind (PRD #646 M2.2, issue #761, decision 11)",
+			deckCollectorReleaseBase, install.name))
 	}
 
-	if !slices.ContainsFunc(block, func(line string) bool { return strings.Contains(line, deckCollectorAsset) }) {
-		problems = append(problems, fmt.Sprintf("no line names the release's per-architecture asset, %s${arch}, which is what the release's checksums.txt lists (PRD #646 M2.2)",
-			deckCollectorAsset))
+	if !slices.ContainsFunc(block, func(line string) bool { return strings.Contains(line, install.asset) }) {
+		problems = append(problems, fmt.Sprintf("no line names the release's per-architecture asset, %s${arch}, which is what the release's checksums.txt lists (PRD #646 M2.2, issue #761)",
+			install.asset))
 	}
 
 	checksums := slices.IndexFunc(block, func(line string) bool {
 		return strings.Contains(line, "checksums.txt") && strings.Contains(line, "curl")
 	})
 	if checksums < 0 {
-		problems = append(problems, "no line downloads the release's checksums.txt, so nothing checks the collector's binary against the release's checksums.txt: the file comes from the same release, so it guards integrity, not authenticity (PRD #646 M2.2)")
+		problems = append(problems, fmt.Sprintf("no line downloads the release's checksums.txt, so nothing checks %s against the release's checksums.txt: the file comes from the same release, so it guards integrity, not authenticity (PRD #646 M2.2, issue #761)",
+			install.name))
 	}
 
 	check := slices.IndexFunc(block, func(line string) bool {
 		return strings.Contains(line, "checksums.txt") && strings.Contains(line, "sha256sum") && strings.Contains(line, "--strict")
 	})
 	if check < 0 {
-		problems = append(problems, "no line runs `sha256sum --check --strict` on the release's checksums.txt, the check the deck's own binary is installed after, so an unverified collector is installed (PRD #646 M2.2, ADR 0017)")
+		problems = append(problems, fmt.Sprintf("no line runs `sha256sum --check --strict` on the release's checksums.txt, the check the deck's own binary is installed after, so an unverified %s is installed (PRD #646 M2.2, ADR 0017, issue #761)",
+			install.name))
 	} else if checksums >= 0 && check < checksums {
 		problems = append(problems, "the checksum check runs before checksums.txt is downloaded, so it checks nothing (PRD #646 M2.2, ADR 0017)")
 	}
