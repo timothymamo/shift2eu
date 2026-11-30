@@ -362,20 +362,20 @@ longer the Markdown and JSON reporters (ADR 0035's amendment of 2026-11-28). The
 are unchanged: `TestWebModuleStaysWithinTheSizeBudget` and the live check's 3 MiB transferred and 11 MiB
 decoded limits. Measured with Go 1.27.4 on linux/arm64, by the method of *The module script at this
 commit* (the raw module and the module script file of `bin/site` after `make site`, and that file
-gzip-compressed at Go's default level), before the switch (`fc50c45b`, the unmerged head of PR #726, which the
-branch is stacked on and merged; the branch's merge base with main is `746dcaf6`, and since the Before
-module does not import `pdfreport`, measuring at `fc50c45b` rather than main gives the same module) and
-after it (the milestone's head after that merge, `4ce0d99a`), each in a clean tree. The raw module is
-built as ADR 0035's test builds it (`go build -trimpath`, with Go's VCS stamp, which `make site`'s
-`-buildvcs=false` build leaves out; it adds about 150 bytes, 153 before and 155 after):
+gzip-compressed at Go's default level), before the switch (main at `48b1ffd5`, which holds PR #726, PRD
+#584 milestone 1b) and after it (the milestone's head after its merge of main, `3a0fc0f9`), each in a clean
+tree. The milestone's last merge of main is of `d945331b`; `48b1ffd5` adds only documentation to it, so
+both build the same module. The raw module is built as ADR 0035's test builds it (`go build -trimpath`,
+with Go's VCS stamp, which `make site`'s `-buildvcs=false` build leaves out; it adds about 160 bytes, 161
+before and 163 after):
 
 | | Before | After |
 |---|---|---|
-| Raw module (ADR 0035's test) | 6,767,259 | 6,972,647 |
-| Module script file in `bin/site` (`module.<h>.js`) | 9,022,840 (8.60 MiB, 78% of 11 MiB) | 9,296,688 (8.87 MiB, 81% of 11 MiB) |
-| Gzip-compressed at Go's default level | 2,529,796 (2.41 MiB, 80% of 3 MiB) | 2,609,895 (2.49 MiB, 83% of 3 MiB) |
+| Raw module (ADR 0035's test) | 6,768,202 | 6,973,590 |
+| Module script file in `bin/site` (`module.<h>.js`) | 9,024,088 (8.61 MiB, 78% of 11 MiB) | 9,297,936 (8.87 MiB, 81% of 11 MiB) |
+| Gzip-compressed at Go's default level | 2,531,125 (2.41 MiB, 80% of 3 MiB) | 2,612,084 (2.49 MiB, 83% of 3 MiB) |
 
-The gzip-compressed script grows by 80,099 bytes (78.2 KiB), under the 128 KiB above which PRD #584 raises
+The gzip-compressed script grows by 80,959 bytes (79.1 KiB), under the 128 KiB above which PRD #584 raises
 the growth with the maintainer. It is above the PRD's estimate (below 64 KiB gzip-compressed and below
 200 KiB decoded): the raw module grows by 205,388 bytes (200.6 KiB) and the file by 273,848 bytes
 (267.4 KiB), a third more than the module's growth, the base64 encoding. Both budgets keep their headroom
