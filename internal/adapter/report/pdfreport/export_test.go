@@ -215,17 +215,9 @@ func FurnitureSize() int { return furnitureSize }
 func HeadingSize(level int) int { return headingSize(level) }
 
 // HeadingLeading is the leading a heading of level 1, 2 or 3 is drawn at, in
-// points (layout.go's sectionLeading, subLeading and blockLeading).
-func HeadingLeading(level int) int {
-	switch level {
-	case 1:
-		return sectionLeading
-	case 2:
-		return subLeading
-	default:
-		return blockLeading
-	}
-}
+// points (layout.go's sectionLeading, subLeading and blockLeading), as
+// draw.go's headingLeading gives it.
+func HeadingLeading(level int) int { return headingLeading(level) }
 
 // TableSize is the type size a table's cells, its header row included, are
 // drawn in, in points (layout.go's tableSize).
