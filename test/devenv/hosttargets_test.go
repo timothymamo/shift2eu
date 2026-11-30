@@ -58,6 +58,9 @@ var hostTargets = []string{
 	"vm-notify-key",
 	"vm-pi-tester",
 	"vm-init",
+	// The machine metrics' switch (PR #768, PRD #646 M3): the recipe runs limactl to reach the installed
+	// machine-metrics.sh in the VM, with the value of MACHINE_METRICS or `status` when it is empty.
+	"vm-machine-metrics",
 	"vm-shell",
 	"vm-stop",
 	// The Collector's ingest key, which only the maintainer holds (PRD #646 decision 5): the recipe reads

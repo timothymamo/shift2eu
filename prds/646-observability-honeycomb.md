@@ -170,6 +170,7 @@ run about 250 status changes and 150 shell commands, each Claude Code run about 
 | `dot-agent-deck-collector`, ~8 points per run × 12 runs + unattributed | 15 s (default) | ~576,000 (~144,000 at 60 s) |
 | Its worktree disk figures, ~6 worktrees | 300 s | ~1,700 |
 | VM host metrics (CPU per core and state, memory, load, paging, root and workspace filesystems, disk I/O, the main interface), ~150 points | 60 s | ~216,000 |
+| The Go build cache's size (`go.build_cache.size`), one point | 300 s | 288 |
 | Mac host metrics (option), ~200 points | 60 s | ~288,000 |
 | **Total** | | **~1.29M (≈39 %) with everything at the defaults; ~860,000 (≈26 %) with the per-run collector at 60 s** |
 
@@ -197,7 +198,7 @@ SHA-256 with a Renovate comment like every other pin in `dev/lima.yaml`, runs on
 - receives OTLP over HTTP on `127.0.0.1:4318` only (traces, metrics and logs, protobuf and JSON);
 - runs the `hostmetrics` receiver at 60 s (cpu, memory, load, paging, disk, filesystem, network,
   processes), with filesystems limited to `/` and the workspace mount and the interface limited to the
-  VM's main one;
+  VM's main one, and passes on the Go build cache's size, one point a VM user's timer posts to its receiver;
 - sets `host.name` to a fixed value (`vm-shift2eu`) and adds `deployment.environment.name=agents`;
 - deletes what must not leave (Privacy, below), and drops whole spans when decision 6 says so;
 - batches, and exports with `otlphttp` to Honeycomb, the key read from its own environment file.
@@ -276,6 +277,8 @@ does not reach resource attributes or span events). `test/devenv` checks both le
 | `deck.operation.program`, `.word`, `.commands`, `.wrapped.*` | Deck `agent.operation` | Kept | The "where does shell time go" question needs them; the deck's rules already drop paths, quotes and the arguments of `curl`, `grep`, `ssh` and the like |
 | `host.name` | Everything | Replaced by a fixed name (`vm-shift2eu`, `mac-host`) | A Mac's hostname can carry the owner's name |
 | Mount points, device and interface names | Host metrics | Limited to the included filesystems and interface; the workspace mount point replaced by a fixed label | The workspace path holds the maintainer's user name |
+| `mountpoint` and `device` of the workspace mount | Host metrics' `filesystem` scraper | Rewritten to `workspace` in the Collector; the path reaches the unit only through a root-owned drop-in, never a file in git | The path holds the maintainer's user name |
+| `go.build_cache.size` | The VM user's build-cache timer | Kept: a number and a time only, no path, no attribute (the Collector adds `host.name`) | The disk question needs it; the cache's directory never leaves the script |
 | Process names and command lines | Host metrics' `process` scraper | Not enabled on the VM; on the Mac (M4) only for `limactl`'s process names, never command lines, pinned by M4's tests | Command lines can hold anything |
 | Worktree paths | `dot-agent-deck-collector` | Not sent (no `--send-worktree-paths`) | Paths hold the user name; `deck.worktree.id` is enough |
 
@@ -368,6 +371,12 @@ after.
      `host.name=vm-shift2eu`; no mount point or device name holds a user name.
    - M3.2 A query shows the free space of `/` and the Go build cache's share of it over time (the cache's
      size from `deck.worktree.disk.usage` or a filesystem point, whichever the milestone settles).
+   - M3.3 The machine metrics (`hostmetrics` and `go-build-cache-size.timer`) turn off and on on their own,
+     with one command from the host clone, `make vm-machine-metrics MACHINE_METRICS=off` (or `on`; no value
+     shows the setting), while the deck's spans, the agents' events and metrics and the per-run collector keep
+     flowing. The setting, `/etc/shift2eu/machine-metrics` (default on), survives a reboot, a re-provision and
+     `make deck-restart`; the Collector's configuration is rendered from `dev/otelcol.yaml` per the setting and
+     validated before every restart (the maintainer's decision of 2026-11-29, PR #768, ADR 0053).
 4. [ ] **M4 (optional): the Mac host and Lima.** `otelcol-contrib` for macOS as a LaunchAgent on the Mini,
    host metrics only, sending to the VM's Collector through Lima's port forward (decision 9), so the Mac
    holds no key; Lima's processes through the `process` scraper limited to `limactl`'s names, with no

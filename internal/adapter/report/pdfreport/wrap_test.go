@@ -68,14 +68,16 @@ func TestReportWrapsOnEscapeBoundaries(t *testing.T) {
 	}
 }
 
-// TestReportDrawsAnOverTallHeadingValueAsAParagraph pins the layout's fallback
-// for a heading taller than a page: a resource's ID of text.MaxLen bytes makes
-// one, and it is drawn at the body size in Courier, whole and escaped, as a
-// paragraph rather than at a heading's size, so the lines a heading would need
-// never run over a page's foot. The resources table's cell and the resource's
-// own heading both show the value, and neither is cut, so its drawn pieces join
-// to its escaped form twice over.
-func TestReportDrawsAnOverTallHeadingValueAsAParagraph(t *testing.T) {
+// TestReportDrawsAnOverTallHeadingValueAtItsOwnSize pins the maintainer's
+// decision on a heading no page holds whole (PRD #584 milestone 1b, decision 6)
+// through the whole report: a resource's ID of text.MaxLen bytes makes a Resource
+// details heading whose own lines are taller than a page, and the report draws it
+// at the ID heading's size over every page its lines need, the --surface-2 band
+// behind every one of them, and the heading's last page still continues with the
+// block the heading is kept with. The resources table's cell shows the same value
+// at the table's size, and neither drawing is cut, so each joins to the value's
+// escaped form.
+func TestReportDrawsAnOverTallHeadingValueAtItsOwnSize(t *testing.T) {
 	t.Parallel()
 
 	value := strings.Repeat("\u0416", textMaxLen/2)
@@ -97,7 +99,16 @@ func TestReportDrawsAnOverTallHeadingValueAsAParagraph(t *testing.T) {
 	// with its first escape, \u0416: the report's own words never do.
 	const atom = `\u0416`
 
-	var drawn []string
+	// The size and the shape the report gives a Resource details ID heading: the
+	// hooks draw a short one the way details.go draws it.
+	reference := shortHeadingOf(t, resourceIDHeadingKind)
+
+	var (
+		heading   []string
+		tableCell []string
+		pages     []int
+		last      pdfTextRun
+	)
 
 	for _, run := range file.allRuns() {
 		if !strings.HasPrefix(run.Text, atom) || !strings.Contains(escaped, run.Text) {
@@ -109,17 +120,60 @@ func TestReportDrawsAnOverTallHeadingValueAsAParagraph(t *testing.T) {
 				run.Page+1, shortened(run.Text), run.Font)
 		}
 
-		if headingSizes[run.Size] {
-			t.Errorf("page %d draws the value %s at %d pt, one of the heading sizes, so a heading too tall for a page was drawn as a heading: the heading runs over the page's foot whatever is done, and the value is drawn at the body size as a paragraph instead",
-				run.Page+1, shortened(run.Text), run.Size)
+		if !headingSizes[run.Size] {
+			tableCell = append(tableCell, run.Text)
+
+			continue
 		}
 
-		drawn = append(drawn, run.Text)
+		if run.Size != reference.size {
+			t.Errorf("page %d draws the heading's line %s at %d pt, and a Resource details ID heading is drawn at %d pt: a heading keeps its own type size however long it is",
+				run.Page+1, shortened(run.Text), run.Size, reference.size)
+		}
+
+		if !lineHasShape(referenceShapesOn(file, run.Page, reference), run, reference.offset) {
+			t.Errorf("page %d draws the heading's line %s at x %d pt, y %d pt with no %s holding it: every page's portion of a heading keeps its shape, whatever the heading's length",
+				run.Page+1, shortened(run.Text), run.X, run.Y, resourceIDHeadingKind.shape)
+		}
+
+		if len(pages) == 0 || pages[len(pages)-1] != run.Page {
+			pages = append(pages, run.Page)
+		}
+
+		heading = append(heading, run.Text)
+		last = run
 	}
 
-	if got := strings.Join(drawn, ""); got != escaped+escaped {
-		t.Fatalf("the document draws %d characters of the value in full, so its drawings do not join to its %d-character escaped form twice over: the resources table's cell and the resource's own heading each show the value, and neither is cut",
-			len(got), len(escaped))
+	if len(heading) == 0 {
+		t.Fatalf("the document draws no line of the value at a heading's size, so the resource's own heading is not drawn at the %d pt of an ID heading",
+			reference.size)
+	}
+
+	// The fixture has to reach the heading no page holds whole: its own lines,
+	// at the heading's size, ask for more room than a page's body holds.
+	if len(pages) < 2 {
+		t.Fatalf("the heading's %d line(s) fill %d page(s), so the fixture fits one page and is not a heading taller than a page",
+			len(heading), len(pages))
+	}
+
+	// No text lost, twice over: the resources table's cell and the resource's own
+	// heading each show the value whole, in its escaped form.
+	if got := strings.Join(heading, ""); got != escaped {
+		t.Errorf("the heading draws %d characters of the value over %d page(s), and they are not its %d-character escaped form: %s",
+			len(got), len(pages), len(escaped), textDifference(escaped, got))
+	}
+
+	if got := strings.Join(tableCell, ""); got != escaped {
+		t.Errorf("the resources table's cell draws %d characters of the value, and they are not its %d-character escaped form: %s",
+			len(got), len(escaped), textDifference(escaped, got))
+	}
+
+	// The heading's last page carries on with its block: the heading is kept with
+	// the details that follow it, as a heading that fits a page is.
+	lowest, found := lowestBodyLine(file.pages[last.Page])
+	if !found || isHeadingLine(lowest) {
+		t.Errorf("page %d ends its body with a line of the heading at y %d pt, and no line of the block the heading is kept with follows it: the heading's last page continues with its block (PRD #584 milestone 1b, decision 6)",
+			last.Page+1, lowest.Y)
 	}
 }
 

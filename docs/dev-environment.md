@@ -3741,6 +3741,28 @@ would turn the export off while the switch reads on, and the third would reach H
 (table above); a failure to start or stop it is reported and does not fail the switch. Its log:
 `journalctl --user -u dot-agent-deck-collector`.
 
+**The VM's machine metrics** (PRD #646 milestone 3): the Collector's own `hostmetrics` receiver scrapes the VM
+every 60 s with the `cpu`, `memory`, `load`, `paging`, `disk`, `filesystem`, `network` and `processes`
+scrapers (never `process`, whose process names and command lines may not leave the VM), and sends the points
+through the same metrics pipeline and trim, under `host.name=vm-shift2eu`. The disk scraper reads `vda` alone,
+the network scraper `eth0` alone, and the filesystem scraper two mount points, strictly: `/` and the workspace
+mount. The workspace's path holds your user name, so the configuration names it only as
+`${env:SHIFT2EU_WORKSPACE_MOUNT}`: provisioning sets that variable on every boot in the root-owned drop-in
+`/etc/systemd/system/otelcol.service.d/workspace-mount.conf`, from the VM's one `virtiofs` mount (no secret,
+never from the key file), and removes the drop-in when there is not exactly one such mount with a plain path
+outside `/home`, `/root` and `/run/user` (which the unit's `ProtectHome=yes` hides) and with no `.` or `..`
+segment; the scraper then reads `/` alone. A written or removed drop-in is loaded by `systemctl daemon-reload`
+alone and reaches the Collector through the telemetry switch's restart, which runs after `otelcol-contrib
+validate` on every provision. Every workspace
+data point reaches Honeycomb with `mountpoint` = `workspace` and `device` = `workspace`, never the path. About
+95 to 125 points a scrape, so 140,000 to 180,000 data points a day.
+
+**The Go build cache's size** (PRD #646 M3.2): every five minutes the VM user's `go-build-cache-size.timer` runs
+the root-owned `/usr/local/lib/shift2eu/go-build-cache-size.sh`, which measures `~/.cache/go-build` (Go's
+default; no agent sets `GOCACHE`) with `du -sb` and posts one gauge, `go.build_cache.size` in bytes, with one
+data point and no attribute, to the Collector's receiver on `127.0.0.1:4318`. The point names no path, and the
+script holds no key; with the Collector off it sends nothing. 288 data points a day.
+
 What the Collector drops, at the resource and in every scope, span, span event, data point and log record:
 `user.email`, `user.account_uuid`, `user.account_id`, `organization.id`, `user.id`, `user.name`, the content
 attributes `prompt`, `prompt_text`, `response`, `tool_parameters`, `tool_input`, `error` and `body`, the
@@ -3823,6 +3845,12 @@ systemctl --user is-active dot-agent-deck-collector
 journalctl --user -u dot-agent-deck-collector -n 20 --no-pager
 # PASS: a first line naming the host 127.0.0.1 and no "dropped" or "rejected" line after it
 # FAIL "only Linux is supported", "No such file" or a restart loop: the binary is missing or wrong; rebuild the VM
+systemctl --user is-active go-build-cache-size.timer
+# PASS: active
+# FAIL inactive: systemctl --user enable --now go-build-cache-size.timer, or rebuild the VM
+systemctl --user start go-build-cache-size.service && systemctl --user is-failed go-build-cache-size.service
+# PASS: inactive (the run succeeded); then a go.build_cache.size point in Honeycomb within a minute (step 4's list)
+# FAIL failed: journalctl --user -u go-build-cache-size.service -n 20 --no-pager
 ```
 
    Then, in Honeycomb's EU UI, in the agents environment, after an agent has run for a few minutes:
@@ -3836,13 +3864,65 @@ journalctl --user -u dot-agent-deck-collector -n 20 --no-pager
    - the per-run collector's metrics (service `dot-agent-deck-collector`): a `deck.run.cpu.time` point whose
      `deck.run.id` is that of an `agent.run` span in `dot-agent-deck` (PASS), with `host.name` = `vm-shift2eu`
      and no `deck.worktree.path` or `deck.run.uid` (PASS), and a `deck.worktree.disk.usage` point within 5
-     minutes of the run's start (PASS).
+     minutes of the run's start (PASS);
+   - the VM's machine metrics: `system.cpu.time`, `system.memory.usage`, `system.cpu.load_average.1m`,
+     `system.paging.operations`, `system.disk.io`, `system.network.io` and `system.processes.count` points
+     with `host.name` = `vm-shift2eu` (PASS), and no `mountpoint`, `device` or other value that holds
+     `/Users/` or `/home/` (PASS: the workspace's points carry `mountpoint` = `workspace` and `device` =
+     `workspace`, and a cpu or memory point carries no `mountpoint`);
+   - the Go build cache's size: a `go.build_cache.size` point every five minutes with `host.name` =
+     `vm-shift2eu`, `deployment.environment.name` = `agents` and no other attribute (PASS);
+   - on the first boot with M3: `system.filesystem.usage` points with `mountpoint` = `/` (PASS when they
+     arrive, FAIL when none do). `/` may report `mode` = `ro`, since `ProtectSystem=strict` remounts it
+     read-only in the unit's view, or appear twice; note either, but judge only the points' presence, not
+     their `mode`.
+
+   The disk query (PRD #646 M3.2), in the metrics dataset, over the last 7 days:
+   - metric: `system.filesystem.usage`, MAX, grouped by `state`, as a line graph;
+   - where: `mountpoint` = `/` (the root file system; `workspace` is the Mac's disk, shared, not the VM's);
+   - and `state` = `free` for the free space of `/` over time (PASS: one line, falling as the caches grow);
+   - beside it, metric `go.build_cache.size`, MAX, as a line graph over the same 7 days (PASS: one line, a
+     point every five minutes, dropping at a `go clean -cache`);
+   - the cache's share: `go.build_cache.size` against the total of `/`, the SUM over `state` of
+     `system.filesystem.usage` where `mountpoint` = `/` (the cache lives in `~/.cache/go-build` on `/`;
+     `deck.worktree.disk.usage` counts the worktrees only, not the cache).
 5. Watch the usage: Honeycomb's **Usage** page (Team settings) shows the events and metrics data points a
    day against the free plan's daily targets (about 658,000 events and 3.29M data points); the plan throttles
    after ten days above them (PRD #646, "Honeycomb's free plan").
 6. Rotate the key: create a new ingest key in Honeycomb, store it as `HONEYCOMB_API_KEY` (step 2), then run
    `make vm-telemetry-key` and `make deck-restart`, check (step 4), and delete the old key in Honeycomb.
-7. Turn it all off:
+7. Turn the machine metrics alone off or on (the Collector's `hostmetrics` receiver and
+   `go-build-cache-size.timer`; the deck's spans, Claude Code's and pi's events and metrics and the per-run
+   collector keep flowing). The setting is `/etc/shift2eu/machine-metrics` in the VM, default on, and it
+   persists: a reboot, a re-provision and `make deck-restart` keep it. A configuration the Collector refuses
+   changes nothing and says so (`previous state`). The command records the setting first, then the live
+   configuration, restarts otelcol (with the key file) and checks it still runs, and touches the timer last; a
+   step that fails exits 1 with one line saying what did apply, and running the command again converges. With
+   the setting off and a `dev/otelcol.yaml` whose metrics pipeline line no longer reads
+   `"receivers": ["otlp", "hostmetrics"],`, a boot keeps the previous live configuration and warns (or, with
+   none yet, says there is no live configuration and validates nothing), and the telemetry switch refuses until
+   the line is back. The command, `make deck-restart` and a boot take one lock, `/etc/shift2eu/otelcol.lock`,
+   so they never write the setting and the live configuration at once: one that waits more than 30 seconds
+   (`SHIFT2EU_OTELCOL_LOCK_WAIT`) says `another run holds /etc/shift2eu/otelcol.lock (...); nothing was changed` and
+   exits 1; run it again when the other is done. A VM provisioned before the lock has no lock file: the
+   command warns in one line and goes on without it. A VM created before this command has no
+   `machine-metrics.sh`: rebuild it (`make vm-delete vm-create`).
+
+```sh
+# Mac, host clone
+make vm-machine-metrics
+# PASS: "machine-metrics: on" (the default) or "machine-metrics: off"
+make vm-machine-metrics MACHINE_METRICS=off
+# PASS: "machine-metrics: off - hostmetrics removed from the Collector's metrics pipeline, go-build-cache-size.timer stopped and disabled, ..."
+make vm-machine-metrics MACHINE_METRICS=on
+# PASS: "machine-metrics: on - hostmetrics back in the Collector's metrics pipeline, go-build-cache-size.timer enabled, ..."
+
+# VM, after off
+systemctl --user is-enabled go-build-cache-size.timer
+# PASS: disabled
+```
+
+8. Turn it all off:
 
 ```sh
 # VM (make vm-shell)
