@@ -58,11 +58,12 @@ const (
 // deckConfigPath is the deck's configuration, whose tester role names the command the wrapper is for.
 const deckConfigPath = ".dot-agent-deck.toml"
 
-// The deck's tester role, by name, and the agent it names: the wrapper's launcher name tells the deck nothing
-// about the agent behind it, so the role's agent line is the only place that says pi (issue #691).
+// The deck's two pi roles, by name (issue #779), and the agent they name: the wrapper's launcher name tells the
+// deck nothing about the agent behind it, so the role's agent line is the only place that says pi (issue #691).
 const (
-	deckTesterRole  = "tester"
-	deckTesterAgent = "pi"
+	deckTesterRole   = "tester"
+	deckReviewerRole = "reviewer"
+	deckTesterAgent  = "pi"
 )
 
 // piTesterKept are the variables the wrapper must hand pi when the parent has them: pi's DeepSeek credential
@@ -119,11 +120,15 @@ process.stdout.write(JSON.stringify({
 }));
 `
 
-// piTesterArgs are the arguments .dot-agent-deck.toml's tester command passes the wrapper, which must reach pi
-// unchanged. The command carries no `--approve` since issue #702: the wrapper starts pi with `--no-approve`, and a
-// command that still passes `--approve` (as a unit cut before that merge does) has it dropped with one line
-// (TestPiTesterDropsTheApproveArguments).
+// piTesterArgs are the arguments .dot-agent-deck.toml's commands pass the wrapper after the role word (issue #779),
+// which must reach pi unchanged. The commands carry no `--approve` since issue #702: the wrapper starts pi with
+// `--no-approve`, and a command that still passes `--approve` (as a unit cut before that merge does) has it dropped
+// with one line (TestPiTesterDropsTheApproveArguments).
 var piTesterArgs = []string{"--provider", "deepseek", "--model", "deepseek-flash", "--thinking", "high"}
+
+// piTesterRoles are the roles the one wrapper starts (issue #779): the tester and the reviewer, both pi on DeepSeek.
+// The role word is the wrapper's first argument, and it never reaches pi.
+var piTesterRoles = []string{deckTesterRole, deckReviewerRole}
 
 // piTesterExecLine is the wrapper's last line since issue #717 (within ADR 0044's amendment "the tester loads no
 // project extension and applies no trusted project setting", issue #702): pi starts with no project trust and no
@@ -516,9 +521,26 @@ func piTesterBasePath(t *testing.T) string {
 	return filepath.Dir(piTesterJqPath(t)) + ":/usr/local/bin:/usr/bin:/bin"
 }
 
-// runPiTester runs the wrapper under sh, from dir - the directory pi starts in, where it loads the project - under
-// env alone, so no variable of the machine the test runs on reaches it.
+// runPiTester runs the wrapper as the tester (issue #779): the role word first and then args, under sh, from dir -
+// the directory pi starts in, where it loads the project - under env alone, so no variable of the machine the test
+// runs on reaches it.
 func runPiTester(t *testing.T, script, dir string, args []string, env map[string]string) (string, string, error) {
+	t.Helper()
+
+	return runPiTesterAs(t, script, deckTesterRole, dir, args, env)
+}
+
+// runPiTesterAs runs the wrapper as role (issue #779): that word first, then args, since the wrapper reads its first
+// argument as the role it starts and never hands it to pi.
+func runPiTesterAs(t *testing.T, script, role, dir string, args []string, env map[string]string) (string, string, error) {
+	t.Helper()
+
+	return runPiTesterArgs(t, script, dir, append([]string{role}, args...), env)
+}
+
+// runPiTesterArgs runs the wrapper with exactly args, adding no role word, so a case can pin what the wrapper makes of
+// a first argument that names no role (issue #779).
+func runPiTesterArgs(t *testing.T, script, dir string, args []string, env map[string]string) (string, string, error) {
 	t.Helper()
 
 	cmd := exec.Command("sh", append([]string{script}, args...)...)
@@ -1319,47 +1341,65 @@ var deckCommandLine = deckRoleSettingLine("command")
 // deckAgentLine matches the agent line of a role block of the deck's configuration, and the agent it names.
 var deckAgentLine = deckRoleSettingLine("agent")
 
-// TestPiTesterCommandRunsTheLaunchWrapper pins the wiring: the deck's tester role runs the installed wrapper by
-// its absolute, root-owned path, never the unit folder's copy, or a branch could weaken what the tester checks
-// before it starts (issue #662, issue #692); the arguments are the ones the deck's command names, and the role
-// names the agent the deck cannot see behind that wrapper (issue #691).
+// piTesterRoleSkillDir is the skill directory a role's command may name in an --skill of its own after the flags:
+// the wrapper already passes the unit folder's whole .claude/skills by --skill, so a command need not repeat one, and
+// a role's own --skill, when the deck's command carries one, names that role's skill (issue #779).
+var piTesterRoleSkillDir = map[string]string{
+	deckTesterRole:   "go-tdd",
+	deckReviewerRole: "review-change",
+}
+
+// TestPiTesterCommandRunsTheLaunchWrapper pins the wiring for both roles the wrapper starts (issue #691, issue #779):
+// the deck's tester and reviewer roles run the installed wrapper by its absolute, root-owned path, never the unit
+// folder's copy, or a branch could weaken what it checks before it starts (issue #662, issue #692); the wrapper's
+// first argument is the role word, then the same provider, model and thinking flags for both, and the role's agent
+// line names the agent the deck cannot see behind that launcher (issue #691).
 func TestPiTesterCommandRunsTheLaunchWrapper(t *testing.T) {
 	t.Parallel()
 
-	command := testerRoleCommand(t)
-	words := strings.Fields(command)
+	for _, role := range piTesterRoles {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
 
-	want := append([]string{piTesterInstalledScript}, piTesterArgs...)
+			command := deckRoleSetting(t, role, deckCommandLine)
+			words := strings.Fields(command)
 
-	if diff := cmp.Diff(want, words); diff != "" {
-		t.Errorf("%s: the %s role's command is %q, want it to start with the installed wrapper %s and pass it %v: a command starting anywhere else runs a copy the unit folder can change, and the wrapper is what keeps the tester's environment to its own credential and stops it when the env-printing refusal cannot be loaded (-want +got):\n%s",
-			deckConfigPath, deckTesterRole, command, piTesterInstalledScript, piTesterArgs, diff)
+			// A role's own --skill, when the command passes one, follows the flags: the wrapper names the whole skills
+			// directory itself, so this is the only argument either command may add (issue #779).
+			base, skill := words, []string(nil)
+
+			if at := slices.Index(words, "--skill"); at >= 0 {
+				base, skill = words[:at], words[at:]
+			}
+
+			want := append([]string{piTesterInstalledScript, role}, piTesterArgs...)
+
+			if diff := cmp.Diff(want, base); diff != "" {
+				t.Errorf("%s: the %s role's command is %q, want it to start with the installed wrapper %s and the role word %q, then pass it %v: a command starting anywhere else runs a copy the unit folder can change, and the wrapper is what keeps the pane's environment to its own credential and stops it when the env-printing refusal cannot be loaded (issue #779, -want +got):\n%s",
+					deckConfigPath, role, command, piTesterInstalledScript, role, piTesterArgs, diff)
+			}
+
+			if skill != nil {
+				wantSkill := filepath.Join(".claude", "skills", piTesterRoleSkillDir[role])
+
+				if len(skill) != 2 || !strings.HasSuffix(skill[1], wantSkill) {
+					t.Errorf("%s: the %s role's command passes %v, want a --skill whose value names %s or no --skill at all: the wrapper loads the unit folder's skills itself, so an --skill of the command names the one skill of the role it adds to that (issue #779)",
+						deckConfigPath, role, skill, wantSkill)
+				}
+			}
+
+			if agent := deckRoleSetting(t, role, deckAgentLine); agent != deckTesterAgent {
+				t.Errorf("%s: the %s role's agent is %q, want %q: the role starts %s, a launcher, and the deck cannot see the agent behind a launcher, so the agent line is the only place the deck learns this role runs pi (issue #691, ADR 0044, issue #779)",
+					deckConfigPath, role, agent, deckTesterAgent, piTesterInstalledScript)
+			}
+		})
 	}
-
-	if agent := testerRoleAgent(t); agent != deckTesterAgent {
-		t.Errorf("%s: the %s role's agent is %q, want %q: the role starts %s, a launcher, and the deck cannot see the agent behind a launcher, so the agent line is the only place the deck learns the tester runs pi (issue #691, ADR 0044)",
-			deckConfigPath, deckTesterRole, agent, deckTesterAgent, piTesterInstalledScript)
-	}
 }
 
-// testerRoleCommand returns the tester role's command from the deck's configuration.
-func testerRoleCommand(t *testing.T) string {
-	t.Helper()
-
-	return testerRoleSetting(t, deckCommandLine)
-}
-
-// testerRoleAgent returns the tester role's agent from the deck's configuration.
-func testerRoleAgent(t *testing.T) string {
-	t.Helper()
-
-	return testerRoleSetting(t, deckAgentLine)
-}
-
-// testerRoleSetting returns one setting of the tester role from the deck's configuration, or the empty string when
-// the role block names it nowhere. The role blocks are split on their table header, and the block named `tester` is
-// the one holder of the setting; a setting it does not hold is reported by the test that asked for it.
-func testerRoleSetting(t *testing.T, line *regexp.Regexp) string {
+// deckRoleSetting returns one setting of role from the deck's configuration, or the empty string when the role block
+// names it nowhere. The role blocks are split on their table header, and the block named role is the one holder of
+// the setting; a setting it does not hold is reported by the test that asked for it.
+func deckRoleSetting(t *testing.T, role string, line *regexp.Regexp) string {
 	t.Helper()
 
 	const roleHeader = "[[orchestrations.roles]]"
@@ -1367,7 +1407,7 @@ func testerRoleSetting(t *testing.T, line *regexp.Regexp) string {
 	blocks := strings.Split(readRepoFile(t, deckConfigPath), roleHeader)
 
 	for _, block := range blocks[1:] {
-		if !strings.Contains(block, "\nname = \""+deckTesterRole+"\"") {
+		if !strings.Contains(block, "\nname = \""+role+"\"") {
 			continue
 		}
 
@@ -1380,7 +1420,7 @@ func testerRoleSetting(t *testing.T, line *regexp.Regexp) string {
 		return ""
 	}
 
-	t.Fatalf("%s: no role block is named %q", deckConfigPath, deckTesterRole)
+	t.Fatalf("%s: no role block is named %q", deckConfigPath, role)
 
 	return ""
 }
@@ -2820,6 +2860,185 @@ func TestPiTesterRefusesASessionDirectoryItCannotUse(t *testing.T) {
 				t.Errorf("the wrapper started pi with %s: a session directory that is a link, or one inside the unit folder, hands a branch the choice the wrapper pins --session-dir to take away, so pi must not start (issue #717)\nstdout: %s\nstderr: %s",
 					tc.name, stdout, stderr)
 			}
+		})
+	}
+}
+
+// TestPiTesterServesBothRolesTheSame pins issue #779: one wrapper starts pi for the tester and for the reviewer, and
+// the role word it reads first changes nothing else. Both roles get the same allow-listed environment (its DeepSeek
+// credential, the non-secret basics and the deck's pane variables, and no GitHub token, other agent's key or unknown
+// name), both get the marker that keeps a login shell from sourcing the keys file back, both reach pi with exactly
+// the deck's arguments - the role word among them never - and both refuse to start pi when the installed env-printing
+// refusal's files cannot be used, naming the installed file.
+func TestPiTesterServesBothRolesTheSame(t *testing.T) {
+	t.Parallel()
+
+	extension := piFile{present: true, content: readRepoFile(t, denyExtensionFile)}
+	list := piFile{present: true, content: readRepoFile(t, denyListFile)}
+
+	cases := []struct {
+		name string
+		role string
+		ext  piFile
+		list piFile
+		// want, for a case that refuses, returns the installed file the refusal has to name.
+		want func(installed piTesterInstalled) string
+	}{
+		{name: "the tester, with the installed refusal in place", role: deckTesterRole, ext: extension, list: list},
+		{name: "the reviewer, with the installed refusal in place", role: deckReviewerRole, ext: extension, list: list},
+		{
+			name: "the tester, with the extension missing", role: deckTesterRole, list: list,
+			want: func(installed piTesterInstalled) string { return installed.extension },
+		},
+		{
+			name: "the reviewer, with the extension missing", role: deckReviewerRole, list: list,
+			want: func(installed piTesterInstalled) string { return installed.extension },
+		},
+		{
+			name: "the tester, with a list that is not JSON", role: deckTesterRole, ext: extension,
+			list: piFile{present: true, content: `{"patterns": [`},
+			want: func(installed piTesterInstalled) string { return installed.list },
+		},
+		{
+			name: "the reviewer, with a list that is not JSON", role: deckReviewerRole, ext: extension,
+			list: piFile{present: true, content: `{"patterns": [`},
+			want: func(installed piTesterInstalled) string { return installed.list },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+
+			binDir := filepath.Join(root, "bin")
+			homeDir := filepath.Join(root, "home")
+			record := filepath.Join(root, "pi-record")
+
+			for _, dir := range []string{binDir, homeDir} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatalf("create %s: %v", dir, err)
+				}
+			}
+
+			writePiTesterBin(t, binDir, record)
+			writePiTesterDeck(t, homeDir)
+
+			// The bad files go in the installed layout, the one the wrapper checks; the unit folder keeps the
+			// repository's copies, so the case pins what the installed file decides for the role (issue #692).
+			installed := writePiTesterInstalled(t, root, tc.ext, tc.list)
+			project := writePiTesterProject(t, root, extension, list)
+
+			stdout, stderr, err := runPiTesterAs(t, installed.script, tc.role, project, piTesterArgs, piTesterEnv(binDir, homeDir, piTesterBasePath(t)))
+
+			if tc.want != nil {
+				piTesterAssertRefused(t, tc.name, record, tc.want(installed), stdout, stderr, err)
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("the wrapper exited non-zero as the %s role with the env-printing refusal's two installed files in place: %v\nstdout: %s\nstderr: %s", tc.role, err, stdout, stderr)
+			}
+
+			got := readPiRecord(t, record)
+
+			if diff := cmp.Diff(piTesterWantArgv(t, installed, homeDir, project, piTesterArgs), got.argv); diff != "" {
+				t.Errorf("the %s role did not start pi with the installed refusal, the deck's extension and its arguments unchanged - the role word is the wrapper's, never pi's (-want +got):\n%s", tc.role, diff)
+			}
+
+			for _, name := range piTesterKept {
+				if !slices.Contains(got.envNames, name) {
+					t.Errorf("the %s role's pi environment holds no %s, although the wrapper was handed one: pi cannot reach its DeepSeek credential, the basics it starts with, or the deck's pane variables `dot-agent-deck work-done` needs (issue #779, issue #662, CLAUDE.md rule 3)", tc.role, name)
+				}
+			}
+
+			for _, name := range piTesterDropped {
+				if slices.Contains(got.envNames, name) {
+					t.Errorf("the %s role's pi environment holds %s, although the wrapper was handed it: both roles start with only what they need, so no GitHub token, no other agent's key, no telemetry header and no variable the wrapper does not know reaches pi (issue #779, issue #662, CLAUDE.md rule 3)", tc.role, name)
+				}
+			}
+
+			if !slices.Contains(got.envNames, piTesterMarker) {
+				t.Errorf("the %s role's pi environment holds no %s, which the wrapper has to set itself: a `bash -l` from that role's bash tool then sources every key of the agents' keys file back into the pane (issue #779, issue #662, CLAUDE.md rule 3)", tc.role, piTesterMarker)
+			} else if got.marker != piTesterMarkerValue {
+				t.Errorf("the %s role's pi environment holds %s=%q, want %q: the VM's login profile skips the keys file only for a non-empty marker, and says which value means a pi agent (issue #779, issue #662)", tc.role, piTesterMarker, got.marker, piTesterMarkerValue)
+			}
+
+			assertNoSecrets(t, "the wrapper's stdout", stdout, piTesterSecrets())
+			assertNoSecrets(t, "the wrapper's stderr", stderr, piTesterSecrets())
+		})
+	}
+}
+
+// TestPiTesterRefusesAnUnknownRole pins issue #779's first check: the wrapper's first argument names the role it
+// starts, and a word that names neither the tester nor the reviewer - no word at all, an empty one, another role of
+// the deck, a capitalised spelling, or a flag where the role belongs - stops the wrapper with a non-zero exit and a
+// line on stderr naming the two roles it serves, before pi starts. The installed files are the repository's copies
+// and the project is whole, so a wrapper that ignored the role would start pi and pass this test's cases.
+func TestPiTesterRefusesAnUnknownRole(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "no argument at all"},
+		{name: "an empty role word", args: []string{""}},
+		{name: "another role of the deck", args: []string{"coder"}},
+		{name: "a role the deck does not have", args: []string{"auditor"}},
+		{name: "a capitalised role word", args: []string{"Tester"}},
+		{name: "the tester's flags without the role word", args: slices.Clone(piTesterArgs)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+
+			binDir := filepath.Join(root, "bin")
+			homeDir := filepath.Join(root, "home")
+			record := filepath.Join(root, "pi-record")
+
+			for _, dir := range []string{binDir, homeDir} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatalf("create %s: %v", dir, err)
+				}
+			}
+
+			writePiTesterBin(t, binDir, record)
+			writePiTesterDeck(t, homeDir)
+
+			installed := writePiTesterInstalled(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			project := writePiTesterProject(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			stdout, stderr, err := runPiTesterArgs(t, installed.script, project, tc.args, piTesterEnv(binDir, homeDir, piTesterBasePath(t)))
+
+			if err == nil {
+				t.Fatalf("the wrapper exited 0 with %v, whose first argument names no role: pi must not start then, since the wrapper serves the tester and the reviewer and nothing else (issue #779)\nstdout: %s\nstderr: %s",
+					tc.args, stdout, stderr)
+			}
+
+			if _, statErr := os.Stat(record); statErr == nil {
+				t.Errorf("the wrapper started pi with %v: the role word is checked before pi starts, so a command naming no role stops in the wrapper instead of running a pane whose remit nobody chose (issue #779)\nstdout: %s\nstderr: %s",
+					tc.args, stdout, stderr)
+			}
+
+			for _, role := range piTesterRoles {
+				if !strings.Contains(stderr, role) {
+					t.Errorf("the wrapper's stderr does not name %q, one of the two roles it serves: the line has to tell a maintainer which words the first argument may be (issue #779): %s", role, stderr)
+				}
+			}
+
+			assertNoSecrets(t, "the wrapper's stdout", stdout, piTesterSecrets())
+			assertNoSecrets(t, "the wrapper's stderr", stderr, piTesterSecrets())
 		})
 	}
 }
