@@ -241,10 +241,11 @@ priced.
   included)" for a managed database (`database.*`), a search cluster (`search.opensearch`) or a Kafka
   cluster (`messaging.kafka`). No size is guessed: give `storageGiB` and the storage is priced, and the
   note goes; `storageGiB: 0` says the resource needs none. A total counts the estimates that carry the
-  note, "€587.58 per month for 8 of 19 resources (storage not included in 4 estimates)". In the JSON
-  report the estimate carries `"storageNotIncluded": "boot-volume"` or `"data-storage"` (accept any
-  other value too), and the total `"storageNotIncluded"` with the count; both are left out when there
-  is nothing to say ([ADR 0032](../adr/0032-say-when-an-estimate-leaves-out-storage-its-plan-does-not-include.md)).
+  note, for instance "€587.58 per month for 8 of 11 resources (storage not included in 4 estimates)"
+  (an illustration, not the sample's figure). In the JSON report the estimate carries
+  `"storageNotIncluded": "boot-volume"` or `"data-storage"` (accept any other value too), and the total
+  `"storageNotIncluded"` with the count; both are left out when there is nothing to say
+  ([ADR 0032](../adr/0032-say-when-an-estimate-leaves-out-storage-its-plan-does-not-include.md)).
 - **Hourly prices.** A target that publishes hourly prices has them converted at 730 hours a month in
   its snapshot. UpCloud bills a server at most 672 hours a month, so its plans are priced at no more
   than 672 hours however long they run
@@ -256,12 +257,13 @@ priced.
 - **Not estimated.** A resource that cannot be priced says "not estimated" and why: `no fit`,
   `usage-priced` (`serverless.function`, `serverless.container`, `messaging.queue`,
   `messaging.topic`), `not priced` (`network.loadbalancer`, `registry.container`: billed per size or
-  plan, and `network.dns`: billed per zone and per query, none of which an inventory field records; `not-priced` in the JSON report), `size unknown`, `no plan` (the offering
-  lists none), `no plan large enough`, `not offered in <region>` (the offering is not sold in that
-  region), or `no price in <region>` / `no storage price in <region>` (the offering is sold there but
-  the snapshot has no price for it). It is never priced at €0: totals add only the estimated resources and say how
-  many they cover, "€587.58 per month for 8 of 19 resources". A total that covers none of its
-  resources gives no amount, only why: "none of 2 resources could be estimated (usage-priced, not
+  plan, and `network.dns`: billed per zone and per query, none of which an inventory field records;
+  `not-priced` in the JSON report), `size unknown`, `no plan` (the offering lists none),
+  `no plan large enough`, `not offered in <region>` (the offering is not sold in that region), or
+  `no price in <region>` / `no storage price in <region>` (the offering is sold there but the snapshot
+  has no price for it). It is never priced at €0: totals add only the estimated resources and say how
+  many they cover, for instance "€587.58 per month for 8 of 11 resources". A total that covers none of
+  its resources gives no amount, only why: "none of 2 resources could be estimated (usage-priced, not
   offered in `GRA`)", each reason once, in the order above.
 
 The rules are in [ADR 0027](../adr/0027-match-plans-and-estimate-monthly-prices-in-a-domain-package.md).

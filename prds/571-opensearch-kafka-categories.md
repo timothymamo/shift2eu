@@ -176,7 +176,9 @@ UpCloud from `upcloud.com/docs/`. The catalog milestones read each page again an
   - **Scaleway, GA since June 2026** (the maintainer, 2026-11-27, issue #571; until then "general
     availability not confirmed", as read on 2026-11-25 below). Milestone 7 added *Clusters for Apache
     Kafka* (Single-AZ) and *Clusters for Apache Kafka Multi-AZ* (`node-high-availability` only, no
-    `zone-high-availability`: no page says it keeps serving through the loss of a zone), four Paris node
+    `zone-high-availability`: no page says it keeps serving through the loss of a zone), and issue #704
+    split *Clusters for Apache Kafka 3 nodes* (`node-high-availability`) off the Single-AZ tier
+    (decided question 7), four Paris node
     types each, Block Storage 5K per node, `fr-par` only (the SDK does not declare Milan), no encryption at
     rest or snapshots stated (Scaleway's `SOURCES.md`). Clusters for Apache Kafka® exists in the
     documentation (posted 2025-09-15, validated 2026-06-19): 1 to 30 nodes, in multiples of 3 except
@@ -692,6 +694,18 @@ text as the decision)
    `messaging.kafka` (rather than `streaming.kafka`). *Decision (2026-11-25, decided by the maintainer
    as recommended):* as named, for the reasons under
    *Names*.
+7. **Scaleway's 3-node Single-AZ Kafka cluster** (issue #704, PR #701's decision 1). Scaleway's
+   Single-AZ tier also sells a 1-node cluster, so milestone 7 listed no capability on it, and a
+   `messaging.kafka` resource with `node-high-availability` was priced on Multi-AZ, about 10 % above a
+   3-node Single-AZ cluster, although the create page says "For highly‑available clusters enabling
+   data replication: use at least 3 nodes." *Decision (2026-11-27, accepted by the maintainer with
+   issue #704 as the follow-up):* split the Single-AZ tier (ADR 0011, tier variants) into *Clusters for
+   Apache Kafka*, the 1-node cluster with no capability, and *Clusters for Apache Kafka 3 nodes*, which
+   lists `node-high-availability` at the same per-node Single-AZ prices; neither lists
+   `zone-high-availability`. Compiled from the pages milestone 7 read, so the snapshot date stays
+   2026-11-27 (Scaleway's `SOURCES.md`, *Clusters for Apache Kafka 3 nodes*). A highly available Kafka
+   resource is now priced on the cheaper 3-node variant (three `BROKERNODE-SHARED-2C-8G` nodes: €332.88
+   against €365.73 a month on Multi-AZ).
 
 **To be checked** (each in the milestone named; a fact not confirmed stays out of the snapshot)
 

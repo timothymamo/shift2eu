@@ -95,7 +95,7 @@
       "rawType": "Microsoft.Network/loadBalancers",
       "category": "network.loadbalancer",
       "region": "westeurope",
-      "capabilities": ["zone-high-availability", "udp"],
+      "capabilities": ["node-high-availability", "zone-high-availability", "udp"],
       "workload": "shop"
     },
     {
