@@ -1144,6 +1144,24 @@ Markdown and JSON reports keep their combined sections):
     Resource details. It stays once per PDF, never split by a page break, plain text. This supersedes
     the orchestrator's placement above.
 
+### Decided by the maintainer (2026-11-30), milestone 2
+
+Reviewing milestone 2 (PR #780), the maintainer accepted these as they are:
+
+18. **The module's raw growth above the estimate.** The raw module grows by 205,388 bytes (200.6 KiB),
+    just over this PRD's 200 KiB estimate, which is an estimate and not a gate. The gzip-compressed
+    module script is 2,612,084 bytes, 83% of its 3 MiB gate, and grows by 80,959 bytes, under the
+    128 KiB above which the growth is raised (ADR 0043's amendment *the module after the PDF download*).
+19. **The 12-digit commit in `shift2eu version`.** Every release binary now shows the first 12 hex
+    digits of the full hash (question 7, option (a)), a visible change the release notes state.
+20. **The `TEST_BROWSER_CLI` input.** `make test-browser` takes the released `shift2eu` binary as
+    `TEST_BROWSER_CLI` and compares the bundle's PDF with that binary's, and the release's site browser
+    test (the `site-browser` job) therefore runs after `goreleaser`.
+21. **The image job's checkout without history.** With the fixed cut, the release's `image` job checks
+    out the tagged commit alone, like the `site` job: the stamp reads HEAD's hash and date,
+    metadata-action the tag from the event, and the build context leaves out `.git` (ADR 0015's
+    amendment of 2026-11-30).
+
 ### Decided in this PRD (the maintainer can overrule them)
 
 - **PRD #297 is amended in milestone 2, in place, not now.** Until milestone 2 ships, PRD #297 describes

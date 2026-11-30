@@ -380,3 +380,4 @@ the growth with the maintainer. It is above the PRD's estimate (below 64 KiB gzi
 200 KiB decoded): the raw module grows by 205,388 bytes (200.6 KiB) and the file by 273,848 bytes
 (267.4 KiB), a third more than the module's growth, the base64 encoding. Both budgets keep their headroom
 (2.13 MiB decoded, 0.51 MiB gzip-compressed). Above the budgets TinyGo is still the next step (ADR 0035).
+The maintainer accepted the raw growth above the 200 KiB estimate on 2026-11-30 (PRD #584, decision 18).
