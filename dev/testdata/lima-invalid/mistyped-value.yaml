@@ -1934,7 +1934,7 @@ provision:
 
       # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. A
       # send that fails leaves everything queued and the slot due, so the next tick of the slot sends it. A post that
-      # went out but whose entries cannot be dropped exits 1 with the slot still due: the run never claims a clean send.
+      # went out but whose entries cannot be dropped exits 1 before the success line and before the slot is marked.
       send_slot() {
         if ! built="$(digest)"; then
           exit 0
@@ -1948,7 +1948,10 @@ provision:
           echo "${me}: not sent: curl failed; the queue is kept and the slot retried at the next tick" >&2
           exit 0
         fi
-        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || exit 1
+        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
+          echo "${me}: could not make a temporary file in ${state_dir}; the slot stays due" >&2
+          exit 1
+        }
         printf '%s\n' "${built}" | tail -n +2 >"${delivered}"
         if ! drop_entries "${delivered}"; then
           rm -f "${delivered}"
@@ -1969,7 +1972,10 @@ provision:
           echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
           exit 0
         fi
-        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || exit 1
+        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
+          echo "${me}: could not make a temporary file in ${state_dir}; the sent entries stay queued" >&2
+          exit 1
+        }
         printf '%s\n' "${pending}" | while IFS="${tab}" read -r kind key text; do
           case "${kind}" in
           blocker) line="Blocker: $(printf '%s\n' "${text}" | tr -c 'A-Za-z0-9 #.,:;()/_+=\n-' '?')" ;;
