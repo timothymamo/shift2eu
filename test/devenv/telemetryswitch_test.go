@@ -1855,6 +1855,14 @@ func telemetryKeyFileUseAllowed(words []string, at int, keyVariables map[string]
 		return false
 	}
 
+	// A substitution anywhere in the simple command runs a command of its own, and the key file's content is what
+	// that command reads: `echo $(cat <file>)` prints the key as plainly as a bare `cat` does.
+	for _, operand := range segment {
+		if strings.Contains(operand, "$(") || strings.Contains(operand, "`") {
+			return false
+		}
+	}
+
 	program := telemetryKeyFileProgram(segment[commandAt])
 
 	if program == "[" || program == "test" {
@@ -1862,13 +1870,22 @@ func telemetryKeyFileUseAllowed(words []string, at int, keyVariables map[string]
 	}
 
 	if program == "echo" || program == "printf" {
-		for _, operand := range segment {
-			if strings.Contains(operand, "$(") || strings.Contains(operand, "`") {
-				return false
-			}
-		}
+		return !telemetryKeyFilePathPiped(words, at)
+	}
 
-		return true
+	return false
+}
+
+// telemetryKeyFilePathPiped reports whether the command one word belongs to goes on into a pipe, as `echo <file> | xargs
+// cat` does: what echo or printf prints is what the program after the `|` reads.
+func telemetryKeyFilePathPiped(words []string, at int) bool {
+	for _, word := range words[at+1:] {
+		switch {
+		case word == "|":
+			return true
+		case telemetryKeyFileSeparator(word):
+			return false
+		}
 	}
 
 	return false
@@ -1901,10 +1918,15 @@ func telemetryKeyFileSegment(words []string, at int) ([]string, int) {
 	return segment, -1
 }
 
-// telemetryKeyFileSeparator reports whether one word starts a command of its own, as the shell's `;`, `&`, `|`, `(`
-// and `)` do.
+// telemetryKeyFileSeparator reports whether one word starts a command of its own, as the shell's `;`, `&`, `&&`, `||`,
+// `|`, `(` and `)` do: each is a word of its own in a line's words, so a run between two of them is one simple command.
 func telemetryKeyFileSeparator(word string) bool {
-	return word == ";" || word == "&" || word == "|" || word == "(" || word == ")"
+	switch word {
+	case ";", "&", "&&", "||", "|", "(", ")":
+		return true
+	}
+
+	return false
 }
 
 // telemetryKeyFileKeyword reports whether one word is a shell keyword that precedes the command rather than being it.
@@ -2002,11 +2024,12 @@ func telemetryKeyFileProgram(word string) string {
 	return name
 }
 
-// telemetryShellWords returns the words one line of a shell script holds, and the `;`, `&&`, `&`, `|`, `(` and `)` that
-// start a command of their own as separate tokens: the shell splits a line on the whitespace outside the quotes and on
-// those characters. A quoted string is one word, with its quotes, and a character a backslash escapes stays in the word
-// its backslash is in, as `\ ` is. An `&` beside a `<` or a `>` stays in the word, so `2>&1` and `&>/dev/null` are the
-// one redirection they are.
+// telemetryShellWords returns the words one line of a shell script holds, with the shell's control operators as words of
+// their own: `;`, `&&`, `||`, `|`, `&`, `(` and `)` each start a command of their own, the shell splits a line on the
+// whitespace outside the quotes and on those characters, and a `$(`, which opens a command substitution of its own, is
+// one word with its `$(`. A quoted string is one word, with its quotes, and a character a backslash escapes stays in
+// the word its backslash is in, as `\ ` is. An `&` beside a `<` or a `>` stays in the word, so `2>&1` and `&>/dev/null`
+// are the one redirection they are.
 func telemetryShellWords(line string) []string {
 	var (
 		words []string
@@ -2019,6 +2042,12 @@ func telemetryShellWords(line string) []string {
 
 			word.Reset()
 		}
+	}
+
+	emit := func(operator string) {
+		flush()
+
+		words = append(words, operator)
 	}
 
 	var quote byte
@@ -2041,10 +2070,37 @@ func telemetryShellWords(line string) []string {
 		case c == '\'' || c == '"':
 			quote = c
 			word.WriteByte(c)
-		case c == '&' && !telemetryJoinsAmpersand(word.String(), line, i):
+		case c == '$' && i+1 < len(line) && line[i+1] == '(':
+			emit("$(")
+			i++
+		case c == '&':
+			if telemetryJoinsAmpersand(word.String(), line, i) {
+				word.WriteByte(c)
+
+				break
+			}
+
+			operator := "&"
+
+			if i+1 < len(line) && line[i+1] == '&' {
+				operator = "&&"
+				i++
+			}
+
+			emit(operator)
+		case c == '|':
+			operator := "|"
+
+			if i+1 < len(line) && line[i+1] == '|' {
+				operator = "||"
+				i++
+			}
+
+			emit(operator)
+		case c == ' ' || c == '\t':
 			flush()
-		case c == ' ' || c == '\t' || c == ';' || c == '|' || c == '(' || c == ')':
-			flush()
+		case c == ';' || c == '(' || c == ')':
+			emit(string(c))
 		default:
 			word.WriteByte(c)
 		}
