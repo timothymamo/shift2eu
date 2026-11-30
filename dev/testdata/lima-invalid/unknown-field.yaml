@@ -3294,7 +3294,7 @@ provision:
       fi
 
       # dot-agent-deck release binary, verified against the release checksums.
-      if ! dot-agent-deck --version 2>/dev/null | grep -q "${PARAM_dotAgentDeckVersion#v}"; then
+      if ! dot-agent-deck --version 2>/dev/null | grep -qxF "dot-agent-deck ${PARAM_dotAgentDeckVersion#v}"; then
         arch="$(dpkg --print-architecture)"
         asset="dot-agent-deck-linux-${arch}"
         base="https://github.com/vfarcic/dot-agent-deck/releases/download/${PARAM_dotAgentDeckVersion}"
