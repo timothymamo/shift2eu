@@ -1285,12 +1285,13 @@ func TestTelemetrySwitchNeverReadsTheKeyFile(t *testing.T) {
 // TestTelemetryKeyFileReadProblemsBites pins what the check allows and refuses, each with a synthetic script: the line
 // that names the file and the line that expands the variable the path was assigned to - `cat "$key"` reads the same
 // file as `cat /etc/shift2eu/otelcol.env`. The check lists the uses of the file the switch may make - an assignment of
-// the path, `[ -f <file> ]` or `test -f <file>`, and a message of echo's or printf's that holds no substitution - so
+// the path, `[ -f <file> ]` or `test -f <file>` - so
 // the rows after them are the readers a list of programs would have to name and would miss (less, sort, an
 // interpreter, openssl, mv, the spaced curl uploads), the quoted # patterns and ${#x} whose # is no comment, a
 // continuation before the path, the words that only hold a program's name as a substring (overhead, thread,
 // resource), a redirection to the null device, a comment, the shape the switch has, and a variable that holds no path
-// to it.
+// to it. The check is a per-line guard on the switch's own text, not a data-flow analysis: a path written to a file on
+// one line and read on another is out of its reach.
 func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 	t.Parallel()
 
@@ -1892,9 +1893,10 @@ func telemetryKeyFileUnallowedUse(line string, keyVariables map[string]struct{})
 }
 
 // telemetryKeyFileUseAllowed reports whether one word names the key file only in a use the switch may make of it: an
-// assignment of the key variable itself, an operand of `[ -f|-r|-s|-e <file> ]` or `test -f <file>`, or an operand of
-// echo's or printf's message that holds no substitution. A word that holds a command substitution, names the file in a
-// redirection, or is an argument of any other program reads the key.
+// assignment of the key variable itself, or an operand of `[ -f|-r|-s|-e <file> ]` or `test -f <file>`. A word that
+// holds a command substitution, names the file in a redirection, or is an argument of any other program reads the key -
+// echo and printf included: the switch prints no message holding the path, and every allowance for one left a route to a
+// reader open.
 func telemetryKeyFileUseAllowed(words []string, at int, keyVariables map[string]struct{}) bool {
 	word := words[at]
 
@@ -1942,25 +1944,6 @@ func telemetryKeyFileUseAllowed(words []string, at int, keyVariables map[string]
 
 	if program == "[" || program == "test" {
 		return at > 0 && telemetryKeyFileFileTest(telemetryKeyFileProgram(words[at-1]))
-	}
-
-	if program == "echo" || program == "printf" {
-		return !telemetryKeyFilePathPiped(words, at)
-	}
-
-	return false
-}
-
-// telemetryKeyFilePathPiped reports whether the command one word belongs to goes on into a pipe, as `echo <file> | xargs
-// cat` does: what echo or printf prints is what the program after the `|` reads.
-func telemetryKeyFilePathPiped(words []string, at int) bool {
-	for _, word := range words[at+1:] {
-		switch {
-		case word == "|":
-			return true
-		case telemetryKeyFileSeparator(word):
-			return false
-		}
 	}
 
 	return false
@@ -2082,9 +2065,14 @@ func telemetryNullDescriptor(target string) bool {
 }
 
 // telemetryKeyFileNamed reports whether a line or a word names the key file: the path, the environment variable the path
-// comes from, or one of the variables the script assigns the path to.
+// comes from, one of the variables the script assigns the path to, or an indirect expansion, whose `${!name}` reaches
+// whatever variable `name` holds - the key file's among them. The switch uses no indirect expansion, so refusing every
+// `${!` costs it nothing and closes the one spelling that reaches a variable without naming it.
 func telemetryKeyFileNamed(text string, keyVariables map[string]struct{}) bool {
-	return strings.Contains(text, "otelcol.env") || strings.Contains(text, telemetryKeyFileEnv) || telemetryExpandsVariable(text, keyVariables)
+	return strings.Contains(text, "otelcol.env") ||
+		strings.Contains(text, telemetryKeyFileEnv) ||
+		strings.Contains(text, "${!") ||
+		telemetryExpandsVariable(text, keyVariables)
 }
 
 // telemetryKeyFileProgram returns the program one command word names, as the shell runs it: the quotes around it are
