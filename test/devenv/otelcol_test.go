@@ -479,10 +479,18 @@ func otelcolSignatureProblems(code, versionParam string) []string {
 		problems = append(problems, "the step names no `--certificate-identity`, so a signature from any workflow of any repository verifies")
 	}
 
-	// The flag's own argument is the identity cosign checks, and the whole of it: a word the block merely holds - in a
-	// comment, an echo or a longer flag - verifies nothing.
-	if argument, named := otelcolCertificateIdentity(block); !named || argument != identity {
+	// Every `--certificate-identity` word on the block's code is the identity cosign checks, and cosign checks the last:
+	// a second spelling, an identity a comment names or an identity an echo prints decides nothing or decides wrongly, so
+	// the step has to name the one identity alone.
+	identities := otelcolCertificateIdentities(block)
+
+	switch {
+	case len(identities) == 1 && identities[0] == identity:
+	case len(identities) == 1:
 		problems = append(problems, fmt.Sprintf("the step's `--certificate-identity` is not %q, the release workflow's file at the pinned version's tag: an identity of another workflow, another ref or another repository verifies an archive that release never built (PRD #646 decision 10, ADR 0017)", identity))
+	default:
+		problems = append(problems, fmt.Sprintf("the step names `--certificate-identity` %d time(s) (%s), not exactly one, and cosign checks the last: the step has to name %q alone, the release workflow's file at the pinned version's tag, or an archive that release never built verifies (PRD #646 decision 10, ADR 0017)",
+			len(identities), strings.Join(identities, ", "), identity))
 	}
 
 	checksum := otelcolFirstIndex(block, "check_pinned_sha256", "sha256sum --check", "sha256sum -c")
@@ -499,35 +507,30 @@ func otelcolSignatureProblems(code, versionParam string) []string {
 	return problems
 }
 
-// otelcolCertificateIdentity returns the argument the code gives `--certificate-identity`, with the quotes a shell
-// allows around it removed, and whether the block names the flag at all. The argument is read rather than the whole
-// block: an identity in a comment, in an echo or after a suffix names another certificate than cosign verifies, and a
-// longer flag such as `--certificate-identity-regexp` names no identity at all.
-func otelcolCertificateIdentity(block string) (string, bool) {
-	for _, prefix := range []string{"--certificate-identity=", "--certificate-identity "} {
-		at := strings.Index(block, prefix)
-		if at < 0 {
-			continue
-		}
+// otelcolCertificateIdentities returns the argument of every `--certificate-identity` word the code holds, with the
+// quotes a shell allows around it removed, in the order the code spells them. A backslash-newline continuation is
+// joined and a comment is dropped first, so a flag of a comment or of an echo verifies nothing. Both spellings count,
+// `--certificate-identity=<identity>` and `--certificate-identity <identity>`, and the longer
+// `--certificate-identity-regexp` names no identity at all.
+func otelcolCertificateIdentities(block string) []string {
+	const flag = "--certificate-identity"
 
-		rest := strings.TrimLeft(block[at+len(prefix):], " \t")
+	var identities []string
 
-		if rest != "" && (rest[0] == '"' || rest[0] == '\'') {
-			if end := strings.IndexByte(rest[1:], rest[0]); end >= 0 {
-				return rest[1 : 1+end], true
+	for _, line := range strings.Split(strings.ReplaceAll(withoutComments(block), "\\\n", ""), "\n") {
+		words := telemetryShellWords(line)
+
+		for at, word := range words {
+			switch {
+			case strings.HasPrefix(word, flag+"="):
+				identities = append(identities, strings.Trim(word[len(flag)+1:], `"'`))
+			case word == flag && at+1 < len(words):
+				identities = append(identities, strings.Trim(words[at+1], `"'`))
 			}
-
-			return rest[1:], true
 		}
-
-		if end := strings.IndexAny(rest, " \t\n\\"); end >= 0 {
-			return rest[:end], true
-		}
-
-		return rest, true
 	}
 
-	return "", false
+	return identities
 }
 
 // TestOtelcolSignatureProblemsBites pins that the identity check names the one workflow and the one ref the release
