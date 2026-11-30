@@ -448,7 +448,7 @@ func TestNotifyServicePinsThePathItRunsWith(t *testing.T) {
 		// user sets them with `systemctl --user set-environment`, and the library they name then loads
 		// inside the sender, where the bot token is readable (issue #754).
 		if !slices.Contains(section, notifyServiceUnsetLine) {
-			t.Errorf("%s writes %s's [Service] without %q: the timer runs the installed copy with the VM user's manager environment, which any process running as that user can change with `systemctl --user set-environment` or `import-environment`, and a preloaded library then runs inside the sender, where ~/.config/shift2eu-notify/telegram.env is readable; the unit has to drop both variables itself (issue #754, ADR 0051)\n%s",
+			t.Errorf("%s writes %s's [Service] without %q: the timer runs the installed copy with the VM user's manager environment, which any process running as that user can change with `systemctl --user set-environment` or `import-environment`, and a preloaded library then runs inside the sender, where ~/.config/shift2eu-notify/telegram.env is readable; the unit has to drop all five variables itself (issue #754, ADR 0051)\n%s",
 				file.where, notifyServiceUnit, notifyServiceUnsetLine, file.units[notifyServiceUnit])
 		}
 
