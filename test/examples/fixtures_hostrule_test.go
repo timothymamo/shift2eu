@@ -578,6 +578,16 @@ func TestSanitisationProblemsHostNameRule(t *testing.T) {
 			want: []string{"evil.learn.microsoft.com"},
 		},
 		{
+			// Google Cloud's documentation moved to docs.cloud.google.com
+			// (the load-balancing overview docs/guide/inventory.md cites, issue
+			// #707): the host identifies the vendor, and a name below it is a
+			// customer's name still, so the listed host sits beside the true
+			// subdomain, as in the github.com case above.
+			name: "Google Cloud documentation page beside a name below it",
+			text: "the page is https://docs.cloud.google.com/load-balancing/docs/load-balancing-overview, and evil.docs.cloud.google.com serves the assets",
+			want: []string{"evil.docs.cloud.google.com"},
+		},
+		{
 			name: "documentation domain",
 			text: "the docs use example.com",
 			want: nil,

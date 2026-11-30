@@ -489,6 +489,9 @@ var publicVendorHosts = []string{
 	"accounts.google.com",
 	"dl.google.com",
 	"management.azure.com",
+	// Google Cloud's documentation host, where the load-balancing overview the
+	// guide cites now lives (it redirects cloud.google.com there, issue #707).
+	"docs.cloud.google.com",
 	// Microsoft Learn publishes the source pages the guide cites (the Azure
 	// load balancer's, issue #707).
 	"learn.microsoft.com",
