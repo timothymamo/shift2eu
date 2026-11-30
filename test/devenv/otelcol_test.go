@@ -540,12 +540,17 @@ func TestOtelcolSignatureProblemsBites(t *testing.T) {
 	// collector lays out the Collector's section of the install step as dev/lima.yaml writes it: the asset name, the
 	// digest check, then cosign's `verify-blob` on the release's bundle with flag and identity, then the extraction.
 	collector := func(flag, identity string) string {
+		argument := flag + " \"" + identity + "\""
+		if strings.HasSuffix(flag, "=") {
+			argument = flag + identity
+		}
+
 		return "name=\"otelcol-contrib_1.2.3_linux_amd64\"\n" +
 			"check_pinned_sha256 \"${tmp}/${name}.tar.gz\" otelcolContribSha256 a b\n" +
 			"if ! cosign verify-blob \\\n" +
 			"  --bundle \"${tmp}/${name}.tar.gz.sigstore.json\" \\\n" +
 			"  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\\n" +
-			"  " + flag + " \"" + identity + "\" \\\n" +
+			"  " + argument + " \\\n" +
 			"  \"${tmp}/${name}.tar.gz\"; then\n" +
 			"  exit 1\n" +
 			"fi\n" +
@@ -561,6 +566,7 @@ func TestOtelcolSignatureProblemsBites(t *testing.T) {
 		name     string
 		flag     string
 		identity string
+		before   string // a line prepended to the install step's code, beside the identity the flag names
 		comment  string // a line appended to the install step's code, beside the identity the flag names
 		want     string // the part of the finding the code has to produce, and "" when it has to pass
 	}{
@@ -625,6 +631,30 @@ func TestOtelcolSignatureProblemsBites(t *testing.T) {
 			identity: identity + "x",
 			want:     "@refs/tags/${PARAM_otelcolContribVersion}",
 		},
+		// The rows below pin that every `--certificate-identity` word is read and comments are dropped (issue #755
+		// point 3, the reviewer's round 2): cosign checks the last spelling, so a second one, or a good one in a
+		// comment beside the real bad one, has to fail as a bad identity alone does.
+		{
+			name:     "two = spellings, the last one another workflow's",
+			flag:     "--certificate-identity=",
+			identity: identity,
+			comment:  "--certificate-identity=" + workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			want:     "release-contrib.yaml",
+		},
+		{
+			name:     "a comment naming the release's identity before the real one names another",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			before:   "# --certificate-identity=" + identity,
+			want:     "base-release.yaml",
+		},
+		{
+			name:     "a comment naming the release's identity after the real one names another",
+			flag:     "--certificate-identity",
+			identity: workflow + "release-contrib.yaml@refs/tags/${PARAM_otelcolContribVersion}",
+			comment:  "# --certificate-identity=" + identity,
+			want:     "base-release.yaml",
+		},
 	}
 
 	for _, tc := range cases {
@@ -632,6 +662,12 @@ func TestOtelcolSignatureProblemsBites(t *testing.T) {
 			t.Parallel()
 
 			code := collector(tc.flag, tc.identity)
+			if tc.before != "" {
+				// The line goes inside the install step's code, after the asset's name that anchors it.
+				at := strings.Index(code, "\n") + 1
+				code = code[:at] + tc.before + "\n" + code[at:]
+			}
+
 			if tc.comment != "" {
 				code += tc.comment + "\n"
 			}
