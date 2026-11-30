@@ -1674,6 +1674,86 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			want:   true,
 			why:    "`${!n}` expands the variable whose name n holds, so it reaches the key file without spelling it",
 		},
+		// The rows below are an assignment of the path in front of a command (issue #755 point 4, the reviewer's and
+		// the auditor's round 5): the assignment is no allowance of its own when a program follows it in the same
+		// simple command, because that program is handed the key file.
+		{
+			name:   "an assignment of the path in front of a bash that sources it reads the file",
+			script: keyFile + `BASH_ENV="${key_file}" bash -xc :` + "\n",
+			want:   true,
+			why:    "bash sources the file BASH_ENV names before it runs anything, and `-x` traces each line it reads, the key's own line included, into the pane",
+		},
+		{
+			name:   "the path itself assigned in front of a bash that sources it reads the file",
+			script: "BASH_ENV=/etc/shift2eu/otelcol.env bash -c 'echo \"$HONEYCOMB_API_KEY\"'\n",
+			want:   true,
+			why:    "bash sources the file BASH_ENV names, and the echo it runs prints the key the file holds",
+		},
+		{
+			name:   "an assignment of the path in front of a bash after the assignment line reads the file",
+			script: keyFile + `BASH_ENV="$key_file" bash -c :` + "\n",
+			want:   true,
+			why:    "the second line needs no path of its own: the assignment in front of bash hands the key file to a program that sources it",
+		},
+		{
+			name:   "an assignment of the path in front of an interactive sh that sources it reads the file",
+			script: keyFile + `ENV="${key_file}" sh -ic :` + "\n",
+			want:   true,
+			why:    "sh sources the file ENV names when it starts an interactive shell, so `-i` runs the key's lines as commands",
+		},
+		{
+			name:   "an assignment of the path in front of env reads the file",
+			script: keyFile + `key_file2="${key_file}" env` + "\n",
+			want:   true,
+			why:    "the check allows an assignment of the path only where no command runs, so a second name for the path in front of a program is no allowance: here env takes the path as its environment",
+		},
+		// The rows below are the names a line reaches the key file by without spelling it or expanding one of the
+		// variables the check knows (issue #755 point 4, the reviewer's and the auditor's round 5): a nameref makes
+		// one more variable hold the path, and a function defined on the line can take the test's place.
+		{
+			name:   "a nameref the line declares reaches the key file",
+			script: keyFile + `declare -n r=key_file; cat "$r"` + "\n",
+			want:   true,
+			why:    "`declare -n` makes r another name for key_file, so `$r` expands to the path and cat prints the key",
+		},
+		{
+			name:   "a local nameref the line declares reaches the key file",
+			script: keyFile + `local -n r=key_file; cat "$r"` + "\n",
+			want:   true,
+			why:    "`local -n` declares a nameref as `declare -n` does inside a function, so cat reads the key file through r",
+		},
+		{
+			name:   "a typeset nameref the line declares reaches the key file",
+			script: keyFile + `typeset -n r=key_file; cat "$r"` + "\n",
+			want:   true,
+			why:    "typeset is declare's other name, so `-n r=key_file` hands cat the key file through r",
+		},
+		{
+			name:   "a function named test that reads its argument shadows the test the check allows",
+			script: keyFile + `test() { cat "$2"; }; test -f "${key_file}"` + "\n",
+			want:   true,
+			why:    "the line's `test` is the function it defines, which cats its second argument, so the file test prints the key",
+		},
+		{
+			name:   "a function named [ that reads its argument shadows the test the check allows",
+			script: keyFile + `[() { cat "$2"; }; [ -f "${key_file}" ]` + "\n",
+			want:   true,
+			why:    "bash parses a function called `[`, and the call runs it rather than the test, so the file test prints the key",
+		},
+		// The rows below are what the check still lets through, and refuses to refuse (issue #755 point 4, the
+		// reviewer's and the auditor's round 5).
+		{
+			name:   "a bare assignment of the path runs no command",
+			script: "key_file=/etc/shift2eu/otelcol.env\n",
+			want:   false,
+			why:    "the switch's own first line assigns the path and runs nothing with it, so the check may not refuse an assignment no program follows",
+		},
+		{
+			name:   "a [[ file test is no test the check allows",
+			script: keyFile + `[[ -f "${key_file}" ]]` + "\n",
+			want:   true,
+			why:    "the check allows `[` and `test` alone, and the switch uses neither `[[` nor any other spelling, so the doubled bracket stays refused rather than widening what a line may do with the file",
+		},
 		{
 			name:   "a word that only holds a program's name as a substring",
 			script: `[ -f "/srv/overhead/otelcol.env" ]` + "\n",
