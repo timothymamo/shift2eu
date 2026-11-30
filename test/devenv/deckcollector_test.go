@@ -548,6 +548,11 @@ func TestLimaTemplateRunsThePerRunCollectorAsAUserService(t *testing.T) {
 			limaTemplateRepoPath, deckCollectorServiceUnit, unit)
 	}
 
+	for _, problem := range perRunCollectorEnvFileWriteProblems(lines, envPath) {
+		t.Errorf("%s's provisioning %s, the file %s's EnvironmentFile= names: provisioning is its only writer, so a VM created or re-provisioned has the endpoint without a hand-written file (PRD #646's Secrets section, M2.1, decision 8)",
+			limaTemplateRepoPath, problem, deckCollectorServiceUnit)
+	}
+
 	envBody, ok := perRunCollectorEnvFile(t, template)
 	if !ok {
 		t.Fatalf("%s's provisioning writes no environment file whose only variable is OTEL_EXPORTER_OTLP_ENDPOINT=%s (a heredoc of NAME=value lines, as it writes the Collector's key file's neighbours): that file is what %s's EnvironmentFile= names, and without the endpoint the collector sends nothing (PRD #646 M2.1 and its Secrets section)",
@@ -558,13 +563,132 @@ func TestLimaTemplateRunsThePerRunCollectorAsAUserService(t *testing.T) {
 		t.Errorf("%s: the per-run resource collector's environment file %s, the one %s's EnvironmentFile= names (PRD #646 M2.1 and its Secrets section, decisions 2 and 5)",
 			limaTemplateRepoPath, problem, deckCollectorServiceUnit)
 	}
+}
 
+// TestPerRunCollectorEnvFileWriteChecksBite proves the check on the line that puts the collector's environment file
+// where its unit reads it, on provisioning that writes it under another base name or moves it to another path: a
+// check that accepted any write of a file named collector.env would pass a unit whose EnvironmentFile= names a file
+// provisioning never puts there, and the collector would start with no endpoint at all (issue #762).
+func TestPerRunCollectorEnvFileWriteChecksBite(t *testing.T) {
+	t.Parallel()
+
+	// The lines dev/lima.yaml's provisioning writes the file with: the heredoc that stages it in the step's temporary
+	// directory, the install beside the telemetry switch under the name the move replaces, and the move into place.
+	goodWrite := []string{
+		`cat >"${tmp}/collector.env" <<'DECKCOLLECTORENV'`,
+		"OTEL_EXPORTER_OTLP_ENDPOINT=" + deckCollectorEndpoint,
+		"DECKCOLLECTORENV",
+		`install -o root -g root -m 0644 "${tmp}/collector.env" ` + deckCollectorEnvPath + ".new",
+		`mv -f ` + deckCollectorEnvPath + ".new " + deckCollectorEnvPath,
+	}
+
+	cases := []struct {
+		name string
+		code []string
+		want string
+	}{
+		{
+			name: "the lines the template has",
+			code: goodWrite,
+		},
+		{
+			name: "the file is moved into place under another path than the unit names",
+			code: slices.Replace(slices.Clone(goodWrite), 4, 5,
+				`mv -f `+deckCollectorEnvPath+".new /usr/local/lib/shift2eu/telemetry/per-run.env"),
+			want: "at " + deckCollectorEnvPath,
+		},
+		{
+			name: "the file is written under another base name",
+			code: []string{
+				`cat >"${tmp}/per-run.env" <<'DECKCOLLECTORENV'`,
+				"OTEL_EXPORTER_OTLP_ENDPOINT=" + deckCollectorEndpoint,
+				"DECKCOLLECTORENV",
+				`install -o root -g root -m 0644 "${tmp}/per-run.env" /usr/local/lib/shift2eu/telemetry/per-run.env.new`,
+				`mv -f /usr/local/lib/shift2eu/telemetry/per-run.env.new ` + deckCollectorEnvPath,
+			},
+			want: perRunCollectorBaseName(deckCollectorEnvPath),
+		},
+		{
+			name: "no line writes it at all",
+			code: []string{"true"},
+			want: "at " + deckCollectorEnvPath,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := perRunCollectorEnvFileWriteProblems(tc.code, deckCollectorEnvPath)
+
+			switch {
+			case tc.want == "" && len(problems) > 0:
+				t.Errorf("perRunCollectorEnvFileWriteProblems reports %v for provisioning that writes the file where the unit reads it, so the check refuses a correct write", problems)
+			case tc.want != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, tc.want) }):
+				t.Errorf("perRunCollectorEnvFileWriteProblems holds no finding with %q for %s, so the check that rule exists for does not bite (issue #762): %v",
+					tc.want, tc.name, problems)
+			}
+		})
+	}
+}
+
+// perRunCollectorEnvFileWriteProblems returns what provisioning's lines are missing from writing the file the unit
+// reads its endpoint from: the heredoc that stages it under the step's own base name, and the command that puts it at
+// exactly the path the unit's EnvironmentFile= names - an install, a move, a copy or a redirect. It reports nothing
+// when both are there. A file written under another name, or moved to another path, leaves the unit reading a file
+// provisioning never writes, so the collector starts with no endpoint and nothing says so (issue #762).
+func perRunCollectorEnvFileWriteProblems(lines []string, envPath string) []string {
 	base := perRunCollectorBaseName(envPath)
 
+	var problems []string
+
 	if !slices.ContainsFunc(lines, func(line string) bool { return perRunCollectorWritesFile(line, base) }) {
-		t.Errorf("%s's provisioning writes no %s: %s's EnvironmentFile= names it, and provisioning is its only writer, so a VM created or re-provisioned has the endpoint without a hand-written file (PRD #646's Secrets section, M2.1)",
-			limaTemplateRepoPath, base, deckCollectorServiceUnit)
+		problems = append(problems, fmt.Sprintf("writes no %s: %s's EnvironmentFile= names it, and provisioning is its only writer, so a VM created or re-provisioned has the endpoint without a hand-written file (PRD #646's Secrets section, M2.1)",
+			base, deckCollectorServiceUnit))
 	}
+
+	if !slices.ContainsFunc(lines, func(line string) bool { return perRunCollectorWritesFileAt(line, envPath) }) {
+		problems = append(problems, fmt.Sprintf("writes no file at %s, the path %s's EnvironmentFile= names: no line installs, moves, copies or redirects anything to that path, so the unit reads a file provisioning never writes (PRD #646 M2.1, decision 8, issue #762)",
+			envPath, deckCollectorServiceUnit))
+	}
+
+	return problems
+}
+
+// perRunCollectorWritesFileAt reports whether one provisioning line puts a file at exactly path: an install, move,
+// copy or link whose last argument is path, or a `>path` redirect on the command that writes it.
+func perRunCollectorWritesFileAt(line, path string) bool {
+	for _, words := range commandWords(line) {
+		if commandFileTarget(words) == path {
+			return true
+		}
+	}
+
+	return false
+}
+
+// commandFileTarget returns the path one simple command writes or moves a file into, without its quotes, and "" for a
+// command that writes no file: the word after a `>` or `>>` redirect, or the last word of install, mv, cp and ln,
+// which take their target last.
+func commandFileTarget(words []string) string {
+	switch strings.Trim(words[0], `"'`) {
+	case ">", ">>":
+		if len(words) > 1 {
+			return strings.Trim(words[1], `"'`)
+		}
+	case "cat", "tee", "printf", "echo":
+		for _, word := range words[1:] {
+			if target, ok := strings.CutPrefix(word, ">"); ok {
+				return strings.Trim(strings.TrimLeft(target, ">"), `"'`)
+			}
+		}
+	case "install", "mv", "cp", "ln":
+		if len(words) > 1 {
+			return strings.Trim(words[len(words)-1], `"';`)
+		}
+	}
+
+	return ""
 }
 
 // TestPerRunCollectorUnitChecksBite proves each check of perRunCollectorUnitProblems on a unit that breaks one
