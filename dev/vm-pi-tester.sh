@@ -1,7 +1,8 @@
 #!/bin/sh
 # Prints the script make vm-pi-tester runs in the Lima VM over limactl's standard input (issue #692,
-# docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md): it installs the tester's
-# launch wrapper and the env-printing refusal it loads, root-owned, in /usr/local/lib/shift2eu/pi-tester, as
+# docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md, issue #779, ADR 0054): it
+# installs the launch wrapper the tester and the reviewer both start through (one copy, the role its first argument)
+# and the env-printing refusal it loads, root-owned, in /usr/local/lib/shift2eu/pi-tester, as
 # dev/lima.yaml does for a new VM, without recreating the VM. The maintainer runs it from the host clone after
 # a merge that changes dev/pi-tester.sh, .pi/extensions/deny-env-printing.ts or .pi/deny-env-printing.json;
 # agents never do.
@@ -20,7 +21,7 @@
 #   2. creates /usr/local/lib/shift2eu/pi-tester and its extensions directory, root-owned 0755;
 #   3. installs each file, root-owned (the two refusal files 0644 first, then the wrapper 0755), as a hidden
 #      .<name>.new file beside its destination (dev/lima.yaml's step uses the visible <name>.new instead) and
-#      moves it over the destination with mv -f, so a tester started meanwhile finds either the
+#      moves it over the destination with mv -f, so a tester or reviewer started meanwhile finds either the
 #      old file or the new one, never none or half of one;
 #   4. prints the directory it installed into and "vm-pi-tester: done", which the make recipe requires.
 # Running it again changes nothing. SHIFT2EU_PI_TESTER_ROOT, empty by default, is a prefix for
