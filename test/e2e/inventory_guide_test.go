@@ -268,11 +268,14 @@ func inventoryGuides() []inventoryGuideCase {
 					capabilities: []string{"node-high-availability", "read-replicas"},
 				},
 				// An ALB whose target group is IPv6 reaches clients and backends
-				// over IPv6; two zones are zone high availability.
+				// over IPv6; two zones are zone high availability. A load balancer
+				// is also highly available by design, running several nodes that
+				// AWS replaces without manual failover, so it keeps serving through
+				// the loss of one (issue #707).
 				{
 					id: "shop-alb", rawType: "AWS::ElasticLoadBalancingV2::LoadBalancer", category: "network.loadbalancer",
 					region:       "eu-central-1",
-					capabilities: []string{"ipv6", "zone-high-availability"},
+					capabilities: []string{"ipv6", "node-high-availability", "zone-high-availability"},
 				},
 				// A Gateway Load Balancer inspects traffic for appliances through
 				// a gateway endpoint: no target sells one, so it carries no
@@ -285,23 +288,26 @@ func inventoryGuides() []inventoryGuideCase {
 				// over IPv6 at both ends; its UDP listener is the udp capability.
 				{
 					id: "shop-nlb", rawType: "AWS::ElasticLoadBalancingV2::LoadBalancer", category: "network.loadbalancer",
-					capabilities: []string{"udp", "zone-high-availability"},
+					capabilities: []string{"node-high-availability", "udp", "zone-high-availability"},
 				},
 				// QUIC runs over UDP, so a TCP_QUIC listener carries UDP too: the
-				// NLB is only one zone and IPv4, so udp is all it has.
+				// NLB is only one zone and IPv4, so udp is all it has besides the
+				// node redundancy of the product itself.
 				{
 					id: "shop-quic-nlb", rawType: "AWS::ElasticLoadBalancingV2::LoadBalancer", category: "network.loadbalancer",
-					capabilities: []string{"udp"},
+					capabilities: []string{"node-high-availability", "udp"},
 				},
 				// The same NLB with a TCP listener instead: TCP is not UDP, so a
 				// TCP-only listener gives no udp, whatever else the load balancer is.
 				{
 					id: "shop-tcp-nlb", rawType: "AWS::ElasticLoadBalancingV2::LoadBalancer", category: "network.loadbalancer",
-					capabilities: []string{},
+					capabilities: []string{"node-high-availability"},
 				},
 				// A Classic Load Balancer is a load balancer as well, with no
 				// IPv6 address type and no UDP listener to read. It has no ARN, so
-				// its region comes from its zones.
+				// its region comes from its zones. Issue #707 adds the rule for the
+				// ALB and the NLB, and no page it cites covers this legacy product,
+				// so it keeps zone high availability alone.
 				{
 					id: "shop-classic", rawType: "AWS::ElasticLoadBalancing::LoadBalancer", category: "network.loadbalancer",
 					region:       "eu-central-1",
@@ -870,29 +876,32 @@ func inventoryGuides() []inventoryGuideCase {
 				},
 				// One load balancer per URL map, per backend service no URL map
 				// names and per target pool. A global URL map is zone redundant
-				// within its regions, and gets ipv6 only when an IPv6 forwarding
-				// rule reaches it and a backend service it names sends to IPv6
-				// backends.
+				// within its regions, and every one of them is highly available by
+				// design too: Google serves a load balancer from several nodes and
+				// replaces one that fails without manual failover, so it keeps serving
+				// through the loss of a node (issue #707). It gets ipv6 only when an
+				// IPv6 forwarding rule reaches it and a backend service it names sends
+				// to IPv6 backends.
 				{
 					id: "shop-web-map", rawType: "compute.googleapis.com/UrlMap", category: "network.loadbalancer",
-					capabilities: []string{"ipv6", "zone-high-availability"},
+					capabilities: []string{"ipv6", "node-high-availability", "zone-high-availability"},
 				},
 				{
 					id: "shop-int-map", rawType: "compute.googleapis.com/UrlMap", category: "network.loadbalancer",
-					capabilities: []string{"zone-high-availability"},
+					capabilities: []string{"node-high-availability", "zone-high-availability"},
 				},
 				// An IPv6 frontend over IPv4-only backends is not ipv6: the
 				// capability is the whole path, not the frontend alone.
 				{
 					id: "shop-legacy-map", rawType: "compute.googleapis.com/UrlMap", category: "network.loadbalancer",
-					capabilities: []string{"zone-high-availability"},
+					capabilities: []string{"node-high-availability", "zone-high-availability"},
 				},
 				// A frontend is not only an HTTPS proxy: an IPv6 forwarding rule
 				// reaches this URL map through a target HTTP proxy, and its
 				// backends select IPv6 addresses, so the load balancer is ipv6.
 				{
 					id: "shop-edge-map", rawType: "compute.googleapis.com/UrlMap", category: "network.loadbalancer",
-					capabilities: []string{"ipv6", "zone-high-availability"},
+					capabilities: []string{"ipv6", "node-high-availability", "zone-high-availability"},
 				},
 				// One IPv6 backend service is enough, wherever a URL map names it:
 				// this one sends its default path, and its path matcher's, to an
@@ -903,7 +912,7 @@ func inventoryGuides() []inventoryGuideCase {
 				// that one would lose the capability.
 				{
 					id: "shop-mixed-map", rawType: "compute.googleapis.com/UrlMap", category: "network.loadbalancer",
-					capabilities: []string{"ipv6", "zone-high-availability"},
+					capabilities: []string{"ipv6", "node-high-availability", "zone-high-availability"},
 				},
 				// A backend service no URL map names is a load balancer of its own,
 				// and a UDP forwarding rule reaching it gives it udp. A target pool
@@ -912,7 +921,7 @@ func inventoryGuides() []inventoryGuideCase {
 				// the load balancer serves no IPv6.
 				{
 					id: "shop-dns-be", rawType: "compute.googleapis.com/BackendService", category: "network.loadbalancer",
-					capabilities: []string{"udp", "zone-high-availability"},
+					capabilities: []string{"node-high-availability", "udp", "zone-high-availability"},
 				},
 				// A passthrough Network Load Balancer serves IPv6 through its
 				// IPv6 forwarding rule alone: ipAddressSelectionPolicy is a proxy
@@ -923,18 +932,18 @@ func inventoryGuides() []inventoryGuideCase {
 				{
 					id: "shop-ntp-be", rawType: "compute.googleapis.com/BackendService", category: "network.loadbalancer",
 					region:       "europe-west1",
-					capabilities: []string{"ipv6", "udp", "zone-high-availability"},
+					capabilities: []string{"ipv6", "node-high-availability", "udp", "zone-high-availability"},
 				},
 				{
 					id: "shop-syslog-pool", rawType: "compute.googleapis.com/TargetPool", category: "network.loadbalancer",
-					capabilities: []string{"udp", "zone-high-availability"},
+					capabilities: []string{"node-high-availability", "udp", "zone-high-availability"},
 				},
 				// A backend service no URL map names and no forwarding rule reaches
 				// is a load balancer too, and its own UDP protocol is what proves it
 				// forwards UDP: there is no frontend to read it from.
 				{
 					id: "shop-metrics-be", rawType: "compute.googleapis.com/BackendService", category: "network.loadbalancer",
-					capabilities: []string{"udp", "zone-high-availability"},
+					capabilities: []string{"node-high-availability", "udp", "zone-high-availability"},
 				},
 				// A Docker repository is a registry, and Artifact Registry
 				// encrypts it at rest; another format holds another kind of image.
@@ -1245,22 +1254,27 @@ func inventoryGuides() []inventoryGuideCase {
 				// A Standard load balancer with a UDP rule from an IPv6 frontend to an
 				// IPv6 backend pool is IPv6 end to end. One with an IPv6 frontend over
 				// IPv4-only backends is not IPv6 at all, and one in no zone is not zone
-				// redundant. A Basic load balancer claims neither.
-				{id: "lb-shop-dns", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"ipv6", "udp", "zone-high-availability"}},
-				{id: "lb-shop-web-v6front", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{}},
+				// redundant. Every Standard load balancer is highly available by design,
+				// though: its frontends are served by nodes Azure replaces without manual
+				// failover, so it keeps serving through the loss of one (issue #707). A
+				// Basic load balancer claims none of the three.
+				{id: "lb-shop-dns", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"ipv6", "node-high-availability", "udp", "zone-high-availability"}},
+				{id: "lb-shop-web-v6front", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"node-high-availability"}},
 				{id: "lb-shop-legacy", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{}},
 				// An IPv6 frontend is IPv6 end to end with an IPv6 member of its pool,
 				// whether the member is a scale set's IPv6 IP configuration or an IPv6
 				// address the pool names itself. A rule of protocol All or Quic carries UDP.
 				// A Gateway load balancer inserts a firewall appliance into a flow, and is
 				// no load balancer to move.
-				{id: "lb-shop-api", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"ipv6"}},
-				{id: "lb-shop-mesh", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"ipv6"}},
-				{id: "lb-shop-quic", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"udp"}},
-				{id: "lb-shop-all", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"udp"}},
+				{id: "lb-shop-api", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"ipv6", "node-high-availability"}},
+				{id: "lb-shop-mesh", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"ipv6", "node-high-availability"}},
+				{id: "lb-shop-quic", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"node-high-availability", "udp"}},
+				{id: "lb-shop-all", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"node-high-availability", "udp"}},
 				{id: "lb-shop-gateway", rawType: "Microsoft.Network/loadBalancers", category: "unclassified", capabilities: []string{}},
 				// An Application Gateway in three zones is zone redundant, and is
-				// neither an IPv6 nor a UDP load balancer.
+				// neither an IPv6 nor a UDP load balancer. Issue #707's rule is about
+				// the load balancer product Azure calls Standard, so the gateway keeps
+				// the zone redundancy alone.
 				{id: "agw-shop", rawType: "Microsoft.Network/applicationGateways", category: "network.loadbalancer", capabilities: []string{"zone-high-availability"}},
 				// A container app scales with requests. Of kind functionapp it is a
 				// function, of kind workflowapp a Logic App, which stays unclassified.
@@ -1747,6 +1761,140 @@ func TestInventoryGuidePrograms(t *testing.T) {
 			assertUniqueIDs(t, tc.source, doc)
 
 			assertAssessAccepts(t, tc, stdout)
+		})
+	}
+}
+
+// TestInventoryGuideLoadBalancersKeepServingThroughNodeLoss pins issue #707's
+// first item end to end: every source's program gives each resource it
+// classifies network.loadbalancer the capability `node-high-availability`, since
+// the load balancers of all three hyperscalers are highly available by design and
+// keep serving through the loss of one node without manual failover. The rows are
+// one per provider so that a provider whose cited page is dropped takes only its
+// own row with it.
+//
+// Two products are named in `without` on purpose: a Basic SKU load balancer is
+// the one Azure load balancer issue #707 says must not get the capability, and
+// AWS's Classic Load Balancer is the legacy product the issue's ALB and NLB rule
+// leaves out (the capabilities it does carry are pinned in the guide cases
+// above). Naming them keeps the rest of each source's load balancers pinned: an
+// ID neither list names fails, so a new recorded load balancer has to be decided
+// on rather than slipping through.
+func TestInventoryGuideLoadBalancersKeepServingThroughNodeLoss(t *testing.T) {
+	t.Parallel()
+
+	jq := jqPath(t)
+
+	guides := make(map[string]inventoryGuideCase, len(inventoryGuides()))
+
+	for _, guide := range inventoryGuides() {
+		guides[guide.source] = guide
+	}
+
+	tests := []struct {
+		source string
+		// serving are the load balancers the source's program classifies
+		// network.loadbalancer that the cited page makes highly available: every one
+		// has to carry node-high-availability.
+		serving []string
+		// without are the load balancers the same program classifies
+		// network.loadbalancer that must not carry it.
+		without []string
+	}{
+		{
+			source:  "aws",
+			serving: []string{"shop-alb", "shop-nlb", "shop-quic-nlb", "shop-tcp-nlb"},
+			// A Classic Load Balancer is a legacy product no ALB or NLB page covers.
+			without: []string{"shop-classic"},
+		},
+		{
+			source: "azure",
+			// Every Standard load balancer, whatever its frontends, rules and zones
+			// say: Essentials, IPv6 and UDP are other capabilities.
+			serving: []string{"lb-shop-dns", "lb-shop-web-v6front", "lb-shop-api", "lb-shop-mesh", "lb-shop-quic", "lb-shop-all"},
+			// A Basic load balancer is not highly available by design, and the
+			// Application Gateway is another product than the Azure Load Balancer
+			// the issue names.
+			without: []string{"lb-shop-legacy", "agw-shop"},
+		},
+		{
+			source: "gcp",
+			// Every Google Cloud load balancer the program writes, whatever its
+			// frontend, protocol and scope: proxy and passthrough alike are served
+			// from several nodes.
+			serving: []string{
+				"shop-web-map", "shop-int-map", "shop-legacy-map", "shop-edge-map", "shop-mixed-map",
+				"shop-dns-be", "shop-ntp-be", "shop-syslog-pool", "shop-metrics-be",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.source, func(t *testing.T) {
+			t.Parallel()
+
+			guide, ok := guides[tc.source]
+			if !ok {
+				t.Fatalf("%s: inventoryGuides() has no case for this source", tc.source)
+			}
+
+			inputs, err := filepath.Glob(guide.pattern)
+			if err != nil {
+				t.Fatalf("glob %s: %v", guide.pattern, err)
+			}
+
+			if len(inputs) == 0 {
+				t.Fatalf("%s matched no recorded CLI output; the fixtures are missing", guide.pattern)
+			}
+
+			slices.Sort(inputs)
+
+			doc := decodeInventory(t, runJQ(t, jq, tc.source, inputs))
+
+			var got []string
+
+			for _, resource := range doc.Resources {
+				if resource.Category == "network.loadbalancer" {
+					got = append(got, resource.ID)
+				}
+			}
+
+			want := append(slices.Clone(tc.serving), tc.without...)
+			slices.Sort(want)
+			slices.Sort(got)
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("%s: the program's load balancers differ from the ones this test decides on (-want +got), want every one of them listed as serving or without node-high-availability:\n%s",
+					tc.source, diff)
+			}
+
+			for _, id := range tc.serving {
+				resource, ok := findResource(doc, id)
+				if !ok {
+					t.Errorf("%s: the inventory holds no load balancer %q", tc.source, id)
+
+					continue
+				}
+
+				if !slices.Contains(resource.Capabilities, "node-high-availability") {
+					t.Errorf("%s: load balancer %q has capabilities %v, want node-high-availability: %s's load balancers are highly available by design and keep serving through the loss of a node (issue #707)",
+						tc.source, id, resource.Capabilities, tc.source)
+				}
+			}
+
+			for _, id := range tc.without {
+				resource, ok := findResource(doc, id)
+				if !ok {
+					t.Errorf("%s: the inventory holds no load balancer %q", tc.source, id)
+
+					continue
+				}
+
+				if slices.Contains(resource.Capabilities, "node-high-availability") {
+					t.Errorf("%s: load balancer %q has capabilities %v, want none of node-high-availability: no page in the issue's scope makes this product highly available (issue #707)",
+						tc.source, id, resource.Capabilities)
+				}
+			}
 		})
 	}
 }
