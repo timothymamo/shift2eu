@@ -876,11 +876,13 @@ func inventoryGuides() []inventoryGuideCase {
 				// One load balancer per URL map, per backend service no URL map
 				// names and per target pool. A global URL map is zone redundant
 				// within its regions, and every one of them is highly available by
-				// design too: Google serves a load balancer from several nodes and
-				// replaces one that fails without manual failover, so it keeps serving
-				// through the loss of a node (issue #707). It gets ipv6 only when an
-				// IPv6 forwarding rule reaches it and a backend service it names sends
-				// to IPv6 backends.
+				// design too: Cloud Load Balancing is, in Google's words, "a fully
+				// distributed, software-defined, managed service for all your
+				// traffic", "not an instance-based or device-based solution", so no
+				// single node is the load balancer and it keeps serving through the
+				// loss of one (issue #707). It gets ipv6 only when an IPv6 forwarding
+				// rule reaches it and a backend service it names sends to IPv6
+				// backends.
 				{
 					id: "shop-web-map", rawType: "compute.googleapis.com/UrlMap", category: "network.loadbalancer",
 					capabilities: []string{"ipv6", "node-high-availability", "zone-high-availability"},
@@ -1256,8 +1258,10 @@ func inventoryGuides() []inventoryGuideCase {
 				// redundant. Issue #707 gives a Standard load balancer node high
 				// availability where, and only where, it is zone redundant too:
 				// Microsoft's reliability page says a zone-redundant frontend keeps
-				// serving through the loss of a zone while a nonzonal one "might
-				// experience downtime"
+				// serving through zone failures ("zone failures don't affect the load
+				// balancer's ability to receive and distribute traffic") and that a
+				// nonzonal one, in a region without zones, "might experience downtime"
+				// during an outage of that region
 				// (https://learn.microsoft.com/en-us/azure/reliability/reliability-load-balancer).
 				// A Basic load balancer claims none of them.
 				{id: "lb-shop-dns", rawType: "Microsoft.Network/loadBalancers", category: "network.loadbalancer", capabilities: []string{"ipv6", "node-high-availability", "udp", "zone-high-availability"}},
@@ -1784,8 +1788,8 @@ func TestInventoryGuidePrograms(t *testing.T) {
 //     so every Cloud Load Balancing type gets the capability, proxy and
 //     passthrough alike.
 //   - Azure cites Microsoft's reliability page, where a zone-redundant frontend
-//     keeps serving through a zone failure while a nonzonal one "might
-//     experience downtime"
+//     keeps serving through a zone failure while a nonzonal one, in a region
+//     without zones, "might experience downtime" during an outage of that region
 //     (https://learn.microsoft.com/en-us/azure/reliability/reliability-load-balancer):
 //     only a Standard load balancer with a zone-redundant frontend, the same
 //     condition under which the guide's program already gives that resource
