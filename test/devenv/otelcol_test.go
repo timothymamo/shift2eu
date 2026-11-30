@@ -1028,7 +1028,7 @@ func TestOtelcolUnitSandboxProblemsBites(t *testing.T) {
 			want: otelcolUnitMountInfoVariable + "=/proc/1/mountinfo",
 		},
 		{
-			name: "the mount table read from the kernel's own mountinfo",
+			name: "the mount table read from /proc/self/mounts",
 			unit: unit + "Environment=" + otelcolUnitMountInfoVariable + "=/proc/self/mounts\n",
 			want: otelcolUnitMountInfoVariable + "=/proc/self/mounts",
 		},
@@ -1513,6 +1513,19 @@ func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
 
 	section := otelcolMarkdownSection(t, readRepoFile(t, devEnvironmentDocPath), "## Observability")
 
+	// The root file system's row: the query has to spell the filter it selects the mount point with, and the row
+	// that named the words "mountpoint" and "/" apart passed on a line that holds both and spells no filter at
+	// all (issue #771).
+	rootFileSystem := struct {
+		name      string
+		fragments []string
+		why       string
+	}{
+		name:      "the root file system",
+		fragments: []string{"`mountpoint` = `/`"},
+		why:       "the query has to spell the filter that selects the root file system, `mountpoint` = `/`, on one line: a reader who names the mount point without the filter queries every mount point, the Mac's shared disk included (PRD #646 M3.2)",
+	}
+
 	for _, want := range []struct {
 		name      string
 		fragments []string
@@ -1523,11 +1536,7 @@ func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
 			fragments: []string{"system.filesystem.usage"},
 			why:       "the hostmetrics filesystem scraper sends it, and no other point holds the free space of a file system (PRD #646 M3.1)",
 		},
-		{
-			name:      "the root file system",
-			fragments: []string{"mountpoint", "/"},
-			why:       "the query has to name the mount point of the root file system, whose free space M3.2 asks for, on one line with the attribute it filters (PRD #646 M3.2)",
-		},
+		rootFileSystem,
 		{
 			name:      "the free space",
 			fragments: []string{"state", "free"},
@@ -1548,6 +1557,19 @@ func TestDevEnvironmentShowsTheFilesystemQuery(t *testing.T) {
 			}
 		})
 	}
+
+	// The row bites - a line of the section itself, which names the attribute and holds a path and spells no
+	// filter, passed the row this test held before issue #771.
+	t.Run("a mount point that spells no filter is no query", func(t *testing.T) {
+		t.Parallel()
+
+		unfiltered := "no `mountpoint`, `device` or other value that holds `/Users/` or `/home/`"
+
+		if otelcolLineHolds(unfiltered, rootFileSystem.fragments...) {
+			t.Errorf("the root file system's row passes the line %q with %v, so a section that names the attribute and a path without spelling the query's filter passes it: want the row to hold the filter `mountpoint` = `/` itself (PRD #646 M3.2, issue #771)",
+				unfiltered, rootFileSystem.fragments)
+		}
+	})
 
 	// The cache's size is its own point now, so no line may still defer it to a later signal: a runbook that says so
 	// sends a maintainer to a query the section itself calls useless.
