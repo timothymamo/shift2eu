@@ -420,7 +420,7 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 **Architecture and formats**
 
-- [ ] `make check` passes, including depguard and `test/architecture` for every release target.
+- [x] `make check` passes, including depguard and `test/architecture` for every release target.
 - [x] *Review:* the inventory file format stays at schema version 2, the catalog snapshot format at
   version 2 and the JSON report at its current versions; the ADR of milestone 1 records why.
 - [x] *Review:* no direct source-service-to-target-service table exists anywhere: the guide maps

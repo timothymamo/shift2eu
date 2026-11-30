@@ -191,7 +191,7 @@ shift2eu: --region: target "scaleway": region "xx" is not one of the target's re
 
 Some offerings, such as a public DNS zone (`network.dns`), are global: not bound to a region you
 choose, including the one `--region` names; the provider serves them from its own locations, which
-may be outside the EU and which the target's `SOURCES.md` names. A
+may be outside the EU and which the target's `SOURCES.md` names, or records as not stated. A
 global offering is a candidate whatever `--region` says, and the reports mark it "(global)" after its
 name wherever they name it as an offering: the best offering and each tie, a comparison's best-offering
 cell, and a required change's "(not offered by X)". The Markdown and HTML reports say what the mark
