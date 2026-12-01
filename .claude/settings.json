@@ -291,19 +291,12 @@
       "Read(~/.config/dot-agent-deck/**)",
       "Read(~/.config/shift2eu-notify/**)",
       "Edit(~/.config/shift2eu-notify/**)",
-      "Write(~/.config/shift2eu-notify/**)",
       "Edit(~/.config/systemd/**)",
-      "Write(~/.config/systemd/**)",
       "Edit(~/.local/share/systemd/**)",
-      "Write(~/.local/share/systemd/**)",
       "Edit(//run/user/**)",
-      "Write(//run/user/**)",
       "Edit(//var/run/user/**)",
-      "Write(//var/run/user/**)",
       "Edit(~/.config/environment.d/**)",
-      "Write(~/.config/environment.d/**)",
-      "Edit(~/.curlrc)",
-      "Write(~/.curlrc)"
+      "Edit(~/.curlrc)"
     ]
   }
 }
