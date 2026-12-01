@@ -512,12 +512,20 @@ make vm-create UBUNTU_MIRROR=http://nl.archive.ubuntu.com/ubuntu UBUNTU_SECURITY
 ```
 
 The trade-off: a country mirror can trail `security.ubuntu.com` by hours, so the VM gets a security fix that
-much later. Set it only when `security.ubuntu.com` cannot be reached. With both defaults nothing is rewritten. With another mirror and no `ubuntu.sources` in
-the VM, the step fails with a message naming the file rather than fetching from an archive you did not ask
-for. It rewrites only `archive.ubuntu.com` URIs: if `ubuntu.sources` names something else (on arm64 it can
-be `ports.ubuntu.com/ubuntu-ports`), another mirror fails the provisioning with a message that prints the
-file's `URIs:` lines, and leaves the file unchanged. Then pick a mirror for what the file names, or edit the
-file by hand.
+much later, and worse: Ubuntu's `InRelease` files carry no `Valid-Until`, so a mirror that stops updating
+withholds security fixes with no apt error at all. The archive's signatures still keep a mirror from
+injecting packages, but not from serving stale ones. Set it only when `security.ubuntu.com` cannot be
+reached, and once it can be again, recreate the VM without `UBUNTU_SECURITY_MIRROR` (or edit the security
+`URIs:` line of `ubuntu.sources` back to `http://security.ubuntu.com/ubuntu`).
+
+With both defaults nothing is rewritten, and a mirror at its default rewrites none of its URIs. With another
+mirror and no `ubuntu.sources` in the VM, the step fails with a message naming the file rather than fetching
+from a host you did not ask for. Each mirror rewrites only its own host's URIs (`UBUNTU_MIRROR` those of
+`archive.ubuntu.com`, `UBUNTU_SECURITY_MIRROR` those of `security.ubuntu.com`), and each mirror you set that
+finds no URI of its own, and none that already names it, fails the provisioning, whatever the other mirror
+found: if `ubuntu.sources` names something else (on arm64 it can be `ports.ubuntu.com/ubuntu-ports`), the
+step prints the file's `URIs:` lines and leaves the file unchanged. Then pick a mirror for what the file
+names, or edit the file by hand.
 
 It applies when the VM is created: limactl keeps the param in the instance, and the step runs again at every
 boot, idempotently, so the VM keeps the mirrors it was created with. `make vm-up` on an existing VM warns
