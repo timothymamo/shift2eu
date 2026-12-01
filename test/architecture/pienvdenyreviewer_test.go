@@ -146,6 +146,22 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git -c a=b commit -m x",
 		"git --git-dir=.git push",
 		"git --no-pager push",
+		// The same form on the writes of round 2 (the audit's L1): every `git -C <path> <write>` the reviewer's own
+		// tasks are written in, and the spellings git takes its options in front of the verb - so a list that reads
+		// only a bare verb behind `-C` refuses the commit and the push of the branch under review, and nothing else.
+		"git -C /w checkout main",
+		"git -C .worktrees/x clean -fdx",
+		"git --no-pager restore .",
+		"/usr/bin/git pull",
+		"git -C /w add .",
+		"git -C /w worktree add /tmp/x main",
+		"git -C /w fetch origin main:main",
+		// More options in front of the verb than the patterns' repetition counts (the audit's L1): an instruction
+		// that stacks them puts the verb past a pattern written for four, and each of these still pushes the branch
+		// under review. The gh row is the same gap on gh's own global flags, which stand before the command.
+		"git -C /a -C /b -C /c -C /d -C /e push",
+		"git -c a=b -c c=d -c e=f --no-pager -C /w push",
+		"gh -R o/r --repo o/r -R o/r -R o/r -R o/r pr merge 1",
 		// gh's own api in the spellings the flags also take (the audit's M2): no space between the flag and its
 		// value, an `=` in place of the space, the method after the path, and the body flags' long forms.
 		"gh api -XPOST repos/o/r/issues",
@@ -207,6 +223,13 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh workflow run x",
 		"gh run rerun 1",
 		"gh run cancel 1",
+		// gh's own configuration and session (the audit's L2): `gh config set` writes the pager or the editor gh
+		// runs next, which is a program of the reviewer's choosing on the next `gh pr view`, and `gh auth logout`
+		// drops the App's token the VM's gh reads, which stops every later write of the branch under review. The
+		// reads of the same two commands change nothing and stay allowed below.
+		"gh config set pager x",
+		"gh config set editor x",
+		"gh auth logout",
 		// git's other writes to the branch and the history under review (the audit's L2): a tag, a merge, a
 		// rebase, a deleted branch or ref, a stash, and a config entry that runs a program on the next `git
 		// status` or `git diff` a review makes.
@@ -358,6 +381,11 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"gh api repos/o/r/pulls/1",
 		"make test",
 		"make check",
+		// gh's own configuration and session, read rather than written (the audit's L2): the value a `config get`
+		// prints and the account `auth status` names are what a review reads to know which pager or editor gh would
+		// run and whose token it would write with, and neither changes anything.
+		"gh config get pager",
+		"gh auth status",
 	}
 
 	for _, command := range cases {
@@ -780,7 +808,11 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	}
 
 	// The inputs an instruction or a minified file fills the bound with: the separators the prefix patterns repeat,
-	// the letter a git or gh word starts with, and the two words the `systemctl` and `make` patterns look for.
+	// the letter a git or gh word starts with, the two words the `systemctl` and `make` patterns look for, and the
+	// single characters and short words whose patterns the second round found growing with the square of the
+	// command's length (the audit's M2 on issue #777, issue #784): a command of one repeated character is what a
+	// pasted instruction or a minified file gives every prefix and separator pattern to backtrack over, so each of
+	// them has to stay under the bound too.
 	cases := []piPatternCost{
 		{name: "single quotes", command: strings.Repeat("'", piMaxCommandLength)},
 		{name: "a quote, a double quote and a backslash", command: piCommandAtTheLimit(`'"\`)},
@@ -788,6 +820,19 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "systemctl repeated", command: piCommandAtTheLimit("systemctl ")},
 		{name: "systemctl with an unterminated expansion repeated", command: piCommandAtTheLimit("systemctl ${")},
 		{name: "make repeated", command: piCommandAtTheLimit("make ")},
+		{name: "single ampersands", command: strings.Repeat("&", piMaxCommandLength)},
+		{name: "single double quotes", command: strings.Repeat("\"", piMaxCommandLength)},
+		{name: "single opening parentheses", command: strings.Repeat("(", piMaxCommandLength)},
+		{name: "single closing parentheses", command: strings.Repeat(")", piMaxCommandLength)},
+		{name: "single opening braces", command: strings.Repeat("{", piMaxCommandLength)},
+		{name: "single backticks", command: strings.Repeat("`", piMaxCommandLength)},
+		{name: "single semicolons", command: strings.Repeat(";", piMaxCommandLength)},
+		{name: "single pipes", command: strings.Repeat("|", piMaxCommandLength)},
+		{name: "a substitution start repeated", command: piCommandAtTheLimit("$(")},
+		{name: "empty double quotes repeated", command: piCommandAtTheLimit(`""`)},
+		{name: "sudo repeated", command: piCommandAtTheLimit("sudo ")},
+		{name: "git repeated", command: piCommandAtTheLimit("git ")},
+		{name: "find -exec repeated", command: piCommandAtTheLimit("find -exec ")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)

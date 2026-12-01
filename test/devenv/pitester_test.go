@@ -963,10 +963,20 @@ func TestPiTesterRefusesToStartPiWithoutTheDenyExtension(t *testing.T) {
 		{name: "the list is an object without patterns", ext: extension, list: piFile{present: true, content: `{}`}, refuses: true, wantFile: "deny-env-printing.json"},
 		// The reviewer's list is the second half of the refusal (issue #784, the reviewer's finding 1): the wrapper
 		// hands pi the role it was started with, and the extension refuses the reviewer's writes from
-		// reviewerPatterns alone, so a list without that list - or with one pattern node cannot compile - leaves the
-		// reviewer every git and gh write the role exists to refuse. The check is the wrapper's, since the extension
-		// logs a list it cannot load and runs without it (ADR 0044).
-		{name: "the list holds patterns but no reviewerPatterns", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"]}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		// reviewerPatterns alone, so a list without that list - empty, of no string, or with one pattern node cannot
+		// compile - leaves the reviewer every git and gh write the role exists to refuse. The extension itself
+		// refuses every bash call for a list it cannot load, so the hole is not the reviewer's list alone: only a
+		// throw while the extension loads - which pi logs before it runs without the extension - would fail open,
+		// and the wrapper is what names the broken file and stops pi before that (ADR 0044). Every row below keeps
+		// the list's other entries valid, so the one it breaks is the one the refusal is for (issue #777, the
+		// audit's L3); the reason belongs to the same load, since a reviewer's refusal has to say why in the list's
+		// words. The last row keeps its list without the reason on purpose: whether a pattern compiles is node's to
+		// say, and the fake node of this case's PATH answers for every list it is given, so that refusal is pinned by
+		// the extension's and the load's own tests rather than here (ADR 0044).
+		{name: "the list holds patterns but no reviewerPatterns", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerReason": "x"}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "the list's reviewerPatterns are empty", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerReason": "x", "reviewerPatterns": []}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "an entry of the list's reviewerPatterns is no string", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerReason": "x", "reviewerPatterns": [7]}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "the list holds reviewerPatterns but no reviewerReason", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerPatterns": ["git push"]}`}, refuses: true, wantFile: "deny-env-printing.json"},
 		{name: "a pattern of the list's reviewerPatterns is no regular expression", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerPatterns": ["("]}`}, refuses: true, wantFile: "deny-env-printing.json"},
 		// jq is the only tool the check of the list needs, and without it the list is checked by nothing.
 		{name: "jq is not on PATH", ext: extension, list: list, refuses: true, wantFile: "deny-env-printing.json", noJq: true},

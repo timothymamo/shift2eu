@@ -1859,6 +1859,12 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			why:    "`command` runs the builtin `set` and leaves the allexport on as the bare word does, so the assignment of the path is exported although the line names neither `set` first nor `export` at all (issue #777, the reviewer's finding 3)",
 		},
 		{
+			name:   "an assignment in front of builtin set -a still turns allexport on",
+			script: "FOO=1 builtin set -a\n" + keyFile + "bash -c :\n",
+			want:   true,
+			why:    "`builtin` runs the builtin `set` as plainly as the bare word does, so an assignment in front of the pair is that command's environment and leaves the allexport on: a check that reads the first word alone sees the assignment and misses the builtin behind it (issue #777, the audit's L4)",
+		},
+		{
 			name:   "a command prefix does not stop export from handing the path on",
 			script: keyFile + "command export key_file\n",
 			want:   true,
@@ -1902,6 +1908,12 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			script: "set -o allexport\n" + keyFile + "bash -c :\n",
 			want:   true,
 			why:    "`set -o allexport` marks every later assignment exported as `set -a` does, so the first line's path reaches the environment of every program the script starts after it, and the assignment line is the shape the check allows on its own (issue #777)",
+		},
+		{
+			name:   "an assignment in front of set -o allexport still turns allexport on",
+			script: "FOO=1 set -o allexport\n" + keyFile + "bash -c :\n",
+			want:   true,
+			why:    "the assignment is the builtin's environment and `set -o allexport` runs as the bare form does, so the check has to read past the assignment words to the command they prefix, or the path's next assignment is exported unseen (issue #777, the audit's L4)",
 		},
 		{
 			name:   "a combined set flag that holds the allexport attribute",
