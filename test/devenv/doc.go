@@ -28,9 +28,15 @@
 // file is a usage error. TestTofuDownloadHasTimeouts (tofudownload_test.go,
 // issue #434) runs dev/tofu.sh in a temporary tree with a fake curl first on
 // PATH and requires --connect-timeout and --max-time on every download, and
-// TestInfraWorkflowCurlsHaveTimeouts requires both on every curl of the "Infra
-// tools" and "VM tools" workflows. Both read and write temporary files only:
-// no tofu, no network. TestVMToolsWorkflowChecksTheOtelcolPins and
+// TestInfraWorkflowCurlsHaveTimeouts requires --proto '=https', --tlsv1.2,
+// --connect-timeout, --max-time and --retry-max-time on every curl of the
+// "Infra tools", "VM tools" and CI workflows and of the scheduled security
+// audit (issue #795). TestInfraWorkflowCurlBudgetsFitTheirTimeouts
+// (workflowcurl_test.go, issue #795) adds up each curl's worst case,
+// --max-time plus --retry-max-time, times the passes of a declared shell
+// loop, and requires each step's and each job's sum to stay strictly below
+// its timeout-minutes (GitHub's 360 for a job that names none). They read and
+// write temporary files only: no tofu, no network. TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
 // read the "VM tools" workflow's verify-pins job and pin that it downloads each
 // otelcol-contrib archive of the pinned release (never its .sha256 file),
