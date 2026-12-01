@@ -929,8 +929,8 @@ the Claude rules) and the tester pinned the gaps round 3 left open.
   ` print-config`, ` credential fill` or `jq`-style ` env` word stands 512 characters or more into it (or a line
   whose `find`-style `-exec op` does); for the reviewer, a `git` or `gh` command with more than eight options
   before a verb.
-- **Still open:** a program the reviewer writes and runs, as before. This list was incomplete: round 4 below
-  names every open form.
+- **Still open:** a program the reviewer writes and runs, as before. This list was incomplete: rounds 4 and 5
+  below name the open forms the audits found, which need not be all of them.
 
 ## Amendment (2026-12-01, issues #777, #784 and #785, round 4): `$` and `=` start a command, and the writes the table missed
 
@@ -975,8 +975,9 @@ still allowed and claims of `reviewerReason` and this record the list did not ho
   slowest is under a sixth of the 1000 ms bound. No group repeat exceeds eight.
 - **What `reviewerReason` claims.** The list guards the bash tool only. A file write through pi's edit or write
   tool is the reviewer's prompt's to prevent, and `reviewerReason` now says so instead of claiming the list
-  keeps the working tree unwritten; it also names the open forms below, so a reader of the refusal does not
-  take the list for complete.
+  keeps the working tree unwritten; it also says that the list matches patterns and so misses some spellings
+  of the commands it names, and that a command it lets through is no permission, so a reader of the refusal
+  does not take the list for complete. It names none of the open forms below.
 - **Accepted, allowed:** `git fetch --prune` (`-p`) and `git remote update --prune`, which delete
   remote-tracking refs under `refs/remotes` only, the refs a plain `git fetch origin` already rewrites; refusing
   them would need an option read anywhere after `fetch`, which the allowed `git fetch origin` and `git fetch
@@ -996,4 +997,79 @@ still allowed and claims of `reviewerReason` and this record the list did not ho
   - brace expansion (the audit's L6): `{git,} push`, and `{printenv,}` for both roles;
   - ANSI-C and locale quoting of the shared list's words (the audit's L7, on main before this branch):
     `$'op' read x`, `$"op" read x`, `$'en'v`, listed beside `e''nv` among the known forms above;
+  - a program the reviewer writes and runs, as before.
+
+## Amendment (2026-12-01, issues #777, #784 and #785, round 5): git's dashed programs, the ref writers, and `git branch`'s options
+
+The audit of round 4 found git writes that never put the verb after `git ` (N1), verbs that push or rewrite
+refs under other names (N2), `git branch` writes past round 4's option groups (N3), an option before gh's
+repository sub-group (N4) and a claim of completeness the list does not hold (N5); the review found a
+`git branch` write behind a long option with a separate value (R1) and two documentation gaps (R2, R3). All of
+it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json` and its copy in
+`dev/lima.yaml`.
+
+- **git's dashed programs** (N1). Where the git patterns read the option groups and the separator before the
+  verb, a `-` may stand instead, so `git-push`, `git-commit`, `git-branch -D x`, `/usr/lib/git-core/git-push`
+  and `$(git --exec-path)/git-branch -D x` are refused as the verbs are; the config and branch ninth-option
+  pattern reads the same, and the 512-character guard takes `-` after `git`, `gh` or `make` as it takes a
+  blank. The path prefix of every reviewer pattern may end in one quote before its `/`
+  (`[^\s;&|()<>`'"\\{=$]*['"]?/`), so `"$(git --exec-path)"/git-push` and `"$GITDIR"/git-push` are read too.
+  `git-log`, `git-diff` and `/usr/lib/git-core/git-log` stay allowed: their verbs are not in the list.
+- **The ref writers** (N2). The verbs add `subtree`, `send-pack`, `http-push` and `replay`, and
+  `credential approve|reject|store|erase` (`git credential fill` stays allowed).
+- **`git branch` reads its options as git does** (N3, R1). An option group is now one of:
+  - a short option or group, or a long option with an `=` value, as before;
+  - a long option whose value git takes from the next word, under any prefix git accepts for it:
+    `--l…` (`--list`, whose next word is a pattern), `--me…`, `--p…`, `--so…`, `--form…`, `--con…`, `--no-m…`
+    and `--no-con…`, followed by that word, whatever it starts with (`--sort -committerdate` is one group);
+  - a long option that takes no value, again by the prefixes git accepts: `--a…`, `--v…`, `--q…`, `--r…`,
+    `--i…`, `--o…`, `--col…`, `--cr…`, `--sh…`, `--end-of-options`, `--no-` followed by anything but `m` or
+    `con`, and a bare `--`. `--abbrev` and `--column` take a value only with `=`, so they are read here.
+
+  The classes do not overlap, so no word git reads as a value is ever read as a branch name. A long option
+  in none of them ends the groups, as before; the ones git knows are all named, so what is left is an
+  ambiguous abbreviation (`--co`, `--fo`, `--s`), which git rejects without writing. The writes after
+  the groups accept git's unambiguous abbreviations: `--d…`, `--mo…`, `--cop…`, `--forc…`, `--t…`, `--se…`,
+  `--u…` and `--e…`. So `git branch --del f1`, `--mov a b`, `--abbrev -D f2`, `--no-quiet -d f3`, `-- newb`,
+  `--qui newb`, `--abbrev newb`, `--merged main -D fix/x` and `--list 'f*' -D x` are refused, and
+  `--merged main`, `--contains HEAD`, `--list`, `--list 'fix/*'`, `--format %(refname)`,
+  `--sort=-committerdate`, `--sort -committerdate`, `-a`, `-r`, `-vv`, `--show-current`, and abbreviated
+  listings such as `--mer main` and `--lis 'f*'` stay allowed. The ninth-option pattern counts a
+  `git branch` option with its value as one option, as the git option groups do. This replaces round 4's
+  sentence that a valued long option "is not read as an option group".
+- **gh's repository sub-group** (N4). `repo` reads up to eight option groups before `deploy-key` or `autolink`
+  in both patterns that name them, so `gh repo -R o/r deploy-key add k.pub` and `gh repo -R o/r autolink
+  create x y` are refused; `gh repo -R o/r deploy-key list` stays allowed.
+- **What `reviewerReason` claims** (N5, R2). It now says the list refuses the git, gh and make commands it
+  names, not every bash write, and that other bash writes (a redirect, `sed -i`, `cp`) are, like the edit and
+  write tools, the prompt's rule to keep unmade; it names the dashed programs, the new verbs and the
+  abbreviated `git branch` options. It still names none of the open forms below: it says it misses spellings.
+- **Measured at the limit.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` and the
+  new shapes, both lists, Node 26, one run at load average 2.6 on 8 CPUs: single quotes 52 ms, `&` 43 ms, `;`
+  41 ms, `)` 40 ms, `(` 40 ms, `"` 37 ms, `""` 36 ms, `systemctl ` 34 ms, `systemctl ${` 34 ms, `|` 28 ms,
+  `{` 28 ms, a backtick 28 ms, `'g'` 24 ms, `$(` 22 ms, `'"\` 22 ms, `$'` 19 ms, `"/` 18 ms, `sudo ` 17 ms,
+  `find -exec env ` 17 ms, `find -exec ` 12 ms, `jq ` 12 ms, `'/git-` 12 ms, `git-` 9 ms, `git ` 9 ms,
+  `cat ` 9 ms, `make ` 8 ms, `git -` 7 ms, `otelcol ` 5 ms, `git branch ` 4 ms, `x=` 4 ms, `git branch -- `
+  4 ms, `git branch --no-` 3 ms, `git branch --merged ` 3 ms, `git branch --abbrev ` 3 ms,
+  `git branch --merged main ` 3 ms, `gh repo -R o/r ` 2 ms: the slowest is about a twentieth of the 1000 ms
+  bound. No group repeat exceeds eight.
+- **Accepted false refusals, added** (R3 and this round). Reads that the verbs of round 4 refuse: `git bisect
+  log`, `git bisect view`, `git maintenance --help`, `git maintenance reference`, and, from before round 4,
+  `git tag -l` and `git stash list`. Reads that this round's verbs refuse: `git send-pack --dry-run`, `git
+  replay --ref-action=print`, `git subtree split` without `--rejoin`, and every one of these in its dashed
+  form (`git-tag -l`, `git-stash list`). Newly refused by this round's `git branch` reading: a listing option
+  followed by a pattern (`git branch --merged main 'fix/*'`, `--contains HEAD 'fix/*'`, `--points-at HEAD x`,
+  `--sort -committerdate 'fix/*'`, `--list 'f*' 'g*'`), whose pattern reads as a new branch's name as
+  `git branch -a <pattern>` already did; and a `git branch` listing with more than eight
+  options when a value is counted with its option. The 512-character guard also refuses a `git-`, `gh-` or
+  `make-` word with 512 characters after it in its segment (`cat gh-pages-<512 characters>`).
+- **Still open** (each allowed for the reviewer today, beside round 4's list, which stands):
+  - ANSI-C escapes and variable indirection of the command word: `$'\x67it' push`, `x=git; $x push`;
+  - a git alias from a file: `git -c include.path=<file>`, and `GIT_CONFIG_GLOBAL=` or `GIT_CONFIG_SYSTEM=`
+    naming a file that defines an alias (each needs a file the reviewer writes);
+  - git commands that write files into the working tree: `git format-patch`, `git diff --output=<file>`,
+    `git archive -o <file>`, `git bundle create`;
+  - plain shell writes: a redirect, `sed -i`, `cp`, which `reviewerReason` leaves to the prompt;
+  - `git credential-store store` and `erase`, the helper run by its own name;
+  - gh: `gh agent-task create` (gh 2.106, preview) and `gh codespace stop|ssh|cp|rebuild`;
   - a program the reviewer writes and runs, as before.
