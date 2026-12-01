@@ -22,7 +22,9 @@ name: VM tools
 # those pins: no trusted cosign or GitHub token exists there yet. This job is what makes a pin authentic. It
 # downloads each pinned asset and checks it against its publisher's signature with tools that do not
 # come from the release under test, then checks the pin equals the asset's digest (ADR 0017, "Verifying
-# gh and cosign"). It runs on every pull request, so it can be a required status check without leaving
+# gh and cosign"). otelcol-contrib's pins are checked the same way, against the release workflow's keyless
+# signature (issue #791: a pin that was the digest of the archive's .sha256 file failed every VM's
+# provisioning, and nothing caught it). The job keeps its name, a status check's. It runs on every pull request, so it can be a required status check without leaving
 # other PRs waiting for it; until main's ruleset requires it, merge a change to the pins only when it is
 # green. The weekly run catches a release asset replaced under a tag already pinned, which Renovate
 # never reports: it fails here as a pin that no longer matches.
@@ -265,6 +267,8 @@ jobs:
           cosign_version="${REPLY}"
           param ghVersion "${version}" "a release tag like v1.2.3"
           gh_version="${REPLY}"
+          param otelcolContribVersion "${version}" "a release tag like v1.2.3"
+          otelcol_version="${REPLY}"
           cosign version
           gh --version
           yq --version
@@ -305,6 +309,23 @@ jobs:
               check_pin "${dir}/${name}" "ghSha256${Arch}"
             else
               echo "::error file=dev/lima.yaml::gh ${gh_version}: ${name} has no valid build attestation from cli/cli's release workflow at commit ${gh_commit} (ghSha256${Arch})"
+              failed=1
+            fi
+
+            # otelcol-contrib (issue #791): the pin is the archive's digest, never that of the release's
+            # <archive>.sha256 file, which is what a wrong pin was. Checked against the keyless signature
+            # provisioning checks, from the release workflow at the pinned tag.
+            name="otelcol-contrib_${otelcol_version#v}_linux_${arch}.tar.gz"
+            base="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/${otelcol_version}"
+            curl -fsSL --retry 3 -o "${dir}/${name}" "${base}/${name}"
+            curl -fsSL --retry 3 -o "${dir}/${name}.sigstore.json" "${base}/${name}.sigstore.json"
+            if cosign verify-blob --bundle "${dir}/${name}.sigstore.json" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/${otelcol_version}" \
+              "${dir}/${name}"; then
+              check_pin "${dir}/${name}" "otelcolContribSha256${Arch}"
+            else
+              echo "::error file=dev/lima.yaml::otelcol-contrib ${otelcol_version}: ${name} is not signed by the release workflow of open-telemetry/opentelemetry-collector-releases (otelcolContribSha256${Arch})"
               failed=1
             fi
           done

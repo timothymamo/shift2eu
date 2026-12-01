@@ -89,6 +89,17 @@
       ],
     },
     {
+      // dev/lima.yaml pins otelcol-contrib by version and a SHA-256 per architecture (ADR 0053). Issue #791:
+      // the bump to v0.166.0 pinned the digests of the archives' .sha256 files instead of the archives', and
+      // every VM failed to provision. One PR for the version and both digests, with a note to compare them.
+      description: 'otelcol-contrib: dev/lima.yaml version and per-architecture digests together',
+      matchDepNames: ['open-telemetry/opentelemetry-collector-releases'],
+      groupName: 'otelcol-contrib',
+      prBodyNotes: [
+        '**Before merging:** the "VM tools" check must be green: it checks each archive against the release workflow\'s keyless signature and its pin. Every `digestVersion` in `dev/lima.yaml` must equal the new `otelcolContribVersion`. Compare each new digest with the digest GitHub lists for the `.tar.gz` archive asset, never the `.sha256` file\'s (issue #791): `gh api repos/open-telemetry/opentelemetry-collector-releases/releases/tags/<tag> --jq \'.assets[] | select(.name | test("^otelcol-contrib_.*_linux_(amd64|arm64)\\\\.tar\\\\.gz$")) | "\\(.name) \\(.digest)"\'`. The same digests change in each `dev/testdata/lima-invalid/*.yaml`, held equal to `dev/lima.yaml` by `test/devenv`.',
+      ],
+    },
+    {
       // The vm-tools workflow pins Lima by version and by the SHA-256 of its Linux tarball.
       description: 'Lima: vm-tools.yml version and digest together',
       matchDepNames: ['lima-vm/lima'],
