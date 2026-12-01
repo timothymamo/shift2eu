@@ -1016,7 +1016,11 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
   (`[^\s;&|()<>`'"\\{=$]*['"]?/`), so `"$(git --exec-path)"/git-push` and `"$GITDIR"/git-push` are read too.
   `git-log`, `git-diff` and `/usr/lib/git-core/git-log` stay allowed: their verbs are not in the list.
 - **The ref writers** (N2). The verbs add `subtree`, `send-pack`, `http-push` and `replay`, and
-  `credential approve|reject|store|erase` (`git credential fill` stays allowed).
+  `credential approve|reject|store|erase` (`git credential fill` stays allowed). Of these only `approve`
+  and `reject` are git commands, which hand a credential to the configured helper to store or erase;
+  `git credential store|erase` are not (`git credential` takes `fill`, `approve`, `reject` and
+  `capability`), and git refuses them, but they are refused too because an instruction naming them still
+  asks for a credential write.
 - **`git branch` reads its options as git does** (N3, R1). An option group is now one of:
   - a short option or group, or a long option with an `=` value, as before;
   - a long option whose value git takes from the next word, under any prefix git accepts for it:
@@ -1070,6 +1074,21 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
   - git commands that write files into the working tree: `git format-patch`, `git diff --output=<file>`,
     `git archive -o <file>`, `git bundle create`;
   - plain shell writes: a redirect, `sed -i`, `cp`, which `reviewerReason` leaves to the prompt;
-  - `git credential-store store` and `erase`, the helper run by its own name;
   - gh: `gh agent-task create` (gh 2.106, preview) and `gh codespace stop|ssh|cp|rebuild`;
   - a program the reviewer writes and runs, as before.
+- **Round 5b** (the audit of round 5, F1 to F4).
+  - **Fixed: git's credential helpers.** The verbs add `credential-store`, `credential-cache` and
+    `credential-cache--daemon`, so `git credential-store store|erase`, `git credential-cache exit` and
+    `/usr/lib/git-core/git-credential-store erase` (through round 5's `-` alternative) are refused. Every
+    use of a helper is refused, not only its writes: its one read, `get`, prints a stored credential, which
+    no review needs, and refusing the program whole is simpler than reading its action. This item leaves
+    the still-open list above.
+  - **The list-mode rows of round 5** (F1). The six `git branch --merged ... -D x`-style rows are refused
+    by git itself too: `--merged`, `--no-merged`, `--contains`, `--points-at` and `--list` put
+    `git branch` in list mode, where `-d`/`-D` print the usage and delete nothing. The rows stay. The form
+    that does write is a valued option whose value stands in the next word, `--sort <key>` or
+    `--format <fmt>`, before `-D x` or a new branch's name (`git branch --sort refname -D x`,
+    `git branch --format x newb`); round 5's reading of `--so…` and `--form…` with their value already
+    refuses it, and the round 5b rows pin it.
+  - **Abbreviated writes** (F4). `--tr…`, `--uns…`, `--edit` and `--set-upstream-t…` are refused by round
+    5's `--t…`, `--u…`, `--e…` and `--se…`; the round 5b rows pin them.
