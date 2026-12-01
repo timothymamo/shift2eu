@@ -22,10 +22,11 @@
 #    (ADR 0044) would fail open on its own. Before pi starts, the two installed files the refusal is made of
 #    are checked:
 #    - extensions/deny-env-printing.ts must be a non-empty regular file, and deny-env-printing.json a JSON
-#      object whose "patterns" is a non-empty array (checked with jq, which dev/lima.yaml installs);
+#      object whose "patterns" and "reviewerPatterns" are non-empty arrays and whose "reviewerReason" is a
+#      non-empty string (checked with jq, which dev/lima.yaml installs; issue #777);
 #    - then node (from PATH, the one dev/lima.yaml pins, under the allow-listed environment below) imports
 #      the extension and requires a function as its default export, which is what pi calls, and compiles
-#      every pattern of the list with `new RegExp`, as the extension does. The VM's node (22.18 or later)
+#      every pattern of both arrays with `new RegExp`, as the extension does. The VM's node (22.18 or later)
 #      strips TypeScript types on import by default, so no flag is needed; the load is the one
 #      test/architecture/pienvdenyload_test.go's piNodeLoadScript makes.
 #    Anything else - node missing too - exits 1 with a message that names the file, and pi is not started.
@@ -345,18 +346,21 @@ if (typeof module.default !== "function") {
 }
 '
 
-# The list's patterns, compiled as the extension compiles them: each a string and a regular expression.
+# The list's patterns and the reviewer's, compiled as the extension compiles them: each a string and a regular
+# expression (issue #777: the extension fails closed on a broken reviewerPatterns, and pi would start anyway).
 compile_patterns='
 const { readFileSync } = await import("node:fs");
 const doc = JSON.parse(readFileSync(process.argv[1], "utf8"));
-if (!Array.isArray(doc.patterns) || doc.patterns.length === 0) {
-  process.exit(1);
-}
-for (const pattern of doc.patterns) {
-  if (typeof pattern !== "string") {
+for (const patterns of [doc.patterns, doc.reviewerPatterns]) {
+  if (!Array.isArray(patterns) || patterns.length === 0) {
     process.exit(1);
   }
-  new RegExp(pattern);
+  for (const pattern of patterns) {
+    if (typeof pattern !== "string") {
+      process.exit(1);
+    }
+    new RegExp(pattern);
+  }
 }
 '
 
@@ -364,15 +368,15 @@ for (const pattern of doc.patterns) {
 [ -s "${extension}" ] || refuse "${extension}" "is empty"
 [ -f "${list}" ] || refuse "${list}" "is missing or not a regular file"
 command -v jq >/dev/null 2>&1 || refuse "${list}" "cannot be checked: jq is not on PATH"
-jq -e 'type == "object" and (.patterns | type == "array" and length > 0)' "${list}" >/dev/null 2>&1 ||
-  refuse "${list}" "is not a JSON object with a non-empty patterns array"
+jq -e 'type == "object" and (.patterns | type == "array" and length > 0) and (.reviewerPatterns | type == "array" and length > 0) and (.reviewerReason | type == "string" and test("\\S"))' "${list}" >/dev/null 2>&1 ||
+  refuse "${list}" "is not a JSON object with non-empty patterns and reviewerPatterns arrays and a non-empty reviewerReason"
 
 node="$(command -v node)" ||
   refuse "${extension}" "cannot be loaded: node is not on PATH (re-provision the VM: dev/lima.yaml installs it)"
 allowlisted run "${node}" --input-type=module -e "${load_extension}" "${extension}" >/dev/null 2>&1 ||
   refuse "${extension}" "does not load in node with a function as its default export (make test runs TestPiEnvDenyExtensionLoads, which says why)"
 allowlisted run "${node}" --input-type=module -e "${compile_patterns}" "${list}" >/dev/null 2>&1 ||
-  refuse "${list}" "has a pattern node cannot compile as a regular expression"
+  refuse "${list}" "has a pattern or a reviewer pattern node cannot compile as a regular expression"
 
 pi="$(command -v pi)" || {
   echo "pi-tester: pi is not on PATH: re-provision the VM (dev/lima.yaml installs it)" >&2

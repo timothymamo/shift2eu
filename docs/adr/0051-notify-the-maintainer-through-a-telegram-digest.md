@@ -379,9 +379,9 @@ so each runs the verb whole, and neither agent refused them.
   by a `'` or `"` and a letter is refused: `\bsystemctl\b[^\n;&|]*[A-Za-z](\\[A-Za-z\n]|\$[{(]|`|["'][A-Za-z])`.
   It names no verb, so it reaches every split of all fourteen verbs, and of any verb systemctl adds.
 - **Claude Code, six rules.** Globs have no letter class, so Claude Code refuses a `systemctl` command
-  holding any backslash, `${`, `$(`, backtick, `"` or `'` after `systemctl` (`*systemctl*\\*`,
-  `*systemctl*${*`, `*systemctl*$(*`, ``*systemctl*`*``, `*systemctl*"*`, `*systemctl*'*`). The older
-  per-verb quote, backslash and substitution rules stay; these cover them.
+  holding any backslash, `${`, `$(`, backtick, `"` or `'` after `systemctl` (`*systemctl*\\\\*`, see round 3
+  below for that spelling, `*systemctl*${*`, `*systemctl*$(*`, ``*systemctl*`*``, `*systemctl*"*`,
+  `*systemctl*'*`). The older per-verb quote, backslash and substitution rules stay; these cover them.
 - **Accepted false refusals.** pi refuses a `systemctl` command with a letter glued to a quote, a backslash or
   a substitution anywhere in it (`systemctl --user status a"b"`, `systemctl --user cat x${u}`). Claude Code
   refuses every `systemctl` command that quotes, escapes or substitutes anything, and anything after it in
@@ -392,4 +392,29 @@ so each runs the verb whole, and neither agent refused them.
 - **Bounded.** The pattern has no group repeat. Measured in Node on 20,000 characters (2026-12-01), its
   worst input is repeated `systemctl ` at 36 ms (repeated `systemctl \` 32 ms, `systemctl ${` 29 ms,
   `systemctl $(` 28 ms); the slowest input of the whole list is still alternating quotes in the shared env
-  prefix patterns, 0.58 s, as before this change, bounded by the extension's 32 KB limit.
+  prefix patterns, 0.58 s, as before this change, bounded by the extension's 32 KB limit. Those figures were
+  taken at 20,000 characters; at the 32 KB limit the list took seconds, which round 3 below and
+  [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s round-3 amendment fix.
+
+## Amendment (2026-12-01, issue #777, round 3): Claude Code's rule escapes, and bounded `systemctl` tails
+
+- **Claude Code unescapes a rule twice** (the audit's M1, read from the installed Claude Code 2.1.333). The rule's
+  content is what lies between the first unescaped `(` after `Bash` and the final `)`. First the rule's own
+  escapes come off: `\(` is `(`, `\)` is `)` and `\\` is one backslash. Then the wildcard matcher reads `\*` as a
+  literal `*`, `\\` as a literal backslash and a backslash before any other character as a literal backslash;
+  `*` is the only wildcard, so `?` is a literal character. Round 2's `Bash(*systemctl*\\*)` (JSON), the content
+  `*systemctl*\*`, therefore refused only a literal `*` after `systemctl`, and `ed\it`, `ma\sk` and `en\able`
+  were refused by no rule. The rule is now `"Bash(*systemctl*\\\\\\\\*)"` in JSON, the content
+  `*systemctl*\\\\*`, which the first step turns into `*systemctl*\\*` and the second reads as a literal
+  backslash followed by the wildcard. The per-verb `*systemctl*\<verb>*` rules were right already: the first
+  step leaves `\e` alone, and the second reads it as a literal backslash before `e`. No other rule of the file
+  holds a `?`, an escaped parenthesis or a doubled backslash. `claudeBashRuleMatches` in
+  `test/architecture/claudesettings_test.go` models both steps, and `TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI`
+  pins it.
+- **pi's `systemctl` tails are bounded.** Every `systemctl` pattern read the rest of its command from each
+  `systemctl` on the line, which cost seconds at the extension's 32 KB limit on a line of repeated `systemctl `.
+  Each tail is now at most 512 characters (100 after a `>&`, `>|` or `&>`), and two patterns refuse a
+  `systemctl` followed by 512 characters of one segment (no `;`, `&` or `|`), or by 100 after such a redirect,
+  so every command the unbounded tails refused is still refused. Accepted false refusal: a `systemctl` command
+  that long. Measured at 32 KB, load average 38 on 8 CPUs: repeated `systemctl ` 56 to 80 ms and `systemctl ${`
+  62 to 72 ms across both lists (0.62 s and 0.55 s before); ADR 0044's round-3 amendment has the rest.

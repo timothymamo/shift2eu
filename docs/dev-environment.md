@@ -3597,16 +3597,22 @@ the same allow-listed environment and the same pi arguments
 ([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)),
 but for one variable: it sets `SHIFT2EU_PI_ROLE` to the role word, whatever the pane's environment held, and
 the installed refusal reads it once, at load. For `reviewer` the refusal also applies the list's
-`reviewerPatterns`: `git commit`, `push`, `reset`, `switch`, `checkout -b`, `tag`, `merge`, `rebase`,
-`stash`, `update-ref`, a branch delete and a config write; `gh pr` and `gh issue` `review`, `comment`,
-`merge`, `edit`, `close` (and `reopen`, `ready`, `create`, `delete`, `lock`, `unlock`, `transfer`); gh's
-label, release, workflow and run writes; `gh api` with a method other than `GET` (in any case) or with `-f`,
-`-F`, `--field`, `--raw-field` or `--input`; and `make vm-*`, `make deck*`, `make worktree` and
-`make agents-token` (issue #784, ADR 0044). Only the tester (exactly `tester`), and a pi started with no or an
-empty marker, keep the first list alone, since the tester commits its failing test; any other value gets the
-reviewer's list. It is a pattern refusal, defence in depth: a program the
+`reviewerPatterns`, and refuses with the list's `reviewerReason`: git's writes to the branch, the history, the
+working tree and the repository's configuration (`commit`, `push`, `reset`, `switch`, `checkout` in every form,
+`restore`, `clean`, `add`, `rm`, `mv`, `apply`, `pull`, `tag`, `merge`, `rebase`, `stash`, `update-ref`,
+`symbolic-ref`, a branch delete, a config write or a `-c alias.*`, `notes`, `replace`, `gc`, `reflog expire`,
+`filter-branch`, `submodule`, the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec); `gh pr`
+and `gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
+`lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
+workflow, run, alias and extension writes; `gh api` with a method other than `GET` (in any case) or with `-f`,
+`-F`, `--field`, `--raw-field` or `--input`; `make vm-*`, `make deck*`, `make worktree` and
+`make agents-token`; and a `git`, `gh` or `make` command with 512 characters in one segment (issue #784, ADR
+0044, whose amendments list it in full). A bash search for one of these strings (`grep -n "git push" x`) is
+refused too: the reviewer searches with pi's grep tool. Only the tester (exactly `tester`), and a pi started
+with no or an empty marker, keep the first list alone, since the tester commits its failing test; any other
+value gets the reviewer's list. It is a pattern refusal, defence in depth: a program the
 reviewer writes and runs gets past it, and its prompt still keeps it read-only. A list without
-`reviewerPatterns` fails to load, which refuses every bash call for both roles.
+`reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash call for both roles.
 Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that
 `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two files
 (`extensions/deny-env-printing.ts` and `deny-env-printing.json` in the same directory), outside every path
@@ -3640,9 +3646,9 @@ boundary against the VM user, who has sudo. The script:
   beside itself;
 - refuses to start pi, exiting 1 with a message naming the installed file, unless the installed
   `extensions/deny-env-printing.ts` is a non-empty file and the installed `deny-env-printing.json` is a
-  JSON object with a non-empty `patterns` array
-  (checked with `jq`), and unless node, found on `PATH`, imports the extension with a function as its
-  default export and compiles every pattern of the list with `new RegExp` (no node refuses too). A tester
+  JSON object with non-empty `patterns` and `reviewerPatterns` arrays and a non-empty `reviewerReason`
+  string (checked with `jq`), and unless node, found on `PATH`, imports the extension with a function as its
+  default export and compiles every pattern of both arrays with `new RegExp` (no node refuses too). A tester
   or reviewer pane that stops with `pi-tester: ... pi is not started` has a broken or missing refusal, or no
   node: fix what it names, never start pi by hand around it;
 - drops every argument that is exactly `--approve` or `-a`, printing one line

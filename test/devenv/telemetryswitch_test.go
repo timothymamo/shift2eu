@@ -2154,6 +2154,10 @@ var telemetryKeyFileSpacedRedirect = regexp.MustCompile(`^[0-9]*(>|>>|&>)$`)
 // telemetryShellIdentifier matches a word that can be a shell function's name.
 var telemetryShellIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// telemetryShellAssignmentWord matches a word bash reads as an assignment in front of a simple command: a name the
+// shell's own quoting has not touched, then `=` and any value (issue #777).
+var telemetryShellAssignmentWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
 // telemetryKeyFileReadProblems returns one message per line of a switch script that names the key file in any shape but
 // the two the switch itself uses (CLAUDE.md rule 3, PRD #646 decisions 2 and 5, issue #777): the switch asks whether the
 // file is there and does nothing more with it. The rule is structural, not a list of readers or of the shell's ways to
@@ -2245,6 +2249,12 @@ func telemetryAllExportOn(words []string) (string, bool) {
 func telemetryAllExportCommand(segment []string) (string, bool) {
 	at := 0
 	for at < len(segment) && telemetryKeyFileTestKeyword(segment[at]) {
+		at++
+	}
+
+	// Assignment words in front of the command (`FOO=1 set -a`) are the command's environment, not the command: the
+	// set after them still runs, and still turns allexport on (issue #777, the reviewer's finding 3).
+	for at < len(segment) && telemetryShellAssignmentWord.MatchString(segment[at]) {
 		at++
 	}
 

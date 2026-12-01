@@ -783,7 +783,9 @@ read-only remit lives in its prompt. After the merge the maintainer runs `make v
   writes and runs (a script, an interpreter's `-c`, a `gh` alias) gets past it, as it gets past the first
   list. The reviewer's prompt still keeps it read-only, and the App's token file stays readable to it, as
   ADR 0054 says; the list closes the plain instruction a pasted comment can carry.
-- **Messages name pi, not the tester** (issue #785). The wrapper's refusals end `pi is not started`, its
+- **Messages name pi, not the tester** (issue #785). The wrapper's refusals say `pi is not started` (most of
+  them end with it, and others, such as `pi-tester: PATH %s: pi is not started, because ...`, go on to say
+  why), its
   dropped-argument line says `pi never trusts the project`, and `make vm-pi-tester`'s VM output says
   `vm-pi-tester: installed the pi wrapper and env-printing refusal in <dir>`, which the Makefile's `grep -Fqx`
   checks; no message line of either script says "the tester" (`TestPiTesterMessagesNameNoRoleAlone`). The
@@ -816,7 +818,70 @@ writes a review never needs, a role marker that failed open and a read the list 
   spells one of these commands (`git log --grep "git tag"`). A review needs none of them.
 - **Still open, as before:** a program the reviewer writes and runs, an alias, and `git config --unset` or
   `--add` with one argument the value check cannot see.
-- **Bounded.** The group repeats stay at four. Measured in Node on 20,000 characters (2026-12-01), the
-  reviewer patterns' worst input is alternating quotes at 338 ms (132 ms before the quote-tolerant command
-  names), below the 0.58 s the shared env prefix patterns take on the same input; every other input stays
-  under 100 ms. The extension's 32 KB limit bounds them all.
+- **Bounded.** The group repeats stay at four. The figures this bullet first gave (20,000 characters, 338 ms
+  for the reviewer's patterns) understated the cost: at the extension's own 32 KB limit, both lists together
+  took 10 to 30 s on a command of separators. Round 3 below measures the 32 KB worst case and makes it linear.
+
+## Amendment (2026-12-01, issues #777 and #784, round 3): the lists are linear at 32 KB, wider, and self-describing
+
+The third review of the branch (the audit's M2, L1 and L2, the reviewer's findings 1, 2 and 4) found writes the
+reviewer's list still left, a wrapper check that did not cover the reviewer's list, a refusal text the list did
+not hold, and patterns that took seconds on a command of the length the extension still matches.
+
+- **Measured at the limit.** `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` runs every pattern of
+  both lists in Node, as the extension compiles them, over six commands of exactly 32 KB and bounds the total at
+  1000 ms per command. Before this round (Node 26, 2026-12-01): single quotes 20.0 s, `'"\` repeated 13.4 s,
+  `'g'` repeated 10.8 s, `systemctl ` repeated 0.62 s, `systemctl ${` repeated 0.55 s, `make ` repeated 0.13 s;
+  outside the test, `&` repeated 30.5 s and `"`, `;`, a backtick, `(` or `{` repeated 17 to 20 s. After it, on a
+  machine at load average 38 on 8 CPUs: 87 to 136 ms, 33 to 42 ms, 33 to 35 ms, 56 to 80 ms, 62 to 72 ms and 11 to
+  15 ms, and 49 to 121 ms for the separators outside the test.
+- **Why it was quadratic, and the fix.** Each pattern is tried from every position, and an attempt that starts at
+  a separator walked on to the end of the line:
+  - the command word's path prefix `(\S*/)?` read every following non-space character looking for a `/`. It is
+    now `([^\s;&|()<>`'"\\{]*/)?`: a path stops at a separator, a quote, a backslash or a brace, each of which
+    starts an attempt of its own, so every character is read by one attempt. A path holding a quote or a brace
+    (`/us'r'/bin/env`) is no longer read as one; the quote then starts an attempt of its own.
+  - a redirect's operator `[<>&|]*` read a run of `&` to its end. It is `[<>&|]{0,2}`, which still holds every
+    operator bash has (`&>>`, `<<<`, `>&`, `>|`).
+  - an assignment's value `=\S*` read on past quotes and braces. It is a run that stops there, then at most four
+    pieces of `{...}`, `'...'` or `"..."` each followed by such a run, so `FOO=${HOME} env`, `FOO="a b" env` and
+    `X=a'b c'd env` (which `\S*` missed) are read as one word, and each character is read once per attempt.
+  - the reviewer's patterns no longer start an attempt at a quote: their command word already takes the quotes
+    bash removes (`['"\\]*` before each letter), so `"git" push` still matches from the space or the start.
+  - a `systemctl` pattern reads the rest of its command, `[^\n;&|]*`, from every `systemctl` on the line. Each
+    of those tails is now `{0,512}` (the chunks after a `>&`, `>|` or `&>` in the verb pattern `{0,100}`, since
+    RE2 refuses nested repeats past 1000), and two new patterns refuse a `systemctl` followed by 512 characters
+    with no `;`, `&` or `|` (`\bsystemctl\b[^;&|]{512}`), or by a chunk of 100 after a redirect, whole: every
+    command a bounded tail misses is one of these, so no command the unbounded patterns refused is allowed.
+  - the reviewer's `make` and `gh api` tails and the new `git fetch` refspec tail are `{0,512}` likewise, and a
+    reviewer pattern refuses a `git`, `gh` or `make` command with 512 characters of one segment after the word.
+  No group repeat exceeds eight, and every bounded class repeat (`{0,512}`, `{512}`, `{0,100}`, `{100}`,
+  `{0,2}`) is a class's, which `TestPiEnvDenyListPatternsCannotBacktrackWithoutBound` allows: a class repeat is
+  linear in its bound.
+- **The reviewer's list, wider** (the audit's M2, the reviewer's finding 2). It also refuses `gh pr|issue`
+  `update-branch`, `checkout`, `develop`, `pin`, `unpin` and `revert`; `gh alias` and `gh extension` (`ext`)
+  with `set`, `import`, `delete`, `install`, `upgrade` or `remove`; `git checkout` in every form, `restore`,
+  `clean`, `add`, `rm`, `mv`, `apply`, `pull`, `symbolic-ref`, `notes`, `gc`, `filter-branch`, `replace`,
+  `submodule`, `reflog expire|delete`, `worktree add|remove|prune|move|repair|lock|unlock`, `remote
+  add|set-url|remove|rm|rename|prune|set-head|set-branches`, a `-c alias.*` (or `--config-env=alias.*`) among
+  git's options, and `git fetch` with a `<src>:<dst>` refspec (a `:` not followed by `/`). `git worktree list`,
+  `git fetch origin`, `git fetch origin pull/N/head`, `git show <ref>:<path>` and the other reads stay allowed.
+- **The reviewer's reason is data** (the reviewer's finding 4). `.pi/deny-env-printing.json` holds
+  `reviewerReason` beside `reviewerPatterns`, and the extension gives it as the refusal's reason; the constant in
+  the extension is gone. A list whose `reviewerReason` is missing, blank or no string fails to load, which
+  refuses every bash call and names `reviewerReason`.
+- **The wrapper checks the reviewer's list** (the reviewer's finding 1). Its pre-start check requires
+  `reviewerPatterns` a non-empty array and `reviewerReason` a non-empty string (jq), and compiles every pattern of
+  both arrays in node, so a list the extension would fail to load stops pi before it starts.
+- **Accepted false refusals, added:** a search for a refused command string in bash (`grep -n "git push" <file>`,
+  `git log --grep "git tag"`): the quote before the word is no longer a start, but the space before it is, so the
+  pi grep tool is the way to search, as `reviewerReason` says; `git checkout <ref> -- <path>`, which writes the
+  working tree; `git notes show|list` and `git submodule status`; a `git fetch` of a URL with a port or an SSH
+  `host:path` URL; any `git`, `gh` or `make` command with 512 characters in one segment for the reviewer; and,
+  for both roles, a `systemctl` command with 512 characters in one segment, or 100 after a redirect.
+- **Still open:** a program the reviewer writes and runs, as before; more than four options before a git or gh
+  verb; and patterns outside the test's inputs that stay quadratic in a word repeated across the line, measured
+  at load average 38: `sudo ` repeated 0.75 to 1.55 s (the `sudo ... /etc/shift2eu` and `sudo ... shift2e`
+  patterns), `git ` repeated 0.37 to 1.25 s (`git ... credential fill`), `find -exec ` repeated 0.39 to 0.59 s.
+  Bounding them as the `systemctl` patterns are would refuse the tester's long `git` and `sudo` lines, so they
+  wait for a design of their own.

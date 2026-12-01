@@ -95,8 +95,12 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
 
 - **The reviewer's writes are refused by pattern** (issue #784). The wrapper sets `SHIFT2EU_PI_ROLE` to the
   role word, overriding the pane's value, and the installed extension applies `.pi/deny-env-printing.json`'s
-  `reviewerPatterns` for `reviewer` alone: git's commit, push, reset, switch and `checkout -b`, gh's pull
-  request and issue writes, `gh api` writes and `make vm-*`. The tester keeps its commit and push. This is a
+  `reviewerPatterns`, with its `reviewerReason`, for every marker value but an unset or empty one and exactly
+  `tester` (fail closed: `reviewer`, a misspelt role and an unknown one all get it). The list is the writes a
+  review never needs - git's writes to the branch, the history, the working tree and the repository's
+  configuration, gh's pull request, issue, alias and extension writes, `gh api` writes and the deck's and VM's
+  make steps - and [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s
+  amendments (rounds 1 to 3) list it in full. The tester keeps its commit and push. This is a
   pattern refusal, defence in depth beside the prompt: a program the reviewer writes can get past it, and the
   App token file stays readable to the reviewer as *Consequences* says. The details are in
   [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s amendment of the same

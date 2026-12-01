@@ -295,7 +295,7 @@
       "Bash(*systemctl*\"\"*)",
       "Bash(*systemctl*{,*)",
       "Bash(*systemctl*,}*)",
-      "Bash(*systemctl*\\*)",
+      "Bash(*systemctl*\\\\\\\\*)",
       "Bash(*systemctl*${*)",
       "Bash(*systemctl*$(*)",
       "Bash(*systemctl*`*)",
