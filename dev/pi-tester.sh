@@ -33,7 +33,8 @@
 #    pi (the release dev/lima.yaml pins; 1.6.1 and 1.7.0 rechecked 2026-11-28) has no option that makes a
 #    failed extension load fatal, so these checks are the ones that do it.
 # 2. Starts pi with an allow-listed environment: `env -i` and only the variables named below, each copied
-#    when the parent has it set, plus the marker SHIFT2EU_PI_TESTER=1, and the arguments
+#    when the parent has it set, plus the marker SHIFT2EU_PI_TESTER=1 and SHIFT2EU_PI_ROLE=<role word> (issue
+#    #784: the refusal adds the reviewer's list of writes for the reviewer), and the arguments
 #    `--no-approve --no-extensions --session-dir <HOME>/.pi/agent/sessions/--<P>--
 #    --extension <installed extensions/deny-env-printing.ts>
 #    --extension <HOME>/.pi/agent/extensions/dot-agent-deck --skill <working directory>/.claude/skills`
@@ -119,7 +120,7 @@ set -eu
 
 # refuse_path <why> stops the wrapper on a PATH that could find a command in the working directory.
 refuse_path() {
-  printf 'pi-tester: PATH %s: the tester is not started, because a command found on it could be one from the working directory, the unit folder (issue #662)\n' \
+  printf 'pi-tester: PATH %s: pi is not started, because a command found on it could be one from the working directory, the unit folder (issue #662)\n' \
     "$1" >&2
   exit 1
 }
@@ -152,10 +153,15 @@ installed=${0%/*}
 script=$0
 
 # The role this pane starts: the first argument, exactly tester or reviewer, as the deck's commands spell it (issue
-# #779). It changes nothing else: both roles get the same checks, environment and pi arguments. It is removed before
-# the arguments are read, so pi never sees it, and any other first word, or none, stops the wrapper before pi starts.
+# #779). Both roles get the same checks and pi arguments; the environment differs only in SHIFT2EU_PI_ROLE, which
+# the wrapper sets to the role word whatever the pane's environment holds, so the installed refusal adds the
+# reviewer's list of git and gh writes for the reviewer alone (issue #784). The word is removed before the arguments
+# are read, so pi never sees it as an argument, and any other first word, or none, stops the wrapper before pi starts.
 case "${1-}" in
-tester | reviewer) shift ;;
+tester | reviewer)
+  role=$1
+  shift
+  ;;
 *)
   echo "pi-tester: the first argument names no role this wrapper starts: pass tester or reviewer first, as .dot-agent-deck.toml's commands do; pi is not started (issue #779)" >&2
   exit 1
@@ -187,7 +193,7 @@ for arg; do
   fi
   case "${arg}" in
   --approve | -a)
-    printf "pi-tester: argument %s dropped: the tester's pi never trusts the project, because a trusted .pi/settings.json can run commands the env-printing refusal does not see (shellCommandPrefix, packages, npmCommand) (issue #702)\n" \
+    printf "pi-tester: argument %s dropped: pi never trusts the project, because a trusted .pi/settings.json can run commands the env-printing refusal does not see (shellCommandPrefix, packages, npmCommand) (issue #702)\n" \
       "${arg}" >&2
     ;;
   --session-dir | --session-dir=*)
@@ -210,7 +216,7 @@ done
 case "${HOME:-}" in
 /*) ;;
 *)
-  echo "pi-tester: HOME is not an absolute path, so the deck's pi extension cannot be found: the tester is not started (issue #702)" >&2
+  echo "pi-tester: HOME is not an absolute path, so the deck's pi extension cannot be found: pi is not started (issue #702)" >&2
   exit 1
   ;;
 esac
@@ -218,7 +224,7 @@ deck=${HOME}/.pi/agent/extensions/dot-agent-deck
 
 # refuse <file> <why> stops the wrapper before pi starts.
 refuse() {
-  printf 'pi-tester: %s %s: the tester is not started, because pi would run without the env-printing refusal (issue #662, docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)\n' \
+  printf 'pi-tester: %s %s: pi is not started, because pi would run without the env-printing refusal (issue #662, docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)\n' \
     "$1" "$2" >&2
   exit 1
 }
@@ -294,14 +300,17 @@ DOT_AGENT_DECK_INBOX_WATCHER_BACKOFF_MS
 #                         watcher's backoff.
 # Set by the wrapper itself, whatever the parent has:
 #   SHIFT2EU_PI_TESTER=1  the marker the VM's login profile reads to leave the agents' keys file unsourced.
+#   SHIFT2EU_PI_ROLE=<role>  the role word (tester or reviewer); the installed refusal applies the list's
+#                         reviewerPatterns when it is reviewer (issue #784). A value in the pane's environment
+#                         is never copied: env -i drops it and the wrapper sets its own.
 # Left out on purpose: GH_TOKEN and every other GitHub token variable; ANTHROPIC_API_KEY,
 # CLAUDE_CODE_OAUTH_TOKEN and every other agent's key; OTEL_* and DOT_AGENT_DECK_PI_TELEMETRY, because
 # OTEL_EXPORTER_OTLP_HEADERS carries the telemetry backend's API key (the pi panes export no telemetry
 # of pi's own); and no Go variable, since dev/lima.yaml sets none (Go's defaults under HOME apply).
 
 # allowlisted <run|exec> <command> [<argument>...] runs the command under `env -i` and the allow list alone.
-# Inside the function the positional parameters become: the NAME=value assignments, the marker, then the
-# command and its arguments, each unchanged.
+# Inside the function the positional parameters become: the NAME=value assignments, the marker and the role,
+# then the command and its arguments, each unchanged.
 allowlisted() {
   mode=$1
   shift
@@ -315,7 +324,7 @@ allowlisted() {
       set -- "$@" "${name}=${value}"
     fi
   done
-  set -- "$@" "SHIFT2EU_PI_TESTER=1"
+  set -- "$@" "SHIFT2EU_PI_TESTER=1" "SHIFT2EU_PI_ROLE=${role}"
   while [ "${count}" -gt 0 ]; do
     set -- "$@" "$1"
     shift
@@ -392,7 +401,7 @@ agent=${HOME}/.pi/agent
 
 # refuse_agent <why> stops the wrapper when pi's agent directory could be the unit folder's.
 refuse_agent() {
-  printf "pi-tester: pi's agent directory %s %s: the tester is not started, because pi trusts the settings and extensions it finds there (issue #702)\n" \
+  printf "pi-tester: pi's agent directory %s %s: pi is not started, because pi trusts the settings and extensions it finds there (issue #702)\n" \
     "${agent}" "$1" >&2
   exit 1
 }
@@ -417,7 +426,7 @@ sessions_root=${agent}/sessions
 
 # refuse_sessions <directory> <why> stops the wrapper when pi's session directory could be chosen by a branch.
 refuse_sessions() {
-  printf "pi-tester: pi's session directory %s %s: the tester is not started, because the wrapper pins it so that the unit folder cannot choose where pi writes its sessions (issue #717)\n" \
+  printf "pi-tester: pi's session directory %s %s: pi is not started, because the wrapper pins it so that the unit folder cannot choose where pi writes its sessions (issue #717)\n" \
     "$1" "$2" >&2
   exit 1
 }
@@ -447,7 +456,7 @@ done
 
 # refuse_deck <why> stops the wrapper when the deck's pi extension is not where the deck writes it.
 refuse_deck() {
-  printf "pi-tester: the deck's pi extension %s %s: the tester is not started, because without it the pane gets no task and its work-done is not delivered; run dot-agent-deck orchestrator setup, then restart the pane (issue #702)\n" \
+  printf "pi-tester: the deck's pi extension %s %s: pi is not started, because without it the pane gets no task and its work-done is not delivered; run dot-agent-deck orchestrator setup, then restart the pane (issue #702)\n" \
     "${deck}" "$1" >&2
   exit 1
 }

@@ -24,7 +24,10 @@
     "\\bsudo\\b[^\\n]*shift2e",
     "\\$\\{?HONEYCOMB",
     "\\botelcol[^\\n;&|]*[ \\t]print-config\\b",
-    "\\bsystemctl\\b[^\\n;&|]*((\\\\\\n|[<>]&|>\\||&>)[^\\n;&|]*){0,8}([ \\t\\n{,}`)]|\\$\\{[#!]?[A-Za-z0-9_@*]*(:?[-=+?]|//?[^/}\\n]*/))['\"\\\\$]*((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"{},\\\\$])",
+    "\\bsystemctl\\b[^\\n;&|]*((\\\\\\n|[<>]&|>\\||&>)[^\\n;&|]*){0,8}([ \\t\\n{,}`)'\"\\\\]|\\$\\{[#!]?[A-Za-z0-9_@*]*(:?[-=+?]|//?[^/}\\n]*/))(['\"\\\\]|\\$[@*!0-9]?){0,8}((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"{},\\\\$])",
+    "\\bsystemctl\\b[^;&|]*\\\\[^;&|\\\\]*([ \\t\\n{,}`)'\"\\\\]|\\$\\{[#!]?[A-Za-z0-9_@*]*(:?[-=+?]|//?[^/}\\n]*/))(['\"\\\\]|\\$[@*!0-9]?){0,8}((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"{},\\\\$])",
+    "\\bsystemctl\\b[^\\n;&|]*\\$\\([^()\\n]*([ \\t\\n{,}`)'\"\\\\]|\\$\\{[#!]?[A-Za-z0-9_@*]*(:?[-=+?]|//?[^/}\\n]*/))(['\"\\\\]|\\$[@*!0-9]?){0,8}((un)?set-environment|import-environment|edit|daemon-reload|daemon-reexec|link|enable|reenable|add-wants|add-requires|preset|preset-all|mask)($|[\\s;&|()<>`'\"{},\\\\$])",
+    "\\bsystemctl\\b[^\\n;&|]*(''|\"\"|\\{,|,\\})",
     "systemd/+user\\b",
     "environment\\.d\\b",
     "/run/+user/+[^/\\n;&|]*/+systemd\\b",
@@ -44,5 +47,11 @@
     "\\$\\{?[A-Za-z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)",
     "\\$\\{!",
     "\\bENVIRON\\b|os\\.environ|os\\.getenv|process\\.env|\\$ENV\\{|%ENV\\b|getenv\\(|\\bENV\\b|\\benviron\\b"
+  ],
+  "reviewerPatterns": [
+    "(^|[\\s;&|()`'\"{])(\\S*/)?git([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(commit|push|reset|switch|checkout[ \\t]+(-[A-Za-z]*[bB]|--orphan))($|[\\s;&|()<>`'\"])",
+    "(^|[\\s;&|()`'\"{])(\\S*/)?gh([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(pr|issue)([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(review|comment|merge|edit|close|reopen|ready|create|delete|lock|unlock|transfer)($|[\\s;&|()<>`'\"])",
+    "(^|[\\s;&|()`'\"{])(\\S*/)?gh([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+api\\b[^\\n;&|]*[ \\t]((-X[ \\t]*|--method([ \\t]+|=))['\"]?([^G'\"\\s]|G([^E]|$)|GE([^T]|$)|GET[^\\s'\"])|-[fF]|--field|--raw-field|--input)",
+    "(^|[\\s;&|()`'\"{])(\\S*/)?make[ \\t]([^\\n;&|]*[ \\t])?['\"]?vm-"
   ]
 }

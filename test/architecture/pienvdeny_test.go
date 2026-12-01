@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"strconv"
@@ -120,11 +121,33 @@ func TestPiEnvDenyListIsARefusalDocument(t *testing.T) {
 		t.Fatalf("%s: patterns is empty, so the extension refuses no command at all (issue #540)", piEnvDenyListPath)
 	}
 
-	for i, pattern := range list.Patterns {
-		if _, err := regexp.Compile(pattern); err != nil {
-			t.Errorf("%s: patterns[%d] = %q is no regular expression: %v", piEnvDenyListPath, i, pattern, err)
+	for _, entry := range piEnvDenyEntries(list) {
+		if _, err := regexp.Compile(entry.pattern); err != nil {
+			t.Errorf("%s: %s = %q is no regular expression: %v", piEnvDenyListPath, entry.name, entry.pattern, err)
 		}
 	}
+}
+
+// piEnvDenyEntry is one pattern of the list, named by the key and index it has there.
+type piEnvDenyEntry struct {
+	name    string
+	pattern string
+}
+
+// piEnvDenyEntries returns every pattern the extension compiles, the reviewer's list's among them (issue #784): a
+// check on the syntax or the cost of the patterns holds for both lists, since the extension runs both in Node.
+func piEnvDenyEntries(list piEnvDenyList) []piEnvDenyEntry {
+	entries := make([]piEnvDenyEntry, 0, len(list.Patterns)+len(list.ReviewerPatterns))
+
+	for i, pattern := range list.Patterns {
+		entries = append(entries, piEnvDenyEntry{name: fmt.Sprintf("patterns[%d]", i), pattern: pattern})
+	}
+
+	for i, pattern := range list.ReviewerPatterns {
+		entries = append(entries, piEnvDenyEntry{name: fmt.Sprintf("reviewerPatterns[%d]", i), pattern: pattern})
+	}
+
+	return entries
 }
 
 // TestPiEnvDenyListPatternsUseTheNarrowestSyntax keeps every pattern to the
@@ -157,10 +180,10 @@ func TestPiEnvDenyListPatternsUseTheNarrowestSyntax(t *testing.T) {
 		{name: "a POSIX character class, which JavaScript does not have", construct: "[[:"},
 	}
 
-	for i, pattern := range list.Patterns {
+	for _, entry := range piEnvDenyEntries(list) {
 		for _, bad := range forbidden {
-			if strings.Contains(pattern, bad.construct) {
-				t.Errorf("%s: patterns[%d] = %q holds %s (%q): pi matches with JavaScript's regular expressions, which read that construct differently from Go's RE2 or not at all, so the pattern refuses nothing while the tables below still pass (issue #540)", piEnvDenyListPath, i, pattern, bad.name, bad.construct)
+			if strings.Contains(entry.pattern, bad.construct) {
+				t.Errorf("%s: %s = %q holds %s (%q): pi matches with JavaScript's regular expressions, which read that construct differently from Go's RE2 or not at all, so the pattern refuses nothing while the tables below still pass (issue #540)", piEnvDenyListPath, entry.name, entry.pattern, bad.name, bad.construct)
 			}
 		}
 	}
@@ -192,9 +215,9 @@ func TestPiEnvDenyListPatternsCannotBacktrackWithoutBound(t *testing.T) {
 	// command's length times the bound, which a long but legal command survives.
 	const maxGroupRepeat = 8
 
-	for i, pattern := range list.Patterns {
-		if bad := piUnboundedGroupRepeats(pattern, maxGroupRepeat); len(bad) > 0 {
-			t.Errorf("%s: patterns[%d] repeats a group without a bound (%s): pi matches with JavaScript's backtracking engine, where an unbounded repeat around a group with an optional part (the shared command prefix's `-\\S*( \\S*)?`) costs exponential time on a command that almost matches, so a long legal command stalls pi instead of running; write each group repeat with a bound of at most %d, `){0,%d}` (issue #540)", piEnvDenyListPath, i, piQuotedFragments(bad), maxGroupRepeat, maxGroupRepeat)
+	for _, entry := range piEnvDenyEntries(list) {
+		if bad := piUnboundedGroupRepeats(entry.pattern, maxGroupRepeat); len(bad) > 0 {
+			t.Errorf("%s: %s repeats a group without a bound (%s): pi matches with JavaScript's backtracking engine, where an unbounded repeat around a group with an optional part (the shared command prefix's `-\\S*( \\S*)?`) costs exponential time on a command that almost matches, so a long legal command stalls pi instead of running; write each group repeat with a bound of at most %d, `){0,%d}` (issue #540)", piEnvDenyListPath, entry.name, piQuotedFragments(bad), maxGroupRepeat, maxGroupRepeat)
 		}
 	}
 }
