@@ -1128,6 +1128,109 @@ func TestKapsuleDedicatedInMilan(t *testing.T) {
 	}
 }
 
+// TestInstancesPOP2IsNotPricedInMilan pins issue #806: Scaleway's product
+// availability CSV of 2026-12-01 marks the POP2 range (POP2, POP2-HC, POP2-HM,
+// POP2-HN) "Not Available" in all three Milan zones, mil1 to mil3, while the
+// price data still prices every POP2 plan in it-mil-1 and SDK api/instance/v1
+// serves nothing but it-mil-1 there. The availability page says what Scaleway
+// sells, so it governs a plan's price regions where the two disagree (SOURCES.md,
+// *Instances*): the snapshot prices no POP2 plan in it-mil, so an estimate for
+// Milan reports the plan as not estimated instead of naming and pricing a plan
+// Scaleway does not sell there (ADR 0024, ADR 0027). The other regions of the
+// offering still price the range: the test pins that the plans exist too, since a
+// snapshot that dropped the range altogether would otherwise pass the Milan rule
+// by selling nothing.
+func TestInstancesPOP2IsNotPricedInMilan(t *testing.T) {
+	t.Parallel()
+
+	const (
+		instances = "Instances"
+		milan     = "it-mil"
+		// pop2Prefix matches the whole POP2 range: POP2-HC, POP2-HM and POP2-HN
+		// as well as the plain POP2 plans the snapshot sells today.
+		pop2Prefix = "POP2-"
+	)
+
+	// Instances is the snapshot's only compute.vm offering (pinned in
+	// TestComputeCategoriesSeparateVirtualMachinesFromBareMetal).
+	offering := offeringNamed(t, catalogOf(t), instances)
+
+	// Instances stay available in Milan: only the POP2 range is not sold there.
+	// Without this, an offering that lost it-mil altogether would report every
+	// plan unpriced, the new rule included.
+	if !offering.AvailableIn(milan) {
+		t.Fatalf("offering %s reports AvailableIn(%s) = false, want true: only the POP2 range is not sold there",
+			text.Quote(instances), text.Quote(milan))
+	}
+
+	var plans []string
+
+	for _, plan := range offering.Plans {
+		if strings.HasPrefix(plan.Name, pop2Prefix) {
+			plans = append(plans, plan.Name)
+		}
+	}
+
+	if len(plans) == 0 {
+		t.Fatalf("offering %s lists no plan named %s*, want the POP2 range: the test assumes the snapshot still sells it",
+			text.Quote(instances), text.Quote(pop2Prefix))
+	}
+
+	tests := []struct {
+		name       string
+		region     string
+		wantPriced bool
+		why        string
+	}{
+		{
+			name:       "Milan prices no POP2 plan",
+			region:     milan,
+			wantPriced: false,
+			why:        "the availability page marks the POP2 range Not Available in mil1, mil2 and mil3",
+		},
+		{
+			name:       "Paris prices every POP2 plan",
+			region:     "fr-par",
+			wantPriced: true,
+			why:        "the availability page marks the POP2 range Available in the Paris zones",
+		},
+		{
+			name:       "Amsterdam prices every POP2 plan",
+			region:     "nl-ams",
+			wantPriced: true,
+			why:        "the availability page marks the POP2 range Available in the Amsterdam zones",
+		},
+		{
+			name:       "Warsaw prices every POP2 plan",
+			region:     "pl-waw",
+			wantPriced: true,
+			why:        "the availability page marks the POP2 range Available in the Warsaw zones",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, plan := range plans {
+				amount, priced := offering.PlanPrice(plan, tc.region)
+
+				if priced != tc.wantPriced {
+					t.Errorf("offering %s plan %s: PlanPrice(%s) reports a price = %t, want %t: %s",
+						text.Quote(instances), text.Quote(plan), text.Quote(tc.region), priced, tc.wantPriced, tc.why)
+
+					continue
+				}
+
+				if priced && amount <= 0 {
+					t.Errorf("offering %s plan %s: PlanPrice(%s) = %s, want more than 0: a priced plan is never free",
+						text.Quote(instances), text.Quote(plan), text.Quote(tc.region), amount)
+				}
+			}
+		})
+	}
+}
+
 // planNames returns the names of o's plans, sorted, so that two offerings' plan
 // names can be compared as sets: the snapshot's plan order says nothing about
 // whether the two sell the same worker nodes.
