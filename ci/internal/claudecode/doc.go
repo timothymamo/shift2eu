@@ -32,8 +32,9 @@
 // *PermissionModeError of fixed words, never a byte of the line. The stop is a
 // backstop, not a barrier: it is asynchronous, so a later line's refusal may
 // come after tool calls ran. The refusal names a key named twice or in another
-// case after the init element as a key named twice, and before it as a second
-// init line (issue #616). The audit's judgement runs the same ModeCheck over
+// case, in any element before, at or after the init element, as the one class
+// "a key named twice or in another case", and only two separate init elements
+// as "two init lines" (issue #616). The audit's judgement runs the same ModeCheck over
 // the preflight's transcript through ModeCheck.Stream, which cuts a line over
 // the launcher's cap on a line as the launcher does.
 //

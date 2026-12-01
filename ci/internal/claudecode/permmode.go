@@ -15,7 +15,7 @@ type PermissionModeError struct {
 	Expected string
 	// Reported is one of knownPermissionModes as the element names it, or one
 	// of the classes ReportMissing, ReportNotAString, ReportOtherMode,
-	// ReportTwice and ReportKeyTwice.
+	// ReportTwice and ReportKeyFolded.
 	Reported string
 }
 
@@ -36,16 +36,13 @@ const (
 	// ReportOtherMode is a string that is none of knownPermissionModes,
 	// compared exactly, case and all.
 	ReportOtherMode = "another mode"
-	// ReportTwice is a second init element, or an element before the init
-	// element that names type, subtype or permissionMode twice or in another
-	// case: such an element may be the init element itself, and encoding/json
-	// would read its key case-insensitively and keep the last one.
+	// ReportTwice is a second, separate init element, and nothing else.
 	ReportTwice = "two init lines"
-	// ReportKeyTwice is an element after the init element that names type,
-	// subtype or permissionMode twice or in another case (issue #616): no
-	// second init line, but a key whose last copy could read as another
-	// element.
-	ReportKeyTwice = "a key named twice"
+	// ReportKeyFolded is an element, before, at or after the init element,
+	// that names type, subtype or permissionMode twice or in another case
+	// (issue #616): encoding/json would read such a key case-insensitively and
+	// keep its last copy, so the element could read as another one.
+	ReportKeyFolded = "a key named twice or in another case"
 )
 
 // knownPermissionModes are the modes a report names as they are: Claude
@@ -60,8 +57,7 @@ var knownPermissionModes = []string{"default", "acceptEdits", "plan", "dontAsk",
 // way. It refuses, at the line that decides it: an init element whose
 // permissionMode is not exactly the expected one, a second init element, an
 // element that names type, subtype or permissionMode twice or in another case
-// (before the init element a second init line, after it a key named twice),
-// and an element other than a system one before any init element - the
+// (ReportKeyFolded, wherever the element stands), and an element other than a system one before any init element - the
 // session's turn has started under a mode nobody reported. A line that is not
 // a JSON object is skipped: it is no element, and no tool call.
 type ModeCheck struct {
@@ -91,10 +87,8 @@ func (m *ModeCheck) Line(line []byte) bool {
 	keys, ok := initKeys(line)
 
 	switch {
-	case !ok && m.seenInit:
-		m.refused = ReportKeyTwice
 	case !ok:
-		m.refused = ReportTwice
+		m.refused = ReportKeyFolded
 	case keys.elementType == "system" && keys.subtype == "init":
 		if m.seenInit {
 			m.refused = ReportTwice

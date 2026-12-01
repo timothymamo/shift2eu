@@ -2316,16 +2316,16 @@ of milestone 2), and the constraints PR 5 must keep:
     children (the runner VM is discarded after the job). A refusal at the init element lands, in
     practice, before the first model turn: 2.1.332 prints that element before its first API request,
     and an API round trip is slower than the pipe read and the kill. That is a race, not a guarantee,
-    and a later refusal (`two init lines`, or `a key named twice`: `type`, `subtype` or
-    `permissionMode` named twice or in another case in an element after the init element, a class of
-    its own since issue #616) comes after tool calls may already have run. The fail-closed gate stays the CLI's own permission
+    and a later refusal (`two init lines`, or `a key named twice or in another case` in an element
+    after the init element) comes after tool calls may already have run. The fail-closed gate stays the CLI's own permission
     layer, the sandbox and the preflight's probes and judge. The
     error wraps `ErrModel` and a `*claudecode.PermissionModeError` whose text is fixed words: `the
     session's permission mode is not the one asked for: expected default, reported <X>`, `<X>` one of
     the CLI's modes (`default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions`, `auto`) as it is,
-    or a class, `missing`, `not a string`, `another mode`, `two init lines` (a second init element, or
-    a key named twice or in another case before the init element, which may be the init element itself)
-    or `a key named twice` (issue #616); never a byte of the line.
+    or a class, `missing`, `not a string`, `another mode`, `two init lines` (two separate init elements,
+    nothing else) or `a key named twice or in another case` (`type`, `subtype` or `permissionMode`
+    named twice or in another case in any element, before, at or after the init element, issue #616);
+    never a byte of the line.
     The preflight's and the audit's steps keep that error through their wrapping, and the run prints
     `refused: ` and the sentence, exit 1. The judge runs the same check over the preflight's transcript
     (`Judgement.PermissionMode`), so it fails closed on its own; its verdict holds the same sentence.
@@ -2333,7 +2333,8 @@ of milestone 2), and the constraints PR 5 must keep:
     cuts a line longer than the launcher's cap on a line (4 MiB) as the launcher does, so such a line
     before the init element is `missing` there too; and a session whose mode is refused is judged on
     all the same, its verdict naming the mode's sentence first and then every probe that did not fail.
-    The reviewer passes no mode and reads one JSON result, so its launch is unchanged. Runbook step 10
+    Every key-folding refusal, in any element, is the one class `a key named twice or in another
+    case`; `two init lines` is only a stream holding two separate init elements. The reviewer passes no mode and reads one JSON result, so its launch is unchanged. Runbook step 10
     names the line and its remedy: a CLI bump changed the resolver; re-read it in the new version.
 
 #### The runner's user-namespace restriction

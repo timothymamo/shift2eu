@@ -3180,18 +3180,18 @@ The model job's errors that point here are titled `Audit model`. What each means
   reported another permission mode than the launch's `--permission-mode default`, and the run was
   stopped at that line (ADR 0040, issue #592). The stop is a backstop, not a barrier: a refusal at the
   first init element comes, in practice, before the model's first turn; any other (`two init lines`,
-  `a key named twice`) may come after the run made calls. `<X>` is one of Claude Code's
+  `a key named twice or in another case`) may come after the run made calls. `<X>` is one of Claude Code's
   own modes (`dontAsk`, `plan`, `auto`, `acceptEdits`, `bypassPermissions`) or a class: `missing` (no
   init element before the session's turn or the run's end, one without `permissionMode`, or a line
   over 4 MiB before it), `not a string`, `another mode` (a string Claude Code does not name, compared
-  case and all), `two init lines` (a second init element, or `type`, `subtype` or `permissionMode`
-  named twice or in another case before the init element) or `a key named twice` (one of those keys
-  named twice or in another case in an element after the init element, issue #616). The preflight's
+  case and all), `two init lines` (two separate init elements, nothing else) or `a key named twice or
+  in another case` (`type`, `subtype` or `permissionMode` named twice or in another case in any
+  element, before, at or after the init element, issue #616). The preflight's
   verdict names the mode's sentence first and then every probe that did not fail. Almost always a Claude Code bump changed how it resolves the mode: read the new version's
   resolver for `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (ADR 0040's issue #592 amendment says what 2.1.332
   does), report it as an issue with the line and the CLI version pinned in `.github/claude-code.yaml`,
   and do not change the launch or the scrub in the workflow. For a refusal at the first init element,
-  nothing ran in practice, so nothing to rotate; for `two init lines`, `a key named twice`, or any refusal after the init
+  nothing ran in practice, so nothing to rotate; for `two init lines`, `a key named twice or in another case`, or any refusal after the init
   element, read the run's transcript for tool calls before concluding nothing leaked.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
