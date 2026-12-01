@@ -58,8 +58,8 @@ them: it is the agents App's installation token, which a job on the Mac mints an
 The VM has 4 CPUs, 16 GiB of memory and a 40 GiB disk (`dev/lima.yaml`), enough for all six roles to run
 `make check` at once; leave the Mac enough free memory to run it. `VM_CPUS`, `VM_MEMORY`, `VM_DISK` and
 `VM_SSH_PORT` set another size and a fixed SSH port when the VM is created
-([Several VMs on one host](#several-vms-on-one-host)), and `UBUNTU_MIRROR` another Ubuntu mirror
-([The Ubuntu mirror](#the-ubuntu-mirror)). `make vm-init` also turns on the workspace
+([Several VMs on one host](#several-vms-on-one-host)), and `UBUNTU_MIRROR` and `UBUNTU_SECURITY_MIRROR`
+other Ubuntu mirrors ([The Ubuntu mirror](#the-ubuntu-mirror)). `make vm-init` also turns on the workspace
 checkout's git hooks, which refuse commits and pushes to `main` (its `git` step runs
 `git -C <WORKSPACE_REPO> config core.hooksPath .githooks` inside the VM; the setting is kept in the
 workspace's `.git/config`, which the VM mounts). `make vm-up` runs on the Mac, from the host clone, and
@@ -492,26 +492,89 @@ make vm-create UBUNTU_MIRROR=http://nl.archive.ubuntu.com/ubuntu
 | Variable | Value | Passed to `limactl start` as |
 |---|---|---|
 | `UBUNTU_MIRROR` | An `http://` or `https://` URL with a host, of letters, digits and `.` `-` `/` `:` `_` `~` only | `--set=.param.ubuntuMirror="URL"` |
+| `UBUNTU_SECURITY_MIRROR` | The same | `--set=.param.ubuntuSecurityMirror="URL"` |
 
-Unset, it keeps the `ubuntuMirror` param's default in `dev/lima.yaml`, `http://archive.ubuntu.com/ubuntu`,
-and `limactl start` gets the same arguments as without it. Any other value (another scheme, no host, a query
-string, a space, a quote or a shell character) fails before `limactl` runs, naming `UBUNTU_MIRROR`.
+Unset, each keeps its param's default in `dev/lima.yaml` (`ubuntuMirror`: `http://archive.ubuntu.com/ubuntu`,
+`ubuntuSecurityMirror`: `http://security.ubuntu.com/ubuntu`), and `limactl start` gets the same arguments as
+without it. Any other value (another scheme, no host, a query string, a space, a quote or a shell character)
+fails before `limactl` runs, naming the variable.
 
-The provisioning rewrites only the archive URIs in the `URIs:` field of `ubuntu.sources` (its name in any case, and
-its continuation lines) to the mirror, before its first
-`apt-get update`; the security URIs (`security.ubuntu.com`) stay, so a mirror picked for speed never carries
-the security updates. With the default nothing is rewritten. With another mirror and no `ubuntu.sources` in
-the VM, the step fails with a message naming the file rather than fetching from an archive you did not ask
-for. It rewrites only `archive.ubuntu.com` URIs: if `ubuntu.sources` names something else (on arm64 it can
-be `ports.ubuntu.com/ubuntu-ports`), another mirror fails the provisioning with a message that prints the
-file's `URIs:` lines, and leaves the file unchanged. Then pick a mirror for what the file names, or edit the
-file by hand.
+The provisioning rewrites the archive URIs in the `URIs:` field of `ubuntu.sources` (its name in any case, and
+its continuation lines) to the mirror, before its first `apt-get update`. The security URIs
+(`security.ubuntu.com`) stay on Canonical's servers by default, so a mirror picked for speed never carries
+the security updates. When `security.ubuntu.com` itself is unreachable from the host's network (issue #790),
+`UBUNTU_SECURITY_MIRROR` moves the security URIs too. Country mirrors carry the `-security` suite, so one URL
+can serve both:
+
+```bash
+# Mac, host clone
+make vm-create UBUNTU_MIRROR=http://nl.archive.ubuntu.com/ubuntu UBUNTU_SECURITY_MIRROR=http://nl.archive.ubuntu.com/ubuntu
+```
+
+The trade-off: a country mirror can trail `security.ubuntu.com` by hours, so the VM gets a security fix that
+much later, and worse: Ubuntu's `InRelease` files carry no `Valid-Until`, so a mirror that stops updating
+withholds security fixes with no apt error at all. The archive's signatures still keep a mirror from
+injecting packages, but not from serving stale ones. Set it only when `security.ubuntu.com` cannot be
+reached, and once it can be again, recreate the VM without `UBUNTU_SECURITY_MIRROR` (`make vm-delete`, then
+`make vm-create`). Editing the security `URIs:` line of `ubuntu.sources` by hand does not last while the param
+is set: the next boot rewrites it to the mirror again. To keep the VM, first reset the param on the stopped
+instance (at its default the step rewrites no security URI, and puts none back either). `limactl edit`
+refuses a running instance, so stop it first:
+
+```bash
+# Mac, host clone
+make vm-stop
+```
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuSecurityMirror = "http://security.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+then edit the security `URIs:` line of `/etc/apt/sources.list.d/ubuntu.sources` inside the VM back to
+`http://security.ubuntu.com/ubuntu` (`sudo`).
+
+With both defaults nothing is rewritten, and a mirror at its default rewrites none of its URIs. With another
+mirror and no `ubuntu.sources` in the VM, the step fails with a message naming the file rather than fetching
+from a host you did not ask for. Each mirror rewrites only its own host's URIs (`UBUNTU_MIRROR` those of
+`archive.ubuntu.com`, `UBUNTU_SECURITY_MIRROR` those of `security.ubuntu.com`), and each mirror you set that
+finds no URI of its own, and none that already names it, fails the provisioning, whatever the other mirror
+found: if `ubuntu.sources` names something else (on arm64 it can be `ports.ubuntu.com/ubuntu-ports`), the
+step prints the file's `URIs:` lines and leaves the file unchanged. Then pick a mirror for what the file
+names, or edit the file by hand.
 
 It applies when the VM is created: limactl keeps the param in the instance, and the step runs again at every
-boot, idempotently, so the VM keeps the mirror it was created with. `make vm-up` on an existing VM warns
-that `UBUNTU_MIRROR` was ignored. To change the mirror of an existing VM, recreate it
-(`make vm-delete`, then `make vm-create UBUNTU_MIRROR=...`), or edit the `URIs:` lines of
-`/etc/apt/sources.list.d/ubuntu.sources` inside the VM by hand (`sudo`). If copying the rewrite back fails
+boot, idempotently, so the VM keeps the mirrors it was created with. `make vm-up` on an existing VM warns
+that `UBUNTU_MIRROR` or `UBUNTU_SECURITY_MIRROR` was ignored. To change the mirror of an existing VM, recreate it
+(`make vm-delete`, then `make vm-create UBUNTU_MIRROR=...`). A hand edit of the `URIs:` lines does not last
+while a mirror param is set: the next boot rewrites them again, and fails if they name another host. To keep
+the VM instead, reset the param on the stopped instance first, as for `UBUNTU_SECURITY_MIRROR` above:
+
+```bash
+# Mac, host clone
+make vm-stop
+```
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuMirror = "http://archive.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+and then edit the `URIs:` lines of `/etc/apt/sources.list.d/ubuntu.sources` inside the VM by hand (`sudo`).
+
+If both `UBUNTU_MIRROR` and `UBUNTU_SECURITY_MIRROR` were set, reset both params on the stopped instance,
+one `limactl edit` call each, then run `make vm-up` once, and then edit both `URIs:` lines back by hand:
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuMirror = "http://archive.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+limactl edit --tty=false --set '.param.ubuntuSecurityMirror = "http://security.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+If copying the rewrite back fails
 halfway, the step fails, `ubuntu.sources` may be truncated, and the rewritten file stays beside it as
 `ubuntu.sources.shift2eu-new`; copy it over `ubuntu.sources` by hand.
 
@@ -539,6 +602,9 @@ make vm-delete
 # Mac, host clone, once make vm-delete has succeeded (on a failure, stop here)
 make vm-create UBUNTU_MIRROR=http://nl.archive.ubuntu.com/ubuntu
 ```
+
+When it stopped on a fetch from `security.ubuntu.com` instead, add `UBUNTU_SECURITY_MIRROR` to that
+`make vm-create` (issue #790; [The Ubuntu mirror](#the-ubuntu-mirror) has its trade-off).
 
 ### Troubleshooting: a Broken instance
 

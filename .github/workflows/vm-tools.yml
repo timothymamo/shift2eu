@@ -22,10 +22,13 @@ name: VM tools
 # those pins: no trusted cosign or GitHub token exists there yet. This job is what makes a pin authentic. It
 # downloads each pinned asset and checks it against its publisher's signature with tools that do not
 # come from the release under test, then checks the pin equals the asset's digest (ADR 0017, "Verifying
-# gh and cosign"). It runs on every pull request, so it can be a required status check without leaving
-# other PRs waiting for it; until main's ruleset requires it, merge a change to the pins only when it is
-# green. The weekly run catches a release asset replaced under a tag already pinned, which Renovate
-# never reports: it fails here as a pin that no longer matches.
+# gh and cosign"). otelcol-contrib's pins are checked the same way, against the release workflow's keyless
+# signature (issue #791: a pin that was the digest of the archive's .sha256 file failed every VM's
+# provisioning, and nothing caught it). The job keeps its name, a status check's. It runs on every pull
+# request, so it can be a required status check without leaving other PRs waiting for it; until main's
+# ruleset requires it, merge a change to the pins only when it is green. The weekly run catches a release
+# asset replaced under a tag already pinned, which Renovate never reports: it fails here as a pin that no
+# longer matches.
 on:
   push:
     branches: [main]
@@ -48,7 +51,10 @@ jobs:
   validate-template:
     name: Validate the Lima template
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # A curl ends by its own error within --retry-max-time plus --max-time: the last attempt may start just
+    # before the retry budget runs out and then take a full --max-time. So the Lima download's 300 + 300 s =
+    # 10 min, plus 10 for the rest.
+    timeout-minutes: 20
     permissions:
       contents: read
       # gh attestation verify reads lima-vm/lima's attestations through the GitHub API with GITHUB_TOKEN.
@@ -78,7 +84,7 @@ jobs:
           fi
           gh --version
           name="lima-${LIMA_VERSION#v}-Linux-x86_64.tar.gz"
-          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${name}" \
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 300 --retry-max-time 300 -o "${RUNNER_TEMP}/${name}" \
             "https://github.com/lima-vm/lima/releases/download/${LIMA_VERSION}/${name}"
           # lima-vm/lima builds a release in release.yml on the push of its tag (a push to master runs
           # it too, but attests nothing), so the attestation's source ref is the tag and its source digest
@@ -213,7 +219,12 @@ jobs:
   verify-pins:
     name: Verify the gh and cosign pins
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A curl ends by its own error within --retry-max-time plus --max-time: the last attempt may start just
+    # before the retry budget runs out and then take a full --max-time. Its curls run in sequence, per
+    # architecture three assets at 300 + 300 s and two bundles at 60 + 60 s, so at most
+    # 2 x (3 x 600 + 2 x 120) = 4080 s = 68 min, plus 7 for the rest. The 75 minutes are a safety net for a
+    # stalled GitHub download, not a target: a normal run takes minutes.
+    timeout-minutes: 75
     permissions:
       contents: read
       # gh attestation verify reads cli/cli's attestations through the GitHub API with GITHUB_TOKEN.
@@ -265,6 +276,8 @@ jobs:
           cosign_version="${REPLY}"
           param ghVersion "${version}" "a release tag like v1.2.3"
           gh_version="${REPLY}"
+          param otelcolContribVersion "${version}" "a release tag like v1.2.3"
+          otelcol_version="${REPLY}"
           cosign version
           gh --version
           yq --version
@@ -284,8 +297,8 @@ jobs:
 
             asset="cosign-linux-${arch}"
             base="https://github.com/sigstore/cosign/releases/download/${cosign_version}"
-            curl -fsSL --retry 3 -o "${dir}/${asset}" "${base}/${asset}"
-            curl -fsSL --retry 3 -o "${dir}/${asset}.sigstore.json" "${base}/${asset}.sigstore.json"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 300 --retry-max-time 300 -o "${dir}/${asset}" "${base}/${asset}"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 60 --retry-max-time 60 -o "${dir}/${asset}.sigstore.json" "${base}/${asset}.sigstore.json"
             if cosign verify-blob --bundle "${dir}/${asset}.sigstore.json" \
               --certificate-identity keyless@projectsigstore.iam.gserviceaccount.com \
               --certificate-oidc-issuer https://accounts.google.com "${dir}/${asset}"; then
@@ -296,7 +309,7 @@ jobs:
             fi
 
             name="gh_${gh_version#v}_linux_${arch}.tar.gz"
-            curl -fsSL --retry 3 -o "${dir}/${name}" \
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 300 --retry-max-time 300 -o "${dir}/${name}" \
               "https://github.com/cli/cli/releases/download/${gh_version}/${name}"
             if gh attestation verify "${dir}/${name}" -R cli/cli \
               --signer-workflow cli/cli/.github/workflows/deployment.yml \
@@ -305,6 +318,23 @@ jobs:
               check_pin "${dir}/${name}" "ghSha256${Arch}"
             else
               echo "::error file=dev/lima.yaml::gh ${gh_version}: ${name} has no valid build attestation from cli/cli's release workflow at commit ${gh_commit} (ghSha256${Arch})"
+              failed=1
+            fi
+
+            # otelcol-contrib (issue #791): the pin is the archive's digest, never that of the release's
+            # <archive>.sha256 file, which is what a wrong pin was. Checked against the keyless signature
+            # provisioning checks, from the release workflow at the pinned tag.
+            name="otelcol-contrib_${otelcol_version#v}_linux_${arch}.tar.gz"
+            base="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/${otelcol_version}"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 300 --retry-max-time 300 -o "${dir}/${name}" "${base}/${name}"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 60 --retry-max-time 60 -o "${dir}/${name}.sigstore.json" "${base}/${name}.sigstore.json"
+            if cosign verify-blob --bundle "${dir}/${name}.sigstore.json" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/${otelcol_version}" \
+              "${dir}/${name}"; then
+              check_pin "${dir}/${name}" "otelcolContribSha256${Arch}"
+            else
+              echo "::error file=dev/lima.yaml::otelcol-contrib ${otelcol_version}: ${name} is not signed by the release workflow of open-telemetry/opentelemetry-collector-releases (otelcolContribSha256${Arch})"
               failed=1
             fi
           done

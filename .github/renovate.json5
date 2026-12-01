@@ -89,6 +89,17 @@
       ],
     },
     {
+      // dev/lima.yaml pins otelcol-contrib by version and a SHA-256 per architecture (ADR 0053). Issue #791:
+      // the bump to v0.166.0 pinned the digests of the archives' .sha256 files instead of the archives', and
+      // every VM failed to provision. One PR for the version and both digests, with a note to compare them.
+      description: 'otelcol-contrib: dev/lima.yaml version and per-architecture digests together',
+      matchDepNames: ['open-telemetry/opentelemetry-collector-releases'],
+      groupName: 'otelcol-contrib',
+      prBodyNotes: [
+        '**Before merging:** the "VM tools" check must be green: it checks each archive against the release workflow\'s keyless signature and its pin. Every `digestVersion` in `dev/lima.yaml` must equal the new `otelcolContribVersion`. Compare each new digest with the digest GitHub lists for the `.tar.gz` archive asset, never the `.sha256` file\'s (issue #791): `gh api repos/open-telemetry/opentelemetry-collector-releases/releases/tags/<tag> --jq \'.assets[] | select(.name | test("^otelcol-contrib_.*_linux_(amd64|arm64)\\\\.tar\\\\.gz$")) | "\\(.name) \\(.digest)"\'`. The same digests change in each `dev/testdata/lima-invalid/*.yaml`, held equal to `dev/lima.yaml` by `test/devenv`.',
+      ],
+    },
+    {
       // The vm-tools workflow pins Lima by version and by the SHA-256 of its Linux tarball.
       description: 'Lima: vm-tools.yml version and digest together',
       matchDepNames: ['lima-vm/lima'],
@@ -166,12 +177,21 @@
       // That is how a compromised release looks, so it gets a PR of its own that is never automerged.
       // Defence in depth only: the github-release-attachments datasource (Renovate 44) keeps the pinned
       // digest when the tag is unchanged, so it proposes no such PR today. What catches a replaced gh,
-      // cosign or Lima asset is the weekly run of .github/workflows/vm-tools.yml, which then fails on the
-      // pin. vm-tools.yml does not check shellcheck: CI's lint-shell job checks the amd64 digest on every
-      // push, and the arm64 one is checked only when the VM is provisioned. OpenTofu's pins are checked by
-      // the weekly run of .github/workflows/infra-tools.yml against the release's signed SHA256SUMS.
-      description: 'gh, cosign, Lima, shellcheck and OpenTofu: a release asset changed under an existing tag',
-      matchDepNames: ['cli/cli', 'sigstore/cosign', 'lima-vm/lima', 'koalaman/shellcheck', 'opentofu/opentofu'],
+      // cosign, Lima or otelcol-contrib asset is the weekly run of .github/workflows/vm-tools.yml, which then
+      // fails on the pin (issue #791). vm-tools.yml does not check shellcheck: CI's lint-shell job checks the
+      // amd64 digest on every push, and the arm64 one is checked only when the VM is provisioned. OpenTofu's
+      // pins are checked by the weekly run of .github/workflows/infra-tools.yml against the release's signed
+      // SHA256SUMS. The groupName stays as it was, without otelcol-contrib: Renovate derives the group's
+      // branch name from it, and a new name would leave a PR open on the old branch.
+      description: 'gh, cosign, Lima, otelcol-contrib, shellcheck and OpenTofu: a release asset changed under an existing tag',
+      matchDepNames: [
+        'cli/cli',
+        'sigstore/cosign',
+        'lima-vm/lima',
+        'open-telemetry/opentelemetry-collector-releases',
+        'koalaman/shellcheck',
+        'opentofu/opentofu',
+      ],
       matchUpdateTypes: ['digest'],
       groupName: 'replaced gh, cosign, Lima, shellcheck or OpenTofu release asset',
       addLabels: ['security-review'],
