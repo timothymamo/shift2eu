@@ -293,6 +293,8 @@ provision:
       # archive.ubuntu.com's own host included, and a line with none comes out byte for byte. An
       # http(s)://security.ubuntu.com/ubuntu URI becomes smirror the same way. Either is empty when its mirror is
       # the default, and an empty one rewrites nothing, so a default never downgrades an https URI to its http.
+      # Every mode reads the URIs: fields alone, never whether apt has the stanza enabled (an Enabled: no stanza
+      # counts too): cloud-init's ubuntu.sources has no disabled stanza.
       # mode=rewrite prints the file; mode=find exits 0 when the field holds a URI to rewrite; mode=check prints
       # the param of each set mirror that finds neither a URI of its own nor one that already names it (each on
       # its own, so a URI the other mirror rewrites stands in for nothing); mode=list prints the field's lines.
