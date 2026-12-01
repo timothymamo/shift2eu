@@ -529,8 +529,6 @@ var pinnedDepguardRules = []check.DepguardRule{
 		},
 		Allow: []string{
 			"github.com/timothymamo/shift2eu/internal/adapter/report/htmlreport$",
-			"github.com/timothymamo/shift2eu/internal/adapter/report/jsonreport$",
-			"github.com/timothymamo/shift2eu/internal/adapter/report/markdown$",
 			"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport$",
 			"github.com/timothymamo/shift2eu/internal/adapter/source/inventoryfile$",
 			"github.com/timothymamo/shift2eu/internal/adapter/target/ovhcloud$",

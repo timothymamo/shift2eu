@@ -35,7 +35,15 @@ import (
 const (
 	devtoolsEnv = "SHIFT2EU_DEVTOOLS_URL"
 	bundleEnv   = "SHIFT2EU_SITE_BUNDLE"
+	// referenceEnv names the released CLI a release's bundle is compared
+	// with (PRD #584 milestone 2): `make test-browser TEST_BROWSER_CLI=<path>`
+	// fills it in, and it is empty for a bundle the recipe built.
+	referenceEnv = "SHIFT2EU_REFERENCE_CLI"
 )
+
+// releaseTagPattern is the form of the version a release's bundle names in
+// manifest.json: the tag ci/sitebuild's -version takes.
+var releaseTagPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
 
 var (
 	// devtoolsURL is the DevTools address of the headless Chromium the
@@ -46,6 +54,9 @@ var (
 	devtoolsURL string
 	// bundleDir is the directory `make site` built the bundle into.
 	bundleDir string
+	// referenceCLI is the released CLI the page is compared with, empty when
+	// the parity tests build the checkout's own.
+	referenceCLI string
 )
 
 // TestMain fails, and never skips, when the harness is not configured: a smoke
@@ -55,8 +66,9 @@ var (
 func TestMain(m *testing.M) {
 	devtoolsURL = os.Getenv(devtoolsEnv)
 	bundleDir = os.Getenv(bundleEnv)
+	referenceCLI = os.Getenv(referenceEnv)
 
-	if message, ok := missingHarness(devtoolsURL, bundleDir); !ok {
+	if message, ok := missingHarness(devtoolsURL, bundleDir, referenceCLI); !ok {
 		fmt.Fprintln(os.Stderr, message)
 		os.Exit(1)
 	}
@@ -73,8 +85,9 @@ func TestMain(m *testing.M) {
 }
 
 // missingHarness reports why the harness cannot run, if it cannot: the two
-// variables and the bundle are what the smoke test needs.
-func missingHarness(devtools, bundle string) (string, bool) {
+// variables and the bundle are what the smoke test needs, and a release's
+// bundle the released CLI as well (referenceProblem).
+func missingHarness(devtools, bundle, reference string) (string, bool) {
 	if devtools == "" {
 		return fmt.Sprintf("%s is not set: this test does not start Chromium. `make test-browser` runs "+
 			"the containerised headless Chromium (pinned by digest, DevTools on 127.0.0.1) and passes its "+
@@ -86,12 +99,47 @@ func missingHarness(devtools, bundle string) (string, bool) {
 			"%s at it (a release points it at the attested bundle).", bundleEnv, bundleEnv), false
 	}
 
-	if _, err := os.Stat(filepath.Join(bundle, "manifest.json")); err != nil {
+	data, err := os.ReadFile(filepath.Join(bundle, "manifest.json"))
+	if err != nil {
 		return fmt.Sprintf("%s is %q, which holds no manifest.json: build the bundle with `make site`.",
 			bundleEnv, bundle), false
 	}
 
+	var m bundleManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return fmt.Sprintf("%s is %q, whose manifest.json does not decode: %v.", bundleEnv, bundle, err), false
+	}
+
+	return referenceProblem(m.Version, reference)
+}
+
+// referenceProblem reports why a bundle of the given manifest version cannot
+// be compared with the CLI the run was given, if it cannot (PRD #584 milestone
+// 2): a bundle that names a release tag is a release's, its module is stamped
+// with the release's version, commit and date, and only the released CLI
+// prints the same version line, so such a run needs it in referenceEnv. An
+// untagged bundle needs nothing: the checkout's CLI and the module both print
+// the development values.
+func referenceProblem(version, reference string) (string, bool) {
+	if releaseTagPattern.MatchString(version) && reference == "" {
+		return fmt.Sprintf("the bundle's manifest.json names the release %s, whose module is stamped with the "+
+			"release's version line, and %s is not set: the CLI of this checkout is no reference for it. "+
+			"Pass the released shift2eu binary with `make test-browser TEST_BROWSER_CLI=<path>`.",
+			version, referenceEnv), false
+	}
+
 	return "", true
+}
+
+// referenceOrBuilt returns the CLI the parity tests run: reference, the
+// released CLI, when there is one, without calling build; otherwise the CLI
+// build makes of this checkout.
+func referenceOrBuilt(reference string, build func() (string, error)) (string, error) {
+	if reference != "" {
+		return reference, nil
+	}
+
+	return build()
 }
 
 var (
@@ -682,26 +730,29 @@ var (
 	cliFailure error
 )
 
-// cliBinary builds the shift2eu CLI of this checkout and returns its path, for
-// the download parity test: the page's downloads are compared with the CLI's
-// own bytes, as PRD #297 words the criterion.
+// cliBinary returns the CLI the download parity test compares the page's
+// downloads with, byte for byte, as PRD #297 words the criterion: the released
+// CLI in referenceEnv for a release's bundle (PRD #584 milestone 2), or else
+// the shift2eu CLI of this checkout, built once.
 func cliBinary(t *testing.T) string {
 	t.Helper()
 
 	cliOnce.Do(func() {
-		// The CLI is built once for the whole test binary, so its directory
-		// outlives the first test that asked for it: TestMain removes it when the
-		// suite has run, so a run leaves no binary in the temporary directory.
-		dir, err := os.MkdirTemp("", "shift2eu-browser-cli-") //nolint:usetesting // the directory outlives the test that builds the CLI, and TestMain removes it
-		if err != nil {
-			cliFailure = fmt.Errorf("create a directory for the CLI: %w", err)
+		cliPath, cliFailure = referenceOrBuilt(referenceCLI, func() (string, error) {
+			// The CLI is built once for the whole test binary, so its directory
+			// outlives the first test that asked for it: TestMain removes it when
+			// the suite has run, so a run leaves no binary in the temporary
+			// directory.
+			dir, err := os.MkdirTemp("", "shift2eu-browser-cli-") //nolint:usetesting // the directory outlives the test that builds the CLI, and TestMain removes it
+			if err != nil {
+				return "", fmt.Errorf("create a directory for the CLI: %w", err)
+			}
 
-			return
-		}
+			cliDir = dir
+			binary := filepath.Join(dir, "shift2eu")
 
-		cliDir = dir
-		cliPath = filepath.Join(dir, "shift2eu")
-		cliFailure = buildCLI(repositoryRoot(t), cliPath)
+			return binary, buildCLI(repositoryRoot(t), binary)
+		})
 	})
 
 	if cliFailure != nil {

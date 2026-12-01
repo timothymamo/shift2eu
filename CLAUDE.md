@@ -19,7 +19,8 @@ monthly list price per resource, per workload and in total from the snapshots' d
 default, `--no-estimate` turns it off), groups resources by workload, notes blockers on related
 resources, and scopes a target to one region with `--region` (PRD #190, ADRs 0024 and 0026-0030, in
 `prds/done/`). The HTTP API (PRD #103) is retired (ADR 0037). A WebAssembly module,
-`cmd/shift2eu-web` (ADR 0035), runs the same assessment in the browser and renders it as HTML. The site's
+`cmd/shift2eu-web` (ADR 0035), runs the same assessment in the browser and renders it as HTML; the site offers the report as one
+download, the PDF `--format pdf` writes, made in the browser (PRD #584 milestone 2). The site's
 pages (`site/`) load it under a strict Content Security Policy, and `make site` (`ci/sitebuild`) assembles
 them into a reproducible bundle that a headless-browser smoke test (`test/browser`, `make test-browser`)
 drives (ADR 0036); the release builds, smoke-tests, attests and publishes the bundle, deploys it behind

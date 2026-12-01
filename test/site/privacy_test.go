@@ -30,6 +30,68 @@ func TestPrivacyPageNamesThePathsOutsideTheManifests(t *testing.T) {
 	}
 }
 
+// thePDFDownloadStatements are the claims the privacy page makes about the site's
+// one report download (PRD #584 milestone 2, Trust and privacy), each a key
+// phrase of the page's own text and why the page must say it: the download is a
+// PDF made in the browser, it sends nothing, the file holds no link, action,
+// script or form, some viewers make URL-shaped text clickable and only a click
+// follows it, and the PDF names the inventory's file name so a passed-on report
+// says what it was made from.
+var thePDFDownloadStatements = []struct{ name, phrase, reason string }{
+	{
+		name:   "the download is a PDF made in the browser",
+		phrase: "The report you download is a PDF made in your browser",
+		reason: "the site offers one report format, a PDF the module builds in the page from the inventory already there (PRD #584 milestone 2, ADR 0035)",
+	},
+	{
+		name:   "nothing is sent to make it",
+		phrase: "Nothing is sent to make it",
+		reason: "the PDF is built from the inventory already in the page, so the promise that nothing leaves the browser holds unchanged (PRD #584 milestone 2, Trust and privacy)",
+	},
+	{
+		name:   "the PDF holds no active content",
+		phrase: "The PDF holds no link, action, script or form",
+		reason: "the writer emits no /Annots, /URI, /Launch, /JavaScript or /AcroForm, so the page may promise the file carries nothing that runs or follows (PRD #584, ADR 0049)",
+	},
+	{
+		name:   "some viewers make URL-shaped text clickable",
+		phrase: "Some viewers make URL-shaped text clickable on their own",
+		reason: "the catalog snapshots' source URLs are printed as text, and a viewer may still link such text on its own, so the page names the one thing the PDF cannot control (PRD #584, ADR 0036)",
+	},
+	{
+		name:   "only a click follows such text",
+		phrase: "only a click on such text follows it",
+		reason: "the click is what makes a viewer's own link follow, so the page says nothing is followed by itself (PRD #584, ADR 0036)",
+	},
+	{
+		name:   "the PDF names the inventory's file name",
+		phrase: "The PDF names your inventory's file name",
+		reason: "the report is a document meant to be passed on, so it names the input it ties to (PRD #584 milestone 2, Trust and privacy, decided item 12)",
+	},
+}
+
+// TestPrivacyPageStatesThePDFDownload pins those statements on the built privacy
+// page, each as a key phrase of its text rather than a whole paragraph, so a
+// rewording of the prose around them keeps the check while a page that stops
+// saying one of them fails. White space is collapsed first, so the page may wrap
+// a sentence as it likes.
+func TestPrivacyPageStatesThePDFDownload(t *testing.T) {
+	t.Parallel()
+
+	text := collapseSpace(theBundle(t).html(t, privacyPageName).body(t).textContent())
+
+	for _, tc := range thePDFDownloadStatements {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if !strings.Contains(text, collapseSpace(tc.phrase)) {
+				t.Errorf("the privacy page does not read %q, want it to say that %s: %s",
+					tc.phrase, tc.name, tc.reason)
+			}
+		})
+	}
+}
+
 // aggregateRequestCounts is the sentence the privacy page must carry about what
 // the maintainer learns from the hosting provider (PRD #297 milestone 4, ADR
 // 0045): the site moves behind a Serverless Container whose configuration turns

@@ -1,8 +1,6 @@
 package pdfreport
 
-import (
-	"fmt"
-)
+import "fmt"
 
 // The escaper and the literal string form are unexported: only the writer uses
 // them, and no reporter port opens them. The black-box tests reach them through
@@ -16,6 +14,25 @@ var EscapeValue = escapeValue
 // Decimal is decimal, for the tests: the writer's form of a coordinate in
 // thousandths of a point, three decimal places and never a sign.
 var Decimal = decimal
+
+// PanicInLayout returns a reporter whose writer panics with value, so a
+// black-box test can put a layout panic in front of a report's public render
+// entry without an input that happens to reach one: the writer is the layout's
+// last step (Reporter.layout calls the reporter's own write field, inside
+// render's recovery), so Report and ReportComparison are entered and the whole
+// report laid out before the panic is raised. The test checks that the entry
+// recovers it and returns it as an error, which is what PRD #584's decision 10
+// requires.
+//
+// The writer is a field of the returned reporter alone, so no package state is
+// swapped: the tests that use such a reporter may run in parallel with every
+// other test of the package.
+func PanicInLayout(versionLine string, value any) *Reporter {
+	r := New(versionLine)
+	r.write = func([]*page) string { panic(value) }
+
+	return r
+}
 
 // TextWidth is textWidth, for the tests: the width of text in the font resource
 // fontName (F1, F2 or F3) at size points, in thousandths of a point, so a test
@@ -197,17 +214,9 @@ func FurnitureSize() int { return furnitureSize }
 func HeadingSize(level int) int { return headingSize(level) }
 
 // HeadingLeading is the leading a heading of level 1, 2 or 3 is drawn at, in
-// points (layout.go's sectionLeading, subLeading and blockLeading).
-func HeadingLeading(level int) int {
-	switch level {
-	case 1:
-		return sectionLeading
-	case 2:
-		return subLeading
-	default:
-		return blockLeading
-	}
-}
+// points (layout.go's sectionLeading, subLeading and blockLeading), as
+// draw.go's headingLeading gives it.
+func HeadingLeading(level int) int { return headingLeading(level) }
 
 // TableSize is the type size a table's cells, its header row included, are
 // drawn in, in points (layout.go's tableSize).

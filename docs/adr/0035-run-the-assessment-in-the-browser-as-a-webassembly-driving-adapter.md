@@ -303,3 +303,52 @@ site's downloads, keep both.
   Cost estimate's closing line ends with the list prices' region and date, what they exclude and the
   storage the estimates leave out. Every amount the fragment shows is a target's list price, so it is
   always in euros. This replaces the earlier amendment's "and the source's cost" in both places.
+
+## Amendment: the PDF download and the module's version stamp (PRD #584 milestone 2, 2026-11-28)
+
+*Amended 2026-11-28 (PRD #584, decided 2026-11-25):* the site's one download is the PDF report
+([ADR 0049](0049-write-the-pdf-report-with-a-standard-library-writer.md)), byte for byte what `shift2eu
+assess --format pdf` writes; the Markdown and JSON downloads are gone. The CLI keeps every format. Where
+the Decision above names the Markdown and JSON reports as what `internal/web` returns, `wire` constructs
+or the parity compares, read the PDF report.
+
+- **`internal/web`.** `Deps` drops `Markdown` and `JSON` and gains `PDF`; it keeps `HTML`. `Result` holds
+  `PDF`, the PDF's bytes, and `HTML`, the fragment. `Options` drops `SchemaVersion`, which only the JSON
+  download used, so the option-parity table has no schema-version row for the web adapter; every other row
+  is unchanged. With no web format taking a schema version, `web.Format`'s constructors drop their
+  `schemaVersion int` parameter: `NewReporter func() analysis.Reporter` and
+  `NewComparisonReporter func() analysis.ComparisonReporter`. `cli.Format` keeps its parameter, since the
+  CLI's JSON format uses it. One run still reads the inventory once and renders both formats from the same
+  assessment, each into its own buffer.
+- **`wire` constructs `pdfreport` and `htmlreport` only.** It wraps `pdfreport.New(web.Version())` and
+  `htmlreport.New()` in those constructors and no longer constructs `markdown` or `jsonreport`; its allow
+  list (`web-composition-root-wire`) no longer names them, and `test/architecture` pins that the `js/wasm`
+  dependency tree of `cmd/shift2eu-web` holds `pdfreport` and `htmlreport` and neither `markdown` nor
+  `jsonreport`, so the module stops carrying them. The version line comes through `web.Version()`, which
+  returns `version.String()`, rather than from `internal/version` directly: `wire`'s strict allow list does
+  not name `internal/version`, and `internal/web`, which already imports it, gives the one line the CLI's
+  composition root gives its PDF reporter, so the page's PDF names the same build without widening the
+  wiring's allow list.
+- **The glue hands the PDF over as bytes.** It copies the PDF into a `Uint8Array` (`js.CopyBytesToJS`)
+  instead of converting it to a JavaScript string, which would be safe for UTF-8 text but is no byte-exact
+  path for a file format. The answer's trust boundary is now `error` and `kind` (plain text), `pdf` (the
+  download's bytes, offered as one `application/pdf` blob and never inserted as HTML) and `html` (the only
+  markup). `test/site`'s exact glue allow list of constant names gains `Uint8Array` and loses
+  `schemaVersion`; nothing else changes in it. The PDF is 7-bit ASCII too (ADR 0049), but byte-exactness
+  does not rest on that, and a later compression would need no glue change.
+- **The module carries the release's version.** `ci/sitebuild` takes `-version`, `-commit` and `-date`,
+  given together or not at all, and stamps the module with the three `-X` flags `.goreleaser.yaml` sets in
+  `internal/version`: the tag without its `v`, the first 12 hex digits of the commit hash (the fixed cut
+  every release binary now carries, ADR 0015's amendment of 2026-11-28) and the commit's date in UTC,
+  RFC 3339. `release.yml`'s `site` job computes the commit as `git rev-parse HEAD | cut -c1-12` and the date
+  as `TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ`, both of which hold in its
+  depth-1 checkout, and passes them to `make site` through the step's `env:`. The values come from the tag
+  and its commit, never from the clock, so the bundle stays reproducible (ADR 0036). An untagged build
+  passes no `-X` and keeps the development values `shift2eu version` shows,
+  `shift2eu dev (commit none, built unknown)`, which is what the native parity and the browser test's own
+  reference CLI print too. The builder refuses a partial or malformed stamp.
+- **A layout panic is an error.** `pdfreport`'s public render entry recovers a panic of the layout (for
+  example `decimal`'s on a negative number) and returns it as an error (PRD #584, *Decided by the
+  maintainer (2026-11-28)*, 10). So the CLI's `--format pdf` fails with the error, and the web adapter
+  reports a reporter error (`KindInternal`), instead of either crashing; the glue's own recovery stays for
+  any other panic.

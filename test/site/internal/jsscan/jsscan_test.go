@@ -299,6 +299,10 @@ func TestScanRejectsEveryBannedApi(t *testing.T) {
 		{name: "json into the report", src: `insertReport(target, result.json);`, want: []string{"json"}},
 		{name: "markdown away from a Blob", src: `const copy = result.markdown;`, want: []string{"markdown"}},
 		{name: "json away from a Blob", src: `const copy = result.json;`, want: []string{"json"}},
+		// The page offers one download, the PDF (PRD #584, ADR 0035), so its bytes
+		// go only into the one Blob, never into the page.
+		{name: "pdf into the report", src: `insertReport(target, result.pdf);`, want: []string{"pdf"}},
+		{name: "pdf away from a Blob", src: `const copy = result.pdf;`, want: []string{"pdf"}},
 
 		// Trusted Types: one policy, of one fixed name.
 		{name: "two policies", src: `const a = trustedTypes.createPolicy("shift2eu-report", {}); const b = trustedTypes.createPolicy("shift2eu-report", {});`, want: []string{"createPolicy"}},
@@ -506,6 +510,11 @@ func TestScanConfinesTheExceptions(t *testing.T) {
 			want: []string{"markdown"},
 		},
 		{
+			name: "the insertion point taking the PDF's bytes",
+			src:  `function insertReport(target, pdf) { target.innerHTML = pdf; }`,
+			want: []string{"pdf"},
+		},
+		{
 			name: "a banned API inside the copy function",
 			src:  `function copyCommand(button) { fetch("/x"); navigator.clipboard.writeText(button.dataset.command); }`,
 			want: []string{"fetch"},
@@ -543,7 +552,7 @@ func TestScanConfinesTheExceptions(t *testing.T) {
 // on an <a download> it clicks, the unregister function's two service-worker
 // calls, the report's one insertion point, the module global read once, checked
 // and deleted, and the result's error shown only through textContent while
-// markdown and json go only to a Blob. The scan must accept it whole: this is
+// the PDF's bytes go only into a Blob. The scan must accept it whole: this is
 // what it means for the exceptions to be allowed in their named functions.
 const pageSkeleton = `const reportPolicy = trustedTypes.createPolicy("shift2eu-report", {
   createHTML: function (html) {
@@ -632,10 +641,9 @@ function showFailure(status, result) {
 `,
 		},
 		{
-			name: "markdown and json go to a Blob",
+			name: "pdf goes to a Blob",
 			src: `const policy = trustedTypes.createPolicy("shift2eu-report", { createHTML: function (html) { return html; } });
-const md = new Blob([result.markdown], { type: "text/markdown" });
-const raw = new Blob([result.json], { type: "application/json" });
+const pdf = new Blob([result.pdf], { type: "application/pdf" });
 `,
 		},
 		{

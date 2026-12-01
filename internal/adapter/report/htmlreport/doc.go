@@ -1,8 +1,8 @@
 // Package htmlreport renders an assessment, and a comparison of several
 // targets' assessments, as an HTML fragment: the report the site shows in its
 // page (PRD #297, docs/adr/0035). It implements the analysis.Reporter and
-// analysis.ComparisonReporter ports, beside the markdown and jsonreport
-// reporters, whose reports are the site's downloads.
+// analysis.ComparisonReporter ports, beside the pdfreport reporter, whose
+// report is the site's one download (PRD #584 milestone 2).
 //
 // # Layout
 //
@@ -20,7 +20,7 @@
 //     resources", "needs changes" or "blocked") and a monthly-estimate box;
 //     Resources, the Markdown table's columns, its Plan cell the plan's name
 //     alone and its Monthly estimate cell the amount or "not estimated" alone
-//     (issue #373, round 2, item 04: the detail stays in the downloads);
+//     (issue #373, round 2, item 04: the detail stays in the download);
 //     Required changes and Blockers, both in one box; Workloads, one box per
 //     workload (its h4 name, a bubble per fit showing its count, whose fit a
 //     screen reader reads, and its estimate in euros); and Cost estimate, the
@@ -33,7 +33,7 @@
 //     the EU), also in a
 //     comparison, under the first target section that shows one. The
 //     fragment names the source's cost
-//     nowhere (round 3, item 04): the Markdown and JSON reports keep it;
+//     nowhere (round 3, item 04): the Markdown, JSON and PDF reports keep it;
 //   - for a comparison, the title naming every target, the header line with
 //     one catalog link per target, then one h3 section per target holding its
 //     single-target sections, one level lower, its Summary boxes included

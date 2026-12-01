@@ -22,19 +22,24 @@ MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 # applied the same way: on creation only, as dev/lima.yaml's ubuntuMirror param. Empty keeps the param's
 # default, http://archive.ubuntu.com/ubuntu. vm-up refuses anything but an http:// or https:// URL with a host,
 # of letters, digits and '.', '-', '/', ':', '_', '~' (http://nl.archive.ubuntu.com/ubuntu).
+# UBUNTU_SECURITY_MIRROR (issue #790) is the opt-in mirror of the security updates, dev/lima.yaml's
+# ubuntuSecurityMirror param, read, checked and applied as UBUNTU_MIRROR is. Empty keeps the param's default,
+# http://security.ubuntu.com/ubuntu: UBUNTU_MIRROR alone never moves the security updates.
 VM_CPUS       ?=
 VM_MEMORY     ?=
 VM_DISK       ?=
 VM_SSH_PORT   ?=
 UBUNTU_MIRROR ?=
+UBUNTU_SECURITY_MIRROR ?=
 override VM_CPUS       := $(value VM_CPUS)
 override VM_MEMORY     := $(value VM_MEMORY)
 override VM_DISK       := $(value VM_DISK)
 override VM_SSH_PORT   := $(value VM_SSH_PORT)
 override UBUNTU_MIRROR := $(value UBUNTU_MIRROR)
-export VM_CPUS VM_MEMORY VM_DISK VM_SSH_PORT UBUNTU_MIRROR
+override UBUNTU_SECURITY_MIRROR := $(value UBUNTU_SECURITY_MIRROR)
+export VM_CPUS VM_MEMORY VM_DISK VM_SSH_PORT UBUNTU_MIRROR UBUNTU_SECURITY_MIRROR
 # The ones that are set, for vm-up's warning when the VM exists already.
-VM_RESOURCES_SET = $(strip $(if $(VM_CPUS),VM_CPUS) $(if $(VM_MEMORY),VM_MEMORY) $(if $(VM_DISK),VM_DISK) $(if $(VM_SSH_PORT),VM_SSH_PORT) $(if $(UBUNTU_MIRROR),UBUNTU_MIRROR))
+VM_RESOURCES_SET = $(strip $(if $(VM_CPUS),VM_CPUS) $(if $(VM_MEMORY),VM_MEMORY) $(if $(VM_DISK),VM_DISK) $(if $(VM_SSH_PORT),VM_SSH_PORT) $(if $(UBUNTU_MIRROR),UBUNTU_MIRROR) $(if $(UBUNTU_SECURITY_MIRROR),UBUNTU_SECURITY_MIRROR))
 
 # The Lima VM instance every vm-*, deck* and agents-token* target works on (issue #252). Read raw and exported
 # like the VM_* above, and for the same reason in this first block: make expands nothing in it, and the
@@ -82,6 +87,18 @@ SITE_VERSION ?=
 override SITE_VERSION := $(value SITE_VERSION)
 export SITE_VERSION
 
+# The commit and date make site stamps the module with when SITE_VERSION is set (PRD #584 milestone 2,
+# docs/adr/0035): the first 12 lowercase hexadecimal digits of the release commit's hash and its date in UTC,
+# RFC 3339, the values .goreleaser.yaml stamps the release's binaries with. Read raw and exported like
+# SITE_VERSION, for the same reason; the builder refuses a stamp that is partial or in any other form. They are
+# not the COMMIT and DATE below, which make build stamps a development binary with.
+SITE_COMMIT ?=
+override SITE_COMMIT := $(value SITE_COMMIT)
+export SITE_COMMIT
+SITE_DATE ?=
+override SITE_DATE := $(value SITE_DATE)
+export SITE_DATE
+
 # The unpacked bundle make test-browser smoke-tests instead of building one (PRD #297 milestone 3), empty by
 # default. Read raw and exported like SITE_VERSION, and for the same reason in this first block: a value given
 # on make's command line is otherwise a recursive variable make expands, so a $(shell ...) in it would run.
@@ -89,6 +106,12 @@ export SITE_VERSION
 TEST_BROWSER_BUNDLE ?=
 override TEST_BROWSER_BUNDLE := $(value TEST_BROWSER_BUNDLE)
 export TEST_BROWSER_BUNDLE
+
+# The released CLI make test-browser compares a tagged bundle's module with (PRD #584 milestone 2), empty by
+# default. Read raw and exported like TEST_BROWSER_BUNDLE, for the same reason.
+TEST_BROWSER_CLI ?=
+override TEST_BROWSER_CLI := $(value TEST_BROWSER_CLI)
+export TEST_BROWSER_CLI
 
 # The telemetry switch make deck-restart runs in the VM, read raw here and its origin kept: the rationale is the
 # block above DECK_TELEMETRY_SWITCH_RULE, next to deck-restart (issues #766 and #769).
@@ -482,12 +505,15 @@ build: ## Build the shift2eu binary into ./bin
 # bin/shift2eu-site_<version>.tar.gz, both git-ignored under /bin/. SITE_VERSION (read raw and exported in the
 # first block) is a release tag, vX.Y.Z, which the pages show and their links name, and which the builder
 # refuses in any other form; empty, the pages show internal/version's development value and link to main, as an
-# untagged build must, and the archive is named for dev. bin/site is removed first: the builder refuses a
-# directory that holds anything, so no stray file is ever bundled.
+# untagged build must, and the archive is named for dev. SITE_COMMIT and SITE_DATE (first block) are passed as
+# -commit and -date whenever each is set, and with SITE_VERSION the module is stamped with all three, as the
+# release's binaries are (PRD #584 milestone 2); the builder refuses a stamp that is not whole, so a commit or
+# date without the version fails rather than building a development bundle. bin/site is removed first: the
+# builder refuses a directory that holds anything, so no stray file is ever bundled.
 .PHONY: site
-site: ## Build the site's bundle into bin/site and its archive into bin/shift2eu-site_<version>.tar.gz (SITE_VERSION=vX.Y.Z for a release's)
+site: ## Build the site's bundle into bin/site and its archive into bin/shift2eu-site_<version>.tar.gz (SITE_VERSION=vX.Y.Z SITE_COMMIT=<12 hex> SITE_DATE=<RFC 3339 UTC> for a release's)
 	rm -rf bin/site
-	go run ./ci/sitebuild -out bin/site -archive "bin/shift2eu-site_$${SITE_VERSION:-dev}.tar.gz" $${SITE_VERSION:+-version "$$SITE_VERSION"}
+	go run ./ci/sitebuild -out bin/site -archive "bin/shift2eu-site_$${SITE_VERSION:-dev}.tar.gz" $${SITE_VERSION:+-version "$$SITE_VERSION"} $${SITE_COMMIT:+-commit "$$SITE_COMMIT"} $${SITE_DATE:+-date "$$SITE_DATE"}
 
 # The site's two programs (PRD #297 milestone 3): the deploy program and the live check that release.yml's
 # site-deploy and site-check jobs run, built here as its site-programs job builds them, static (cgo off) and
@@ -662,6 +688,13 @@ test-e2e: ## Build and run the binary end to end against testdata fixtures
 # expands the recipe, before anything runs: a value that names no directory holding manifest.json (what
 # ci/sitebuild writes), or that holds whitespace, a $ or a character make's wildcard reads (* ? [ \ ~), is
 # refused with $(error), one line on standard error naming the raw value, and exit status 2.
+#
+# TEST_BROWSER_CLI (PRD #584 milestone 2) names the released shift2eu binary the test compares a tagged
+# bundle's module with: a stamped module prints the release's version line, which this checkout's unstamped
+# CLI cannot, so test/browser refuses a tagged bundle without it. Read raw in the first block, it is resolved,
+# like the bundle, to an absolute path with its directory's symbolic links resolved (go test runs in the
+# package's directory, so a relative path would not reach it), refused with exit status 2 unless it names an
+# executable file, and handed to the test as SHIFT2EU_REFERENCE_CLI; empty, the test builds its own CLI.
 TEST_BROWSER_RM_DEADLINE ?= 30
 # test_browser_bundle_served is non-empty when TEST_BROWSER_BUNDLE is one word with no $ or wildcard character
 # and names a directory holding manifest.json.
@@ -688,6 +721,14 @@ test-browser: ## Build the site's bundle into a directory of this run's own, or 
 	else \
 		site="$$bundle_dir/site"; \
 		go run ./ci/sitebuild -out "$$site" -archive "$$bundle_dir/shift2eu-site.tar.gz" >/dev/null; \
+	fi; \
+	cli=; \
+	if [ -n "$$TEST_BROWSER_CLI" ]; then \
+		if [ ! -f "$$TEST_BROWSER_CLI" ] || [ ! -x "$$TEST_BROWSER_CLI" ]; then \
+			printf 'test-browser: TEST_BROWSER_CLI must name an executable file (the released shift2eu binary), not "%s"\n' "$$TEST_BROWSER_CLI" >&2; \
+			exit 2; \
+		fi; \
+		cli="$$(CDPATH= cd -- "$$(dirname -- "$$TEST_BROWSER_CLI")" && pwd -P)/$$(basename -- "$$TEST_BROWSER_CLI")"; \
 	fi; \
 	$(DOCKER) run -d --name "$$name" --network host --entrypoint /headless-shell/headless-shell \
 		$(HEADLESS_SHELL) --no-sandbox --use-gl=angle --use-angle=swiftshader \
@@ -722,7 +763,7 @@ test-browser: ## Build the site's bundle into a directory of this run's own, or 
 		fi; \
 		sleep 1; \
 	done; \
-	SHIFT2EU_DEVTOOLS_URL="$$devtools" SHIFT2EU_SITE_BUNDLE="$$site" \
+	SHIFT2EU_DEVTOOLS_URL="$$devtools" SHIFT2EU_SITE_BUNDLE="$$site" SHIFT2EU_REFERENCE_CLI="$$cli" \
 		go test -count=1 -timeout 20m -tags browser ./test/browser/
 
 # The site front's behaviour test (PRD #297 milestone 4, docs/adr/0045): test/sitefront, behind the sitefront
@@ -803,7 +844,7 @@ git-hooks: ## Enable .githooks, which refuse commits and pushes to main
 # (extensions.worktreeConfig) or an edited .githooks/ still leaves the hooks off, so the protection of main on
 # GitHub stays the real gate. vm-up never runs git on the Mac: git-hooks would set the host clone's, and running git in the
 # workspace from the Mac is what issue #227 forbids. Every limactl call of vm-up runs under $(VM_SHELL_ENV).
-# vm-up then checks VM_CPUS, VM_MEMORY, VM_DISK, VM_SSH_PORT and UBUNTU_MIRROR, then that WORKSPACE_REPO is a directory holding
+# vm-up then checks VM_CPUS, VM_MEMORY, VM_DISK, VM_SSH_PORT, UBUNTU_MIRROR and UBUNTU_SECURITY_MIRROR, then that WORKSPACE_REPO is a directory holding
 # .git, then that the workspace can be listed and holds nothing stray - the repository's name matched literally
 # (a case pattern with the name quoted), so a repository a.b never takes a stray axb for its own - then the
 # instance's status, all in one shell line with its limactl calls, so no make flag (-i, -k) can run limactl
@@ -885,7 +926,7 @@ LIMA_AUTOSTART_JOBS = lima_autostart=''; \
 
 vm-up vm-boot-install: export LIMA_LAUNCHDAEMONS_DIR := $(LIMA_LAUNCHDAEMONS_DIR)
 .PHONY: vm-up
-vm-up: ## Create or start the Lima VM with only this repository's workspace mounted (VM_CPUS, VM_MEMORY, VM_DISK, VM_SSH_PORT, UBUNTU_MIRROR on creation)
+vm-up: ## Create or start the Lima VM with only this repository's workspace mounted (VM_CPUS, VM_MEMORY, VM_DISK, VM_SSH_PORT, UBUNTU_MIRROR, UBUNTU_SECURITY_MIRROR on creation)
 	$(LIMA_INSTANCE_CHECK)
 	@LC_ALL=C; export LC_ALL; \
 	whole() { case "$$1" in ([1-9]*) case "$$1" in (*[!0-9]*) return 1;; esac;; (*) return 1;; esac; \
@@ -902,6 +943,9 @@ vm-up: ## Create or start the Lima VM with only this repository's workspace moun
 	[ -z "$$UBUNTU_MIRROR" ] || { case "$$UBUNTU_MIRROR" in (*[!A-Za-z0-9./:_~-]*) false;; \
 		(http://[A-Za-z0-9]* | https://[A-Za-z0-9]*) true;; (*) false;; esac; } || \
 		refuse UBUNTU_MIRROR "$$UBUNTU_MIRROR" "an http:// or https:// mirror URL with a host, of letters, digits and . - / : _ ~ only, such as http://nl.archive.ubuntu.com/ubuntu"; \
+	[ -z "$$UBUNTU_SECURITY_MIRROR" ] || { case "$$UBUNTU_SECURITY_MIRROR" in (*[!A-Za-z0-9./:_~-]*) false;; \
+		(http://[A-Za-z0-9]* | https://[A-Za-z0-9]*) true;; (*) false;; esac; } || \
+		refuse UBUNTU_SECURITY_MIRROR "$$UBUNTU_SECURITY_MIRROR" "an http:// or https:// mirror URL with a host, of letters, digits and . - / : _ ~ only, such as http://nl.archive.ubuntu.com/ubuntu"; \
 	if [ ! -d "$(HOST_WORKSPACE_REPO)" ] || [ ! -e "$(HOST_WORKSPACE_REPO)/.git" ]; then \
 		echo "vm-up: WORKSPACE_REPO=$(HOST_WORKSPACE_REPO) is no directory holding .git: set it to the repository's checkout in the workspace the VM mounts (docs/dev-environment.md, The host clone)" >&2; \
 		exit 1; \
@@ -965,7 +1009,8 @@ vm-up: ## Create or start the Lima VM with only this repository's workspace moun
 		$(VM_START_ENV) $(VM_SHELL_ENV) limactl start --name="$$LIMA_INSTANCE" --mount-only "$(HOST_WORKSPACE):w" --tty=false \
 			$${VM_CPUS:+--cpus="$$VM_CPUS"} $${VM_MEMORY:+--memory="$${VM_MEMORY%GiB}"} \
 			$${VM_DISK:+--disk="$${VM_DISK%GiB}"} $${VM_SSH_PORT:+--ssh-port="$$VM_SSH_PORT"} \
-			$${UBUNTU_MIRROR:+--set=".param.ubuntuMirror=\"$$UBUNTU_MIRROR\""} dev/lima.yaml; \
+			$${UBUNTU_MIRROR:+--set=".param.ubuntuMirror=\"$$UBUNTU_MIRROR\""} \
+			$${UBUNTU_SECURITY_MIRROR:+--set=".param.ubuntuSecurityMirror=\"$$UBUNTU_SECURITY_MIRROR\""} dev/lima.yaml; \
 	fi && $(VM_SHELL_ENV) limactl shell --workdir / "$$LIMA_INSTANCE" \
 		git -C "$(HOST_WORKSPACE_REPO)" config core.hooksPath .githooks
 

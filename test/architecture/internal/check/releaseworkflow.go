@@ -271,16 +271,31 @@ var shallowCheckoutStep = releaseStep{
 }
 
 // siteSteps are the site job's steps (PRD #297 milestone 3): the tag's commit,
-// Go without the Actions cache, make site with the tag as the bundle's version
-// through env:, the archive's sha256 as the job's output, and the archive as a
-// workflow artifact for the jobs of this run alone, kept a week: the deploy
-// and the live check read the published release, never this artifact.
+// Go without the Actions cache, the commit and date ci/sitebuild stamps the
+// module with (PRD #584 milestone 2, ADR 0035), make site with the tag as the
+// bundle's version and those two as the module's stamp through env:, the
+// archive's sha256 as the job's output, and the archive as a workflow artifact
+// for the jobs of this run alone, kept a week: the deploy and the live check
+// read the published release, never this artifact.
 var siteSteps = []releaseStep{
 	shallowCheckoutStep,
 	setupGoStep,
 	{
+		what: "the stamp of the module", name: "The commit and date the module is stamped with", id: "stamp",
+		run: strings.Join([]string{
+			`{`,
+			`  echo "commit=$(git rev-parse HEAD | cut -c1-12)"`,
+			`  echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"`,
+			`} >> "$GITHUB_OUTPUT"`,
+		}, "\n"),
+	},
+	{
 		what: "make site", name: "Build the site's bundle",
-		env: []string{"SITE_VERSION: ${{ github.ref_name }}"}, run: "make site",
+		env: []string{
+			"SITE_VERSION: ${{ github.ref_name }}",
+			"SITE_COMMIT: ${{ steps.stamp.outputs.commit }}",
+			"SITE_DATE: ${{ steps.stamp.outputs.date }}",
+		}, run: "make site",
 	},
 	{
 		what: "the bundle's digest", name: "The bundle's digest", id: "digest", env: []string{tagEnv},
@@ -301,11 +316,15 @@ var siteSteps = []releaseStep{
 	},
 }
 
-// siteBrowserSteps are the site-browser job's steps (PRD #297 milestone 3):
-// the repository and Go for make, the site job's artifact, its check against
-// that job's digest before it is unpacked into bin/release-bundle, and make
-// test-browser on exactly that directory, so the bundle the release attests
-// and publishes is the one smoke-tested, never one the recipe builds itself.
+// siteBrowserSteps are the site-browser job's steps (PRD #297 milestone 3,
+// PRD #584 milestone 2): the repository and Go for make, the site job's
+// artifact, its check against that job's digest before it is unpacked into
+// bin/release-bundle, the goreleaser job's archives, the linux/amd64 archive
+// checked against its own line of checksums.txt before its binary is unpacked
+// into bin/release-cli, and make test-browser on exactly that directory,
+// comparing the stamped module with the released CLI through env:, so the
+// bundle the release attests and publishes is the one smoke-tested and the
+// version line it prints is the one the release's own binary prints.
 var siteBrowserSteps = []releaseStep{
 	shallowCheckoutStep,
 	setupGoStep,
@@ -320,10 +339,36 @@ var siteBrowserSteps = []releaseStep{
 		}, "\n"),
 	},
 	{
+		what: "actions/download-artifact (the archives)", uses: downloadArtifactAction,
+		with: map[string]*regexp.Regexp{"name": exactly(archivesArtifact)},
+	},
+	{
+		what: "the check and unpacking of the linux/amd64 binary", name: "Check and unpack the linux/amd64 binary", env: []string{tagEnv},
+		run: strings.Join([]string{
+			strictShell,
+			`file="shift2eu_${TAG#v}_linux_amd64.tar.gz"`,
+			`awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' ` + checksumsFile + ` > archive.sha256`,
+			`test "$(wc -l < archive.sha256)" -eq 1`,
+			`sha256sum -c archive.sha256`,
+			"mkdir " + siteReleaseCLIDir,
+			`tar -xzf "$file" -C ` + siteReleaseCLIDir + ` shift2eu`,
+		}, "\n"),
+	},
+	{
 		what: "make test-browser of the release's bundle", name: "Smoke test the release's bundle in a headless Chromium",
-		run: siteBrowserRun,
+		env: []string{"TEST_BROWSER_CLI: " + siteReleaseCLI}, run: siteBrowserRun,
 	},
 }
+
+// siteReleaseCLIDir is the directory the site-browser job unpacks the release's
+// linux/amd64 binary into, and siteReleaseCLI its path as the smoke test is
+// handed it: the module the site job stamped and that binary print the same
+// version line, so the page's PDF is compared with the release's own CLI (PRD
+// #584 milestone 2).
+const (
+	siteReleaseCLIDir = "bin/release-cli"
+	siteReleaseCLI    = siteReleaseCLIDir + "/shift2eu"
+)
 
 // siteBrowserRun is the release's smoke test of its own bundle, which the dry
 // run holds ci.yml's browser job to mirror.
@@ -637,21 +682,22 @@ var verifyArchivesSteps = []releaseStep{
 	},
 }
 
-// imageSteps are the image job's steps: the build arguments GoReleaser
-// stamps, read from git with the tag passed through env:; a build of two
-// platforms from an empty BuildKit, pushed, without BuildKit's own provenance
-// or SBOM, tagged latest by the latest job's decision alone, so the image and
-// GitHub's "Latest" release cannot disagree. Nothing signs or attests here.
+// imageSteps are the image job's steps: the tag's commit alone, without
+// history; the build arguments GoReleaser stamps, read from git with the tag
+// passed through env:; a build of two platforms from an empty BuildKit,
+// pushed, without BuildKit's own provenance or SBOM, tagged latest by the
+// latest job's decision alone, so the image and GitHub's "Latest" release
+// cannot disagree. Nothing signs or attests here.
 func imageSteps(img releaseImage) []releaseStep {
 	return []releaseStep{
-		fullCheckoutStep,
+		shallowCheckoutStep,
 		{
 			what: "the stamp of the build arguments", name: "Build arguments, as GoReleaser stamps them", id: "stamp",
 			env: []string{"TAG: ${{ github.ref_name }}"},
 			run: strings.Join([]string{
 				`{`,
 				`  echo "version=${TAG#v}"`,
-				`  echo "commit=$(git rev-parse --short HEAD)"`,
+				`  echo "commit=$(git rev-parse HEAD | cut -c1-12)"`,
 				`  echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"`,
 				`} >> "$GITHUB_OUTPUT"`,
 			}, "\n"),
@@ -908,12 +954,55 @@ var latestSteps = []releaseStep{
 // unset variable would otherwise pass unseen.
 const strictShell = "set -euo pipefail"
 
-// verifySteps are the verify job's steps: cosign by exact release, a cosign
-// login, the check of the image this run built, by digest, and the tag rule,
-// whose highest release tag is read by ancestry from main in a bare repository
-// of the job's own. No checkout: the job runs no repository code.
+// verifyArchiveDir is the directory the verify job unpacks the goreleaser
+// job's linux/amd64 binary into, beside the version.txt the image's check wrote
+// (PRD #584 milestone 2).
+const verifyArchiveDir = "archive"
+
+// verifySteps are the verify job's steps: cosign by exact release, GitHub's own
+// download of the goreleaser job's archives, the check of the linux/amd64
+// archive against its own line of checksums.txt and the unpacking of its binary,
+// that binary's run, before the login below writes a credential to the runner, a
+// cosign login, the check of the image this run built, by digest, the tag rule,
+// whose highest release tag is read by ancestry from main in a bare repository of
+// the job's own, and the comparison of the image's version line with the one the
+// archive's binary wrote (PRD #584 milestone 2). No checkout: the job runs no
+// repository code.
 var verifySteps = []releaseStep{
 	cosignInstallerStep,
+	{
+		what: "actions/download-artifact (the archives)", uses: downloadArtifactAction,
+		with: map[string]*regexp.Regexp{"name": exactly(archivesArtifact)},
+	},
+	{
+		what: "the check and unpacking of the linux/amd64 archive", name: "Check and unpack the linux/amd64 archive", env: []string{tagEnv},
+		run: strings.Join([]string{
+			strictShell,
+			`file="shift2eu_${TAG#v}_linux_amd64.tar.gz"`,
+			`awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' ` + checksumsFile + ` > archive.sha256`,
+			`test "$(wc -l < archive.sha256)" -eq 1`,
+			`sha256sum -c archive.sha256`,
+			"mkdir " + verifyArchiveDir,
+			`tar -xzf "$file" -C ` + verifyArchiveDir + ` shift2eu`,
+		}, "\n"),
+	},
+	{
+		// The archive's binary runs in a step of its own, before the login below
+		// writes a registry credential to ~/.docker/config.json, and with no
+		// token in its env: and a HOME of its own, a throwaway temporary
+		// directory, so nothing the binary or a library it loads writes under
+		// $HOME, a Docker credential helper entry included, is the config the
+		// login below writes and the checks after it read, so nothing the binary
+		// could read is on the runner: the release ships one commit string and
+		// one date in every binary it publishes (PRD #584 milestone 2, ADR
+		// 0035).
+		what: "the running of the archive's binary", name: "Run the archive's binary",
+		noToken: true,
+		run: strings.Join([]string{
+			strictShell,
+			`HOME="$(mktemp -d)" ./` + verifyArchiveDir + `/shift2eu version > archive-version.txt`,
+		}, "\n"),
+	},
 	cosignLoginStep,
 	verifyImageStep(cliImage, "the CLI image's verification", "Verify the CLI image",
 		`docker run --rm --read-only --network none "$IMAGE" version | tee version.txt`,
@@ -1010,6 +1099,22 @@ var verifySteps = []releaseStep{
 			`  esac`,
 			`}`,
 			`check ` + cliImage.name + ` "$CLI_BUILT"`,
+		}, "\n"),
+	},
+	{
+		// The two version lines must be the same one, byte for byte: version.txt
+		// is the signed image's, written above, and archive-version.txt the
+		// archive's binary's, written in its own step, before the login put a
+		// credential on the runner. No binary runs here (PRD #584 milestone 2,
+		// ADR 0035).
+		what: "the comparison of the archive's version line with the image's", name: "Compare the archive's version line with the image's",
+		run: strings.Join([]string{
+			strictShell,
+			`if ! cmp -s version.txt archive-version.txt; then`,
+			`  echo "the linux/amd64 archive's binary and the signed image print different version lines:" >&2`,
+			`  diff -u version.txt archive-version.txt >&2 || true`,
+			`  exit 1`,
+			`fi`,
 		}, "\n"),
 	},
 }
@@ -1315,7 +1420,7 @@ var releaseJobs = func() []releaseJob {
 			timeout:     "15", steps: siteSteps,
 		},
 		{
-			key: "site-browser", name: "Site browser smoke test", needs: []string{"site"},
+			key: "site-browser", name: "Site browser smoke test", needs: []string{"site", "goreleaser"},
 			permissions: map[string]string{"contents": "read"}, timeout: "30", steps: siteBrowserSteps,
 		},
 		{
@@ -1425,7 +1530,7 @@ const siteDeployJob = "site-deploy"
 //     20, latest 5, site 15, site-browser 30, goreleaser 15, image 20,
 //     site-deploy 15, site-check 15, site-skipped 5, and 10 for every other
 //     job, ADR 0042), and needs for all but test
-//     (latest needs test; site test; site-browser site; goreleaser [test,
+//     (latest needs test; site test; site-browser [site, goreleaser]; goreleaser [test,
 //     site]; attest-archives [goreleaser, site]; publish [test, goreleaser,
 //     attest-archives, latest, site-browser]; an image job
 //     [test, goreleaser, latest]; an sbom job its image job; a sign job [its
@@ -1445,15 +1550,24 @@ const siteDeployJob = "site-deploy"
 //     false. So no job-level env:, container:, or other if:, environment: or
 //     concurrency: key;
 //   - the site job's steps are exactly actions/checkout of the tag's commit
-//     without the token, actions/setup-go, make site with SITE_VERSION the tag
+//     without the token, actions/setup-go, the stamp of the module's commit and
+//     date (id: stamp, the first 12 hex digits of the full hash by git rev-parse
+//     HEAD | cut -c1-12 and the commit's date in UTC as the image job's recipe
+//     gives it, PRD #584 milestone 2) written to GITHUB_OUTPUT, make site with
+//     SITE_VERSION the tag and SITE_COMMIT and SITE_DATE that step's outputs
 //     through env:, the archive's sha256 written to GITHUB_OUTPUT (id: digest)
 //     and actions/upload-artifact of bin/shift2eu-site_*.tar.gz as site, kept
 //     seven days; the site-browser job's exactly that checkout, setup-go,
 //     actions/download-artifact of site into bin, the check of the archive
 //     against needs.site.outputs.sha256 before it is unpacked into
-//     bin/release-bundle, and make test-browser
-//     TEST_BROWSER_BUNDLE=bin/release-bundle, so the bundle smoke-tested is
-//     the one the release attests and publishes;
+//     bin/release-bundle, actions/download-artifact of the archives, the check
+//     of the linux/amd64 archive against its own line of checksums.txt before
+//     its binary is unpacked
+//     into bin/release-cli, and make test-browser
+//     TEST_BROWSER_BUNDLE=bin/release-bundle with TEST_BROWSER_CLI naming that
+//     binary through env:, so the bundle smoke-tested is the one the release
+//     attests and publishes and the module is compared with the release's own
+//     CLI;
 //   - no line, comments included, names shift2eu-server or openapi: the release
 //     ships the CLI alone, so the HTTP API's jobs, its archive and its OpenAPI
 //     asset are gone rather than merely unreferenced (issue #393);
@@ -1549,9 +1663,9 @@ const siteDeployJob = "site-deploy"
 //     make_latest="$LATEST", never by its tag, the tag, the latest job's
 //     decision and the token through env:; the one step of the workflow that
 //     publishes it (issues #156, #163, #173);
-//   - an image job's steps are exactly actions/checkout, the stamp of the
-//     build arguments (version, commit and date, a run: script with the tag
-//     through env:),
+//   - an image job's steps are exactly actions/checkout of the tag's commit
+//     alone, without history or the token, the stamp of the build arguments
+//     (version, commit and date, a run: script with the tag through env:),
 //     docker/setup-buildx-action (BuildKit by exact release and index
 //     digest), docker/login-action, docker/metadata-action (the CLI's image
 //     name, latest from the latest job's output alone) and
@@ -1568,17 +1682,26 @@ const siteDeployJob = "site-deploy"
 //     actions/attest of the build provenance, actions/download-artifact of
 //     its SPDX document and actions/attest of the SBOM, both by that digest,
 //     pushed to the registry;
-//   - the verify job's steps are exactly sigstore/cosign-installer, the cosign
+//   - the verify job's steps are exactly sigstore/cosign-installer,
+//     actions/download-artifact of the archives, one step that checks the
+//     linux/amd64 archive against its own line of checksums.txt and unpacks its
+//     binary into archive, one step with no token in its env: and a throwaway
+//     HOME of its own of exactly ./archive/shift2eu version, written to
+//     archive-version.txt, before any
+//     credential the login writes is on the runner, the cosign
 //     login, one step that, under set -euo pipefail, resolves its
 //     tag to a digest, fails unless it is the digest its image job built
 //     (BUILT through env:), and, by that digest, runs cosign verify with the
 //     release identity and this commit (--certificate-github-workflow-sha),
 //     gh attestation verify of the provenance and of the SBOM, both bound to
 //     this commit (--source-digest), and the image with --rm --read-only
-//     --network none (version, compared to the tag), and the tag rule, whose
+//     --network none (version, compared to the tag, and written to version.txt),
+//     and the tag rule, whose
 //     highest release tag is the
 //     release tags merged into main, read by ancestry from a treeless fetch into a
-//     repository of the job's own, with no checkout;
+//     repository of the job's own, with no checkout; and last one step that
+//     runs no binary and only compares version.txt with archive-version.txt
+//     (PRD #584 milestone 2);
 //   - the verify-archives job's steps are exactly gh release download, with
 //     --repo, of every asset of the published release, and, under set -euo
 //     pipefail, the check that the release is not a draft and holds exactly

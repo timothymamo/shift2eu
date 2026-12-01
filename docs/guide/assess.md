@@ -92,7 +92,9 @@ unlike the Markdown and JSON comparisons it has no combined section (no table wi
 no blockers on every target), and the banner, how the report is worked out and what it is based on come
 once, after the last target. The PDF
 has no schema version: `--format pdf --schema-version` is a usage error (exit code 2), and nothing is
-written.
+written. The site (see the [README](../../README.md)) offers this PDF as its one
+download, made in the browser and byte for byte what `--format pdf` writes for the same inventory and
+options (PRD #584); it offers no Markdown or JSON download, so use the CLI for those.
 
 ```bash
 ./bin/shift2eu assess --inventory inventory.json --target all --format pdf --output comparison.pdf

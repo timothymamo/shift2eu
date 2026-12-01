@@ -1344,7 +1344,7 @@ func checkColoursComeFromThePalette(tb testing.TB, file *testPDF) {
 	tb.Helper()
 
 	for index, page := range file.pages {
-		for _, colour := range page.colors {
+		for _, colour := range page.colours {
 			if _, ok := paletteName(colour); ok {
 				continue
 			}
@@ -1804,13 +1804,13 @@ func TestReaderAcceptsEveryOperatorOfTheTable(t *testing.T) {
 
 	page := file.pages[0]
 
-	if len(page.colors) != 2 {
-		t.Fatalf("the page sets %d colours, want the two the stream gives", len(page.colors))
+	if len(page.colours) != 2 {
+		t.Fatalf("the page sets %d colours, want the two the stream gives", len(page.colours))
 	}
 
 	ink := pdfRGB{78, 129, 239}
-	if page.colors[0] != ink || page.colors[1] != ink {
-		t.Errorf("the page's colours are %v, want the ink %v twice", page.colors, ink)
+	if page.colours[0] != ink || page.colours[1] != ink {
+		t.Errorf("the page's colours are %v, want the ink %v twice", page.colours, ink)
 	}
 
 	if len(page.shapes) != 3 {

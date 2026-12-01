@@ -790,13 +790,12 @@ linters:
         # The site's wiring package, cmd/shift2eu-web/internal/wire: untagged,
         # so it builds and is tested natively. It constructs what
         # cmd/shift2eu's offline path constructs, the inventory reader (its
-        # in-memory mode), the three target catalogs and the Markdown and JSON
-        # reporters, and the HTML reporter, into internal/web's Deps. Its
-        # imports are a strict allow list naming each of those packages,
-        # ending in $: no source adapter that reaches a cloud, no
-        # internal/cli, and no standard package at all. pdfreport$ is
-        # allowed as a permission only, for PRD #584 milestone 2's site
-        # PDF; wire does not construct it yet.
+        # in-memory mode), the three target catalogs, the PDF reporter (the
+        # site's one download, PRD #584 milestone 2) and the HTML reporter,
+        # into internal/web's Deps. Its imports are a strict allow list naming
+        # each of those packages, ending in $: no source adapter that reaches
+        # a cloud, no internal/cli, no Markdown or JSON reporter, and no
+        # standard package at all.
         web-composition-root-wire:
           list-mode: strict
           files:
@@ -804,8 +803,6 @@ linters:
             - "!$test"
           allow:
             - github.com/timothymamo/shift2eu/internal/adapter/report/htmlreport$
-            - github.com/timothymamo/shift2eu/internal/adapter/report/jsonreport$
-            - github.com/timothymamo/shift2eu/internal/adapter/report/markdown$
             - github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport$
             - github.com/timothymamo/shift2eu/internal/adapter/source/inventoryfile$
             - github.com/timothymamo/shift2eu/internal/adapter/target/ovhcloud$

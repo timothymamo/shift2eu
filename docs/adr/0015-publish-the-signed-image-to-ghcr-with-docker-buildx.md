@@ -107,6 +107,34 @@ attestations, pushed to the registry beside the image.
   `.goreleaser.yaml` now stamps `.CommitDate` instead: both builds report the same date, and a rebuild
   of a tag reports the same date too. Tag-derived values reach the `run:` script through the step's
   `env:`, never through `${{ }}` inside the script.
+  *Amended 2026-11-28 (PRD #584 milestone 2, its decision 7, option (a), decided 2026-11-25):* `COMMIT`
+  is now the first 12 hex digits of the full hash, a fixed cut, on all three release binaries:
+  GoReleaser's archives stamp `{{ slice .FullCommit 0 12 }}` in place of `.ShortCommit`, the `image` job
+  computes `git rev-parse HEAD | cut -c1-12`, and the release's `site` job computes the same for the
+  WebAssembly module, which `ci/sitebuild` stamps (ADR 0035). Not `--short`, nor `--short=12`: git
+  treats the length as a minimum and lengthens the abbreviation when the clone holds an object with the
+  same prefix, so the result depends on which objects a clone holds, and the `site` job's depth-1
+  checkout holds far fewer than the `image` job's full clone. A cut of the full hash is the same string
+  in every checkout. The Makefile's `COMMIT` and `ci.yml`'s dry run keep `git rev-parse --short HEAD`:
+  neither builds a release binary, and nothing compares their stamp with a release's. The `verify` job
+  now also runs the `linux/amd64` archive's binary (checked first against the archive artifact's
+  `checksums.txt`, in a step with no token in its `env`) and fails unless its `shift2eu version` line is
+  identical to the signed image's, version, commit and date included; its permissions are unchanged.
+  Visible to users, and for the release notes: from this release on, `shift2eu version` (and the PDF's
+  footer) shows a 12-digit commit where earlier releases showed git's 7-digit abbreviation.
+  *Amended 2026-11-29 (PRD #584 milestone 2, from its security audit):* the archive is checked against
+  its own line of `checksums.txt` alone (that one line, `<sha256>  <name>`, into `archive.sha256`, then
+  `sha256sum -c archive.sha256`), not with `--ignore-missing`. The line is picked by awk comparing the
+  file name exactly, as a whole field, never by a regular expression built from the name, and exactly one
+  such line is required, so a list without the archive's line, or with it twice, fails the step. The
+  archive is downloaded, checked, unpacked and its binary run before the job's `cosign login`, so no
+  registry credential is on the runner while it runs, and with a throwaway `HOME` (`mktemp -d`), so
+  nothing it writes under `$HOME` is the `~/.docker/config.json` the login writes; the last step only
+  compares the two lines.
+  *Amended 2026-11-30 (PRD #584 milestone 2, accepted by the maintainer):* with the fixed cut, nothing
+  in the `image` job needs history any more, so its checkout is the tagged commit alone (no
+  `fetch-depth: 0`), like the `site` job's: the stamp reads HEAD's hash and date, metadata-action the tag
+  from the event, and the build context excludes `.git`.
 - **No cache in.** No `cache-from`/`cache-to`: BuildKit on a fresh runner starts empty, as setup-go's
   `cache: false` does for the goreleaser job. The `Dockerfile`'s cache mounts live only for that build.
 - **Labels from the `Dockerfile` only.** `metadata-action`'s labels are not passed, so the

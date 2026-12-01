@@ -27,23 +27,21 @@ type Deps struct {
 	// Targets maps every supported target key to the constructor of its
 	// catalog source, as cli.Deps.Targets does.
 	Targets map[string]func() analysis.CatalogSource
-	// Markdown is the Markdown report, the page's Markdown download.
-	Markdown Format
-	// JSON is the JSON report (ADR 0018), the page's JSON download.
-	JSON Format
+	// PDF is the PDF report (pdfreport, ADR 0049), the page's one download.
+	PDF Format
 	// HTML is the HTML fragment the page shows (htmlreport).
 	HTML Format
 }
 
-// Format is one report format: the constructors of its reporters, as
-// cli.Format has them. Each takes the schemaVersion the report is written in,
-// which a format without one (Markdown, HTML) ignores.
+// Format is one report format: the constructors of its reporters. Neither the
+// PDF report nor the HTML fragment has a schemaVersion, so the constructors
+// take none.
 type Format struct {
 	// NewReporter returns the reporter of an assessment against one target.
-	NewReporter func(schemaVersion int) analysis.Reporter
+	NewReporter func() analysis.Reporter
 	// NewComparisonReporter returns the reporter of a comparison of several
 	// targets.
-	NewComparisonReporter func(schemaVersion int) analysis.ComparisonReporter
+	NewComparisonReporter func() analysis.ComparisonReporter
 }
 
 // Options are the choices the user made in the page, as the page supplies
@@ -60,10 +58,6 @@ type Options struct {
 	// Estimate turns plans and monthly estimates on, as leaving out
 	// --no-estimate does.
 	Estimate bool
-	// SchemaVersion is the schemaVersion of the JSON report, as
-	// --schema-version takes it: "2" or "3", or "" for the default,
-	// analysis.DefaultSchemaVersion.
-	SchemaVersion string
 	// InventoryName is the base name of the file the inventory was read from,
 	// which the reports name as the CLI's name the --inventory file, or "" for
 	// an inventory pasted into the page, which the reports name not at all. A
@@ -81,12 +75,9 @@ type Region struct {
 
 // Result is what one assessment returns to the page.
 type Result struct {
-	// Markdown is the Markdown report: the bytes `shift2eu assess --format
-	// markdown` writes for the same inventory and options.
-	Markdown []byte
-	// JSON is the JSON report: the bytes `shift2eu assess --format json`
-	// writes for the same inventory and options.
-	JSON []byte
+	// PDF is the PDF report: the bytes `shift2eu assess --format pdf` writes
+	// for the same inventory and options.
+	PDF []byte
 	// HTML is the HTML fragment of the report, which the page shows.
 	HTML []byte
 }
@@ -98,7 +89,7 @@ type Kind int
 const (
 	// KindUsage is a choice the options rules refuse, the CLI's usage error
 	// (exit code 2): a target, a region (one the target's catalog does not
-	// list too), a schemaVersion or the inventory name. The page shows it and
+	// list too) or the inventory name. The page shows it and
 	// stays usable.
 	KindUsage Kind = iota + 1
 	// KindInventory is an inventory document the inventory reader refuses
@@ -149,7 +140,7 @@ func New(deps Deps) (*Assessor, error) {
 		}
 	}
 
-	for _, format := range []Format{deps.Markdown, deps.JSON, deps.HTML} {
+	for _, format := range []Format{deps.PDF, deps.HTML} {
 		if format.NewReporter == nil || format.NewComparisonReporter == nil {
 			return nil, errMissingAdapter
 		}
@@ -159,8 +150,8 @@ func New(deps Deps) (*Assessor, error) {
 }
 
 // Assess checks opts, reads the inventory document doc, assesses it against
-// the chosen target, or compares the chosen targets, and returns the Markdown
-// report, the JSON report and the HTML fragment. Every error is an *Error:
+// the chosen target, or compares the chosen targets, and returns the PDF
+// report and the HTML fragment. Every error is an *Error:
 // KindUsage for options the CLI would refuse with exit code 2, checked before
 // doc is read, KindInventory for a document the inventory reader refuses and
 // KindInternal for anything else. Assess takes ownership of doc, as
@@ -172,13 +163,10 @@ func (a *Assessor) Assess(ctx context.Context, doc []byte, opts Options) (Result
 	}
 
 	reports := &reportSet{
-		markdown:       a.deps.Markdown,
-		json:           a.deps.JSON,
-		html:           a.deps.HTML,
-		schemaVersion:  run.schemaVersion,
-		markdownReport: &bytes.Buffer{},
-		jsonReport:     &bytes.Buffer{},
-		htmlReport:     &bytes.Buffer{},
+		pdf:        a.deps.PDF,
+		html:       a.deps.HTML,
+		pdfReport:  &bytes.Buffer{},
+		htmlReport: &bytes.Buffer{},
 	}
 
 	source := &inventorySource{source: a.deps.NewInventorySource(doc)}
@@ -195,9 +183,8 @@ func (a *Assessor) Assess(ctx context.Context, doc []byte, opts Options) (Result
 	}
 
 	return Result{
-		Markdown: reports.markdownReport.Bytes(),
-		JSON:     reports.jsonReport.Bytes(),
-		HTML:     reports.htmlReport.Bytes(),
+		PDF:  reports.pdfReport.Bytes(),
+		HTML: reports.htmlReport.Bytes(),
 	}, nil
 }
 
@@ -209,12 +196,10 @@ type runOptions struct {
 	regions map[string]string
 	// estimate turns plans and estimates on.
 	estimate bool
-	// schemaVersion is the JSON report's schemaVersion.
-	schemaVersion int
 }
 
 // plan checks opts by the application's option rules, in the CLI's order
-// (targets, regions, the schemaVersion), and returns the run they select.
+// (targets, then regions), and returns the run they select.
 // Every error it returns is a usage error.
 func (a *Assessor) plan(opts Options) (runOptions, error) {
 	targets, err := analysis.SelectTargets(opts.Targets, a.targetKeys())
@@ -234,14 +219,7 @@ func (a *Assessor) plan(opts Options) (runOptions, error) {
 		return runOptions{}, err
 	}
 
-	// The page always offers the JSON download, so the schemaVersion is
-	// checked as the CLI checks it for --format json.
-	schemaVersion, err := analysis.SelectSchemaVersion(analysis.JSONFormat, opts.SchemaVersion, opts.SchemaVersion != "")
-	if err != nil {
-		return runOptions{}, err
-	}
-
-	return runOptions{targets: targets, regions: regions, estimate: opts.Estimate, schemaVersion: schemaVersion}, nil
+	return runOptions{targets: targets, regions: regions, estimate: opts.Estimate}, nil
 }
 
 // targetKeys returns the keys of every supported target, sorted.
@@ -335,19 +313,17 @@ func (e *inventoryError) Unwrap() error { return e.err }
 // reportSet is the one reporter a run renders through: it renders the
 // assessment, or the comparison, once per format into that format's buffer
 // and writes nothing to the writer the use case gives it. Each format's
-// reporter is built once, the JSON one with the run's schemaVersion and the
-// others with 0, as the CLI builds them.
+// reporter is built once per run.
 type reportSet struct {
-	markdown, json, html Format
-	schemaVersion        int
-	// markdownReport, jsonReport and htmlReport hold each format's report.
-	markdownReport, jsonReport, htmlReport *bytes.Buffer
+	pdf, html Format
+	// pdfReport and htmlReport hold each format's report.
+	pdfReport, htmlReport *bytes.Buffer
 }
 
 // Report renders a in every format.
 func (r *reportSet) Report(ctx context.Context, _ io.Writer, a assessment.Assessment, meta analysis.ReportMeta) error {
 	for _, f := range r.formats() {
-		if err := f.format.NewReporter(f.schemaVersion).Report(ctx, f.out, a, meta); err != nil {
+		if err := f.format.NewReporter().Report(ctx, f.out, a, meta); err != nil {
 			return err
 		}
 	}
@@ -360,7 +336,7 @@ func (r *reportSet) ReportComparison(ctx context.Context, _ io.Writer, c assessm
 	meta analysis.ReportMeta,
 ) error {
 	for _, f := range r.formats() {
-		if err := f.format.NewComparisonReporter(f.schemaVersion).ReportComparison(ctx, f.out, c, meta); err != nil {
+		if err := f.format.NewComparisonReporter().ReportComparison(ctx, f.out, c, meta); err != nil {
 			return err
 		}
 	}
@@ -368,20 +344,17 @@ func (r *reportSet) ReportComparison(ctx context.Context, _ io.Writer, c assessm
 	return nil
 }
 
-// renderTarget is one format a reportSet renders: its reporters, the
-// schemaVersion they are built with and the buffer they write to.
+// renderTarget is one format a reportSet renders: its reporters and the buffer
+// they write to.
 type renderTarget struct {
-	format        Format
-	schemaVersion int
-	out           io.Writer
+	format Format
+	out    io.Writer
 }
 
-// formats returns the formats r renders, Markdown, JSON and HTML, in that
-// order.
+// formats returns the formats r renders, the PDF and HTML, in that order.
 func (r *reportSet) formats() []renderTarget {
 	return []renderTarget{
-		{format: r.markdown, out: r.markdownReport},
-		{format: r.json, schemaVersion: r.schemaVersion, out: r.jsonReport},
+		{format: r.pdf, out: r.pdfReport},
 		{format: r.html, out: r.htmlReport},
 	}
 }

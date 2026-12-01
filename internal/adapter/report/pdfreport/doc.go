@@ -165,5 +165,9 @@
 //
 // The bytes depend only on the assessment, the report metadata and the version
 // line: never on the clock, the environment or map iteration. A report is
-// built whole before it is written to the io.Writer in one call.
+// built whole before it is written to the io.Writer in one call. A panic of the
+// layout, which only a bug makes, is recovered by Report and ReportComparison
+// and returned as an error carrying the panic's value, with nothing written, so
+// it fails the CLI's run and the page's download instead of crashing either
+// (PRD #584, decision 10).
 package pdfreport

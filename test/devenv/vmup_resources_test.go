@@ -23,7 +23,8 @@ import (
 )
 
 // The four variables make vm-up takes (issue #228). UBUNTU_MIRROR, the fifth, is ubuntuMirrorVar of
-// limaapt_test.go (issue #498).
+// limaapt_test.go (issue #498), and UBUNTU_SECURITY_MIRROR, the sixth, is ubuntuSecurityMirrorVar there
+// (issue #790): both mirrors take the same way.
 const (
 	vmCPUsVar    = "VM_CPUS"
 	vmMemoryVar  = "VM_MEMORY"
@@ -181,9 +182,10 @@ func TestMakeVMUpPassesTheVMResourcesToLimactlStart(t *testing.T) {
 }
 
 // TestMakeVMUpRefusesAnInvalidVMResource pins issue #228's validation, and UBUNTU_MIRROR's with it (issue
-// #498): a value that is not a positive whole number, not a whole GiB size, not a port Lima can forward or not
-// an http:// or https:// mirror URL ends make vm-up with an error that names the variable, before limactl runs
-// at all - and so before anything a value might carry could run as a shell command.
+// #498), and UBUNTU_SECURITY_MIRROR's (issue #790): a value that is not a positive whole number, not a whole
+// GiB size, not a port Lima can forward or not an http:// or https:// mirror URL ends make vm-up with an error
+// that names the variable, before limactl runs at all - and so before anything a value might carry could run as
+// a shell command.
 func TestMakeVMUpRefusesAnInvalidVMResource(t *testing.T) {
 	t.Parallel()
 
@@ -267,6 +269,26 @@ func TestMakeVMUpRefusesAnInvalidVMResource(t *testing.T) {
 		{name: "UBUNTU_MIRROR make's shell function in the environment", variable: ubuntuMirrorVar, value: "$(shell touch {marker})", env: true},
 		{name: "UBUNTU_MIRROR a quoted command in the environment", variable: ubuntuMirrorVar, value: "http://x'; touch {marker}; echo '", env: true},
 		{name: "UBUNTU_MIRROR through make vm-create", variable: ubuntuMirrorVar, value: "ftp://ftp.example.com/ubuntu", target: "vm-create"},
+		// UBUNTU_SECURITY_MIRROR is the security mirror the VM's provisioning fetches the security updates from
+		// (issue #790), an opt-in variable of the same shape as UBUNTU_MIRROR: it gets the same check, so an
+		// invalid value is refused before limactl runs rather than reaching a shell or the VM.
+		{name: "UBUNTU_SECURITY_MIRROR over ftp", variable: ubuntuSecurityMirrorVar, value: "ftp://ftp.example.com/ubuntu"},
+		{name: "UBUNTU_SECURITY_MIRROR without a scheme", variable: ubuntuSecurityMirrorVar, value: "security.ubuntu.com/ubuntu"},
+		{name: "UBUNTU_SECURITY_MIRROR with an empty scheme", variable: ubuntuSecurityMirrorVar, value: "//security.ubuntu.com/ubuntu"},
+		{name: "UBUNTU_SECURITY_MIRROR with no host", variable: ubuntuSecurityMirrorVar, value: "https://"},
+		{name: "UBUNTU_SECURITY_MIRROR with a space", variable: ubuntuSecurityMirrorVar, value: "http://security.ubuntu.com/ubuntu resolute"},
+		{name: "UBUNTU_SECURITY_MIRROR with a query string", variable: ubuntuSecurityMirrorVar, value: "http://mirror.example.com/ubuntu?release=24.04"},
+		{name: "UBUNTU_SECURITY_MIRROR a command after a semicolon", variable: ubuntuSecurityMirrorVar, value: "http://x; touch {marker}"},
+		{name: "UBUNTU_SECURITY_MIRROR a command substitution", variable: ubuntuSecurityMirrorVar, value: "http://x$(touch {marker})"},
+		{name: "UBUNTU_SECURITY_MIRROR a backtick command", variable: ubuntuSecurityMirrorVar, value: "http://x`touch {marker}`"},
+		{name: "UBUNTU_SECURITY_MIRROR a pipe", variable: ubuntuSecurityMirrorVar, value: "http://x|touch {marker}"},
+		{name: "UBUNTU_SECURITY_MIRROR an ampersand", variable: ubuntuSecurityMirrorVar, value: "http://x&touch {marker}"},
+		{name: "UBUNTU_SECURITY_MIRROR with a single quote", variable: ubuntuSecurityMirrorVar, value: "http://x'"},
+		{name: "UBUNTU_SECURITY_MIRROR with a double quote", variable: ubuntuSecurityMirrorVar, value: "http://x\"y"},
+		{name: "UBUNTU_SECURITY_MIRROR with a newline", variable: ubuntuSecurityMirrorVar, value: "http://x\nhttp://y"},
+		{name: "UBUNTU_SECURITY_MIRROR make's shell function in the environment", variable: ubuntuSecurityMirrorVar, value: "$(shell touch {marker})", env: true},
+		{name: "UBUNTU_SECURITY_MIRROR a quoted command in the environment", variable: ubuntuSecurityMirrorVar, value: "http://x'; touch {marker}; echo '", env: true},
+		{name: "UBUNTU_SECURITY_MIRROR through make vm-create", variable: ubuntuSecurityMirrorVar, value: "ftp://ftp.example.com/ubuntu", target: "vm-create"},
 	}
 
 	for _, tc := range cases {
@@ -331,6 +353,11 @@ func TestMakeNeverExpandsMakeSyntaxInAVMResource(t *testing.T) {
 		{name: "make help with UBUNTU_MIRROR", variable: ubuntuMirrorVar, args: []string{"help"}},
 		{name: "make -n build with UBUNTU_MIRROR", variable: ubuntuMirrorVar, args: []string{"-n", "build"}},
 		{name: "make help with UBUNTU_MIRROR in the environment", variable: ubuntuMirrorVar, args: []string{"help"}, env: true},
+		// issue #790's variable is read raw the same way: make exports it with the other VM variables, so a
+		// $(shell ...) in it must stay text there too.
+		{name: "make help with UBUNTU_SECURITY_MIRROR", variable: ubuntuSecurityMirrorVar, args: []string{"help"}},
+		{name: "make -n build with UBUNTU_SECURITY_MIRROR", variable: ubuntuSecurityMirrorVar, args: []string{"-n", "build"}},
+		{name: "make help with UBUNTU_SECURITY_MIRROR in the environment", variable: ubuntuSecurityMirrorVar, args: []string{"help"}, env: true},
 	}
 
 	for _, tc := range cases {
@@ -551,7 +578,7 @@ func TestMakeVMCreatePassesTheVMResourcesToVMUp(t *testing.T) {
 func TestMakeVMUpNeverResizesAnExistingVM(t *testing.T) {
 	t.Parallel()
 
-	vars := []string{"VM_CPUS=6", "VM_MEMORY=8GiB", "VM_DISK=60GiB", "VM_SSH_PORT=60023"}
+	vars := []string{"VM_CPUS=6", "VM_MEMORY=8GiB", "VM_DISK=60GiB", "VM_SSH_PORT=60023", ubuntuSecurityMirrorVar + "=http://nl.archive.ubuntu.com/ubuntu"}
 
 	// Both statuses vm-up starts an existing instance in, because the warning and the start by name alone are
 	// the same on either: a Running instance is not resized twice because it happens to be up already.
@@ -586,7 +613,10 @@ func TestMakeVMUpNeverResizesAnExistingVM(t *testing.T) {
 
 			combined := stdout + stderr
 
-			for _, name := range []string{vmCPUsVar, vmMemoryVar, vmDiskVar, vmSSHPortVar} {
+			// The mirrors are in VM_RESOURCES_SET with the four VM_* variables, and only apply at creation as they
+			// do: a maintainer who sets one on an existing VM gets the old one, and the warning is what says so
+			// (issues #498 and #790).
+			for _, name := range []string{vmCPUsVar, vmMemoryVar, vmDiskVar, vmSSHPortVar, ubuntuSecurityMirrorVar} {
 				if !strings.Contains(combined, name) {
 					t.Errorf("make vm-up with %s set and a %s instance that exists says nothing about %s, so a maintainer expects a VM created at that size and gets the old one (issue #228):\n%s",
 						strings.Join(vars, " "), status, name, combined)

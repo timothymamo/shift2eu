@@ -31,7 +31,12 @@ type options struct {
 	out     string
 	archive string
 	version string
+	commit  string
+	date    string
 	site    string
+	// ldflags are the module's -X flags, moduleLDFlags of the stamp: nil for
+	// an untagged build.
+	ldflags []string
 }
 
 // pages are the site's HTML pages: each is a template under -site and a file of
@@ -171,7 +176,7 @@ func build(ctx context.Context, opts options) error {
 		return err
 	}
 
-	module, err := buildModule(ctx, root, filepath.Dir(opts.out))
+	module, err := buildModule(ctx, root, filepath.Dir(opts.out), opts.ldflags)
 	if err != nil {
 		return err
 	}
@@ -346,8 +351,9 @@ func prepareOut(out string) error {
 }
 
 // buildModule builds cmd/shift2eu-web for js/wasm into a temporary directory
-// under scratch and returns its bytes.
-func buildModule(ctx context.Context, root, scratch string) ([]byte, error) {
+// under scratch and returns its bytes. ldflags, the stamp's -X flags, are
+// passed as -ldflags when there are any.
+func buildModule(ctx context.Context, root, scratch string, ldflags []string) ([]byte, error) {
 	dir, err := os.MkdirTemp(scratch, ".shift2eu-sitebuild-")
 	if err != nil {
 		return nil, fmt.Errorf("create a directory for the module: %w", err)
@@ -357,10 +363,18 @@ func buildModule(ctx context.Context, root, scratch string) ([]byte, error) {
 	output := filepath.Join(dir, "shift2eu-web.wasm")
 
 	// Every argument is a constant but the output path, a file of the
-	// directory the builder just made.
+	// directory the builder just made, and the -X flags of a stamp
+	// moduleLDFlags checked.
 	// -buildvcs=false: no VCS stamp, so the module depends on the sources
-	// alone, not on the commit or on whether the tree is dirty.
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-o", output, "./cmd/shift2eu-web") //nolint:gosec // G204: constant arguments and an output path in the builder's own temporary directory
+	// and the release's stamp alone, not on whether the tree is dirty.
+	args := []string{"build", "-trimpath", "-buildvcs=false"}
+	if len(ldflags) != 0 {
+		args = append(args, "-ldflags", strings.Join(ldflags, " "))
+	}
+
+	args = append(args, "-o", output, "./cmd/shift2eu-web")
+
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = root
 	cmd.Env = append(goCommandEnv(cmd), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
 

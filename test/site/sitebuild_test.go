@@ -40,6 +40,15 @@ const (
 	// as well as the untagged one.
 	taggedVersion = "v1.2.3"
 
+	// taggedCommit and taggedDate are the stamp the tagged fixture build is given
+	// beside it, in the form release.yml's site job hands ci/sitebuild: the first
+	// 12 hex digits of the commit hash and the commit's date, RFC 3339 UTC. A
+	// release's bundle is stamped with all three, so a tagged build that names
+	// only -version is refused rather than shipped with a module that prints the
+	// development values the pages do not show (PRD #584 milestone 2, ADR 0035).
+	taggedCommit = "0123456789ab"
+	taggedDate   = "2026-11-19T10:20:30Z"
+
 	// buildTimeout bounds one site build, so a builder that hangs fails the
 	// check instead of the package.
 	buildTimeout = 10 * time.Minute
@@ -229,7 +238,8 @@ func copyTree(source, dir string) error {
 // buildSite runs the builder into a temporary directory of its own and returns
 // what it wrote. version and site are passed as -version and -site when they are
 // not empty, so the tagged and the waived builds go through the same program as
-// the default one.
+// the default one, and a version is passed with the commit and the date a
+// release's site job stamps its bundle with (taggedCommit, taggedDate).
 func buildSite(ctx context.Context, dir, version, site string) (*bundle, error) {
 	root, err := repositoryRoot()
 	if err != nil {
@@ -241,7 +251,7 @@ func buildSite(ctx context.Context, dir, version, site string) (*bundle, error) 
 
 	args := []string{"run", "./ci/sitebuild", "-out", out, "-archive", archive}
 	if version != "" {
-		args = append(args, "-version", version)
+		args = append(args, "-version", version, "-commit", taggedCommit, "-date", taggedDate)
 	}
 
 	if site != "" {
