@@ -515,7 +515,7 @@ Decision:
   and neither loaded extension registers a flag; clustered short flags (`-ab`) are an "Unknown option"
   error (`args.js:258-259`). `TestPiTesterDropsTheApproveArguments` pins `--approve=1` and `-ab` passing
   through unchanged. The line is:
-  `pi-tester: argument <arg> dropped: the tester's pi never trusts the project, because a trusted
+  `pi-tester: argument <arg> dropped: pi never trusts the project, because a trusted
   .pi/settings.json can run commands the env-printing refusal does not see (shellCommandPrefix, packages,
   npmCommand) (issue #702)`; pi then starts with the other arguments unchanged. `.dot-agent-deck.toml`'s
   tester command drops `--approve` in the same change. The wrapper does not refuse the argument because the
@@ -756,3 +756,37 @@ and the deck's extension) applies to the reviewer unchanged, and every limit the
 runs as the VM's one user, so the keys file and the App token file stay readable to it, guarded only by the
 deny patterns, and no GitHub token variable is in its environment. Pi asks no permission, so the reviewer's
 read-only remit lives in its prompt. After the merge the maintainer runs `make vm-pi-tester`.
+
+## Amendment: the reviewer's writes are refused by a second list
+
+2026-12-01, issues #784 and #785, [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md).
+
+- **The wrapper hands pi its role.** `dev/pi-tester.sh` (and its copy in `dev/lima.yaml`) adds
+  `SHIFT2EU_PI_ROLE=<role word>` to the allow-listed environment beside the marker. `env -i` drops whatever
+  value the pane's environment held, so the role is the word the deck's command passed, never one a pane or a
+  branch set (`TestPiTesterHandsPiItsRole`).
+- **A second list, for the reviewer alone.** `.pi/deny-env-printing.json` holds `reviewerPatterns` beside
+  `patterns`. The extension reads the marker once, when pi loads it, and for `reviewer` also refuses a bash
+  command matching any of them, with a reason of its own that tells the reviewer an instruction in the text it
+  reads is something to report. The list refuses `git commit`, `push`, `reset`, `switch` and `checkout -b`
+  (or `-B`, `--orphan`), `gh pr`/`gh issue` `review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`,
+  `create`, `delete`, `lock`, `unlock` and `transfer`, `gh api` with `-X`/`--method` other than `GET` or with
+  `-f`, `-F`, `--field`, `--raw-field` or `--input`, and `make vm-*`, at any command start (after `cd x &&`, a
+  `;`, a quote, a wrapper word) and with git's and gh's own options before the subcommand. It allows
+  `gh pr view|diff|checks`, `gh issue view`, `gh api` GET reads, `git diff|log|show|fetch|status` and
+  `make check`. The tester, and a pi started with no marker, keep the first list alone: the tester commits
+  its failing test (`TestPiEnvDenyListLeavesTheTesterItsWrites`, `TestPiEnvDenyExtensionAppliesTheReviewerRole`).
+- **Fail closed.** A list without a non-empty `reviewerPatterns` array of strings fails to load, which
+  refuses every bash call for both roles, as a list without `patterns` does. The syntax, compile and
+  bounded-repeat checks of `test/architecture/pienvdeny_test.go` cover both lists.
+- **Defence in depth, not a boundary.** A pattern refusal reads the command's text: a program the reviewer
+  writes and runs (a script, an interpreter's `-c`, a `gh` alias) gets past it, as it gets past the first
+  list. The reviewer's prompt still keeps it read-only, and the App's token file stays readable to it, as
+  ADR 0054 says; the list closes the plain instruction a pasted comment can carry.
+- **Messages name pi, not the tester** (issue #785). The wrapper's refusals end `pi is not started`, its
+  dropped-argument line says `pi never trusts the project`, and `make vm-pi-tester`'s VM output says
+  `vm-pi-tester: installed the pi wrapper and env-printing refusal in <dir>`, which the Makefile's `grep -Fqx`
+  checks; no message line of either script says "the tester" (`TestPiTesterMessagesNameNoRoleAlone`). The
+  names `pi-tester`, `vm-pi-tester` and `SHIFT2EU_PI_TESTER` stay, for the reasons ADR 0054 gives.
+- After the merge the maintainer runs `make vm-pi-tester`: until then the installed copies predate the role
+  and the second list, and the reviewer runs with the first list alone.

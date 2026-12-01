@@ -3526,9 +3526,18 @@ The deck does not start pi directly: the tester's and the reviewer's `command` i
 `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with the role word (`tester` or `reviewer`) first and pi's
 arguments after it, and `agent = "pi"` tells the deck which agent runs behind it (issue #662, issue #779).
 One installed copy serves both roles: the wrapper refuses any other first word (none, `coder`, `Tester`, a
-flag) before pi starts, never passes the word to pi, and gives both roles the same checks, the same
-allow-listed environment and the same pi arguments
-([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)).
+flag) before pi starts, never passes the word to pi as an argument, and gives both roles the same checks,
+the same allow-listed environment and the same pi arguments
+([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)),
+but for one variable: it sets `SHIFT2EU_PI_ROLE` to the role word, whatever the pane's environment held, and
+the installed refusal reads it once, at load. For `reviewer` the refusal also applies the list's
+`reviewerPatterns`: `git commit`, `push`, `reset`, `switch` and `checkout -b`; `gh pr` and `gh issue`
+`review`, `comment`, `merge`, `edit`, `close` (and `reopen`, `ready`, `create`, `delete`, `lock`, `unlock`,
+`transfer`); `gh api` with a method other than `GET` or with `-f`, `-F`, `--field`, `--raw-field` or
+`--input`; and `make vm-*` (issue #784). The tester, and a pi started with no marker, keep the first list
+alone, since the tester commits its failing test. It is a pattern refusal, defence in depth: a program the
+reviewer writes and runs gets past it, and its prompt still keeps it read-only. A list without
+`reviewerPatterns` fails to load, which refuses every bash call for both roles.
 Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that
 `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two files
 (`extensions/deny-env-printing.ts` and `deny-env-printing.json` in the same directory), outside every path
@@ -3565,7 +3574,7 @@ boundary against the VM user, who has sudo. The script:
   JSON object with a non-empty `patterns` array
   (checked with `jq`), and unless node, found on `PATH`, imports the extension with a function as its
   default export and compiles every pattern of the list with `new RegExp` (no node refuses too). A tester
-  pane that stops with `pi-tester: ... the tester is not started` has a broken or missing refusal, or no
+  or reviewer pane that stops with `pi-tester: ... pi is not started` has a broken or missing refusal, or no
   node: fix what it names, never start pi by hand around it;
 - drops every argument that is exactly `--approve` or `-a`, printing one line
   `pi-tester: argument <arg> dropped: ...` for each, and starts pi without it: a unit cut before issue #702's
