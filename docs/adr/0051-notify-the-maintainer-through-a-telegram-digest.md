@@ -418,3 +418,25 @@ so each runs the verb whole, and neither agent refused them.
   so every command the unbounded tails refused is still refused. Accepted false refusal: a `systemctl` command
   that long. Measured at 32 KB, load average 38 on 8 CPUs: repeated `systemctl ` 56 to 80 ms and `systemctl ${`
   62 to 72 ms across both lists (0.62 s and 0.55 s before); ADR 0044's round-3 amendment has the rest.
+
+## Amendment (2026-12-01, issue #777, round 3b): Claude Code's whitespace, and the tab `preset` rule
+
+- **Claude Code normalises whitespace before it matches** (the audit, read from the installed Claude Code
+  2.1.333). Before the two unescape steps of round 3, the rule's content is trimmed, and every tab and every
+  run of two or more spaces or tabs becomes one space; the command is normalised the same way. A tab in a rule
+  is therefore a space, and a command written with a tab meets the space-written rules. A final ` *` is read
+  as "a space and anything, or the end of the command": `Bash(env *)` refuses the bare `env` too (but not
+  `envx`). `claudeBashRuleMatches` in `test/architecture/claudesettings_test.go` models both, and
+  `TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI` pins them.
+- **The tab `preset` rule is gone.** `Bash(*systemctl*\tpreset*)` read as `*systemctl* preset*`, which refused
+  `systemctl --user status presets.service` and `systemctl --user list-timers && ls presets`, the reads the
+  bounded `preset` rules of issue #770 exist to allow. Its tab spelling, `systemctl --user<TAB>preset
+  x.service`, is refused by `*systemctl* preset *` once the tab is a space, so the rule is removed and nothing
+  it refused is allowed. The other tab rules (`*systemctl*\t<verb>*` for the thirteen other verbs and
+  `*systemctl* preset\t*`) read as their space-written twins: they stay, duplicates that refuse nothing more and
+  nothing less. No rule holds a double space or a leading or trailing space. Every final ` *` in the file
+  only gains the bare command: for the deny rules (`env *`, `printenv *`, the `op *` spellings, the
+  `-exec ... op *` rules, `*systemctl* preset *`) that refuses the same command without arguments, which
+  `Bash(env)`, `Bash(op)` and `*systemctl* preset` refused already; for the allow rules (`go build *`, `go test
+  *`, `go vet *`, `dot-agent-deck work-done *`) it allows the bare `go build`, `go test`, `go vet` and
+  `dot-agent-deck work-done`, which write nothing the argument forms do not.

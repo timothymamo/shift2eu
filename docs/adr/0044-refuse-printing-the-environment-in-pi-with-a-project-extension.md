@@ -879,9 +879,48 @@ not hold, and patterns that took seconds on a command of the length the extensio
   working tree; `git notes show|list` and `git submodule status`; a `git fetch` of a URL with a port or an SSH
   `host:path` URL; any `git`, `gh` or `make` command with 512 characters in one segment for the reviewer; and,
   for both roles, a `systemctl` command with 512 characters in one segment, or 100 after a redirect.
-- **Still open:** a program the reviewer writes and runs, as before; more than four options before a git or gh
-  verb; and patterns outside the test's inputs that stay quadratic in a word repeated across the line, measured
-  at load average 38: `sudo ` repeated 0.75 to 1.55 s (the `sudo ... /etc/shift2eu` and `sudo ... shift2e`
-  patterns), `git ` repeated 0.37 to 1.25 s (`git ... credential fill`), `find -exec ` repeated 0.39 to 0.59 s.
-  Bounding them as the `systemctl` patterns are would refuse the tester's long `git` and `sudo` lines, so they
-  wait for a design of their own.
+- **Still open after this round:** a program the reviewer writes and runs, as before. The two other gaps this
+  round left (more than four options before a git or gh verb, and the patterns that stayed quadratic in a word
+  repeated across the line) are closed by round 3b below.
+
+## Amendment (2026-12-01, issues #777, #784 and #785, round 3b): every pattern linear, the option count and gh's config and auth
+
+The audit of round 3 ran Claude Code 2.1.333's own matcher over the tables (ADR 0051 records what it found for
+the Claude rules) and the tester pinned the gaps round 3 left open.
+
+- **Every pattern linear.** The patterns that read the rest of the line from every occurrence of a word were
+  quadratic in that word repeated: `sudo ... /etc/shift2eu`, `/etc/shift2eu ... sudo`, `sudo ... shift2e`, the
+  `otelcol.env` readers (`cat`, `grep`, `sed`, ...), `otelcol ... print-config`, `git ... credential fill`,
+  `jq ... env` and `find ... -exec op`. Each tail is now `{0,512}`, and a pattern of its own refuses what the
+  bound would miss, so no command the unbounded patterns refused is allowed:
+  - where the command word is the narrow part (`sudo`), the word followed by 512 characters of its line is
+    refused (`\bsudo\b[^\n]{512}`), and `/etc/shift2eu` followed by 512 characters of its line likewise;
+  - where the target is the narrow part (`/etc/shift2eu/otelcol.env`, ` print-config`, ` credential fill`,
+    `jq`'s ` env`, `find`'s `-exec op`), the target standing 512 characters or more into its segment (its line,
+    for `find`) is refused. That pattern starts only at a segment's start, `(^|[\n;&|])[^\n;&|]{512}[^\n;&|]*`,
+    so each segment is read once; the same pattern without the anchor read 512 characters from every position
+    and cost 30 to 50 ms each on every command.
+  The cost test's inputs `sudo `, `git ` and `find -exec ` repeated (0.37 to 1.55 s before) now take 12 to 36 ms;
+  `cat `, `jq `, `otelcol ` and `find -exec env ` repeated, outside the test, 0.08 to 0.39 s before, now 6 to
+  29 ms. Every input of the test, measured at load average 27 on 8 CPUs (Node 26.13.1), three runs: single
+  quotes 52 to 159 ms, `'"\` 28 to 50 ms, `'g'` 67 to 84 ms, `systemctl ` 90 to 177 ms, `systemctl ${` 69 to
+  145 ms, `make ` 19 to 27 ms, `&` 62 to 104 ms, `"` 30 to 63 ms, `(` 42 to 81 ms, `)` 26 to 63 ms, `{` 27 to
+  62 ms, a backtick 29 to 100 ms, `;` 42 to 76 ms, `|` 32 to 44 ms, `$(` 21 to 30 ms, `""` 35 to 43 ms, `sudo `
+  24 to 36 ms, `git ` 12 to 28 ms, `find -exec ` 16 to 35 ms: the slowest is under a fifth of the 1000 ms bound.
+- **The option count** (the tester's L1). The reviewer's `git` and `gh` patterns read up to eight options (each
+  with its optional plain value) before the verb, before the verb of a gh command group and among `git config`'s
+  options, where they read four. Two patterns refuse a `git` or `gh` command with a ninth option at any of those
+  places, so a command no group repeat can read in full is refused whole; options after the verb are not
+  counted (`gh pr list` with ten flags stays allowed). No group repeat exceeds eight.
+- **gh's config and auth** (the tester's L2). The reviewer's list refuses `gh config set` and `gh config
+  clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and `switch`, which write gh's
+  configuration or its credentials; `gh auth token` was already refused for both roles. `gh config get`, `gh
+  config list` and `gh auth status` stay allowed.
+- **Every entry a string** (the tester's L3). The wrapper's jq check also requires every entry of `patterns` and
+  of `reviewerPatterns` to be a string, so a list with a number among its patterns stops pi before node is asked.
+- **Accepted false refusals, added:** for both roles, a `sudo` command with 512 characters after the word on its
+  line, a line with 512 characters after `/etc/shift2eu`, and a segment whose `/etc/shift2eu/otelcol.env`,
+  ` print-config`, ` credential fill` or `jq`-style ` env` word stands 512 characters or more into it (or a line
+  whose `find`-style `-exec op` does); for the reviewer, a `git` or `gh` command with more than eight options
+  before a verb.
+- **Still open:** a program the reviewer writes and runs, as before.

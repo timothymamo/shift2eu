@@ -22,8 +22,8 @@
 #    (ADR 0044) would fail open on its own. Before pi starts, the two installed files the refusal is made of
 #    are checked:
 #    - extensions/deny-env-printing.ts must be a non-empty regular file, and deny-env-printing.json a JSON
-#      object whose "patterns" and "reviewerPatterns" are non-empty arrays and whose "reviewerReason" is a
-#      non-empty string (checked with jq, which dev/lima.yaml installs; issue #777);
+#      object whose "patterns" and "reviewerPatterns" are non-empty arrays of strings and whose "reviewerReason"
+#      is a non-empty string (checked with jq, which dev/lima.yaml installs; issue #777);
 #    - then node (from PATH, the one dev/lima.yaml pins, under the allow-listed environment below) imports
 #      the extension and requires a function as its default export, which is what pi calls, and compiles
 #      every pattern of both arrays with `new RegExp`, as the extension does. The VM's node (22.18 or later)
@@ -368,8 +368,8 @@ for (const patterns of [doc.patterns, doc.reviewerPatterns]) {
 [ -s "${extension}" ] || refuse "${extension}" "is empty"
 [ -f "${list}" ] || refuse "${list}" "is missing or not a regular file"
 command -v jq >/dev/null 2>&1 || refuse "${list}" "cannot be checked: jq is not on PATH"
-jq -e 'type == "object" and (.patterns | type == "array" and length > 0) and (.reviewerPatterns | type == "array" and length > 0) and (.reviewerReason | type == "string" and test("\\S"))' "${list}" >/dev/null 2>&1 ||
-  refuse "${list}" "is not a JSON object with non-empty patterns and reviewerPatterns arrays and a non-empty reviewerReason"
+jq -e 'type == "object" and (.patterns | type == "array" and length > 0 and all(type == "string")) and (.reviewerPatterns | type == "array" and length > 0 and all(type == "string")) and (.reviewerReason | type == "string" and test("\\S"))' "${list}" >/dev/null 2>&1 ||
+  refuse "${list}" "is not a JSON object with non-empty patterns and reviewerPatterns arrays of strings and a non-empty reviewerReason"
 
 node="$(command -v node)" ||
   refuse "${extension}" "cannot be loaded: node is not on PATH (re-provision the VM: dev/lima.yaml installs it)"

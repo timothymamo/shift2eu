@@ -3604,10 +3604,12 @@ working tree and the repository's configuration (`commit`, `push`, `reset`, `swi
 `filter-branch`, `submodule`, the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec); `gh pr`
 and `gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
 `lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
-workflow, run, alias and extension writes; `gh api` with a method other than `GET` (in any case) or with `-f`,
-`-F`, `--field`, `--raw-field` or `--input`; `make vm-*`, `make deck*`, `make worktree` and
-`make agents-token`; and a `git`, `gh` or `make` command with 512 characters in one segment (issue #784, ADR
-0044, whose amendments list it in full). A bash search for one of these strings (`grep -n "git push" x`) is
+workflow, run, alias and extension writes; `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
+`refresh`, `setup-git` and `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method
+other than `GET` (in any case) or with `-f`, `-F`, `--field`, `--raw-field` or `--input`; `make vm-*`,
+`make deck*`, `make worktree` and `make agents-token`; a `git`, `gh` or `make` command with 512 characters in
+one segment; and a `git` or `gh` command with more than eight options before its verb (issue #784, ADR 0044,
+whose amendments list it in full). A bash search for one of these strings (`grep -n "git push" x`) is
 refused too: the reviewer searches with pi's grep tool. Only the tester (exactly `tester`), and a pi started
 with no or an empty marker, keep the first list alone, since the tester commits its failing test; any other
 value gets the reviewer's list. It is a pattern refusal, defence in depth: a program the
@@ -3646,7 +3648,7 @@ boundary against the VM user, who has sudo. The script:
   beside itself;
 - refuses to start pi, exiting 1 with a message naming the installed file, unless the installed
   `extensions/deny-env-printing.ts` is a non-empty file and the installed `deny-env-printing.json` is a
-  JSON object with non-empty `patterns` and `reviewerPatterns` arrays and a non-empty `reviewerReason`
+  JSON object with non-empty `patterns` and `reviewerPatterns` arrays of strings and a non-empty `reviewerReason`
   string (checked with `jq`), and unless node, found on `PATH`, imports the extension with a function as its
   default export and compiles every pattern of both arrays with `new RegExp` (no node refuses too). A tester
   or reviewer pane that stops with `pi-tester: ... pi is not started` has a broken or missing refusal, or no

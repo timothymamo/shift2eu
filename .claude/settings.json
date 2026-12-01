@@ -255,7 +255,6 @@
       "Bash(*systemctl* preset\\\n*)",
       "Bash(*systemctl* preset-all*)",
       "Bash(*systemctl*${*preset-all*)",
-      "Bash(*systemctl*\tpreset*)",
       "Bash(*systemctl*'preset*)",
       "Bash(*systemctl*\"preset*)",
       "Bash(*systemctl*\\preset*)",
