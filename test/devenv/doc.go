@@ -27,16 +27,21 @@
 // with [lock-hashes], equal and reordered ones pass, and a missing argument or
 // file is a usage error. TestTofuDownloadHasTimeouts (tofudownload_test.go,
 // issue #434) runs dev/tofu.sh in a temporary tree with a fake curl first on
-// PATH and requires --connect-timeout and --max-time on every download, and
-// TestInfraWorkflowCurlsHaveTimeouts requires --proto '=https', --tlsv1.2,
-// --connect-timeout, --max-time and --retry-max-time on every curl of the
-// "Infra tools", "VM tools" and CI workflows and of the scheduled security
-// audit (issue #795). TestInfraWorkflowCurlBudgetsFitTheirTimeouts
-// (workflowcurl_test.go, issue #795) adds up each curl's worst case,
-// --max-time plus --retry-max-time, times the passes of a declared shell
-// loop, and requires each step's and each job's sum to stay strictly below
-// its timeout-minutes (GitHub's 360 for a job that names none). They read and
-// write temporary files only: no tofu, no network. TestVMToolsWorkflowChecksTheOtelcolPins and
+// PATH and requires --connect-timeout and --max-time on every download; it
+// writes temporary files only: no tofu, no network.
+// TestInfraWorkflowCurlsHaveTimeouts (workflowcurl_test.go, issue #795) globs
+// every workflow under .github/workflows and requires --proto '=https',
+// --tlsv1.2, a positive --connect-timeout and --max-time on each curl, no flag
+// given twice, and --retry-max-time exactly when the curl retries (--retry):
+// without --retry the budget is inert and would only mislead.
+// TestInfraWorkflowCurlBudgetsFitTheirTimeouts adds up each curl's worst case,
+// --max-time alone, plus --retry-max-time when it retries, times the passes of
+// each shell loop it runs in (declared in the test per loop line, nested
+// loops multiplied, an undeclared loop reported); in a step that runs a curl, the step's GNU timeout commands
+// count too. Each step's and each job's sum must stay strictly below its
+// timeout-minutes (GitHub's 360 for a job that names none). The workflow tests
+// read the workflows' text and write nothing: no network.
+// TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
 // read the "VM tools" workflow's verify-pins job and pin that it downloads each
 // otelcol-contrib archive of the pinned release (never its .sha256 file),
