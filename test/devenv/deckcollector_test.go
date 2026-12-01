@@ -613,6 +613,24 @@ func TestPerRunCollectorUnitPlacementChecksBite(t *testing.T) {
 			code: []string{"true"},
 			want: deckCollectorUserUnitDirEtc + deckCollectorServiceUnit,
 		},
+		// The directories beside /etc/systemd/user a prefix comparison accepts (issue #777, the reviewer's finding 6):
+		// systemd reads no unit from /etc/systemd/userfoo or from /etc/systemd/user.d, so a template that writes the
+		// unit there leaves the switch enabling a file nobody wrote, and a check that compares the target's start with
+		// the directory string passes it.
+		{
+			name: "the unit is written to a directory whose name only starts with /etc/systemd/user",
+			code: slices.Replace(slices.Clone(goodWrite), 3, 5,
+				`install -o root -g root -m 0644 "${tmp}/`+deckCollectorServiceUnit+`" `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+"foo/"+deckCollectorServiceUnit+".new",
+				`mv -f `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+"foo/"+deckCollectorServiceUnit+".new "+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+"foo/"+deckCollectorServiceUnit),
+			want: strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/") + "foo/" + deckCollectorServiceUnit,
+		},
+		{
+			name: "the unit is written into a directory beside /etc/systemd/user",
+			code: slices.Replace(slices.Clone(goodWrite), 3, 5,
+				`install -o root -g root -m 0644 "${tmp}/`+deckCollectorServiceUnit+`" `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+".d/"+deckCollectorServiceUnit+".new",
+				`mv -f `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+".d/"+deckCollectorServiceUnit+".new "+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+".d/"+deckCollectorServiceUnit),
+			want: strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/") + ".d/" + deckCollectorServiceUnit,
+		},
 	}
 
 	for _, tc := range cases {

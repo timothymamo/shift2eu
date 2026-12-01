@@ -1843,6 +1843,21 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			want:   true,
 			why:    "`set -a` marks every later assignment exported, so `k=\"${key_file}\"` hands the path to every program the script starts, as `export k` would, and the assignment is no bare assignment the check may allow (issue #777)",
 		},
+		// An assignment in front of the builtin is that command's environment to bash, and the builtin still runs: an
+		// allexport turned on behind a variable, bare or behind `command`, exports every assignment after it, the
+		// switch's own line that assigns the path included (issue #777, the reviewer's finding 3).
+		{
+			name:   "an assignment in front of set -a still turns allexport on",
+			script: "FOO=1 set -a\n" + keyFile + "bash -c :\n",
+			want:   true,
+			why:    "bash runs the builtin `set` with FOO in its environment and keeps the allexport it turned on, so the assignment of the path on the next line leaves the script's environment for every program it starts, which a check that reads a simple command's first word alone misses (issue #777, the reviewer's finding 3)",
+		},
+		{
+			name:   "an assignment in front of command set -a still turns allexport on",
+			script: "FOO=1 command set -a\n" + keyFile + "bash -c :\n",
+			want:   true,
+			why:    "`command` runs the builtin `set` and leaves the allexport on as the bare word does, so the assignment of the path is exported although the line names neither `set` first nor `export` at all (issue #777, the reviewer's finding 3)",
+		},
 		{
 			name:   "a command prefix does not stop export from handing the path on",
 			script: keyFile + "command export key_file\n",

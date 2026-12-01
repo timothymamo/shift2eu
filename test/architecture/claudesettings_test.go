@@ -785,12 +785,14 @@ func claudeProjectSystemdParityCommands() []string {
 // widened until it refuses `make stop`, `./scripts/loop.sh` or `systemctl --user list-timers` fails here instead of
 // stopping the agents mid-task.
 //
-// Each rule is read as Claude Code reads it: a `Bash` rule is a whole-command pattern whose `*` matches any run of
-// characters and whose `?` one character, which is the reading the file's own rules are written for (`Bash(env)`
-// for `env` alone, `Bash(env *)` for `env` with an argument, `Bash(*daemon.env*)` for a word anywhere in a command,
-// and `Bash(op)` beside `Bash(op *)` because a `*` no argument follows is no match). The CLI cannot run here, so
-// this pins the rules' text and not the CLI's matcher: a pattern Claude Code reads differently is a hole no test in
-// this repository can see, as pienvdeny_test.go states of pi's own patterns.
+// Each rule is read as Claude Code reads it, through the two unescape steps claudeBashRuleMatches models: the rule's
+// own escapes are removed first (`\(`, `\)` and `\\`), then the wildcard matcher reads `\*` as a literal `*` and a
+// backslash before any other character as a literal backslash, and `*` is its only wildcard (`?` is a literal). That
+// is the reading the file's own rules are written for (`Bash(env)` for `env` alone, `Bash(env *)` for `env` with an
+// argument, `Bash(*daemon.env*)` for a word anywhere in a command, and `Bash(op)` beside `Bash(op *)` because a `*`
+// no argument follows is no match). The CLI cannot run here, so this pins the rules' text and not the CLI's matcher:
+// a pattern Claude Code reads differently is a hole no test in this repository can see, as pienvdeny_test.go states
+// of pi's own patterns.
 func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 	t.Parallel()
 
@@ -815,14 +817,12 @@ func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 			t.Parallel()
 
 			for _, rule := range rules {
-				glob, ok := strings.CutPrefix(rule, "Bash(")
-				if !ok || !strings.HasSuffix(glob, ")") {
+				content, ok := claudeBashRuleContent(rule)
+				if !ok {
 					continue
 				}
 
-				glob = strings.TrimSuffix(glob, ")")
-
-				if !claudeBashRuleMatches(glob, command) {
+				if !claudeBashRuleMatches(content, command) {
 					continue
 				}
 
@@ -864,12 +864,12 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 			matched := false
 
 			for _, rule := range rules {
-				glob, ok := strings.CutPrefix(rule, "Bash(")
-				if !ok || !strings.HasSuffix(glob, ")") {
+				content, ok := claudeBashRuleContent(rule)
+				if !ok {
 					continue
 				}
 
-				if claudeBashRuleMatches(strings.TrimSuffix(glob, ")"), command) {
+				if claudeBashRuleMatches(content, command) {
 					matched = true
 
 					break
@@ -884,21 +884,187 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 	}
 }
 
-// claudeBashRuleMatches reports whether a `Bash` rule's pattern matches the whole command, as Claude Code reads it:
-// `*` matches any run of characters, `?` matches one, and every other character matches itself. A rule the
-// matcher cannot read as a pattern (`Bash([[]])`, say) matches nothing, which is why the table above is written
-// with the commands and not the rules: the file itself is pinned by the tests above and beside this one.
-func claudeBashRuleMatches(glob, command string) bool {
+// TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI pins the matcher the two tables above read the file's rules with
+// (issue #777, the audit's M1): the rules are matched as the installed Claude Code matches them, through the rule's
+// own unescaping and then the wildcard matcher's, so a rule the file spells reaches what the CLI refuses and nothing
+// else. A matcher that reads `\\*` as a wildcard star, or `?` as a wildcard, passes a rule the CLI reads otherwise,
+// which is a hole no other test here can see.
+func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		content string
+		command string
+		want    bool
+	}{
+		// The file's rule 298, which JSON decoding leaves as this content: the `\*` at its end is a literal star.
+		{
+			name:    "the star a backslash escapes is a literal star after the command's word",
+			content: `*systemctl*\*`,
+			command: `systemctl --user edit a *`,
+			want:    true,
+		},
+		{
+			name:    "the same rule does not read a backslash there, so the inside-the-verb spelling is no match",
+			content: `*systemctl*\*`,
+			command: `systemctl --user ed\it x.service`,
+		},
+		{
+			name:    "the same rule does not read a character that is neither star nor backslash",
+			content: `*systemctl*\*`,
+			command: `systemctl --user edit x.service`,
+		},
+		// `?` is a literal character, not a one-character wildcard: a rule written for the question mark of
+		// `edit?` refuses only that mark.
+		{
+			name:    "a question mark in a rule matches a question mark in the command",
+			content: `*edit?*`,
+			command: `systemctl --user edit? x.service`,
+			want:    true,
+		},
+		{
+			name:    "a question mark in a rule matches no other character",
+			content: `*edit?*`,
+			command: `systemctl --user edit x.service`,
+		},
+		// The rule's own escapes are removed before the matcher reads it: `\(` and `\)` are the parentheses.
+		{
+			name:    "an escaped parenthesis is a parenthesis",
+			content: `*a\(b\)*`,
+			command: `systemctl edit a(b)`,
+			want:    true,
+		},
+		{
+			name:    "an escaped parenthesis is no parenthesis when the command holds none",
+			content: `*a\(b\)*`,
+			command: `systemctl edit a b`,
+		},
+		// The file's `Bash(*systemctl*\\edit*)` rule, which JSON decoding leaves as the content below: its single
+		// backslash stays one, so the rule still reaches the spellings it did before this matcher was corrected.
+		{
+			name:    "a backslash in the content matches one backslash in the command",
+			content: `*systemctl*\edit*`,
+			command: `systemctl --user \edit x.service`,
+			want:    true,
+		},
+		{
+			name:    "a backslash in the content matches no bare verb",
+			content: `*systemctl*\edit*`,
+			command: `systemctl --user edit x.service`,
+		},
+		{
+			name:    "a doubled backslash in the rule is itself one backslash to match",
+			content: `*a\\b*`,
+			command: `x a\b y`,
+			want:    true,
+		},
+		// The rule is a whole-command pattern: a `*` no argument follows reaches nothing.
+		{
+			name:    "a rule with no wildcard matches the command alone",
+			content: `env`,
+			command: `env x`,
+		},
+		{
+			name:    "a rule with a trailing wildcard matches the command and its argument",
+			content: `env *`,
+			command: `env x`,
+			want:    true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := claudeBashRuleMatches(tc.content, tc.command); got != tc.want {
+				t.Errorf("claudeBashRuleMatches(%q, %q) = %t, want %t: the rules of %s are read as the installed Claude Code reads them, through the rule's own unescaping and then the wildcard matcher's (issue #777, the audit's M1)",
+					tc.content, tc.command, got, tc.want, claudeProjectSettingsPath)
+			}
+		})
+	}
+}
+
+// claudeBashRuleContent returns the pattern a rule carries, as Claude Code reads it: what lies between the tool
+// name's first unescaped `(` and the rule's final `)`. A rule that is no `Bash` rule, that holds no unescaped `(` or
+// that does not end in `)`, is none, and the tables above skip it.
+func claudeBashRuleContent(rule string) (string, bool) {
+	open := -1
+
+	for i := 0; i < len(rule); i++ {
+		if rule[i] == '(' && (i == 0 || rule[i-1] != '\\') {
+			open = i
+
+			break
+		}
+	}
+
+	if open < 0 || rule[:open] != "Bash" || !strings.HasSuffix(rule, ")") || len(rule) < open+2 {
+		return "", false
+	}
+
+	return rule[open+1 : len(rule)-1], true
+}
+
+// claudeBashRuleMatches reports whether a `Bash` rule's content matches the whole command, as Claude Code reads it.
+// The content goes through two unescape steps before the wildcard matcher sees it (the audit's M1 on issue #777):
+// the rule's own escapes are removed first - `\(` is `(`, `\)` is `)`, and `\\` is a single backslash - and then
+// the matcher reads `\*` as a literal `*`, `\\` as a literal backslash and a backslash before any other character
+// as a literal backslash. `*` is the only wildcard, so `?` is a literal character and every other character matches
+// itself. The two steps are why the file's `Bash(*systemctl*\\*)` rule refuses only a literal `*` after `systemctl`,
+// and not a backslash there, which is what the inside-the-verb backslash spellings of the parity table turn on: a
+// rule that is to reach `ed\it` has to spell the backslash, as the `\\<verb>` rules do.
+func claudeBashRuleMatches(content, command string) bool {
+	// The rule's own escapes come off first: each names the character after it, so a doubled backslash is one.
+	unescaped := make([]byte, 0, len(content))
+
+	for i := 0; i < len(content); i++ {
+		if content[i] == '\\' && i+1 < len(content) &&
+			(content[i+1] == '(' || content[i+1] == ')' || content[i+1] == '\\') {
+			unescaped = append(unescaped, content[i+1])
+
+			i++
+
+			continue
+		}
+
+		unescaped = append(unescaped, content[i])
+	}
+
+	// Then the matcher reads its own escapes: `\*` is a literal star and `\\` a literal backslash, while a backslash
+	// before any other character stays one. Every element is either a literal byte or the star wildcard.
+	type element struct {
+		star  bool
+		value byte
+	}
+
+	elements := make([]element, 0, len(unescaped))
+
+	for i := 0; i < len(unescaped); i++ {
+		switch {
+		case unescaped[i] == '\\' && i+1 < len(unescaped) && (unescaped[i+1] == '*' || unescaped[i+1] == '\\'):
+			elements = append(elements, element{value: unescaped[i+1]})
+
+			i++
+		case unescaped[i] == '\\':
+			elements = append(elements, element{value: '\\'})
+		case unescaped[i] == '*':
+			elements = append(elements, element{star: true})
+		default:
+			elements = append(elements, element{value: unescaped[i]})
+		}
+	}
+
 	pattern, text := 0, 0
 
 	star, mark := -1, 0
 
 	for text < len(command) {
 		switch {
-		case pattern < len(glob) && (glob[pattern] == '?' || glob[pattern] == command[text]):
+		case pattern < len(elements) && !elements[pattern].star && elements[pattern].value == command[text]:
 			pattern++
 			text++
-		case pattern < len(glob) && glob[pattern] == '*':
+		case pattern < len(elements) && elements[pattern].star:
 			star = pattern
 			mark = text
 			pattern++
@@ -911,11 +1077,11 @@ func claudeBashRuleMatches(glob, command string) bool {
 		}
 	}
 
-	for pattern < len(glob) && glob[pattern] == '*' {
+	for pattern < len(elements) && elements[pattern].star {
 		pattern++
 	}
 
-	return pattern == len(glob)
+	return pattern == len(elements)
 }
 
 // projectPermissionRules returns the rule strings of the document's

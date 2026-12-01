@@ -55,6 +55,10 @@ type piEnvDenyList struct {
 	// permission, so the writes it never needs - git's and gh's - are refused beside the env-printing commands
 	// while the tester keeps today's list (the tester commits).
 	ReviewerPatterns []string `json:"reviewerPatterns"`
+	// ReviewerReason is what a refusal the reviewer's list makes tells the agent, beside the Reason above: it is
+	// the list's text, not the extension's, so an agent that reads it learns which writes its role may not make
+	// from the same file the patterns come from (issue #777, the reviewer's finding 4).
+	ReviewerReason string `json:"reviewerReason"`
 }
 
 // piSystemdWriteVerbs are the fourteen verbs of the user manager the list refuses (issue #754, issue #770, ADR
@@ -119,8 +123,9 @@ func piSystemdVerbInsideSpellings(verb string) []string {
 
 // TestPiEnvDenyListIsARefusalDocument pins the pattern list as a document: it
 // decodes, it holds no key the extension does not read (a misspelt `pattern`
-// would leave the extension with no pattern at all), it gives a reason and at
-// least one pattern, and every pattern is a regular expression Go compiles.
+// would leave the extension with no pattern at all), it gives a reason, a reason
+// for the reviewer's list and at least one pattern, and every pattern is a regular
+// expression Go compiles.
 func TestPiEnvDenyListIsARefusalDocument(t *testing.T) {
 	t.Parallel()
 
@@ -141,6 +146,13 @@ func TestPiEnvDenyListIsARefusalDocument(t *testing.T) {
 
 	if strings.TrimSpace(list.Reason) == "" {
 		t.Errorf("%s: reason is empty, so a refused agent is told nothing about why (issue #540)", piEnvDenyListPath)
+	}
+
+	// The reviewer's list has a reason of its own (issue #777, the reviewer's finding 4): a refusal it makes tells
+	// the reviewer which writes its role may not make, and the text belongs to the list beside the patterns, since
+	// the same file is what a later change edits.
+	if strings.TrimSpace(list.ReviewerReason) == "" {
+		t.Errorf("%s: reviewerReason is empty or missing, so a refusal the reviewer's list makes tells the agent nothing about the writes its role leaves alone (issue #784, issue #777)", piEnvDenyListPath)
 	}
 
 	if len(list.Patterns) == 0 {

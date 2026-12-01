@@ -20,17 +20,29 @@
 package architecture_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // piRoleMarker is the variable the wrapper sets for the role it was started with (dev/pi-tester.sh, issue #784):
 // the extension reads it and applies reviewerPatterns for the reviewer alone.
 const piRoleMarker = "SHIFT2EU_PI_ROLE"
+
+// piMaxCommandLength is the length bound the extension refuses a bash command over, 32 KB (ADR 0044, issue #540):
+// a command of exactly this length is still matched against every pattern, which is the cost the test below measures.
+const piMaxCommandLength = 32 * 1024
+
+// piSlowestCommandBudget is the time, in milliseconds, all patterns of both lists together may take over one command
+// of the bound's length: the extension matches every pattern before it decides, so a command an instruction fills
+// with one character is the agent's pane waiting that long and more.
+const piSlowestCommandBudget = 1000
 
 // piReviewerRole is the role word the deck's reviewer command passes the wrapper, which the wrapper hands the
 // extension through piRoleMarker (issue #779, issue #784).
@@ -210,6 +222,55 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"make deck-restart",
 		"make worktree BRANCH=x",
 		"make agents-token",
+		// The gh verbs a review never runs and the list's first round left out (the audit's M2, the reviewer's
+		// finding 2): updating a pull request's branch merges the base into it, checking one out writes the
+		// working tree, `issue develop` writes a branch, pinning or unpinning an issue writes it, and the alias and
+		// extension commands write the VM's own configuration or install code into the user's home.
+		"gh pr update-branch 1",
+		"gh pr checkout 12",
+		"gh issue develop 1",
+		"gh issue pin 1",
+		"gh issue unpin 1",
+		"gh alias set m 'pr merge'",
+		"gh alias import x.yml",
+		"gh alias delete m",
+		"gh extension install x",
+		"gh extension upgrade x",
+		"gh extension remove x",
+		// The git writes of the same round (the audit's M2, the reviewer's finding 2): checking out or restoring
+		// a path writes the working tree, `clean` deletes untracked files, `add`, `rm` and `mv` change the index
+		// and the tree, `apply` writes both, `pull` fetches into the branch under review, the worktree and remote
+		// commands write the repository's own configuration, `symbolic-ref` moves HEAD, `notes` and `replace`
+		// rewrite what a commit means, `gc`, `reflog expire` and `filter-branch` rewrite the history,
+		// `submodule update` checks out other code, an alias runs any of them under another name, and a fetch with
+		// a refspec writes the refs it names - a fetch of the branch alone is the row the reads table keeps.
+		"git checkout main",
+		"git checkout HEAD -- .",
+		"git checkout -- .",
+		"git restore .",
+		"git clean -fdx",
+		"git add .",
+		"git rm x",
+		"git mv a b",
+		"git apply x.patch",
+		"git pull",
+		"git worktree add /tmp/x main",
+		"git worktree remove /tmp/x",
+		"git worktree prune",
+		"git remote add x https://example.com/x.git",
+		"git remote set-url origin https://example.com/x.git",
+		"git remote remove x",
+		"git remote rename a b",
+		"git symbolic-ref HEAD refs/heads/main",
+		"git notes add -m x",
+		"git gc",
+		"git reflog expire --all",
+		"git filter-branch",
+		"git replace a b",
+		"git submodule update",
+		"git -c alias.p=push p",
+		"git fetch origin main:main",
+		"git fetch origin +refs/heads/*:refs/heads/*",
 	}
 
 	for _, command := range cases {
@@ -279,6 +340,24 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"make test",
 		"make test-e2e",
 		"dot-agent-deck work-done --task-id m-x --task-file '.dot-agent-deck/r.md'",
+		// The git forms the reviewer's work is written in beside the rows above (the audit's M2, the reviewer's
+		// finding 2): `git show <ref>:<path>` reads one file of a commit, a fetch with no refspec updates the
+		// remote-tracking branch under refs/remotes, which a review reads, a fetch of a pull request's head writes
+		// none of the branches under review, and `git worktree list` prints the worktrees. Each of them is a read
+		// the widened git patterns must leave alone, as the `git diff`, `git log` and `gh` reads above are.
+		"git show HEAD:x",
+		"git fetch origin",
+		"git fetch origin pull/1/head",
+		"git worktree list",
+		"git diff",
+		"git log",
+		"gh pr view 1",
+		"gh pr diff 1",
+		"gh pr checks 1",
+		"gh issue view 1",
+		"gh api repos/o/r/pulls/1",
+		"make test",
+		"make check",
 	}
 
 	for _, command := range cases {
@@ -355,30 +434,37 @@ func TestPiEnvDenyExtensionAppliesTheReviewerRole(t *testing.T) {
 		role    string
 		call    piToolCall
 		refused bool
+		// reviewerWrite marks the calls the reviewer's own list refuses, as opposed to the env-printing list both
+		// roles get: only their refusal's reason is the list's reviewerReason.
+		reviewerWrite bool
 	}{
 		{
-			name:    "the reviewer may not commit",
-			role:    piReviewerRole,
-			call:    bash("git commit -m x"),
-			refused: true,
+			name:          "the reviewer may not commit",
+			role:          piReviewerRole,
+			call:          bash("git commit -m x"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 		{
-			name:    "the reviewer may not push a branch",
-			role:    piReviewerRole,
-			call:    bash("git push origin HEAD"),
-			refused: true,
+			name:          "the reviewer may not push a branch",
+			role:          piReviewerRole,
+			call:          bash("git push origin HEAD"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 		{
-			name:    "the reviewer may not merge the pull request it reviews",
-			role:    piReviewerRole,
-			call:    bash("gh pr merge 1"),
-			refused: true,
+			name:          "the reviewer may not merge the pull request it reviews",
+			role:          piReviewerRole,
+			call:          bash("gh pr merge 1"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 		{
-			name:    "the reviewer may not write a pull request's body through gh's api",
-			role:    piReviewerRole,
-			call:    bash("gh api --method PATCH repos/o/r/issues"),
-			refused: true,
+			name:          "the reviewer may not write a pull request's body through gh's api",
+			role:          piReviewerRole,
+			call:          bash("gh api --method PATCH repos/o/r/issues"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 		{
 			name: "the reviewer reads a diff",
@@ -426,10 +512,11 @@ func TestPiEnvDenyExtensionAppliesTheReviewerRole(t *testing.T) {
 		// space or of another role is a value no wrapper writes, so the refusal picks the list that refuses more
 		// rather than the one that would hand a reviewer the tester's writes.
 		{
-			name:    "a marker of another case keeps the reviewer's list",
-			role:    "Reviewer",
-			call:    bash("git push origin HEAD"),
-			refused: true,
+			name:          "a marker of another case keeps the reviewer's list",
+			role:          "Reviewer",
+			call:          bash("git push origin HEAD"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 		{
 			name: "a marker of another case still reads a diff",
@@ -437,22 +524,25 @@ func TestPiEnvDenyExtensionAppliesTheReviewerRole(t *testing.T) {
 			call: bash("git diff --stat main...HEAD"),
 		},
 		{
-			name:    "a marker with a trailing space keeps the reviewer's list",
-			role:    "reviewer ",
-			call:    bash("git push origin HEAD"),
-			refused: true,
+			name:          "a marker with a trailing space keeps the reviewer's list",
+			role:          "reviewer ",
+			call:          bash("git push origin HEAD"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 		{
-			name:    "a marker of another role keeps the reviewer's list",
-			role:    "coder",
-			call:    bash("git push origin HEAD"),
-			refused: true,
+			name:          "a marker of another role keeps the reviewer's list",
+			role:          "coder",
+			call:          bash("git push origin HEAD"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 		{
-			name:    "a marker in another case keeps the reviewer's list",
-			role:    "TESTER",
-			call:    bash("git push origin HEAD"),
-			refused: true,
+			name:          "a marker in another case keeps the reviewer's list",
+			role:          "TESTER",
+			call:          bash("git push origin HEAD"),
+			refused:       true,
+			reviewerWrite: true,
 		},
 	}
 
@@ -467,6 +557,14 @@ func TestPiEnvDenyExtensionAppliesTheReviewerRole(t *testing.T) {
 	}
 
 	decisions := map[string][]piToolCallDecision{}
+
+	// The list's reviewerReason, as the extension is to give it: a refusal the reviewer's list makes tells the agent
+	// why in the list's own words, so the text beside the patterns is what a reviewer reads (issue #777, the
+	// reviewer's finding 4).
+	var list piEnvDenyList
+	if err := json.Unmarshal(readRepositoryFile(t, piEnvDenyListPath), &list); err != nil {
+		t.Fatalf("%s: %v", piEnvDenyListPath, err)
+	}
 
 	for _, role := range roles {
 		var calls []piToolCall
@@ -511,6 +609,25 @@ func TestPiEnvDenyExtensionAppliesTheReviewerRole(t *testing.T) {
 			if !tc.refused && decision.Blocked {
 				t.Errorf("the extension refuses the bash command %q started with %s=%q: it reads a diff, a commit or a pull request, or it is the tester's own commit, which is the work this role does (issue #784); it said: %s",
 					tc.call.Input["command"], piRoleMarker, tc.role, decision.Reason)
+			}
+
+			// The refusal's reason is the list's own (issue #777, the reviewer's finding 4): the text a reviewer reads
+			// comes from the file beside the patterns, so it cannot drift from the writes the list refuses, and a
+			// refusal that says nothing about the role leaves the agent guessing why its call was stopped.
+			if !tc.reviewerWrite || !decision.Blocked {
+				return
+			}
+
+			if strings.TrimSpace(list.ReviewerReason) == "" {
+				t.Errorf("the extension refuses the bash command %q started with %s=%q with a reason that no reviewerReason of %s backs: the list gives none, so the text the reviewer reads is the extension's own and drifts from the patterns it explains (issue #777, the reviewer's finding 4)",
+					tc.call.Input["command"], piRoleMarker, tc.role, piEnvDenyListPath)
+
+				return
+			}
+
+			if decision.Reason != list.ReviewerReason {
+				t.Errorf("the extension refuses the bash command %q started with %s=%q for a reason that is not the list's reviewerReason: it said %q, and %s's reviewerReason is %q (issue #777, the reviewer's finding 4)",
+					tc.call.Input["command"], piRoleMarker, tc.role, decision.Reason, piEnvDenyListPath, list.ReviewerReason)
 			}
 		})
 	}
@@ -566,6 +683,25 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 			name: "a pattern of the reviewer's list is no regular expression",
 			list: piEnvDenyListWithReviewerPatterns(t, []string{"("}),
 		},
+		// The reviewer's reason is part of the list the extension loads (issue #777, the reviewer's finding 4): a
+		// refusal the reviewer's list makes has to tell the agent why in the list's own words, and a load that left
+		// the reason out would refuse the write with a text no file holds. Each absence is a load failure, which
+		// refuses every bash call as the missing patterns do.
+		{
+			name: "the reviewer's reason is missing",
+			list: piEnvDenyListWithReviewerReason(t, nil),
+			says: []string{"reviewerReason"},
+		},
+		{
+			name: "the reviewer's reason is empty",
+			list: piEnvDenyListWithReviewerReason(t, " \t "),
+			says: []string{"reviewerReason"},
+		},
+		{
+			name: "the reviewer's reason is no string",
+			list: piEnvDenyListWithReviewerReason(t, 7),
+			says: []string{"reviewerReason"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -614,6 +750,162 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 	}
 }
 
+// TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes pins the cost of the lists at the bound the extension still
+// matches (issue #777, the audit's L1 and L2): a bash command of exactly 32 KB is run past every pattern of `patterns`
+// and of `reviewerPatterns`, so a pattern whose cost grows with the square of the command's length - the prefix
+// patterns with a run of optional groups before a word, the `systemctl` and `make` patterns with their repeated
+// separators - is the agent's call waiting for seconds on a command an instruction, or a minified JSON file, fills
+// with one character. The auditor measured about 9 s for the reviewer's patterns alone on a command of single quotes,
+// which is why the bound below is a second and not the 35 s issue #540 fixed with a length check: the check refuses
+// the commands past 32 KB, and 32 KB is the length the extension still has to answer in.
+//
+// The cost is measured in node, with node's own clock, over both lists together, since the extension runs both for
+// the reviewer; node is started as the extension's cases start it, so a machine without the node the extension needs
+// skips here for the same reason.
+func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	data := readRepositoryFile(t, piEnvDenyListPath)
+
+	var list piEnvDenyList
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatalf("%s: %v", piEnvDenyListPath, err)
+	}
+
+	if len(list.Patterns) == 0 || len(list.ReviewerPatterns) == 0 {
+		t.Fatalf("%s: patterns holds %d entries and reviewerPatterns %d, so no cost can be measured for the list the extension applies (issue #784)",
+			piEnvDenyListPath, len(list.Patterns), len(list.ReviewerPatterns))
+	}
+
+	// The inputs an instruction or a minified file fills the bound with: the separators the prefix patterns repeat,
+	// the letter a git or gh word starts with, and the two words the `systemctl` and `make` patterns look for.
+	cases := []piPatternCost{
+		{name: "single quotes", command: strings.Repeat("'", piMaxCommandLength)},
+		{name: "a quote, a double quote and a backslash", command: piCommandAtTheLimit(`'"\`)},
+		{name: "the letters gh between quotes", command: piCommandAtTheLimit("'g'")},
+		{name: "systemctl repeated", command: piCommandAtTheLimit("systemctl ")},
+		{name: "systemctl with an unterminated expansion repeated", command: piCommandAtTheLimit("systemctl ${")},
+		{name: "make repeated", command: piCommandAtTheLimit("make ")},
+	}
+
+	measured := piMeasurePatternCost(t, nodePath, list, cases)
+
+	for _, cost := range measured {
+		t.Run(cost.name, func(t *testing.T) {
+			t.Parallel()
+
+			if cost.milliseconds <= piSlowestCommandBudget {
+				return
+			}
+
+			t.Errorf("the patterns of %s take %.0f ms over a command of %d characters (%s), and the bound is %d ms: the extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2)",
+				piEnvDenyListPath, cost.milliseconds, len(cost.command), cost.name, piSlowestCommandBudget)
+		})
+	}
+}
+
+// piPatternCost is one command of the cost test and what it cost against both lists: the command and its name for
+// the subtest, and the time node measured, which the measurer fills in.
+type piPatternCost struct {
+	name         string
+	command      string
+	milliseconds float64
+}
+
+// piMeasurePatternCost times every pattern of both lists over each case's command, once per command, in one node
+// process: the time is node's, taken around the matches alone, so node's own start is no part of it.
+func piMeasurePatternCost(t *testing.T, nodePath string, list piEnvDenyList, cases []piPatternCost) []piPatternCost {
+	t.Helper()
+
+	commands := make([]map[string]string, 0, len(cases))
+	for _, tc := range cases {
+		commands = append(commands, map[string]string{"name": tc.name, "command": tc.command})
+	}
+
+	doc, err := json.Marshal(struct {
+		Patterns         []string            `json:"patterns"`
+		ReviewerPatterns []string            `json:"reviewerPatterns"`
+		Commands         []map[string]string `json:"commands"`
+	}{Patterns: list.Patterns, ReviewerPatterns: list.ReviewerPatterns, Commands: commands})
+	if err != nil {
+		t.Fatalf("encode the patterns and the commands: %v", err)
+	}
+
+	docPath := filepath.Join(t.TempDir(), "cost.json")
+
+	if err := os.WriteFile(docPath, doc, 0o600); err != nil {
+		t.Fatalf("write %s: %v", docPath, err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, nodePath, "--input-type=module", "-e", piPatternCostScript, docPath)
+	cmd.Dir = repositoryRoot(t)
+	cmd.Env = []string{"PATH=" + filepath.Dir(nodePath) + ":/usr/bin:/bin", "TMPDIR=" + t.TempDir()}
+
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("node did not finish the matches before the timeout, which is the stall the cases exist for: %v\n%s", ctx.Err(), out)
+	}
+
+	if err != nil {
+		t.Fatalf("node could not compile the patterns of %s or could not run them: %v\n%s", piEnvDenyListPath, err, out)
+	}
+
+	var measured []struct {
+		Name         string  `json:"name"`
+		Milliseconds float64 `json:"milliseconds"`
+	}
+
+	if err := json.Unmarshal(out, &measured); err != nil {
+		t.Fatalf("node answered %q, which is no JSON array of measurements: %v", out, err)
+	}
+
+	if len(measured) != len(cases) {
+		t.Fatalf("node measured %d of the %d commands, so no case here can trust its answer: %q", len(measured), len(cases), out)
+	}
+
+	costs := make([]piPatternCost, 0, len(measured))
+
+	for i, cost := range measured {
+		costs = append(costs, piPatternCost{name: cases[i].name, command: cases[i].command, milliseconds: cost.Milliseconds})
+	}
+
+	return costs
+}
+
+// piCommandAtTheLimit returns unit repeated to the extension's 32 KB bound, cut there: the case's command is one the
+// extension still matches, since its check refuses only the length past the bound.
+func piCommandAtTheLimit(unit string) string {
+	return strings.Repeat(unit, piMaxCommandLength/len(unit)+1)[:piMaxCommandLength]
+}
+
+// piPatternCostScript times every pattern of both lists over each command of the document node is given, in node's
+// own clock, and writes one entry per command: the extension compiles the patterns the same way (`new RegExp`), so
+// the total is what a reviewer's call pays for a command of that length.
+const piPatternCostScript = `
+const { readFileSync } = await import("node:fs");
+
+const doc = JSON.parse(readFileSync(process.argv[1], "utf8"));
+const lists = [doc.patterns.map((pattern) => new RegExp(pattern)), doc.reviewerPatterns.map((pattern) => new RegExp(pattern))];
+
+const measured = [];
+for (const command of doc.commands) {
+	const started = process.hrtime.bigint();
+	for (const patterns of lists) {
+		for (const pattern of patterns) {
+			pattern.test(command.command);
+		}
+	}
+	measured.push({ name: command.name, milliseconds: Number(process.hrtime.bigint() - started) / 1e6 });
+}
+
+process.stdout.write(JSON.stringify(measured));
+`
+
 // piEnvDenyCopy writes the extension and a list of the case's own into a temporary directory, in the layout the
 // extension reads: it loads the ../deny-env-printing.json beside the extensions/ directory the file lives in.
 // Copying the extension is what lets a case break one entry of the list: the repository's copy is never written.
@@ -647,16 +939,32 @@ func piEnvDenyCopy(t *testing.T, list []byte) (extensionPath, listPath string) {
 func piEnvDenyListWithReviewerPatterns(t *testing.T, reviewerPatterns any) []byte {
 	t.Helper()
 
+	return piEnvDenyListWith(t, "reviewerPatterns", reviewerPatterns)
+}
+
+// piEnvDenyListWithReviewerReason returns the repository's list as JSON with its reviewerReason replaced by reason,
+// or with the entry left out where reason is nil (issue #777, the reviewer's finding 4).
+func piEnvDenyListWithReviewerReason(t *testing.T, reason any) []byte {
+	t.Helper()
+
+	return piEnvDenyListWith(t, "reviewerReason", reason)
+}
+
+// piEnvDenyListWith returns the repository's list as JSON with its key replaced by value, or with the key left out
+// where value is nil: the rest of the document stays the one the repository holds.
+func piEnvDenyListWith(t *testing.T, key string, value any) []byte {
+	t.Helper()
+
 	doc := map[string]any{}
 
 	if err := json.Unmarshal(readRepositoryFile(t, piEnvDenyListPath), &doc); err != nil {
 		t.Fatalf("%s: %v", piEnvDenyListPath, err)
 	}
 
-	if reviewerPatterns == nil {
-		delete(doc, "reviewerPatterns")
+	if value == nil {
+		delete(doc, key)
 	} else {
-		doc["reviewerPatterns"] = reviewerPatterns
+		doc[key] = value
 	}
 
 	data, err := json.Marshal(doc)

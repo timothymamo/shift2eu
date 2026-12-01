@@ -961,6 +961,13 @@ func TestPiTesterRefusesToStartPiWithoutTheDenyExtension(t *testing.T) {
 		// the shape a misspelt `pattern` leaves: both must stop the tester, as a list that cannot be read does.
 		{name: "the list's patterns are empty", ext: extension, list: piFile{present: true, content: `{"patterns": []}`}, refuses: true, wantFile: "deny-env-printing.json"},
 		{name: "the list is an object without patterns", ext: extension, list: piFile{present: true, content: `{}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		// The reviewer's list is the second half of the refusal (issue #784, the reviewer's finding 1): the wrapper
+		// hands pi the role it was started with, and the extension refuses the reviewer's writes from
+		// reviewerPatterns alone, so a list without that list - or with one pattern node cannot compile - leaves the
+		// reviewer every git and gh write the role exists to refuse. The check is the wrapper's, since the extension
+		// logs a list it cannot load and runs without it (ADR 0044).
+		{name: "the list holds patterns but no reviewerPatterns", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"]}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "a pattern of the list's reviewerPatterns is no regular expression", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerPatterns": ["("]}`}, refuses: true, wantFile: "deny-env-printing.json"},
 		// jq is the only tool the check of the list needs, and without it the list is checked by nothing.
 		{name: "jq is not on PATH", ext: extension, list: list, refuses: true, wantFile: "deny-env-printing.json", noJq: true},
 	}
