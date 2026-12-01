@@ -5,9 +5,9 @@ records where each fact comes from, so the snapshot can be checked and refreshed
 
 ## How it was compiled
 
-- **Retrieved on:** 2026-11-27, the date every plan and price was last read (PRD #571 milestone 7,
-  below; before it 2026-11-26 for PRD #552 milestone 6, and first read on 2026-11-13 for PRD #190
-  milestone 4, ADR 0024). The snapshot's `retrievedOn` and `sourceURL` name the prices, the facts most
+- **Retrieved on:** 2026-12-01, the date every plan and price was last read (the monthly catalog check
+  of December 2026, below; before it 2026-11-27 for PRD #571 milestone 7, 2026-11-26 for PRD #552
+  milestone 6, and first read on 2026-11-13 for PRD #190 milestone 4, ADR 0024). The snapshot's `retrievedOn` and `sourceURL` name the prices, the facts most
   likely to change. The regions and capabilities were compiled and verified on 2026-11-10 and
   re-verified on 2026-11-11 for PRD #14 (below); the prices changed no offering, capability or region.
   *Kubernetes Kapsule Dedicated*'s regions, and its plans' price regions, were re-checked on 2026-11-19
@@ -166,6 +166,40 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   category `network.dns`, from six documentation pages the maintainer saved on 2026-11-27 (its section
   below). It is global (no region of its own), carries no price, and changed no other offering,
   capability, region or price; no price was read, so `retrievedOn` stays 2026-11-27.
+- **Monthly catalog check on 2026-12-01 (December 2026).** The sources read that day:
+  - pages the maintainer saved on 2026-12-01 from a logged-out browser, read as data from a scratch
+    directory outside the repository and never committed: <https://www.scaleway.com/en/pricing/> and
+    its *Instances*, *Storage*, *Managed Databases*, *Containers* and *Elastic Metal* pages (under
+    *Prices*), <https://www.scaleway.com/en/product-availability-by-region/> with its Download CSV
+    (the page's embedded record last `updatedAt` 2026-11-27T10:46:39Z), <https://www.scaleway.com/en/betas/>,
+    and the DNS, Kafka and OpenSearch documentation pages the sections cite. The five price pages
+    embed the whole price catalogue (`catalogProducts`) in two versions: the *Managed Databases* and
+    *Containers* pages carry one, the *Instances*, *Storage* and *Elastic Metal* pages the other. They
+    differ only in Instance, Elastic Metal, Dedibox, Apple silicon, File Storage and database rows the
+    snapshot does not record (badges, default images, the prices of unrecorded servers); every
+    recorded price is the same in both;
+  - `scaleway/scaleway-sdk-go`, branch `main` at commit `6d37573851463b8f2b225defed7c2bb44f7f9f6d`
+    (2026-12-01), for every offering's API regions (*API reference and SDK*, read on 2026-12-01).
+
+  **What was re-read.** Every plan price in `catalog.json`, in every region of its offering, was
+  compared with both catalogues by the rules under *Prices* (hourly × 730, half up to 4 digits, the
+  first zones' price; the database, Redis and MongoDB formulas of their sections): 430 plan and region
+  prices, with each plan's vCPU, memory and status (every one still `general_availability`, none with
+  an end-of-sale date), and the Block Storage 5K, Object Storage Standard Multi-AZ, database, MongoDB,
+  OpenSearch and Kafka storage prices and the Kapsule control-plane fees. The visible Paris tables of
+  the *Managed Databases* page were checked against the data. **No recorded price changed.** Two facts
+  changed, and are now in the snapshot:
+  - *Managed Database for PostgreSQL and MySQL* and its High Availability variant gained five plans,
+    the `RDB-DEDICATED3` node types, which the price data and the visible Paris table now sell in
+    Paris and Amsterdam (on 2026-11-26 and 2026-11-27 they were priced in `it-mil` only, a region the
+    offerings do not list; *Left out on purpose*). Their prices list `fr-par` and `nl-ams` (each
+    offering's section);
+  - *Container Registry* gained `it-mil`: SDK `api/registry/v1` declares it since commit
+    `fc227874c0` ("feat(registry): add it-mil region (#3709)", 2026-11-27), the condition its section
+    set (*Container Registry*).
+
+  The availability page and its CSV still mark every recorded offering in the regions it lists.
+  Because every price was re-read, **`retrievedOn` is 2026-12-01** (ADR 0007).
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
   region (Paris, Amsterdam, Warsaw, Milan). For a zonal product it gives one mark per zone, and for a
@@ -245,6 +279,22 @@ records where each fact comes from, so the snapshot can be checked and refreshed
     `Regions()` is fr-par.
   - `api/kafka/v1alpha1/kafka_sdk.go` (`c3617e177d`, 2026-11-24), every Kafka offering: `Regions()` is
     fr-par, so no Milan, although the availability page marks the product available there.
+
+  **Read on 2026-12-01 (monthly catalog check)** at commit `6d37573851463b8f2b225defed7c2bb44f7f9f6d`,
+  the head of `main` that day, every file named above, with the commit that last changed it:
+  - `api/registry/v1/registry_sdk.go` (`6b83debe67`, 2026-11-27): `Regions()` is now fr-par, nl-ams,
+    pl-waw **and it-mil**, added by `fc227874c0` ("feat(registry): add it-mil region (#3709)",
+    2026-11-27); the JavaScript SDK's `packages_generated/registry/src/v1/api.gen.ts` (`f0acd40524`,
+    2026-11-30) agrees. So *Container Registry* gained `it-mil`.
+  - Unchanged: `api/rdb/v1` (`fad3cd62e2`, 2026-11-12) fr-par, nl-ams, pl-waw; `api/kafka/v1alpha1`,
+    `api/searchdb/v1alpha1`, `api/mongodb/v1` and `api/file/v1alpha1` fr-par; `api/lb/v1`
+    (`6d37573851`, 2026-12-01) the Paris, Amsterdam and Warsaw zones and regions, no Milan;
+    `api/redis/v1` fr-par-1, fr-par-2, nl-ams-1, nl-ams-2, pl-waw-1, pl-waw-2; `api/instance/v1`
+    (`58b0d2c460`) the Paris, Amsterdam and Warsaw zones and it-mil-1; `api/k8s/v1` and
+    `api/container/v1` the four regions; `api/function/v1beta1` fr-par, nl-ams, pl-waw;
+    `api/mnq/v1beta1` fr-par, nl-ams; `api/baremetal/v1` fr-par-1, fr-par-2, nl-ams-1, nl-ams-2,
+    pl-waw-2, pl-waw-3; `api/block/v1` all twelve zones. Those last changed in `b8677d7d34`
+    (2026-11-27, "remove client-side SRN derivation") changed no region.
 - **`sourceURL`** is Scaleway's pricing page, <https://www.scaleway.com/en/pricing/>, the index of the
   per-product price pages every plan and storage price comes from (*Prices*). Until the prices were added
   it was the documentation root, <https://www.scaleway.com/en/docs/>, where the capabilities still come
@@ -257,7 +307,8 @@ records where each fact comes from, so the snapshot can be checked and refreshed
 
 Every plan price, storage price and fixed fee in `catalog.json` is a monthly list price in EUR, excluding
 VAT (ADR 0024, ADR 0026), first read on 2026-11-13 over HTTPS without credentials and without calling
-any Scaleway API, and every one re-read on 2026-11-26 (below). The price pages are the per-product pages
+any Scaleway API, and every one re-read on 2026-11-26, 2026-11-27 and 2026-12-01 (*How it was
+compiled*). The price pages are the per-product pages
 linked from <https://www.scaleway.com/en/pricing/>:
 
 - *Instances*: <https://www.scaleway.com/en/pricing/virtual-instances/>
@@ -353,7 +404,9 @@ and their storage per GiB and node (ADR 0047).
 - **Plans chosen.** A fully cited subset of the general-purpose sizes a workload is matched against:
   Instances and Kubernetes nodes, the current Development range PLAY2 and the general-purpose ranges PRO2
   and POP2 (Linux); Elastic Metal, eight common servers that have one price in all their zones; the
-  databases, the PLAY2, PRO2 and POP2 node types (the Cost Optimized and Production Optimized tables).
+  databases, the PLAY2, PRO2 and POP2 node types (the Cost Optimized and Production Optimized tables),
+  and since 2026-12-01 the RDB-DEDICATED3 node types of the Production Optimized table, now sold in
+  two of the offerings' regions (*Managed Database for PostgreSQL and MySQL*).
   The rest is under *Left out on purpose*.
 
 ## Licences of the sources
@@ -778,14 +831,17 @@ now available in the Milan region* (2026-08-31,
   continuity, so no `zone-high-availability`. Every ECR, Artifact Registry and ACR resource the guide
   writes lists `encryption-at-rest`, so **every source registry is `partial` on Scaleway**, missing
   `encryption-at-rest` (*Left out on purpose*).
-- Regions `fr-par`, `nl-ams`, `pl-waw`: the availability page (saved copy of
-  <https://www.scaleway.com/en/product-availability-by-region/>, read 2026-11-26) marks Container
-  Registry "Available across the region" in all four regions, and its embedded data agrees. SDK
-  `api/registry/v1` declares fr-par, nl-ams and pl-waw (*API reference and SDK*), and the JavaScript SDK's
-  `registry/src/v1` agrees. **Milan is left out under the regions rule**: the availability page and the
-  changelog entry ("Container Registry is now available in the Milan region (`it-mil`).") say yes, but
-  no SDK declares it, and the FAQ's traffic note names only "AMS ↔ PAR, WAW ↔ PAR, or AMS ↔ WAW". Add
-  `it-mil` once the SDK or the API reference's schema declares it.
+- Regions `fr-par`, `it-mil`, `nl-ams`, `pl-waw`: the availability page (saved copy of
+  <https://www.scaleway.com/en/product-availability-by-region/>, read 2026-11-26 and again, with its
+  CSV, on 2026-12-01) marks Container Registry "Available across the region" in all four regions, and
+  its embedded data agrees. SDK `api/registry/v1` declared fr-par, nl-ams and pl-waw until 2026-11-27,
+  when commit `fc227874c0` ("feat(registry): add it-mil region (#3709)") added `it-mil`; on 2026-12-01
+  it declares all four (*API reference and SDK*), and the JavaScript SDK's `registry/src/v1` agrees.
+  **Milan was left out under the regions rule until then**: the availability page and the changelog
+  entry ("Container Registry is now available in the Milan region (`it-mil`).") said yes, but no SDK
+  declared it. The FAQ's traffic note still names only "AMS ↔ PAR, WAW ↔ PAR, or AMS ↔ WAW" (not read
+  again on 2026-12-01). `it-mil` was added on 2026-12-01, the condition this section set ("once the SDK
+  or the API reference's schema declares it").
 - **Not priced** (decided question 6 of PRD #552: a registry is not estimated, reason `not-priced`): no
   plan, storage price or fixed fee. For the record, the FAQ gives "Private images | €0.027/GB/month";
   it is not recorded.
@@ -920,6 +976,12 @@ Category `compute.vm` (virtual machines; Elastic Metal is `compute.baremetal`). 
   including `it-mil-1`, so one price with an empty `regions` list. The rows give storage only as Block
   Storage, priced apart (*Block Storage*), so no plan includes storage. The last column is the
   `fr-par-3` price, not recorded.
+  **The sources disagree on POP2 in Milan** (noted on 2026-12-01, not changed): the price data of both
+  catalogues still prices every POP2 plan in `it-mil-1` (`POP2-2C-8G` €0.0735), and SDK
+  `api/instance/v1` serves it-mil-1, but the availability page's CSV and embedded data of 2026-12-01
+  mark the POP2 range "Not Available" (`unavailable`) in all three Milan zones. The price data is this
+  section's source for a plan's price regions, so POP2 keeps its Milan price; the conflict is reported
+  for a decision.
 - **Storage price:** an Instance's root and data volumes are *Block Storage* volumes, billed separately
   from the Instance. The snapshot records the *Block Storage* price for them (*Storage* price page, the
   "Block Storage 5K" row, €0.000130/GB per hour, × 730 = `0.0949` per GiB a month, read 2026-11-13; see
@@ -1205,6 +1267,25 @@ Every capability below has **Needs:** nothing beyond the base tier, Standalone.
 | `DB-POP2-8C-32G` | 8 | 32 GB | 0.5684 | `414.932` | all |
 | `DB-POP2-16C-64G` | 16 | 64 GB | 1.1269 | `822.637` | all |
 | `DB-POP2-32C-128G` | 32 | 128 GB | 2.1712 | `1584.976` | all |
+| `RDB-DEDICATED3-2C-8G` | 2 | 8 GB | 0.1582 | `115.486` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-4C-16G` | 4 | 16 GB | 0.3152 | `230.096` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-8C-32G` | 8 | 32 GB | 0.6257 | `456.761` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-16C-64G` | 16 | 64 GB | 1.2398 | `905.054` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-32C-128G` | 32 | 128 GB | 2.3883 | `1743.459` | `fr-par`, `nl-ams` |
+
+- **RDB-DEDICATED3** (added on 2026-12-01, the monthly catalog check): the five node types of the
+  Production Optimized table's third generation (the data's `generation_v3`, CPU "AMD EPYC™ 9555P (3.2
+  GHz)", every one `general_availability`). The saved *Managed Databases* page of 2026-12-01 shows them
+  in its visible Paris table (`RDB-DEDICATED3-2C-8G`: "€0.1582 / HOUR" main node, "€0.084 / HOUR"
+  additional node), and its data prices them in `fr-par-1`, `fr-par-2`, `nl-ams-1` and `nl-ams-2` at
+  the same price, and in the three Milan zones; not in Warsaw. The main node is the management fee
+  (`/storage/rdb/instance/<type>/<region>`, €0.0742 for 2C-8G) plus one node (`/storage/rdb/node/...`,
+  €0.084), as for POP2. So their prices list `fr-par` and `nl-ams`, and an estimate in `pl-waw` finds
+  no price for them. They cost more than the POP2 node type of the same size in every row (2C-8G:
+  €0.1582 against €0.1434 an hour), so a resource that fits both is still priced on POP2. Milan's
+  prices are not recorded (the offering leaves out `it-mil`, above); the Milan zones' node prices in
+  the data are not in order of size (`it-mil-2` and `it-mil-3` give 2C-8G €0.167 and 4C-16G €0.682),
+  one more reason not to read them.
 
 - **Storage price:** the page's "Block Storage 5K: €0.0993/GB/month", whose hourly price in the page's
   data is €0.000136 per GB, × 730 = 0.09928, rounded half up to `0.0993` per GiB a month, in every region
@@ -1254,6 +1335,15 @@ Its `encryption-at-rest`, `read-replicas` and
 | `DB-POP2-8C-32G` | 8 | 32 GB | 0.5684 | 0.3069 | 0.8753 | 638.969 | `319.4845` | all |
 | `DB-POP2-16C-64G` | 16 | 64 GB | 1.1269 | 0.6198 | 1.7467 | 1275.091 | `637.5455` | all |
 | `DB-POP2-32C-128G` | 32 | 128 GB | 2.1712 | 1.1073 | 3.2785 | 2393.305 | `1196.6525` | all |
+| `RDB-DEDICATED3-2C-8G` | 2 | 8 GB | 0.1582 | 0.084 | 0.2422 | 176.806 | `88.403` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-4C-16G` | 4 | 16 GB | 0.3152 | 0.167 | 0.4822 | 352.006 | `176.003` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-8C-32G` | 8 | 32 GB | 0.6257 | 0.338 | 0.9637 | 703.501 | `351.7505` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-16C-64G` | 16 | 64 GB | 1.2398 | 0.682 | 1.9218 | 1402.914 | `701.457` | `fr-par`, `nl-ams` |
+| `RDB-DEDICATED3-32C-128G` | 32 | 128 GB | 2.3883 | 1.218 | 3.6063 | 2632.599 | `1316.2995` | `fr-par`, `nl-ams` |
+
+The RDB-DEDICATED3 rows were added on 2026-12-01 (the monthly catalog check), from the saved
+*Managed Databases* page of that day, with the price regions of the base offering's rows and for the
+same reasons (*Managed Database for PostgreSQL and MySQL*, RDB-DEDICATED3).
 
 - **Storage price:** `0.0993` per GiB a month, as for the base offering (€0.000136 per GB and hour × 730 =
   0.09928, rounded half up). It is the page's one published per-GB price and is **not** doubled for the
@@ -1730,9 +1820,9 @@ Category `messaging.topic` (PRD #552 milestone 6, read 2026-11-26). Pages:
   "immediately spawned and deployed", with its IP rerouted automatically (FAQ). That is a rebuild after
   the failure, recovery rather than continuity, as for Object Storage below (milestone 6's decision 3).
   **Load Balancer `udp`:** not supported (FAQ).
-- **Milan for Load Balancer, Container Registry and Clusters for Apache Kafka® (both tiers):** the
-  availability page marks each available there, but their SDKs do not declare `it-mil` (regions rule;
-  each offering's section).
+- **Milan for Load Balancer and Clusters for Apache Kafka® (every tier):** the availability page marks
+  each available there, but their SDKs do not declare `it-mil` (regions rule; each offering's section).
+  Container Registry was in this entry until 2026-12-01, when its SDK declared `it-mil`.
 - **`encryption-at-rest` and `snapshots` on both OpenSearch and the three Kafka offerings (PRD #571
   milestone 7, issue #704):** no saved page and no file of their documentation source mentions encryption at rest,
   backups or snapshots (Kafka names TLS in transit only). Their sections say what was checked.
@@ -1796,8 +1886,9 @@ Prices and plans left out (PRD #190 milestone 4, read 2026-11-13):
   and Warsaw), others are offered in only one or two regions. Elastic Metal monthly billing, with its
   one-month commitment fee, is a commitment price, not a list price (*Prices*).
 - **Database node types not recorded:** DB-DEV-S/M/L/XL and DB-GP-XS/S/M/L/XL (the earlier generation,
-  with local storage), and RDB-DEDICATED3, priced in `it-mil` only, a region the database offerings do
-  not list (*Managed Database for PostgreSQL and MySQL*, Milan). The "Multi-AZ option", for Read Replicas
+  with local storage). RDB-DEDICATED3 was in this entry, priced in `it-mil` only, until the 2026-12-01
+  check found it sold in Paris and Amsterdam too; its `it-mil` price is still not recorded, as Milan is
+  not a region of the database offerings (*Managed Database for PostgreSQL and MySQL*, Milan). The "Multi-AZ option", for Read Replicas
   only, and backup and snapshot storage ("Backups/Snapshots: €0.03/GB/month") are not recorded either.
 - **Database storage for the HA standby:** not added; see *Prices*, *Database storage*.
 - **Block Storage snapshots** (€0.000049/GB/hour) and **Block Storage 15K** (*Block Storage*): one

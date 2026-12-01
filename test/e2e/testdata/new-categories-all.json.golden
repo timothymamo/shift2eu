@@ -10,7 +10,7 @@
         "name": "OVHcloud",
         "snapshot": {
           "source": "https://www.ovhcloud.com/en-ie/public-cloud/prices/",
-          "retrieved": "2026-11-27"
+          "retrieved": "2026-12-01"
         }
       },
       "summary": {
@@ -513,7 +513,7 @@
       "estimate": {
         "region": "GRA",
         "regionChosen": false,
-        "priceDate": "2026-11-27",
+        "priceDate": "2026-12-01",
         "currency": "EUR",
         "excluded": [
           "VAT",
@@ -539,7 +539,7 @@
         "name": "Scaleway",
         "snapshot": {
           "source": "https://www.scaleway.com/en/pricing/",
-          "retrieved": "2026-11-27"
+          "retrieved": "2026-12-01"
         }
       },
       "summary": {
@@ -963,7 +963,7 @@
       "estimate": {
         "region": "fr-par",
         "regionChosen": false,
-        "priceDate": "2026-11-27",
+        "priceDate": "2026-12-01",
         "currency": "EUR",
         "excluded": [
           "VAT",
@@ -989,7 +989,7 @@
         "name": "UpCloud",
         "snapshot": {
           "source": "https://upcloud.com/pricing/",
-          "retrieved": "2026-11-27"
+          "retrieved": "2026-12-01"
         }
       },
       "summary": {
@@ -1508,7 +1508,7 @@
       "estimate": {
         "region": "de-fra1",
         "regionChosen": false,
-        "priceDate": "2026-11-27",
+        "priceDate": "2026-12-01",
         "currency": "EUR",
         "excluded": [
           "VAT",

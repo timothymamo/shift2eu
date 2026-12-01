@@ -128,9 +128,9 @@ func TestCatalogSnapshotHeader(t *testing.T) {
 		t.Errorf("Snapshot().SourceURL = %s, want %s", text.Quote(snapshot.SourceURL), text.Quote(wantSourceURL))
 	}
 
-	// PRD #571 milestone 7 priced the OpenSearch and Kafka node types from the
-	// maintainer's saved copy of the prices page, read 2026-11-27 (ADR 0007).
-	wantRetrievedOn := time.Date(2026, time.November, 27, 0, 0, 0, 0, time.UTC)
+	// The monthly catalog check of December 2026 re-read every price from the
+	// maintainer's saved copies of the prices pages, saved 2026-12-01 (ADR 0007).
+	wantRetrievedOn := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 	if !snapshot.RetrievedOn.Equal(wantRetrievedOn) {
 		t.Errorf("Snapshot().RetrievedOn = %s, want %s",
 			snapshot.RetrievedOn.Format(time.RFC3339), wantRetrievedOn.Format(time.RFC3339))
@@ -384,8 +384,9 @@ func TestNewCategoryOfferingsAndPrices(t *testing.T) {
 		t.Parallel()
 
 		// The availability page and the SDKs agree on these; Milan is left out of
-		// the load balancer and the registry because their SDKs do not declare it,
-		// and of Redis and MongoDB because both are coming soon there.
+		// the load balancer because its SDK does not declare it, and of Redis and
+		// MongoDB because both are coming soon there. The registry's SDK declares
+		// Milan since 2026-11-27 (the catalog check of 2026-12-01).
 		tests := []struct {
 			offering string
 			want     []string
@@ -397,7 +398,7 @@ func TestNewCategoryOfferingsAndPrices(t *testing.T) {
 			{offering: "Load Balancer", want: []string{"fr-par", "nl-ams", "pl-waw"}},
 			{offering: "Topics and Events", want: []string{"fr-par", "nl-ams"}},
 			{offering: "Serverless Containers", want: []string{"fr-par", "it-mil", "nl-ams", "pl-waw"}},
-			{offering: "Container Registry", want: []string{"fr-par", "nl-ams", "pl-waw"}},
+			{offering: "Container Registry", want: []string{"fr-par", "it-mil", "nl-ams", "pl-waw"}},
 		}
 
 		for _, tc := range tests {
@@ -702,7 +703,7 @@ func TestOpenSearchAndKafkaOfferingsAndPrices(t *testing.T) {
 	// the Paris region and Clusters for Apache Kafka® across Paris and Milan, but
 	// `api/searchdb/v1alpha1` and `api/kafka/v1alpha1` both declare `Regions()` as
 	// `fr-par` alone. A region only the page gives is left out, as Milan is for the
-	// Load Balancer and the Container Registry, so Milan is out for Kafka and the
+	// Load Balancer, so Milan is out for Kafka and the
 	// page's Milan-only node types are not plans of the snapshot.
 	t.Run("regions", func(t *testing.T) {
 		t.Parallel()

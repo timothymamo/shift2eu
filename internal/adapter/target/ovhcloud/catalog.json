@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "target": "OVHcloud",
   "sourceURL": "https://www.ovhcloud.com/en-ie/public-cloud/prices/",
-  "retrievedOn": "2026-11-27",
+  "retrievedOn": "2026-12-01",
   "regions": ["GRA", "LIM", "MIL", "PAR", "RBX", "SBG", "WAW"],
   "defaultRegion": "GRA",
   "offerings": [
