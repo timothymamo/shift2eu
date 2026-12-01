@@ -825,8 +825,8 @@ scratch directory outside the repository and never committed:
   zone. **No page states where the name servers are located**, so the snapshot claims no residency for
   them: the offering lists no region, and it is available in every declared region (a `--region`
   assessment still reaches it).
-- **Location of the name servers (ns0.dom.scw.cloud, ns1.dom.scw.cloud):** not stated by any page
-  checked; treat it as unknown, not as EU.
+- **Location of the name servers:** unknown, for the reason the bullet above gives; read it as
+  unknown, never as EU.
 - `dns-routing`. The manage-DNS-records page: "Scaleway Domains and DNS provides advanced features for
   traffic management using your DNS zone. It allows you to redirect users based on their geolocation,
   the load on your different servers, and more." It documents four kinds of dynamic record: **Weight

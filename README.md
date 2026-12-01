@@ -7,8 +7,11 @@ Analyse what you run on a hyperscaler today, and find out what can move to a Eur
 > report. With resource sizes in the inventory, it names the plan each resource would run on and
 > estimates its monthly list price per resource, per workload and in total (`--no-estimate` turns this
 > off), groups resources by workload, notes blockers on related resources, and can judge a target in
-> one region (`--region scaleway=nl-ams`). Live discovery from AWS, Azure and GCP
-> is not implemented yet.
+> one region (`--region scaleway=nl-ams`). Its taxonomy has 19 categories: besides servers,
+> Kubernetes, storage, PostgreSQL, MySQL, functions and queues, it assesses caches, MongoDB, load
+> balancers, topics, serverless containers, container registries, file shares, OpenSearch, Kafka and
+> public DNS zones, which a target serves with a global offering, bound to no region. Live discovery
+> from AWS, Azure and GCP is not implemented yet.
 
 The same assessment runs in your browser at [https://www.shift2eu.com](https://www.shift2eu.com): the
 inventory never leaves your browser. The site offers the report as one download, a PDF made in the browser,

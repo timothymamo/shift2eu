@@ -1,0 +1,1532 @@
+{
+  "schemaVersion": 3,
+  "kind": "comparison",
+  "inventoryName": "new-categories.json",
+  "source": "aws",
+  "targets": [
+    {
+      "key": "ovhcloud",
+      "target": {
+        "name": "OVHcloud",
+        "snapshot": {
+          "source": "https://www.ovhcloud.com/en-ie/public-cloud/prices/",
+          "retrieved": "2026-11-27"
+        }
+      },
+      "summary": {
+        "direct": 5,
+        "partial": 1,
+        "none": 6,
+        "total": 12
+      },
+      "resources": [
+        {
+          "id": "cache-shop",
+          "rawType": "AWS::ElastiCache::ReplicationGroup",
+          "category": "cache.redis",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "Databases for Valkey",
+          "ties": [
+            "Databases for Valkey Multi-node",
+            "Databases for Valkey Multi-node 3-AZ"
+          ],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Databases for Valkey does not offer sharding",
+              "offering": "Databases for Valkey",
+              "capability": "sharding"
+            }
+          ],
+          "requiredChanges": [
+            "sharding"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "Discovery B3-8",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 0,
+            "price": "107.75"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "215.50",
+            "countAssumed": false,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "215.50",
+              "storage": "0.00",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "containers-shop",
+          "rawType": "AWS::AppRunner::Service",
+          "category": "serverless.container",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the OVHcloud catalog for serverless.container",
+              "target": "OVHcloud",
+              "category": "serverless.container"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "db-docs",
+          "rawType": "AWS::DocDB::DBCluster",
+          "category": "database.mongodb",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Managed MongoDB Advanced",
+          "ties": [
+            "Managed MongoDB Advanced 3-AZ"
+          ],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Managed MongoDB Advanced offers every capability the resource uses",
+              "offering": "Managed MongoDB Advanced"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "Advanced B3-16",
+            "vcpus": 4,
+            "memoryGiB": "16",
+            "includedStorageGiB": 80,
+            "price": "161.91"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "179.43",
+            "countAssumed": true,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "161.91",
+              "storage": "17.52",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "files-shared",
+          "rawType": "AWS::EFS::FileSystem",
+          "category": "storage.file",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the OVHcloud catalog for storage.file",
+              "target": "OVHcloud",
+              "category": "storage.file"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "kafka-events",
+          "rawType": "AWS::MSK::Cluster",
+          "category": "messaging.kafka",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Analytics for Kafka",
+          "ties": [
+            "Analytics for Kafka 3-AZ"
+          ],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Analytics for Kafka offers every capability the resource uses",
+              "offering": "Analytics for Kafka"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "Production B3-8",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 320,
+            "price": "203.09"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "203.09",
+            "countAssumed": true,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "203.09",
+              "storage": "0.00",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "lb-edge",
+          "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+          "category": "network.loadbalancer",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Load Balancer",
+          "ties": [
+            "Load Balancer 3-AZ"
+          ],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Load Balancer offers every capability the resource uses",
+              "offering": "Load Balancer"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        },
+        {
+          "id": "registry-images",
+          "rawType": "AWS::ECR::Repository",
+          "category": "registry.container",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Managed Private Registry",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Managed Private Registry offers every capability the resource uses",
+              "offering": "Managed Private Registry"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        },
+        {
+          "id": "search-catalog",
+          "rawType": "AWS::OpenSearchService::Domain",
+          "category": "search.opensearch",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Analytics for OpenSearch Multi-node",
+          "ties": [
+            "Analytics for OpenSearch Multi-node 3-AZ"
+          ],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Analytics for OpenSearch Multi-node offers every capability the resource uses",
+              "offering": "Analytics for OpenSearch Multi-node"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "Production B3-8",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 0,
+            "price": "131.47"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "131.47",
+            "countAssumed": true,
+            "hoursAssumed": false,
+            "storageNotIncluded": "data-storage",
+            "breakdown": {
+              "plan": "131.47",
+              "storage": "0.00",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "topic-events",
+          "rawType": "AWS::SNS::Topic",
+          "category": "messaging.topic",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the OVHcloud catalog for messaging.topic",
+              "target": "OVHcloud",
+              "category": "messaging.topic"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "zone-public",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the OVHcloud catalog for network.dns",
+              "target": "OVHcloud",
+              "category": "network.dns"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "zone-routed",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the OVHcloud catalog for network.dns",
+              "target": "OVHcloud",
+              "category": "network.dns"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "zone-signed",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the OVHcloud catalog for network.dns",
+              "target": "OVHcloud",
+              "category": "network.dns"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "resourceId": "containers-shop",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the OVHcloud catalog for serverless.container",
+            "target": "OVHcloud",
+            "category": "serverless.container"
+          }
+        },
+        {
+          "resourceId": "files-shared",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the OVHcloud catalog for storage.file",
+            "target": "OVHcloud",
+            "category": "storage.file"
+          }
+        },
+        {
+          "resourceId": "topic-events",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the OVHcloud catalog for messaging.topic",
+            "target": "OVHcloud",
+            "category": "messaging.topic"
+          }
+        },
+        {
+          "resourceId": "zone-public",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the OVHcloud catalog for network.dns",
+            "target": "OVHcloud",
+            "category": "network.dns"
+          }
+        },
+        {
+          "resourceId": "zone-routed",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the OVHcloud catalog for network.dns",
+            "target": "OVHcloud",
+            "category": "network.dns"
+          }
+        },
+        {
+          "resourceId": "zone-signed",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the OVHcloud catalog for network.dns",
+            "target": "OVHcloud",
+            "category": "network.dns"
+          }
+        }
+      ],
+      "workloads": [
+        {
+          "name": "",
+          "noWorkload": true,
+          "resources": 12,
+          "summary": {
+            "direct": 5,
+            "partial": 1,
+            "none": 6,
+            "total": 12
+          },
+          "blockers": [
+            {
+              "resourceId": "containers-shop",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the OVHcloud catalog for serverless.container",
+                "target": "OVHcloud",
+                "category": "serverless.container"
+              }
+            },
+            {
+              "resourceId": "files-shared",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the OVHcloud catalog for storage.file",
+                "target": "OVHcloud",
+                "category": "storage.file"
+              }
+            },
+            {
+              "resourceId": "topic-events",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the OVHcloud catalog for messaging.topic",
+                "target": "OVHcloud",
+                "category": "messaging.topic"
+              }
+            },
+            {
+              "resourceId": "zone-public",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the OVHcloud catalog for network.dns",
+                "target": "OVHcloud",
+                "category": "network.dns"
+              }
+            },
+            {
+              "resourceId": "zone-routed",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the OVHcloud catalog for network.dns",
+                "target": "OVHcloud",
+                "category": "network.dns"
+              }
+            },
+            {
+              "resourceId": "zone-signed",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the OVHcloud catalog for network.dns",
+                "target": "OVHcloud",
+                "category": "network.dns"
+              }
+            }
+          ],
+          "estimate": {
+            "amount": "729.49",
+            "estimated": 4,
+            "resources": 12,
+            "storageNotIncluded": 1
+          },
+          "sourceCost": {
+            "covered": 0,
+            "resources": 12,
+            "currencies": []
+          }
+        }
+      ],
+      "estimate": {
+        "region": "GRA",
+        "regionChosen": false,
+        "priceDate": "2026-11-27",
+        "currency": "EUR",
+        "excluded": [
+          "VAT",
+          "discounts"
+        ],
+        "hoursBasis": 730,
+        "total": {
+          "amount": "729.49",
+          "estimated": 4,
+          "resources": 12,
+          "storageNotIncluded": 1
+        }
+      },
+      "sourceCost": {
+        "covered": 0,
+        "resources": 12,
+        "currencies": []
+      }
+    },
+    {
+      "key": "scaleway",
+      "target": {
+        "name": "Scaleway",
+        "snapshot": {
+          "source": "https://www.scaleway.com/en/pricing/",
+          "retrieved": "2026-11-27"
+        }
+      },
+      "summary": {
+        "direct": 6,
+        "partial": 5,
+        "none": 1,
+        "total": 12
+      },
+      "resources": [
+        {
+          "id": "cache-shop",
+          "rawType": "AWS::ElastiCache::ReplicationGroup",
+          "category": "cache.redis",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Managed Database for Redis Cluster",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Managed Database for Redis Cluster offers every capability the resource uses",
+              "offering": "Managed Database for Redis Cluster"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "RED1-XS",
+            "vcpus": 4,
+            "memoryGiB": "8",
+            "includedStorageGiB": 0,
+            "price": "73.24"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "146.49",
+            "countAssumed": false,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "146.49",
+              "storage": "0.00",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "containers-shop",
+          "rawType": "AWS::AppRunner::Service",
+          "category": "serverless.container",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Serverless Containers",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Serverless Containers offers every capability the resource uses",
+              "offering": "Serverless Containers"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "usage-priced"
+          }
+        },
+        {
+          "id": "db-docs",
+          "rawType": "AWS::DocDB::DBCluster",
+          "category": "database.mongodb",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "Managed MongoDB",
+          "ties": [
+            "Managed MongoDB Replica Set"
+          ],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Managed MongoDB does not offer point-in-time-restore",
+              "offering": "Managed MongoDB",
+              "capability": "point-in-time-restore"
+            },
+            {
+              "code": "missing-capability",
+              "text": "Managed MongoDB does not offer read-replicas",
+              "offering": "Managed MongoDB",
+              "capability": "read-replicas"
+            }
+          ],
+          "requiredChanges": [
+            "point-in-time-restore",
+            "read-replicas"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "MGDB-PRO2-XXS",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 0,
+            "price": "87.87"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "97.80",
+            "countAssumed": true,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "87.87",
+              "storage": "9.93",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "files-shared",
+          "rawType": "AWS::EFS::FileSystem",
+          "category": "storage.file",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the Scaleway catalog for storage.file",
+              "target": "Scaleway",
+              "category": "storage.file"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "kafka-events",
+          "rawType": "AWS::MSK::Cluster",
+          "category": "messaging.kafka",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "Clusters for Apache Kafka",
+          "ties": [
+            "Clusters for Apache Kafka 3 nodes",
+            "Clusters for Apache Kafka Multi-AZ"
+          ],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Clusters for Apache Kafka does not offer encryption-at-rest",
+              "offering": "Clusters for Apache Kafka",
+              "capability": "encryption-at-rest"
+            }
+          ],
+          "requiredChanges": [
+            "encryption-at-rest"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "BROKERNODE-SHARED-2C-8G",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 0,
+            "price": "110.96"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "120.89",
+            "countAssumed": true,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "110.96",
+              "storage": "9.93",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "lb-edge",
+          "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+          "category": "network.loadbalancer",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "Load Balancer",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Load Balancer does not offer udp",
+              "offering": "Load Balancer",
+              "capability": "udp"
+            }
+          ],
+          "requiredChanges": [
+            "udp"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        },
+        {
+          "id": "registry-images",
+          "rawType": "AWS::ECR::Repository",
+          "category": "registry.container",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Container Registry",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Container Registry offers every capability the resource uses",
+              "offering": "Container Registry"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        },
+        {
+          "id": "search-catalog",
+          "rawType": "AWS::OpenSearchService::Domain",
+          "category": "search.opensearch",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "Cloud Essentials for OpenSearch High Availability",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Cloud Essentials for OpenSearch High Availability does not offer snapshots",
+              "offering": "Cloud Essentials for OpenSearch High Availability",
+              "capability": "snapshots"
+            }
+          ],
+          "requiredChanges": [
+            "snapshots"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "SEARCHDB-SHARED-2C-8G",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 0,
+            "price": "72.27"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "72.27",
+            "countAssumed": true,
+            "hoursAssumed": false,
+            "storageNotIncluded": "data-storage",
+            "breakdown": {
+              "plan": "72.27",
+              "storage": "0.00",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "topic-events",
+          "rawType": "AWS::SNS::Topic",
+          "category": "messaging.topic",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Topics and Events",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Topics and Events offers every capability the resource uses",
+              "offering": "Topics and Events"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "usage-priced"
+          }
+        },
+        {
+          "id": "zone-public",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "direct",
+          "bestOffering": "Domains and DNS",
+          "bestOfferingGlobal": true,
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Domains and DNS offers every capability the resource uses",
+              "offering": "Domains and DNS"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        },
+        {
+          "id": "zone-routed",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "direct",
+          "bestOffering": "Domains and DNS",
+          "bestOfferingGlobal": true,
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Domains and DNS offers every capability the resource uses",
+              "offering": "Domains and DNS"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        },
+        {
+          "id": "zone-signed",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "partial",
+          "bestOffering": "Domains and DNS",
+          "bestOfferingGlobal": true,
+          "ties": [],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Domains and DNS does not offer dnssec",
+              "offering": "Domains and DNS",
+              "capability": "dnssec"
+            }
+          ],
+          "requiredChanges": [
+            "dnssec"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "resourceId": "files-shared",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the Scaleway catalog for storage.file",
+            "target": "Scaleway",
+            "category": "storage.file"
+          }
+        }
+      ],
+      "workloads": [
+        {
+          "name": "",
+          "noWorkload": true,
+          "resources": 12,
+          "summary": {
+            "direct": 6,
+            "partial": 5,
+            "none": 1,
+            "total": 12
+          },
+          "blockers": [
+            {
+              "resourceId": "files-shared",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the Scaleway catalog for storage.file",
+                "target": "Scaleway",
+                "category": "storage.file"
+              }
+            }
+          ],
+          "estimate": {
+            "amount": "437.44",
+            "estimated": 4,
+            "resources": 12,
+            "storageNotIncluded": 1
+          },
+          "sourceCost": {
+            "covered": 0,
+            "resources": 12,
+            "currencies": []
+          }
+        }
+      ],
+      "estimate": {
+        "region": "fr-par",
+        "regionChosen": false,
+        "priceDate": "2026-11-27",
+        "currency": "EUR",
+        "excluded": [
+          "VAT",
+          "discounts"
+        ],
+        "hoursBasis": 730,
+        "total": {
+          "amount": "437.44",
+          "estimated": 4,
+          "resources": 12,
+          "storageNotIncluded": 1
+        }
+      },
+      "sourceCost": {
+        "covered": 0,
+        "resources": 12,
+        "currencies": []
+      }
+    },
+    {
+      "key": "upcloud",
+      "target": {
+        "name": "UpCloud",
+        "snapshot": {
+          "source": "https://upcloud.com/pricing/",
+          "retrieved": "2026-11-27"
+        }
+      },
+      "summary": {
+        "direct": 1,
+        "partial": 3,
+        "none": 8,
+        "total": 12
+      },
+      "resources": [
+        {
+          "id": "cache-shop",
+          "rawType": "AWS::ElastiCache::ReplicationGroup",
+          "category": "cache.redis",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "Managed Valkey",
+          "ties": [
+            "Managed Valkey Multi-node"
+          ],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Managed Valkey does not offer sharding",
+              "offering": "Managed Valkey",
+              "capability": "sharding"
+            }
+          ],
+          "requiredChanges": [
+            "sharding"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "2x2xCPU-8GB",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 0,
+            "price": "116.60"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "233.19",
+            "countAssumed": false,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "233.19",
+              "storage": "0.00",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "containers-shop",
+          "rawType": "AWS::AppRunner::Service",
+          "category": "serverless.container",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for serverless.container",
+              "target": "UpCloud",
+              "category": "serverless.container"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "db-docs",
+          "rawType": "AWS::DocDB::DBCluster",
+          "category": "database.mongodb",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for database.mongodb",
+              "target": "UpCloud",
+              "category": "database.mongodb"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "files-shared",
+          "rawType": "AWS::EFS::FileSystem",
+          "category": "storage.file",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "File Storage",
+          "ties": [
+            "File Storage Encrypted"
+          ],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "File Storage does not offer snapshots",
+              "offering": "File Storage",
+              "capability": "snapshots"
+            }
+          ],
+          "requiredChanges": [
+            "snapshots"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": true,
+            "amount": "76.05",
+            "countAssumed": false,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "0.00",
+              "storage": "76.05",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "kafka-events",
+          "rawType": "AWS::MSK::Cluster",
+          "category": "messaging.kafka",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for messaging.kafka",
+              "target": "UpCloud",
+              "category": "messaging.kafka"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "lb-edge",
+          "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+          "category": "network.loadbalancer",
+          "region": "eu-west-1",
+          "fit": "partial",
+          "bestOffering": "Managed Load Balancer",
+          "ties": [
+            "Managed Load Balancer Production"
+          ],
+          "reasons": [
+            {
+              "code": "missing-capability",
+              "text": "Managed Load Balancer does not offer udp",
+              "offering": "Managed Load Balancer",
+              "capability": "udp"
+            }
+          ],
+          "requiredChanges": [
+            "udp"
+          ],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "not-priced"
+          }
+        },
+        {
+          "id": "registry-images",
+          "rawType": "AWS::ECR::Repository",
+          "category": "registry.container",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for registry.container",
+              "target": "UpCloud",
+              "category": "registry.container"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "search-catalog",
+          "rawType": "AWS::OpenSearchService::Domain",
+          "category": "search.opensearch",
+          "region": "eu-west-1",
+          "fit": "direct",
+          "bestOffering": "Managed OpenSearch Multi-node",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "all-capabilities",
+              "text": "Managed OpenSearch Multi-node offers every capability the resource uses",
+              "offering": "Managed OpenSearch Multi-node"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "plan": {
+            "name": "3x2xCPU-8GB-240GB",
+            "vcpus": 2,
+            "memoryGiB": "8",
+            "includedStorageGiB": 80,
+            "price": "135.19"
+          },
+          "estimate": {
+            "estimated": true,
+            "amount": "135.19",
+            "countAssumed": true,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "135.19",
+              "storage": "0.00",
+              "fixedFee": "0.00"
+            }
+          }
+        },
+        {
+          "id": "topic-events",
+          "rawType": "AWS::SNS::Topic",
+          "category": "messaging.topic",
+          "region": "eu-west-1",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for messaging.topic",
+              "target": "UpCloud",
+              "category": "messaging.topic"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "zone-public",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for network.dns",
+              "target": "UpCloud",
+              "category": "network.dns"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "zone-routed",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for network.dns",
+              "target": "UpCloud",
+              "category": "network.dns"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        },
+        {
+          "id": "zone-signed",
+          "rawType": "AWS::Route53::HostedZone",
+          "category": "network.dns",
+          "region": "",
+          "fit": "none",
+          "bestOffering": "",
+          "ties": [],
+          "reasons": [
+            {
+              "code": "no-offering",
+              "text": "no offering in the UpCloud catalog for network.dns",
+              "target": "UpCloud",
+              "category": "network.dns"
+            }
+          ],
+          "requiredChanges": [],
+          "relations": [],
+          "affectedBy": [],
+          "estimate": {
+            "estimated": false,
+            "reason": "no-fit"
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "resourceId": "containers-shop",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for serverless.container",
+            "target": "UpCloud",
+            "category": "serverless.container"
+          }
+        },
+        {
+          "resourceId": "db-docs",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for database.mongodb",
+            "target": "UpCloud",
+            "category": "database.mongodb"
+          }
+        },
+        {
+          "resourceId": "kafka-events",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for messaging.kafka",
+            "target": "UpCloud",
+            "category": "messaging.kafka"
+          }
+        },
+        {
+          "resourceId": "registry-images",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for registry.container",
+            "target": "UpCloud",
+            "category": "registry.container"
+          }
+        },
+        {
+          "resourceId": "topic-events",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for messaging.topic",
+            "target": "UpCloud",
+            "category": "messaging.topic"
+          }
+        },
+        {
+          "resourceId": "zone-public",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for network.dns",
+            "target": "UpCloud",
+            "category": "network.dns"
+          }
+        },
+        {
+          "resourceId": "zone-routed",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for network.dns",
+            "target": "UpCloud",
+            "category": "network.dns"
+          }
+        },
+        {
+          "resourceId": "zone-signed",
+          "reason": {
+            "code": "no-offering",
+            "text": "no offering in the UpCloud catalog for network.dns",
+            "target": "UpCloud",
+            "category": "network.dns"
+          }
+        }
+      ],
+      "workloads": [
+        {
+          "name": "",
+          "noWorkload": true,
+          "resources": 12,
+          "summary": {
+            "direct": 1,
+            "partial": 3,
+            "none": 8,
+            "total": 12
+          },
+          "blockers": [
+            {
+              "resourceId": "containers-shop",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for serverless.container",
+                "target": "UpCloud",
+                "category": "serverless.container"
+              }
+            },
+            {
+              "resourceId": "db-docs",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for database.mongodb",
+                "target": "UpCloud",
+                "category": "database.mongodb"
+              }
+            },
+            {
+              "resourceId": "kafka-events",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for messaging.kafka",
+                "target": "UpCloud",
+                "category": "messaging.kafka"
+              }
+            },
+            {
+              "resourceId": "registry-images",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for registry.container",
+                "target": "UpCloud",
+                "category": "registry.container"
+              }
+            },
+            {
+              "resourceId": "topic-events",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for messaging.topic",
+                "target": "UpCloud",
+                "category": "messaging.topic"
+              }
+            },
+            {
+              "resourceId": "zone-public",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for network.dns",
+                "target": "UpCloud",
+                "category": "network.dns"
+              }
+            },
+            {
+              "resourceId": "zone-routed",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for network.dns",
+                "target": "UpCloud",
+                "category": "network.dns"
+              }
+            },
+            {
+              "resourceId": "zone-signed",
+              "reason": {
+                "code": "no-offering",
+                "text": "no offering in the UpCloud catalog for network.dns",
+                "target": "UpCloud",
+                "category": "network.dns"
+              }
+            }
+          ],
+          "estimate": {
+            "amount": "444.43",
+            "estimated": 3,
+            "resources": 12
+          },
+          "sourceCost": {
+            "covered": 0,
+            "resources": 12,
+            "currencies": []
+          }
+        }
+      ],
+      "estimate": {
+        "region": "de-fra1",
+        "regionChosen": false,
+        "priceDate": "2026-11-27",
+        "currency": "EUR",
+        "excluded": [
+          "VAT",
+          "discounts"
+        ],
+        "hoursBasis": 730,
+        "total": {
+          "amount": "444.43",
+          "estimated": 3,
+          "resources": 12
+        }
+      },
+      "sourceCost": {
+        "covered": 0,
+        "resources": 12,
+        "currencies": []
+      }
+    }
+  ],
+  "sharedBlockers": []
+}
