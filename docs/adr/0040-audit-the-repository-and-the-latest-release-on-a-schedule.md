@@ -2252,7 +2252,8 @@ of milestone 2), and the constraints PR 5 must keep:
   class from a fixed list - the CLI is not logged in or its token is invalid or expired, the usage
   limit, the CLI could not start, other non-JSON output (matched on a table of lower-cased phrases
   over the line's first 4 KiB only), a JSON value that is not an element (JSON `null` included), an
-  element whose type is not a string - and never with any of the line's bytes: the transcript stays
+  element whose type is missing or not a string (no `type` key, or `"type":null`, worded so since issue
+  #599) - and never with any of the line's bytes: the transcript stays
   private. Runbook step 10 says what to do for each class. The login, usage-limit and could-not-start
   classes appear only when such a line reaches a run that still ended in a successful result: a run that
   is not logged in, over its limit or unable to start normally fails its CLI run instead (`the
@@ -2261,6 +2262,14 @@ of milestone 2), and the constraints PR 5 must keep:
   in another case, is refused as a JSON value that is not an element: `encoding/json` matches keys
   case-insensitively and keeps the last, so such a line could read as a skipped type and hide the
   `tool_use` it carries (auditor L2); the judge walks the top-level object once, token by token.
+  *Amended 2026-12-01 (issue #599):* one level down, the message object and each content block were
+  still decoded through structs, so a message's `Content` beside its `content`, or a block's `Type`
+  beside its `type`, hid the `tool_use` the line carries the same way. The judge now walks every object
+  of the transcript whose keys it reads - the element's top level, each `tool_result_meta` entry, the
+  message and each content block, a `tool_result`'s text blocks included - with the same strict walk
+  (the keys it reads, each refused when named twice or in another case, every other key skipped), and
+  refuses such a line as a JSON value that is not an element: no transcript object is decoded with key
+  folding.
 - *Amended 2026-11-25 (issue #592), the model step's permission mode.* Issue #590 recorded as an open
   point that Claude Code 2.1.332 does not run the mode the launch asked for. What 2.1.332 does, read in
   its bundle and run against a local fake Messages API with a dummy token (no real token, no workflow):
@@ -2307,16 +2316,23 @@ of milestone 2), and the constraints PR 5 must keep:
     children (the runner VM is discarded after the job). A refusal at the init element lands, in
     practice, before the first model turn: 2.1.332 prints that element before its first API request,
     and an API round trip is slower than the pipe read and the kill. That is a race, not a guarantee,
-    and a later refusal (`two init lines`, or a key named twice or in another case in a later element)
-    comes after tool calls may already have run. The fail-closed gate stays the CLI's own permission
+    and a later refusal (`two init lines`, or `a key named twice`: `type`, `subtype` or
+    `permissionMode` named twice or in another case in an element after the init element, a class of
+    its own since issue #616) comes after tool calls may already have run. The fail-closed gate stays the CLI's own permission
     layer, the sandbox and the preflight's probes and judge. The
     error wraps `ErrModel` and a `*claudecode.PermissionModeError` whose text is fixed words: `the
     session's permission mode is not the one asked for: expected default, reported <X>`, `<X>` one of
     the CLI's modes (`default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions`, `auto`) as it is,
-    or a class, `missing`, `not a string`, `another mode` or `two init lines`; never a byte of the line.
+    or a class, `missing`, `not a string`, `another mode`, `two init lines` (a second init element, or
+    a key named twice or in another case before the init element, which may be the init element itself)
+    or `a key named twice` (issue #616); never a byte of the line.
     The preflight's and the audit's steps keep that error through their wrapping, and the run prints
     `refused: ` and the sentence, exit 1. The judge runs the same check over the preflight's transcript
     (`Judgement.PermissionMode`), so it fails closed on its own; its verdict holds the same sentence.
+    *Amended 2026-12-01 (issue #616):* the judge reads the transcript through `ModeCheck.Stream`, which
+    cuts a line longer than the launcher's cap on a line (4 MiB) as the launcher does, so such a line
+    before the init element is `missing` there too; and a session whose mode is refused is judged on
+    all the same, its verdict naming the mode's sentence first and then every probe that did not fail.
     The reviewer passes no mode and reads one JSON result, so its launch is unchanged. Runbook step 10
     names the line and its remedy: a CLI bump changed the resolver; re-read it in the new version.
 

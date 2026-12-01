@@ -49,14 +49,17 @@
 //     never run fails probe 5's token-absence call. A line it cannot read is
 //     refused with its 1-based number and a class from a fixed list, matched
 //     on the line's first 4 KiB, never with any of its bytes (issue #590). It
-//     walks each element's top-level object, and each tool_result_meta entry,
-//     once, token by token, and refuses one that names a key twice or names a
-//     key it reads in another case, which encoding/json would read
-//     case-insensitively, keeping the last. Told the launch's permission mode
-//     (default, which Claude Code 2.1.332 runs under the subprocess
-//     environment scrub, issue #592), it first reads the transcript's
-//     system/init element through the launcher's ModeCheck and refuses one
-//     that reports another mode, or none.
+//     walks each element's top-level object, each tool_result_meta entry, each
+//     message and each content block once, token by token, and refuses one
+//     that names a key twice or names a key it reads in another case, which
+//     encoding/json would read case-insensitively, keeping the last: no
+//     transcript object is decoded with key folding (issue #599). Told the
+//     launch's permission mode (default, which Claude Code 2.1.332 runs under
+//     the subprocess environment scrub, issue #592), it also reads the
+//     transcript's system/init element through the launcher's ModeCheck, its
+//     lines capped as the launcher caps them, and refuses one that reports
+//     another mode, or none, naming the mode first and then whatever else the
+//     run did not pass (issue #616).
 //  6. Audit checks that the work area again holds only its empty tmp/ and
 //     that cwd-audit/ is still an empty real directory, asks the model once
 //     through a Launch, with the skill from the checkout copy as the appended

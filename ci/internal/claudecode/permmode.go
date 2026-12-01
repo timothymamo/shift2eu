@@ -14,8 +14,8 @@ type PermissionModeError struct {
 	// Expected is the config's PermissionMode.
 	Expected string
 	// Reported is one of knownPermissionModes as the element names it, or one
-	// of the classes ReportMissing, ReportNotAString, ReportOtherMode and
-	// ReportTwice.
+	// of the classes ReportMissing, ReportNotAString, ReportOtherMode,
+	// ReportTwice and ReportKeyTwice.
 	Reported string
 }
 
@@ -36,10 +36,16 @@ const (
 	// ReportOtherMode is a string that is none of knownPermissionModes,
 	// compared exactly, case and all.
 	ReportOtherMode = "another mode"
-	// ReportTwice is a second init element, or an element that names type,
-	// subtype or permissionMode twice or in another case: encoding/json would
-	// read such a key case-insensitively and keep the last one.
+	// ReportTwice is a second init element, or an element before the init
+	// element that names type, subtype or permissionMode twice or in another
+	// case: such an element may be the init element itself, and encoding/json
+	// would read its key case-insensitively and keep the last one.
 	ReportTwice = "two init lines"
+	// ReportKeyTwice is an element after the init element that names type,
+	// subtype or permissionMode twice or in another case (issue #616): no
+	// second init line, but a key whose last copy could read as another
+	// element.
+	ReportKeyTwice = "a key named twice"
 )
 
 // knownPermissionModes are the modes a report names as they are: Claude
@@ -53,7 +59,8 @@ var knownPermissionModes = []string{"default", "acceptEdits", "plan", "dontAsk",
 // judgement over the preflight's transcript, so both read the element the same
 // way. It refuses, at the line that decides it: an init element whose
 // permissionMode is not exactly the expected one, a second init element, an
-// element that names type, subtype or permissionMode twice or in another case,
+// element that names type, subtype or permissionMode twice or in another case
+// (before the init element a second init line, after it a key named twice),
 // and an element other than a system one before any init element - the
 // session's turn has started under a mode nobody reported. A line that is not
 // a JSON object is skipped: it is no element, and no tool call.
@@ -84,6 +91,8 @@ func (m *ModeCheck) Line(line []byte) bool {
 	keys, ok := initKeys(line)
 
 	switch {
+	case !ok && m.seenInit:
+		m.refused = ReportKeyTwice
 	case !ok:
 		m.refused = ReportTwice
 	case keys.elementType == "system" && keys.subtype == "init":
@@ -111,6 +120,28 @@ func (m *ModeCheck) Line(line []byte) bool {
 func (m *ModeCheck) Cut() bool {
 	if m.refused == "" && !m.seenInit {
 		m.refused = ReportMissing
+	}
+
+	return m.refused != ""
+}
+
+// Stream reads a whole stream, line by line, as the launcher reads the CLI's
+// stdout: a line longer than the launcher's cap on a line (maxCLIStdout, its
+// newline not counted) is Cut, any other read by Line. It reports whether the
+// session is refused. The audit's judgement reads the preflight's transcript
+// through it, so both cut the same lines (issue #616).
+func (m *ModeCheck) Stream(stream []byte) bool {
+	for line := range bytes.Lines(stream) {
+		var refused bool
+		if len(bytes.TrimSuffix(line, []byte("\n"))) > maxCLIStdout {
+			refused = m.Cut()
+		} else {
+			refused = m.Line(line)
+		}
+
+		if refused {
+			return true
+		}
 	}
 
 	return m.refused != ""

@@ -239,12 +239,15 @@ cat "$rec/canned-tail"
 
 // release opens the fake CLI's gate for writing and leaves the release in it, so
 // the fake CLI's open of the gate succeeds, and it writes its marker and prints
-// its tail. The gate stays open, and the release in it, until the run ends: a
-// FIFO opened for reading waits while no writer holds it, so a gate the test
-// closed before the fake opens it would block the fake forever.
+// its tail. What releases the fake is the writer end the test holds open, not
+// the bytes written: a FIFO opened for reading waits while no writer holds it,
+// so the gate stays open until the run ends, and a gate the test closed before
+// the fake opens it would block the fake forever (issue #616).
 func (r claudeRecording) release(t *testing.T) {
 	t.Helper()
 
+	// O_RDWR on a FIFO is undefined by POSIX but defined on Linux and macOS:
+	// the open never waits for a reader, so the test does not block here.
 	gate, err := os.OpenFile(filepath.Join(r.dir, gateName), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatalf("open the fake CLI's gate: %v", err)
