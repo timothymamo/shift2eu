@@ -686,6 +686,15 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 			wantStopped:  true,
 		},
 		{
+			// Issue #616: `two init lines` names a second init element only. An
+			// element after the init element that names one of the keys twice is a
+			// duplicate key, not a second init line, and is named as such.
+			name:         "an element after the init element names type twice",
+			head:         initElement(`"default"`) + `{"type":"assistant","type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: "a key named twice",
+			wantStopped:  true,
+		},
+		{
 			name:         "an assistant element comes before any init element",
 			head:         assistant,
 			wantReported: "missing",

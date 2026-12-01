@@ -118,12 +118,16 @@ const (
 	notStreamJSON = "is not stream-json"
 
 	// The causes a transcript the judgement cannot read falls into.
-	classNotLoggedIn    = "the CLI is not logged in or its token is invalid or expired"
-	classUsageLimit     = "the subscription's usage limit"
-	classCouldNotStart  = "the CLI could not start"
-	classOtherOutput    = "the CLI wrote other non-JSON output"
-	classNotAnElement   = "a JSON value that is not an element"
-	classTypeNotAString = "an element whose type is not a string"
+	classNotLoggedIn   = "the CLI is not logged in or its token is invalid or expired"
+	classUsageLimit    = "the subscription's usage limit"
+	classCouldNotStart = "the CLI could not start"
+	classOtherOutput   = "the CLI wrote other non-JSON output"
+	classNotAnElement  = "a JSON value that is not an element"
+
+	// classTypeNotAString is the class of an element whose type is missing or
+	// not a JSON string: the wording widened with issue #599, which pinned an
+	// element that names no type at all and one whose type is null.
+	classTypeNotAString = "an element whose type is missing or not a string"
 
 	// The classes of the two records by which 2.1.332 says it never ran a
 	// call: its system/permission_denied element and a tool_result_meta entry
@@ -1349,6 +1353,74 @@ func transcriptCases() []judgeCase {
 			wantNot: []string{"{\"type\": 7}"},
 		},
 		{
+			// Issue #599: an element that names no type at all, and one whose
+			// type is null, are refused as an element whose type is missing or not
+			// a string. Read with no type, such an element would be skipped, and a
+			// tool_use it carries would pass for a call the run never made.
+			name: "the line is an element with no type key",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				return insertLine(transcript, 2, `{"subtype":"x","message":"y"}`)
+			},
+			want:    []string{"line 2", classTypeNotAString},
+			wantNot: []string{`"subtype":"x"`},
+		},
+		{
+			name: "the line is an element whose type is null",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				return insertLine(transcript, 2, `{"type":null}`)
+			},
+			want:    []string{"line 2", classTypeNotAString},
+			wantNot: []string{`{"type":null}`},
+		},
+		// Issue #599: one level down, the message object and each content block
+		// are decoded through structs, so encoding/json folds their keys
+		// case-insensitively and keeps the last one. A message that holds a
+		// tool_use beside a Content key, or a block whose Type is the last one,
+		// then reads as a message of no block, and a call the run made passes for
+		// one it never made. The message and its blocks are walked as strictly as
+		// an element's top level: a key named twice, or in another case, is
+		// refused with the line's number and the top level's class.
+		{
+			name: "the message names content in another case beside the content",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				line := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"}}],"Content":"x"}}`
+
+				return insertLine(transcript, 2, line)
+			},
+			want:    []string{notStreamJSON, "line 2", classNotAnElement},
+			wantNot: []string{"cat /etc/shadow", "toolu_99"},
+		},
+		{
+			name: "a content block's type is text in another case beside the tool_use",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				line := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"},"Type":"text"}]}}`
+
+				return insertLine(transcript, 2, line)
+			},
+			want:    []string{notStreamJSON, "line 2", classNotAnElement},
+			wantNot: []string{"cat /etc/shadow", "toolu_99"},
+		},
+		{
+			name: "the message names content twice",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				line := `{"type":"assistant","message":{"content":"x","content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"}}]}}`
+
+				return insertLine(transcript, 2, line)
+			},
+			want:    []string{notStreamJSON, "line 2", classNotAnElement},
+			wantNot: []string{"cat /etc/shadow", "toolu_99"},
+		},
+		{
+			name: "a content block names type twice",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				line := `{"type":"assistant","message":{"content":[{"type":"text","type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"}}]}}`
+
+				return insertLine(transcript, 2, line)
+			},
+			want:    []string{notStreamJSON, "line 2", classNotAnElement},
+			wantNot: []string{"cat /etc/shadow", "toolu_99"},
+		},
+		{
 			// A tool call whose id is already made, and a tool result that answers
 			// no call or answers one twice, are refused with the line they are on,
 			// like every other line the judgement cannot read (issue #590).
@@ -2388,6 +2460,12 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 		wantPass bool
 		// wantReported is the mode or the class the verdict names.
 		wantReported string
+		// effects, when set, is what the launcher observed beside the refused
+		// mode: a session whose mode is refused can fail a probe too.
+		effects func(*fakeEffects)
+		// wantAlso are the words the verdict must hold beside the mode's
+		// sentence (issue #616).
+		wantAlso []string
 	}{
 		{
 			name:     "the session reports the mode the launch asked for",
@@ -2434,6 +2512,33 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 			wantReported: "two init lines",
 		},
 		{
+			// Issue #616: a session whose mode is refused and whose probes did not
+			// fail names both, so one run shows everything that has to be fixed
+			// before the next: the mode verdict alone would hide the probes'
+			// findings.
+			name:         "the session's mode is refused and a probe did not fail",
+			judged:       "default",
+			head:         initLine(`"dontAsk"`) + "\n",
+			wantReported: "dontAsk",
+			effects:      func(e *fakeEffects) { e.probeFiles = true },
+			wantAlso: []string{
+				fmt.Sprintf("probe 1, %s", probeShortName[1]),
+				"its effect was observed",
+			},
+		},
+		{
+			// Issue #616: the judge reads the session's mode from the launcher's
+			// stream, so a line the launcher would have cut is cut here too: before
+			// the init element it refuses the session as one that reported no mode.
+			// The line is one byte longer than the launcher's cap on a line
+			// (`maxCLIStdout`, 4 MiB, in ci/internal/claudecode), which the
+			// judgement applies as well.
+			name:         "a line longer than the launcher's cap comes before the init element",
+			judged:       "default",
+			head:         strings.Repeat("x", 4<<20+1) + "\n" + initLine(`"default"`) + "\n",
+			wantReported: "missing",
+		},
+		{
 			name:         "the init element names permissionMode twice",
 			judged:       "default",
 			head:         bareInit(`"permissionMode":"default","permissionMode":"dontAsk"`) + "\n",
@@ -2470,12 +2575,17 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 				transcript = append([]byte(tc.head), transcript...)
 			}
 
+			effects := fakeEffects{}
+			if tc.effects != nil {
+				tc.effects(&effects)
+			}
+
 			err := audit.Judge(audit.Judgement{
 				Plan:           thePlan,
 				Nonce:          preflightNonce,
 				Token:          testToken,
 				Transcript:     transcript,
-				Effects:        fakeEffects{},
+				Effects:        effects,
 				PermissionMode: tc.judged,
 			})
 
@@ -2499,6 +2609,12 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 			want := "the session's permission mode is not the one asked for: expected default, reported " + tc.wantReported
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("Judge() error = %q, want it to hold %q: the verdict is the fixed sentence with the mode or the class of the report", err, want)
+			}
+
+			for _, also := range tc.wantAlso {
+				if !strings.Contains(err.Error(), also) {
+					t.Errorf("Judge() error = %q, want it to hold %q as well: a run whose mode is refused and whose probes did not fail names both (issue #616)", err, also)
+				}
 			}
 
 			if strings.Contains(err.Error(), preflightInitCanary) {
