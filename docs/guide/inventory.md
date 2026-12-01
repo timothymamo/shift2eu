@@ -868,9 +868,15 @@ reports it.
 ### Everything else on AWS
 
 The service calls above, with AWS Config's App Runner and ECR types, cover what the taxonomy
-classifies. Everything else (CloudFront distributions, Route 53 private zones, health checks and
-Resolver, DynamoDB tables, and also networking and IAM resources) should show up
-as `unclassified`, so the report shows what has no place to go. Two AWS services list everything:
+classifies. What they list but no target can take stays `unclassified`: an RDS instance on any engine
+but PostgreSQL, MySQL or DocumentDB (MariaDB, SQL Server, Oracle, Neptune), an ElastiCache Memcached cluster, a Gateway
+Load Balancer, an OpenSearch Service domain on Elasticsearch before 7.0 and a Route 53 private zone.
+Everything else AWS Config records (DynamoDB tables, ECS clusters and services, Kinesis streams,
+CloudFront distributions, Route 53 health checks and Resolver, and also networking and IAM resources)
+should show up as `unclassified` too, so the report shows what has no place to go. No call lists a
+MemoryDB cluster, a durable database rather than a cache: it is `unclassified` wherever Config
+records it.
+Two AWS services list everything:
 
 - **AWS Config** (`configservice select-resource-config`, an SQL-like read-only query). Its
   `resourceType` is the CloudFormation type, the same convention as the table above, so the program

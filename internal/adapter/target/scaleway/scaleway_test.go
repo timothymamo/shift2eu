@@ -2132,6 +2132,37 @@ func TestDomainsAndDNSOffering(t *testing.T) {
 			})
 		}
 	})
+
+	// A zone is never priced (ADR 0048): no inventory field sizes it, so even a
+	// resource that maps direct onto the offering has no estimate, and the
+	// estimate says so rather than pricing it at 0 EUR.
+	t.Run("a zone with a fit is not estimated", func(t *testing.T) {
+		t.Parallel()
+
+		result := mapping.Map(newResource(t, taxonomy.NetworkDNS), cat)
+		if result.Fit != mapping.Direct {
+			t.Fatalf("Map() fit = %s, want %s: the offering serves network.dns with no capability missing",
+				text.Quote(string(result.Fit)), text.Quote(string(mapping.Direct)))
+		}
+
+		region := cat.Snapshot().DefaultRegion
+		got := estimate.For(result, region)
+
+		if got.Reason != estimate.NeverPriced {
+			t.Errorf("For() reason = %s, want %s: network.dns is never priced (ADR 0048)",
+				text.Quote(string(got.Reason)), text.Quote(string(estimate.NeverPriced)))
+		}
+
+		if got.Estimated {
+			t.Errorf("For() Estimated = true with monthly %v, want false: a zone is never priced, and a resource that is not estimated is never counted as 0 EUR",
+				got.Monthly)
+		}
+
+		if got.Offering != "" {
+			t.Errorf("For() Offering = %s, want none: the estimate reached no plan and no storage price",
+				text.Quote(got.Offering))
+		}
+	})
 }
 
 // TestOpenSearchAndKafkaBestOfferingAndFit pins PRD #571 milestone 7's mapping

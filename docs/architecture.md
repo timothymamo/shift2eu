@@ -881,6 +881,11 @@ comparison is rendered. Any target's failure fails the run with one line naming 
 A contract suite exports `Check(ctx, src, want) error`, which returns every violation joined and named
 after its check, and `Run(t, src, want)`, which fails the test on a violation. A target adapter declares
 its expectations itself: its display name, its EU regions and the categories its catalog must serve.
+`targettest` also holds that every offering region is a declared EU region and that a global offering
+(`"global": true` and no region, [ADR 0048](adr/0048-record-global-offerings-in-target-snapshot-format-v2-and-add-network-dns.md))
+serves only the categories the taxonomy marks global (`network.dns`). A global offering is available
+in every declared region, so `--region` never rules it out, and the reports mark it "(global)": no
+region is claimed for it.
 
 ## Testing strategy
 

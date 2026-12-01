@@ -34,7 +34,7 @@ const nameSeparator = ", "
 // globalNoteText says once per report what the global mark means (ADR 0048).
 const globalNoteText = "(global) means not bound to a region you choose, including the one --region " +
 	"names: the provider serves the offering from its own locations, which may be outside the EU and " +
-	"which the target's SOURCES.md names."
+	"which the target's SOURCES.md names, or records as not stated."
 
 // currencySigns are the signs put before an amount in a currency the report
 // knows; an amount in any other currency is shown after its code alone.
