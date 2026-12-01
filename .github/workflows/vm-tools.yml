@@ -51,8 +51,9 @@ jobs:
   validate-template:
     name: Validate the Lima template
     runs-on: ubuntu-latest
-    # A curl ends by its own error within --retry-max-time plus --max-time (the last retry starts before the
-    # first, runs at most the second): the Lima download's 300 + 300 s = 10 min, plus 10 for the rest.
+    # A curl ends by its own error within --retry-max-time plus --max-time: the last attempt may start just
+    # before the retry budget runs out and then take a full --max-time. So the Lima download's 300 + 300 s =
+    # 10 min, plus 10 for the rest.
     timeout-minutes: 20
     permissions:
       contents: read
@@ -218,8 +219,11 @@ jobs:
   verify-pins:
     name: Verify the gh and cosign pins
     runs-on: ubuntu-latest
-    # Its curls in sequence end by their own error first: per architecture three assets at 300 + 300 s and two
-    # bundles at 60 + 60 s (--retry-max-time plus --max-time), 2 x (3 x 600 + 2 x 120) = 4080 s = 68 min, plus 7.
+    # A curl ends by its own error within --retry-max-time plus --max-time: the last attempt may start just
+    # before the retry budget runs out and then take a full --max-time. Its curls run in sequence, per
+    # architecture three assets at 300 + 300 s and two bundles at 60 + 60 s, so at most
+    # 2 x (3 x 600 + 2 x 120) = 4080 s = 68 min, plus 7 for the rest. The 75 minutes are a safety net for a
+    # stalled GitHub download, not a target: a normal run takes minutes.
     timeout-minutes: 75
     permissions:
       contents: read
