@@ -373,11 +373,14 @@ provision:
       export DEBIAN_FRONTEND=noninteractive
       # Provisioning re-runs on every boot, so each step is skipped when already done.
       # uidmap (newuidmap, newgidmap) and slirp4netns are what rootless containerd needs from the system.
-      pkgs="build-essential ca-certificates curl git gnupg jq make ripgrep slirp4netns uidmap unzip"
+      # fd-find installs fd as fdfind; the link below puts an fd on the PATH, so pi finds it there and never
+      # downloads an unpinned fd into ~/.pi/agent/bin at runtime (issue #800).
+      pkgs="build-essential ca-certificates curl fd-find git gnupg jq make ripgrep slirp4netns uidmap unzip"
       if ! dpkg -s ${pkgs} >/dev/null 2>&1; then
         apt-get update
         apt-get install -y --no-install-recommends ${pkgs}
       fi
+      ln -sfn /usr/bin/fdfind /usr/local/bin/fd
       # gh comes from its release below; Ubuntu's older package goes, so there is one gh on the PATH.
       if dpkg -s gh >/dev/null 2>&1; then
         apt-get remove -y gh

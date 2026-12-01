@@ -3769,6 +3769,14 @@ it. To see it work, dispatch one unit and check that its reviewer pane runs pi (
 no `pi-tester:` refusal line and the pane shows pi's banner with `deepseek-flash`) and its releaser pane runs
 Claude Code on Haiku.
 
+pi looks for `fd` at its start: `~/.pi/agent/bin/fd` first, then `fd` and `fdfind` on the `PATH`, and with
+none of them it downloads the latest fd release from GitHub into `~/.pi/agent/bin`, unpinned and unchecked.
+`dev/lima.yaml` therefore installs Ubuntu's `fd-find` with its other apt packages and links
+`/usr/local/bin/fd` to its `/usr/bin/fdfind` (issue #800). After a rebuild, check that a tester or reviewer
+pane's start shows no `fd not found. Downloading...` line and that `~/.pi/agent/bin/fd` does not exist (a
+rebuild starts with a fresh home). On a VM that was not rebuilt, the file may be left from an earlier
+download, and pi would keep preferring it over the PATH: remove it once (`rm ~/.pi/agent/bin/fd`).
+
 ## Containers and image verification
 
 The VM can verify, run and build the shift2eu image, as the VM user, with no root daemon
