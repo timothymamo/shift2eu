@@ -206,9 +206,8 @@ var claudeProjectEnvDeny = []string{
 	// The notifier's own files and curl's settings file: the sender the VM's timer runs is root-owned, so an
 	// agent that wrote the sender's settings or its secrets would change what the maintainer receives, and an
 	// agent that wrote the ~/.curlrc curl reads unless --disable comes first could send the token and the text
-	// elsewhere. The pair is make vm-notify-key's alone (issue #644). Each path's rule is the `Edit` one alone: an
-	// Edit rule covers Edit and Write for Claude Code, which warns at start that a `Write(<path>)` rule beside it
-	// "never matches" (claudeProjectDeadWriteDeny), so a Write rule here would deny nothing (issue #793).
+	// elsewhere. The pair is make vm-notify-key's alone (issue #644). Each path's rule is the `Edit` one alone
+	// (issue #793).
 	"Edit(~/.config/shift2eu-notify/**)",
 	"Edit(~/.curlrc)",
 	"Bash(*$*API_KEY*)",
@@ -345,14 +344,11 @@ var claudeProjectEnvDeny = []string{
 // transient units of `systemctl --user start` and `systemd-run --user`, whose `--unit=x` there runs a command of
 // the agent's choosing. The directory ~/.config/environment.d/ holds the user manager's environment generators,
 // whose variables every unit it starts inherits, LD_PRELOAD among them. No agent writes any of them as part of its
-// work: the VM's units are edited in dev/lima.yaml. Each path's rule is an `Edit` one alone: an Edit rule covers
-// Edit and Write for Claude Code, which warns at start that the `Write(<path>)` rule beside it "never matches"
-// ("use Edit(<path>)", claudeProjectDeadWriteDeny), so that rule denied nothing and only added noise to every pane
-// (issue #793). The `/run` rules start with `//`,
-// an absolute path in Claude Code's rule syntax; a single `/` would be relative to the settings file's project root
-// and match no real path. `//var/run/user/**` is the same directory as `//run/user/**`: /var/run is a symlink to /run
-// on the hosts these roles run on, so a denial that named one spelling would leave every write through the other
-// open (issue #754, the audit's Low 1).
+// work: the VM's units are edited in dev/lima.yaml. Each path's rule is the `Edit` one alone (issue #793). The
+// `/run` rules start with `//`, an absolute path in Claude Code's rule syntax; a single `/` would be relative to the
+// settings file's project root and match no real path. `//var/run/user/**` is the same directory as
+// `//run/user/**`: /var/run is a symlink to /run on the hosts these roles run on, so a denial that named one
+// spelling would leave every write through the other open (issue #754, the audit's Low 1).
 var claudeProjectSystemdDeny = []string{
 	"Edit(~/.config/systemd/**)",
 	"Edit(~/.local/share/systemd/**)",
@@ -385,8 +381,6 @@ func TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths(t *testing.T) {
 			t.Errorf("%s: permissions.allow holds %q, which permissions.deny refuses and must not be handed back (issue #754)", claudeProjectSettingsPath, rule)
 		}
 	}
-
-	assertNoDeadWriteDenyRules(t, deny)
 }
 
 // claudeProjectEnvDenyDead is the rule the settings file must not hold: a path
@@ -394,35 +388,6 @@ func TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths(t *testing.T) {
 // in Claude Code, so `Read(/proc/*/environ)` never matches the real /proc and
 // reads as a refusal it is not. The `//` rule beside it is the one that holds.
 const claudeProjectEnvDenyDead = "Read(/proc/*/environ)"
-
-// claudeProjectDeadWriteDeny are the `Write(<path>)` deny rules Claude Code reports at every start as rules that
-// never match - "Deny rule Write(<path>) never matches · use Edit(<path>)" - for the paths the file refuses with an
-// `Edit` rule alone: an Edit rule covers Edit and Write, so a Write rule beside it is never the rule that refuses a
-// write and reads as a refusal it is not (issue #793). Every path here keeps its Edit rule in the two lists above,
-// which is what still refuses the write; this list is what fails a test if a Write rule comes back.
-var claudeProjectDeadWriteDeny = []string{
-	"Write(~/.config/shift2eu-notify/**)",
-	"Write(~/.config/systemd/**)",
-	"Write(~/.local/share/systemd/**)",
-	"Write(//run/user/**)",
-	"Write(//var/run/user/**)",
-	"Write(~/.config/environment.d/**)",
-	"Write(~/.curlrc)",
-}
-
-// assertNoDeadWriteDenyRules fails for a `Write(<path>)` rule in permissions.deny that Claude Code prints as never
-// matching: the Edit rule of the same path is the one that refuses the write, so the Write rule denies nothing and
-// hides where the denial rests. The rule is refused by its own name, whatever joins it in the list.
-func assertNoDeadWriteDenyRules(t *testing.T, deny map[string]struct{}) {
-	t.Helper()
-
-	for _, rule := range claudeProjectDeadWriteDeny {
-		if _, ok := deny[rule]; ok {
-			t.Errorf("%s: permissions.deny holds %q, which Claude Code reports at start as a rule that never matches: an Edit rule covers Edit and Write, so the rule that refuses a write of that path is the Edit rule beside it, and this one denies nothing (issue #793)",
-				claudeProjectSettingsPath, rule)
-		}
-	}
-}
 
 // TestProjectClaudeSettingsDenyPrintingTheEnvironment pins the second layer
 // under CLAUDE.md rule 3 for the Claude Code roles (issue #540): each rule above
@@ -456,8 +421,38 @@ func TestProjectClaudeSettingsDenyPrintingTheEnvironment(t *testing.T) {
 	if _, ok := deny[claudeProjectEnvDenyDead]; ok {
 		t.Errorf("%s: permissions.deny holds %q, whose single leading `/` makes it project-relative: it matches no real /proc and is dead (issue #540); write the rule with `//`", claudeProjectSettingsPath, claudeProjectEnvDenyDead)
 	}
+}
 
-	assertNoDeadWriteDenyRules(t, deny)
+// TestProjectClaudeSettingsDenyNoWriteRule pins one rule-syntax decision across the whole deny list, whatever path it
+// names: Claude Code's file rules have no Write specifier, because an `Edit(<path>)` rule covers Edit and Write for
+// that path, so a `Write(<path>)` rule never matches. The CLI reports one at every start - "Deny rule
+// Write(<path>) never matches · use Edit(<path>)" - it denies nothing, and it reads as a refusal where the denial
+// rests on the Edit rule beside it. The paths keep their Edit rules in the two lists above (issue #793).
+func TestProjectClaudeSettingsDenyNoWriteRule(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc)
+
+	offending := make([]string, 0, len(deny))
+
+	for rule := range deny {
+		if strings.HasPrefix(rule, "Write(") {
+			offending = append(offending, rule)
+		}
+	}
+
+	slices.Sort(offending)
+
+	for _, rule := range offending {
+		t.Errorf("%s: permissions.deny holds %q, which Claude Code warns at start never matches: an Edit rule covers Edit and Write, so the rule that refuses a write of that path is the Edit rule beside it, and this one denies nothing (issue #793)", claudeProjectSettingsPath, rule)
+	}
 }
 
 // claudeProjectAllowedCommands are the commands the deny list must leave alone, and the ones a rule written for the
