@@ -373,14 +373,15 @@ and their storage per GiB and node (ADR 0047).
   Regions). Where the two disagree, the availability page governs: it is what Scaleway says it sells
   (decided for issue #806, when the price data still priced POP2 in `it-mil-1` and the CSV of
   2026-12-01 marked POP2 unavailable in every Milan zone; *Instances*). The managed-database node types
-  (`DB-POP2-*`, `MGDB-POP2-*`, ...) have no range row in the CSV: its product row governs them, and
+  (`DB-*`, `RDB-*`, `RED1-*` and `MGDB-*`) have no range row in the CSV: its product row governs them, and
   their offerings list no `it-mil` (*Managed Database for PostgreSQL and MySQL*: the CSV marks it
   available in Milan, but SDK `api/rdb/v1` declares no it-mil; *Managed MongoDB*: the CSV writes
   "Coming soon" in Milan, the page "Available soon", which the regions rule does not count). So their
   prices keep an empty `regions` list, every region of their offering, and no database node is priced
-  in Milan. No recorded plan price, storage price or fixed fee differs between regions, only between zones: of Paris for Instances, and, since PRD #552 milestone 6, the second zones
-  of Amsterdam and Warsaw for Redis (*Managed Database for Redis*, the `nl-ams-2` and `pl-waw-2`
-  prices, not recorded).
+  in Milan.
+  No recorded plan price, storage price or fixed fee differs between regions, only between zones: of Paris
+  for Instances, and, since PRD #552 milestone 6, the second zones of Amsterdam and Warsaw for Redis
+  (*Managed Database for Redis*, the `nl-ams-2` and `pl-waw-2` prices, not recorded).
 - **Units.** The pages give memory in "GB" and storage prices per "GB"; the snapshot records them as GiB,
   unconverted, as the OVHcloud snapshot does. The database page's storage size limits are binary
   (the embedded data gives a minimum volume of 10737418240 bytes, 10 GiB), but its prices say "GB".
