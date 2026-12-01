@@ -31,7 +31,9 @@
 //     trailing slash. It rewrites only when the param is not its default (http://security.ubuntu.com/ubuntu, with
 //     or without a trailing slash): a mirror picked for speed never carries the security updates unless the
 //     maintainer asks for it. The step runs when either mirror is not its default, and each rewrites its own URIs
-//     and leaves the other's byte for byte.
+//     and leaves the other's byte for byte: a mirror at its default rewrites nothing at all, so a VM that sets
+//     the security mirror alone keeps its archive URIs with their scheme and their bytes - an
+//     https://archive.ubuntu.com URI must not become the default's http:// one.
 //   - The rewrite works per field and only on the URIs field: the field begins on a line in column 0 whose name
 //     is the field's in any case (`URIs:`, `uris:`, `uRiS:`), and it continues on the lines after it that start
 //     with a space or a tab, as deb822 reads a field; the first line that starts with no whitespace ends it. A
@@ -44,12 +46,14 @@
 //     continuation's leading whitespace is part of its line and stays. Every other line, a comment and a field
 //     of another name included, stays byte for byte: neither is a URI apt fetches from, and a file whose URIs
 //     field holds no archive URI is a file the mirror cannot be set in, which fails as a ports file does.
-//   - A non-default mirror that finds no archive URI to rewrite - a ports file, a country mirror, a comment or a
-//     field of another name that names one, a file that already names the mirror is fine - stops the step with a
-//     non-zero exit and a message on standard error that names ubuntu.sources and prints the file's `URIs:` lines
-//     (the maintainer's clue to what the file does fetch from), and leaves the file byte for byte as it was:
-//     exiting 0 after a warning leaves the VM fetching from the archive the maintainer replaced. It is RED until
-//     the step does that.
+//   - A non-default mirror that finds no URI of its own to rewrite - for the archive mirror, a ports file, a
+//     country mirror, a comment or a field of another name that names one; for the security mirror, a file that
+//     holds no security URI - stops the step with a non-zero exit and a message on standard error that names
+//     ubuntu.sources and prints the file's `URIs:` lines (the maintainer's clue to what the file does fetch
+//     from), and leaves the file byte for byte as it was: exiting 0 after a warning leaves the VM fetching from
+//     the host the maintainer replaced. Each mirror is checked on its own, so a URI the other mirror rewrote
+//     stands in for nothing: a mirror the file holds no URI for fails the run whatever the other mirror found. A
+//     file that already names the requested mirror is fine, so the step's own output is its next run's input.
 //   - The step keeps to the portable tools the swap step keeps to: `sed -i` is GNU-only, and BSD sed - the Mac
 //     these cases can run on, and CI's job for it - takes the word after `-i` for a backup suffix, which leaves
 //     ubuntu.sources-e beside the file. The rewrite writes a temporary file and copies it back, and
@@ -130,6 +134,9 @@ func aptStanzaNamed(field, uris, suites, components, signedBy string) string {
 var (
 	// aptArchiveStanza is the stanza cloud-init writes for the archive, the one the mirror rewrites.
 	aptArchiveStanza = aptStanza("http://archive.ubuntu.com/ubuntu/", aptArchiveSuites, aptComponents, aptKeyring)
+	// aptArchiveHTTPSStanza is the archive stanza over https, a scheme cloud-init does not write but an
+	// ubuntu.sources may: the default mirror is the http:// URL, so rewriting this URI would downgrade it.
+	aptArchiveHTTPSStanza = aptStanza("https://archive.ubuntu.com/ubuntu", aptArchiveSuites, aptComponents, aptKeyring)
 	// aptMirrorStanza is aptArchiveStanza once aptMirrorNL has rewritten it.
 	aptMirrorStanza = aptStanza(aptMirrorNL+"/", aptArchiveSuites, aptComponents, aptKeyring)
 	// aptSecurityStanza is the security stanza, whose URI only the security mirror rewrites.
@@ -354,6 +361,27 @@ var aptCases = []aptCase{
 		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptArchiveStanza,
 	},
 	{
+		// issue #790 round 2 (audit N2): a maintainer whose network reaches archive.ubuntu.com over https and not
+		// security.ubuntu.com sets the security mirror alone. The archive mirror is then at its default, and the
+		// step must leave every archive URI byte for byte - the https one too, which a rewrite to the default's
+		// http:// URL would downgrade and no param asked for.
+		name:           "an-https-archive-uri-with-the-default-archive-and-a-security-mirror",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: aptSecurityMirrorNL,
+		sources:        aptSecurityStanza + "\n" + aptArchiveHTTPSStanza,
+		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptArchiveHTTPSStanza,
+	},
+	{
+		// The same with the default mirror written with its trailing slash: it is the same default, so the archive
+		// URIs stay byte for byte - a rewrite that adds the trailing slash changes a line the maintainer asked
+		// nothing of.
+		name:           "an-archive-uri-with-a-default-mirror-of-a-trailing-slash-and-a-security-mirror",
+		mirror:         ubuntuMirrorDefault + "/",
+		securityMirror: aptSecurityMirrorNL,
+		sources:        aptSecurityStanza + "\n" + aptStanza("http://archive.ubuntu.com/ubuntu", aptArchiveSuites, aptComponents, aptKeyring),
+		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptStanza("http://archive.ubuntu.com/ubuntu", aptArchiveSuites, aptComponents, aptKeyring),
+	},
+	{
 		// The security matcher is the archive matcher's on the security host: either scheme, with or without the
 		// trailing slash, and the mirror takes one trailing slash.
 		name:           "a-security-uri-without-a-trailing-slash",
@@ -381,6 +409,35 @@ var aptCases = []aptCase{
 		wantSources:    aptSecurityMirrorEdgeStanza + "\n" + aptMirrorStanza,
 	},
 	{
+		// issue #790 round 2 (review): a country mirror sets both params to one URL, and the file is a ports file
+		// beside the security stanza - the shape a VM on Ubuntu's ports build has. The security matcher hits, so a
+		// guard that asks only whether either matcher hit exits 0, rewrites the security URI and leaves
+		// ports.ubuntu.com: UBUNTU_MIRROR silently did nothing and the VM still fetches its packages from the host
+		// it was meant to leave.
+		name:           "a-ports-stanza-beside-the-security-stanza",
+		mirror:         aptMirrorNL,
+		securityMirror: aptSecurityMirrorNL,
+		sources:        aptSecurityStanza + "\n" + aptPortsStanza,
+		wantFailure:    true,
+		wantStderr:     "ubuntu.sources",
+		wantStderrURIs: "URIs: http://ports.ubuntu.com/ubuntu-ports",
+		wantSources:    aptSecurityStanza + "\n" + aptPortsStanza,
+	},
+	{
+		// The same the other way round: the maintainer set the security mirror, and the file holds no security
+		// URI at all - the archive URI is the only one. The archive matcher hits, so a guard that asks only
+		// whether either matcher hit rewrites the archive and exits 0, and the VM keeps fetching its security
+		// updates from security.ubuntu.com, the host the maintainer replaced.
+		name:           "an-archive-uri-with-a-security-mirror-and-no-security-uri",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: aptSecurityMirrorNL,
+		sources:        aptArchiveStanza,
+		wantFailure:    true,
+		wantStderr:     "ubuntu.sources",
+		wantStderrURIs: "URIs: http://archive.ubuntu.com/ubuntu/",
+		wantSources:    aptArchiveStanza,
+	},
+	{
 		// Lima runs the step at every boot, so its own output is its next input: a file that already names the
 		// security mirror is nothing to rewrite and no failure, even with the archive mirror at its default.
 		name:           "a-file-that-already-names-the-security-mirror",
@@ -388,6 +445,15 @@ var aptCases = []aptCase{
 		securityMirror: aptSecurityMirrorNL,
 		sources:        aptSecurityMirrorNLStanza + "\n" + aptArchiveStanza,
 		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptArchiveStanza,
+	},
+	{
+		// Both mirrors requested and both already named: nothing to rewrite, and neither mirror is the one the
+		// file holds no URI for, so the run succeeds and changes nothing.
+		name:           "a-file-that-already-names-both-mirrors",
+		mirror:         aptMirrorNL,
+		securityMirror: aptSecurityMirrorEdge,
+		sources:        aptSecurityMirrorEdgeStanza + "\n" + aptMirrorStanza,
+		wantSources:    aptSecurityMirrorEdgeStanza + "\n" + aptMirrorStanza,
 	},
 	{
 		// The security mirror is validated as the archive mirror is, and a value the step refuses changes no line:

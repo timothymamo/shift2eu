@@ -43,6 +43,9 @@ const (
 	// vmToolsOtelcolLoop is the loop that covers both architectures of the pins, so one check cannot leave the
 	// other architecture's digest unchecked.
 	vmToolsOtelcolLoop = "for arch in amd64 arm64; do"
+	// vmToolsExitFailed is the job's last statement: what it recorded of a failed check is what the job exits, so
+	// a failure anywhere in it fails the pull request waiting on it.
+	vmToolsExitFailed = `exit "${failed}"`
 )
 
 // TestVMToolsWorkflowChecksTheOtelcolPins pins what makes the job's otelcol-contrib check mean something: a
@@ -51,9 +54,19 @@ const (
 func TestVMToolsWorkflowChecksTheOtelcolPins(t *testing.T) {
 	t.Parallel()
 
+	for _, problem := range otelcolPinCheckProblems(vmToolsPinCheckStatements(t)) {
+		t.Error(problem)
+	}
+}
+
+// vmToolsPinCheckStatements returns the statements the verify-pins job's run script holds, as the shell reads
+// them: the input of the checker, both of the job that is in the tree and of a mutated copy of it.
+func vmToolsPinCheckStatements(t *testing.T) []string {
+	t.Helper()
+
 	job := workflowJobLines(readRepoFile(t, vmToolsWorkflow), vmToolsPinsJob)
 	if job == nil {
-		t.Fatalf("%s holds no %s job, so nothing checks the otelcol-contrib pins of %s against the archives their release publishes: the wrong pin of issue #791 reaches every VM again",
+		t.Fatalf("%s holds no %s job, so nothing checks the pins of %s against the assets their releases publish: the wrong pin of issue #791 reaches every VM again",
 			vmToolsWorkflow, vmToolsPinsJob, limaTemplateRepoPath)
 	}
 
@@ -62,9 +75,7 @@ func TestVMToolsWorkflowChecksTheOtelcolPins(t *testing.T) {
 		t.Fatalf("%s's %s job runs no script, so it checks no pin of %s", vmToolsWorkflow, vmToolsPinsJob, limaTemplateRepoPath)
 	}
 
-	for _, problem := range otelcolPinCheckProblems(shellStatements(script)) {
-		t.Error(problem)
-	}
+	return shellStatements(script)
 }
 
 // otelcolPinCheckProblems returns one line per fact the job's otelcol-contrib check breaks, and nothing when
@@ -72,6 +83,19 @@ func TestVMToolsWorkflowChecksTheOtelcolPins(t *testing.T) {
 // checked the same way the real one is.
 func otelcolPinCheckProblems(statements []string) []string {
 	var problems []string
+
+	// The job's last statement exits what it recorded. A check that sets failed=1 and then ends anywhere else -
+	// on the loop's `done`, on a last command of its own - exits 0, and the pull request waiting on it passes with
+	// an asset it never checked.
+	last := ""
+	if len(statements) > 0 {
+		last = statements[len(statements)-1]
+	}
+
+	if last != vmToolsExitFailed {
+		problems = append(problems, fmt.Sprintf("%s's %s job's last statement is `%s`, want `%s`, so a failure the job recorded never reaches its exit status and the pull request passes with an unchecked or replaced asset (issue #791)",
+			vmToolsWorkflow, vmToolsPinsJob, last, vmToolsExitFailed))
+	}
 
 	if !slices.ContainsFunc(statements, func(s string) bool {
 		return strings.HasPrefix(s, "param otelcolContribVersion ")
@@ -166,4 +190,180 @@ func ifBody(statements []string, index int) []string {
 	}
 
 	return nil
+}
+
+// TestVMToolsPinCheckCatchesTheRegressions feeds otelcolPinCheckProblems mutated copies of the verify-pins job's
+// script: each mutation is a way the job stopped catching issue #791's wrong pin, and the checker must report
+// every one of them. Without this table the checker's own tests are green on a job they were written beside -
+// the mutation that removes the whole block is the regression the job was added for.
+func TestVMToolsPinCheckCatchesTheRegressions(t *testing.T) {
+	t.Parallel()
+
+	statements := vmToolsPinCheckStatements(t)
+
+	if problems := otelcolPinCheckProblems(statements); len(problems) > 0 {
+		t.Fatalf("%s's %s job does not pass the checker these mutations start from, so they pin nothing:\n%s",
+			vmToolsWorkflow, vmToolsPinsJob, strings.Join(problems, "\n"))
+	}
+
+	cases := []struct {
+		name string
+		// mutate returns the job's statements with one fact broken.
+		mutate func(t *testing.T, statements []string) []string
+		// want is the text of the problem the mutation must be reported as: the fact it broke.
+		want string
+	}{
+		{
+			name:   "the-otelcol-block-removed",
+			mutate: statementsWithoutOtelcolBlock,
+			want:   "never runs cosign verify-blob",
+		},
+		{
+			name:   "the-release-s-sha256-file-downloaded-instead-of-the-archive",
+			mutate: statementsDownloadingTheSha256File,
+			want:   "`.sha256`",
+		},
+		{
+			name:   "a-check-that-records-no-failed",
+			mutate: statementsWithoutTheFailedFlag,
+			want:   "sets no failed=1",
+		},
+		{
+			name:   "the-check-outside-the-architecture-loop",
+			mutate: statementsOutsideTheArchitectureLoop,
+			want:   "runs outside",
+		},
+		{
+			name:   "a-script-that-does-not-exit-its-failed",
+			mutate: statementsWithoutTheExit,
+			want:   "`exit \"${failed}\"`",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			problems := otelcolPinCheckProblems(tc.mutate(t, slices.Clone(statements)))
+			if len(problems) == 0 {
+				t.Fatalf("%s's %s job with %s reported no problem, want at least one: the checker passes a job that no longer catches issue #791's wrong pin",
+					vmToolsWorkflow, vmToolsPinsJob, tc.name)
+			}
+
+			if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, tc.want) }) {
+				t.Errorf("%s's %s job with %s is reported, but no problem holds %q, so it is reported for another reason than the broken fact:\n%s",
+					vmToolsWorkflow, vmToolsPinsJob, tc.name, tc.want, strings.Join(problems, "\n"))
+			}
+		})
+	}
+}
+
+// statementsWithoutOtelcolBlock drops the job's otelcol-contrib block, from the archive's name to the `fi` that
+// closes its check: the job as it was before issue #791, which checked cosign and gh and nothing else.
+func statementsWithoutOtelcolBlock(t *testing.T, statements []string) []string {
+	t.Helper()
+
+	start := slices.Index(statements, vmToolsOtelcolArchive)
+	if start < 0 {
+		t.Fatalf("the %s job holds no `%s`, so there is no otelcol-contrib block to remove: %v",
+			vmToolsPinsJob, vmToolsOtelcolArchive, statements)
+	}
+
+	for i := start; i < len(statements); i++ {
+		if statements[i] == "fi" {
+			return slices.Concat(statements[:start], statements[i+1:])
+		}
+	}
+
+	t.Fatalf("the %s job's otelcol-contrib block at %d is closed by no `fi`, so the script is not the job this table was written for: %v",
+		vmToolsPinsJob, start, statements)
+
+	return nil
+}
+
+// statementsDownloadingTheSha256File renames the asset the job downloads to the release's `<archive>.sha256`
+// file: the digest of that file is what issue #791's wrong pin was, and checking it passes whatever the archive
+// holds.
+func statementsDownloadingTheSha256File(t *testing.T, statements []string) []string {
+	t.Helper()
+
+	name := slices.Index(statements, vmToolsOtelcolArchive)
+	if name < 0 {
+		t.Fatalf("the %s job holds no `%s`, so there is no archive name to point at the `.sha256` file: %v",
+			vmToolsPinsJob, vmToolsOtelcolArchive, statements)
+	}
+
+	mutated := slices.Clone(statements)
+	mutated[name] = `name="otelcol-contrib_${otelcol_version#v}_linux_${arch}.tar.gz.sha256"`
+
+	return mutated
+}
+
+// statementsWithoutTheFailedFlag drops the `failed=1` the otelcol-contrib check's own `if` sets: the job then
+// records the failure of a signature that does not verify nowhere, and exits 0 with the archive unchecked.
+func statementsWithoutTheFailedFlag(t *testing.T, statements []string) []string {
+	t.Helper()
+
+	verify := otelcolVerifyIndex(t, statements)
+
+	body := ifBody(statements, verify)
+	if body == nil {
+		t.Fatalf("the %s job's otelcol-contrib verify-blob at %d is closed by no `fi`, so its arms cannot be mutated: %v",
+			vmToolsPinsJob, verify, statements)
+	}
+
+	dropped := slices.Index(body, "failed=1")
+	if dropped < 0 {
+		t.Fatalf("the %s job's otelcol-contrib check sets no failed=1, so there is none to drop: %v",
+			vmToolsPinsJob, body)
+	}
+
+	return slices.Delete(slices.Clone(statements), verify+1+dropped, verify+2+dropped)
+}
+
+// statementsOutsideTheArchitectureLoop drops the `for arch in amd64 arm64; do` that puts the check inside the loop
+// over the pins' architectures: one architecture's digest is then checked and the other's never is.
+func statementsOutsideTheArchitectureLoop(t *testing.T, statements []string) []string {
+	t.Helper()
+
+	loop := slices.Index(statements, vmToolsOtelcolLoop)
+	if loop < 0 {
+		t.Fatalf("the %s job holds no `%s`, so the check is outside the loop already: %v",
+			vmToolsPinsJob, vmToolsOtelcolLoop, statements)
+	}
+
+	return slices.Delete(slices.Clone(statements), loop, loop+1)
+}
+
+// statementsWithoutTheExit drops the job's last statement, `exit "${failed}"`: the job records a failed check
+// and then ends on the loop's `done`, which is 0.
+func statementsWithoutTheExit(t *testing.T, statements []string) []string {
+	t.Helper()
+
+	if len(statements) == 0 {
+		t.Fatalf("the %s job's script runs no statement, so there is no exit to drop", vmToolsPinsJob)
+	}
+
+	if last := statements[len(statements)-1]; last != vmToolsExitFailed {
+		t.Fatalf("the %s job's last statement is `%s`, want `%s` for this mutation to mean what it says: %v",
+			vmToolsPinsJob, last, vmToolsExitFailed, statements)
+	}
+
+	return slices.Delete(slices.Clone(statements), len(statements)-1, len(statements))
+}
+
+// otelcolVerifyIndex returns the index of the job's `if cosign verify-blob` of otelcol-contrib's release
+// workflow: the statement the check's arms hang on.
+func otelcolVerifyIndex(t *testing.T, statements []string) int {
+	t.Helper()
+
+	index := slices.IndexFunc(statements, func(s string) bool {
+		return strings.HasPrefix(s, "if cosign verify-blob ") && strings.Contains(s, "base-release.yaml")
+	})
+	if index < 0 {
+		t.Fatalf("the %s job runs no `if cosign verify-blob` against otelcol-contrib's release workflow, so there is no check to mutate: %v",
+			vmToolsPinsJob, statements)
+	}
+
+	return index
 }

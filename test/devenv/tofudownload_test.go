@@ -11,8 +11,10 @@
 // download, so nothing reaches the network and the script stops before it would hash or extract anything.
 //
 // TestInfraWorkflowCurlsHaveTimeouts pins the same two flags on every curl the "Infra tools" workflow makes
-// (its verify-tofu-pins job downloads OpenTofu's SHA256SUMS, signature and certificate): it reads the
-// workflow's text, so it runs no curl and needs no network either.
+// (its verify-tofu-pins job downloads OpenTofu's SHA256SUMS, signature and certificate) and on every curl the
+// "VM tools" workflow makes (its verify-pins job downloads Lima, cosign, gh and, since issue #791,
+// otelcol-contrib's archives, which are some 100 MB each): it reads each workflow's text, so it runs no curl
+// and needs no network either. A command continued over several lines is read as one, as the shell reads it.
 package devenv_test
 
 import (
@@ -124,45 +126,96 @@ func TestTofuDownloadHasTimeouts(t *testing.T) {
 // comment (skipped by the case below) or a URL is none.
 var tofuWorkflowCurl = regexp.MustCompile(`(^|[\s;&|(])curl\s`)
 
-// TestInfraWorkflowCurlsHaveTimeouts pins that every curl the "Infra tools" workflow makes carries both a
-// connection timeout and a total one, each a positive number of seconds: a download that stalls would
-// otherwise hold the check, and the pull request waiting on it, open (issue #434). It reads the workflow's
-// lines as written, which is how the workflow writes its curl today; a curl split across continuation lines
-// fails here rather than passing unchecked.
+// TestInfraWorkflowCurlsHaveTimeouts pins that every curl each of these workflows makes carries both a
+// connection timeout and a total one, each a positive number of seconds: a download that stalls would otherwise
+// hold the check, and the pull request waiting on it, open (issue #434). The otelcol-contrib archives are the
+// largest assets of them, so a stalled one with no deadline would hold a check for as long as GitHub keeps the
+// socket open. A per-file --max-time is allowed: the archives take longer than OpenTofu's checksums, and only a
+// positive value is pinned here.
 func TestInfraWorkflowCurlsHaveTimeouts(t *testing.T) {
 	t.Parallel()
 
-	found := 0
+	for _, workflow := range []string{tofuWorkflow, vmToolsWorkflow} {
+		t.Run(filepath.Base(workflow), func(t *testing.T) {
+			t.Parallel()
 
-	for i, line := range strings.Split(readRepoFile(t, tofuWorkflow), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "#") || !tofuWorkflowCurl.MatchString(line) {
-			continue
+			calls := workflowCurlLines(readRepoFile(t, workflow))
+			if len(calls) == 0 {
+				t.Fatalf("%s holds no curl line, so this test checks nothing: its jobs download their assets with curl", workflow)
+			}
+
+			for _, call := range calls {
+				args := strings.Fields(call.text)
+
+				for _, flag := range []string{"--connect-timeout", "--max-time"} {
+					value, ok := curlFlagValue(args, flag)
+					if !ok {
+						t.Errorf("%s:%d: curl holds no %s, so a download that stalls would hold the check with no deadline (issue #434): %s",
+							workflow, call.line, flag, call.text)
+
+						continue
+					}
+
+					seconds, err := strconv.Atoi(value)
+					if err != nil || seconds <= 0 {
+						t.Errorf("%s:%d: curl sets %s %q, want a positive number of seconds: %s",
+							workflow, call.line, flag, value, call.text)
+					}
+				}
+			}
+		})
+	}
+}
+
+// workflowCurl is one curl invocation of a workflow, as the shell reads it: the command's text, and the line of
+// the file its first line is on.
+type workflowCurl struct {
+	line int
+	text string
+}
+
+// workflowCurlLines returns the curl invocations a workflow makes, as the shell reads them: the lines of a
+// command that continues with a backslash are joined, because a flag the step puts after a continuation is on
+// the command all the same. A comment line runs nothing, so neither it nor its continuation is a call. The
+// scan matches curl as a word of a command, which is how the workflows write it: not a comment and not a URL.
+func workflowCurlLines(workflow string) []workflowCurl {
+	var (
+		calls   []workflowCurl
+		command strings.Builder
+		start   int
+	)
+
+	flush := func() {
+		if text := strings.TrimSpace(command.String()); text != "" && tofuWorkflowCurl.MatchString(text) {
+			calls = append(calls, workflowCurl{line: start, text: text})
 		}
 
-		found++
+		command.Reset()
+	}
 
-		args := strings.Fields(line)
-
-		for _, flag := range []string{"--connect-timeout", "--max-time"} {
-			value, ok := curlFlagValue(args, flag)
-			if !ok {
-				t.Errorf("%s:%d: curl holds no %s, so a download that stalls would hold the check with no deadline (issue #434): %s",
-					tofuWorkflow, i+1, flag, strings.TrimSpace(line))
-
+	for i, line := range strings.Split(workflow, "\n") {
+		if command.Len() == 0 {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
 			}
 
-			seconds, err := strconv.Atoi(value)
-			if err != nil || seconds <= 0 {
-				t.Errorf("%s:%d: curl sets %s %q, want a positive number of seconds: %s",
-					tofuWorkflow, i+1, flag, value, strings.TrimSpace(line))
-			}
+			start = i + 1
 		}
+
+		if continued, ok := strings.CutSuffix(strings.TrimSpace(line), "\\"); ok {
+			command.WriteString(continued)
+			command.WriteString(" ")
+
+			continue
+		}
+
+		command.WriteString(line)
+		flush()
 	}
 
-	if found == 0 {
-		t.Fatalf("%s holds no curl line, so this test checks nothing: its verify-tofu-pins job downloads OpenTofu's SHA256SUMS with curl", tofuWorkflow)
-	}
+	flush()
+
+	return calls
 }
 
 // tofuCurlInvocations splits the fake curl's log into invocations: one list of arguments per curl line.
