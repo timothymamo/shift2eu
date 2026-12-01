@@ -580,9 +580,10 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 	}
 
 	// keyFolding is the class of a report that names one of the keys the check
-	// reads twice or in another case, in any element: before the init element,
-	// in it itself, and after it (issues #599, #616). Two separate init elements
-	// are `two init lines`, and nothing else is.
+	// reads - type, subtype and permissionMode - twice or in another case, in
+	// any element: before the init element, in it itself, and after it (issues
+	// #599, #616). Two separate init elements are `two init lines`, and nothing
+	// else is.
 	const keyFolding = "a key named twice or in another case"
 
 	cases := []struct {
@@ -714,6 +715,29 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 		{
 			name:         "a system element before the init element names type twice",
 			head:         `{"type":"system","type":"system","subtype":"ui_invalidate"}` + "\n" + initElement(`"default"`),
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			// subtype is the third key the check reads, so a report that names
+			// it twice is refused like the other two (issues #599, #616).
+			name:         "the init element names subtype twice",
+			head:         `{"type":"system","subtype":"init","subtype":"status","permissionMode":"default","cwd":"` + initCanary + `"}` + "\n" + assistant,
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			// A folding write could turn a system element that is no init one
+			// into one: read as such, its bypassPermissions would be the
+			// session's report and the real init element after it a second one.
+			name:         "a system element before the init element spells subtype in another case",
+			head:         `{"type":"system","subtype":"status","Subtype":"init","permissionMode":"bypassPermissions","cwd":"` + initCanary + `"}` + "\n" + initElement(`"default"`),
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			name:         "an element after the init element spells permissionMode in another case",
+			head:         initElement(`"default"`) + `{"type":"assistant","message":{"content":[]},"PermissionMode":"default"}` + "\n",
 			wantReported: keyFolding,
 			wantStopped:  true,
 		},

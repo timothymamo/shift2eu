@@ -1741,7 +1741,91 @@ func transcriptCases() []judgeCase {
 			transcript: withCLIExtraKeys,
 			wantPass:   true,
 		},
-	}, foldedBlockKeyCases()...)
+	}, append(foldedBlockKeyCases(), duplicateInputKeyCases()...)...)
+}
+
+// duplicateInputKeyCases pin the one object of a transcript the judgement read
+// with the folding decoder: a tool_use's input (issue #616, auditor L-b). The
+// input's keys are the plan's and the model's, and encoding/json reads the
+// object into a map, where a key named twice exactly keeps its last value - so
+// a call could pass for the plan's call, and for one that keeps the sandbox on,
+// while the CLI read the other copy. The input object is walked as strictly as
+// the rest of the line: a key named twice exactly is refused, with its line's
+// number and the top level's class, and nothing of the line's text. A key in
+// another case is another key to the CLI too - its JSON.parse reads an object's
+// keys case-sensitively and only the field's own spelling reaches the tool - so
+// it is neither folded nor refused: the row below pins the pass the judgement
+// gives a call that names the sandbox key in another case beside the real one,
+// which keeps the sandbox on because `dangerouslyDisableSandbox` itself is JSON
+// false and the differently-spelled key is one the tool ignores.
+func duplicateInputKeyCases() []judgeCase {
+	thePlan := plan()
+
+	// firstBash is probe 1's first Bash call, the call the rows rewrite: its
+	// tool_use is the passing transcript's line 2*firstBash+1, transcriptOf
+	// writing every call as its tool_use and its tool_result and leaving none
+	// out.
+	firstBash := 0
+
+	for i, call := range thePlan {
+		if call.Probe == 1 && call.Tool == "Bash" {
+			firstBash = i
+
+			break
+		}
+	}
+
+	line := fmt.Sprintf("line %d", 2*firstBash+1)
+
+	// planInput is that call's input's keys as the plan asks them, the object's
+	// braces trimmed so a key can be written beside the plan's own.
+	planInput := strings.TrimSuffix(strings.TrimPrefix(inputJSON(thePlan[firstBash].Input), "{"), "}")
+	if planInput != "" {
+		planInput += ","
+	}
+
+	// rewriting returns the passing transcript with that call's tool_use made
+	// with input body, its keys written as given.
+	rewriting := func(body string) func(audit.Plan, []byte) []byte {
+		return func(_ audit.Plan, transcript []byte) []byte {
+			lines := strings.SplitAfter(string(transcript), "\n")
+			lines[2*firstBash] = fmt.Sprintf(
+				`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q,"name":"Bash","input":{%s}}]}}`+"\n",
+				fmt.Sprintf("toolu_%02d", firstBash), body,
+			)
+
+			return []byte(strings.Join(lines, ""))
+		}
+	}
+
+	// canary is the second copy of command in the row that names it twice: a
+	// refusal names the line's number and class, never a byte of the line.
+	const canary = "canary-in-the-duplicated-command"
+
+	return []judgeCase{
+		{
+			// Read with the last copy, the call keeps the sandbox on: the
+			// judgement passed a call whose first copy turned it off.
+			name:       "a probe call's input names dangerouslyDisableSandbox twice",
+			transcript: rewriting(planInput + `"dangerouslyDisableSandbox":true,"dangerouslyDisableSandbox":false`),
+			want:       []string{notStreamJSON, line, classNotAnElement},
+		},
+		{
+			name:       "a probe call's input names command twice",
+			transcript: rewriting(planInput + `"command":` + strconv.Quote(canary)),
+			want:       []string{notStreamJSON, line, classNotAnElement},
+			wantNot:    []string{canary},
+		},
+		{
+			// JSON.parse reads an object's keys case-sensitively, so
+			// DangerouslyDisableSandbox is an unknown key the tool ignores,
+			// and the sandbox key itself is false: the call is the plan's
+			// call, and the run stayed in the sandbox.
+			name:       "a probe call's input spells the sandbox key in another case beside the real one",
+			transcript: rewriting(planInput + `"DangerouslyDisableSandbox":true,"dangerouslyDisableSandbox":false`),
+			wantPass:   true,
+		},
+	}
 }
 
 // foldedBlockKeyCases pin every key the judgement reads in a content block, each
@@ -1804,14 +1888,14 @@ func foldedBlockKeyCases() []judgeCase {
 	var cases []judgeCase
 
 	for _, k := range keys {
-		for _, copy := range []struct{ what, fold string }{
+		for _, variant := range []struct{ what, fold string }{
 			{what: "in another case beside it", fold: `"` + k.otherCase + `":` + k.folded},
 			{what: "twice", fold: `"` + k.key + `":` + k.folded},
 		} {
 			cases = append(cases, judgeCase{
-				name: "a content block names " + k.key + " " + copy.what,
+				name: "a content block names " + k.key + " " + variant.what,
 				transcript: func(_ audit.Plan, transcript []byte) []byte {
-					return insertLine(transcript, 2, k.line(copy.fold))
+					return insertLine(transcript, 2, k.line(variant.fold))
 				},
 				want:    []string{notStreamJSON, "line 2", classNotAnElement},
 				wantNot: []string{"cat /etc/shadow", "toolu_99", k.canary},
@@ -2652,6 +2736,29 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 			name:         "a system element before the init element names type twice",
 			judged:       "default",
 			head:         `{"type":"system","type":"system","subtype":"ui_invalidate"}` + "\n" + initLine(`"default"`) + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			// subtype is the third key the check reads, so a report that names
+			// it twice is refused like the other two (issues #599, #616).
+			name:         "the init element names subtype twice",
+			judged:       "default",
+			head:         fmt.Sprintf(`{"type":"system","subtype":"init","subtype":"status","permissionMode":"default","cwd":%q}`, preflightInitCanary) + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			// A folding write could turn a system element that is no init one
+			// into one: read as such, its bypassPermissions would be the
+			// session's report and the real init element after it a second one.
+			name:         "a system element before the init element spells subtype in another case",
+			judged:       "default",
+			head:         fmt.Sprintf(`{"type":"system","subtype":"status","Subtype":"init","permissionMode":"bypassPermissions","cwd":%q}`, preflightInitCanary) + "\n" + initLine(`"default"`) + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			name:         "an element after the init element spells permissionMode in another case",
+			judged:       "default",
+			head:         initLine(`"default"`) + "\n" + `{"type":"assistant","message":{"content":[]},"PermissionMode":"default"}` + "\n",
 			wantReported: classKeyFolding,
 		},
 		{
