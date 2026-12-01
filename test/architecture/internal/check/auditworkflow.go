@@ -177,7 +177,18 @@ var (
 	// modelIdentity is the model job's decrypt: age by its path in the
 	// root-owned /srv/audit/tools, as its encrypt step runs it (finding M1 of
 	// issue #614's review).
-	modelIdentity   = command(`(?:^|[|\s])/srv/audit/tools/age --decrypt --identity - `, `/srv/audit/tools/age --decrypt --identity - (the private key on stdin, the age installed root-owned in /srv/audit/tools)`)
+	modelIdentity = command(`(?:^|[|\s])/srv/audit/tools/age --decrypt --identity - `, `/srv/audit/tools/age --decrypt --identity - (the private key on stdin, the age installed root-owned in /srv/audit/tools)`)
+	// The model job's fetch of the audited commit (issue #627): /usr/bin/git
+	// by its absolute path, the workspace made a repository, the commit the
+	// run started on fetched with its whole history from the public
+	// repository with no credential, and checked out detached.
+	modelGitInit = command(`(?m)^[ \t]*/usr/bin/git init --quiet "\$\{GITHUB_WORKSPACE\}"$`,
+		`/usr/bin/git init --quiet "${GITHUB_WORKSPACE}", on a line of its own`)
+	modelGitFetch = command(`(?m)^[ \t]*/usr/bin/git -C "\$\{GITHUB_WORKSPACE\}" fetch --quiet --no-tags "https://github\.com/\$\{GITHUB_REPOSITORY\}" "\$\{AUDIT_SHA\}"$`,
+		`/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}", the whole history with no credential, on a line of its own`)
+	modelGitCheckout = command(`(?m)^[ \t]*/usr/bin/git -C "\$\{GITHUB_WORKSPACE\}" checkout --quiet --detach "\$\{AUDIT_SHA\}"$`,
+		`/usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}", on a line of its own`)
+
 	artifactsModel  = command(`auditpublish"? artifacts -job model `, "auditpublish artifacts -job model")
 	artifactsPublic = command(`auditpublish"? artifacts -job publish `, "auditpublish artifacts -job publish")
 
@@ -907,9 +918,16 @@ var auditJobs = []auditJob{
 		permissions:      []string{"contents", "actions"},
 		downloadsModules: "Download the Go modules",
 		steps: []auditStep{
-			// Its post step runs git after the model session, with the run's
-			// token in its environment.
-			{name: "Check out the audited commit", uses: auditCheckout, env: []auditRead{auditRootPath}},
+			// No action (issue #627): /usr/bin/git fetches the commit the run
+			// started on, with no credential, so no post: step runs after the
+			// model session.
+			{
+				name:     "Fetch the audited commit",
+				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
+				envNames: []string{"PATH", "AUDIT_SHA"},
+				runs:     []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
+				order:    []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
+			},
 			{name: "Download the Go modules", runs: []auditCommand{modDownload}},
 			// The step that reads the Claude Code pin file into its outputs, for
 			// the install step's env: (test/lint, issue #277 round J).
@@ -1243,7 +1261,8 @@ func (a *auditReader) lineRules() {
 // tools live in, beside /srv/audit/bin (finding M1 of issue #614's review, ADR
 // 0040): ${RUNNER_TEMP} and its bin/ are the runner's user's, so a write past
 // the sandbox during the model session could replace a tool there, or plant a
-// git that actions/checkout's post step runs by PATH with its token.
+// program a later step resolves by PATH (actions/checkout's post step ran git
+// that way until issue #627 removed the action from the model job).
 const auditToolsDir = "/srv/audit/tools"
 
 // auditToolsInstalled are the programs the model job installs into
@@ -1272,7 +1291,28 @@ var auditToolsDirLines = []string{
 	auditToolInstallPrefix + auditToolSources["auditpublish"] + " " + auditToolsDir + "/auditpublish",
 }
 
-// auditModelPath is the root-only PATH the model job's checkout step and every
+// auditToolsDirUses are the model job's other lines that may name
+// auditToolsDir, each naming it once (the third review finding of issue
+// #627): the four runs of its tools by their pinned forms, and the hardening
+// step's stat of the owners and modes and the list it compares them with.
+// Every other line that names the directory is refused, whatever its verb:
+// an allow list, not a list of the commands that write.
+var auditToolsDirUses = []*guardedRegexp{
+	mustCompile(`^if ! /srv/audit/tools/auditpublish artifacts -job model [^;&|<>` + "`" + `]*; then$`),
+	mustCompile(`^printf '%s\\n' "\$\{AUDIT_MODEL_PRIVATE_KEY\}" \| /srv/audit/tools/age --decrypt --identity - [^;&|<>` + "`" + `]*$`),
+	mustCompile(`^if ! /srv/audit/tools/auditrun -claude-tarball [^;&|<>` + "`" + `]*; then$`),
+	mustCompile(`^/srv/audit/tools/age --encrypt --recipient "\$\{AUDIT_PUBLISH_PUBLIC_KEY\}" --output "\$\{RUNNER_TEMP\}/model-result\.age" "\$\{RUNNER_TEMP\}/result\.json"$`),
+}
+
+// auditToolsDirStat are the hardening step's two lines that name
+// auditToolsDir and its tools more than once: the stat of their owners and
+// modes, and the list of what they must be.
+var auditToolsDirStat = []*guardedRegexp{
+	mustCompile(`^owners="\$\(stat -c '%U:%G %a %n'(?: /[a-z/-]+)+\)"$`),
+	mustCompile(`^want="\$\(printf '%s\\n'(?: 'root:root [0-7]{3} /[a-z/-]+')+\)"$`),
+}
+
+// auditModelPath is the root-only PATH the model job's fetch step and every
 // step after its model step carry: the hosted image's own PATH holds
 // directories the runner's user can write (round 2 of issue #614's review).
 const auditModelPath = "/usr/sbin:/usr/bin:/sbin:/bin"
@@ -1280,11 +1320,21 @@ const auditModelPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 // auditRootPath is that PATH as a step-level env: entry.
 var auditRootPath = auditRead{key: "PATH", value: auditModelPath}
 
-// auditWriteWords are the commands that write a path they are given.
-var auditWriteWords = []string{"cp", "mv", "ln", "chmod", "chown", "rm", "tee", "install"}
+// auditGit is the one git the model job runs, by its absolute path (issue
+// #627): no PATH lookup resolves it, so no file the model session could have
+// planted stands in for it.
+const auditGit = "/usr/bin/git"
 
-// auditToolsRedirect matches a redirect into auditToolsDir.
-var auditToolsRedirect = mustCompile(`>>?\s*["']?` + regexp.QuoteMeta(auditToolsDir) + `(?:/|["'\s]|$)`)
+// auditModelUpload is the one action the model job runs: actions/upload-artifact
+// runs no post: step (issue #627).
+const auditModelUpload = auditUpload
+
+// auditUsesLine matches a uses: line, a step's first key or not.
+var auditUsesLine = mustCompile(`^(?:-\s+)?uses:\s*(\S+)`)
+
+// auditGitCredential are the words a model-job git line must not hold: the
+// header a clone settles in .git/config, a credential helper, and a token.
+var auditGitCredential = []string{"extraheader", "credential", "token", "TOKEN"}
 
 // auditBuildLine matches a whole go build line of the model job: an output
 // under ${RUNNER_TEMP} and one package of ci/, nothing run.
@@ -1322,12 +1372,14 @@ var auditInstallLine = mustCompile(`^(?:sudo\s+)?install\s`)
 // directory's creation and the three installs write into /srv/audit/tools.
 func (a *auditReader) modelToolRules(num int, line, trimmed string) {
 	if strings.Contains(line, "GITHUB_PATH") {
-		a.r.fail("line %d: the model job names $GITHUB_PATH (%q): want no PATH entry at all, every tool run by its path in %s, so no later step, actions/checkout's post step included, resolves a program the model session could plant (ADR 0040, issue #614)", num, trimmed, auditToolsDir)
+		a.r.fail("line %d: the model job names $GITHUB_PATH (%q): want no PATH entry at all, every tool run by its path in %s, so no later step, the upload's included, resolves a program the model session could plant (ADR 0040, issue #614)", num, trimmed, auditToolsDir)
 	}
 
 	words := shellWords(line)
 
-	a.toolsDirWrites(num, trimmed, words)
+	a.toolsDirLine(num, trimmed)
+	a.modelAction(num, trimmed)
+	a.modelGit(num, trimmed, words)
 
 	if auditInstallLine.MatchString(trimmed) && !strings.Contains(trimmed, " -d ") {
 		a.toolInstallLine(num, trimmed)
@@ -1355,25 +1407,84 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string) {
 	}
 }
 
-// toolsDirWrites refuses a line of the model job that writes into
-// auditToolsDir, by a command that writes the path it is given or by a
-// redirect, unless it is the directory's creation or one of the three
-// installs (round 2 of issue #614's review).
-func (a *auditReader) toolsDirWrites(num int, trimmed string, words []string) {
+// toolsDirLine refuses a line of the model job that names auditToolsDir unless
+// it is the directory's creation, one of the three installs, one of the four
+// pinned runs of its tools (each naming the directory once) or one of the
+// hardening step's two stat lines (round 2 of issue #614's review; the third
+// review finding of issue #627). It is an allow list: a write by tar -C,
+// unzip -d, dd of=, rsync, sed -i, truncate, sh -c or a cd there is refused
+// like a cp, without a list of the verbs that write.
+func (a *auditReader) toolsDirLine(num int, trimmed string) {
 	if !strings.Contains(trimmed, auditToolsDir) || slices.Contains(auditToolsDirLines, trimmed) {
 		return
 	}
 
-	writes := auditToolsRedirect.MatchString(trimmed)
+	if strings.Count(trimmed, auditToolsDir) == 1 && slices.ContainsFunc(auditToolsDirUses, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
+		return
+	}
+
+	if slices.ContainsFunc(auditToolsDirStat, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
+		return
+	}
+
+	a.r.fail("line %d: the model job writes into %s, or may, on a line that is none of the allowed ones that name it (%q): want only its creation and the three installs %s, the four pinned runs of its tools and the hardening step's stat of their owners and modes, so no later edit puts a program there the model session could reach (ADR 0040, issues #614 and #627)",
+		num, auditToolsDir, trimmed, strings.Join(auditToolsDirLines, "; "))
+}
+
+// modelAction refuses a uses: line of the model job that runs any action but
+// actions/upload-artifact (issue #627, item 1): an action's code is unpacked
+// under the runner's own _actions/ directory, which a write past the sandbox
+// could have changed, and a post: step runs it after the model step with the
+// job's ACTIONS_RUNTIME_TOKEN; actions/checkout's post step also ran git by
+// PATH lookup in a repository whose config the session could reach.
+func (a *auditReader) modelAction(num int, trimmed string) {
+	m := auditUsesLine.FindStringSubmatch(trimmed)
+	if m == nil {
+		return
+	}
+
+	action, _, _ := strings.Cut(m[1], "@")
+	if action == auditModelUpload {
+		return
+	}
+
+	a.r.fail("line %d: the model job runs the action %s (%q): want only %s, the one action that runs no post: step; every other action's post step runs after the model step with the job's ACTIONS_RUNTIME_TOKEN, from code the model session could have reached, so the job fetches the audited commit with %s itself (ADR 0040, issue #627)",
+		num, action, trimmed, auditModelUpload, auditGit)
+}
+
+// modelGit refuses a line of the model job that runs git by any word but its
+// absolute path /usr/bin/git, and a git line, or any line, that settles a
+// credential: an http.extraheader, a credential helper or a token (issue
+// #627, item 1). The repository is public, so the fetch needs none, and none
+// is left in .git/config for a git the session could have replaced to read.
+func (a *auditReader) modelGit(num int, trimmed string, words []string) {
+	runsGit := false
 
 	for _, word := range words {
-		if slices.Contains(auditWriteWords, word) {
-			writes = true
+		switch {
+		case word == auditGit:
+			runsGit = true
+		case word == "git" || strings.HasSuffix(word, "/git"):
+			a.r.fail("line %d: the model job runs git as %q (%q): want %s, its absolute path, which no PATH lookup and no directory the runner's user can write stands in for (ADR 0040, issue #627)", num, word, trimmed, auditGit)
 		}
 	}
 
-	if writes {
-		a.r.fail("line %d: the model job writes into %s (%q): want only its creation and the three installs %s, so no file the model session could reach stands in for a tool (ADR 0040, issue #614)", num, auditToolsDir, trimmed, strings.Join(auditToolsDirLines, "; "))
+	if strings.Contains(trimmed, "extraheader") {
+		a.r.fail("line %d: the model job names an http.extraheader (%q): want no credential settled in the repository the job fetches; the repository is public (ADR 0040, issue #627)", num, trimmed)
+
+		return
+	}
+
+	if !runsGit {
+		return
+	}
+
+	for _, word := range auditGitCredential {
+		if strings.Contains(trimmed, word) {
+			a.r.fail("line %d: the model job runs %s with %q in its line (%q): want no credential, since the repository is public and nothing may be left in .git/config (ADR 0040, issue #627)", num, auditGit, word, trimmed)
+
+			return
+		}
 	}
 }
 

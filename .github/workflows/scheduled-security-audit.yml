@@ -1334,18 +1334,20 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Check out the audited commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          # The audit's copy holds the history its findings quote.
-          fetch-depth: 0
+      # No action here, so no post: step runs after the model session (issue #627, ADR 0040): git by its
+      # absolute path makes the workspace a repository and fetches the commit the run started on, its
+      # whole history (the audit's copy quotes it), from the public repository with no credential, so
+      # nothing is left in .git/config. The root-only PATH stays for the step's other programs.
+      - name: Fetch the audited commit
         timeout-minutes: 5
-        # The root-only PATH: this step's post step runs git after the model session (issue #614). Whether
-        # the post step runs with its step's env: is to confirm on the first real run (ADR 0040).
         env:
           PATH: /usr/sbin:/usr/bin:/sbin:/bin
+          AUDIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/git init --quiet "${GITHUB_WORKSPACE}"
+          /usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"
+          /usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"
       # Fetches go.mod's Go (GOTOOLCHAIN, checksum-verified) and the modules: every Go command after this
       # step runs offline.
       - name: Download the Go modules

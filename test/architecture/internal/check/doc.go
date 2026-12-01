@@ -164,7 +164,10 @@
 // a Renovate comment and every downloaded one a SHA-256. Two ciphertexts
 // cross, by exact name with a one-day retention. The raw lines also hold the
 // model job free of every check and container, so a document the YAML reader
-// refuses still draws the message that names them. Its patterns are compiled
+// refuses still draws the message that names them, and hold it to
+// upload-artifact as its one action (no post: step after the model step), to
+// git run only as /usr/bin/git with no credential settled, and to an allow list
+// of the lines that name /srv/audit/tools (issue #627). Its patterns are compiled
 // by mustCompile, guarded by the longest literal every match holds
 // (requiredLiteral, read from the parsed pattern), so a line or script that
 // lacks it is passed over without running the regexp: the same answers,

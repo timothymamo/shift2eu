@@ -2453,10 +2453,10 @@ func TestAuditWorkflow(t *testing.T) {
 			wantIn: auditModelPath,
 		},
 		{
-			name: "the model job's checkout step without the root-only PATH",
+			name: "the model job's fetch step without the root-only PATH",
 			workflow: mutate(t, acceptedWorkflow,
-				auditModelPathEnv+"      - name: Download the Go modules\n",
-				"      - name: Download the Go modules\n"),
+				"          PATH: "+auditModelPath+"\n          AUDIT_SHA:",
+				"          AUDIT_SHA:"),
 			wantIn: auditModelPath,
 		},
 

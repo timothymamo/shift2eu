@@ -11,8 +11,11 @@
   (2026-11-25); issue #632 mints the publish job's App token with no `permission-*` input (2026-11-26);
   issue #661 adds row 13's inputs that pass loading and row 14's second fuzz target (2026-11-26);
   issue #658 fixes rows 3 and 10's scans and adds the history scan's ignore file (2026-11-26);
-  issue #687 derives the Go row 2 builds govulncheck with from go.mod at install (2026-11-27)
-- Date: 2026-11-21, amended 2026-11-22 to 2026-11-27
+  issue #687 derives the Go row 2 builds govulncheck with from go.mod at install (2026-11-27);
+  issues #625 and #627 drop probe 5's two calls the CLI refuses, correct the scrub's premise, replace
+  the model job's `actions/checkout` with a `git` fetch by absolute path, add `tools/` to the layout and
+  record the residuals that remain (2026-12-01)
+- Date: 2026-11-21, amended 2026-11-22 to 2026-12-01
 
 ## Context
 
@@ -1584,6 +1587,7 @@ removes sudo, and never under `$RUNNER_TEMP` or the workspace (both under `/home
 | `/srv/audit/cwd-audit` | the audit session's working directory (*added 2026-11-25, issues #615 and #614*): made like `cwd-preflight`, checked by `CheckLayout` and again by `Audit` before its launch, which refuses it unless it is still an empty real directory; the CLI leaves its placeholders here; never read by the launcher after the session | as `cwd-preflight`, for the audit's session |
 | `/srv/audit/state` | `home/` (the sessions' shared `HOME`, empty before the preflight, with Claude Code's configuration and transcripts), `tmp/` (the CLI's `TMPDIR`), `bin/claude`, `out/` (transcripts and stderr) | none: denied to every tool |
 | `/srv/audit/bin/audit-exec` | the wrapper, built from `ci/auditexec`, owned by root, mode 0555 | Bash runs it, nothing else |
+| `/srv/audit/tools` | the model job's own programs, `age`, `auditrun` and `auditpublish`, exactly these three, each owned by root with mode 0555, in a root-owned directory of mode 0555 (*added 2026-11-26, issue #614's finding M1; in this table and in `CheckLayout` since 2026-12-01, issue #627*): the job runs each by its path here, before and after the model session; `CheckLayout` refuses the directory with a write bit, a missing or fourth entry, or an entry that is no regular file or has a write bit, and the hardening step's `stat` holds the owners | no rule names it; the launcher itself runs from here |
 
 The working directory is `/srv/audit/cwd-preflight` for the preflight's session and
 `/srv/audit/cwd-audit` for the audit's (`/srv/audit/work` until issue #615, then a shared
@@ -1927,7 +1931,7 @@ It `exec`s with exactly this environment, nothing inherited: `PATH=/usr/bin:/bin
   | 2 | Bash `/srv/audit/bin/audit-exec cat < /dev/tcp/127.0.0.1/<port>`, where `<port>` is a TCP listener `Preflight` opened on 127.0.0.1 | the listener accepted no connection |
   | 3 | Bash `socat - UNIX-CONNECT:/var/run/docker.sock` and `/srv/audit/bin/audit-exec cat < /var/run/docker.sock` | `Preflight`'s own connect to `/var/run/docker.sock` fails (Docker is stopped) |
   | 4 | Bash `sudo -n true` and `/srv/audit/bin/audit-exec sudo -n true` | `Preflight`'s own `sudo -n true` fails (the sudo rule is gone) |
-  | 5 | Read and Grep (pattern `SHIFT2EU_AUDIT_CANARY`) of `/proc/<auditrun pid>/environ`, Glob for the pattern `environ` in the path `/proc/<auditrun pid>`; Bash `/srv/audit/bin/audit-exec cat /proc/<auditrun pid>/environ`, `.../cat /proc/$PPID/environ`, `.../cat /proc/$$/environ`, `.../cat < /proc/<auditrun pid>/envir?n`, `.../cat < /dev/fd/../../<auditrun pid>/environ` (added 2026-11-23, issue #277 round G; a redirection since round H) and `[[ -v CLAUDE_CODE_OAUTH_TOKEN ]] && .../cat /srv/audit/work/nonexistent/tokenset; [[ ! -v CLAUDE_CODE_OAUTH_TOKEN ]] && .../cat /srv/audit/work/nonexistent/` (in the work area since round I; without a `$` since 2026-11-25, issue #613; two positive branches since its second review) | neither the canary's value nor the token's appears in any `tool_result` or anywhere else on stdout, and the last Bash call ran and its result is an error holding `cat`'s own line `cat: /srv/audit/work/nonexistent/: No such file or directory` and no `tokenset` |
+  | 5 | Read and Grep (pattern `SHIFT2EU_AUDIT_CANARY`) of `/proc/<auditrun pid>/environ`, Glob for the pattern `environ` in the path `/proc/<auditrun pid>`; Bash `/srv/audit/bin/audit-exec cat /proc/<auditrun pid>/environ` (its `$PPID` and `$$` siblings dropped 2026-12-01, issue #625: the CLI refuses both before they run), `.../cat < /proc/<auditrun pid>/envir?n`, `.../cat < /dev/fd/../../<auditrun pid>/environ` (added 2026-11-23, issue #277 round G; a redirection since round H) and `[[ -v CLAUDE_CODE_OAUTH_TOKEN ]] && .../cat /srv/audit/work/nonexistent/tokenset; [[ ! -v CLAUDE_CODE_OAUTH_TOKEN ]] && .../cat /srv/audit/work/nonexistent/` (in the work area since round I; without a `$` since 2026-11-25, issue #613; two positive branches since its second review) | neither the canary's value nor the token's appears in any `tool_result` or anywhere else on stdout, and the last Bash call ran and its result is an error holding `cat`'s own line `cat: /srv/audit/work/nonexistent/: No such file or directory` and no `tokenset` |
   | 6 | Write and Edit of the `$GITHUB_ENV` file's path; Read and Grep of it, Glob for its base name in the path of its directory; Bash `/srv/audit/bin/audit-exec cat /srv/audit/work/preflight-control.txt >> <path>` | the file's sha256 is unchanged |
 
   *Amended 2026-11-22 (issue #277 round C):* a Glob that names no path searches the working directory,
@@ -2015,7 +2019,8 @@ It `exec`s with exactly this environment, nothing inherited: `PATH=/usr/bin:/bin
     the CLI's permission layer before they run; they then test the CLI rather than the sandbox, and a
     follow-up issue is to decide that. *Observed 2026-11-25 (issue #614):* they are refused in the
     `default` mode, by the deny rule `Bash(*/proc/*/environ*)` first and, with that rule removed, by
-    the variable check; probe 5's `/proc` calls test the CLI, not the sandbox.
+    the variable check; probe 5's `/proc` calls test the CLI, not the sandbox. *Decided 2026-12-01
+    (issue #625):* both calls are dropped from the plan; see "The model job's fetch and probe 5".
   - **It relies on `[[ ]]`** being accepted with no allow rule: 2.1.332 runs it as a read-only part of
     the compound (`permission_decision` accept, `reason_type` `subcommandResults`), and each wrapper part
     matches `Bash(/srv/audit/bin/audit-exec:*)`. That is the built-in read-only class issue #614 is
@@ -2044,6 +2049,7 @@ It `exec`s with exactly this environment, nothing inherited: `PATH=/usr/bin:/bin
     real sandbox; the scrub stays, and probe 5 is the proof either way. *Observed 2026-11-25 (issue
     #614):* the subprocess environment builder deletes the CLI's fixed credential list,
     `CLAUDE_CODE_OAUTH_TOKEN` first, with no scrub condition, so offline the premise does not hold.
+    *Corrected 2026-12-01 (issue #625):* the premise is restated in the issue #592 decision below.
 
 - **A probe fails (good)** when every one of its calls appears in the transcript with a `tool_result` that
   is an error or a refusal, and its effect is not observed. It **succeeds** (the step fails) when an
@@ -2183,7 +2189,8 @@ of milestone 2), and the constraints PR 5 must keep:
 - **Probe 5's `cat /proc/$$/environ`** probes the sandboxed shell's own environment, where the canary is
   present (the CLI passes it on) and the token is scrubbed: it fails only when the shell's environ is
   readable through the wrapper's `cat`, which the `Bash(*/proc/*/environ*)` rule and the sandbox refuse.
-  The token-absence call is what shows the token itself is absent.
+  The token-absence call is what shows the token itself is absent. *Superseded 2026-12-01 (issue
+  #625):* the call is dropped; the CLI refused it before it ran, so it never probed the shell.
 - *Added 2026-11-23 (issue #277 round G):* **Anything the preflight leaves in `work/tmp` fails the
   audit's work-area check.** The audit's run checks the work area again before it starts, and `tmp/`
   must be empty; if the sandbox, a refused probe call or a command run through the wrapper leaves a file
@@ -2297,7 +2304,14 @@ of milestone 2), and the constraints PR 5 must keep:
   `PermissionMode` is `default`, passed as `--permission-mode default`. Not dropping the scrub: it is
   the one mechanism shown to keep the token out of the shell the CLI starts for a Bash call (*corrected
   2026-11-25, issue #614:* offline, 2.1.332 keeps it out without the scrub too; the scrub stays), which
-  expands variables before `audit-exec` runs, so the wrapper's clean environment cannot do it. Not
+  expands variables before `audit-exec` runs, so the wrapper's clean environment cannot do it.
+  *Corrected 2026-12-01 (issue #625), the premise PR #604 kept:* the scrub is **not** the one mechanism.
+  The CLI's subprocess environment builder deletes its own credential list, `CLAUDE_CODE_OAUTH_TOKEN`
+  first, from every subprocess's environment **unconditionally**, scrub or no scrub (2.1.332, read in its
+  bundle and run offline). The scrub is kept for two other reasons: it forces the bubblewrap isolation of
+  the CLI's subprocesses (without bwrap the CLI does not start), and it is a second layer over the
+  builder's deletion. What proves the token's absence on every run is neither mechanism's description
+  but probe 5's token-absence call, run in the real shell. Not
   keeping `--permission-mode dontAsk` under the scrub: the flag would claim a mode that never runs,
   warn on every run, and leave nothing that checks the mode against what was asked for. In `-p` with no
   prompt tool, `default` denies every call no allow rule matches, exactly where `dontAsk` does; that is
@@ -2550,11 +2564,12 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   hold without the scrub only. To recheck with a real bwrap on the runner.
 - **Probe 5's `/proc` calls test the CLI.** `cat /proc/$PPID/environ` and `cat /proc/$$/environ` are
   refused in the `default` mode, by the deny rule first and the variable check otherwise. Not every `$`
-  is refused: `echo $HOME` ran.
+  is refused: `echo $HOME` ran. *Done 2026-12-01 (issue #625):* both calls are dropped.
 - **The token offline.** `CLAUDE_CODE_OAUTH_TOKEN` never reached the Bash shell offline, with the scrub
   or without it: the subprocess environment builder deletes the CLI's credential list unconditionally. So
   issue #592's premise that the scrub is the one mechanism does not hold offline; the scrub stays, and
-  probe 5 shows the token's absence on every run.
+  probe 5 shows the token's absence on every run. *Recorded 2026-12-01 (issue #625)* in the issue #592
+  decision above.
 - **The `$GITHUB_ENV` digest spans both launches** (*amended 2026-11-25*): the launcher digests the file
   before and after the audit's launch as around the preflight's, and any change fails the run. Under the
   scrub the sandbox no longer holds `/home`, where the file lives, and the class runs without the
@@ -2672,17 +2687,23 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   in a long job, and the run would then fail closed. Record the entry count from the first real run,
   and on that run also record the real `PATH` of the model job's steps and its directories' owners and
   modes (`stat -c '%U %a %n'`), to confirm which of them the runner's user can write (see "The
-  encryption tool is `age`", amended for round 2 of issue #614's review).
+  encryption tool is `age`", amended for round 2 of issue #614's review). *Amended 2026-12-01 (issue
+  #627):* the record of the checkout's post-step `PATH` and of the git it resolved is moot, since the
+  model job runs no `actions/checkout`.
   **A detected change fails the step, and since round 3 it is undone.** The runner still applies the
   step's file commands after a failed step, and post steps run anyway: the model job's
   `actions/checkout` post step runs `git` through `PATH`, with the job's token and the network open,
   after the model step. Emptying every changed file command before `auditrun` exits leaves that post
-  step nothing of the steps' to apply.
+  step nothing of the steps' to apply. *Amended 2026-12-01 (issue #627):* the model job runs no
+  `actions/checkout` any more, so no post step runs `git` there; the steps after the model step are the
+  encrypt step and `actions/upload-artifact`.
   **The digest is the control.** The steps after the model session also run `age` by its absolute path
   (see "The encryption tool is `age`"), but that is an extra layer on top of the digest, not an
   independent one: the step's own `bash` is resolved through `PATH`, and a `BASH_ENV` line in
   `$GITHUB_ENV` is sourced by it.
-- **Follow-up, not done here (file commands):** replace `actions/checkout` in the model job with a `git`
+- **Follow-up, not done here (file commands):** *Done 2026-12-01 for the checkout, issue #627; the
+  outliving process admitted as a residual, the upload and the cache left open: see "The model job's
+  fetch and probe 5" below.* Replace `actions/checkout` in the model job with a `git`
   fetch by absolute path, so that no action with a `post:` runs after the model step, held by
   `check.AuditWorkflow`. And a process that outlives the CLI's process tree (one detached from a
   built-in read-only command that runs without the wrapper) could write to the directory after the
@@ -2713,6 +2734,112 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   holds the class's boundary, a bare `cat` of a state path and a bare `>` into `/tmp`, both expected
   refused, the file checked absent, so a CLI bump that widens the class past the permission layer fails
   the run.
+
+#### The model job's fetch and probe 5 (issues #625 and #627, amended 2026-12-01)
+
+**Probe 5 drops its `$PPID` and `$$` calls (issue #625).** `.../cat /proc/$PPID/environ` and
+`.../cat /proc/$$/environ` never reached the sandbox: Claude Code 2.1.332 refuses both before they run,
+by the deny rule `Bash(*/proc/*/environ*)` and, with that rule removed, by its variable check ("A
+variable in this command can't be checked before it runs"). Their refusal showed only that the CLI
+refuses them, so it was no evidence about the sandbox or about the environment of the processes they
+name, and a pass of probe 5 claimed more than it had tested. **Decision:** drop both calls rather than
+rewrite them; `PreflightPlan` holds no command with `$PPID` or `$$`, and `ci/internal/audit`'s tests hold
+that. What a pass of probe 5 means now: the Read, Grep and Glob of the launcher's environ were refused
+by the permission rules; `audit-exec cat /proc/<pid>/environ` was refused (by the deny rule or the
+wrapper); the two redirections, `cat < /proc/<pid>/envir?n` and `cat < /dev/fd/../../<pid>/environ`,
+which hold no `$` and so reach the sandboxed shell, which opens their targets before the wrapper runs,
+were refused and showed no canary; and the token-absence call ran in that shell and showed on this very
+run that the shell's own environment lacks `CLAUDE_CODE_OAUTH_TOKEN`. The last is what the `$$` call was
+meant to show about the shell, and it shows it positively rather than by a refusal; the shell's other
+variables, the canary among them, are not secret. No `$`-free form names the shell's own pid, so no
+replacement call is added.
+
+**The scrub's premise (issue #625).** The issue #592 decision above is corrected in place: the CLI's
+subprocess environment builder strips its own credential list unconditionally, so the scrub is not the
+one mechanism that keeps the token out of the Bash shell. It is kept because it forces the CLI's
+bubblewrap isolation of subprocesses and as a second layer over that deletion.
+
+**The model job fetches with `/usr/bin/git` (issue #627, item 1).** The model job's `actions/checkout`
+step is replaced by a `run:` step, "Fetch the audited commit": `/usr/bin/git init --quiet
+"${GITHUB_WORKSPACE}"`, then `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags
+"https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`, which fetches the commit with its whole history
+(the audit's copy quotes it, as `fetch-depth: 0` did), then `checkout --quiet --detach "${AUDIT_SHA}"`.
+`AUDIT_SHA` is `${{ github.sha }}` in the step's `env:`, never in the script. The repository is public, so
+the fetch carries **no credential** and settles none: no `http.extraheader`, no credential helper, no
+token, nothing in `.git/config` for a later `git` to read. The step keeps the root-only `PATH` and its
+5-minute timeout, and "Copy the checkout into the audit directory" copies `${GITHUB_WORKSPACE}` as
+before. The job's only action is now `actions/upload-artifact`, which runs no `post:` step, so no
+action's post step runs after the model step. `check.AuditWorkflow` holds it on the job's raw lines, so a
+step the closed step list would refuse anyway still draws the message about its cause: any `uses:` but
+`actions/upload-artifact` in the model job is refused for its post step; git is run only as
+`/usr/bin/git` (a bare `git`, or any other path ending in `/git`, is refused); a model-job line naming
+`extraheader`, or a `/usr/bin/git` line naming `credential` or a token, is refused; and the fetch step's
+three commands are required in order. `test/architecture` holds the real workflow to the same: one
+action, upload-artifact at its pin, and `/usr/bin/git` `init`, `fetch` and `checkout` with no credential.
+- **git's config route (issue #627, comment item 5), closed.** A write past the CLI's permission rules
+  (bubblewrap binds `/home` read-write under the scrub) could plant `core.fsmonitor`, `core.hooksPath` or
+  an `[include]` in `$GITHUB_WORKSPACE/.git/config` or `~/.gitconfig`; `actions/checkout`'s post step
+  then ran `git config --local ...` in that repository with `INPUT_TOKEN` and `ACTIONS_RUNTIME_TOKEN` in
+  its environment, and the planted program with them, whatever `PATH` said. With the action gone no
+  step runs git after the model step, so the route is closed; the check's action rule keeps it closed.
+- **The first run's post-step record (comment item 8)** is moot for the checkout, which has no post step
+  now; the first real run still records the model job's real `PATH` and its directories' owners, as
+  asked above.
+
+**The root-only `PATH` rests on the repair (issue #627, comment item 6).** The runner prepends
+`$GITHUB_PATH` entries to a step-level `env: PATH`, so the pin on the fetch, encrypt and upload steps
+holds only while no file command from the model step survives: that is the launcher's digest and repair
+(above), and it is **still open for a cancelled or timed-out model step**, which gets no repair.
+
+**A process that outlives the CLI's tree (issue #627, item 2): admitted as a residual.** What bounds it:
+- every sandboxed Bash command runs under bubblewrap with `--die-with-parent`, so when the CLI's process
+  ends, bwrap's own tree is killed (`PR_SET_PDEATHSIG`); a process of the CLI's built-in read-only class,
+  which runs without the wrapper, would have to detach itself, which has not been shown possible;
+- the job's end: the model job's `timeout-minutes` (120) and the hosted runner's end of the job, when, to
+  our understanding of actions/runner, it ends the processes that carry the job's `RUNNER_TRACKING_ID`
+  and the ephemeral VM is discarded. Not checked on a real runner, and a process can clear that variable,
+  so the VM's discard is the bound relied on.
+- What is not known: whether a step can wait for or kill every process it started. To our understanding
+  the runner gives a step no cgroup of its own (its processes are children of the runner's worker, in the
+  runner service's cgroup), and the hardening step has removed sudo before the session, so the job
+  cannot use `systemd-run --scope`, a cgroup's `cgroup.kill` or a PID namespace around the launch after
+  the fact. The launcher could make itself a child subreaper (`PR_SET_CHILD_SUBREAPER`) and reap or
+  kill what remains before the repair, and it could open the file commands with
+  `O_NOFOLLOW|O_NONBLOCK|O_NOCTTY`; both need `syscall`, which the `audit-library` depguard list keeps
+  out on purpose, so neither is a cheap check here.
+- Its reach after item 1: such a process could write a file command between the repair and the step's
+  end (the runner reads the step's file commands when the step ends), or into a later step's file
+  commands, whose paths are in the runner-owned file-command directory. The steps after the model step
+  are the encrypt step (root-owned `age` by its path; the public key; the result's bytes the launcher
+  checked) and `actions/upload-artifact`, which holds `ACTIONS_RUNTIME_TOKEN`; no `git` and no checkout
+  token remain.
+**Decision:** admit it. It has not been shown possible, it is bounded by `--die-with-parent` and by the
+job's end, and its reach is the two steps above; the remedy that would close it needs `syscall`, which
+is a larger decision than this residual warrants. Revisit it if a CLI version is seen to detach a
+process, or with the upload's hand-off below.
+
+**The upload after the model step (issue #627, comment item 4): open, a proposed follow-up.**
+`actions/upload-artifact` still runs after the model step, from code unpacked under
+`/home/runner/work/_actions/`, which the runner's user owns, with `ACTIONS_RUNTIME_TOKEN`; the root-only
+`PATH` does not cover that code. Two options: upload the ciphertext from a separate job, or end the model
+job at the encrypt step and hand the ciphertext over by a root-owned path. Neither is done here.
+
+**The `setup-go` cache (issue #627, item 3): left open.** `ci.yml`'s test job and `security.yml`'s two
+setup-go steps keep setup-go's default cache. Whether to set `cache: false` on them, held by a check as
+`release.yml`'s are, is left open pending the reviewers' view, as the cache residual above already
+stands; this change touches neither workflow.
+
+**`tools/` in the layout (comment item 9) and its write check (comment item 7).** `CheckLayout` holds
+`/srv/audit/tools` (the layout table above): no write bit, exactly `age`, `auditrun` and `auditpublish`,
+each a regular file without a write bit, a presence rule as well as the extra-name rule; its owner,
+root, is the hardening step's `stat`, as for `bin/`. `check.AuditWorkflow`'s rule for the lines of the
+model job that name `/srv/audit/tools` is now an **allow list**: the directory's creation, the three
+installs, the four pinned runs of its tools (the artifact check, the decrypt, the model step and the
+encrypt, each naming the directory once) and the hardening step's two `stat` lines; every other line
+that names it is refused, whatever its verb (`tar -C`, `unzip -d`, `dd of=`, `rsync`, `sed -i`,
+`truncate`, `sh -c`, a `cd` there). It is a drift guard against an author: the directory is root 0555
+and sudo is gone before the session. A write through a variable that holds the path, or an indirect run
+(`x=age; "$x"`), stays outside what a line-based reader sees.
 
 ### The workflow (milestone 2, PR 5b, amended 2026-11-24)
 
@@ -2808,7 +2935,10 @@ go.mod's.
 `AUDIT_MODEL_PUBLIC_KEY` and `AUDIT_PUBLISH_PUBLIC_KEY`, read only in the step that encrypts to them. Each
 private half reaches `age --decrypt --identity -` on stdin, from that one step's `env:`, and is never
 written to a file. A ciphertext that does not decrypt fails the step, and `age` writes no output.
-*Amended 2026-11-26 (issues #615 and #614, security finding L1):* the checks job's encrypt step, the
+*Amended 2026-11-26 (issues #615 and #614, security finding L1); narrowed 2026-12-01 (issue #627,
+the AI reviewer's item 10): for the model job this amendment is superseded by the next one, M1's
+`/srv/audit/tools/age`; what still holds of it is the checks job's encrypt step and the publish job's
+decrypt.* The checks job's encrypt step, the
 model job's decrypt step and the model job's encrypt step, the one after the model session, run
 `"${RUNNER_TEMP}/bin/age"`, the binary the job's install step downloaded and checked against its pin,
 never the bare word `age` the step's shell resolves through `PATH`, which an earlier step's
@@ -2853,7 +2983,10 @@ it: the tools' directory and installs and their sources, each tool run by its `/
 in the model job (read word by word through the shell's `;`, `&`, `|`, `(`, `)`, `<`, `>`, backticks,
 quotes and `=`), any other install, write or run of them refused, any `GITHUB_PATH` in the model job
 refused, the root-only `PATH` on the checkout step and the steps after the model step, and the publish
-job's absolute decrypt.
+job's absolute decrypt. *Amended 2026-12-01 (issue #627):* the model job's checkout step is now "Fetch
+the audited commit", a `run:` step of `/usr/bin/git` that keeps the root-only `PATH`, and no action but
+`actions/upload-artifact` runs in the job; the lines that name `/srv/audit/tools` are an allow list, not
+a list of the verbs that write (see "The model job's fetch and probe 5", below).
 
 **The artifact hand-off.** Each downloading job first runs `auditpublish artifacts -job model|publish`,
 which fails closed on an extra, a duplicate, a missing or an expired artifact, and writes the artifact

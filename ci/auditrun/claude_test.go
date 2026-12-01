@@ -56,6 +56,7 @@ var auditDirs = [][]string{
 	{"srv", "audit", "state", "bin"},
 	{"srv", "audit", "state", "out"},
 	{"srv", "audit", "bin"},
+	{"srv", "audit", "tools"},
 }
 
 // launcherVariables are the names the launcher sets in the CLI's environment: the
@@ -206,6 +207,13 @@ func writeAuditTree(t *testing.T, root string) {
 		t.Fatalf("write the wrapper: %v", err)
 	}
 
+	// The model job's own tools, exactly these three, mode 0555 (issue #627).
+	for _, tool := range []string{"age", "auditrun", "auditpublish"} {
+		if err := os.WriteFile(filepath.Join(root, "srv", "audit", "tools", tool), []byte("#!/bin/sh\nexit 126\n"), 0o555); err != nil { //nolint:gosec // G306: the tools' mode is the ADR's 0555, runnable and writable by nobody
+			t.Fatalf("write the tool %s: %v", tool, err)
+		}
+	}
+
 	gitConfig := filepath.Join(root, "srv", "audit", "checkout", ".git", "config")
 
 	benign := "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"
@@ -223,6 +231,7 @@ func writeAuditTree(t *testing.T, root string) {
 		filepath.Join(root, "srv", "audit", "checkout"),
 		filepath.Join(root, "srv", "audit", "checks"),
 		filepath.Join(root, "srv", "audit", "bin"),
+		filepath.Join(root, "srv", "audit", "tools"),
 	} {
 		makeReadOnly(t, tree)
 	}
