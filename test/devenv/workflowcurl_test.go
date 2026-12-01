@@ -128,9 +128,9 @@ type workflowCurlLoop struct {
 }
 
 // workflowCurlLoops declares the repeats of the loops that hold counted commands - a curl, or a GNU timeout
-// command. A job whose command now runs inside a loop no declaration covers fails
-// TestInfraWorkflowCurlBudgetsFitTheirTimeouts rather than being counted once; so does a declaration whose loop
-// the job no longer holds.
+// command in a step that runs a curl. A job whose counted command now runs inside a loop no declaration covers
+// fails TestInfraWorkflowCurlBudgetsFitTheirTimeouts rather than being counted once; so does a declaration whose
+// loop the job no longer holds.
 var workflowCurlLoops = []workflowCurlLoop{
 	// The three files of the signed SHA256SUMS, one pass per file.
 	{workflow: tofuWorkflow, job: "verify-tofu-pins", line: `for f in "${sums}" "${sums}.sig" "${sums}.pem"; do`, repeat: 3},
@@ -143,6 +143,11 @@ var workflowCurlLoops = []workflowCurlLoop{
 // and the job's, GitHub's 360 minutes when it names none. A command inside a shell loop runs once per pass, so
 // it is counted that many times, nested loops multiplied (issue #795: without this, a raised download budget
 // silently overruns the job that owns it, as verify-pins did until PR #792 raised it by hand).
+//
+// The GNU timeout commands are counted in a step only when that step also runs a curl: the budget this issue
+// guards is the downloads', so a step that downloads nothing is outside it, and its loops (the 600 s check
+// loops the scheduled security audit guards with SECONDS) need no declared repeat here - those steps' own
+// timeouts are held by test/architecture's fit for that workflow (issue #795).
 func TestInfraWorkflowCurlBudgetsFitTheirTimeouts(t *testing.T) {
 	t.Parallel()
 
@@ -579,7 +584,9 @@ func workflowDurationSeconds(duration string) (int, bool) {
 // longer holds; nothing when every budget fits. The sums are per step and per job, strictly below the timeout: a
 // step's timeout that fires ends the job and skips every step after it, so a budget that reaches it is a budget
 // that has already failed. A step's sum names its curls' worst cases and its timeout commands' durations
-// separately, so a step that outran its budget says which of the two outran it.
+// separately, so a step that outran its budget says which of the two outran it. A step's GNU timeout commands
+// are counted only when the step also runs a curl, because the budget this guards is the downloads': a step with
+// a timeout command and no curl is counted for nothing, its loops included, so it needs no declared repeat.
 func workflowCurlBudgetProblems(workflow, text string, loops []workflowCurlLoop) []string {
 	var problems []string
 
@@ -587,6 +594,28 @@ func workflowCurlBudgetProblems(workflow, text string, loops []workflowCurlLoop)
 	problems = append(problems, scan.problems...)
 
 	lines := strings.Split(text, "\n")
+
+	type stepKey struct {
+		job  string
+		line int
+	}
+
+	// A step's GNU timeout commands are counted only in a step that also runs a curl: the budget the issue
+	// guards is the downloads', and the timeouts of the steps that download nothing are held by
+	// test/architecture's fit for the audit workflow (issue #795). So a step that holds a timeout command and no
+	// curl is outside this check, and so are its loops: a loop needs a declared repeat only when it encloses a
+	// counted command.
+	curlSteps := make(map[stepKey]bool)
+
+	for _, item := range workflowBudgetItems(text) {
+		if item.kind != workflowCurlKind {
+			continue
+		}
+
+		if site, ok := scan.sites[item.line]; ok && site.job != "" {
+			curlSteps[stepKey{job: site.job, line: site.stepLine}] = true
+		}
+	}
 
 	declared := make(map[string]workflowCurlLoop)
 
@@ -601,11 +630,6 @@ func workflowCurlBudgetProblems(workflow, text string, loops []workflowCurlLoop)
 			problems = append(problems, fmt.Sprintf("%s: job %s no longer holds the loop %q its repeat of %d is declared for in workflowCurlLoops, so the budget would count passes the job does not make: declare the loop the job runs now (issue #795)",
 				workflow, loop.job, loop.line, loop.repeat))
 		}
-	}
-
-	type stepKey struct {
-		job  string
-		line int
 	}
 
 	var (
@@ -626,6 +650,12 @@ func workflowCurlBudgetProblems(workflow, text string, loops []workflowCurlLoop)
 			problems = append(problems, fmt.Sprintf("%s:%d: this %s sits outside every job these checks read, so nothing counts its budget: %s (issue #795)",
 				workflow, item.line, item.kind, item.text))
 
+			continue
+		}
+
+		if item.kind == workflowTimeoutKind && !curlSteps[stepKey{job: site.job, line: site.stepLine}] {
+			// No curl of the step this timeout command sits in: nothing of it is counted, so neither its own
+			// duration nor an unreadable one is reported, and no loop it runs in needs a declared repeat.
 			continue
 		}
 
@@ -744,9 +774,10 @@ func workflowJobHolds(lines []string, sites map[int]workflowCurlSite, job, loopL
 // each case changes: a curl missing one flag, a curl that retries without a budget and one that sets a budget
 // without retrying, a flag given twice, a step or job whose budget its curl or its timeout command overruns, a
 // step that names no name and one whose timeout-minutes is no number, a loop's repeat that turns a budget that
-// fits into one that does not, loops nested and undeclared, a loop that opens mid-line, a curl written as
-// /usr/bin/curl or inside backticks, and a curl outside every job. Each case must report the fault it is about,
-// and the workflow that holds every flag and fits both of its budgets must report nothing.
+// fits into one that does not, loops nested and undeclared, a loop that opens mid-line, a timeout command in a
+// step that runs no curl (counted for nothing, so neither its loop nor its duration is reported), a curl written
+// as /usr/bin/curl or inside backticks, and a curl outside every job. Each case must report the fault it is
+// about, and the workflow that holds every flag and fits both of its budgets must report nothing.
 func TestWorkflowCurlChecksBite(t *testing.T) {
 	t.Parallel()
 
@@ -858,7 +889,7 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		},
 		{
 			name:        "kill-after adds to the timeout's duration",
-			workflow:    workflowCurlFixture("10", "5", "timeout -k 1m 5m sleep 60"),
+			workflow:    workflowCurlFixture("10", "5", curl, "timeout -k 1m 5m sleep 60"),
 			budgetCheck: true,
 			want:        []string{"timeout commands to 360 s", "300"},
 		},
@@ -895,6 +926,11 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			loops:       []workflowCurlLoop{{workflow: "test.yml", job: "build", line: "printf '%s\\n' arch | while read -r name; do", repeat: 2}},
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "400", "300"},
+		},
+		{
+			name:        "timeout command in a step without a curl is counted for nothing",
+			workflow:    workflowCurlTwoStepFixture(curl, loop, "timeout 10m ./tool check", "done"),
+			budgetCheck: true,
 		},
 		{
 			name:        "declaration whose loop the job no longer holds",
@@ -975,6 +1011,24 @@ func workflowCurlFixture(jobMinutes, stepMinutes string, script ...string) strin
 	fixture.WriteString("        run: |\n          set -euo pipefail\n")
 
 	for _, line := range script {
+		fixture.WriteString("          " + line + "\n")
+	}
+
+	return fixture.String()
+}
+
+// workflowCurlTwoStepFixture builds a workflow of one job (10 minutes) and two steps of 5 minutes each: the
+// download step the fixtures above write, running the given script, then a second step named "Run the checks"
+// that holds second. A bite case reads a step that runs no curl, with its own timeouts and loops, through it
+// (issue #795).
+func workflowCurlTwoStepFixture(first string, second ...string) string {
+	var fixture strings.Builder
+
+	fixture.WriteString("jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n")
+	fixture.WriteString("    steps:\n      - name: Download the tool\n        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n          " + first + "\n")
+	fixture.WriteString("      - name: Run the checks\n        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n")
+
+	for _, line := range second {
 		fixture.WriteString("          " + line + "\n")
 	}
 
