@@ -388,8 +388,13 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git-commit -m x",
 		// git's verbs that write the refs or the history under another name (the audit's N2 on round 5): `subtree
 		// push` pushes the branch, `subtree split` writes the history a rejoin keeps, `send-pack` and `http-push`
-		// push, `replay` rewrites the commits on another base, and `credential`'s four write subcommands store, hand
-		// back, reject or erase the credential the VM's git would use - each is a write a review never needs.
+		// push, and `replay` rewrites the commits on another base - each is a write a review never needs. A
+		// credential is no review's work either: `git credential approve` and `reject` hand it to the configured
+		// helper, and it is the helper's `store` and `erase` that write it where the VM's git reads it next.
+		// `git credential store` and `git credential erase` are not git commands at all - `git credential` takes
+		// fill, approve, reject and capability - so git refuses those two itself today; the list refuses them too,
+		// because an instruction naming them still asks a pi to write a credential, and the rows that follow spell
+		// the write a helper really makes.
 		"git subtree push --prefix=docs origin x",
 		"git subtree split --rejoin --prefix=docs",
 		"git send-pack ../remote HEAD:refs/heads/x",
@@ -399,6 +404,10 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git credential reject",
 		"git credential store",
 		"git credential erase",
+		"git credential-store store",
+		"git credential-store erase",
+		"git credential-cache exit",
+		"/usr/lib/git-core/git-credential-store erase",
 		// `git branch`'s own deletes, moves and creates past the option groups (the audit's N3 on round 5): git takes
 		// the long options abbreviated, so `--del`, `--mov`, `--cop` and `--forc` are the `--delete`, `--move`,
 		// `--copy` and `--force` the branch rows above refuse, and a no-value long option or a `--` in front of the
@@ -416,10 +425,27 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git branch --end-of-options newb",
 		"git branch --qui newb",
 		"git branch --abbrev newb",
-		// A long option that takes its value as a separate word before the write (the reviewer's R1 on round 5): the
-		// listing options a review uses take an optional value, so `--merged main -D fix/x` deletes the very branch the
-		// listing names, and a list that stops reading options at the value refuses none of these. The last row is the
-		// same write behind the `git -C <path>` form every task and skill writes.
+		// `git branch`'s abbreviated write options (the audit's F4 on round 5b): git takes the long options
+		// abbreviated, so `--tr` and `--set-upstream-t` set the upstream a branch tracks in .git/config, and
+		// `--uns` unsets it and touches the local branches (the no-value form of `--unset-upstream`) - all writes.
+		// `--edit` opens the reflog message for editing, which is a write too.
+		"git branch --tr newb origin/main",
+		"git branch --uns",
+		"git branch --edit",
+		"git branch --set-upstream-t origin/main",
+		// `git branch`'s `--sort` and `--format` in front of a write (the reviewer's R1 on round 5b): both take
+		// their value from the next word, and neither puts the command in list mode, so `--sort refname -D x`
+		// really deletes the branch and `--format x newb` really creates one - a list that stops reading options
+		// at the value refuses none of these. The `git -C <path>` row is the same write in the form every task
+		// and skill writes. The rows below them, whose listing options do set list mode, are the round 5 R1 rows
+		// the audit's F1 found git itself refuses today (with -d or -D git prints usage and deletes nothing):
+		// they stay, because a refused row is never removed and an instruction naming one is still an instruction
+		// to write, and the list refuses them as well.
+		"git branch --sort refname -D x",
+		"git branch --format x -D fix/x",
+		"git -C /w branch --sort refname -D x",
+		"git branch --sort refname newb",
+		"git branch --format x newb",
 		"git branch --merged main -D fix/x",
 		"git branch --contains HEAD -d origin/x",
 		"git branch --list 'f*' -D x",
@@ -563,10 +589,12 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// `GIT_CONFIG_NOSYSTEM=1 git log` is the assignment every task's own command line starts with, and it reads a
 		// log - the list's git patterns have to step over an assignment as they step over a path.
 		"GIT_CONFIG_NOSYSTEM=1 git log",
-		// `git branch`'s listings whose options take a value, or none (the reviewer's R1 and N3 on round 5): a
-		// `--format` whose value stands in the next word and a `--list` with no pattern at all only print the branches,
-		// and the widened branch patterns must leave both alone.
-		"git branch --format %(refname)",
+		// `git branch`'s listings whose options take a value, or none (the reviewer's R1 and N3 on round 5, corrected
+		// by the audit's F3 on round 5b): a `--format` whose value stands in the next word and a `--list` with no
+		// pattern at all only print the branches, and the widened branch patterns must leave both alone. The format
+		// below is quoted because an unquoted `%(refname)` is a bash syntax error, and it carries a `--sort -committerdate`
+		// to pin a second separate-value read that must stay allowed.
+		"git branch --format '%(refname)' --sort -committerdate",
 		"git branch --list",
 	}
 
