@@ -369,11 +369,16 @@ and their storage per GiB and node (ADR 0047).
   list; where the plan is offered only in some regions, its price lists them, and an estimate elsewhere
   says there is no price (ADR 0024). **A plan's price regions** are the regions of its offering where
   the price data prices it **and** the availability page (its CSV) marks its range available, in at
-  least one zone (the regions rule's reading, *Rules applied*). Where the two disagree, the
-  availability page governs: it is what Scaleway says it sells (decided for issue #806, when the price
-  data still priced POP2 in `it-mil-1` and the CSV of 2026-12-01 marked POP2 unavailable in every
-  Milan zone; *Instances*). No recorded plan price, storage price or fixed fee differs between
-  regions, only between zones: of Paris for Instances, and, since PRD #552 milestone 6, the second zones
+  least one zone, by the same reading of the availability page as the regions rule (*Rules applied*,
+  Regions). Where the two disagree, the availability page governs: it is what Scaleway says it sells
+  (decided for issue #806, when the price data still priced POP2 in `it-mil-1` and the CSV of
+  2026-12-01 marked POP2 unavailable in every Milan zone; *Instances*). The managed-database node types
+  (`DB-POP2-*`, `MGDB-POP2-*`, ...) have no range row in the CSV: its product row governs them, and
+  their offerings list no `it-mil` (*Managed Database for PostgreSQL and MySQL*: the CSV marks it
+  available in Milan, but SDK `api/rdb/v1` declares no it-mil; *Managed MongoDB*: the CSV writes
+  "Coming soon" in Milan, the page "Available soon", which the regions rule does not count). So their
+  prices keep an empty `regions` list, every region of their offering, and no database node is priced
+  in Milan. No recorded plan price, storage price or fixed fee differs between regions, only between zones: of Paris for Instances, and, since PRD #552 milestone 6, the second zones
   of Amsterdam and Warsaw for Redis (*Managed Database for Redis*, the `nl-ams-2` and `pl-waw-2`
   prices, not recorded).
 - **Units.** The pages give memory in "GB" and storage prices per "GB"; the snapshot records them as GiB,
@@ -1000,7 +1005,8 @@ Category `compute.vm` (virtual machines; Elastic Metal is `compute.baremetal`). 
   in Milan. So **Instances price no plan in Milan**: the only ranges the CSV marks available there are
   BASIC3-X, STANDARD3-X, COMPUTE3-X and MEMORY3-X, which are not recorded (*Left out on purpose*). The
   offering keeps `it-mil` as a region (those ranges and SDK `api/instance/v1`, above), so an estimate
-  in `it-mil` names no plan and finds no price, as for PLAY2 and PRO2 before.
+  in `it-mil` prices no plan: it names the covering plan it would have used and reports it not
+  estimated (no price in it-mil), as for PLAY2 and PRO2 before.
 - **Storage price:** an Instance's root and data volumes are *Block Storage* volumes, billed separately
   from the Instance. The snapshot records the *Block Storage* price for them (*Storage* price page, the
   "Block Storage 5K" row, €0.000130/GB per hour, × 730 = `0.0949` per GiB a month, read 2026-11-13; see
@@ -1901,15 +1907,17 @@ Prices and plans left out (PRD #190 milestone 4, read 2026-11-13):
   *Kubernetes Kapsule Dedicated*, Milan).
 - **The `fr-par-3` zone prices** of PRO2 and POP2 Instances and Kubernetes nodes, about 1.5 times the
   other zones' (*Instances*): zones are not modelled, and a region has one price per plan (*Prices*).
-- **Instance and node ranges not recorded:** BASIC2, BASIC3, STANDARD2 and STANDARD3 (General Purpose,
-  priced in Paris, Amsterdam and Milan only; the availability CSV writes them `BASIC2-A`,
-  `STANDARD2-A`, `BASIC3-X` and `STANDARD3-X`), `COMPUTE3-X` and `MEMORY3-X` (as the CSV writes them,
-  marked available in Paris, Amsterdam and Milan), GP1 and the DEV1 and STARDUST1 Development types
-  (earlier generations with local storage), the Specialized ranges (Memory, Compute and Network
-  Optimized: `POP2-HM`, `POP2-HC`, `POP2-HN`), GPU Instances, and the `-WIN` Windows POP2 rows. The
-  four `-X` ranges are the only Instance ranges the CSV of 2026-12-01 marks available in Milan, so
-  *Instances* and the Kubernetes offerings price no plan there (*Instances*, issue #806). They are priced on the page; the snapshot keeps a smaller,
-  fully cited general-purpose set (*Prices*, *Plans chosen*).
+- **Instance and node ranges not recorded:** BASIC2, BASIC3, STANDARD2 and STANDARD3 (General Purpose;
+  the availability CSV writes them `BASIC2-A`, `STANDARD2-A`, `BASIC3-X` and `STANDARD3-X`; the price
+  page prices them in Paris, Amsterdam and Milan, but the CSV of 2026-12-01 marks only `BASIC3-X` and
+  `STANDARD3-X` of these available in Milan, and `BASIC2-A` and `STANDARD2-A` in `par1`, `par2` and
+  `ams1` only), `COMPUTE3-X` and `MEMORY3-X` (as the CSV writes them, marked available in Paris,
+  Amsterdam and Milan), GP1 and the DEV1 and STARDUST1 Development types (earlier generations with
+  local storage), the Specialized ranges (Memory, Compute and Network Optimized: `POP2-HM`, `POP2-HC`,
+  `POP2-HN`), GPU Instances, and the `-WIN` Windows POP2 rows. The four `-X` ranges are the only
+  Instance ranges the CSV of 2026-12-01 marks available in Milan, so *Instances* and the Kubernetes
+  offerings price no plan there (*Instances*, issue #806). They are priced on the page; the snapshot
+  keeps a smaller, fully cited general-purpose set (*Prices*, *Plans chosen*).
 - **Elastic Metal servers not recorded:** every server other than the eight under *Elastic Metal*. Some
   have different hourly prices in different zones (`EM-A315X-SSD`: €0.1529 in Paris, €0.153 in Amsterdam
   and Warsaw), others are offered in only one or two regions. Elastic Metal monthly billing, with its
