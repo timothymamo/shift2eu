@@ -46,12 +46,14 @@
     "(^|[\\n;&|()`{])[ \\t]*(([0-9]*[<>&][<>&|]*[ \\t]*[^\\s;&|()<>`]+|[A-Za-z_][A-Za-z0-9_]*=\\S*|then|do|else|elif|if|while|until|!|(\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}|(\\S*/)?(flock|chroot)([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*)[ \\t]+){0,6}['\"\\\\]?(\\S*/)?o['\"\\\\]{0,2}p($|[\\s;&|()<>`}'\"])|\\bfind\\b[^\\n]*[ \\t]-(exec|execdir|ok|okdir)[ \\t]+((\\S*/)?(sudo|command|builtin|exec|nohup|time|xargs|timeout|nice|ionice|stdbuf|doas|busybox|eval|env|bash|sh|zsh|dash|ksh|setsid|strace|ltrace|watch|script|unbuffer|su|runuser|fish|coproc)([ \\t]+(-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?|[0-9][0-9.]*[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)){0,4}[ \\t]+){0,6}['\"\\\\]?(\\S*/)?o['\"\\\\]{0,2}p($|[\\s;&|()<>`}'\"])",
     "\\$\\{?[A-Za-z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)",
     "\\$\\{!",
-    "\\bENVIRON\\b|os\\.environ|os\\.getenv|process\\.env|\\$ENV\\{|%ENV\\b|getenv\\(|\\bENV\\b|\\benviron\\b"
+    "\\bENVIRON\\b|os\\.environ|os\\.getenv|process\\.env|\\$ENV\\{|%ENV\\b|getenv\\(|\\bENV\\b|\\benviron\\b",
+    "\\bsystemctl\\b[^\\n;&|]*[A-Za-z](\\\\[A-Za-z\\n]|\\$[{(]|`|[\"'][A-Za-z])"
   ],
   "reviewerPatterns": [
-    "(^|[\\s;&|()`'\"{])(\\S*/)?git([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(commit|push|reset|switch|checkout[ \\t]+(-[A-Za-z]*[bB]|--orphan))($|[\\s;&|()<>`'\"])",
-    "(^|[\\s;&|()`'\"{])(\\S*/)?gh([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(pr|issue)([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(review|comment|merge|edit|close|reopen|ready|create|delete|lock|unlock|transfer)($|[\\s;&|()<>`'\"])",
-    "(^|[\\s;&|()`'\"{])(\\S*/)?gh([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+api\\b[^\\n;&|]*[ \\t]((-X[ \\t]*|--method([ \\t]+|=))['\"]?([^G'\"\\s]|G([^E]|$)|GE([^T]|$)|GET[^\\s'\"])|-[fF]|--field|--raw-field|--input)",
-    "(^|[\\s;&|()`'\"{])(\\S*/)?make[ \\t]([^\\n;&|]*[ \\t])?['\"]?vm-"
+    "(^|[\\s;&|()`'\"{])(\\S*/)?['\"\\\\]*g['\"\\\\]*i['\"\\\\]*t['\"\\\\]*([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(commit|push|reset|switch|checkout[ \\t]+(-[A-Za-z]*[bB]|--orphan)|tag|merge|rebase|stash|update-ref|cherry-pick|revert|am|branch[ \\t]+([^-\\s;&|()<>`]\\S*|-[A-Za-z]*[dDmMcCfu]\\S*|--(delete|move|copy|force|set-upstream-to|unset-upstream|edit-description)\\S*)|config([ \\t]+-\\S*){0,4}[ \\t]+[^-\\s;&|()<>`]\\S*[ \\t]+[^\\s;&|()<>`]\\S*)($|[\\s;&|()<>`'\"])",
+    "(^|[\\s;&|()`'\"{])(\\S*/)?['\"\\\\]*g['\"\\\\]*h['\"\\\\]*([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(pr|issue)([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(review|comment|merge|edit|close|reopen|ready|create|delete|lock|unlock|transfer)($|[\\s;&|()<>`'\"])",
+    "(^|[\\s;&|()`'\"{])(\\S*/)?['\"\\\\]*g['\"\\\\]*h['\"\\\\]*([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+api\\b[^\\n;&|]*[ \\t]((-X[ \\t]*=?|--method([ \\t]+|=))['\"]?([^Gg'\"\\s=]|[Gg]([^Ee]|$)|[Gg][Ee]([^Tt]|$)|[Gg][Ee][Tt][^\\s'\"])|-[fF]|--field|--raw-field|--input)",
+    "(^|[\\s;&|()`'\"{])(\\S*/)?['\"\\\\]*g['\"\\\\]*h['\"\\\\]*([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(label|release|workflow|run|repo|secret|variable|ruleset|cache|gist|project)([ \\t]+-\\S*([ \\t]+[^-\\s;&|()<>`]\\S*)?){0,4}[ \\t]+(create|edit|delete|upload|run|rerun|cancel|enable|disable|set|remove|rename|archive|unarchive|sync|fork|transfer)($|[\\s;&|()<>`'\"])",
+    "(^|[\\s;&|()`'\"{])(\\S*/)?['\"\\\\]*m['\"\\\\]*a['\"\\\\]*k['\"\\\\]*e['\"\\\\]*[ \\t]([^\\n;&|]*[ \\t])?['\"]?(vm-|deck|worktree|agents-token)"
   ]
 }

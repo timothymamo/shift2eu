@@ -3597,11 +3597,14 @@ the same allow-listed environment and the same pi arguments
 ([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)),
 but for one variable: it sets `SHIFT2EU_PI_ROLE` to the role word, whatever the pane's environment held, and
 the installed refusal reads it once, at load. For `reviewer` the refusal also applies the list's
-`reviewerPatterns`: `git commit`, `push`, `reset`, `switch` and `checkout -b`; `gh pr` and `gh issue`
-`review`, `comment`, `merge`, `edit`, `close` (and `reopen`, `ready`, `create`, `delete`, `lock`, `unlock`,
-`transfer`); `gh api` with a method other than `GET` or with `-f`, `-F`, `--field`, `--raw-field` or
-`--input`; and `make vm-*` (issue #784). The tester, and a pi started with no marker, keep the first list
-alone, since the tester commits its failing test. It is a pattern refusal, defence in depth: a program the
+`reviewerPatterns`: `git commit`, `push`, `reset`, `switch`, `checkout -b`, `tag`, `merge`, `rebase`,
+`stash`, `update-ref`, a branch delete and a config write; `gh pr` and `gh issue` `review`, `comment`,
+`merge`, `edit`, `close` (and `reopen`, `ready`, `create`, `delete`, `lock`, `unlock`, `transfer`); gh's
+label, release, workflow and run writes; `gh api` with a method other than `GET` (in any case) or with `-f`,
+`-F`, `--field`, `--raw-field` or `--input`; and `make vm-*`, `make deck*`, `make worktree` and
+`make agents-token` (issue #784, ADR 0044). Only the tester (exactly `tester`), and a pi started with no or an
+empty marker, keep the first list alone, since the tester commits its failing test; any other value gets the
+reviewer's list. It is a pattern refusal, defence in depth: a program the
 reviewer writes and runs gets past it, and its prompt still keeps it read-only. A list without
 `reviewerPatterns` fails to load, which refuses every bash call for both roles.
 Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that

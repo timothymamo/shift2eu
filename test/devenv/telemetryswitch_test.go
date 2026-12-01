@@ -2156,7 +2156,9 @@ var telemetryShellIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // Anything else that names the key file is a problem, whatever it would do: an export (`export`, `command export`,
 // `declare -x`, `set -a` and a later assignment), a nameref (`declare -n r=key_file`, `builtin declare -n`), a copy of
 // the variable under a new name, a glob, an indirection eval runs, a reader of any name. The rule needs no parser
-// because it never asks what a command does with the name, only whether the line is one of the two shapes.
+// because it never asks what a command does with the name, only whether the line is one of the two shapes. One line
+// names no path and is still a problem: in a script that assigns the path, a `set` that turns allexport on (`set -a`,
+// `set -ea`, `set -o allexport`, wherever it stands) exports the allowed assignment itself (the audit's L5).
 func telemetryKeyFileReadProblems(text string) []string {
 	lines := telemetryKeyFileLines(text)
 
@@ -2181,6 +2183,18 @@ func telemetryKeyFileReadProblems(text string) []string {
 
 		words := telemetryShellWords(line.text)
 
+		// A line that turns allexport on exports every later assignment, the allowed one of the path included, and it
+		// names no path of its own: it is a problem in any script that assigns the path, wherever it stands (issue #777,
+		// the audit's L5).
+		if len(keyVariables) > 0 {
+			if word, on := telemetryAllExportOn(words); on {
+				problems = append(problems, fmt.Sprintf("line %d turns allexport on with %q: %q. Every later assignment is then exported, the key file's path among them, so the path reaches the environment of every program the script starts; the switch never turns it on (CLAUDE.md rule 3, PRD #646 decisions 2 and 5, issue #777)",
+					line.number, word, strings.TrimSpace(line.text)))
+
+				continue
+			}
+		}
+
 		if word, allowed := telemetryKeyFileExistenceTestOnly(words, keyVariables); !allowed {
 			problems = append(problems, fmt.Sprintf("line %d names the key file in %q outside the two shapes the switch uses: %q. A line may only assign the path to a lowercase name, the whole line one assignment, or test that the file exists, in `[ -f <file> ]` or `test -f <file>`; anything else - a reader, a copy of the name, an export, a nameref, a glob, an eval - can put the Honeycomb ingest key in a log, a pane or a process's environment (CLAUDE.md rule 3, PRD #646 decisions 2 and 5, issue #777)",
 				line.number, word, strings.TrimSpace(line.text)))
@@ -2188,6 +2202,85 @@ func telemetryKeyFileReadProblems(text string) []string {
 	}
 
 	return problems
+}
+
+// telemetryAllExportOn returns the word that turns the shell's allexport attribute on in one line, and whether one
+// does: a `set` (bare, quoted, escaped, or after `builtin` or `command`) with a one-dash flag word that holds `a`
+// (`-a`, `-ea`, `-euao`), or with `-o allexport`, also after a flag word that ends in `o` (`-eo allexport`). A `--`
+// ends set's options.
+func telemetryAllExportOn(words []string) (string, bool) {
+	for start := 0; start <= len(words); {
+		end := start
+		for end < len(words) && !telemetryKeyFileSeparator(words[end]) {
+			end++
+		}
+
+		if word, on := telemetryAllExportCommand(words[start:end]); on {
+			return word, true
+		}
+
+		start = end + 1
+	}
+
+	return "", false
+}
+
+// telemetryAllExportCommand reports whether one simple command is a `set` that turns allexport on, and the word that
+// does.
+func telemetryAllExportCommand(segment []string) (string, bool) {
+	at := 0
+	for at < len(segment) && telemetryKeyFileTestKeyword(segment[at]) {
+		at++
+	}
+
+	for at < len(segment) && telemetryAllExportPrefix(segment, at) {
+		at++
+	}
+
+	if at >= len(segment) || telemetryShellUnquoted(segment[at]) != "set" {
+		return "", false
+	}
+
+	for i := at + 1; i < len(segment); i++ {
+		word := telemetryShellUnquoted(segment[i])
+		if word == "--" {
+			break
+		}
+
+		if !strings.HasPrefix(word, "-") || strings.HasPrefix(word, "--") {
+			continue
+		}
+
+		flags := word[1:]
+		if strings.Contains(flags, "a") {
+			return segment[i], true
+		}
+
+		if strings.HasSuffix(flags, "o") && i+1 < len(segment) && telemetryShellUnquoted(segment[i+1]) == "allexport" {
+			return segment[i] + " " + segment[i+1], true
+		}
+	}
+
+	return "", false
+}
+
+// telemetryAllExportPrefix reports whether the word at one place of a simple command runs the command after it as
+// a builtin: `builtin`, `command`, and the `-p` right after `command`.
+func telemetryAllExportPrefix(segment []string, at int) bool {
+	switch word := telemetryShellUnquoted(segment[at]); word {
+	case "builtin", "command":
+		return true
+	case "-p":
+		return at > 0 && telemetryShellUnquoted(segment[at-1]) == "command"
+	}
+
+	return false
+}
+
+// telemetryShellUnquoted returns one word with the quotes and backslashes the shell removes taken out, as `'set'`,
+// `\set` and `s""et` all run `set`.
+func telemetryShellUnquoted(word string) string {
+	return strings.NewReplacer(`'`, "", `"`, "", `\`, "").Replace(word)
 }
 
 // telemetryKeyFileAssignedName returns the name one logical line assigns the key file's path to, when the whole line is

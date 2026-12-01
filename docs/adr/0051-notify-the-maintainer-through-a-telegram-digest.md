@@ -362,8 +362,34 @@ missing secret or a failing curl) stands.
   `systemctl` command with a `$` before a verb's text (`systemctl --user status $u && cat linker.md`), and
   its empty-pair rules refuse `systemctl ... ""`. None of these is a command the agents need.
 - **What stays open.** A verb built at run time (`v=ed; systemctl --user ${v}it`, `eval`, a script the agent
-  writes) slips both agents: no pattern can follow a value. So does a quote pair with text inside the verb
-  (`e'd'it`): Claude Code's globs cannot name it without a letter class, and pi's quote start reaches only a
-  verb that follows the quote whole.
+  writes) slips both agents: no pattern can follow a value. A quote pair with text inside the verb
+  (`e'd'it`) is closed by the round-2 amendment below.
   More than eight redirections joined by `&` or `|` characters (`2>&1` nine times) before the verb are past
   pi's bound, since its continuation pattern stops at those characters.
+
+## Amendment (2026-12-01, issue #777, round 2): the spellings inside the verb
+
+The audit of the amendment above (its L4) found the spellings that put a backslash, an expansion, a
+substitution or a quote with text between the verb's letters: `ed\it`, `ed${x}it`, `ed$(:)it`,
+``ed`:`it``, `e"d"it`, and their `mask` and `enable` twins. bash removes each before it splits the words,
+so each runs the verb whole, and neither agent refused them.
+
+- **pi, one pattern for every verb.** A `systemctl` command (up to a `;`, `&`, `|` or newline) in which a
+  letter is followed right away by a backslash and a letter or a newline, by `${` or `$(`, by a backtick, or
+  by a `'` or `"` and a letter is refused: `\bsystemctl\b[^\n;&|]*[A-Za-z](\\[A-Za-z\n]|\$[{(]|`|["'][A-Za-z])`.
+  It names no verb, so it reaches every split of all fourteen verbs, and of any verb systemctl adds.
+- **Claude Code, six rules.** Globs have no letter class, so Claude Code refuses a `systemctl` command
+  holding any backslash, `${`, `$(`, backtick, `"` or `'` after `systemctl` (`*systemctl*\\*`,
+  `*systemctl*${*`, `*systemctl*$(*`, ``*systemctl*`*``, `*systemctl*"*`, `*systemctl*'*`). The older
+  per-verb quote, backslash and substitution rules stay; these cover them.
+- **Accepted false refusals.** pi refuses a `systemctl` command with a letter glued to a quote, a backslash or
+  a substitution anywhere in it (`systemctl --user status a"b"`, `systemctl --user cat x${u}`). Claude Code
+  refuses every `systemctl` command that quotes, escapes or substitutes anything, and anything after it in
+  the same command line that does (`systemctl --user status "x.service"`,
+  `systemctl --user status && git commit -m 'x'`): the agents name units bare and commit with `-F`, so none
+  of these is a command they need, and `status`, `list-timers`, `is-enabled`, `list-unit-files` and
+  `restart` with bare names stay allowed in both.
+- **Bounded.** The pattern has no group repeat. Measured in Node on 20,000 characters (2026-12-01), its
+  worst input is repeated `systemctl ` at 36 ms (repeated `systemctl \` 32 ms, `systemctl ${` 29 ms,
+  `systemctl $(` 28 ms); the slowest input of the whole list is still alternating quotes in the shared env
+  prefix patterns, 0.58 s, as before this change, bounded by the extension's 32 KB limit.

@@ -413,3 +413,9 @@ through an indirection (`n=key_file`), and a path joined across two lines (`a=/e
 - **The machine-metrics switch's timer** (issue #777 point 3): `on` enables `go-build-cache-size.timer` only
   while the key file is there; without it no Collector runs, so the timer stays as it is and the telemetry
   switch enables it when telemetry is turned on. `off` disables it whatever the key file.
+- **allexport, in any spelling** (round 2, the audit's L5). A `set` that turns allexport on names no path,
+  yet it exports the one assignment the rule allows. In a script that assigns the path, a line whose `set`
+  (bare, quoted or escaped, after `builtin` or `command`) carries a one-dash flag word holding `a` (`set -a`,
+  `set -ea`) or `-o allexport` (also after a flag word ending in `o`) is refused, wherever it stands; the
+  switch runs `set -eu` alone. A `set +a`, `set -- -a` and a script that never assigns the path are not
+  refused.

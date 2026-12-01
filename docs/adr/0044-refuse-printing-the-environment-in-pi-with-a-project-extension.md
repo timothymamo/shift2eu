@@ -790,3 +790,33 @@ read-only remit lives in its prompt. After the merge the maintainer runs `make v
   names `pi-tester`, `vm-pi-tester` and `SHIFT2EU_PI_TESTER` stay, for the reasons ADR 0054 gives.
 - After the merge the maintainer runs `make vm-pi-tester`: until then the installed copies predate the role
   and the second list, and the reviewer runs with the first list alone.
+
+## Amendment (2026-12-01, issue #784, round 2): the reviewer's list widened, and the role fails closed
+
+The audit of the amendment above (its M2, M3, L2 and L3) found other spellings of the same writes, other
+writes a review never needs, a role marker that failed open and a read the list refused.
+
+- **The role fails closed.** The extension keeps the first list alone only when `SHIFT2EU_PI_ROLE` is unset,
+  empty or exactly `tester`. Any other value (`Reviewer`, `reviewer ` with a space, `TESTER`, `coder`) gets
+  the reviewer's list: a misspelt or unknown role is never left every write. The wrapper still sets only
+  `tester` or `reviewer`.
+- **Quotes inside the command's name.** The `git`, `gh` and `make` words may hold quotes and backslashes
+  before, between and after their letters (`\git push`, `"git" push`, `g''it push`), which bash removes.
+- **Wider list.** Beside the writes above it refuses `git tag`, `merge`, `rebase`, `stash`, `update-ref`,
+  `cherry-pick`, `revert`, `am`, `git branch` with a name to create or a delete, move, copy, force or
+  upstream flag, and `git config` with a key and a value (or after options); `gh label`, `release`,
+  `workflow`, `run`, `repo`, `secret`, `variable`, `ruleset`, `cache`, `gist` and `project` with `create`,
+  `edit`, `delete`, `upload`, `run`, `rerun`, `cancel`, `enable`, `disable`, `set`, `remove`, `rename`,
+  `archive`, `unarchive`, `sync`, `fork` or `transfer`; and the deck's and VM's make steps, `make vm-*`,
+  `make deck*`, `make worktree` and `make agents-token*`.
+- **GET in any case.** `gh api -X get` (and `-X=GET`) reads, so the method match is case-insensitive.
+- **Accepted false refusals:** `git tag` and `git stash` in every form, their listings included (`git tag -l`,
+  `git stash list`: `git log --decorate` and `git describe` read the tags); `git config --get-regexp <name>
+  <regex>`, read as a key and a value; `git branch <name>` used as a read; and any text after a quote that
+  spells one of these commands (`git log --grep "git tag"`). A review needs none of them.
+- **Still open, as before:** a program the reviewer writes and runs, an alias, and `git config --unset` or
+  `--add` with one argument the value check cannot see.
+- **Bounded.** The group repeats stay at four. Measured in Node on 20,000 characters (2026-12-01), the
+  reviewer patterns' worst input is alternating quotes at 338 ms (132 ms before the quote-tolerant command
+  names), below the 0.58 s the shared env prefix patterns take on the same input; every other input stays
+  under 100 ms. The extension's 32 KB limit bounds them all.
