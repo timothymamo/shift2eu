@@ -1,10 +1,12 @@
 // Pins what the VM's apt step of dev/lima.yaml (issue #498) DOES, by running it, rather than only what its text
 // says: the drop-in of apt's timeouts and retries, and the rewrite of the archive URIs of
-// /etc/apt/sources.list.d/ubuntu.sources to the ubuntuMirror param.
+// /etc/apt/sources.list.d/ubuntu.sources to the ubuntuMirror param, and of its security URIs to the opt-in
+// ubuntuSecurityMirror param (issue #790).
 //
 // limaapt_test.go pins the step's half in the template: one system step writes the drop-in before the first
-// apt-get call, reads PARAM_ubuntuMirror, and leaves security.ubuntu.com alone. This file pins the same step's
-// behaviour on the files it is given, because its defects are invisible in its text: a `URIs:` line that names
+// apt-get call and reads PARAM_ubuntuMirror, leaving security.ubuntu.com alone unless the maintainer sets the
+// security mirror of issue #790. This file pins the same step's behaviour on the files it is given, because its
+// defects are invisible in its text: a `URIs:` line that names
 // two archive URIs gets only the first one rewritten, a file with no archive URI to rewrite (a ports file, a
 // country mirror) makes the step warn and exit 0, a comment or a field of another name that names the archive URI
 // is rewritten as if it were one, and an in-place `sed` leaves a backup file in the directory apt reads.
@@ -23,6 +25,13 @@
 //     http:// or https:// URL on archive.ubuntu.com's /ubuntu path, becomes the mirror with one trailing slash
 //     and nothing else of the line; the URI of a country mirror (de.archive.ubuntu.com) is no archive URI of
 //     that host and is never rewritten.
+//   - PARAM_ubuntuSecurityMirror is the security mirror of issue #790, as Lima passes the template's
+//     ubuntuSecurityMirror param: the same matcher on the security host, so an http:// or https:// URL on
+//     security.ubuntu.com's /ubuntu path, with or without its trailing slash, becomes the security mirror with one
+//     trailing slash. It rewrites only when the param is not its default (http://security.ubuntu.com/ubuntu, with
+//     or without a trailing slash): a mirror picked for speed never carries the security updates unless the
+//     maintainer asks for it. The step runs when either mirror is not its default, and each rewrites its own URIs
+//     and leaves the other's byte for byte.
 //   - The rewrite works per field and only on the URIs field: the field begins on a line in column 0 whose name
 //     is the field's in any case (`URIs:`, `uris:`, `uRiS:`), and it continues on the lines after it that start
 //     with a space or a tab, as deb822 reads a field; the first line that starts with no whitespace ends it. A
@@ -82,6 +91,11 @@ const (
 	// aptMirrorNL is the mirror the cases set: the country mirror the maintainer switched to when
 	// archive.ubuntu.com trickled on 2026-11-23 (issue #498).
 	aptMirrorNL = "http://nl.archive.ubuntu.com/ubuntu"
+	// aptSecurityMirrorNL is the security mirror the cases set (issue #790): a country mirror carries the
+	// -security suite as it carries the archive's, so the same URL serves both.
+	aptSecurityMirrorNL = "http://nl.archive.ubuntu.com/ubuntu"
+	// aptSecurityMirrorEdge is a second security mirror, for the case that sets both: each URI goes to its own.
+	aptSecurityMirrorEdge = "https://mirrors.edge.kernel.org/ubuntu"
 	// aptStepPath is what the step finds on PATH. Nothing is faked but the failing `cat` of
 	// "a-copy-back-that-stops-halfway": the step needs mkdir, awk, cat and grep and nothing else, so the cases
 	// pin what it does with the machine's own tools.
@@ -118,8 +132,12 @@ var (
 	aptArchiveStanza = aptStanza("http://archive.ubuntu.com/ubuntu/", aptArchiveSuites, aptComponents, aptKeyring)
 	// aptMirrorStanza is aptArchiveStanza once aptMirrorNL has rewritten it.
 	aptMirrorStanza = aptStanza(aptMirrorNL+"/", aptArchiveSuites, aptComponents, aptKeyring)
-	// aptSecurityStanza is the security stanza, whose URI the rewrite leaves alone.
+	// aptSecurityStanza is the security stanza, whose URI only the security mirror rewrites.
 	aptSecurityStanza = aptStanza("http://security.ubuntu.com/ubuntu/", aptSecuritySuites, aptComponents, aptKeyring)
+	// aptSecurityMirrorNLStanza is aptSecurityStanza once aptSecurityMirrorNL has rewritten it (issue #790).
+	aptSecurityMirrorNLStanza = aptStanza(aptSecurityMirrorNL+"/", aptSecuritySuites, aptComponents, aptKeyring)
+	// aptSecurityMirrorEdgeStanza is aptSecurityStanza once aptSecurityMirrorEdge has rewritten it.
+	aptSecurityMirrorEdgeStanza = aptStanza(aptSecurityMirrorEdge+"/", aptSecuritySuites, aptComponents, aptKeyring)
 	// aptPortsStanza is a ports file: it names no archive URI the rewrite can change.
 	aptPortsStanza = aptStanza("http://ports.ubuntu.com/ubuntu-ports", aptArchiveSuites, aptComponents, aptPortsKeyring)
 	// aptCountryStanza names a country mirror, whose host only ends in archive.ubuntu.com's name: the rewrite
@@ -132,6 +150,9 @@ type aptCase struct {
 	name string
 	// mirror is the value of PARAM_ubuntuMirror.
 	mirror string
+	// securityMirror is the value of PARAM_ubuntuSecurityMirror (issue #790), and ubuntuSecurityMirrorDefault when
+	// it is empty: the template's default, which leaves the security URIs where cloud-init put them.
+	securityMirror string
 	// sources is what the guest's ubuntu.sources holds before the run, unless noSources says there is none.
 	sources string
 	// noSources says the guest has no ubuntu.sources: a VM whose cloud-init wrote none.
@@ -166,8 +187,25 @@ type aptCase struct {
 	wantSourcesUnpinned bool
 }
 
-// aptCases are the runs the step must handle: the drop-in, the rewrite of the archive URIs, the files it must
-// leave alone, the ones it cannot rewrite, a second run and the values it must refuse.
+// securityMirrorOrDefault is the security mirror the step is given for this case: the template's default when
+// the case names none (issue #790).
+func (tc aptCase) securityMirrorOrDefault() string {
+	if tc.securityMirror == "" {
+		return ubuntuSecurityMirrorDefault
+	}
+
+	return tc.securityMirror
+}
+
+// describeMirrors renders the two mirrors a case sets for a failure message: either one can be why the run
+// misbehaved, and a message naming one alone sends the reader to the wrong variable.
+func (tc aptCase) describeMirrors() string {
+	return "ubuntuMirror " + strconv.Quote(tc.mirror) + " and ubuntuSecurityMirror " + strconv.Quote(tc.securityMirrorOrDefault())
+}
+
+// aptCases are the runs the step must handle: the drop-in, the rewrite of the archive URIs, the security URIs
+// (issue #790), the files it must leave alone, the ones it cannot rewrite, a second run and the values it must
+// refuse.
 var aptCases = []aptCase{
 	{
 		// The drop-in covers every apt-get call of every step, so it is written whatever the mirror is: the
@@ -279,12 +317,95 @@ var aptCases = []aptCase{
 			"Signed-By: " + aptKeyring + "\n",
 	},
 	{
-		// The security updates stay on security.ubuntu.com: a mirror picked for speed must not take them with
-		// it. Everything else of both stanzas is what cloud-init wrote.
+		// The security updates stay on security.ubuntu.com unless the maintainer sets the security mirror: a mirror
+		// picked for speed must not take them with it (issue #498), so the security param has its default and the
+		// archive mirror leaves the security URIs where cloud-init wrote them.
 		name:        "a-security-stanza-beside-the-archive",
 		mirror:      aptMirrorNL,
 		sources:     aptSecurityStanza + "\n" + aptArchiveStanza,
 		wantSources: aptSecurityStanza + "\n" + aptMirrorStanza,
+	},
+	{
+		// Nothing set changes nothing at all: both params at their defaults, so a VM created without
+		// UBUNTU_SECURITY_MIRROR fetches its security updates from where cloud-init points them today (issue #790).
+		name:        "both-params-at-their-defaults-change-nothing",
+		mirror:      ubuntuMirrorDefault,
+		sources:     aptSecurityStanza + "\n" + aptArchiveStanza,
+		wantSources: aptSecurityStanza + "\n" + aptArchiveStanza,
+	},
+	{
+		// The default is the same URL with or without its trailing slash, as the archive mirror's is: a trailing
+		// slash is no reason to rewrite, and a step that took it for a mirror would move the security updates of a
+		// VM whose maintainer set nothing.
+		name:           "the-default-security-mirror-with-a-trailing-slash-changes-nothing",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: ubuntuSecurityMirrorDefault + "/",
+		sources:        aptSecurityStanza + "\n" + aptArchiveStanza,
+		wantSources:    aptSecurityStanza + "\n" + aptArchiveStanza,
+	},
+	{
+		// issue #790: a host whose network cannot reach security.ubuntu.com sets the security mirror alone. The
+		// step runs although the archive mirror is its default, the security URI becomes the security mirror, and
+		// the archive URI stays where cloud-init put it - the two mirrors are separate decisions.
+		name:           "a-security-mirror-with-the-default-archive",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: aptSecurityMirrorNL,
+		sources:        aptSecurityStanza + "\n" + aptArchiveStanza,
+		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptArchiveStanza,
+	},
+	{
+		// The security matcher is the archive matcher's on the security host: either scheme, with or without the
+		// trailing slash, and the mirror takes one trailing slash.
+		name:           "a-security-uri-without-a-trailing-slash",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: aptSecurityMirrorNL,
+		sources:        aptStanza("https://security.ubuntu.com/ubuntu", aptSecuritySuites, aptComponents, aptKeyring) + "\n" + aptArchiveStanza,
+		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptArchiveStanza,
+	},
+	{
+		// Both mirrors set to one URL, as a country mirror that carries the -security suite serves both: each
+		// stanza's URI goes to that mirror, and the step's own output is its next boot's input.
+		name:           "both-mirrors-set-to-the-same-url",
+		mirror:         aptMirrorNL,
+		securityMirror: aptMirrorNL,
+		runs:           2,
+		sources:        aptSecurityStanza + "\n" + aptArchiveStanza,
+		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptMirrorStanza,
+	},
+	{
+		// Two different mirrors: each URI goes to its own, and neither mirror takes the other's stanza.
+		name:           "both-mirrors-set-to-different-urls",
+		mirror:         aptMirrorNL,
+		securityMirror: aptSecurityMirrorEdge,
+		sources:        aptSecurityStanza + "\n" + aptArchiveStanza,
+		wantSources:    aptSecurityMirrorEdgeStanza + "\n" + aptMirrorStanza,
+	},
+	{
+		// Lima runs the step at every boot, so its own output is its next input: a file that already names the
+		// security mirror is nothing to rewrite and no failure, even with the archive mirror at its default.
+		name:           "a-file-that-already-names-the-security-mirror",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: aptSecurityMirrorNL,
+		sources:        aptSecurityMirrorNLStanza + "\n" + aptArchiveStanza,
+		wantSources:    aptSecurityMirrorNLStanza + "\n" + aptArchiveStanza,
+	},
+	{
+		// The security mirror is validated as the archive mirror is, and a value the step refuses changes no line:
+		// half a rewrite - the archive moved, the security URI not - is a VM the maintainer cannot reason about.
+		name:           "an-invalid-security-mirror-of-another-scheme",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: "ftp://x",
+		sources:        aptSecurityStanza + "\n" + aptArchiveStanza,
+		wantFailure:    true,
+		wantSources:    aptSecurityStanza + "\n" + aptArchiveStanza,
+	},
+	{
+		name:           "an-invalid-security-mirror-with-an-ampersand",
+		mirror:         ubuntuMirrorDefault,
+		securityMirror: "http://x&y",
+		sources:        aptSecurityStanza + "\n" + aptArchiveStanza,
+		wantFailure:    true,
+		wantSources:    aptSecurityStanza + "\n" + aptArchiveStanza,
 	},
 	{
 		// An archive URI in a comment is no URI apt fetches from, so a ports file whose comment names one has
@@ -568,7 +689,7 @@ func newAPTGuest(t *testing.T, tc aptCase) *aptGuest {
 }
 
 // run runs the step in the guest, with only the variables it needs, and returns its output.
-func (g *aptGuest) run(t *testing.T, mirror string) (stdout, stderr string, err error) {
+func (g *aptGuest) run(t *testing.T, mirror, securityMirror string) (stdout, stderr string, err error) {
 	t.Helper()
 
 	path := aptStepPath
@@ -579,9 +700,10 @@ func (g *aptGuest) run(t *testing.T, mirror string) (stdout, stderr string, err 
 	cmd := exec.Command("bash", g.scriptPath)
 	cmd.Dir = g.root
 	cmd.Env = envList(map[string]string{
-		"PATH":          path,
-		aptRootEnv:      g.root,
-		ubuntuMirrorEnv: mirror,
+		"PATH":                  path,
+		aptRootEnv:              g.root,
+		ubuntuMirrorEnv:         mirror,
+		ubuntuSecurityMirrorEnv: securityMirror,
 	})
 
 	var out, errOut bytes.Buffer
@@ -625,34 +747,37 @@ func runAPTCase(t *testing.T, script string, tc aptCase) {
 		runs = 1
 	}
 
+	// An empty securityMirror is the template's default, as a case leaves it (issue #790).
+	securityMirror := tc.securityMirrorOrDefault()
+
 	for run := 1; run <= runs; run++ {
-		stdout, stderr, err := guest.run(t, tc.mirror)
+		stdout, stderr, err := guest.run(t, tc.mirror, securityMirror)
 
 		// A case that wants a failure wants it of the first run: a further run starts from that run's output,
 		// which the step must then accept.
 		if tc.wantFailure && run == 1 {
 			if err == nil {
-				t.Errorf("%s: run %d of the step exited 0 for ubuntuMirror %q, want a non-zero exit: a mirror the step cannot put into %s must stop provisioning with a message, not warn and hand over a VM that fetches from the archive the maintainer replaced (issue #498)\nstdout: %s\nstderr: %s",
-					tc.name, run, tc.mirror, ubuntuSourcesPath, stdout, stderr)
+				t.Errorf("%s: run %d of the step exited 0 for %s, want a non-zero exit: a mirror the step cannot put into %s must stop provisioning with a message, not warn and hand over a VM that fetches from the host the maintainer replaced (issues #498 and #790)\nstdout: %s\nstderr: %s",
+					tc.name, run, tc.describeMirrors(), ubuntuSourcesPath, stdout, stderr)
 			}
 		} else if err != nil {
-			t.Errorf("%s: run %d of the step failed for ubuntuMirror %q, want exit 0: %v\nstdout: %s\nstderr: %s",
-				tc.name, run, tc.mirror, err, stdout, stderr)
+			t.Errorf("%s: run %d of the step failed for %s, want exit 0: %v\nstdout: %s\nstderr: %s",
+				tc.name, run, tc.describeMirrors(), err, stdout, stderr)
 		}
 
 		// The step runs under set -x, whose lines name ubuntu.sources on every command it traces: a message must
 		// be one of the step's own.
 		if tc.wantStderr != "" && run == 1 && !strings.Contains(nonTraceLines(stderr), tc.wantStderr) {
-			t.Errorf("%s: no message of the step's own on standard error names %s for ubuntuMirror %q, so the run reads as a silent one and nobody can tell why the mirror was not set:\n%s",
-				tc.name, tc.wantStderr, tc.mirror, stderr)
+			t.Errorf("%s: no message of the step's own on standard error names %s for %s, so the run reads as a silent one and nobody can tell why the mirror was not set:\n%s",
+				tc.name, tc.wantStderr, tc.describeMirrors(), stderr)
 		}
 
 		// And it prints the file's URIs lines, the only thing that says what the file does fetch from: a
 		// message that only says there is no archive URI leaves the maintainer guessing between a ports file,
 		// a country mirror and a comment that names one.
 		if tc.wantStderrURIs != "" && run == 1 && !strings.Contains(nonTraceLines(stderr), tc.wantStderrURIs) {
-			t.Errorf("%s: the failure message for ubuntuMirror %q does not print the file's URIs line %q, want the file's `URIs:` lines on standard error: they are what the maintainer compares with the mirror to see why it cannot be set:\n%s",
-				tc.name, tc.mirror, tc.wantStderrURIs, stderr)
+			t.Errorf("%s: the failure message for %s does not print the file's URIs line %q, want the file's `URIs:` lines on standard error: they are what the maintainer compares with the mirror to see why it cannot be set:\n%s",
+				tc.name, tc.describeMirrors(), tc.wantStderrURIs, stderr)
 		}
 	}
 
@@ -694,9 +819,9 @@ func assertAPTSources(t *testing.T, g *aptGuest, tc aptCase) {
 	}
 
 	if diff := cmp.Diff(tc.wantSources, string(body)); diff != "" {
-		t.Errorf("%s: %s after the run for ubuntuMirror %q (-want +got):\n%s\n"+
-			"Every archive URI - every one of several on a URIs line - becomes the mirror with one trailing slash and the rest of the file stays byte for byte as cloud-init wrote it; the security URIs, and a URI whose host only ends in archive.ubuntu.com, are not archive URIs of that host. With the default mirror, and for a mirror the step refuses before it rewrites anything, the file is unchanged.",
-			tc.name, ubuntuSourcesPath, tc.mirror, diff)
+		t.Errorf("%s: %s after the run for %s (-want +got):\n%s\n"+
+			"Every archive URI - every one of several on a URIs line - becomes the archive mirror with one trailing slash, and every security URI becomes the security mirror when one is set, while the rest of the file stays byte for byte as cloud-init wrote it; a URI whose host only ends in archive.ubuntu.com is no archive URI of that host (issue #790: the security URIs move only for a security mirror that is not its default). With both mirrors at their defaults, and for a mirror the step refuses before it rewrites anything, the file is unchanged.",
+			tc.name, ubuntuSourcesPath, tc.describeMirrors(), diff)
 	}
 }
 
@@ -720,8 +845,8 @@ func assertAPTKeptTemp(t *testing.T, g *aptGuest, tc aptCase) {
 	}
 
 	if diff := cmp.Diff(tc.wantSources, string(body)); diff != "" {
-		t.Errorf("%s: the kept %s after the run for ubuntuMirror %q (-want +got):\n%s\nIt is the file the failed copy-back would have written into ubuntu.sources, so it must hold the whole rewrite, byte for byte: the maintainer copies it back to repair the truncation (issue #498)",
-			tc.name, path, tc.mirror, diff)
+		t.Errorf("%s: the kept %s after the run for %s (-want +got):\n%s\nIt is the file the failed copy-back would have written into ubuntu.sources, so it must hold the whole rewrite, byte for byte: the maintainer copies it back to repair the truncation (issue #498)",
+			tc.name, path, tc.describeMirrors(), diff)
 	}
 }
 

@@ -8,9 +8,14 @@
 //     one drop-in covers update, install and remove in every step, and Lima runs them in this order.
 //   - the template's ubuntuMirror param (default http://archive.ubuntu.com/ubuntu, today's behaviour) is read by
 //     provisioning as PARAM_ubuntuMirror - Lima refuses a param no script names - and rewrites only the
-//     archive.ubuntu.com URIs of /etc/apt/sources.list.d/ubuntu.sources before the first `apt-get update`;
-//     security.ubuntu.com stays, so a mirror the maintainer picks for speed never takes the security updates
-//     with it. make vm-up passes it to limactl from UBUNTU_MIRROR, validated like the VM_* values of issue #228.
+//     archive.ubuntu.com URIs of /etc/apt/sources.list.d/ubuntu.sources before the first `apt-get update`.
+//     make vm-up passes it to limactl from UBUNTU_MIRROR, validated like the VM_* values of issue #228.
+//   - the template's ubuntuSecurityMirror param (default http://security.ubuntu.com/ubuntu, today's behaviour) is
+//     its own, opt-in mirror for the security URIs (issue #790): a host whose network cannot reach
+//     security.ubuntu.com has no way to provision the VM otherwise, and a mirror the maintainer picked for speed
+//     alone must still not take the security updates with it. It is read as PARAM_ubuntuSecurityMirror by the same
+//     step, and make vm-up passes it to limactl from UBUNTU_SECURITY_MIRROR, validated as UBUNTU_MIRROR is. With
+//     both params at their defaults neither URI moves.
 //
 // The rewrite's behaviour is pinned by running the step in limaaptstep_test.go, which needs the step to prefix the
 // files it writes with SHIFT2EU_APT_ROOT, as the swap step of issue #294 does with SHIFT2EU_SWAP_ROOT: this file
@@ -38,6 +43,16 @@ const (
 	// ubuntuMirrorDefault is the param's value in dev/lima.yaml: the archive cloud-init already writes, so a VM
 	// created without UBUNTU_MIRROR fetches from where it does today.
 	ubuntuMirrorDefault = "http://archive.ubuntu.com/ubuntu"
+	// ubuntuSecurityMirrorVar is the make variable that picks the security mirror (issue #790).
+	ubuntuSecurityMirrorVar = "UBUNTU_SECURITY_MIRROR"
+	// ubuntuSecurityMirrorParam is the template's param that carries the security mirror into provisioning, which
+	// Lima hands the scripts as PARAM_ubuntuSecurityMirror. Lima refuses a param no script names.
+	ubuntuSecurityMirrorParam = "ubuntuSecurityMirror"
+	// ubuntuSecurityMirrorEnv is how Lima passes the security param's value to a provision script.
+	ubuntuSecurityMirrorEnv = "PARAM_" + ubuntuSecurityMirrorParam
+	// ubuntuSecurityMirrorDefault is the security param's value in dev/lima.yaml: where cloud-init points the
+	// security URIs, so a VM created without UBUNTU_SECURITY_MIRROR fetches them from where it does today.
+	ubuntuSecurityMirrorDefault = "http://security.ubuntu.com/ubuntu"
 	// ubuntuSourcesPath is the file cloud-init fills with the Ubuntu archive: the rewrite's only target.
 	ubuntuSourcesPath = "/etc/apt/sources.list.d/ubuntu.sources"
 	// ubuntuArchiveHost is the host the rewrite changes to the mirror.
@@ -432,7 +447,7 @@ func limaParam(t *testing.T, template, name string) string {
 
 	switch len(values) {
 	case 0:
-		t.Fatalf("%s's param: block has no %s: the VM's Ubuntu mirror is a param, so it can be changed from make without editing the template (issue #498)",
+		t.Fatalf("%s's param: block has no %s: the VM's Ubuntu mirrors are params of the template, so make can set them without editing it (issues #498 and #790)",
 			limaTemplateRepoPath, name)
 	case 1:
 		return values[0]
@@ -571,8 +586,10 @@ func TestLimaProvisioningWritesTheAPTTimeoutsBeforeAnyAPTGet(t *testing.T) {
 // TestLimaTemplateHasAUbuntuMirrorParam pins issue #498's second gap: the mirror was fixed, cloud-init wrote
 // archive.ubuntu.com into ubuntu.sources, and the only way to pick another mirror was to edit that file inside
 // the half-provisioned VM by hand. The template's ubuntuMirror param is that mirror, read raw as
-// PARAM_ubuntuMirror - Lima refuses a param no script names - and the step that reads it rewrites only the
-// archive.ubuntu.com URIs, leaving security.ubuntu.com to the security updates.
+// PARAM_ubuntuMirror - Lima refuses a param no script names - and the step that reads it rewrites the
+// archive.ubuntu.com URIs. Issue #790 adds the security mirror as a second, opt-in param of that same step:
+// ubuntuSecurityMirror, read as PARAM_ubuntuSecurityMirror, so a host whose network cannot reach
+// security.ubuntu.com can provision the VM without reversing issue #498's decision for everyone else.
 func TestLimaTemplateHasAUbuntuMirrorParam(t *testing.T) {
 	t.Parallel()
 
@@ -585,6 +602,15 @@ func TestLimaTemplateHasAUbuntuMirrorParam(t *testing.T) {
 		if got := limaParam(t, template, ubuntuMirrorParam); got != ubuntuMirrorDefault {
 			t.Errorf("%s's %s param is %q, want %q: a VM created without UBUNTU_MIRROR must fetch from where cloud-init points it today, so the param changes nothing until a maintainer sets it (issue #498)",
 				limaTemplateRepoPath, ubuntuMirrorParam, got, ubuntuMirrorDefault)
+		}
+	})
+
+	t.Run("the-security-param-defaults-to-todays-security-host", func(t *testing.T) {
+		t.Parallel()
+
+		if got := limaParam(t, template, ubuntuSecurityMirrorParam); got != ubuntuSecurityMirrorDefault {
+			t.Errorf("%s's %s param is %q, want %q: a VM created without UBUNTU_SECURITY_MIRROR must fetch its security updates from where cloud-init points them today, so the param changes nothing until a maintainer sets it (issue #790)",
+				limaTemplateRepoPath, ubuntuSecurityMirrorParam, got, ubuntuSecurityMirrorDefault)
 		}
 	})
 
@@ -605,7 +631,27 @@ func TestLimaTemplateHasAUbuntuMirrorParam(t *testing.T) {
 	step := reading[0]
 	code := withoutComments(step.text())
 
-	t.Run("the-step-rewrites-only-the-archive-uris", func(t *testing.T) {
+	// The security mirror is read by that same step, and by no other: a second step naming it would rewrite
+	// ubuntu.sources twice, and a param no script names makes limactl refuse the template altogether (issue #790).
+	var readingSecurity []provisionScript
+
+	for _, p := range scripts {
+		if slices.ContainsFunc(p.script, func(line string) bool { return strings.Contains(line, ubuntuSecurityMirrorEnv) }) {
+			readingSecurity = append(readingSecurity, p)
+		}
+	}
+
+	if len(readingSecurity) != 1 {
+		t.Fatalf("%s has %d provision scripts that name %s, want exactly one: Lima refuses a param no script names, so UBUNTU_SECURITY_MIRROR would reach no script at all, and a second step would rewrite ubuntu.sources twice (issue #790)",
+			limaTemplateRepoPath, len(readingSecurity), ubuntuSecurityMirrorEnv)
+	}
+
+	if readingSecurity[0].header != step.header {
+		t.Errorf("%s reads %s in the provision step at line %d and %s in the one at line %d: one step rewrites ubuntu.sources, so both mirrors are read there (issues #498 and #790)",
+			limaTemplateRepoPath, ubuntuMirrorEnv, step.header, ubuntuSecurityMirrorEnv, readingSecurity[0].header)
+	}
+
+	t.Run("the-step-rewrites-the-archive-uris-and-the-security-uris-only-when-asked", func(t *testing.T) {
 		t.Parallel()
 
 		if !strings.Contains(code, ubuntuSourcesPath) {
@@ -614,13 +660,16 @@ func TestLimaTemplateHasAUbuntuMirrorParam(t *testing.T) {
 		}
 
 		if !strings.Contains(code, ubuntuArchiveHost) {
-			t.Errorf("%s's step that reads %s never names %s: it must rewrite the archive URIs to the mirror, and nothing else (issue #498)",
+			t.Errorf("%s's step that reads %s never names %s: it must rewrite the archive URIs to the mirror (issue #498)",
 				limaTemplateRepoPath, ubuntuMirrorEnv, ubuntuArchiveHost)
 		}
 
-		if strings.Contains(code, ubuntuSecurityHost) {
-			t.Errorf("%s's step that reads %s names %s: the rewrite must leave the security URIs alone, so a mirror a maintainer picked for speed never carries the security updates (issue #498)",
-				limaTemplateRepoPath, ubuntuMirrorEnv, ubuntuSecurityHost)
+		// The security URIs are the security param's, not the archive mirror's: the step names the security host
+		// to rewrite its URIs to that param, and only when a maintainer set it - which the cases of
+		// limaaptstep_test.go pin by behaviour, as the default security mirror must leave the file alone.
+		if !strings.Contains(code, ubuntuSecurityHost) {
+			t.Errorf("%s's step that reads %s never names %s: a host whose network cannot reach security.ubuntu.com then cannot provision the VM, whatever UBUNTU_SECURITY_MIRROR says, because nothing rewrites the security URIs (issue #790)",
+				limaTemplateRepoPath, ubuntuSecurityMirrorEnv, ubuntuSecurityHost)
 		}
 	})
 
@@ -674,9 +723,10 @@ func TestLimaProvisioningRewritesTheMirrorBeforeTheFirstAPTGetUpdate(t *testing.
 	}
 }
 
-// withoutMirrorArg returns the creation argv without the one argument that carries the ubuntuMirror param, and
-// that argument: the flag's spelling is limactl's business, the mirror reaching limactl is this test's.
-func withoutMirrorArg(t *testing.T, argv []string, why string) ([]string, string) {
+// withoutParamArg returns the creation argv without the one argument that carries the named param, and that
+// argument: the flag's spelling is limactl's business, the mirror reaching limactl is this test's. The name is
+// the template's param (ubuntuMirror, ubuntuSecurityMirror), and neither name is part of the other's argument.
+func withoutParamArg(t *testing.T, argv []string, param, why string) ([]string, string) {
 	t.Helper()
 
 	var (
@@ -685,7 +735,7 @@ func withoutMirrorArg(t *testing.T, argv []string, why string) ([]string, string
 	)
 
 	for _, arg := range argv {
-		if strings.Contains(arg, ubuntuMirrorParam) {
+		if strings.Contains(arg, param) {
 			found = append(found, arg)
 
 			continue
@@ -695,24 +745,25 @@ func withoutMirrorArg(t *testing.T, argv []string, why string) ([]string, string
 	}
 
 	if len(found) != 1 {
-		t.Fatalf("%s: the creation argv holds %d argument(s) naming the %s param, want exactly one, so limactl creates the VM from dev/lima.yaml's default mirror instead of the one the maintainer named (issue #498); the argv was:%s",
-			why, len(found), ubuntuMirrorParam, describeCalls([][]string{argv}))
+		t.Fatalf("%s: the creation argv holds %d argument(s) naming the %s param, want exactly one, so limactl creates the VM from dev/lima.yaml's default mirror instead of the one the maintainer named (issues #498 and #790); the argv was:%s",
+			why, len(found), param, describeCalls([][]string{argv}))
 	}
 
 	return rest, found[0]
 }
 
-// TestMakeVMUpPassesTheUbuntuMirrorToLimactlStart pins issue #498's make half: UBUNTU_MIRROR travels to the
-// ubuntuMirror param of dev/lima.yaml, read raw like the VM_* values of issue #228, and without it the creation
-// command line is unchanged - dev/lima.yaml's default is today's archive, so a VM created without it fetches
-// from where it does today.
-func TestMakeVMUpPassesTheUbuntuMirrorToLimactlStart(t *testing.T) {
+// TestMakeVMUpPassesTheUbuntuMirrorsToLimactlStart pins issue #498's make half, and issue #790's: UBUNTU_MIRROR
+// travels to the ubuntuMirror param of dev/lima.yaml and UBUNTU_SECURITY_MIRROR to its ubuntuSecurityMirror param,
+// each read raw like the VM_* values of issue #228, and without them the creation command line is unchanged -
+// both defaults are today's hosts, so a VM created without them fetches from where it does today.
+func TestMakeVMUpPassesTheUbuntuMirrorsToLimactlStart(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name   string
-		mirror string            // UBUNTU_MIRROR on the make command line, empty when it is left unset
-		env    map[string]string // UBUNTU_MIRROR set in the environment instead of on the command line
+		name           string
+		mirror         string            // UBUNTU_MIRROR on the make command line, empty when it is left unset
+		securityMirror string            // UBUNTU_SECURITY_MIRROR on the make command line (issue #790)
+		env            map[string]string // a mirror set in the environment instead of on the command line
 	}{
 		{name: "unset"},
 		{
@@ -727,6 +778,26 @@ func TestMakeVMUpPassesTheUbuntuMirrorToLimactlStart(t *testing.T) {
 		{name: "a mirror whose path holds a tilde and dots", mirror: "https://mirror.example.com/~shift2eu/ubuntu.24.04"},
 		{name: "a trailing slash", mirror: "http://nl.archive.ubuntu.com/ubuntu/"},
 		{name: "in the environment", env: map[string]string{ubuntuMirrorVar: "http://de.archive.ubuntu.com/ubuntu"}},
+		{
+			// issue #790's acceptance: a host whose network cannot reach security.ubuntu.com sets the security
+			// mirror alone, so the archive keeps cloud-init's host and only the security URIs move.
+			name:           "a security mirror alone",
+			securityMirror: "http://nl.archive.ubuntu.com/ubuntu",
+		},
+		{name: "a security mirror with a trailing slash", securityMirror: "https://mirrors.edge.kernel.org/ubuntu/"},
+		{
+			// issue #790's usage line: a country mirror carries the -security suite as it carries the archive's, so
+			// one URL serves both, each in its own variable and its own param.
+			name:           "both mirrors on one country mirror",
+			mirror:         "http://nl.archive.ubuntu.com/ubuntu",
+			securityMirror: "http://nl.archive.ubuntu.com/ubuntu",
+		},
+		{
+			name:           "both mirrors, each its own",
+			mirror:         "http://nl.archive.ubuntu.com/ubuntu",
+			securityMirror: "https://mirrors.edge.kernel.org/ubuntu",
+		},
+		{name: "a security mirror in the environment", env: map[string]string{ubuntuSecurityMirrorVar: "http://de.archive.ubuntu.com/ubuntu"}},
 	}
 
 	for _, tc := range cases {
@@ -735,22 +806,36 @@ func TestMakeVMUpPassesTheUbuntuMirrorToLimactlStart(t *testing.T) {
 
 			f := newVMUpFixture(t, "", "")
 
-			for name, value := range tc.env {
-				f.env[name] = value
-			}
-
+			mirror, securityMirror := tc.mirror, tc.securityMirror
 			args := []string{"vm-up"}
-			setting := "with " + ubuntuMirrorVar + " unset"
-			mirror := tc.mirror
+
+			var settings []string
 
 			if mirror != "" {
 				args = append(args, ubuntuMirrorVar+"="+mirror)
-				setting = ubuntuMirrorVar + "=" + strconv.Quote(mirror) + " on the command line"
+				settings = append(settings, ubuntuMirrorVar+"="+strconv.Quote(mirror)+" on the command line")
+			}
+
+			if securityMirror != "" {
+				args = append(args, ubuntuSecurityMirrorVar+"="+securityMirror)
+				settings = append(settings, ubuntuSecurityMirrorVar+"="+strconv.Quote(securityMirror)+" on the command line")
 			}
 
 			for name, value := range tc.env {
-				setting = name + "=" + strconv.Quote(value) + " in the environment"
-				mirror = value
+				f.env[name] = value
+				settings = append(settings, name+"="+strconv.Quote(value)+" in the environment")
+
+				switch name {
+				case ubuntuMirrorVar:
+					mirror = value
+				case ubuntuSecurityMirrorVar:
+					securityMirror = value
+				}
+			}
+
+			setting := strings.Join(settings, ", ")
+			if setting == "" {
+				setting = "with neither mirror set"
 			}
 
 			stdout, stderr, err := f.run(t, args...)
@@ -758,51 +843,63 @@ func TestMakeVMUpPassesTheUbuntuMirrorToLimactlStart(t *testing.T) {
 				t.Fatalf("make vm-up %s: %v\nstdout: %s\nstderr: %s", setting, err, stdout, stderr)
 			}
 
-			got := f.creating(t)
+			rest := f.creating(t)
 
-			if mirror == "" {
-				if diff := cmp.Diff(f.creationArgs(), got); diff != "" {
-					t.Errorf("make vm-up %s creates the VM with another command line than before UBUNTU_MIRROR existed: without it dev/lima.yaml's %s param keeps its default, %s, so the flags of the VM_* values of issue #228 are the only ones added (-want +got):\n%s",
-						setting, ubuntuMirrorParam, ubuntuMirrorDefault, diff)
+			for _, want := range []struct{ param, variable, value string }{
+				{ubuntuMirrorParam, ubuntuMirrorVar, mirror},
+				{ubuntuSecurityMirrorParam, ubuntuSecurityMirrorVar, securityMirror},
+			} {
+				if want.value == "" {
+					continue
 				}
 
-				return
-			}
+				var arg string
+				rest, arg = withoutParamArg(t, rest, want.param, "make vm-up "+setting)
 
-			rest, arg := withoutMirrorArg(t, got, "make vm-up "+setting)
-
-			if !strings.Contains(arg, mirror) {
-				t.Errorf("make vm-up %s hands limactl %q, which does not carry the mirror: limactl then creates the VM from dev/lima.yaml's default mirror, and the VM fetches where the maintainer did not ask (issue #498)",
-					setting, arg)
+				if !strings.Contains(arg, want.value) {
+					t.Errorf("make vm-up %s hands limactl %q, which does not carry the %s mirror: limactl then creates the VM from dev/lima.yaml's default for the %s param, and the VM fetches where the maintainer did not ask (issues #498 and #790)",
+						setting, arg, want.variable, want.param)
+				}
 			}
 
 			if diff := cmp.Diff(f.creationArgs(), rest); diff != "" {
-				t.Errorf("make vm-up %s changes the creation command line beyond the mirror: only the %s param is added, the VM_* flags of issue #228 and the template last stay as they are (-want +got):\n%s",
-					setting, ubuntuMirrorParam, diff)
+				t.Errorf("make vm-up %s changes the creation command line beyond the mirrors: only the %s and %s params are added - and only the ones set - while the VM_* flags of issue #228 and the template last stay as they are (-want +got):\n%s",
+					setting, ubuntuMirrorParam, ubuntuSecurityMirrorParam, diff)
 			}
 		})
 	}
 }
 
-// TestMakeVMCreatePassesTheUbuntuMirrorToVMUp pins issue #498's one-command acceptance: make vm-create
-// UBUNTU_MIRROR=<mirror> hands the mirror to its make vm-up, so the VM is created with it rather than with the
-// template's default.
-func TestMakeVMCreatePassesTheUbuntuMirrorToVMUp(t *testing.T) {
+// TestMakeVMCreatePassesTheUbuntuMirrorsToVMUp pins issue #498's one-command acceptance, and issue #790's:
+// make vm-create UBUNTU_MIRROR=<mirror> UBUNTU_SECURITY_MIRROR=<mirror> hands each mirror to its make vm-up, so
+// the VM is created with them rather than with the template's defaults.
+func TestMakeVMCreatePassesTheUbuntuMirrorsToVMUp(t *testing.T) {
 	t.Parallel()
 
 	f := newVMUpFixture(t, "", "")
 
 	mirror := "http://nl.archive.ubuntu.com/ubuntu"
+	securityMirror := "https://mirrors.edge.kernel.org/ubuntu"
 
-	stdout, stderr, err := f.run(t, "vm-create", ubuntuMirrorVar+"="+mirror)
+	stdout, stderr, err := f.run(t, "vm-create", ubuntuMirrorVar+"="+mirror, ubuntuSecurityMirrorVar+"="+securityMirror)
 	if err != nil {
-		t.Fatalf("make vm-create %s=%s: %v\nstdout: %s\nstderr: %s", ubuntuMirrorVar, mirror, err, stdout, stderr)
+		t.Fatalf("make vm-create %s=%s %s=%s: %v\nstdout: %s\nstderr: %s",
+			ubuntuMirrorVar, mirror, ubuntuSecurityMirrorVar, securityMirror, err, stdout, stderr)
 	}
 
-	_, arg := withoutMirrorArg(t, f.creating(t), "make vm-create "+ubuntuMirrorVar+"="+mirror)
+	why := "make vm-create " + ubuntuMirrorVar + "=" + mirror + " " + ubuntuSecurityMirrorVar + "=" + securityMirror
+
+	rest, arg := withoutParamArg(t, f.creating(t), ubuntuMirrorParam, why)
 
 	if !strings.Contains(arg, mirror) {
-		t.Errorf("make vm-create %s=%s does not hand the mirror to its make vm-up: the VM is created from dev/lima.yaml's default mirror, %s, and a maintainer whose archive.ubuntu.com is slow still has to create it again (issue #498)",
+		t.Errorf("make vm-create %s=%s does not hand the archive mirror to its make vm-up: the VM is created from dev/lima.yaml's default mirror, %s, and a maintainer whose archive.ubuntu.com is slow still has to create it again (issue #498)",
 			ubuntuMirrorVar, mirror, ubuntuMirrorDefault)
+	}
+
+	_, securityArg := withoutParamArg(t, rest, ubuntuSecurityMirrorParam, why)
+
+	if !strings.Contains(securityArg, securityMirror) {
+		t.Errorf("make vm-create %s=%s does not hand the security mirror to its make vm-up: the VM is created from dev/lima.yaml's default security mirror, %s, and a maintainer whose network cannot reach security.ubuntu.com cannot provision it at all (issue #790)",
+			ubuntuSecurityMirrorVar, securityMirror, ubuntuSecurityMirrorDefault)
 	}
 }
