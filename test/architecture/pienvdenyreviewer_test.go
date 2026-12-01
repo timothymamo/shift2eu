@@ -375,6 +375,62 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh project copy 1",
 		"gh project mark-template 1",
 		"gh repo deploy-key delete 1",
+		// git's own programs under their dashed names (the audit's N1 on round 5): git runs `git-<verb>` from its exec
+		// path, so `git-push`, `git-branch` and `git-commit` are the same writes as the verbs the rows above refuse,
+		// and each spelling below is how an instruction or a shell names one - by git's exec path, by the substitution
+		// that prints it, or as the bare dashed word the exec path puts on PATH. A list that reads only a `git <verb>`
+		// word refuses none of them, and every one of them pushes or commits the branch under review.
+		"/usr/lib/git-core/git-push origin HEAD",
+		`"$(git --exec-path)"/git-push origin HEAD:refs/heads/x`,
+		"$(git --exec-path)/git-branch -D feature",
+		"/usr/lib/git-core/git-commit -m x",
+		"git-branch -D x",
+		"git-commit -m x",
+		// git's verbs that write the refs or the history under another name (the audit's N2 on round 5): `subtree
+		// push` pushes the branch, `subtree split` writes the history a rejoin keeps, `send-pack` and `http-push`
+		// push, `replay` rewrites the commits on another base, and `credential`'s four write subcommands store, hand
+		// back, reject or erase the credential the VM's git would use - each is a write a review never needs.
+		"git subtree push --prefix=docs origin x",
+		"git subtree split --rejoin --prefix=docs",
+		"git send-pack ../remote HEAD:refs/heads/x",
+		"git http-push https://example.com/r.git main",
+		"git replay --onto main a..b",
+		"git credential approve",
+		"git credential reject",
+		"git credential store",
+		"git credential erase",
+		// `git branch`'s own deletes, moves and creates past the option groups (the audit's N3 on round 5): git takes
+		// the long options abbreviated, so `--del`, `--mov`, `--cop` and `--forc` are the `--delete`, `--move`,
+		// `--copy` and `--force` the branch rows above refuse, and a no-value long option or a `--` in front of the
+		// write is a word the list's option groups have to step over. The creates write a branch the review never
+		// makes, as the `-v`, `-t` and `--track` rows above do.
+		"git branch --del f1",
+		"git branch --mov a b",
+		"git branch --cop a b",
+		"git branch --forc a HEAD",
+		"git branch --abbrev -D f2",
+		"git branch --no-quiet -d f3",
+		"git branch --column -d f4",
+		"git branch --no-create-reflog -D f5",
+		"git branch -- newb",
+		"git branch --end-of-options newb",
+		"git branch --qui newb",
+		"git branch --abbrev newb",
+		// A long option that takes its value as a separate word before the write (the reviewer's R1 on round 5): the
+		// listing options a review uses take an optional value, so `--merged main -D fix/x` deletes the very branch the
+		// listing names, and a list that stops reading options at the value refuses none of these. The last row is the
+		// same write behind the `git -C <path>` form every task and skill writes.
+		"git branch --merged main -D fix/x",
+		"git branch --contains HEAD -d origin/x",
+		"git branch --list 'f*' -D x",
+		"git branch --points-at HEAD -D x",
+		"git branch --no-merged main --delete origin/x",
+		"git -C /w branch --merged main -D x",
+		// An option in front of gh's repository sub-group (the audit's N4 on round 5): `gh repo -R o/r deploy-key add`
+		// names the repository the same way `gh -R o/r repo deploy-key add` does, so a list that reads only options
+		// before the command - not before the sub-group - refuses none of these, and each writes the repository.
+		"gh repo -R o/r deploy-key add k.pub",
+		"gh repo -R o/r autolink create x y",
 	}
 
 	for _, command := range cases {
@@ -497,6 +553,21 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"gh project field-list 1",
 		"gh repo deploy-key list",
 		"gh repo autolink list",
+		// git's own programs under their dashed names, read rather than written (the audit's N1 on round 5): the list
+		// refuses `git-push` and `git-commit`, and `git-log` and `git-diff` are the reads a review makes, by the same
+		// exec path and the same bare dashed word - a refusal here would take the diff the review exists for.
+		"git-log --oneline -3",
+		"/usr/lib/git-core/git-log",
+		"git-diff HEAD~1",
+		// A git setting in front of the command, rather than in front of the verb (the reviewer's R3 on round 5):
+		// `GIT_CONFIG_NOSYSTEM=1 git log` is the assignment every task's own command line starts with, and it reads a
+		// log - the list's git patterns have to step over an assignment as they step over a path.
+		"GIT_CONFIG_NOSYSTEM=1 git log",
+		// `git branch`'s listings whose options take a value, or none (the reviewer's R1 and N3 on round 5): a
+		// `--format` whose value stands in the next word and a `--list` with no pattern at all only print the branches,
+		// and the widened branch patterns must leave both alone.
+		"git branch --format %(refname)",
+		"git branch --list",
 	}
 
 	for _, command := range cases {
