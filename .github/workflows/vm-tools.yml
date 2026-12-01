@@ -24,10 +24,11 @@ name: VM tools
 # come from the release under test, then checks the pin equals the asset's digest (ADR 0017, "Verifying
 # gh and cosign"). otelcol-contrib's pins are checked the same way, against the release workflow's keyless
 # signature (issue #791: a pin that was the digest of the archive's .sha256 file failed every VM's
-# provisioning, and nothing caught it). The job keeps its name, a status check's. It runs on every pull request, so it can be a required status check without leaving
-# other PRs waiting for it; until main's ruleset requires it, merge a change to the pins only when it is
-# green. The weekly run catches a release asset replaced under a tag already pinned, which Renovate
-# never reports: it fails here as a pin that no longer matches.
+# provisioning, and nothing caught it). The job keeps its name, a status check's. It runs on every pull
+# request, so it can be a required status check without leaving other PRs waiting for it; until main's
+# ruleset requires it, merge a change to the pins only when it is green. The weekly run catches a release
+# asset replaced under a tag already pinned, which Renovate never reports: it fails here as a pin that no
+# longer matches.
 on:
   push:
     branches: [main]
@@ -80,7 +81,7 @@ jobs:
           fi
           gh --version
           name="lima-${LIMA_VERSION#v}-Linux-x86_64.tar.gz"
-          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${name}" \
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 600 -o "${RUNNER_TEMP}/${name}" \
             "https://github.com/lima-vm/lima/releases/download/${LIMA_VERSION}/${name}"
           # lima-vm/lima builds a release in release.yml on the push of its tag (a push to master runs
           # it too, but attests nothing), so the attestation's source ref is the tag and its source digest
@@ -288,8 +289,8 @@ jobs:
 
             asset="cosign-linux-${arch}"
             base="https://github.com/sigstore/cosign/releases/download/${cosign_version}"
-            curl -fsSL --retry 3 -o "${dir}/${asset}" "${base}/${asset}"
-            curl -fsSL --retry 3 -o "${dir}/${asset}.sigstore.json" "${base}/${asset}.sigstore.json"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 600 -o "${dir}/${asset}" "${base}/${asset}"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 -o "${dir}/${asset}.sigstore.json" "${base}/${asset}.sigstore.json"
             if cosign verify-blob --bundle "${dir}/${asset}.sigstore.json" \
               --certificate-identity keyless@projectsigstore.iam.gserviceaccount.com \
               --certificate-oidc-issuer https://accounts.google.com "${dir}/${asset}"; then
@@ -300,7 +301,7 @@ jobs:
             fi
 
             name="gh_${gh_version#v}_linux_${arch}.tar.gz"
-            curl -fsSL --retry 3 -o "${dir}/${name}" \
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 600 -o "${dir}/${name}" \
               "https://github.com/cli/cli/releases/download/${gh_version}/${name}"
             if gh attestation verify "${dir}/${name}" -R cli/cli \
               --signer-workflow cli/cli/.github/workflows/deployment.yml \
@@ -317,8 +318,8 @@ jobs:
             # provisioning checks, from the release workflow at the pinned tag.
             name="otelcol-contrib_${otelcol_version#v}_linux_${arch}.tar.gz"
             base="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/${otelcol_version}"
-            curl -fsSL --retry 3 -o "${dir}/${name}" "${base}/${name}"
-            curl -fsSL --retry 3 -o "${dir}/${name}.sigstore.json" "${base}/${name}.sigstore.json"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 600 -o "${dir}/${name}" "${base}/${name}"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 -o "${dir}/${name}.sigstore.json" "${base}/${name}.sigstore.json"
             if cosign verify-blob --bundle "${dir}/${name}.sigstore.json" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-identity "https://github.com/open-telemetry/opentelemetry-collector-releases/.github/workflows/base-release.yaml@refs/tags/${otelcol_version}" \
