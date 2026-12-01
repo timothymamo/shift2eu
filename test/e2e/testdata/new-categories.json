@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 2,
+  "source": "aws",
+  "resources": [
+    {
+      "id": "zone-signed",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "network.dns",
+      "capabilities": ["dnssec"]
+    },
+    {
+      "id": "search-catalog",
+      "rawType": "AWS::OpenSearchService::Domain",
+      "category": "search.opensearch",
+      "region": "eu-west-1",
+      "capabilities": ["node-high-availability", "snapshots"],
+      "size": { "vcpus": 2, "memoryGiB": 8 },
+      "usage": { "hoursPerMonth": 730 }
+    },
+    {
+      "id": "cache-shop",
+      "rawType": "AWS::ElastiCache::ReplicationGroup",
+      "category": "cache.redis",
+      "region": "eu-west-1",
+      "capabilities": ["sharding"],
+      "size": { "memoryGiB": 8, "count": 2 },
+      "usage": { "hoursPerMonth": 730 }
+    },
+    {
+      "id": "topic-events",
+      "rawType": "AWS::SNS::Topic",
+      "category": "messaging.topic",
+      "region": "eu-west-1"
+    },
+    {
+      "id": "db-docs",
+      "rawType": "AWS::DocDB::DBCluster",
+      "category": "database.mongodb",
+      "region": "eu-west-1",
+      "capabilities": ["point-in-time-restore", "read-replicas"],
+      "size": { "vcpus": 2, "memoryGiB": 8, "storageGiB": 100 },
+      "usage": { "hoursPerMonth": 730 }
+    },
+    {
+      "id": "zone-public",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "network.dns"
+    },
+    {
+      "id": "files-shared",
+      "rawType": "AWS::EFS::FileSystem",
+      "category": "storage.file",
+      "region": "eu-west-1",
+      "capabilities": ["snapshots"],
+      "size": { "storageGiB": 500 }
+    },
+    {
+      "id": "registry-images",
+      "rawType": "AWS::ECR::Repository",
+      "category": "registry.container",
+      "region": "eu-west-1"
+    },
+    {
+      "id": "kafka-events",
+      "rawType": "AWS::MSK::Cluster",
+      "category": "messaging.kafka",
+      "region": "eu-west-1",
+      "capabilities": ["encryption-at-rest"],
+      "size": { "vcpus": 2, "memoryGiB": 8, "storageGiB": 100 },
+      "usage": { "hoursPerMonth": 730 }
+    },
+    {
+      "id": "zone-routed",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "network.dns",
+      "capabilities": ["dns-routing"]
+    },
+    {
+      "id": "containers-shop",
+      "rawType": "AWS::AppRunner::Service",
+      "category": "serverless.container",
+      "region": "eu-west-1"
+    },
+    {
+      "id": "lb-edge",
+      "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "category": "network.loadbalancer",
+      "region": "eu-west-1",
+      "capabilities": ["udp"]
+    }
+  ]
+}

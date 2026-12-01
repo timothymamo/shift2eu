@@ -19,8 +19,10 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   Encrypted*, *Managed Load Balancer*, *Managed Valkey* and *Managed Valkey Multi-node* on 2026-11-27,
   with one page of the API reference (<https://developers.upcloud.com/1.3/17-managed-loadbalancer/>),
   all answering HTTP 200. The pages cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node*
-  were fetched the same way on 2026-11-28 (curl 8.18.0), all answering HTTP 200. No UpCloud API was
-  called, and no UpCloud account was used.
+  were fetched the same way on 2026-11-28 (curl 8.18.0), all answering HTTP 200. The DNS page cited
+  for the missing `network.dns` offering (*Left out on purpose*) was fetched the same way, as an
+  unauthenticated HTTP GET, on 2026-11-25 for PRD #581, and answered an automated client. No
+  UpCloud API was called, and no UpCloud account was used.
 - **`sourceURL`** is UpCloud's pricing page, <https://upcloud.com/pricing/>, in its EUR edition (the page's
   currency switch reads "Currently showing prices in Euros"). Every plan and storage price comes from it
   (*Prices*). `upcloud.com` answers automated clients with HTTP 403 outside `/docs/`, so the prices were
@@ -1389,6 +1391,12 @@ The 3-node plans, for reference (pricing page, tab "3 Nodes"; configurations pag
   (<https://upcloud.com/docs/products/>, and `llms.txt`, both fetched 2026-11-28) has no Kafka, streaming
   or broker product: its managed databases are MySQL, PostgreSQL, Valkey and OpenSearch, and Managed
   Valkey is no Kafka broker (above). So a Kafka cluster gets fit none on UpCloud.
+- **No `network.dns` offering (PRD #581 milestone 7).** The DNS page of the networking documentation
+  (<https://upcloud.com/docs/products/networking/dns/>, read for PRD #581 on 2026-11-25) says "We do not
+  currently offer a user-configurable authoritative DNS service for hosting your domain names". What
+  it does describe hosts no zone: a resolver for the servers' own lookups ("UpCloud network includes a
+  Domain Name Service resolver at each location") and reverse DNS per IP address. Neither serves a
+  public zone on UpCloud's name servers, so a public DNS zone gets fit none on UpCloud.
 - **Other products not in the snapshot:** CDN, GPU Servers (Cloud Servers already serve `compute.vm`),
   NAT Gateway, Private Cloud and VPN Gateway: no matching taxonomy category in scope.
 - **Managed OpenSearch Premium plans (PRD #571 milestone 6, decision D3).** The pricing page's

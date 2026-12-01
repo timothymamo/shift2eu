@@ -46,7 +46,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `shop-web-mig` | `compute.vm` | partial | `Instances` | €74.75 (730 hours assumed) (boot volume not included) | partial | `Instances` | €80.42 (730 hours assumed) (boot volume not included) | partial | `Cloud Servers` | €36.00 (730 hours assumed) |
 | `shop-zone` | `network.dns` | none |  | not estimated: no fit | partial | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
 
-`(global)` means not bound to a region you choose, including the one `--region` names: the provider serves the offering from its own locations, which may be outside the EU and which the target's `SOURCES.md` names.
+`(global)` means not bound to a region you choose, including the one `--region` names: the provider serves the offering from its own locations, which may be outside the EU and which the target's `SOURCES.md` names, or records as not stated.
 
 ### Blockers on every target
 

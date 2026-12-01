@@ -742,10 +742,20 @@ func TestGoldenDocumentsMatchSchema(t *testing.T) {
 	// the format has to write as JSON strings. A run with --schema-version 2 writes
 	// them byte for byte, so the frozen version 2 documents stay pinned end to end
 	// too (docs/adr/0030, issue #307).
+	//
+	// The two version 3 end-to-end goldens are pinned beside them, each validated
+	// against the schema of the version it declares: the comparison of the new
+	// categories (PRDs #552, #571 and #581), whose resources carry
+	// bestOfferingGlobal and globalTies and the not-priced and usage-priced
+	// estimates, and the version 3 assessment of the shared fixture.
 	e2eGoldens := []string{
+		// The version 2 documents.
 		"assess-ovhcloud-json-v2.golden",
 		"assess-all-json-v2.golden",
 		"assess-hostile-json-v2.golden",
+		// The version 3 documents.
+		"new-categories-all.json.golden",
+		"examples-aws-scaleway.v3.json.golden",
 	}
 
 	for _, golden := range e2eGoldens {
