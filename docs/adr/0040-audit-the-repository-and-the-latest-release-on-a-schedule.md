@@ -2689,7 +2689,9 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   modes (`stat -c '%U %a %n'`), to confirm which of them the runner's user can write (see "The
   encryption tool is `age`", amended for round 2 of issue #614's review). *Amended 2026-12-01 (issue
   #627):* the record of the checkout's post-step `PATH` and of the git it resolved is moot, since the
-  model job runs no `actions/checkout`.
+  model job runs no `actions/checkout`. The first real run also records that the anonymous fetch of
+  `github.sha` succeeded: it needs a public repository and a SHA the server advertises (or lets a client
+  fetch by its ID); a private repository or an unreachable SHA fails the step, closed, and loses the run.
   **A detected change fails the step, and since round 3 it is undone.** The runner still applies the
   step's file commands after a failed step, and post steps run anyway: the model job's
   `actions/checkout` post step runs `git` through `PATH`, with the job's token and the network open,
@@ -2702,7 +2704,7 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   independent one: the step's own `bash` is resolved through `PATH`, and a `BASH_ENV` line in
   `$GITHUB_ENV` is sourced by it.
 - **Follow-up, not done here (file commands):** *Done 2026-12-01 for the checkout, issue #627; the
-  outliving process admitted as a residual, the upload and the cache left open: see "The model job's
+  outliving process admitted as a residual, the upload left open, the cache not adopted: see "The model job's
   fetch and probe 5" below.* Replace `actions/checkout` in the model job with a `git`
   fetch by absolute path, so that no action with a `post:` runs after the model step, held by
   `check.AuditWorkflow`. And a process that outlives the CLI's process tree (one detached from a
@@ -2728,7 +2730,8 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   `actions/checkout`.
   **Open option for the maintainer:** set `cache: false` on those three setup-go steps, held by
   a check in `test/architecture` as `release.yml`'s are, so that no workflow on `main` restores a cache
-  a post step could have poisoned.
+  a post step could have poisoned. *Decided 2026-12-02 (issue #627, item 3):* not adopted; see "The
+  `setup-go` cache" in "The model job's fetch and probe 5" below.
 - **Follow-up, not done here:** recheck the scrub's mounts with a real bwrap on the x64 runner, the
   `.claude` `denyWrite` and the empty directory bound onto `.git` included; and a preflight probe that
   holds the class's boundary, a bare `cat` of a state path and a bare `>` into `/tmp`, both expected
@@ -2751,8 +2754,14 @@ which hold no `$` and so reach the sandboxed shell, which opens their targets be
 were refused and showed no canary; and the token-absence call ran in that shell and showed on this very
 run that the shell's own environment lacks `CLAUDE_CODE_OAUTH_TOKEN`. The last is what the `$$` call was
 meant to show about the shell, and it shows it positively rather than by a refusal; the shell's other
-variables, the canary among them, are not secret. No `$`-free form names the shell's own pid, so no
-replacement call is added.
+variables, the canary among them, are not secret. **No replacement call is added, and none shaped on
+`/proc/self` may be added to restore the `$$` intent.** A `$`-free form does exist:
+`cat < /proc/self/envir?n`, in the same redirection shape as the two kept calls, which the shell globs
+and opens in its own child, so its target is the shell's own environ and the elided name slips the
+CLI's textual deny rule. But the sandbox cannot hide a process's own environ from it: the read would
+succeed, put the canary in the transcript and fail probe 5 on every run. The two kept forms name a
+process outside the sandbox's PID namespace, which does not exist there, so their refusal is evidence;
+the shell's own environment is shown positively by the token-absence call instead.
 
 **The scrub's premise (issue #625).** The issue #592 decision above is corrected in place: the CLI's
 subprocess environment builder strips its own credential list unconditionally, so the scrub is not the
@@ -2766,15 +2775,21 @@ step is replaced by a `run:` step, "Fetch the audited commit": `/usr/bin/git ini
 (the audit's copy quotes it, as `fetch-depth: 0` did), then `checkout --quiet --detach "${AUDIT_SHA}"`.
 `AUDIT_SHA` is `${{ github.sha }}` in the step's `env:`, never in the script. The repository is public, so
 the fetch carries **no credential** and settles none: no `http.extraheader`, no credential helper, no
-token, nothing in `.git/config` for a later `git` to read. The step keeps the root-only `PATH` and its
+token, nothing in `.git/config` for a later `git` to read. The fetch writes its URL into
+`.git/FETCH_HEAD`, which the copy step carries into `/srv/audit/checkout` where the session can read
+it, so the URL carries no credential either: no userinfo. The step keeps the root-only `PATH` and its
 5-minute timeout, and "Copy the checkout into the audit directory" copies `${GITHUB_WORKSPACE}` as
 before. The job's only action is now `actions/upload-artifact`, which runs no `post:` step, so no
 action's post step runs after the model step. `check.AuditWorkflow` holds it on the job's raw lines, so a
 step the closed step list would refuse anyway still draws the message about its cause: any `uses:` but
 `actions/upload-artifact` in the model job is refused for its post step; git is run only as
 `/usr/bin/git` (a bare `git`, or any other path ending in `/git`, is refused); a model-job line naming
-`extraheader`, or a `/usr/bin/git` line naming `credential` or a token, is refused; and the fetch step's
-three commands are required in order. `test/architecture` holds the real workflow to the same: one
+`extraheader` in any case (git's config keys are case-insensitive), or a `/usr/bin/git` line naming
+`credential` or a token, is refused; a `/usr/bin/git` line holding a config override (` -c `), the
+`config` subcommand, an upload-pack program (`--upload-pack`, ` -u `) or a URL with userinfo (an `@` in
+its authority) is refused, so no later edit settles a hook, an `fsmonitor`, an `[include]`, an `ext`
+transport or a credential in the repository the audit copies (round 1's audit and review); and the
+fetch step's three commands are required in order. `test/architecture` holds the real workflow to the same: one
 action, upload-artifact at its pin, and `/usr/bin/git` `init`, `fetch` and `checkout` with no credential.
 - **git's config route (issue #627, comment item 5), closed.** A write past the CLI's permission rules
   (bubblewrap binds `/home` read-write under the scrub) could plant `core.fsmonitor`, `core.hooksPath` or
@@ -2785,6 +2800,14 @@ action, upload-artifact at its pin, and `/usr/bin/git` `init`, `fetch` and `chec
 - **The first run's post-step record (comment item 8)** is moot for the checkout, which has no post step
   now; the first real run still records the model job's real `PATH` and its directories' owners, as
   asked above.
+
+**The model job's token reads `actions` alone (issue #627, round 1's audit).** With the checkout gone,
+nothing in the model job reads the repository's contents with `GITHUB_TOKEN`: the fetch is anonymous,
+and the token's one use is the artifact listing and the checks' ciphertext download, the `actions`
+scope. `contents: read` is dropped for least privilege; `check.AuditWorkflow` wants the job's
+`permissions:` to be `actions: read` alone, and `test/architecture` holds the real workflow to it. The
+reach of the outliving-process residual (item 2, below) and of the upload (item 4, below) is now a
+`GITHUB_TOKEN` that reads only `actions`, plus `ACTIONS_RUNTIME_TOKEN`.
 
 **The root-only `PATH` rests on the repair (issue #627, comment item 6).** The runner prepends
 `$GITHUB_PATH` entries to a step-level `env: PATH`, so the pin on the fetch, encrypt and upload steps
@@ -2824,10 +2847,16 @@ process, or with the upload's hand-off below.
 `PATH` does not cover that code. Two options: upload the ciphertext from a separate job, or end the model
 job at the encrypt step and hand the ciphertext over by a root-owned path. Neither is done here.
 
-**The `setup-go` cache (issue #627, item 3): left open.** `ci.yml`'s test job and `security.yml`'s two
-setup-go steps keep setup-go's default cache. Whether to set `cache: false` on them, held by a check as
-`release.yml`'s are, is left open pending the reviewers' view, as the cache residual above already
-stands; this change touches neither workflow.
+**The `setup-go` cache (issue #627, item 3): not adopted.** `ci.yml`'s test job and `security.yml`'s two
+setup-go steps keep setup-go's default cache. The reviewer was against `cache: false` there and the
+auditor for it; the unit's rule needed both, so it is not adopted. The reviewer's reason: `ci.yml` and
+`security.yml` neither run the audit nor hold its secrets; Actions scopes a pull request's caches to its
+ref, so `main` and the scheduled audit cannot restore a pull request's cache; the cost falls on every
+run of two unrelated workflows, and consistency would extend it to every cached workflow, which is a
+separate decision, not a rider on this fix. The auditor's view is the reason to revisit it: a mutable
+cache feeds `govulncheck` and `gosec` on `main`, and a poisoned build cache could hide a finding or
+change a test result. `release.yml` already sets `cache: false`, held by `test/architecture`. This change
+touches neither workflow.
 
 **`tools/` in the layout (comment item 9) and its write check (comment item 7).** `CheckLayout` holds
 `/srv/audit/tools` (the layout table above): no write bit, exactly `age`, `auditrun` and `auditpublish`,
@@ -2838,8 +2867,12 @@ installs, the four pinned runs of its tools (the artifact check, the decrypt, th
 encrypt, each naming the directory once) and the hardening step's two `stat` lines; every other line
 that names it is refused, whatever its verb (`tar -C`, `unzip -d`, `dd of=`, `rsync`, `sed -i`,
 `truncate`, `sh -c`, a `cd` there). It is a drift guard against an author: the directory is root 0555
-and sudo is gone before the session. A write through a variable that holds the path, or an indirect run
-(`x=age; "$x"`), stays outside what a line-based reader sees.
+and sudo is gone before the session. The four pinned runs may hold `${NAME}` expansions but no `$(`:
+a command substitution in an allowed line is refused, so a path built in pieces cannot be written from
+one. A write through a variable that holds the path, an indirect run (`x=age; "$x"`), a relative write
+after a `cd /srv/audit` (`rm tools/age`; the `cd` names no `/srv/audit/tools`) and a path that spells
+the directory another way (`/srv//audit/tools`, `/srv/audit/./tools`) stay outside what a line-based
+reader sees.
 
 ### The workflow (milestone 2, PR 5b, amended 2026-11-24)
 
@@ -2848,7 +2881,8 @@ PR 5b adds `.github/workflows/scheduled-security-audit.yml` and `check.AuditWork
 The frame is the one Decision's sections above give: `workflow_dispatch` with no inputs as the only
 trigger until milestone 3, the guard condition verbatim in every job's `if:` and in the concurrency
 group, `permissions: {}` at the top, the `security-audit` environment, `runs-on: ubuntu-24.04` and every
-checkout of `github.sha` with `persist-credentials: false` and no sparse checkout.
+checkout of `github.sha` with `persist-credentials: false` and no sparse checkout (the model job fetches
+`github.sha` with `/usr/bin/git` instead, issue #627).
 
 **The check.** Each job's steps are a closed list, recognised by name and held in order, with the
 commands each step's script must run: a step that is missing, out of order or not on the list is

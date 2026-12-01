@@ -912,10 +912,12 @@ var auditJobs = []auditJob{
 		},
 	},
 	{
-		key:              "model",
-		name:             "Model",
-		needs:            "checks",
-		permissions:      []string{"contents", "actions"},
+		key:   "model",
+		name:  "Model",
+		needs: "checks",
+		// actions alone (issue #627): the fetch is anonymous, so the token
+		// reads only the run's artifact listing and the checks' download.
+		permissions:      []string{"actions"},
 		downloadsModules: "Download the Go modules",
 		steps: []auditStep{
 			// No action (issue #627): /usr/bin/git fetches the commit the run
@@ -1419,7 +1421,10 @@ func (a *auditReader) toolsDirLine(num int, trimmed string) {
 		return
 	}
 
-	if strings.Count(trimmed, auditToolsDir) == 1 && slices.ContainsFunc(auditToolsDirUses, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
+	// A pinned run's arguments are words and ${NAME} expansions: a $( would
+	// run a command, which could write a path built in pieces (the third
+	// finding of issue #627's round 1 audit).
+	if strings.Count(trimmed, auditToolsDir) == 1 && !strings.Contains(trimmed, "$(") && slices.ContainsFunc(auditToolsDirUses, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
 		return
 	}
 
@@ -1457,6 +1462,9 @@ func (a *auditReader) modelAction(num int, trimmed string) {
 // credential: an http.extraheader, a credential helper or a token (issue
 // #627, item 1). The repository is public, so the fetch needs none, and none
 // is left in .git/config for a git the session could have replaced to read.
+// A /usr/bin/git line also holds no config override, config subcommand or
+// upload-pack program, and no URL with userinfo, which the fetch would write
+// into .git/FETCH_HEAD (round 1's audit and review of issue #627).
 func (a *auditReader) modelGit(num int, trimmed string, words []string) {
 	runsGit := false
 
@@ -1469,7 +1477,9 @@ func (a *auditReader) modelGit(num int, trimmed string, words []string) {
 		}
 	}
 
-	if strings.Contains(trimmed, "extraheader") {
+	// git's config keys are case-insensitive in their section and name, so
+	// http.extraHeader settles the same header as http.extraheader.
+	if strings.Contains(strings.ToLower(trimmed), "extraheader") {
 		a.r.fail("line %d: the model job names an http.extraheader (%q): want no credential settled in the repository the job fetches; the repository is public (ADR 0040, issue #627)", num, trimmed)
 
 		return
@@ -1486,7 +1496,30 @@ func (a *auditReader) modelGit(num int, trimmed string, words []string) {
 			return
 		}
 	}
+
+	for _, route := range auditGitConfigRoutes {
+		if strings.Contains(trimmed, route.text) {
+			a.r.fail("line %d: the model job runs %s with %s (%q): want only the pinned init, fetch and checkout, so no option settles a config, hook or program in the repository the audit copies, where a later git or the session would run it (ADR 0040, issue #627)", num, auditGit, route.what, trimmed)
+		}
+	}
+
+	if auditURLUserinfo.MatchString(trimmed) {
+		a.r.fail("line %d: the model job runs %s with a URL that carries userinfo (%q): want no credential in a URL either, since the fetch writes it into .git/FETCH_HEAD, which the copy step carries into the audit's checkout; the repository is public (ADR 0040, issue #627)", num, auditGit, trimmed)
+	}
 }
+
+// auditGitConfigRoutes are the options a model-job git line must not hold:
+// each settles, or names, a config, hook or program git runs (the second
+// finding of issue #627's round 1 audit).
+var auditGitConfigRoutes = []struct{ text, what string }{
+	{" -c ", "a config override (-c)"},
+	{" config ", "the config subcommand"},
+	{"--upload-pack", "an upload-pack program (--upload-pack)"},
+	{" -u ", "an upload-pack program (-u)"},
+}
+
+// auditURLUserinfo matches a URL with userinfo: an @ in its authority.
+var auditURLUserinfo = mustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s"']*@`)
 
 // toolInstallLine refuses an installation of one of the model job's tools in
 // any form but the root-owned one into auditToolsDir.

@@ -4782,6 +4782,7 @@ func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.
 			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch -u ./x "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
 			wantAny: []string{"fetch -u ./x"},
 		},
+		//nolint:gosec // G101: an invented userinfo the check must refuse, not a credential
 		{
 			name:    "a URL that carries userinfo",
 			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet "https://x:y@github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
