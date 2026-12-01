@@ -3600,11 +3600,16 @@ the installed refusal reads it once, at load. For `reviewer` the refusal also ap
 `reviewerPatterns`, and refuses with the list's `reviewerReason`: git's writes to the branch, the history, the
 working tree and the repository's configuration (`commit`, `push`, `reset`, `switch`, `checkout` in every form,
 `restore`, `clean`, `add`, `rm`, `mv`, `apply`, `pull`, `tag`, `merge`, `rebase`, `stash`, `update-ref`,
-`symbolic-ref`, a branch delete, a config write or a `-c alias.*`, `notes`, `replace`, `gc`, `reflog expire`,
-`filter-branch`, `submodule`, the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec); `gh pr`
+`symbolic-ref`, a branch create, move or delete (options before the name read too), a config write, a `-c
+alias.*` in any case or a `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` assignment,
+`notes`, `replace`, `gc`, `reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`,
+`checkout-index`, `bisect`, `sparse-checkout`, `fast-import`, `prune`, `repack`, `maintenance`, `merge-file`,
+the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec), also when the command word is
+written `$'git'`, `$"git"` or follows an `=`; `gh pr`
 and `gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
 `lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
-workflow, run, alias and extension writes; `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
+workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, codespace, alias and
+extension writes; `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
 `refresh`, `setup-git` and `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method
 other than `GET` (in any case) or with `-f`, `-F`, `--field`, `--raw-field` or `--input`; `make vm-*`,
 `make deck*`, `make worktree` and `make agents-token`; a `git`, `gh` or `make` command with 512 characters in
@@ -3612,8 +3617,10 @@ one segment; and a `git` or `gh` command with more than eight options before its
 whose amendments list it in full). A bash search for one of these strings (`grep -n "git push" x`) is
 refused too: the reviewer searches with pi's grep tool. Only the tester (exactly `tester`), and a pi started
 with no or an empty marker, keep the first list alone, since the tester commits its failing test; any other
-value gets the reviewer's list. It is a pattern refusal, defence in depth: a program the
-reviewer writes and runs gets past it, and its prompt still keeps it read-only. A list without
+value gets the reviewer's list. It is a pattern refusal of the bash tool, defence in depth: a file
+written with pi's edit or write tool, a program the reviewer writes and runs, and the forms ADR 0044's round-4
+amendment lists as still open (a quoted subcommand such as `git 'push'`, a quoted option before the verb, brace
+expansion) get past it, and its prompt still keeps it read-only. A list without
 `reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash call for both roles.
 Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that
 `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two files

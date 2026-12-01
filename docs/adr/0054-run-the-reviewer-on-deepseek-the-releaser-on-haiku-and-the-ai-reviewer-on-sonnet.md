@@ -100,7 +100,7 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
   review never needs - git's writes to the branch, the history, the working tree and the repository's
   configuration, gh's pull request, issue, alias and extension writes, `gh api` writes and the deck's and VM's
   make steps - and [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s
-  amendments (rounds 1 to 3) list it in full. The tester keeps its commit and push. This is a
+  amendments (rounds 1 to 4) list it in full, round 4 also the forms it still allows. The tester keeps its commit and push. This is a
   pattern refusal, defence in depth beside the prompt: a program the reviewer writes can get past it, and the
   App token file stays readable to the reviewer as *Consequences* says. The details are in
   [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s amendment of the same

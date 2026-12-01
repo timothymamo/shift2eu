@@ -201,7 +201,9 @@ Claude Code rules, which ADR 0003 does not cover.
   write plus grep, find and ls; the tester passes no `--tools`, and no `pwsh` is installed); enabling one
   is a reason to revisit this decision. Also: the deck's directory reached from its parent
   (`cd ~/.config && cat dot-agent-deck/x`) or through a symlink to an ancestor; a command word split by
-  quotes (`e''nv`); a wrapper whose command follows a positional argument or a combined option
+  quotes (`e''nv`), or written with ANSI-C or locale quoting (`$'en'v`, `$'op' read x`, `$"op" read x`:
+  neither this list nor Claude Code's rules refuse them, and only `$'print'env` is refused, by pi's list); a
+  command word made by brace expansion (`{printenv,}`, `{git,} push`); a wrapper whose command follows a positional argument or a combined option
   (`su x -c env`, `flock /tmp/l -c env`, `script -qc env /dev/null`); a wrapper the list does not name,
   such as the shell named by a variable (`$SHELL -c env`, `${SHELL} -c env`); and, because every repeat
   is bounded, a prefix of more elements than the bound (more than six wrappers, redirects, assignments
@@ -848,6 +850,9 @@ not hold, and patterns that took seconds on a command of the length the extensio
     `X=a'b c'd env` (which `\S*` missed) are read as one word, and each character is read once per attempt.
   - the reviewer's patterns no longer start an attempt at a quote: their command word already takes the quotes
     bash removes (`['"\\]*` before each letter), so `"git" push` still matches from the space or the start.
+    That held only where a space, a separator or the start comes before the quote: `$'git' push`, `$"git" push`
+    and a quoted command after `=` (`GIT_PAGER='git push' git -p log`) were refused before this round and
+    allowed after it, until round 4 made `$` and `=` starts.
   - a `systemctl` pattern reads the rest of its command, `[^\n;&|]*`, from every `systemctl` on the line. Each
     of those tails is now `{0,512}` (the chunks after a `>&`, `>|` or `&>` in the verb pattern `{0,100}`, since
     RE2 refuses nested repeats past 1000), and two new patterns refuse a `systemctl` followed by 512 characters
@@ -878,7 +883,8 @@ not hold, and patterns that took seconds on a command of the length the extensio
   pi grep tool is the way to search, as `reviewerReason` says; `git checkout <ref> -- <path>`, which writes the
   working tree; `git notes show|list` and `git submodule status`; a `git fetch` of a URL with a port or an SSH
   `host:path` URL; any `git`, `gh` or `make` command with 512 characters in one segment for the reviewer; and,
-  for both roles, a `systemctl` command with 512 characters in one segment, or 100 after a redirect.
+  for both roles, a `systemctl` command with 512 characters after the word before the next `;`, `&` or `|`
+  (newlines included, so a multi-line command counts its following lines), or 100 after a redirect.
 - **Still open after this round:** a program the reviewer writes and runs, as before. The two other gaps this
   round left (more than four options before a git or gh verb, and the patterns that stayed quadratic in a word
   repeated across the line) are closed by round 3b below.
@@ -909,7 +915,7 @@ the Claude rules) and the tester pinned the gaps round 3 left open.
   24 to 36 ms, `git ` 12 to 28 ms, `find -exec ` 16 to 35 ms: the slowest is under a fifth of the 1000 ms bound.
 - **The option count** (the tester's L1). The reviewer's `git` and `gh` patterns read up to eight options (each
   with its optional plain value) before the verb, before the verb of a gh command group and among `git config`'s
-  options, where they read four. Two patterns refuse a `git` or `gh` command with a ninth option at any of those
+  options (eight there too, without the value). Two patterns refuse a `git` or `gh` command with a ninth option at any of those
   places, so a command no group repeat can read in full is refused whole; options after the verb are not
   counted (`gh pr list` with ten flags stays allowed). No group repeat exceeds eight.
 - **gh's config and auth** (the tester's L2). The reviewer's list refuses `gh config set` and `gh config
@@ -923,4 +929,71 @@ the Claude rules) and the tester pinned the gaps round 3 left open.
   ` print-config`, ` credential fill` or `jq`-style ` env` word stands 512 characters or more into it (or a line
   whose `find`-style `-exec op` does); for the reviewer, a `git` or `gh` command with more than eight options
   before a verb.
-- **Still open:** a program the reviewer writes and runs, as before.
+- **Still open:** a program the reviewer writes and runs, as before. This list was incomplete: round 4 below
+  names every open form.
+
+## Amendment (2026-12-01, issues #777, #784 and #785, round 4): `$` and `=` start a command, and the writes the table missed
+
+The audit of round 3b found a regression of round 3 (M4) and, with the reviewer, the reviewer's writes the list
+still allowed and claims of `reviewerReason` and this record the list did not hold.
+
+- **`$` and `=` start the command word** (the audit's M4 and L4). Every reviewer pattern starts at
+  `(^|[\s;&|()`{=$])`, so `$'git' push`, `$"git" push`, `$'gh' pr merge 1`, `$'make' vm-delete` and a command
+  quoted as a value (`git fetch --upload-pack='git push origin HEAD' x`, `GIT_PAGER='git push' git -p log`) are
+  refused, as they were before round 3. The path prefix's class drops `=` and `$` as well
+  (`[^\s;&|()<>`'"\\{=$]*/`): each of them now starts an attempt of its own, so no attempt reads past the
+  next one's start and `x=` repeated stays linear. A path holding `=` or `$` (`$HOME/bin/git push`,
+  `x=/usr/bin/git push`) is read from that character on and still refused.
+- **The alias section in any case, and git config from the environment** (the audit's M2). `-c` and
+  `--config-env` match the section as `[Aa][Ll][Ii][Aa][Ss]\.`, since git reads section names without case
+  (`git -c ALIAS.p=push p`). A new pattern refuses the assignment of `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`
+  or a `GIT_CONFIG_KEY_<n>`, which set git configuration, aliases included, for the command they precede.
+- **`git branch` reads its options** (the audit's L1, CLAUDE.md rule 8). Up to eight options before the
+  positional: a short option or a short group (`-q`, `-r`, `-vv`), a long option with an `=` value, or one of
+  the long options that take no value (`--quiet`, `--verbose`, `--remotes`, `--all`, `--ignore-case`,
+  `--no-color`, `--color`, `--no-abbrev`, `--create-reflog`, `--no-track`, `--recurse-submodules`,
+  `--omit-empty`). The option letters that write gain `t`, the long options `--track`. So `git branch -q -D
+  feature`, `-r -d origin/x`, `-v newb`, `-t new origin/main` and `--track new origin/main` are refused, and
+  `git branch -a`, `-vv`, `-r`, `--show-current` and `--contains HEAD` stay allowed. A long option that takes a
+  separate value (`--contains`, `--merged`, `--no-merged`, `--points-at`, `--sort`, `--format`) is not read as
+  an option group, so its value is never mistaken for a new branch's name; the round-3b ninth-option pattern
+  counts `git branch`'s options too.
+- **git writes to the index, the working tree, HEAD and the object store** (the audit's L2). The verb list adds
+  `update-index`, `read-tree`, `checkout-index`, `bisect`, `sparse-checkout`, `fast-import`, `prune`, `repack`,
+  `maintenance` and `merge-file`.
+- **gh writes the table missed** (the audit's L3). The command groups add `ssh-key`, `gpg-key`, `codespace`
+  and, under `repo`, `deploy-key` and `autolink`; the verbs add `add`, `set-default`, `clone`, `delete-asset`,
+  `item-add|archive|create|delete|edit`, `field-create|delete`, `link`, `unlink`, `copy`, `close` and
+  `mark-template`. `item-` and `field-` are spelled out rather than read as `item-[a-z]+`, so `gh project
+  item-list` and `field-list` stay allowed; so do `gh project list|view`, `gh ssh-key list`, `gh release view`,
+  `gh label list`, `gh repo view` and `gh repo deploy-key list`.
+- **Measured at the limit.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`, both
+  lists, Node 26, one warm run at load average 7 on 8 CPUs: single quotes 50 ms, `"` 50 ms, `'"\` 28 ms, `'g'`
+  32 ms, `systemctl ` 46 ms, `systemctl ${` 45 ms, `make ` 10 ms, `&` 54 ms, `(` 52 ms, `)` 55 ms, `{` 38 ms, a
+  backtick 38 ms, `;` 54 ms, `|` 38 ms, `$(` 29 ms, `""` 49 ms, `sudo ` 23 ms, `git ` 13 ms, `find -exec `
+  16 ms, `jq ` 15 ms, `cat ` 12 ms, `otelcol ` 7 ms, `find -exec env ` 22 ms, `$'` 26 ms and `x=` 7 ms: the
+  slowest is under a sixth of the 1000 ms bound. No group repeat exceeds eight.
+- **What `reviewerReason` claims.** The list guards the bash tool only. A file write through pi's edit or write
+  tool is the reviewer's prompt's to prevent, and `reviewerReason` now says so instead of claiming the list
+  keeps the working tree unwritten; it also names the open forms below, so a reader of the refusal does not
+  take the list for complete.
+- **Accepted, allowed:** `git fetch --prune` (`-p`) and `git remote update --prune`, which delete
+  remote-tracking refs under `refs/remotes` only, the refs a plain `git fetch origin` already rewrites; refusing
+  them would need an option read anywhere after `fetch`, which the allowed `git fetch origin` and `git fetch
+  origin pull/1/head` share the shape of.
+- **Accepted false refusals, added:** `git config get <name>` (git 2.46's read form), which has the shape of
+  `git config <name> <value>`; a short option followed by a pattern (`git branch -l <pattern>`, `git branch -a
+  <pattern>`), whose pattern reads as a new branch's name (`git branch --list <pattern>` stays allowed); `gh repo clone`, which writes only a new directory; and a command
+  that only names, as text, one of the alternatives that follow any git word or stand alone: `git -c
+  alias.<x>`, `git --config-env=alias.<x>`, `git fetch <a>:<b>`, or a `GIT_CONFIG_PARAMETERS=`,
+  `GIT_CONFIG_COUNT=` or `GIT_CONFIG_KEY_<n>=` anywhere (`grep -rn GIT_CONFIG_COUNT= .`).
+- **Still open** (each allowed for the reviewer today):
+  - a quoted or escaped subcommand, or a backslash-newline between words (the audit's M3): `git 'push'`,
+    `git pu''sh`, `gh pr 'merge'`, `gh 'auth' switch`, `gh api x '-f' a=b`, `git \<newline>push`,
+    `make \<newline>vm-delete`;
+  - a quoted option, or a separate quoted value holding whitespace, which ends the option groups before the
+    verb (the audit's M5): `git '-C' x push`, `git -C "/tmp/a b" push`, `gh pr -R "a b" merge 1`;
+  - brace expansion (the audit's L6): `{git,} push`, and `{printenv,}` for both roles;
+  - ANSI-C and locale quoting of the shared list's words (the audit's L7, on main before this branch):
+    `$'op' read x`, `$"op" read x`, `$'en'v`, listed beside `e''nv` among the known forms above;
+  - a program the reviewer writes and runs, as before.
