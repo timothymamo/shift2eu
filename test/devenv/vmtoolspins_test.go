@@ -29,8 +29,11 @@ const (
 	vmToolsOtelcolArchive = `name="otelcol-contrib_${otelcol_version#v}_linux_${arch}.tar.gz"`
 	// vmToolsOtelcolRelease is where that name is downloaded from: the release assets of the pinned tag.
 	vmToolsOtelcolRelease = "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/${otelcol_version}"
-	// vmToolsOtelcolDownload is the curl that fetches the archive the release publishes under that name.
-	vmToolsOtelcolDownload = `curl -fsSL --retry 3 -o "${dir}/${name}" "${base}/${name}"`
+	// vmToolsOtelcolDownload is the download itself: it writes the archive, `${dir}/${name}`, from the release's
+	// `${base}/${name}`. Only those two arguments are pinned - what is fetched, and from where - because the
+	// curl's other flags (https only, its deadlines) belong to TestInfraWorkflowCurlsHaveTimeouts, which pins
+	// them on every curl each workflow makes (issue #434).
+	vmToolsOtelcolDownload = `-o "${dir}/${name}" "${base}/${name}"`
 	// vmToolsOtelcolIssuer is the OIDC issuer of the release workflow's keyless signature: the archives are
 	// signed by a GitHub Actions workflow, not by a long-lived key.
 	vmToolsOtelcolIssuer = "https://token.actions.githubusercontent.com"
@@ -109,12 +112,18 @@ func otelcolPinCheckProblems(statements []string) []string {
 	for _, want := range []struct{ fact, why string }{
 		{vmToolsOtelcolArchive, "the archive's own name, as the release publishes it for each architecture"},
 		{"base=\"" + vmToolsOtelcolRelease + "\"", "the release assets of the pinned tag as the download's base"},
-		{vmToolsOtelcolDownload, "the curl that fetches that archive by that name"},
 	} {
 		if !slices.Contains(statements, want.fact) {
 			problems = append(problems, fmt.Sprintf("%s's %s job holds no `%s`, %s: the file its pin check hashes is then not the archive of the pinned release (issue #791)",
 				vmToolsWorkflow, vmToolsPinsJob, want.fact, want.why))
 		}
+	}
+
+	// What that download writes is the archive itself, from that base. Its curl flags are not pinned here: they
+	// change for reasons of their own (issue #434's deadlines), and the file and its source do not.
+	if !slices.ContainsFunc(statements, func(s string) bool { return strings.Contains(s, vmToolsOtelcolDownload) }) {
+		problems = append(problems, fmt.Sprintf("%s's %s job holds no download `%s`, the file and the base that fetch the archive of the pinned release: the file its pin check hashes is then not the archive (issue #791)",
+			vmToolsWorkflow, vmToolsPinsJob, vmToolsOtelcolDownload))
 	}
 
 	// A `.sha256` file is the release's digest of the archive, not the archive: its own digest is what the wrong
@@ -224,6 +233,11 @@ func TestVMToolsPinCheckCatchesTheRegressions(t *testing.T) {
 			want:   "`.sha256`",
 		},
 		{
+			name:   "a-download-that-writes-another-file-than-the-archive",
+			mutate: statementsWritingAnotherFile,
+			want:   "the file and the base that fetch the archive",
+		},
+		{
 			name:   "a-check-that-records-no-failed",
 			mutate: statementsWithoutTheFailedFlag,
 			want:   "sets no failed=1",
@@ -295,6 +309,26 @@ func statementsDownloadingTheSha256File(t *testing.T, statements []string) []str
 
 	mutated := slices.Clone(statements)
 	mutated[name] = `name="otelcol-contrib_${otelcol_version#v}_linux_${arch}.tar.gz.sha256"`
+
+	return mutated
+}
+
+// statementsWritingAnotherFile makes the archive's download write `${dir}/asset` instead of the archive named by
+// `${dir}/${name}`: the file the job then verifies and hashes is not the one it fetched under that name, so the
+// download the pin check relies on is broken without any `.sha256` file being named.
+func statementsWritingAnotherFile(t *testing.T, statements []string) []string {
+	t.Helper()
+
+	download := slices.IndexFunc(statements, func(s string) bool {
+		return strings.Contains(s, vmToolsOtelcolDownload)
+	})
+	if download < 0 {
+		t.Fatalf("the %s job holds no download `%s`, so there is none to write another file: %v",
+			vmToolsPinsJob, vmToolsOtelcolDownload, statements)
+	}
+
+	mutated := slices.Clone(statements)
+	mutated[download] = strings.Replace(mutated[download], `-o "${dir}/${name}"`, `-o "${dir}/asset"`, 1)
 
 	return mutated
 }
