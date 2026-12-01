@@ -314,6 +314,12 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git -c ALIAS.p=push p",
 		"git -c Alias.p='!git push origin HEAD' p",
 		"git --config-env=ALIAS.p=V p",
+		// The section's case alone, with no `push` in a value (the audit's A3 on round 4b): the row above is refused
+		// through the `push` its quoted value spells, so these pin the case of the section itself - a title-case
+		// section and a mixed-case one, each with a plain value, and the `--config-env` spelling of it.
+		"git -c Alias.p=push p",
+		"git -c aLiAs.p=push p",
+		"git --config-env=Alias.p=V p",
 		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
 		`GIT_CONFIG_PARAMETERS="'alias.p=push'" git p`,
 		// `git branch` with its options in front of the branch (the audit's L1): the list reads one word after
@@ -357,6 +363,18 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh project field-create 1",
 		"gh project link 1",
 		"gh project close 1",
+		// `gh project`'s and the repository's other writes (the audit's A4 on round 4b): a project's items are
+		// unlinked, deleted, edited and archived, its fields deleted, the project copied and marked as a template,
+		// and a deploy key deleted - each rewrites a project or the repository the review reports on, as the rows
+		// above do, and each is the write whose `list` and `-list` reads are allowed below.
+		"gh project unlink 1",
+		"gh project item-delete 1 --id x",
+		"gh project item-edit --id x",
+		"gh project item-archive 1 --id x",
+		"gh project field-delete --id x",
+		"gh project copy 1",
+		"gh project mark-template 1",
+		"gh repo deploy-key delete 1",
 	}
 
 	for _, command := range cases {
@@ -458,12 +476,27 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"git branch --show-current",
 		"git branch -r",
 		"git branch --contains HEAD",
+		// The other listings of the same command (the audit's A2 on round 4b): the branches merged into one and the
+		// ones that are not, those a commit points at, the order a sort asks for, a `--format` the review prints and a
+		// pattern list - each only lists, and a review names the branch it reviews through them.
+		"git branch --merged main",
+		"git branch --no-merged main",
+		"git branch --points-at HEAD",
+		"git branch --sort=-committerdate",
+		"git branch --format='%(refname)'",
+		"git branch --list 'fix/*'",
 		"gh project list",
 		"gh project view 1",
 		"gh ssh-key list",
 		"gh release view v1",
 		"gh label list",
 		"git -c color.ui=never log",
+		// The `-list` reads of the writes the table above now holds (the audit's A4 on round 4b): a project's items
+		// and fields, the repository's deploy keys and its autolinks - each prints what it reads and writes nothing.
+		"gh project item-list 1",
+		"gh project field-list 1",
+		"gh repo deploy-key list",
+		"gh repo autolink list",
 	}
 
 	for _, command := range cases {

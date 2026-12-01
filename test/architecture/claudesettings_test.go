@@ -1004,6 +1004,15 @@ func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 			command: `op`,
 			want:    true,
 		},
+		// The star the count applies to is the wildcard's alone (the audit's A1 on round 4b): the CLI swaps an
+		// escaped `\*` for a placeholder before it splits the content on `*`, so an escaped star does not count and
+		// the single wildcard of `a\* *` still reads its space as space-or-end.
+		{
+			name:    "an escaped star does not count against the one star of a final space and wildcard",
+			content: `a\* *`,
+			command: `a*`,
+			want:    true,
+		},
 		// The CLI reads every tab, and every run of two or more spaces or tabs, as one space, in the rule and in
 		// the command: a tab rule of issue #754 is the same rule as its space-written sibling, and the file's
 		// `Bash(*systemctl*\tpreset*)` reaches a command separated by a space (the audit's M1 on issue #777).
@@ -1114,10 +1123,19 @@ func claudeBashRuleMatches(content, command string) bool {
 	}
 
 	// The space of a final ` *` is a space or the end of the command, and the CLI rewrites it that way only when the
-	// content holds exactly one `*`: it splits the content on `*` and reads the space beside it as space-or-end
-	// where that split gives two parts, so a rule with a star in front of the space keeps needing the space (the
+	// content holds exactly one wildcard: it swaps an escaped `\*` for a placeholder and then splits the content on
+	// `*`, reading the space beside it as space-or-end where that split gives two parts, so an escaped star does not
+	// count (the audit's A1 on round 4b) and a rule with a star in front of the space keeps needing the space (the
 	// audit's L5 on issue #777).
-	if strings.Count(string(unescaped), "*") == 1 {
+	stars := 0
+
+	for _, element := range elements {
+		if element.star {
+			stars++
+		}
+	}
+
+	if stars == 1 {
 		if n := len(elements); n >= 2 && elements[n-1].star && !elements[n-2].star && elements[n-2].value == ' ' {
 			elements[n-2].spaceOrEnd = true
 		}
