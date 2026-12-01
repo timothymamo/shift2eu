@@ -425,9 +425,9 @@ func TestProjectClaudeSettingsDenyPrintingTheEnvironment(t *testing.T) {
 
 // TestProjectClaudeSettingsDenyNoWriteRule pins one rule-syntax decision across the whole deny list, whatever path it
 // names: Claude Code's file rules have no Write specifier, because an `Edit(<path>)` rule covers Edit and Write for
-// that path, so a `Write(<path>)` rule never matches. The CLI reports one at every start - "Deny rule
-// Write(<path>) never matches · use Edit(<path>)" - it denies nothing, and it reads as a refusal where the denial
-// rests on the Edit rule beside it. The paths keep their Edit rules in the two lists above (issue #793).
+// that path, so a `Write(<path>)` rule never matches and hence denies nothing: the CLI reports one at every start -
+// "Deny rule Write(<path>) never matches · use Edit(<path>)" - and it reads as a refusal where the denial rests on
+// the Edit rule beside it. The paths keep their Edit rules in the two lists above (issue #793).
 func TestProjectClaudeSettingsDenyNoWriteRule(t *testing.T) {
 	t.Parallel()
 
