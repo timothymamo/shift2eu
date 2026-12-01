@@ -553,8 +553,10 @@ const runGuard = 20 * time.Second
 // Expected is the mode the config asked for and whose Reported is one of the
 // CLI's known modes as it is, or the class of a report that names none: missing
 // (no init element before the first assistant element or the end, or one without
-// permissionMode), not a string, another mode, two init lines. The error never
-// quotes the element.
+// permissionMode), not a string, another mode, two init lines (two separate init
+// elements), a key named twice or in another case (type, subtype or
+// permissionMode, in any element: issues #599, #616). The error never quotes the
+// element.
 func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 	t.Parallel()
 
@@ -576,6 +578,12 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 	bareInit := func(body string) string {
 		return `{"type":"system","subtype":"init",` + body + `,"cwd":"` + initCanary + `"}` + "\n"
 	}
+
+	// keyFolding is the class of a report that names one of the keys the check
+	// reads twice or in another case, in any element: before the init element,
+	// in it itself, and after it (issues #599, #616). Two separate init elements
+	// are `two init lines`, and nothing else is.
+	const keyFolding = "a key named twice or in another case"
 
 	cases := []struct {
 		name string
@@ -679,22 +687,34 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 		{
 			name:         "the init element names permissionMode twice",
 			head:         bareInit(`"permissionMode":"default","permissionMode":"dontAsk"`),
-			wantReported: "two init lines",
+			wantReported: keyFolding,
 			wantStopped:  true,
 		},
 		{
 			name:         "the init element spells permissionMode in another case",
 			head:         bareInit(`"PermissionMode":"default"`),
-			wantReported: "two init lines",
+			wantReported: keyFolding,
 			wantStopped:  true,
 		},
 		{
-			// Issue #616: `two init lines` names a second init element only. An
-			// element after the init element that names one of the keys twice is a
-			// duplicate key, not a second init line, and is named as such.
+			// Issue #616: a key named twice or in another case is one class, in
+			// any element, and `two init lines` names two separate init elements
+			// only.
 			name:         "an element after the init element names type twice",
 			head:         initElement(`"default"`) + `{"type":"assistant","type":"assistant","message":{"content":[]}}` + "\n",
-			wantReported: "a key named twice",
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			name:         "an element after the init element spells type in another case",
+			head:         initElement(`"default"`) + `{"Type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			name:         "a system element before the init element names type twice",
+			head:         `{"type":"system","type":"system","subtype":"ui_invalidate"}` + "\n" + initElement(`"default"`),
+			wantReported: keyFolding,
 			wantStopped:  true,
 		},
 		{

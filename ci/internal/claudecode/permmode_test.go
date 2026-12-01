@@ -6,6 +6,7 @@
 package claudecode_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/timothymamo/shift2eu/ci/internal/claudecode"
@@ -108,6 +109,81 @@ func TestModeCheckRefusesAStreamThatEndsWithoutAnInitElement(t *testing.T) {
 
 			if err.Reported != tc.wantEnd {
 				t.Errorf("ModeCheck.Err().Reported = %q, want %q: the refusal names the class of a report that names no mode", err.Reported, tc.wantEnd)
+			}
+		})
+	}
+}
+
+// TestModeCheckStreamReadsALineOfExactlyTheLauncherCap pins the cap
+// ModeCheck.Stream reads a whole stream with (issue #616): it is the launcher's
+// own cap on a line of the CLI's stdout, on the line's bytes and without its
+// newline, so a line of exactly 4 MiB (maxCLIStdout, ci/internal/claudecode) is
+// read as any other and the init element after it still reports its mode. One
+// byte more is a cut line: before the init element it refuses the session as
+// one that reported no mode, and after it the line is skipped.
+func TestModeCheckStreamReadsALineOfExactlyTheLauncherCap(t *testing.T) {
+	t.Parallel()
+
+	// capLine is the launcher's cap on a line of the CLI's stdout
+	// (maxCLIStdout, ci/internal/claudecode), in bytes and without the newline.
+	const capLine = 4 << 20
+
+	// initElement is the CLI's system/init element reporting mode.
+	initElement := func(mode string) string {
+		return `{"type":"system","subtype":"init","permissionMode":` + mode + `,"cwd":"/w"}` + "\n"
+	}
+
+	cases := []struct {
+		name string
+		// stream is what ModeCheck.Stream reads: a line of the cap's size and
+		// the init element, one before the other.
+		stream string
+		// wantReported is the class Err names at the stream's end; "" wants no
+		// refusal.
+		wantReported string
+	}{
+		{
+			name:   "a line of exactly the cap comes before the init element",
+			stream: strings.Repeat("x", capLine) + "\n" + initElement(`"default"`),
+		},
+		{
+			name:         "a line one byte past the cap comes before the init element",
+			stream:       strings.Repeat("x", capLine+1) + "\n" + initElement(`"default"`),
+			wantReported: "missing",
+		},
+		{
+			name:   "a line one byte past the cap comes after the init element",
+			stream: initElement(`"default"`) + strings.Repeat("x", capLine+1) + "\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			check := claudecode.NewModeCheck("default")
+
+			refused := check.Stream([]byte(tc.stream))
+			err := check.Err()
+
+			if want := tc.wantReported != ""; refused != want {
+				t.Errorf("ModeCheck.Stream() = %t, want %t: only a line past the cap is cut", refused, want)
+			}
+
+			if tc.wantReported == "" {
+				if err != nil {
+					t.Fatalf("ModeCheck.Err() = %v, want nil: no line is cut - the line is at the cap, or it comes after the init element - so the init element reports the mode asked for", err)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("ModeCheck.Err() = nil, want a refusal naming %q: a line past the cap before the init element may be an element of the session's turn", tc.wantReported)
+			}
+
+			if err.Reported != tc.wantReported {
+				t.Errorf("ModeCheck.Err().Reported = %q, want %q: a line cut before the init element is a session that reported no mode", err.Reported, tc.wantReported)
 			}
 		})
 	}

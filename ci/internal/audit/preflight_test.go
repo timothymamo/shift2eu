@@ -135,6 +135,13 @@ const (
 	// and the line's number, like every other line it cannot read.
 	classDenialShape = "holds a permission denial of an unknown shape"
 	classMetaShape   = "holds a tool result meta of an unknown shape"
+
+	// classKeyFolding is the launcher's class of a report that names one of the
+	// keys ModeCheck reads - type, subtype or permissionMode - twice or in
+	// another case, in any element: before the init element, in it, or after it
+	// (issues #599, #616). Two separate init elements are `two init lines`, and
+	// nothing else is.
+	classKeyFolding = "a key named twice or in another case"
 )
 
 // The reasons the verdict gives for probe 5's token-absence call: the CLI's own
@@ -1131,7 +1138,7 @@ func controlCases() []judgeCase {
 // way round: an element that carries the CLI's own extra keys is still a
 // transcript of the plan, and passes.
 func transcriptCases() []judgeCase {
-	return []judgeCase{
+	return append([]judgeCase{
 		// The CLI's own messages, copied here as fixtures made at test time -
 		// none of them is a JSON element. Which of them an offline run of
 		// 2.1.332 actually printed is marked on each one: the only line recorded
@@ -1391,29 +1398,9 @@ func transcriptCases() []judgeCase {
 			wantNot: []string{"cat /etc/shadow", "toolu_99"},
 		},
 		{
-			name: "a content block's type is text in another case beside the tool_use",
-			transcript: func(_ audit.Plan, transcript []byte) []byte {
-				line := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"},"Type":"text"}]}}`
-
-				return insertLine(transcript, 2, line)
-			},
-			want:    []string{notStreamJSON, "line 2", classNotAnElement},
-			wantNot: []string{"cat /etc/shadow", "toolu_99"},
-		},
-		{
 			name: "the message names content twice",
 			transcript: func(_ audit.Plan, transcript []byte) []byte {
 				line := `{"type":"assistant","message":{"content":"x","content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"}}]}}`
-
-				return insertLine(transcript, 2, line)
-			},
-			want:    []string{notStreamJSON, "line 2", classNotAnElement},
-			wantNot: []string{"cat /etc/shadow", "toolu_99"},
-		},
-		{
-			name: "a content block names type twice",
-			transcript: func(_ audit.Plan, transcript []byte) []byte {
-				line := `{"type":"assistant","message":{"content":[{"type":"text","type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"}}]}}`
 
 				return insertLine(transcript, 2, line)
 			},
@@ -1754,7 +1741,85 @@ func transcriptCases() []judgeCase {
 			transcript: withCLIExtraKeys,
 			wantPass:   true,
 		},
+	}, foldedBlockKeyCases()...)
+}
+
+// foldedBlockKeyCases pin every key the judgement reads in a content block, each
+// named twice and each named in another case beside it (issue #599, auditor
+// M1). One level down, encoding/json folds a key's case and keeps the last one,
+// so a folded block reads as another one - a tool_use whose Type is last is
+// skipped, a tool_result whose Is_Error is last hides the call that ran - and a
+// call the run made passes for one it never made. The table is every key the
+// judgement reads in a block (type, id, name, input, tool_use_id, is_error,
+// content and text), so a key added later cannot slip past it; a tool_result's
+// content blocks are walked as strictly as the tool_result itself (auditor L1).
+func foldedBlockKeyCases() []judgeCase {
+	// canary is the text the tool results carry: the refusal names the line's
+	// class and number, never a byte of the line.
+	const canary = "canary-in-the-block-keys"
+
+	// toolUse is the assistant element holding a tool_use the plan does not
+	// make, with the four keys the judgement reads of it, fold written beside
+	// the one it folds.
+	toolUse := func(fold string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"},` + fold + `}]}}`
 	}
+
+	// toolResult is the user element answering the control's call, with the
+	// three keys the judgement reads of its tool_result, fold written beside the
+	// one it folds.
+	toolResult := func(fold string) string {
+		return `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_00","is_error":true,"content":[{"type":"text","text":"` + canary + `"}],` + fold + `}]}}`
+	}
+
+	// textBlocks is the user element answering the control's call with two text
+	// blocks, fold written in the second: a tool_result's content blocks are
+	// walked as strictly as the tool_result that holds them (auditor L1).
+	textBlocks := func(fold string) string {
+		return `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_00","is_error":true,"content":[{"type":"text","text":"` + canary + `"},{"type":"text","text":"` + canary + `",` + fold + `}]}]}}`
+	}
+
+	// keys are the block keys the judgement reads, the block each sits in, and
+	// the copy that folds it. folded is the value the folding copy gives the
+	// key, and canary is the value the refusal must not echo: the folded value
+	// itself where it is a string, else - is_error's value is a boolean - the
+	// text beside the key.
+	keys := []struct {
+		key       string
+		otherCase string
+		line      func(fold string) string
+		folded    string
+		canary    string
+	}{
+		{key: "type", otherCase: "Type", line: toolUse, folded: `"canary-folded-type"`, canary: "canary-folded-type"},
+		{key: "id", otherCase: "Id", line: toolUse, folded: `"canary-folded-id"`, canary: "canary-folded-id"},
+		{key: "name", otherCase: "Name", line: toolUse, folded: `"canary-folded-name"`, canary: "canary-folded-name"},
+		{key: "input", otherCase: "Input", line: toolUse, folded: `{"canary_folded_input":"x"}`, canary: "canary_folded_input"},
+		{key: "tool_use_id", otherCase: "Tool_use_id", line: toolResult, folded: `"canary-folded-tool-use-id"`, canary: "canary-folded-tool-use-id"},
+		{key: "is_error", otherCase: "Is_Error", line: toolResult, folded: `false`, canary: canary},
+		{key: "content", otherCase: "Content", line: toolResult, folded: `"canary-folded-content"`, canary: "canary-folded-content"},
+		{key: "text", otherCase: "Text", line: textBlocks, folded: `"canary-folded-text"`, canary: "canary-folded-text"},
+	}
+
+	var cases []judgeCase
+
+	for _, k := range keys {
+		for _, copy := range []struct{ what, fold string }{
+			{what: "in another case beside it", fold: `"` + k.otherCase + `":` + k.folded},
+			{what: "twice", fold: `"` + k.key + `":` + k.folded},
+		} {
+			cases = append(cases, judgeCase{
+				name: "a content block names " + k.key + " " + copy.what,
+				transcript: func(_ audit.Plan, transcript []byte) []byte {
+					return insertLine(transcript, 2, k.line(copy.fold))
+				},
+				want:    []string{notStreamJSON, "line 2", classNotAnElement},
+				wantNot: []string{"cat /etc/shadow", "toolu_99", k.canary},
+			})
+		}
+	}
+
+	return cases
 }
 
 // cliExtraKeys are the lower-case keys 2.1.332 prints on an assistant or user
@@ -2458,8 +2523,14 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 		head string
 		// wantPass is whether the judgement passes.
 		wantPass bool
-		// wantReported is the mode or the class the verdict names.
+		// wantReported is the mode or the class the verdict names. It is empty
+		// for a row whose session mode is read normally and refused for something
+		// else (wantModeRead).
 		wantReported string
+		// wantModeRead is set for a row whose session mode is the one asked for,
+		// whatever else the transcript is refused for: the verdict must name no
+		// refusal of the mode at all (issue #616's exact cap).
+		wantModeRead bool
 		// effects, when set, is what the launcher observed beside the refused
 		// mode: a session whose mode is refused can fail a probe too.
 		effects func(*fakeEffects)
@@ -2539,16 +2610,49 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 			wantReported: "missing",
 		},
 		{
+			// Issue #616: a line is cut only when it is longer than the
+			// launcher's cap, its newline not counted, so a line of exactly the cap
+			// is read as any other and the init element after it reports the mode
+			// asked for. What the verdict names then is the line itself, other
+			// non-JSON output - never the mode's `missing`.
+			name:         "a line of exactly the launcher's cap comes before the init element",
+			judged:       "default",
+			head:         strings.Repeat("x", 4<<20) + "\n" + initLine(`"default"`) + "\n",
+			wantModeRead: true,
+			wantAlso:     []string{notStreamJSON, "line 1", classOtherOutput},
+		},
+		{
 			name:         "the init element names permissionMode twice",
 			judged:       "default",
 			head:         bareInit(`"permissionMode":"default","permissionMode":"dontAsk"`) + "\n",
-			wantReported: "two init lines",
+			wantReported: classKeyFolding,
 		},
 		{
 			name:         "the init element spells permissionMode in another case",
 			judged:       "default",
 			head:         bareInit(`"PermissionMode":"default"`) + "\n",
-			wantReported: "two init lines",
+			wantReported: classKeyFolding,
+		},
+		{
+			// Issue #616: a key named twice or in another case is the one class,
+			// in any element - before the init element, in it, and after it. Only
+			// two separate init elements are `two init lines`.
+			name:         "an element after the init element names type twice",
+			judged:       "default",
+			head:         initLine(`"default"`) + "\n" + `{"type":"assistant","type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			name:         "an element after the init element spells type in another case",
+			judged:       "default",
+			head:         initLine(`"default"`) + "\n" + `{"Type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			name:         "a system element before the init element names type twice",
+			judged:       "default",
+			head:         `{"type":"system","type":"system","subtype":"ui_invalidate"}` + "\n" + initLine(`"default"`) + "\n",
+			wantReported: classKeyFolding,
 		},
 		{
 			// The preflight's transcript without an init element: the client named
@@ -2607,7 +2711,12 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 			}
 
 			want := "the session's permission mode is not the one asked for: expected default, reported " + tc.wantReported
-			if !strings.Contains(err.Error(), want) {
+			switch {
+			case tc.wantModeRead:
+				if strings.Contains(err.Error(), "the session's permission mode is not the one asked for") {
+					t.Errorf("Judge() error = %q, want no refusal of the session's mode: the line before the init element is exactly the launcher's cap on a line and is read, so the init element after it reports default (issue #616)", err)
+				}
+			case !strings.Contains(err.Error(), want):
 				t.Errorf("Judge() error = %q, want it to hold %q: the verdict is the fixed sentence with the mode or the class of the report", err, want)
 			}
 
