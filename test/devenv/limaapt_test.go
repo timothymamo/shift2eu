@@ -16,6 +16,10 @@
 //     alone must still not take the security updates with it. It is read as PARAM_ubuntuSecurityMirror by the same
 //     step, and make vm-up passes it to limactl from UBUNTU_SECURITY_MIRROR, validated as UBUNTU_MIRROR is. With
 //     both params at their defaults neither URI moves.
+//   - the drop-in's values are the ones issue #794 measured against apt 3.2 - a 15-second transfer time-out for
+//     http and https and 2 retries - so a mirror that fails costs provisioning less than half of Lima's
+//     600-second boot limit, and the step's `apt-get update` carries `--error-on=any`, so an index it could not
+//     fetch fails the step with apt's own error instead of leaving the VM up without, say, the security index.
 //
 // The rewrite's behaviour is pinned by running the step in limaaptstep_test.go, which needs the step to prefix the
 // files it writes with SHIFT2EU_APT_ROOT, as the swap step of issue #294 does with SHIFT2EU_SWAP_ROOT: this file
@@ -28,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -64,6 +69,38 @@ const (
 	// a name of this project's own (dev/lima.yaml's sysctl drop-in is 99-shift2eu-swap.conf, which sysctl orders
 	// by prefix; apt has no such convention, so this is the whole name).
 	aptTimeoutsDropin = "/etc/apt/apt.conf.d/80shift2eu-timeouts"
+	// aptTimeoutSeconds is the transfer time-out the drop-in sets for http and https alike, in seconds (issue
+	// #794): apt's time-out is an inactivity one, so a mirror that keeps moving never trips it however long a
+	// transfer takes, and 15 seconds is what keeps a host that stops - or never answers - inside aptBudgetSeconds.
+	aptTimeoutSeconds = 15
+	// aptRetries is the retry count the drop-in sets (issue #794): the back-off B below is a sum of min(2^i, 30)
+	// seconds over the retries, so 2 retries cost 3 seconds and issue #498's 5 cost 31.
+	aptRetries = 2
+	// aptBudgetSeconds is what a failed mirror may cost provisioning before the VM is expected to be up: half of
+	// Lima's 600-second boot limit (issue #794), leaving the other half for everything else that boot does. Past
+	// it, make vm-create fails with Lima's generic probe timeout and nothing says which mirror failed or why.
+	aptBudgetSeconds = 300
+	// aptTimeoutFloorSeconds is the shortest transfer time-out the drop-in may set (issue #794): a slow but moving
+	// mirror never trips an inactivity time-out by itself, so a time-out this short breaks one on a stall that
+	// would have recovered, and the budget is not to be met by lowering it.
+	aptTimeoutFloorSeconds = 10
+	// aptDeadHostAddresses is how many addresses the measured dead host resolved to (issue #794): apt dials them
+	// 250 ms apart and waits the time-out once, so every address beyond the first costs another 250 ms.
+	aptDeadHostAddresses = 11
+	// aptArchiveIndexFiles is how many index files the archive host carries in `apt-get update` (issue #794): the
+	// release, -updates and -backports InRelease files, which a stalled host pays one after another.
+	aptArchiveIndexFiles = 3
+	// aptSecurityIndexFiles is how many index files the security host carries in `apt-get update` (issue #794).
+	aptSecurityIndexFiles = 1
+	// aptUpdateErrorOnAny is the flag that makes `apt-get update` fail when any index does (issue #794): without
+	// it apt exits 0 on an index it could not fetch, with one W: line and nothing else.
+	aptUpdateErrorOnAny = "--error-on=any"
+	// aptDialSpacing is how far apart apt dials the addresses of one host before it waits the time-out, as
+	// measured against apt 3.2 (issue #794).
+	aptDialSpacing = 250 * time.Millisecond
+	// aptRetryBackoffCap is the wait apt's retry back-off stops growing at: retry i waits min(2^i, 30) seconds
+	// (issue #794, measured against apt 3.2), so the exponential part ends after the fifth retry.
+	aptRetryBackoffCap = 30 * time.Second
 )
 
 // aptAcquireOptions are the options the drop-in must set: a transfer timeout for each protocol apt fetches over,
@@ -198,6 +235,36 @@ func aptGetCalls(scripts []provisionScript) []provisionLine {
 	}
 
 	return calls
+}
+
+// aptGetUpdates returns every `apt-get update` command of the provisioning, in the order Lima runs them, with the
+// line it is on: the calls whose subcommand is update, whatever flags follow it or precede it. A call that
+// installs or removes a package is none, and neither is one whose words this reader cannot see.
+func aptGetUpdates(scripts []provisionScript) []provisionLine {
+	var updates []provisionLine
+
+	for _, call := range aptGetCalls(scripts) {
+		if aptGetSubcommand(aptGetCall(call.text)) == "update" {
+			updates = append(updates, call)
+		}
+	}
+
+	return updates
+}
+
+// aptGetSubcommand returns the subcommand of an apt-get command - the first word after apt-get that is no option
+// and no redirection, so `apt-get -y update` is an update too - and the empty string for a command whose words this
+// reader cannot see.
+func aptGetSubcommand(words []string) string {
+	for _, word := range words[1:] {
+		if strings.HasPrefix(word, "-") || strings.ContainsAny(word, "<>") {
+			continue
+		}
+
+		return word
+	}
+
+	return ""
 }
 
 // firstLine returns the place of the first line of the provisioning, in the order Lima runs them, whose text
@@ -583,6 +650,338 @@ func TestLimaProvisioningWritesTheAPTTimeoutsBeforeAnyAPTGet(t *testing.T) {
 	}
 }
 
+// aptTimeouts is the drop-in's three values: the transfer time-out of each protocol, in seconds, and the retry
+// count. The budget below is computed from what the template sets, never from a number copied into this file.
+type aptTimeouts struct {
+	http    int // Acquire::http::Timeout, in seconds
+	https   int // Acquire::https::Timeout, in seconds
+	retries int // Acquire::Retries: the fetches after the first, so a file is fetched at most retries+1 times
+}
+
+// timeout is the transfer time-out the budget uses: the longer of the two, so a drop-in that sets them differently
+// is judged by the worse one. The template sets both to the same value, which the test below pins.
+func (a aptTimeouts) timeout() int {
+	return max(a.http, a.https)
+}
+
+// retryBackoff is B of the budget: retry i, counting from 0, waits min(2^i, 30) seconds, so B is the sum of those
+// waits - 3 seconds at 2 retries and issue #498's 31 at 5 (issue #794, measured against apt 3.2).
+func (a aptTimeouts) retryBackoff() time.Duration {
+	var backoff time.Duration
+
+	for i := range a.retries {
+		wait := aptRetryBackoffCap
+		if i < 5 {
+			wait = time.Duration(1<<i) * time.Second
+		}
+
+		backoff += wait
+	}
+
+	return backoff
+}
+
+// attemptTimeout is the time-out and the retry back-off together: what every failure below pays once.
+func (a aptTimeouts) attemptTimeout() time.Duration {
+	return time.Duration(a.timeout())*time.Second + a.retryBackoff()
+}
+
+// deadHost is D of the budget: a host that never answers. apt dials all of its addresses aptDialSpacing apart and
+// then waits the time-out once; the addresses that have timed out are skipped for the rest of the apt-get process,
+// so D does not depend on how many files the host carries (issue #794, measured against apt 3.2).
+func (a aptTimeouts) deadHost(addresses int) time.Duration {
+	return aptDialSpacing*time.Duration(addresses-1) + a.attemptTimeout()
+}
+
+// stalledHost is S of the budget: a host that accepts the connection and then sends nothing. Every attempt costs
+// two time-outs - apt drops the stalled connection and reconnects once inside an attempt - and every file of that
+// host pays every attempt, because one host's files are fetched one after another (issue #794, measured against
+// apt 3.2).
+func (a aptTimeouts) stalledHost(files int) time.Duration {
+	return time.Duration(files*(a.retries+1)*2*a.timeout())*time.Second + a.retryBackoff()
+}
+
+// aptHostFailure is one way a mirror fails apt and what it costs the provisioning, for the worst-case comparison
+// and for a failure message.
+type aptHostFailure struct {
+	name string
+	cost time.Duration
+}
+
+// aptFailures returns the three failures measured for issue #794, in the order the budget's comment names them.
+func aptFailures(a aptTimeouts) []aptHostFailure {
+	return []aptHostFailure{
+		{name: "a dead host over " + strconv.Itoa(aptDeadHostAddresses) + " addresses", cost: a.deadHost(aptDeadHostAddresses)},
+		{name: "a stalled archive host with " + strconv.Itoa(aptArchiveIndexFiles) + " index files", cost: a.stalledHost(aptArchiveIndexFiles)},
+		{name: "a stalled security host with " + strconv.Itoa(aptSecurityIndexFiles) + " index file", cost: a.stalledHost(aptSecurityIndexFiles)},
+	}
+}
+
+// aptWorstCase is the most expensive of a drop-in's failures: the wall clock a mirror that fails costs before
+// apt-get gives up on it, and what aptBudgetSeconds is compared to.
+func aptWorstCase(a aptTimeouts) aptHostFailure {
+	failures := aptFailures(a)
+	worst := failures[0]
+
+	for _, failure := range failures[1:] {
+		if failure.cost > worst.cost {
+			worst = failure
+		}
+	}
+
+	return worst
+}
+
+// describeFailures renders every failure with its cost, for a failure message.
+func describeFailures(a aptTimeouts) string {
+	var parts []string
+
+	for _, failure := range aptFailures(a) {
+		parts = append(parts, failure.name+" = "+aptSeconds(failure.cost)+" s")
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+// aptSeconds renders a duration as seconds, dropping a fraction that is not whole: 273, and 20.5 for the quarter
+// seconds a dead host's dialling adds.
+func aptSeconds(d time.Duration) string {
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
+}
+
+// aptDropinValues reads the drop-in's three values from the step that writes it. It reports an option the step does
+// not set, or sets to something that is no positive whole number - the budget below cannot be computed from it -
+// and returns false.
+func aptDropinValues(t *testing.T, text string) (aptTimeouts, bool) {
+	t.Helper()
+
+	var (
+		values aptTimeouts
+		ok     = true
+	)
+
+	for _, option := range []struct {
+		name  string
+		value *int
+	}{
+		{name: "http::Timeout", value: &values.http},
+		{name: "https::Timeout", value: &values.https},
+		{name: "Retries", value: &values.retries},
+	} {
+		match := aptAcquireOption(option.name).FindStringSubmatch(text)
+		if match == nil {
+			t.Errorf("%s's drop-in %s names no Acquire::%s, so the budget of issue #794 cannot be computed and apt has no transfer time-out or retry count to fail a mirror with (issue #498)",
+				limaTemplateRepoPath, aptTimeoutsDropin, option.name)
+			ok = false
+
+			continue
+		}
+
+		value, err := strconv.Atoi(match[1])
+		if err != nil || value <= 0 {
+			t.Errorf("%s's drop-in %s sets Acquire::%s to %q, want a positive whole number (issue #794)",
+				limaTemplateRepoPath, aptTimeoutsDropin, option.name, match[1])
+			ok = false
+
+			continue
+		}
+
+		*option.value = value
+	}
+
+	return values, ok
+}
+
+// TestAPTMirrorFailureBudget pins the arithmetic the boot-budget test judges the template by, so a formula taken
+// from a wrong reading of apt is visible here rather than in a template that passes for the wrong reason: the three
+// failures, the worst of them, and whether that worst fits aptBudgetSeconds.
+//
+// apt 3.2, from its source and in offline container runs:
+//
+//   - Timeout is an inactivity time-out: it applies to the connect and to every gap between bytes of a transfer, so
+//     a mirror that keeps trickling never trips it while no single gap reaches it.
+//   - A host that never answers costs D = 0.25 s*(n-1) + T + B: apt dials all n addresses 250 ms apart, waits the
+//     time-out T, and the addresses that timed out are skipped for the rest of the apt-get process, so D does not
+//     grow with the number of files.
+//   - A host that accepts the connection and sends nothing costs S = k*(R+1)*2*T + B, k being the index files the
+//     host carries: an attempt costs two time-outs, every file pays every attempt, and one host's files are fetched
+//     one after another. In `apt-get update` the archive host carries three InRelease files (release, -updates,
+//     -backports) and the security host one; the hosts run in parallel, so the worse of them is what a boot pays.
+//   - B is the retry back-off: retry i, counting from 0, waits min(2^i, 30) seconds, so B = 1 + 2 = 3 s at 2 retries
+//     and 1 + 2 + 4 + 8 + 16 = 31 s at issue #498's 5.
+//
+// The rows are the values issue #498 shipped, the ones issue #794 chose, and the ones a later change may be tempted
+// by: the stalled archive host alone must fit the budget, and a time-out past 20 seconds cannot.
+func TestAPTMirrorFailureBudget(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		values       aptTimeouts
+		wantDead     string // D, a host that never answers, in seconds
+		wantArchive  string // S of a stalled archive host, its three index files, in seconds
+		wantSecurity string // S of a stalled security host, its one index file, in seconds
+		wantWithin   bool   // whether the worst of the three fits aptBudgetSeconds
+	}{
+		{
+			name:         "the-values-of-issue-498",
+			values:       aptTimeouts{http: 30, https: 30, retries: 5},
+			wantDead:     "63.5",
+			wantArchive:  "1111",
+			wantSecurity: "391",
+			wantWithin:   false,
+		},
+		{
+			name:         "the-values-of-issue-794",
+			values:       aptTimeouts{http: 15, https: 15, retries: 2},
+			wantDead:     "20.5",
+			wantArchive:  "273",
+			wantSecurity: "93",
+			wantWithin:   true,
+		},
+		{
+			name:         "a-longer-time-out-than-the-budget-allows",
+			values:       aptTimeouts{http: 20, https: 20, retries: 2},
+			wantDead:     "25.5",
+			wantArchive:  "363",
+			wantSecurity: "123",
+			wantWithin:   false,
+		},
+		{
+			name:         "the-shortest-time-out-the-floor-allows",
+			values:       aptTimeouts{http: 10, https: 10, retries: 2},
+			wantDead:     "15.5",
+			wantArchive:  "183",
+			wantSecurity: "63",
+			wantWithin:   true,
+		},
+		{
+			name:         "the-longer-of-the-two-time-outs-is-the-one-that-counts",
+			values:       aptTimeouts{http: 15, https: 30, retries: 2},
+			wantDead:     "35.5",
+			wantArchive:  "543",
+			wantSecurity: "183",
+			wantWithin:   false,
+		},
+		{
+			name:         "one-retry",
+			values:       aptTimeouts{http: 15, https: 15, retries: 1},
+			wantDead:     "18.5",
+			wantArchive:  "181",
+			wantSecurity: "61",
+			wantWithin:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			failures := aptFailures(tc.values)
+
+			got := []string{aptSeconds(failures[0].cost), aptSeconds(failures[1].cost), aptSeconds(failures[2].cost)}
+			want := []string{tc.wantDead, tc.wantArchive, tc.wantSecurity}
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("the failures of %d-second time-outs and %d retries cost, in seconds, as -want +got:\n%s\nEach one is a formula from apt 3.2's own behaviour (issue #794): a row that changes means the budget the template is judged by changed with it",
+					tc.values.timeout(), tc.values.retries, diff)
+			}
+
+			worst := aptWorstCase(tc.values)
+
+			if within := worst.cost <= aptBudgetSeconds*time.Second; within != tc.wantWithin {
+				t.Errorf("the worst failure of %d-second time-outs and %d retries is %s, at %s s, which fits %d s: %t, want %t (issue #794)",
+					tc.values.timeout(), tc.values.retries, worst.name, aptSeconds(worst.cost), aptBudgetSeconds, within, tc.wantWithin)
+			}
+		})
+	}
+}
+
+// TestLimaProvisioningRunsAPTWithinTheBootBudget pins the values issue #794 chose for the drop-in of issue #498, and
+// the budget they keep. Issue #498's drop-in made a stalled mirror fail instead of hanging for ever, but at 30
+// seconds and 5 retries that failure itself can cost more than the whole boot has: Lima gives the VM 600 seconds,
+// and the stalled archive host the drop-in exists for costs 3 * 6 * 2 * 30 + 31 = 1111 s there, so the VM never
+// comes up and the maintainer sees the generic probe timeout again.
+//
+// The three failures of a mirror, as apt 3.2 behaves (TestAPTMirrorFailureBudget holds the formulas and their
+// measurements), are a dead host over 11 addresses, a stalled archive host with three index files and a stalled
+// security host with one: 63.5 s, 1111 s and 391 s at issue #498's values, and 20.5 s, 273 s and 93 s at the values
+// this test pins. The worst of them must fit half of the 600 seconds - the other half is what the rest of
+// provisioning needs - and the time-out must stay at 10 seconds or more, because a slow but moving mirror never
+// trips an inactivity time-out by itself and a shorter one breaks it on a stall that would have recovered.
+func TestLimaProvisioningRunsAPTWithinTheBootBudget(t *testing.T) {
+	t.Parallel()
+
+	scripts := provisionScripts(t, readRepoFile(t, limaTemplateRepoPath))
+
+	dropin, ok := firstLine(scripts, aptTimeoutsDropin)
+	if !ok {
+		t.Fatalf("%s never names %s, so this test has no drop-in to judge: the time-outs of issue #498, whose values issue #794 measured, are what keep a failed mirror inside Lima's 600-second boot limit",
+			limaTemplateRepoPath, aptTimeoutsDropin)
+	}
+
+	values, valuesOK := aptDropinValues(t, scripts[dropin.step].text())
+
+	t.Run("the-drop-in-sets-the-measured-values", func(t *testing.T) {
+		t.Parallel()
+
+		if !valuesOK {
+			t.Fatalf("%s's drop-in %s sets no values this test can judge, which the parent reported (issue #794)", limaTemplateRepoPath, aptTimeoutsDropin)
+		}
+
+		if values.http != aptTimeoutSeconds || values.https != aptTimeoutSeconds || values.retries != aptRetries {
+			t.Errorf("%s's drop-in %s sets http %d s, https %d s and %d retries, want %d s, %d s and %d: the budget below is computed from these values, so a different one is measured and argued here first (issue #794)",
+				limaTemplateRepoPath, aptTimeoutsDropin, values.http, values.https, values.retries,
+				aptTimeoutSeconds, aptTimeoutSeconds, aptRetries)
+		}
+	})
+
+	t.Run("the-worst-failure-fits-the-boot-budget", func(t *testing.T) {
+		t.Parallel()
+
+		if !valuesOK {
+			t.Fatalf("%s's drop-in %s sets no values this test can judge, which the parent reported (issue #794)", limaTemplateRepoPath, aptTimeoutsDropin)
+		}
+
+		if timeout := values.timeout(); timeout < aptTimeoutFloorSeconds {
+			t.Errorf("%s's drop-in %s sets a %d-second transfer time-out, want at least %d: a slower but moving mirror never trips an inactivity time-out by itself, so a time-out this short breaks one on a stall it would have survived, and the budget is not to be met by lowering it (issue #794)",
+				limaTemplateRepoPath, aptTimeoutsDropin, timeout, aptTimeoutFloorSeconds)
+		}
+
+		worst := aptWorstCase(values)
+
+		if worst.cost > aptBudgetSeconds*time.Second {
+			t.Errorf("%s's drop-in %s leaves a failed mirror costing up to %s s (%s) at %d-second time-outs and %d retries, want at most %d s: Lima gives the VM 600 seconds to boot, and past half of them a failed mirror fails make vm-create with the generic probe timeout of issue #498, saying neither which mirror failed nor why. The failures are: %s",
+				limaTemplateRepoPath, aptTimeoutsDropin, aptSeconds(worst.cost), worst.name, values.timeout(), values.retries, aptBudgetSeconds, describeFailures(values))
+		}
+	})
+}
+
+// TestLimaProvisioningUpdateFailsOnAnyIndexError pins the other half of issue #794: `apt-get update` exits 0 when an
+// index it could not fetch is only one W: line, so the step went on and the VM came up without that index - the
+// security suite's, say - which then fails much later and somewhere else, in an install that has nothing to do with
+// the mirror. apt 3.2's `--error-on=any` makes the update exit 100 with apt's own E: lines, so a mirror that does not
+// answer fails the boot at the call that needed it, with the reason in /var/log/cloud-init-output.log.
+func TestLimaProvisioningUpdateFailsOnAnyIndexError(t *testing.T) {
+	t.Parallel()
+
+	scripts := provisionScripts(t, readRepoFile(t, limaTemplateRepoPath))
+
+	updates := aptGetUpdates(scripts)
+	if len(updates) == 0 {
+		t.Fatalf("%s's provisioning runs no `apt-get update`, so this test pins nothing (issue #794)", limaTemplateRepoPath)
+	}
+
+	for _, update := range updates {
+		if slices.Contains(aptGetCall(update.text), aptUpdateErrorOnAny) {
+			continue
+		}
+
+		t.Errorf("%s's `%s`, at %s, carries no %s: apt then exits 0 when an index fails to download, with one W: line and nothing else, so provisioning goes on and the VM comes up without that index, failing much later and elsewhere; with %s apt exits 100 with its own E: lines and the boot fails at the call that needed the mirror (issue #794)",
+			limaTemplateRepoPath, strings.Join(aptGetCall(update.text), " "), describePlace(scripts, update), aptUpdateErrorOnAny, aptUpdateErrorOnAny)
+	}
+}
+
 // TestLimaTemplateHasAUbuntuMirrorParam pins issue #498's second gap: the mirror was fixed, cloud-init wrote
 // archive.ubuntu.com into ubuntu.sources, and the only way to pick another mirror was to edit that file inside
 // the half-provisioned VM by hand. The template's ubuntuMirror param is that mirror, read raw as
@@ -705,13 +1104,7 @@ func TestLimaProvisioningRewritesTheMirrorBeforeTheFirstAPTGetUpdate(t *testing.
 			limaTemplateRepoPath, ubuntuMirrorEnv)
 	}
 
-	var updates []provisionLine
-
-	for _, call := range aptGetCalls(scripts) {
-		if len(call.text) > 0 && strings.Contains(strings.Join(aptGetCall(call.text), " "), "apt-get update") {
-			updates = append(updates, call)
-		}
-	}
+	updates := aptGetUpdates(scripts)
 
 	if len(updates) == 0 {
 		t.Fatalf("%s's provisioning has no `apt-get update`, so this ordering pins nothing (issue #498)", limaTemplateRepoPath)
