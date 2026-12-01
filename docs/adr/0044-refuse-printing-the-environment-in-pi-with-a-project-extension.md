@@ -1047,7 +1047,8 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
 - **What `reviewerReason` claims** (N5, R2). It now says the list refuses the git, gh and make commands it
   names, not every bash write, and that other bash writes (a redirect, `sed -i`, `cp`) are, like the edit and
   write tools, the prompt's rule to keep unmade; it names the dashed programs, the new verbs and the
-  abbreviated `git branch` options. It still names none of the open forms below: it says it misses spellings.
+  abbreviated `git branch` options. It names the plain shell writes below only to leave them to the prompt,
+  names no other open form, and says it misses spellings.
 - **Measured at the limit.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` and the
   new shapes, both lists, Node 26, one run at load average 2.6 on 8 CPUs: single quotes 52 ms, `&` 43 ms, `;`
   41 ms, `)` 40 ms, `(` 40 ms, `"` 37 ms, `""` 36 ms, `systemctl ` 34 ms, `systemctl ${` 34 ms, `|` 28 ms,
@@ -1056,7 +1057,10 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
   `cat ` 9 ms, `make ` 8 ms, `git -` 7 ms, `otelcol ` 5 ms, `git branch ` 4 ms, `x=` 4 ms, `git branch -- `
   4 ms, `git branch --no-` 3 ms, `git branch --merged ` 3 ms, `git branch --abbrev ` 3 ms,
   `git branch --merged main ` 3 ms, `gh repo -R o/r ` 2 ms: the slowest is about a twentieth of the 1000 ms
-  bound. No group repeat exceeds eight.
+  bound. No group repeat exceeds eight. The new shapes (`'/git-`, `git-`, `git -`, `git branch -- `,
+  `git branch --no-`, `git branch --merged `, `git branch --abbrev `, `git branch --merged main `,
+  `gh repo -R o/r `) were measured once, by hand: they are not inputs of the 32 KB cost test, so no test
+  fails if a later pattern makes one of them slow.
 - **Accepted false refusals, added** (R3 and this round). Reads that the verbs of round 4 refuse: `git bisect
   log`, `git bisect view`, `git maintenance --help`, `git maintenance reference`, and, from before round 4,
   `git tag -l` and `git stash list`. Reads that this round's verbs refuse: `git send-pack --dry-run`, `git
@@ -1072,7 +1076,13 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
   - a git alias from a file: `git -c include.path=<file>`, and `GIT_CONFIG_GLOBAL=` or `GIT_CONFIG_SYSTEM=`
     naming a file that defines an alias (each needs a file the reviewer writes);
   - git commands that write files into the working tree: `git format-patch`, `git diff --output=<file>`,
-    `git archive -o <file>`, `git bundle create`;
+    `git archive -o <file>`, `git bundle create`, and gh's `gh run download`;
+  - config removals and edits: `git config --unset`, `--unset-all`, `--remove-section`,
+    `--rename-section` and `--edit` or `-e` (the list refuses only a value set: `git config <name>
+    <value>`, `--add`, `--replace-all`);
+  - git commands that write `.git` outside the verbs: `git pack-refs`, `git commit-graph write`,
+    `git multi-pack-index write`, `git write-tree`, `git commit-tree`, `git hash-object -w`,
+    `git update-server-info`;
   - plain shell writes: a redirect, `sed -i`, `cp`, which `reviewerReason` leaves to the prompt;
   - gh: `gh agent-task create` (gh 2.106, preview) and `gh codespace stop|ssh|cp|rebuild`;
   - a program the reviewer writes and runs, as before.
@@ -1081,8 +1091,8 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
     `credential-cache--daemon`, so `git credential-store store|erase`, `git credential-cache exit` and
     `/usr/lib/git-core/git-credential-store erase` (through round 5's `-` alternative) are refused. Every
     use of a helper is refused, not only its writes: its one read, `get`, prints a stored credential, which
-    no review needs, and refusing the program whole is simpler than reading its action. This item leaves
-    the still-open list above.
+    no review needs, and refusing the program whole is simpler than reading its action. Round 5 missed
+    the helpers: they were neither refused nor on the open list above.
   - **The list-mode rows of round 5** (F1). The six `git branch --merged ... -D x`-style rows are refused
     by git itself too: `--merged`, `--no-merged`, `--contains`, `--points-at` and `--list` put
     `git branch` in list mode, where `-d`/`-D` print the usage and delete nothing. The rows stay. The form

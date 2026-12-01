@@ -3603,7 +3603,8 @@ working tree and the repository's configuration (`commit`, `push` (and `subtree`
 `replay`, `reset`, `switch`, `checkout` in every form,
 `restore`, `clean`, `add`, `rm`, `mv`, `apply`, `pull`, `tag`, `merge`, `rebase`, `stash`, `update-ref`,
 `symbolic-ref`, a branch create, move or delete (options before the name read too, abbreviated long options
-such as `--del` as well), a config write, a `git credential approve|reject` (and the non-commands `store|erase`), any
+such as `--del` as well), a config value set (`git config <name> <value>`, `--add`, `--replace-all`; the
+removals and edits are on ADR 0044's open list), a `git credential approve|reject` (and the non-commands `store|erase`), any
 use of git's credential helpers (`git credential-store`, `git credential-cache`), a `-c
 alias.*` in any case or a `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` assignment,
 `notes`, `replace`, `gc`, `reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`,
