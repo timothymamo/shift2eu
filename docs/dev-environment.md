@@ -518,7 +518,13 @@ injecting packages, but not from serving stale ones. Set it only when `security.
 reached, and once it can be again, recreate the VM without `UBUNTU_SECURITY_MIRROR` (`make vm-delete`, then
 `make vm-create`). Editing the security `URIs:` line of `ubuntu.sources` by hand does not last while the param
 is set: the next boot rewrites it to the mirror again. To keep the VM, first reset the param on the stopped
-instance (at its default the step rewrites no security URI, and puts none back either):
+instance (at its default the step rewrites no security URI, and puts none back either). `limactl edit`
+refuses a running instance, so stop it first:
+
+```bash
+# Mac, host clone
+make vm-stop
+```
 
 ```bash
 # Mac, host clone, once make vm-stop has returned and the VM is stopped
@@ -543,10 +549,32 @@ boot, idempotently, so the VM keeps the mirrors it was created with. `make vm-up
 that `UBUNTU_MIRROR` or `UBUNTU_SECURITY_MIRROR` was ignored. To change the mirror of an existing VM, recreate it
 (`make vm-delete`, then `make vm-create UBUNTU_MIRROR=...`). A hand edit of the `URIs:` lines does not last
 while a mirror param is set: the next boot rewrites them again, and fails if they name another host. To keep
-the VM instead, reset the param on the stopped instance first, as for `UBUNTU_SECURITY_MIRROR` above
-(`limactl edit --tty=false --set '.param.ubuntuMirror = "http://archive.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"`,
-then `make vm-up`), and then edit the `URIs:` lines of `/etc/apt/sources.list.d/ubuntu.sources` inside the VM
-by hand (`sudo`). If copying the rewrite back fails
+the VM instead, reset the param on the stopped instance first, as for `UBUNTU_SECURITY_MIRROR` above:
+
+```bash
+# Mac, host clone
+make vm-stop
+```
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuMirror = "http://archive.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+and then edit the `URIs:` lines of `/etc/apt/sources.list.d/ubuntu.sources` inside the VM by hand (`sudo`).
+
+If both `UBUNTU_MIRROR` and `UBUNTU_SECURITY_MIRROR` were set, reset both params on the stopped instance,
+one `limactl edit` call each, then run `make vm-up` once, and then edit both `URIs:` lines back by hand:
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuMirror = "http://archive.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+limactl edit --tty=false --set '.param.ubuntuSecurityMirror = "http://security.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+If copying the rewrite back fails
 halfway, the step fails, `ubuntu.sources` may be truncated, and the rewritten file stays beside it as
 `ubuntu.sources.shift2eu-new`; copy it over `ubuntu.sources` by hand.
 
