@@ -176,6 +176,11 @@ type aptCase struct {
 	// wantStderrURIs is the URIs line of the file the message must also print, when it is not empty: a mirror
 	// that cannot be set is a question of what the file does fetch from, so the message carries those lines.
 	wantStderrURIs string
+	// wantStderrMissing is the param, or those params, the failure message must name as the ones the file has no
+	// URI for - `ubuntuMirror`, `ubuntuSecurityMirror`, or both - when it is not empty. Both names appear in the
+	// parenthetical that explains the params whatever failed, so only this phrase says which mirror is the
+	// reason (issue #790).
+	wantStderrMissing string
 	// wantSources is what ubuntu.sources must hold after the run, ignored when wantAbsent.
 	wantSources string
 	// wantAbsent says the run must leave no ubuntu.sources, as it started with none.
@@ -421,7 +426,10 @@ var aptCases = []aptCase{
 		wantFailure:    true,
 		wantStderr:     "ubuntu.sources",
 		wantStderrURIs: "URIs: http://ports.ubuntu.com/ubuntu-ports",
-		wantSources:    aptSecurityStanza + "\n" + aptPortsStanza,
+		// Set, the security mirror is not the reason: the file's only URIs line is a ports one, so the archive
+		// mirror is the param the message must name.
+		wantStderrMissing: "ubuntuMirror",
+		wantSources:       aptSecurityStanza + "\n" + aptPortsStanza,
 	},
 	{
 		// The same the other way round: the maintainer set the security mirror, and the file holds no security
@@ -435,7 +443,24 @@ var aptCases = []aptCase{
 		wantFailure:    true,
 		wantStderr:     "ubuntu.sources",
 		wantStderrURIs: "URIs: http://archive.ubuntu.com/ubuntu/",
-		wantSources:    aptArchiveStanza,
+		// The default archive mirror is no reason the step could have failed for: the message must name the
+		// security mirror, the param the maintainer set and the file has no URI for.
+		wantStderrMissing: "ubuntuSecurityMirror",
+		wantSources:       aptArchiveStanza,
+	},
+	{
+		// Both mirrors set and the file holding neither's URIs - a ports file alone - is the run where one
+		// mirror's failure must not hide the other's: the mode=check output names both, so the message does,
+		// and neither mirror's silent rewrite of the other's stanza stands in for the one that found nothing.
+		name:              "a-ports-file-with-both-mirrors-set",
+		mirror:            aptMirrorNL,
+		securityMirror:    aptSecurityMirrorNL,
+		sources:           aptPortsStanza,
+		wantFailure:       true,
+		wantStderr:        "ubuntu.sources",
+		wantStderrURIs:    "URIs: http://ports.ubuntu.com/ubuntu-ports",
+		wantStderrMissing: "ubuntuMirror ubuntuSecurityMirror",
+		wantSources:       aptPortsStanza,
 	},
 	{
 		// Lima runs the step at every boot, so its own output is its next input: a file that already names the
@@ -844,6 +869,17 @@ func runAPTCase(t *testing.T, script string, tc aptCase) {
 		if tc.wantStderrURIs != "" && run == 1 && !strings.Contains(nonTraceLines(stderr), tc.wantStderrURIs) {
 			t.Errorf("%s: the failure message for %s does not print the file's URIs line %q, want the file's `URIs:` lines on standard error: they are what the maintainer compares with the mirror to see why it cannot be set:\n%s",
 				tc.name, tc.describeMirrors(), tc.wantStderrURIs, stderr)
+		}
+
+		// The message names the param the file has no URI for. Both names are in the parenthetical that explains
+		// the params whether that one failed or not, so this phrase is what says which mirror the run could not
+		// set - and, with both missing, that neither stands in for the other (issue #790).
+		if tc.wantStderrMissing != "" && run == 1 {
+			want := "has no URI for " + tc.wantStderrMissing + " to rewrite"
+			if !strings.Contains(nonTraceLines(stderr), want) {
+				t.Errorf("%s: the failure message for %s holds no %q, so it does not say which mirror the file has no URI for:\n%s",
+					tc.name, tc.describeMirrors(), want, stderr)
+			}
 		}
 	}
 
