@@ -53,7 +53,10 @@
 //     message and each content block once, token by token, and refuses one
 //     that names a key twice or names a key it reads in another case, which
 //     encoding/json would read case-insensitively, keeping the last: no
-//     transcript object is decoded with key folding (issue #599). Told the
+//     transcript object is decoded with key folding (issue #599). A tool_use
+//     block's input is refused the same way when it names a key twice
+//     exactly; its keys are not case-folded, since the CLI's JSON.parse reads
+//     them case-sensitively and a key in another case is another key. Told the
 //     launch's permission mode (default, which Claude Code 2.1.332 runs under
 //     the subprocess environment scrub, issue #592), it also reads the
 //     transcript's system/init element through the launcher's ModeCheck, its

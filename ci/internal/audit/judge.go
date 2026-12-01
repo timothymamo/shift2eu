@@ -668,7 +668,9 @@ func jsonString(raw json.RawMessage) (string, bool) {
 // tool_use it carries (issue #590, auditor L2). It reads every object of the
 // transcript the judgement reads keys of: an element's top level, a
 // tool_result_meta entry, a message and each content block (issue #599), so no
-// transcript object is decoded with key folding. The decoder's errors are
+// transcript object is decoded with key folding. Called with no names, as for
+// a tool_use's input, it refuses only a key named twice exactly and folds no
+// case: every key is another one. The decoder's errors are
 // never formatted: they can quote the line.
 func objectKeys(data []byte, names ...string) (map[string]json.RawMessage, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -926,6 +928,17 @@ func takeBlock(calls []madeCall, index map[string]int, n int, elementType string
 		}
 
 		index[b.ID] = len(calls)
+
+		// An input that names a key twice is refused as a line that is no
+		// element: decoded, it would keep the last copy, which need not be the
+		// one the tool read (issue #599). Its keys are compared exactly, never
+		// case-folded: the CLI's JSON.parse reads them case-sensitively, so a
+		// key in another case is another, unknown key.
+		if len(b.Input) > 0 && b.Input[0] == '{' {
+			if _, ok := objectKeys(b.Input); !ok {
+				return nil, notStreamJSON(n, classNotAnElement)
+			}
+		}
 
 		// An input that is no JSON object holds no field the plan expects, so
 		// the call matches no planned call's input.

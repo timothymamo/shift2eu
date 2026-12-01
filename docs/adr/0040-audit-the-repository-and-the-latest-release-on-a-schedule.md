@@ -2269,7 +2269,10 @@ of milestone 2), and the constraints PR 5 must keep:
   message and each content block, a `tool_result`'s text blocks included - with the same strict walk
   (the keys it reads, each refused when named twice or in another case, every other key skipped), and
   refuses such a line as a JSON value that is not an element: no transcript object is decoded with key
-  folding.
+  folding. A `tool_use` block's `input` that names a key twice is refused the same way, since decoding
+  it keeps the last copy (`"dangerouslyDisableSandbox":true` before `false` read as a call that kept
+  the sandbox); its keys are compared exactly and never case-folded, as the CLI's `JSON.parse` reads
+  them, so `DangerouslyDisableSandbox` is another, unknown key and does not refuse the line.
 - *Amended 2026-11-25 (issue #592), the model step's permission mode.* Issue #590 recorded as an open
   point that Claude Code 2.1.332 does not run the mode the launch asked for. What 2.1.332 does, read in
   its bundle and run against a local fake Messages API with a dummy token (no real token, no workflow):

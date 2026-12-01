@@ -3140,7 +3140,8 @@ The model job's errors that point here are titled `Audit model`. What each means
     or names `type` or `message` in another case (`TYPE`, `Message`), and a message or a content block
     that does so with a key the judge reads (`Content` beside `content`, `Type` beside `type`, issue
     #599): the judge refuses those, since Go's JSON decoder would read them case-insensitively and keep
-    the last. Report it as an issue with the line number and the CLI version
+    the last. It also covers a tool call whose `input` names a key twice (`dangerouslyDisableSandbox`
+    twice); an `input`'s keys are not case-folded, so a key in another case there is no refusal. Report it as an issue with the line number and the CLI version
     pinned in `.github/claude-code.yaml`; do not change the judge in the workflow. The same holds for
     each `preflight failed: the transcript at line <n> holds ...` refusal:
     - `holds a message of an unknown shape` (an assistant or user element the judge cannot read);
