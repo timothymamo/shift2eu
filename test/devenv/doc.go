@@ -27,8 +27,15 @@
 // with [lock-hashes], equal and reordered ones pass, and a missing argument or
 // file is a usage error. TestTofuDownloadHasTimeouts (tofudownload_test.go,
 // issue #434) runs dev/tofu.sh in a temporary tree with a fake curl first on
-// PATH and requires --connect-timeout and --max-time on every download. Both
-// read and write temporary files only: no tofu, no network.
+// PATH and requires --connect-timeout and --max-time on every download, and
+// TestInfraWorkflowCurlsHaveTimeouts requires both on every curl of the "Infra
+// tools" and "VM tools" workflows. Both read and write temporary files only:
+// no tofu, no network. TestVMToolsWorkflowChecksTheOtelcolPins and
+// TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
+// read the "VM tools" workflow's verify-pins job and pin that it downloads each
+// otelcol-contrib archive of the pinned release (never its .sha256 file),
+// verifies its keyless signature, checks its pin for both architectures and
+// exits what it recorded, against the job and mutated copies of it.
 //
 // The swap tests (limaswap_test.go) pin the template's swapSize param and run
 // its one system provision step that names PARAM_swapSize under bash, against
@@ -47,9 +54,9 @@
 // against a fake guest root (SHIFT2EU_APT_ROOT) with no root and nothing
 // faked, and pins the drop-in it writes and every rewrite of ubuntu.sources:
 // one URI or several on a URIs line, the security stanzas it leaves alone
-// unless the security mirror is set, the country mirrors it leaves alone, a
-// mirror that finds no URI to rewrite as a failure, the default mirrors as no
-// change, and a second run.
+// unless the security mirror is set, the country mirrors it leaves alone, each
+// set mirror that finds no URI of its own as a failure, the default mirrors as
+// no change, and a second run.
 //
 // TestLimaProbeNeverRunsTheGHWrapper (limaprobe_test.go, issue #479) reads the
 // template's readiness probe and pins that no command of it runs the gh
