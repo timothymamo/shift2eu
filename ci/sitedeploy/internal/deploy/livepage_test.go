@@ -17,6 +17,15 @@ import (
 // the built pages' footer must show.
 const builtVersion = "v0.13.0"
 
+// builtCommit and builtDate are the stamp the tagged build is given beside the
+// version, in the form release.yml's site job hands ci/sitebuild: the first 12
+// hex digits of the commit hash and the commit's date, RFC 3339 UTC. A release's
+// bundle is stamped with all three (PRD #584 milestone 2, ADR 0035).
+const (
+	builtCommit = "0123456789ab"
+	builtDate   = "2026-11-19T10:20:30Z"
+)
+
 // buildTimeout bounds one site build, so a builder that hangs fails the test
 // that needed it instead of go test's ten-minute default, which panics the
 // whole package.
@@ -110,7 +119,8 @@ func footerOf(page []byte) string {
 
 // buildSite runs ci/sitebuild and returns the directory of the bundle it wrote.
 // An empty version builds the site as a development build (no -version), as the
-// other tests' fixtures cannot show.
+// other tests' fixtures cannot show; a version is passed with the commit and the
+// date a release's site job stamps its bundle with (builtCommit, builtDate).
 func buildSite(t *testing.T, version string) string {
 	t.Helper()
 
@@ -124,7 +134,7 @@ func buildSite(t *testing.T, version string) string {
 
 	args := []string{"run", "./ci/sitebuild", "-out", out, "-archive", archive}
 	if version != "" {
-		args = append(args, "-version", version)
+		args = append(args, "-version", version, "-commit", builtCommit, "-date", builtDate)
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), buildTimeout)

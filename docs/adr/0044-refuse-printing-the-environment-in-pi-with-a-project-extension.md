@@ -13,6 +13,10 @@
   "Amendment: the tester loads no project extension and applies no trusted project setting")
 - Amended: 2026-11-28, the tester wrapper drops pi 1.7.0's `--agent-dir` as it drops `--session-dir`
   (issue #732; see "Amendment: the tester's agent directory is the one the wrapper checks")
+- Amended: 2026-11-30, the refusal and the wrapper cover two roles: the reviewer runs pi on DeepSeek through
+  the same installed wrapper, whose first argument names the role (issue #779; see "Amendment: the wrapper
+  serves the tester and the reviewer", and
+  [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md))
 
 ## Context
 
@@ -738,3 +742,17 @@ Consequences of this amendment:
 - Every pi bump rechecks pi's command line for a new flag that sets trust, the agent directory or the session
   directory, as this one did for 1.7.0.
 - After the merge the maintainer runs `make vm-pi-tester`.
+
+## Amendment: the wrapper serves the tester and the reviewer
+
+2026-11-30, issue #779, [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md).
+The reviewer role moved to pi on DeepSeek, so the refusal now covers two roles. Both start through the one
+installed wrapper, `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh`, whose first argument is the role word,
+`tester` or `reviewer`; any other first word, or none, exits 1 with a line naming both roles, before pi
+starts. The word is removed before the arguments are read and never reaches pi. Everything the amendments
+above decide for the tester (the allow-listed environment and its marker, the fail-closed checks of the
+installed refusal, `--no-approve --no-extensions`, the pinned session directory, the checked agent directory
+and the deck's extension) applies to the reviewer unchanged, and every limit they state holds for it too: it
+runs as the VM's one user, so the keys file and the App token file stay readable to it, guarded only by the
+deny patterns, and no GitHub token variable is in its environment. Pi asks no permission, so the reviewer's
+read-only remit lives in its prompt. After the merge the maintainer runs `make vm-pi-tester`.

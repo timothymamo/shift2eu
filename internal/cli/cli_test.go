@@ -522,6 +522,39 @@ func TestRunAssessRuntimeError(t *testing.T) {
 	}
 }
 
+// TestRunAssessPDFReportErrorFailsTheRun pins that a PDF report that cannot be
+// laid out fails the run instead of crashing it: the error pdfreport returns for
+// a recovered layout panic (PRD #584, decision 10) reaches the CLI as a reporter
+// error, so the run ends with exit code 1, one prefixed error line naming the
+// reason, and nothing on standard output. The comparison entry's failure is the
+// same path, pinned by TestRunAssessTargetListRuntimeError for every format.
+func TestRunAssessPDFReportErrorFailsTheRun(t *testing.T) {
+	t.Parallel()
+
+	const layoutError = "render pdf report: the layout drew below zero"
+
+	h := newHarness(t)
+	h.pdfReporter.err = errors.New(layoutError)
+
+	code, stdout, stderr := h.run(t.Context(), "assess", "--inventory", inventoryPath,
+		"--target", targetKey, "--format", pdfFormat)
+
+	if code != 1 {
+		t.Errorf("Run() = %d, want 1: a PDF the layout could not render is a failed run, never a crash", code)
+	}
+
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+
+	checkErrorLine(t, stderr)
+
+	if !strings.Contains(stderr, layoutError) {
+		t.Errorf("stderr = %q, want it to carry the layout's error %q, so the user reads why the PDF was not written",
+			stderr, layoutError)
+	}
+}
+
 // TestRunAssessErrorLineEscapes pins that each character a terminal or a log
 // reader would act on rather than show reaches the error line escaped, on the
 // one line, as strconv spells it.

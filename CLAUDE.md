@@ -23,7 +23,8 @@ resources, and scopes a target to one region with `--region` (PRD #190, ADRs 002
 `search.opensearch` and `messaging.kafka` (PRD #571, ADR 0047), both in `prds/done/`, and `network.dns`, served by
 global offerings bound to no region (PRD #581, ADR 0048, open until its OVHcloud milestone). The HTTP
 API (PRD #103) is retired (ADR 0037). A WebAssembly module,
-`cmd/shift2eu-web` (ADR 0035), runs the same assessment in the browser and renders it as HTML. The site's
+`cmd/shift2eu-web` (ADR 0035), runs the same assessment in the browser and renders it as HTML; the site offers the report as one
+download, the PDF `--format pdf` writes, made in the browser (PRD #584 milestone 2). The site's
 pages (`site/`) load it under a strict Content Security Policy, and `make site` (`ci/sitebuild`) assembles
 them into a reproducible bundle that a headless-browser smoke test (`test/browser`, `make test-browser`)
 drives (ADR 0036); the release builds, smoke-tests, attests and publishes the bundle, deploys it behind
@@ -188,18 +189,21 @@ defined in `.dot-agent-deck.toml`: **orchestrator**, **coder**, **tester**, **re
 | orchestrator | Claude Code, Opus | `start-work`, `prd-create` |
 | tester | pi, DeepSeek V4.1 Flash | `go-tdd` |
 | coder | Claude Code, Opus | `go-implement`, `add-cloud-provider`, `adr` |
-| reviewer | Claude Code, Opus | `review-change` |
+| reviewer | pi, DeepSeek V4.1 Flash | `review-change` |
 | auditor | Claude Code, Opus | `security-audit` |
-| releaser | Claude Code, Sonnet | `pr-create`, `release-tag` |
+| releaser | Claude Code, Haiku | `pr-create`, `release-tag` |
 
-Tests and implementation come from different model families on purpose (`docs/adr/0003-...`).
-Skills live only in `.claude/skills`: Claude Code finds them there, and the tester's pi loads them by
+Tests and implementation come from different model families on purpose (`docs/adr/0003-...`). The reviewer
+shares the tester's family (ADR 0054), so a test-only round also goes to the auditor, the one Opus check
+before the maintainer; the GitHub AI reviewer runs Claude Sonnet 5.5 (ADR 0033).
+Skills live only in `.claude/skills`: Claude Code finds them there, and the tester's and reviewer's pi loads them by
 `--skill` (its wrapper starts pi with `--no-approve --no-extensions`, issue #702; `.pi/settings.json` names
 them only for a pi run by hand with `--approve`). Keep skills agent-neutral: refer to files and shell
 commands, never to one agent's built-in tools. Rule 3 has a second layer in both agents: the deny rules of
 `.claude/settings.json`, and in pi the installed copy of `.pi/extensions/deny-env-printing.ts`, which
-refuses the commands `.pi/deny-env-printing.json` lists (ADR 0044). The tester starts through
-`/usr/local/lib/shift2eu/pi-tester/pi-tester.sh`, a root-owned copy of `dev/pi-tester.sh` and of the
+refuses the commands `.pi/deny-env-printing.json` lists (ADR 0044). The tester and the reviewer start through
+`/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with their role word first (`tester` or `reviewer`; any other
+word stops it, issue #779), one root-owned copy of `dev/pi-tester.sh` and of the
 refusal's two files that `dev/lima.yaml` installs (issue #692), which does not use the unit folder's copies
 for its checks or for `--extension` and names them in one line. The wrapper starts pi with `--no-approve
 --no-extensions` (issue #702), so pi applies no trust-gated project setting (it still reads
@@ -207,8 +211,8 @@ for its checks or for `--extension` and names them in one line. The wrapper star
 and the deck's extension by `--extension`; it drops an `--approve` or `-a` with one line, keeps the other
 agents' keys out of pi's environment (and, with its marker, out of login shells) and refuses to start pi
 unless node loads the installed extension (issue #662). After a merge that changes
-any of the three files the maintainer runs `make vm-pi-tester` (or rebuilds the VM); agents never do. It
-still runs as the same user, so the keys file and the App token file stay readable to it, guarded only by
+any of the three files the maintainer runs `make vm-pi-tester` (or rebuilds the VM); agents never do. Both
+roles still run as the same user, so the keys file and the App token file stay readable to them, guarded only by
 the deny patterns.
 
 Workers start with no memory of earlier tasks: everything needed is in the task text, the PRD, this file

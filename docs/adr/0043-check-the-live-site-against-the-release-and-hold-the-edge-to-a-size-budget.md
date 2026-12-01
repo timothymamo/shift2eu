@@ -354,3 +354,30 @@ unchanged. This amendment adds a subcommand, a rule and a workflow.
   test holds a fixture that is the file byte for byte. Every `run:` is compared exactly, and none may
   hold a `${{ }}` expression: the runner pastes its value into the script as code, so every value a
   step needs, the anchor included, reaches it through `env:`.
+
+## Amendment: the module after the PDF download (PRD #584 milestone 2)
+
+*Amended 2026-11-28 (PRD #584 milestone 2):* the module now carries the PDF reporter, `pdfreport`, and no
+longer the Markdown and JSON reporters (ADR 0035's amendment of 2026-11-28). The budgets and their tests
+are unchanged: `TestWebModuleStaysWithinTheSizeBudget` and the live check's 3 MiB transferred and 11 MiB
+decoded limits. Measured with Go 1.27.4 on linux/arm64, by the method of *The module script at this
+commit* (the raw module and the module script file of `bin/site` after `make site`, and that file
+gzip-compressed at Go's default level), before the switch (main at `48b1ffd5`, which holds PR #726, PRD
+#584 milestone 1b) and after it (the milestone's head after its merge of main, `3a0fc0f9`), each in a clean
+tree. The milestone's last merge of main is of `d945331b`; `48b1ffd5` adds only documentation to it, so
+both build the same module. The raw module is built as ADR 0035's test builds it (`go build -trimpath`,
+with Go's VCS stamp, which `make site`'s `-buildvcs=false` build leaves out; it adds about 160 bytes, 161
+before and 163 after):
+
+| | Before | After |
+|---|---|---|
+| Raw module (ADR 0035's test) | 6,768,202 | 6,973,590 |
+| Module script file in `bin/site` (`module.<h>.js`) | 9,024,088 (8.61 MiB, 78% of 11 MiB) | 9,297,936 (8.87 MiB, 81% of 11 MiB) |
+| Gzip-compressed at Go's default level | 2,531,125 (2.41 MiB, 80% of 3 MiB) | 2,612,084 (2.49 MiB, 83% of 3 MiB) |
+
+The gzip-compressed script grows by 80,959 bytes (79.1 KiB), under the 128 KiB above which PRD #584 raises
+the growth with the maintainer. It is above the PRD's estimate (below 64 KiB gzip-compressed and below
+200 KiB decoded): the raw module grows by 205,388 bytes (200.6 KiB) and the file by 273,848 bytes
+(267.4 KiB), a third more than the module's growth, the base64 encoding. Both budgets keep their headroom
+(2.13 MiB decoded, 0.51 MiB gzip-compressed). Above the budgets TinyGo is still the next step (ADR 0035).
+The maintainer accepted the raw growth above the 200 KiB estimate on 2026-11-30 (PRD #584, decision 18).

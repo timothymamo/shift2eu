@@ -165,15 +165,16 @@ func networkAttemptsExpression(localOrigin, otherOrigin, moduleURL string) strin
 })()`, jsString(localOrigin), jsString(otherOrigin), jsString(moduleURL))
 }
 
-// remoteLog records the responses the browser's DevTools reports. A request the
-// CSP refuses never gets one, so the log is what the browser's network stack
-// actually fetched.
+// remoteLog records the URLs of one kind of network event the browser's
+// DevTools reports: the responses the browser received (network.ResponseReceived)
+// or the requests the page issued (network.RequestWillBeSent). It is what the
+// browser's network stack actually did, never what the page says about it.
 type remoteLog struct {
 	mu   sync.Mutex
 	urls []string
 }
 
-// add records one response URL.
+// add records one URL.
 func (l *remoteLog) add(url string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -187,6 +188,56 @@ func (l *remoteLog) snapshot() []string {
 	defer l.mu.Unlock()
 
 	return slices.Clone(l.urls)
+}
+
+// settle waits until no URL has arrived for a few polls, so a request the browser
+// reports while the test is reading is not missed. It waits on the count the
+// browser reports, never on a fixed time.
+func (l *remoteLog) settle() {
+	stable := 0
+	last := -1
+
+	for attempt := 0; attempt < 100 && stable < 3; attempt++ {
+		l.mu.Lock()
+		count := len(l.urls)
+		l.mu.Unlock()
+
+		if count == last {
+			stable++
+		} else {
+			stable = 0
+			last = count
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// watchRequests subscribes the requests the page issues and returns their log.
+// A request is what the page attempted, which is the observation an emulated
+// offline network still leaves: the conditions drop the request, so no response
+// ever arrives and the origin answers nothing.
+func watchRequests(t *testing.T, ctx context.Context) *remoteLog {
+	t.Helper()
+
+	log := &remoteLog{}
+	requests := chromedp.Events(ctx, network.RequestWillBeSent)
+
+	go func() {
+		for event, err := range requests {
+			if err != nil {
+				return
+			}
+
+			log.add(event.Request.URL)
+		}
+	}()
+
+	if _, err := chromedp.Call(ctx, network.Enable, network.EnableParams{}); err != nil {
+		t.Fatalf("enable the Network domain: %v", err)
+	}
+
+	return log
 }
 
 // sameURL reports whether the blocked URI the policy named is the URL the

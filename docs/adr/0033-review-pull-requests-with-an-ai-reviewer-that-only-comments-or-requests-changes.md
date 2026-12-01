@@ -6,7 +6,8 @@
   the skipped outcome, and the answer format's empty `findings`), 2026-11-20. Amended by issues #374,
   #375 and #388 (constant error classes, and the skipped split review's summary of the parts that
   answered), 2026-11-20. Amended by issue #276 (the Claude Code pin check), 2026-11-21. Amended by
-  issue #452 (the Claude Code pin check runs on every pull request, so it can be required), 2026-11-21
+  issue #452 (the Claude Code pin check runs on every pull request, so it can be required), 2026-11-21.
+  Amended by issue #779 (the model is Claude Sonnet 5.5, see *The model*), 2026-11-30
 - Date: 2026-11-18
 
 ## Context
@@ -48,7 +49,7 @@ diff limit and the cost below are this ADR's.
 
 **A small Go program in this module, `ci/aireview`, run by a `pull_request_target` workflow in the
 `ai-review` environment, reads the pull request through the GitHub API as data, sends it with `main`'s
-`CLAUDE.md` and two review skills to Claude Opus 5.5 with no tools, through one run of the Claude Code
+`CLAUDE.md` and two review skills to Claude Sonnet 5.5 (Opus 5.5 until 2026-11-30, see *The model*) with no tools, through one run of the Claude Code
 CLI on the maintainer's subscription, decides the review's event itself
 from the structured findings, and posts one review with a token minted for the reviewer App. It posts
 `COMMENT` or `REQUEST_CHANGES`, nothing else, and stays at `COMMENT` until the maintainer turns change
@@ -56,8 +57,15 @@ requests on.**
 
 ### The model
 
-- **Claude Opus 5.5**, model ID `claude-opus-5-5`, asked through **one run of the Claude Code CLI**,
-  `claude -p`, on the maintainer's Claude subscription. One run per review, every tool off.
+- **Claude Sonnet 5.5**, model ID `claude-sonnet-5-5` (`review.Model`), asked through **one run of the
+  Claude Code CLI**, `claude -p`, on the maintainer's Claude subscription. One run per review, every tool off.
+- *Amended 2026-11-30 (issue #779,
+  [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)):*
+  the model was Claude Opus 5.5 (`claude-opus-5-5`) until then. The maintainer moved it to Sonnet 5.5 as one
+  more model choice among the agents': the review is advice the maintainer weighs, the in-unit auditor stays
+  on Opus, and Sonnet spends less of the subscription's usage limits that the agents, this reviewer and the
+  scheduled audit share. The workflow runs the reviewer's code from `main`, so the switch takes effect at
+  the merge.
 - It authenticates with `CLAUDE_CODE_OAUTH_TOKEN`, a long-lived subscription token the maintainer makes
   with `claude setup-token` on their own machine, never in the VM. It is a secret of the `ai-review`
   environment, and of nothing else. It lasts about a year; an authentication error in a failing check is
@@ -79,7 +87,7 @@ the poster and the dismissal) is unchanged.
 one model turn, and turns the rest off:
 
 ```text
-claude -p --model claude-opus-5-5 --output-format json --safe-mode --tools ""
+claude -p --model claude-sonnet-5-5 --output-format json --safe-mode --tools ""
   --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence
   --system-prompt-file <file>
 ```
@@ -323,8 +331,8 @@ Assumptions (the prices are for comparison only, what the same usage would cost 
 
 | Assumption | Value |
 |---|---|
-| Price, input, for comparison | $4 per million tokens (Opus 5.5) |
-| Price, output, for comparison | $20 per million tokens (Opus 5.5) |
+| Price, input, for comparison | $4 per million tokens (priced at Opus 5.5, the model until issue #779) |
+| Price, output, for comparison | $20 per million tokens (priced at Opus 5.5, the model until issue #779) |
 | Pull requests opened per day | 14 (143 squash merges on `main` from 2026-11-09 to 2026-11-18) |
 | Reviews per pull request | 3 (opened, and two pushes after the unit's review rounds) |
 | Typical diff | 75 KB, about 25,000 tokens |

@@ -1381,7 +1381,9 @@ test of ours (Decision 3's reason).
   `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` and the `Env` entries: nothing is inherited.
   `--mcp-config {"mcpServers":{}}` is new for both callers; the reviewer's launch gains it with the
   audit's fields, in the pull request that adds them, and its test then pins it.
-- **What stays the reviewer's.** `review.Model` (`claude-opus-5-5`), `review.NewClaudeCLI(path, token,
+- **What stays the reviewer's.** `review.Model` (`claude-opus-5-5` then; `claude-sonnet-5-5` since issue #779,
+  2026-11-30, [ADR 0054](0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)),
+  `review.NewClaudeCLI(path, token,
   timeout)`, which is `claudecode.New` with that model and every other field at its zero value (no
   tools, safe mode, replaced system prompt, fresh directories, `json`), the `Asker` interface, the
   prompt's text and everything after the answer. `review.ErrModel` is `claudecode.ErrModel`, so its
@@ -3139,6 +3141,23 @@ which the container is killed and removed.
   separator U+2028, a space at both ends, an overlong name, path separators, a `</script>` name) fail
   with `analysis.ErrInvalidReportMeta` in every single-target and comparison run before any report byte
   is written or the inventory is read.
+  *Amended 2026-11-28 (PRD #584 milestone 2):* each file, committed or generated, also runs with
+  `--format pdf`: the step's loop runs `markdown`, `json` and `pdf` for every path of the corpus, the
+  run named `<file>.pdf`, with the same container, limits and timeouts, and `test/architecture`'s pins
+  of the step text and the corpus (`auditworkflow.go` and its tests, `auditcorpus_test.go`) say so. The
+  `security-audit-run` skill reads the PDF runs exactly as the Markdown ones, by their `.exit`, `.stderr`
+  and `.state` files. Row 13 audits the latest release, which may not ship `--format pdf` yet, so the
+  skill reads a refused PDF run as "PDF not covered by this release", one limit and no finding, only when
+  both hold: the run is a usage error (exit 2) with the CLI's message `unknown format "pdf"`, and the
+  release under audit predates the first release that ships the format, told from the version the
+  image's `shift2eu version` prints; until the `release-tag` review of that first release files an issue
+  naming its version, every release predates it. Any other refusal of `--format pdf` is a finding. **The
+  step time.** Before, the step took about 9 seconds for 64 runs (32 paths, Markdown and JSON; run
+  45844850567, 2026-11-26). With the corpus at 37 paths and three formats, it makes 111 runs, estimated
+  at about 14 to 16 seconds. That leaves the loop's budget, no run started after 720 seconds of the step,
+  with ample headroom, so the budget is kept and the PDF runs over the whole corpus, not a subset. The
+  measured step time after the change is stated in milestone 2's pull request, from a manual dispatch
+  of the audit or its first scheduled run with the PDF runs.
 - **Row 14, fuzzing.** The targets are found by reading the tracked `*_test.go` files outside `testdata`
   as text, by their signature alone (`^func Fuzz[A-Z0-9_][A-Za-z0-9_]*\(f \*testing\.F\)`, so a helper
   such as `Fuzzy` is none): nothing is built or run to list them. A target whose package or name has

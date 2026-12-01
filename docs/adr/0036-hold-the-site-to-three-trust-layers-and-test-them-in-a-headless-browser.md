@@ -365,3 +365,51 @@ who provides it, and for a page about the maintainer.
   `data:` URL, no SVG `<image>` and no reference outside the document; its only reference is its own
   `clip-path="url(#avatar-clip)"`. It is sized by a stylesheet class, since the policy allows no `style`
   attribute. The photo itself is not in the repository.
+
+## Amendment: one PDF download (PRD #584 milestone 2)
+
+*Amended 2026-11-28 (PRD #584, decided 2026-11-25):* the assessment page offers one download, the PDF
+report ([ADR 0049](0049-write-the-pdf-report-with-a-standard-library-writer.md)), in place of the
+Markdown and JSON downloads. The download keeps the one path Layer 1 allows; where this ADR names the
+`markdown` and `json` fields or the two buttons, read the following.
+
+- **One button, one blob, one file name.** The button `download-pdf`, labelled "Download PDF" and
+  disabled until an assessment has run, replaces `download-markdown` and `download-json`. The page script
+  makes one blob, `new Blob([result.pdf], { type: "application/pdf" })`, and passes it to the one
+  `download` function under the constant file name `shift2eu-report.pdf` (PRD #584, *Decided, as
+  recommended*, 1): a constant like the earlier `shift2eu-report.md`, since a name built from the target
+  or a date would carry catalog text into a file name and vary between runs.
+- **The glue's trust boundary.** `pdf` is the download's bytes, a `Uint8Array` (ADR 0035's amendment of
+  2026-11-28). The scan's download-field rule now allows `result.pdf` only as the one part of a Blob,
+  `new Blob([result.pdf], ...)`, never in the page. The retired names `markdown` and `json` are still held
+  to that Blob-only rule, so a reintroduced field could not reach the page unchecked. `error`, `kind` and
+  `html` keep their rules.
+- **Nothing else changes in Layer 1 or 2.** The banned names of the scan are unchanged: no new browser
+  API, no `window.open`, no navigation to the blob, no `<iframe>`, `<object>` or `<embed>` to preview the
+  PDF, no `click()` or `dispatchEvent` outside `download`, no computed property name, no storage. The
+  download function stays the one place `URL.createObjectURL`, `click()` and the `href` assignment
+  appear. Every page's Content Security Policy is unchanged: a `blob:` URL is same-document and sends
+  nothing, so `connect-src 'none'` and `default-src 'none'` need nothing new. The bundle's
+  reproducibility test and SRI values change only with the changed files.
+- **The saved PDF.** Opened later in a viewer it contacts nothing and runs nothing by itself: no link
+  annotation, no URI or launch action, no JavaScript, no form, no embedded file (ADR 0049, pinned by
+  `pdfreport`'s structural invariants). Some viewers make URL-shaped text clickable on their own; only a
+  click follows it. The privacy page says so, and that the PDF names the inventory's file name.
+- **The smoke test's PDF parity.** `test/browser` clicks "Download PDF" for one example with one target
+  and estimates on, and for a comparison of all three targets. Its injected `recordDownloads` script keeps
+  the blob the page passes to `URL.createObjectURL`; the test reads it with `blob.arrayBuffer()`, checks
+  the file name `shift2eu-report.pdf` and the type `application/pdf`, and compares the bytes with what a
+  reference CLI writes for the same inventory and options with `--format pdf`. On an untagged bundle,
+  which `make test-browser` builds, neither side is stamped, so the test's own plain `go build` of
+  `./cmd/shift2eu` is the reference and both print the development version line. A tagged bundle's module
+  is stamped (ADR 0035), so the test refuses to run without the released CLI: `make test-browser
+  TEST_BROWSER_BUNDLE=... TEST_BROWSER_CLI=<binary>` passes that binary to the test as
+  `SHIFT2EU_REFERENCE_CLI`. The release's `site-browser` job therefore needs `goreleaser` as well as
+  `site`: it downloads this run's `archives` artifact, checks it against its `checksums.txt`, and hands
+  the `linux/amd64` binary in as `TEST_BROWSER_CLI`, so the attested bundle's PDF is compared with the
+  released CLI's, version line included. The download still works with the network disabled and with the
+  keyboard alone. *Amended 2026-11-29 (from milestone 2's security audit):* the archive is checked
+  against its own line of `checksums.txt` alone (`sha256sum -c` of that one line, no `--ignore-missing`).
+  The line is picked by awk comparing the file name exactly, as a whole field, never by a regular
+  expression built from the name, and exactly one such line is required, so a list without that line, or
+  with it twice, fails the job.

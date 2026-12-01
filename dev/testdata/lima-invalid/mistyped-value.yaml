@@ -49,7 +49,7 @@ param:
   # renovate: datasource=go depName=golang.org/x/vuln
   govulncheckVersion: "v1.10.0"
   # renovate: datasource=github-releases depName=vfarcic/dot-agent-deck
-  dotAgentDeckVersion: "v0.51.5"
+  dotAgentDeckVersion: "v0.51.6"
   # renovate: datasource=node-version depName=node versioning=node
   nodeVersion: "26.13.1"
   # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
@@ -94,12 +94,13 @@ param:
   # release at least two weeks old when it was chosen; Renovate moves the version and both digests together.
   # renovate: datasource=github-releases depName=open-telemetry/opentelemetry-collector-releases
   otelcolContribVersion: "v0.166.0"
-  # SHA-256 of otelcol-contrib_<version without v>_linux_<arch>.tar.gz, per architecture, as the release's own
-  # <asset>.sha256 files publish them; checked as the gh digests are, a digest left behind fails provisioning.
+  # SHA-256 of otelcol-contrib_<version without v>_linux_<arch>.tar.gz, per architecture: the digest of the
+  # archive, as its .sha256 file publishes it, never the digest of the .sha256 file itself (issue #791).
+  # vm-tools.yml checks it against that release's archive; a digest left behind fails provisioning.
   # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.166.0
-  otelcolContribSha256Amd64: "4f29ea6b57f839898598321f25e70bc471b6bd5c2ebbf0f4e10bcf82ed3e77de"
+  otelcolContribSha256Amd64: "928cb39c115d428c53211818b7e33cd8b26810b8896dc74e0bd13b8d1457c391"
   # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.166.0
-  otelcolContribSha256Arm64: "26054e830e7a8747de28ddc2e5baa8e1ff276df4ae63801f8475d4a0af14dd46"
+  otelcolContribSha256Arm64: "595e0f99e24d6e161f6fb4a0deea28ac18c4b93c5a4ee482fd3c0f85cbf15582"
   # crane resolves a tag to its digest without pulling the image (docs/guide/verify-releases.md).
   # renovate: datasource=go depName=github.com/google/go-containerregistry
   craneVersion: "v0.22.1"
@@ -115,6 +116,12 @@ param:
   # when the VM is created, for a host whose network reaches archive.ubuntu.com slowly or not at all
   # (docs/dev-environment.md, The Ubuntu mirror). Not a tool version: no Renovate comment.
   ubuntuMirror: "http://archive.ubuntu.com/ubuntu"
+  # The mirror the security URIs (security.ubuntu.com) of ubuntu.sources point at (issue #790): opt-in and apart
+  # from ubuntuMirror, so a mirror picked for speed never carries the security updates unless asked to. The
+  # default is where cloud-init points them, so it changes nothing. make vm-create UBUNTU_SECURITY_MIRROR=<url>
+  # sets it, for a host whose network cannot reach security.ubuntu.com (docs/dev-environment.md, The Ubuntu
+  # mirror). Not a tool version: no Renovate comment.
+  ubuntuSecurityMirror: "http://security.ubuntu.com/ubuntu"
 
 provision:
   # The swap file, before the installs below, so they already run with it. Its own step, so the swap's
@@ -241,26 +248,37 @@ provision:
         'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "5";' \
         >"${root}/etc/apt/apt.conf.d/80shift2eu-timeouts"
 
-      # The archive URIs cloud-init writes into ubuntu.sources become the ubuntuMirror param; the security URIs
-      # (security.ubuntu.com) stay, so a mirror picked for speed never carries the security updates. The param is
-      # checked again here, as limactl edit can set it without make vm-up: an http:// or https:// URL with a host,
-      # of letters, digits and . - / : _ ~ only, so no backslash for awk -v to read as an escape.
-      # The default is where cloud-init points the archive, so it changes nothing, even with no ubuntu.sources.
-      # Idempotent: once rewritten, a URIs line names the mirror, and a field that is the mirror and an archive URI
-      # at once (a mirror on archive.ubuntu.com's own host) is rewritten to itself. A country mirror, whose host
-      # only ends in that name, is no match (the host must follow ://). A file with
-      # no archive URI that does not already name the mirror (a ports file, a country mirror) fails the step and
-      # stays as it was: a warning would leave the VM on the archive the mirror was meant to replace. It is set
-      # when the VM is created; this step keeps it at every boot (docs/dev-environment.md, The Ubuntu mirror).
-      case "${PARAM_ubuntuMirror:?Lima passes the ubuntuMirror param of dev/lima.yaml}" in
-        *[!A-Za-z0-9./:_~-]*) mirror_ok=0 ;;
-        http://[A-Za-z0-9]* | https://[A-Za-z0-9]*) mirror_ok=1 ;;
-        *) mirror_ok=0 ;;
-      esac
-      if [ "${mirror_ok}" -ne 1 ]; then
-        echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror} is not an http:// or https:// URL with a host, of letters, digits and . - / : _ ~ only. Nothing rewritten."
-        exit 1
-      fi
+      # The archive URIs cloud-init writes into ubuntu.sources become the ubuntuMirror param. The security URIs
+      # (security.ubuntu.com) stay on Canonical unless the ubuntuSecurityMirror param is set (issue #790), so a
+      # mirror picked for speed never carries the security updates by itself. Both params are checked again here,
+      # as limactl edit can set them without make vm-up: an http:// or https:// URL with a host, of letters,
+      # digits and . - / : _ ~ only, so no backslash for awk -v to read as an escape.
+      # Each default is where cloud-init points its URIs, so both at their defaults change nothing, even with no
+      # ubuntu.sources. Idempotent: once rewritten, a URIs line names the mirror (or the security mirror), and a
+      # field that is the mirror and an archive URI at once (a mirror on archive.ubuntu.com's own host) is
+      # rewritten to itself. A country mirror, whose host only ends in that name, is no match (the host must
+      # follow ://). Each mirror is checked on its own, before anything is rewritten: a mirror that is set and
+      # finds neither a URI of its own host nor one that already names it (a ports file for ubuntuMirror, a file
+      # with no security URI for ubuntuSecurityMirror) fails the step and the file stays as it was, whatever the
+      # other mirror found: a warning would leave the VM on the host the mirror was meant to replace. A mirror at
+      # its default rewrites nothing. They are set when the VM is created; this step keeps them at every boot
+      # (docs/dev-environment.md, The Ubuntu mirror).
+      for param in ubuntuMirror ubuntuSecurityMirror; do
+        if [ "${param}" = ubuntuMirror ]; then
+          value="${PARAM_ubuntuMirror:?Lima passes the ubuntuMirror param of dev/lima.yaml}"
+        else
+          value="${PARAM_ubuntuSecurityMirror:?Lima passes the ubuntuSecurityMirror param of dev/lima.yaml}"
+        fi
+        case "${value}" in
+          *[!A-Za-z0-9./:_~-]*) mirror_ok=0 ;;
+          http://[A-Za-z0-9]* | https://[A-Za-z0-9]*) mirror_ok=1 ;;
+          *) mirror_ok=0 ;;
+        esac
+        if [ "${mirror_ok}" -ne 1 ]; then
+          echo >&2 "${param} ${value} is not an http:// or https:// URL with a host, of letters, digits and . - / : _ ~ only. Nothing rewritten."
+          exit 1
+        fi
+      done
       sources="${root}/etc/apt/sources.list.d/ubuntu.sources"
       # One awk program, POSIX awk only (the Mac's is BSD's), for the guard, the rewrite and the message alike, so
       # the URIs field and the archive match are defined once. It looks only at the URIs field; every other line, a
@@ -272,11 +290,17 @@ provision:
       # match(), keeping each separator (a continuation's leading whitespace too) as it is, and a field that is
       # exactly an http(s)://archive.ubuntu.com/ubuntu URI, with or without its trailing slash, becomes the mirror
       # with one: per field, in one pass, so any number of archive URIs is rewritten, a mirror on
-      # archive.ubuntu.com's own host included, and a line with none comes out byte for byte. mode=rewrite prints
-      # the file; mode=find exits 0 when the field holds an archive URI, mode=named when it already names the
-      # mirror; mode=list prints the field's lines.
+      # archive.ubuntu.com's own host included, and a line with none comes out byte for byte. An
+      # http(s)://security.ubuntu.com/ubuntu URI becomes smirror the same way. Either is empty when its mirror is
+      # the default, and an empty one rewrites nothing, so a default never downgrades an https URI to its http.
+      # Every mode reads the URIs: fields alone, never whether apt has the stanza enabled (an Enabled: no stanza
+      # counts too): cloud-init's ubuntu.sources has no disabled stanza.
+      # mode=rewrite prints the file; mode=find exits 0 when the field holds a URI to rewrite; mode=check prints
+      # the param of each set mirror that finds neither a URI of its own nor one that already names it (each on
+      # its own, so a URI the other mirror rewrites stands in for nothing); mode=list prints the field's lines.
       uris_awk='
         function archive(f) { return f ~ /^https?:\/\/archive\.ubuntu\.com\/ubuntu\/?$/ }
+        function security(f) { return f ~ /^https?:\/\/security\.ubuntu\.com\/ubuntu\/?$/ }
         /^#/ { if (mode == "rewrite") print; next }
         !/^[ \t]/ { uris = ($0 ~ /^[Uu][Rr][Ii][Ss]:/) }
         !uris { if (mode == "rewrite") print; next }
@@ -286,35 +310,59 @@ provision:
           if (match(rest, /^[Uu][Rr][Ii][Ss]:/)) { out = substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1) }
           while (match(rest, /[^ \t]+/)) {
             sep = substr(rest, 1, RSTART - 1); f = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
-            if (archive(f)) { found = 1; f = mirror "/" } else if (f == mirror || f == mirror "/") named = 1
+            if (mirror != "" && (f == mirror || f == mirror "/")) amine = 1
+            if (smirror != "" && (f == smirror || f == smirror "/")) smine = 1
+            if (mirror != "" && archive(f)) { found = 1; amine = 1; f = mirror "/" }
+            else if (smirror != "" && security(f)) { found = 1; smine = 1; f = smirror "/" }
             out = out sep f
           }
           if (mode == "rewrite") print out rest
         }
-        END { if (mode == "find") exit !found; if (mode == "named") exit !named }'
+        END {
+          if (mode == "find") exit !found
+          if (mode == "check") {
+            if (mirror != "" && !amine) print "ubuntuMirror"
+            if (smirror != "" && !smine) print "ubuntuSecurityMirror"
+          }
+        }'
+      # Each empty when its mirror is the default, with or without its trailing slash: the awk program then
+      # leaves that mirror's URIs alone.
       mirror="${PARAM_ubuntuMirror%/}"
-      if [ "${mirror}" != "http://archive.ubuntu.com/ubuntu" ]; then
+      if [ "${PARAM_ubuntuMirror%/}" = "http://archive.ubuntu.com/ubuntu" ]; then
+        mirror=""
+      fi
+      smirror="${PARAM_ubuntuSecurityMirror%/}"
+      if [ "${PARAM_ubuntuSecurityMirror%/}" = "http://security.ubuntu.com/ubuntu" ]; then
+        smirror=""
+      fi
+      # Named in every message: either mirror can be why the step failed.
+      mirrors="ubuntuMirror ${PARAM_ubuntuMirror} and ubuntuSecurityMirror ${PARAM_ubuntuSecurityMirror}"
+      if [ -n "${mirror}" ] || [ -n "${smirror}" ]; then
         if [ ! -f "${sources}" ]; then
-          echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror}: ${sources} does not exist, so the mirror cannot be set (docs/dev-environment.md, The Ubuntu mirror)."
+          echo >&2 "${mirrors}: ${sources} does not exist, so the mirror cannot be set (docs/dev-environment.md, The Ubuntu mirror)."
           exit 1
         fi
-        if awk -v mode=find -v mirror="${mirror}" "${uris_awk}" "${sources}"; then
+        # Checked before anything is rewritten: a set mirror the file holds no URI for fails the step and leaves
+        # the file as it was, whatever the other mirror found.
+        missing="$(awk -v mode=check -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}" | tr '\n' ' ')"
+        if [ -n "${missing}" ]; then
+          echo >&2 "${mirrors}: ${sources} has no URI for ${missing}to rewrite (http(s)://archive.ubuntu.com/ubuntu for ubuntuMirror, http(s)://security.ubuntu.com/ubuntu for ubuntuSecurityMirror) and names no such mirror, so the mirror cannot be set; nothing changed. Its URIs lines (docs/dev-environment.md, The Ubuntu mirror):"
+          awk -v mode=list -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}" >&2 || true
+          exit 1
+        fi
+        if awk -v mode=find -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}"; then
           # Written beside the file and copied back with cat, which keeps its mode and owner. The trap removes the
           # temporary file on every exit, a failed awk included, but not after a failed cat: that copy may have
           # stopped halfway and truncated ubuntu.sources, so the temporary file is the only complete copy and stays,
           # named on stderr. apt reads only the *.list and *.sources names of sources.list.d, so it is no source.
           new="${sources}.shift2eu-new"
           trap 'rm -f "${new}"' EXIT
-          awk -v mode=rewrite -v mirror="${mirror}" "${uris_awk}" "${sources}" >"${new}"
+          awk -v mode=rewrite -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}" >"${new}"
           if ! cat "${new}" >"${sources}"; then
             trap - EXIT
-            echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror}: copying ${new} over ${sources} failed; ${sources} may be truncated, the rewritten file is kept at ${new} (copy it over ${sources} by hand; docs/dev-environment.md, The Ubuntu mirror)."
+            echo >&2 "${mirrors}: copying ${new} over ${sources} failed; ${sources} may be truncated, the rewritten file is kept at ${new} (copy it over ${sources} by hand; docs/dev-environment.md, The Ubuntu mirror)."
             exit 1
           fi
-        elif ! awk -v mode=named -v mirror="${mirror}" "${uris_awk}" "${sources}"; then
-          echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror}: ${sources} has no http(s)://archive.ubuntu.com/ubuntu URI to rewrite and does not name the mirror, so the mirror cannot be set; nothing changed. Its URIs lines (docs/dev-environment.md, The Ubuntu mirror):"
-          awk -v mode=list -v mirror="${mirror}" "${uris_awk}" "${sources}" >&2 || true
-          exit 1
         fi
       fi
 
@@ -513,11 +561,12 @@ provision:
         install -o root -g root -m 0755 "${tmp}" /usr/local/bin/gh
       )
 
-      # The tester's launch wrapper and the env-printing refusal it loads into pi (issue #692, ADR 0044):
-      # .dot-agent-deck.toml's tester command runs /usr/local/lib/shift2eu/pi-tester/pi-tester.sh, which reads
+      # The tester's and reviewer's launch wrapper and the env-printing refusal it loads into pi (issue #692,
+      # issue #779, ADR 0044, ADR 0054): .dot-agent-deck.toml's tester and reviewer commands run
+      # /usr/local/lib/shift2eu/pi-tester/pi-tester.sh, one copy for both roles, which reads
       # the refusal's two files beside itself and never the unit folder's copies, which an agent can write.
       # Root-owned and outside the workspace mount, so a branch's edit of dev/pi-tester.sh or .pi/ changes
-      # nothing the tester starts with until the maintainer runs make vm-pi-tester (dev/vm-pi-tester.sh) or
+      # nothing either role starts with until the maintainer runs make vm-pi-tester (dev/vm-pi-tester.sh) or
       # rebuilds the VM; plumbing, not a security boundary, as the VM user has sudo. Copied into the template,
       # as a VM keeps the template it was created with. Keep the text between the PITESTER, PIDENYEXT and
       # PIDENYLIST lines identical to dev/pi-tester.sh, .pi/extensions/deny-env-printing.ts and
@@ -527,9 +576,12 @@ provision:
         trap 'rm -rf "${tmp}"' EXIT
         cat >"${tmp}/pi-tester.sh" <<'PITESTER'
       #!/bin/sh
-      # Starts pi for the tester role (issue #662, issue #692,
-      # docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md): .dot-agent-deck.toml's
-      # tester command runs this script, never pi itself, and runs the copy dev/lima.yaml installs root-owned:
+      # Starts pi for the tester and the reviewer roles (issue #662, issue #692, issue #779,
+      # docs/adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md,
+      # docs/adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md):
+      # .dot-agent-deck.toml's tester and reviewer commands run this script, never pi itself, with the role word first
+      # (tester or reviewer; anything else exits 1 before pi starts, and the word never reaches pi), and run the copy
+      # dev/lima.yaml installs root-owned, one copy for both roles:
       #   /usr/local/lib/shift2eu/pi-tester/pi-tester.sh                         this script
       #   /usr/local/lib/shift2eu/pi-tester/extensions/deny-env-printing.ts      .pi/extensions/deny-env-printing.ts
       #   /usr/local/lib/shift2eu/pi-tester/deny-env-printing.json               .pi/deny-env-printing.json
@@ -605,11 +657,11 @@ provision:
       #    headers that carry a backend's API key, any name this list does not know - is not in pi's environment,
       #    so printing it shows only the DeepSeek key and the pane's variables.
       #    The marker makes the VM's login profile (/etc/profile.d/shift2eu.sh, dev/lima.yaml) leave the agents'
-      #    keys file unsourced, so a `bash -l` from the tester's bash tool does not put them back.
+      #    keys file unsourced, so a `bash -l` from the tester's or reviewer's bash tool does not put them back.
       #
-      # What this does not do: the tester still runs as the VM's one user, so the keys file, the agents App's
-      # token file and other processes' /proc/<pid>/environ stay readable to it, guarded only by the deny
-      # patterns of .pi/deny-env-printing.json, which a program the tester writes and runs can bypass. Keeping
+      # What this does not do: the tester and the reviewer still run as the VM's one user, so the keys file, the agents
+      # App's token file and other processes' /proc/<pid>/environ stay readable to them, guarded only by the deny
+      # patterns of .pi/deny-env-printing.json, which a program the tester or reviewer writes and runs can bypass. Keeping
       # them from it needs a separate uid or the egress stage (ADR 0044, Alternatives). The skills under
       # <working directory>/.claude/skills are still the branch's text, which pi reads as instructions (not code).
       # gh and git push keep working for a command the tester runs: the VM's gh (dev/gh-app-token.sh, ADR 0031)
@@ -625,9 +677,9 @@ provision:
       # process of the same uid, branch code that make check runs included, so a write there runs at the next
       # tester start, outside the refusal. A refusal of those keys was considered and not taken: it could break a
       # legitimate deck setup and moves no trust boundary while the tester shares the uid.
-      # The later arguments of the deck's tester command (--extension, --system-prompt and the like; a --session-dir
-      # or --agent-dir among them is dropped) come from .dot-agent-deck.toml, which
-      # TestPiTesterCommandRunsTheLaunchWrapper pins word for word.
+      # The later arguments of the deck's tester and reviewer commands (--extension, --system-prompt and the like; a
+      # --session-dir or --agent-dir among them is dropped) come from .dot-agent-deck.toml, which
+      # TestPiTesterCommandRunsTheLaunchWrapper pins word for word for both roles.
       #
       # PATH is checked first, before anything that looks a command up: an empty entry (a leading, middle or
       # trailing `:`) or one that is not absolute (`.`, `bin`) is the working directory or under it, the unit's
@@ -638,7 +690,7 @@ provision:
       # The refusals print paths built from $0, PWD and HOME; no variable's value on its own and no credential is
       # ever printed.
       #
-      # Usage: /usr/local/lib/shift2eu/pi-tester/pi-tester.sh <pi arguments...>
+      # Usage: /usr/local/lib/shift2eu/pi-tester/pi-tester.sh tester|reviewer <pi arguments...>
       #        (by its absolute path, from the directory pi loads the project from)
       set -eu
 
@@ -675,6 +727,17 @@ provision:
       esac
       installed=${0%/*}
       script=$0
+
+      # The role this pane starts: the first argument, exactly tester or reviewer, as the deck's commands spell it (issue
+      # #779). It changes nothing else: both roles get the same checks, environment and pi arguments. It is removed before
+      # the arguments are read, so pi never sees it, and any other first word, or none, stops the wrapper before pi starts.
+      case "${1-}" in
+      tester | reviewer) shift ;;
+      *)
+        echo "pi-tester: the first argument names no role this wrapper starts: pass tester or reviewer first, as .dot-agent-deck.toml's commands do; pi is not started (issue #779)" >&2
+        exit 1
+        ;;
+      esac
       extension=${installed}/extensions/deny-env-printing.ts
       list=${installed}/deny-env-printing.json
       skills=${PWD}/.claude/skills
@@ -776,7 +839,7 @@ provision:
       DOT_AGENT_DECK_INBOX_WATCHER_BACKOFF_MS
       "
       # Why each one:
-      #   DEEPSEEK_API_KEY      pi's DeepSeek provider credential, the tester's one key (ADR 0003).
+      #   DEEPSEEK_API_KEY      pi's DeepSeek provider credential, the one key of both roles (ADR 0003, ADR 0054).
       #   HOME                  pi's ~/.pi/agent (settings, the deck's extension), git's config, Go's caches, and
       #                         the agents App token file the VM's gh reads.
       #   PATH                  finds node, go, make, git, gh, jq and dot-agent-deck (dev/lima.yaml's profile).
@@ -810,7 +873,7 @@ provision:
       #   SHIFT2EU_PI_TESTER=1  the marker the VM's login profile reads to leave the agents' keys file unsourced.
       # Left out on purpose: GH_TOKEN and every other GitHub token variable; ANTHROPIC_API_KEY,
       # CLAUDE_CODE_OAUTH_TOKEN and every other agent's key; OTEL_* and DOT_AGENT_DECK_PI_TELEMETRY, because
-      # OTEL_EXPORTER_OTLP_HEADERS carries the telemetry backend's API key (the tester's pane exports no telemetry
+      # OTEL_EXPORTER_OTLP_HEADERS carries the telemetry backend's API key (the pi panes export no telemetry
       # of pi's own); and no Go variable, since dev/lima.yaml sets none (Go's defaults under HOME apply).
 
       # allowlisted <run|exec> <command> [<argument>...] runs the command under `env -i` and the allow list alone.
@@ -1009,8 +1072,8 @@ provision:
       /**
        * Refuses the commands that print the environment (CLAUDE.md rule 3, issue #540, ADR 0044).
        *
-       * The tester's pi asks for nothing, and the environment holds the agents' API keys. This extension, whose
-       * root-owned installed copy the tester's wrapper loads by --extension (pi starts with --no-approve
+       * The tester's and the reviewer's pi ask for nothing, and the environment holds the agents' API keys. This
+       * extension, whose root-owned installed copy their one wrapper loads by --extension (pi starts with --no-approve
        * --no-extensions, so the project's copy is never discovered: dev/pi-tester.sh, issue #702), hooks `tool_call`,
        * the event that sees a tool call before it runs, and blocks:
        *
@@ -1479,6 +1542,11 @@ provision:
       last_slot_file="${state_dir}/last-slot"
       lock_dir="${state_dir}/lock"
       locked=0
+      # delivered and queue_tmp hold the paths make_send_files makes, and tmp the one write_settings, rewrite_queue or
+      # write_last_slot makes before its mv, each empty until then; the EXIT trap removes them.
+      delivered=
+      queue_tmp=
+      tmp=
 
       usage() {
         echo "usage: ${me} queue pr <n> <text> | queue decision <n> <pr|issue> <text> | queue blocker <text> | queue restart-ready | resolve pr <n> | resolve decision <n> <pr|issue> | send | on | off | status | test" >&2
@@ -1524,6 +1592,7 @@ provision:
         mkdir -p "${config_dir}" || exit 1
         tmp="$(mktemp "${config_dir}/.notify.conf.XXXXXX")" || exit 1
         if printf 'enabled=%s\ntz=%s\n' "$1" "${tz}" >"${tmp}" && mv -f "${tmp}" "${settings}"; then
+          tmp=
           echo "${me}: notifications are $(if [ "$1" = true ]; then echo on; else echo off; fi) (slots in ${tz})"
         else
           rm -f "${tmp}"
@@ -1571,7 +1640,18 @@ provision:
         fi
       }
 
-      trap unlock EXIT
+      # cleanup removes the temporary files, if any are left (a signal between a mktemp and the file's mv or removal),
+      # then releases the lock. A successful mv of tmp clears tmp, so cleanup never removes a name this run gave up and
+      # another run (on and off take no lock) may have made since; a queue_tmp an mv already took is missing, which rm -f
+      # ignores.
+      cleanup() {
+        [ -z "${delivered}" ] || rm -f "${delivered}"
+        [ -z "${queue_tmp}" ] || rm -f "${queue_tmp}"
+        [ -z "${tmp}" ] || rm -f "${tmp}"
+        unlock
+      }
+
+      trap cleanup EXIT
       trap 'exit 1' HUP INT TERM
 
       # entry_awk is the awk function every reader of the queue shares: entry() is true for a line of the current
@@ -1604,6 +1684,7 @@ provision:
           !entry() { if ($0 != "") old++; next }
           '"$1"'
           END { if (old) print me ": dropped " old " queue line(s) of another format (before issue #763); their text is not shown" > "/dev/stderr" }' >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+          tmp=
           return 0
         fi
         rm -f "${tmp}"
@@ -1652,16 +1733,35 @@ provision:
           END { if (!done) print kind, key, text }' "$1" "$2" "$3"
       }
 
-      # drop_entries <file> removes from the queue each entry the file holds as a whole line, the entries a send
+      # make_send_files makes the two temporary files a send needs after its posts, before it posts anything:
+      # delivered, the list of the entries that went out, and queue_tmp, the new queue drop_entries writes. A state
+      # directory the sender cannot create files in (a read-only file system, wrong permissions) means no post at all,
+      # so no tick posts the same digest or blocker again for that reason (issue #781); a write or mv that fails after
+      # the post (a full disk) exits 1, and the next tick posts it again, at every tick while it is due (a slot's digest
+      # for the rest of its ten-minute window, then at the next slot), until the write succeeds. When
+      # either file cannot be made it says so on stderr, leaves neither behind and returns 1.
+      make_send_files() {
+        if ! delivered="$(mktemp "${state_dir}/.sent.XXXXXX")"; then
+          echo "${me}: could not make a temporary file in ${state_dir}; nothing sent, the queue is kept" >&2
+          return 1
+        fi
+        if ! queue_tmp="$(mktemp "${state_dir}/.queue.XXXXXX")"; then
+          rm -f "${delivered}"
+          echo "${me}: could not make a temporary file in ${state_dir}; nothing sent, the queue is kept" >&2
+          return 1
+        fi
+      }
+
+      # drop_entries <file> <tmp> removes from the queue each entry the file holds as a whole line, the entries a send
       # delivered: by their kind, key and text, never by a position counted before the post, so an entry queued,
       # replaced or resolved while the post ran is never lost to another's removal. A replaced entry's new text stays.
+      # It writes the new queue in <tmp>, which make_send_files made before the post, and moves it over the queue; the
+      # caller removes <tmp> whatever the outcome (a no-op once the move took it).
       drop_entries() {
         [ -s "$1" ] || return 0
-        tmp="$(mktemp "${state_dir}/.queue.XXXXXX")" || return 1
-        if awk 'FNR == NR { sent[$0] = 1; next } !($0 in sent)' "$1" "${queue}" >"${tmp}" && mv -f "${tmp}" "${queue}"; then
+        if awk 'FNR == NR { sent[$0] = 1; next } !($0 in sent)' "$1" "${queue}" >"$2" && mv -f "$2" "${queue}"; then
           return 0
         fi
-        rm -f "${tmp}"
         echo "${me}: could not remove the sent entries from ${queue}" >&2
         return 1
       }
@@ -1925,6 +2025,7 @@ provision:
           return 1
         }
         if printf '%s\n' "${slot}" >"${tmp}" && mv -f "${tmp}" "${last_slot_file}"; then
+          tmp=
           return 0
         fi
         rm -f "${tmp}"
@@ -1932,9 +2033,11 @@ provision:
         return 1
       }
 
-      # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. A
-      # send that fails leaves everything queued and the slot due, so the next tick of the slot sends it. A post that
-      # went out but whose entries cannot be dropped exits 1 before the success line and before the slot is marked.
+      # send_slot sends the slot's one message, drops the immediate entries it held and marks the slot as sent. It
+      # makes the files the drop needs (make_send_files) before the post, so a state directory the sender cannot create
+      # files in exits 1 with nothing posted and the slot due. A send that fails leaves everything queued and the slot due, so
+      # the next tick of the slot sends it. A post that went out but whose entries cannot be recorded or dropped, or
+      # whose slot cannot be marked, exits 1 without the success line.
       send_slot() {
         if ! built="$(digest)"; then
           exit 0
@@ -1944,27 +2047,33 @@ provision:
           echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
           exit 0
         fi
+        make_send_files || exit 1
         if ! post "${message}"; then
+          rm -f "${delivered}" "${queue_tmp}"
           echo "${me}: not sent: curl failed; the queue is kept and the slot retried at the next tick" >&2
           exit 0
         fi
-        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
-          echo "${me}: could not make a temporary file in ${state_dir}; the slot stays due" >&2
-          exit 1
-        }
-        printf '%s\n' "${built}" | tail -n +2 >"${delivered}"
-        if ! drop_entries "${delivered}"; then
-          rm -f "${delivered}"
+        if ! printf '%s\n' "${built}" | tail -n +2 >"${delivered}"; then
+          rm -f "${delivered}" "${queue_tmp}"
+          echo "${me}: could not record the sent entries in ${state_dir}" >&2
           exit 1
         fi
-        rm -f "${delivered}"
-        write_last_slot
+        if ! drop_entries "${delivered}" "${queue_tmp}"; then
+          rm -f "${delivered}" "${queue_tmp}"
+          exit 1
+        fi
+        rm -f "${delivered}" "${queue_tmp}"
+        write_last_slot || exit 1
         echo "${me}: sent the ${slot}:00 slot's message"
       }
 
       # send_immediate sends each immediate entry immediate picks as a message of its own and drops the ones that
-      # went out; a failed call stops there and keeps the rest for the next tick. Sent entries that cannot be dropped
-      # make the run exit 1 without the success line.
+      # went out; a failed call stops there and keeps the rest for the next tick. It makes the files the drop needs
+      # (make_send_files) before the first post, so a state directory the sender cannot create files in exits 1 with
+      # nothing posted, instead of reposting the same blocker at every tick. A sent entry that cannot be recorded stops
+      # the posts there; the recorded ones are still dropped. Sent entries that cannot be recorded or dropped (a write
+      # or mv that fails after the post, a full disk) make the run exit 1 without the success line, and the next tick
+      # posts them again, at every tick while they are due, until the write succeeds.
       send_immediate() {
         pending="$(immediate)"
         [ -n "${pending}" ] || exit 0
@@ -1972,29 +2081,34 @@ provision:
           echo "${me}: not sent: ${missing} missing or malformed in ${secrets} (make vm-notify-key writes it); the queue is kept" >&2
           exit 0
         fi
-        delivered="$(mktemp "${state_dir}/.sent.XXXXXX")" || {
-          echo "${me}: could not make a temporary file in ${state_dir}; the sent entries stay queued" >&2
-          exit 1
-        }
-        printf '%s\n' "${pending}" | while IFS="${tab}" read -r kind key text; do
+        make_send_files || exit 1
+        # The loop reads a here-document, not a pipe, so it runs in this shell and unrecorded reaches the code after it.
+        unrecorded=0
+        while IFS="${tab}" read -r kind key text; do
           case "${kind}" in
           blocker) line="Blocker: $(printf '%s\n' "${text}" | tr -c 'A-Za-z0-9 #.,:;()/_+=\n-' '?')" ;;
           *) line="Ready for restart" ;;
           esac
-          if post "${line}"; then
-            printf '%s\t%s\t%s\n' "${kind}" "${key}" "${text}" >>"${delivered}"
-          else
+          if ! post "${line}"; then
             echo "${me}: not sent: curl failed; the entry is kept and retried at the next tick" >&2
             break
           fi
-        done
+          if ! printf '%s\t%s\t%s\n' "${kind}" "${key}" "${text}" >>"${delivered}"; then
+            echo "${me}: could not record the sent entries in ${state_dir}" >&2
+            unrecorded=1
+            break
+          fi
+        done <<EOF
+      ${pending}
+      EOF
         sent=0
         [ ! -s "${delivered}" ] || sent=1
-        if ! drop_entries "${delivered}"; then
-          rm -f "${delivered}"
+        if ! drop_entries "${delivered}" "${queue_tmp}"; then
+          rm -f "${delivered}" "${queue_tmp}"
           exit 1
         fi
-        rm -f "${delivered}"
+        rm -f "${delivered}" "${queue_tmp}"
+        [ "${unrecorded}" -eq 0 ] || exit 1
         [ "${sent}" -eq 0 ] || echo "${me}: sent the immediate entries"
       }
 

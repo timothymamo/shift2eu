@@ -58,8 +58,8 @@ them: it is the agents App's installation token, which a job on the Mac mints an
 The VM has 4 CPUs, 16 GiB of memory and a 40 GiB disk (`dev/lima.yaml`), enough for all six roles to run
 `make check` at once; leave the Mac enough free memory to run it. `VM_CPUS`, `VM_MEMORY`, `VM_DISK` and
 `VM_SSH_PORT` set another size and a fixed SSH port when the VM is created
-([Several VMs on one host](#several-vms-on-one-host)), and `UBUNTU_MIRROR` another Ubuntu mirror
-([The Ubuntu mirror](#the-ubuntu-mirror)). `make vm-init` also turns on the workspace
+([Several VMs on one host](#several-vms-on-one-host)), and `UBUNTU_MIRROR` and `UBUNTU_SECURITY_MIRROR`
+other Ubuntu mirrors ([The Ubuntu mirror](#the-ubuntu-mirror)). `make vm-init` also turns on the workspace
 checkout's git hooks, which refuse commits and pushes to `main` (its `git` step runs
 `git -C <WORKSPACE_REPO> config core.hooksPath .githooks` inside the VM; the setting is kept in the
 workspace's `.git/config`, which the VM mounts). `make vm-up` runs on the Mac, from the host clone, and
@@ -492,26 +492,89 @@ make vm-create UBUNTU_MIRROR=http://nl.archive.ubuntu.com/ubuntu
 | Variable | Value | Passed to `limactl start` as |
 |---|---|---|
 | `UBUNTU_MIRROR` | An `http://` or `https://` URL with a host, of letters, digits and `.` `-` `/` `:` `_` `~` only | `--set=.param.ubuntuMirror="URL"` |
+| `UBUNTU_SECURITY_MIRROR` | The same | `--set=.param.ubuntuSecurityMirror="URL"` |
 
-Unset, it keeps the `ubuntuMirror` param's default in `dev/lima.yaml`, `http://archive.ubuntu.com/ubuntu`,
-and `limactl start` gets the same arguments as without it. Any other value (another scheme, no host, a query
-string, a space, a quote or a shell character) fails before `limactl` runs, naming `UBUNTU_MIRROR`.
+Unset, each keeps its param's default in `dev/lima.yaml` (`ubuntuMirror`: `http://archive.ubuntu.com/ubuntu`,
+`ubuntuSecurityMirror`: `http://security.ubuntu.com/ubuntu`), and `limactl start` gets the same arguments as
+without it. Any other value (another scheme, no host, a query string, a space, a quote or a shell character)
+fails before `limactl` runs, naming the variable.
 
-The provisioning rewrites only the archive URIs in the `URIs:` field of `ubuntu.sources` (its name in any case, and
-its continuation lines) to the mirror, before its first
-`apt-get update`; the security URIs (`security.ubuntu.com`) stay, so a mirror picked for speed never carries
-the security updates. With the default nothing is rewritten. With another mirror and no `ubuntu.sources` in
-the VM, the step fails with a message naming the file rather than fetching from an archive you did not ask
-for. It rewrites only `archive.ubuntu.com` URIs: if `ubuntu.sources` names something else (on arm64 it can
-be `ports.ubuntu.com/ubuntu-ports`), another mirror fails the provisioning with a message that prints the
-file's `URIs:` lines, and leaves the file unchanged. Then pick a mirror for what the file names, or edit the
-file by hand.
+The provisioning rewrites the archive URIs in the `URIs:` field of `ubuntu.sources` (its name in any case, and
+its continuation lines) to the mirror, before its first `apt-get update`. The security URIs
+(`security.ubuntu.com`) stay on Canonical's servers by default, so a mirror picked for speed never carries
+the security updates. When `security.ubuntu.com` itself is unreachable from the host's network (issue #790),
+`UBUNTU_SECURITY_MIRROR` moves the security URIs too. Country mirrors carry the `-security` suite, so one URL
+can serve both:
+
+```bash
+# Mac, host clone
+make vm-create UBUNTU_MIRROR=http://nl.archive.ubuntu.com/ubuntu UBUNTU_SECURITY_MIRROR=http://nl.archive.ubuntu.com/ubuntu
+```
+
+The trade-off: a country mirror can trail `security.ubuntu.com` by hours, so the VM gets a security fix that
+much later, and worse: Ubuntu's `InRelease` files carry no `Valid-Until`, so a mirror that stops updating
+withholds security fixes with no apt error at all. The archive's signatures still keep a mirror from
+injecting packages, but not from serving stale ones. Set it only when `security.ubuntu.com` cannot be
+reached, and once it can be again, recreate the VM without `UBUNTU_SECURITY_MIRROR` (`make vm-delete`, then
+`make vm-create`). Editing the security `URIs:` line of `ubuntu.sources` by hand does not last while the param
+is set: the next boot rewrites it to the mirror again. To keep the VM, first reset the param on the stopped
+instance (at its default the step rewrites no security URI, and puts none back either). `limactl edit`
+refuses a running instance, so stop it first:
+
+```bash
+# Mac, host clone
+make vm-stop
+```
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuSecurityMirror = "http://security.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+then edit the security `URIs:` line of `/etc/apt/sources.list.d/ubuntu.sources` inside the VM back to
+`http://security.ubuntu.com/ubuntu` (`sudo`).
+
+With both defaults nothing is rewritten, and a mirror at its default rewrites none of its URIs. With another
+mirror and no `ubuntu.sources` in the VM, the step fails with a message naming the file rather than fetching
+from a host you did not ask for. Each mirror rewrites only its own host's URIs (`UBUNTU_MIRROR` those of
+`archive.ubuntu.com`, `UBUNTU_SECURITY_MIRROR` those of `security.ubuntu.com`), and each mirror you set that
+finds no URI of its own, and none that already names it, fails the provisioning, whatever the other mirror
+found: if `ubuntu.sources` names something else (on arm64 it can be `ports.ubuntu.com/ubuntu-ports`), the
+step prints the file's `URIs:` lines and leaves the file unchanged. Then pick a mirror for what the file
+names, or edit the file by hand.
 
 It applies when the VM is created: limactl keeps the param in the instance, and the step runs again at every
-boot, idempotently, so the VM keeps the mirror it was created with. `make vm-up` on an existing VM warns
-that `UBUNTU_MIRROR` was ignored. To change the mirror of an existing VM, recreate it
-(`make vm-delete`, then `make vm-create UBUNTU_MIRROR=...`), or edit the `URIs:` lines of
-`/etc/apt/sources.list.d/ubuntu.sources` inside the VM by hand (`sudo`). If copying the rewrite back fails
+boot, idempotently, so the VM keeps the mirrors it was created with. `make vm-up` on an existing VM warns
+that `UBUNTU_MIRROR` or `UBUNTU_SECURITY_MIRROR` was ignored. To change the mirror of an existing VM, recreate it
+(`make vm-delete`, then `make vm-create UBUNTU_MIRROR=...`). A hand edit of the `URIs:` lines does not last
+while a mirror param is set: the next boot rewrites them again, and fails if they name another host. To keep
+the VM instead, reset the param on the stopped instance first, as for `UBUNTU_SECURITY_MIRROR` above:
+
+```bash
+# Mac, host clone
+make vm-stop
+```
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuMirror = "http://archive.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+and then edit the `URIs:` lines of `/etc/apt/sources.list.d/ubuntu.sources` inside the VM by hand (`sudo`).
+
+If both `UBUNTU_MIRROR` and `UBUNTU_SECURITY_MIRROR` were set, reset both params on the stopped instance,
+one `limactl edit` call each, then run `make vm-up` once, and then edit both `URIs:` lines back by hand:
+
+```bash
+# Mac, host clone, once make vm-stop has returned and the VM is stopped
+limactl edit --tty=false --set '.param.ubuntuMirror = "http://archive.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+limactl edit --tty=false --set '.param.ubuntuSecurityMirror = "http://security.ubuntu.com/ubuntu"' "${LIMA_INSTANCE:-shift2eu}"
+make vm-up
+```
+
+If copying the rewrite back fails
 halfway, the step fails, `ubuntu.sources` may be truncated, and the rewritten file stays beside it as
 `ubuntu.sources.shift2eu-new`; copy it over `ubuntu.sources` by hand.
 
@@ -539,6 +602,9 @@ make vm-delete
 # Mac, host clone, once make vm-delete has succeeded (on a failure, stop here)
 make vm-create UBUNTU_MIRROR=http://nl.archive.ubuntu.com/ubuntu
 ```
+
+When it stopped on a fetch from `security.ubuntu.com` instead, add `UBUNTU_SECURITY_MIRROR` to that
+`make vm-create` (issue #790; [The Ubuntu mirror](#the-ubuntu-mirror) has its trade-off).
 
 ### Troubleshooting: a Broken instance
 
@@ -805,7 +871,7 @@ GitHub token of yours enters the VM (PRD #161 milestone 3).
   one of those names (spaces around the `=`, behind `export` or `declare -x`), not a longer name that
   only ends in one (a `MY_` prefix).
 - **Every Claude Code agent gets every variable.** The Claude roles hold the DeepSeek key too. The tester
-  does not: `dev/pi-tester.sh` starts pi with an allow list (its DeepSeek key, the basics and the deck's
+  and the reviewer do not: `dev/pi-tester.sh` starts pi with an allow list (its DeepSeek key, the basics and the deck's
   pane variables) and no other variable of `daemon.env`, and marks it with `SHIFT2EU_PI_TESTER=1`, which
   makes the login profile skip `daemon.env`. So printing pi's environment shows only the DeepSeek key and
   the pane variables (issue #662,
@@ -1251,7 +1317,7 @@ Run these from the host clone (`cd ~/src/shift2eu-host`):
 | `make deck` | Opens the deck in the VM at `WORKSPACE_REPO`; it starts no refresh |
 | `make deck-restart` | Restarts the deck's daemon service in the VM |
 | `make vm-gh-wrapper` | Gives a VM created before the gh wrapper the wrapper, without recreating it |
-| `make vm-pi-tester` | Installs the host clone's tester wrapper and env-printing refusal, root-owned, in `/usr/local/lib/shift2eu/pi-tester` of the VM, after a merge that changes `dev/pi-tester.sh` or `.pi/deny-env-printing.*`/`.pi/extensions/deny-env-printing.ts`, without recreating it (issue #692) |
+| `make vm-pi-tester` | Installs the host clone's pi wrapper (the tester's and the reviewer's, issue #779) and env-printing refusal, root-owned, in `/usr/local/lib/shift2eu/pi-tester` of the VM, after a merge that changes `dev/pi-tester.sh` or `.pi/deny-env-printing.*`/`.pi/extensions/deny-env-printing.ts`, without recreating it (issue #692) |
 | `make vm-notify` | Installs the host clone's `dev/notify.sh`, root-owned, at `/usr/local/lib/shift2eu/notify/notify.sh` of the VM and its two user units in `/etc/systemd/user`, and enables the timer, after a merge that changes them, without recreating it ([Telegram notifications](#telegram-notifications), issue #644) |
 | `make vm-notify-key` | Copies `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from your shell into the notifier's own file in the VM, never `daemon.env`; refuses a missing or malformed one ([Telegram notifications](#telegram-notifications)) |
 | `make gate-check` | Checks `Protect main` and CODEOWNERS, with your own `gh` login |
@@ -2588,7 +2654,10 @@ typo shows instead of silently picking one.
 `gh workflow disable ai-review.yml --repo timothymamo/shift2eu`). It is never a required check, so
 nothing waits for it. To remove it for good, delete the environment and uninstall the App too.
 
-**Model and usage.** Claude Opus 5.5 (`claude-opus-5-5`), one CLI run per review, no tools. There is
+**Model and usage.** Claude Sonnet 5.5 (`claude-sonnet-5-5`, `review.Model`) since 2026-11-30 (issue #779,
+[ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md);
+Claude Opus 5.5 before), one CLI run per review, no tools. The workflow runs the reviewer's code from main,
+so a change of model takes effect at its merge. There is
 **no per-token bill**: every review draws on your Claude subscription's usage limits, which it shares
 with the agents and, once PRD #175 lands, with the [scheduled security audit](security/README.md), which will ask its model
 through the CLI the same way. When a limit is reached, the check fails with that reason and posts
@@ -2602,9 +2671,10 @@ The usage, from ADR 0033:
 | Typical review | 75 KB of diff, about 33,000 input and 2,500 output tokens |
 
 That is about 1,260 reviews and 45 million tokens a month, and a burst day uses about three times an
-average one. For comparison only, at the API's Opus 5.5 prices ($4 per million input tokens, $20 per
-million output tokens) that would be about $0.18 a typical review and about $230 a month. If reviews
-start to crowd the agents out of the subscription's limits, the narrower trigger below is the lever.
+average one. For comparison only, at the API's Opus 5.5 prices (the AI reviewer's model until issue
+#779: $4 per million input tokens, $20 per million output tokens) that would be about $0.18 a typical
+review and about $230 a month. If reviews start to crowd the agents out of the subscription's limits,
+the narrower trigger below is the lever.
 
 **Switching to a narrower trigger** (an option ADR 0033 considered; the workflow keeps `synchronize`).
 To review a pull request only when it is opened, reopened or marked ready, and again when you ask:
@@ -3428,9 +3498,15 @@ on the machine's default:
 | Role | Agent | Starts in |
 |---|---|---|
 | orchestrator | Claude Code (Opus) | `--permission-mode auto` |
-| coder, reviewer, auditor | Claude Code (Opus) | `--permission-mode auto --settings .claude/worker-settings.json` |
-| releaser | Claude Code (Sonnet) | `--permission-mode auto --settings .claude/worker-settings.json` |
-| tester | pi | no permission modes (see below) |
+| coder, auditor | Claude Code (Opus) | `--permission-mode auto --settings .claude/worker-settings.json` |
+| releaser | Claude Code (Haiku, the `haiku` alias: Claude Haiku 5.5) | `--permission-mode auto --settings .claude/worker-settings.json` |
+| tester, reviewer | pi (DeepSeek V4.1 Flash) | no permission modes (see below); the reviewer's prompt keeps it read-only |
+
+The reviewer moved from Claude Code on Opus to pi on DeepSeek, and the releaser from Sonnet to Haiku, on
+2026-11-30 (issue #779,
+[ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)).
+The reviewer and the tester then share one model family, so the orchestrator sends every test-only round to
+the auditor too: the auditor (Claude Opus) is the one Opus check before the maintainer.
 
 In auto mode Claude Code checks every action before it runs. It approves routine actions, such as
 reading files, editing in the worktree and running `make`, `go`, `git` and `gh`, without a prompt, so a
@@ -3512,9 +3588,14 @@ never start the deck outside it. An extension that fails to load is logged and s
 then fails open; a TUI pane shows "env-printing refusal loaded" when it is in place. Only tester panes
 started from a dispatch worktree created after the change was merged load it.
 
-The deck does not start pi directly: the tester's `command` in `.dot-agent-deck.toml` is
-`/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with pi's arguments, and `agent = "pi"` tells the deck
-which agent runs behind it (issue #662). That path is a root-owned copy of `dev/pi-tester.sh` that
+The deck does not start pi directly: the tester's and the reviewer's `command` in `.dot-agent-deck.toml` is
+`/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with the role word (`tester` or `reviewer`) first and pi's
+arguments after it, and `agent = "pi"` tells the deck which agent runs behind it (issue #662, issue #779).
+One installed copy serves both roles: the wrapper refuses any other first word (none, `coder`, `Tester`, a
+flag) before pi starts, never passes the word to pi, and gives both roles the same checks, the same
+allow-listed environment and the same pi arguments
+([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)).
+Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that
 `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two files
 (`extensions/deny-env-printing.ts` and `deny-env-printing.json` in the same directory), outside every path
 an agent can write (issue #692, ADR 0044's amendment of 2026-11-27). The wrapper reads only those installed
@@ -3641,6 +3722,17 @@ After merging issue #732's change, which changes the wrapper only (its exec line
 the same), the maintainer runs `make vm-pi-tester` from the host clone, so the installed wrapper drops
 `--agent-dir`. Until then the installed wrapper passes a `--agent-dir` on to pi; the tester command passes
 none, so nothing is open in the meantime (ADR 0044, amendment for issue #732).
+
+After merging issue #779's change, which changes the wrapper (it reads the role word first) and the tester,
+reviewer and releaser commands, the maintainer runs `make vm-pi-tester` from the host clone and
+`dot-agent-deck trust approve` for the changed commands. Until `make vm-pi-tester` runs, the installed wrapper
+is the old one, which passes the role word on to pi as message text: run it right after the merge, before a
+unit is dispatched. The window also runs the other way: once `make vm-pi-tester` has installed the new
+wrapper, a unit cut before the merge still passes no role word, and its tester pane is refused on any start
+or restart. Run `make vm-pi-tester` when no such unit is running, or close and re-dispatch those units after
+it. To see it work, dispatch one unit and check that its reviewer pane runs pi (its stderr has
+no `pi-tester:` refusal line and the pane shows pi's banner with `deepseek-flash`) and its releaser pane runs
+Claude Code on Haiku.
 
 ## Containers and image verification
 

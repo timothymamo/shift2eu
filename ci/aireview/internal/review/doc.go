@@ -1,6 +1,6 @@
 // Package review is the AI reviewer of PRD #161 milestone 4 (ADR 0033): it
-// reads a pull request through the GitHub API as data, asks Claude Opus 5.5
-// for findings with main's CLAUDE.md and review skills and no tools, decides
+// reads a pull request through the GitHub API as data, asks Claude Sonnet 5.5
+// (Opus 5.5 until issue #779, ADR 0054) for findings with main's CLAUDE.md and review skills and no tools, decides
 // the review's event itself from those findings, posts one review and
 // dismisses its own earlier change requests once nothing blocking remains.
 //

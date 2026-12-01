@@ -7,8 +7,8 @@ import (
 )
 
 // Model is the Anthropic model every review asks, named to the Claude Code CLI
-// with --model (ADR 0033).
-const Model = "claude-opus-5-5"
+// with --model (ADR 0033): Claude Sonnet 5.5 since issue #779 (ADR 0054).
+const Model = "claude-sonnet-5-5"
 
 // MaxDiffBytes is the largest unified diff, in bytes, the reviewer sends to the
 // model (ADR 0033): the pull request's diff once FilterDiff has left the

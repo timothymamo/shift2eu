@@ -6,7 +6,9 @@
   `schemaVersion` 3 leaves the amount out of a total that estimated nothing, the CLI writes it by
   default, and the version 1 and 2 schema files are frozen (Versioning);
   amended 2026-11-20 by [ADR 0037](0037-retire-the-http-api-and-release-the-cli-alone.md) (issue #393): the
-  HTTP API is retired, and the JSON report stays the versioned format of the CLI and the site (below)
+  HTTP API is retired, and the JSON report stays the versioned format of the CLI and the site (below);
+  amended 2026-11-28 by PRD #584 milestone 2: the site no longer offers the JSON download, and the
+  format is the CLI's alone (below)
 - Date: 2026-11-11
 
 *Amended (2026-11-20, [ADR 0037](0037-retire-the-http-api-and-release-the-cli-alone.md), issue #393):* the
@@ -14,6 +16,14 @@ HTTP API this ADR names as the format's second producer is retired; the release 
 format, its versions and its schemas are unchanged: `shift2eu assess --format json` writes it, and the site
 (ADR 0035) offers the same bytes as a download. Where this ADR says "the CLI and the API", read "the CLI and
 the site" from here on.
+
+*Amended 2026-11-28 (PRD #584 milestone 2, decided 2026-11-25):* the site no longer offers the JSON report
+as a download. Its one download is the PDF report, byte for byte what `shift2eu assess --format pdf`
+writes ([ADR 0049](0049-write-the-pdf-report-with-a-standard-library-writer.md)), and its WebAssembly
+module no longer carries `jsonreport` (ADR 0035). The CLI keeps the JSON report, its versions and its
+schemas unchanged: `shift2eu assess --format json` writes it, with `--schema-version` as before. Where this
+ADR, or the amendment above, says "the CLI and the site", read "the CLI" from here on; the website named
+among the format's readers is a reader of the CLI's output, not a producer.
 
 ## Context
 

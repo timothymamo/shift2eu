@@ -158,12 +158,30 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # The commit and the date ci/sitebuild stamps the module with (PRD #584
+      # milestone 2, ADR 0035), as the image job stamps the container image: the
+      # first 12 hex digits of the full hash, never github.sha (an event field,
+      # which a re-run of another tag's run could hand on) and never git rev-parse
+      # --short, whose length is only a minimum; and the commit's date in UTC, RFC
+      # 3339. A depth-1 checkout holds both, and ci/sitebuild stamps them with -X
+      # .../internal/version.commit and .date, the version being the tag without
+      # its v, so the module and the release's binaries print one version line.
+      - name: The commit and date the module is stamped with
+        id: stamp
+        run: |
+          {
+            echo "commit=$(git rev-parse HEAD | cut -c1-12)"
+            echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
       # The bundle the release publishes, built exactly as make site builds
       # it: bin/site and the archive bin/shift2eu-site_<tag>.tar.gz. The tag
-      # comes through env:, never pasted into the script.
+      # comes through env:, never pasted into the script, and so do the commit
+      # and the date the module is stamped with.
       - name: Build the site's bundle
         env:
           SITE_VERSION: ${{ github.ref_name }}
+          SITE_COMMIT: ${{ steps.stamp.outputs.commit }}
+          SITE_DATE: ${{ steps.stamp.outputs.date }}
         run: make site
       # The digest of the one file the release publishes beside the CLI's
       # archives: the jobs after this one check what they handle against it.
@@ -186,11 +204,14 @@ jobs:
 
   # The smoke test of that exact bundle (PRD #297 milestone 3): the artifact
   # the site job uploaded, checked against that job's digest, unpacked, and
-  # served to test/browser in the pinned headless Chromium. No secret and no
-  # OIDC token, so nothing in it can publish or deploy.
+  # served to test/browser in the pinned headless Chromium. The module the site
+  # job stamped prints the release's version line, so the run needs the
+  # release's own binary too, from the goreleaser job's archives (PRD #584
+  # milestone 2). No secret and no OIDC token, so nothing in it can publish or
+  # deploy.
   site-browser:
     name: Site browser smoke test
-    needs: site
+    needs: [site, goreleaser]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -219,10 +240,45 @@ jobs:
           printf '%s  %s\n' "$SITE_SHA256" "bin/shift2eu-site_$TAG.tar.gz" | sha256sum -c -
           mkdir bin/release-bundle
           tar -xzf "bin/shift2eu-site_$TAG.tar.gz" -C bin/release-bundle
+      # The archives of this run, from the goreleaser job (PRD #584 milestone
+      # 2): the linux/amd64 binary the release publishes, which the stamped
+      # module's version line is compared with. No new permission: the artifact
+      # is of this run, downloaded with the runner's own token.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The line is picked by its file name compared exactly, as
+      # whole awk fields, never by a regular expression built from the name,
+      # which a tag holding a character of the expression language ('.', '+')
+      # would widen; the line is printed whole, awk's default action, so
+      # sha256sum -c still reads the two spaces GoReleaser writes between the
+      # fields. Exactly one such line is required, so a list that holds the
+      # archive not at all, or twice, fails the step. The list covers the site's
+      # bundle and the archives of the other platforms too, which this job does
+      # not download.
+      - name: Check and unpack the linux/amd64 binary
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' checksums.txt > archive.sha256
+          test "$(wc -l < archive.sha256)" -eq 1
+          sha256sum -c archive.sha256
+          mkdir bin/release-cli
+          tar -xzf "$file" -C bin/release-cli shift2eu
       # The bundle the release publishes, not one built again: plain make
       # test-browser would build its own with ci/sitebuild and test something
-      # the release never attested.
+      # the release never attested. TEST_BROWSER_CLI names the release's own
+      # binary, which test/browser refuses to go without on a tagged bundle:
+      # the module is stamped, so the unstamped CLI of this checkout is no
+      # reference for its version line.
       - name: Smoke test the release's bundle in a headless Chromium
+        env:
+          TEST_BROWSER_CLI: bin/release-cli/shift2eu
         run: make test-browser TEST_BROWSER_BUNDLE=bin/release-bundle
 
   # A job of its own, on a fresh runner: no go env file and no environment or
@@ -491,15 +547,16 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
-      # The whole history and every tag, as GoReleaser checks it out: git picks
-      # the length of a short commit from the number of objects it holds, so the
-      # stamp reads the commit as GoReleaser does.
+      # The tagged commit alone, the release's one checkout: the stamp reads
+      # HEAD's hash and date, metadata-action the tag from the event, the build
+      # the files, so no history is fetched.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       # The values GoReleaser stamps into the release binaries: .Version (the
-      # tag without its v), .ShortCommit and .CommitDate (RFC 3339, UTC).
+      # tag without its v), the first 12 hex digits of .FullCommit, the fixed cut
+      # every release binary carries (PRD #584 milestone 2), and .CommitDate (RFC
+      # 3339, UTC).
       # Whether the tag is the latest release is not decided here: the latest
       # job decides it once, and metadata-action reads that output, so the image
       # and GitHub's "Latest" release cannot disagree (issue #173).
@@ -510,7 +567,7 @@ jobs:
         run: |
           {
             echo "version=${TAG#v}"
-            echo "commit=$(git rev-parse --short HEAD)"
+            echo "commit=$(git rev-parse HEAD | cut -c1-12)"
             echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
       # No QEMU: the builder stage cross-compiles and the final stage runs
@@ -656,8 +713,55 @@ jobs:
         with:
           # renovate: datasource=github-releases depName=sigstore/cosign
           cosign-release: v3.1.6
+      # The archives of this run, from the goreleaser job (PRD #584 milestone
+      # 2): the linux/amd64 binary the release publishes, whose version line must
+      # be the one the signed image printed. Downloaded, checked, unpacked and
+      # run before the cosign login below writes a registry credential to
+      # ~/.docker/config.json. No new permission: the artifact is of this run,
+      # downloaded with the runner's own token, as the sign job downloads its
+      # SBOM.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+      # The archive is checked against its own line of checksums.txt, and no
+      # other, before anything is unpacked or run: no --ignore-missing, which
+      # would also pass an archive the list never mentions and let tar unpack an
+      # unchecked file. The line is picked by its file name compared exactly, as
+      # whole awk fields, never by a regular expression built from the name,
+      # which a tag holding a character of the expression language ('.', '+')
+      # would widen; the line is printed whole, awk's default action, so
+      # sha256sum -c still reads the two spaces GoReleaser writes between the
+      # fields. Exactly one such line is required, so a list that holds the
+      # archive not at all, or twice, fails the step. The list covers the site's
+      # bundle and the archives of the other platforms too, which this job does
+      # not download.
+      - name: Check and unpack the linux/amd64 archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          file="shift2eu_${TAG#v}_linux_amd64.tar.gz"
+          awk -v f="$file" 'NF == 2 && $2 == f && length($1) == 64 && $1 ~ /^[0-9a-f]+$/' checksums.txt > archive.sha256
+          test "$(wc -l < archive.sha256)" -eq 1
+          sha256sum -c archive.sha256
+          mkdir archive
+          tar -xzf "$file" -C archive shift2eu
+      # The archive's binary runs here, before any credential is on the runner,
+      # with no token in its env: and with a HOME of its own: a throwaway
+      # temporary directory, so nothing the binary or a library it loads writes
+      # under $HOME, a Docker credential helper entry included, is the
+      # ~/.docker/config.json the cosign login below writes and the checks after
+      # it read. It prints the version line the signed image prints: one commit
+      # string and one date in every binary the release publishes. version.txt
+      # is the line the image's check below writes.
+      - name: Run the archive's binary
+        run: |
+          set -euo pipefail
+          HOME="$(mktemp -d)" ./archive/shift2eu version > archive-version.txt
       # cosign writes the registry credential where docker and buildx read it,
-      # so the checks below pull what the job may read with its own token.
+      # so the checks below pull what the job may read with its own token. It
+      # runs after the archive's binary above, so no credential is on the runner
+      # while that binary runs.
       - name: Log in to ghcr.io
         env:
           ACTOR: ${{ github.actor }}
@@ -797,6 +901,18 @@ jobs:
             esac
           }
           check ghcr.io/timothymamo/shift2eu "$CLI_BUILT"
+      # The two lines must be the same one, byte for byte: one commit string
+      # and one date in every binary the release publishes (PRD #584 milestone
+      # 2, ADR 0035). No binary runs in this step: the archive's ran above,
+      # before the login put a credential on the runner.
+      - name: Compare the archive's version line with the image's
+        run: |
+          set -euo pipefail
+          if ! cmp -s version.txt archive-version.txt; then
+            echo "the linux/amd64 archive's binary and the signed image print different version lines:" >&2
+            diff -u version.txt archive-version.txt >&2 || true
+            exit 1
+          fi
 
   # A fresh runner that verifies what the published release carries (issue
   # #163): it downloads every asset of the release, checks that the release is

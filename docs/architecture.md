@@ -70,7 +70,10 @@ Arrows are imports. They point inwards only:
   blockers boxes, workload cards, and the site's "Planning a migration?" contact banner as plain text on
   a filled box, with no link; each page's `/Resources` holds only `/Font`. It cannot import
   `internal/version`, so the composition root passes it the version line its footer shows
-  (`pdfreport.New(version.String())`); `cmd/shift2eu` constructs it for `--format pdf`. The live
+  (`pdfreport.New(version.String())`); `cmd/shift2eu` constructs it for `--format pdf`, and
+  `cmd/shift2eu-web/internal/wire` for the site's one download (PRD #584 milestone 2). Its public render
+  entries recover a panic of the layout and return it as an error, so a layout bug fails the CLI's run or
+  the site's download instead of crashing either. The live
   sources share one strict allow list, `cloud-adapters-reach-the-cloud-through-the-sdk` (Cloud
   read-only rule below).
 - **CLI** (`internal/cli`) turns user input into use-case calls and prints results. No business rules.
@@ -81,8 +84,9 @@ Arrows are imports. They point inwards only:
   process and environment rule below).
 - **Web adapter** (`internal/web`) is the second driving adapter, beside the CLI: the logic the site's page calls
   ([ADR 0035](adr/0035-run-the-assessment-in-the-browser-as-a-webassembly-driving-adapter.md), PRD #297):
-  it takes an inventory document and the options the user chose and returns the Markdown report and the
-  JSON report the page offers as downloads, byte for byte what `shift2eu assess` writes, and the HTML
+  it takes an inventory document and the options the user chose and returns the PDF report the page
+  offers as its one download, byte for byte what `shift2eu assess --format pdf` writes (PRD #584
+  milestone 2; the site offers no Markdown or JSON download, which the CLI keeps), and the HTML
   fragment the page shows, rendered by the reporter `adapter/report/htmlreport` (held by
   `reporters-stay-offline`). It runs in the browser, compiled to WebAssembly, so no inventory leaves it.
   It checks its options by the same application rules as the CLI (`analysis.SelectTargets` and its
@@ -95,12 +99,13 @@ Arrows are imports. They point inwards only:
 - **`cmd/shift2eu-web`** is the site's composition root, in two parts. The package itself (`js && wasm`)
   is the thin `syscall/js` glue: it registers one JavaScript function that calls `internal/web`, and it is
   the only package that imports `syscall/js` (`web-composition-root`, `syscall-js-only-in-the-web-root`).
-  Its untagged package `cmd/shift2eu-web/internal/wire` builds the adapters `cmd/shift2eu`'s offline path
-  builds, except the PDF reporter, plus the inventory reader in its in-memory mode and the HTML
-  reporter, into `web.Deps` (`web-composition-root-wire`). Its allow list already permits `pdfreport`;
-  PRD #584 milestone 2 constructs it. It builds and is tested natively. Its tests, allowed to import
-  `internal/cli` (`web-composition-root-wire-tests`), hold the option parity and the download parity with
-  the CLI. Beside them only `internal/cli`'s own tests import it; every other test
+  Its untagged package `cmd/shift2eu-web/internal/wire` builds the inventory reader in its in-memory
+  mode, the three embedded-snapshot targets, the PDF reporter (`pdfreport.New(web.Version())`) and the
+  HTML reporter into `web.Deps` (`web-composition-root-wire`), and neither the Markdown nor the JSON
+  reporter, which its allow list no longer names, so the module does not carry them (PRD #584
+  milestone 2). The glue hands the PDF to the page as a `Uint8Array`, byte for byte. It builds and is
+  tested natively. Its tests, allowed to import `internal/cli` (`web-composition-root-wire-tests`), hold
+  the option parity and the PDF download parity with the CLI. Beside them only `internal/cli`'s own tests import it; every other test
   file is refused it (`cli-only-in-named-tests`, issue #345), and `test/architecture`
   (`TestOnlyNamedPackagesTestTheCLI`) holds that exact set by import path, which the rule's path globs
   cannot anchor. `make lint` and CI's lint matrix lint `js/wasm` as an extra target beside the release

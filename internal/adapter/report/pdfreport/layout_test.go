@@ -199,350 +199,84 @@ func pageDrawsTheChain(page []pdfreport.TestRun) bool {
 // exception the maintainer's decision keeps, and the exception is narrow: the page
 // is filled to its foot but for the lines the heading's last portion moved on to
 // the next page with its block, so the heading's last line is still on the page
-// its block follows it on.
+// its block follows it on. The exception is the rendered file's own
+// (headingCarriesOn in invariants_test.go), read off the layout's pages as
+// layoutPages gives them, so the two checks cannot drift apart.
 func checkNoLayoutPageEndsWithAHeading(t *testing.T, style layoutHeadingStyle, filler, lines int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) {
 	t.Helper()
 
-	for index, page := range pages {
-		last := lowestLine(page)
-		if len(last) == 0 || !layoutHeadingRuns(last) {
+	read := layoutPages(pages, shapes)
+
+	for index, page := range read {
+		last, found := lowestBodyLine(page)
+		if !found || !isHeadingLine(last) {
 			continue
 		}
 
-		if index+1 < len(pages) && layoutHeadingCarriesOn(index, pages, shapes) {
+		if index+1 < len(read) && headingCarriesOn(page, last, read[index+1]) {
 			continue
 		}
 
 		t.Fatalf("layout: %d filler line(s) and %s of %d line(s) draw %d page(s), and page %d ends its body with the heading %s at y %d pt in the %d pt size, %d pt above the body's foot, so the heading alone sits at the foot of the page: a heading never ends a page (PRD, Tables and page breaks), except a heading taller than a page, whose own lines carry on at the top of the next page and whose last line(s) move on with the block it is kept with (PRD #584 milestone 1b, decision 6)",
-			filler, style.name, lines, len(pages), index+1, shortened(last[0].Text), last[0].Y, last[0].Size, last[0].Y-pdfreport.BodyBottom())
+			filler, style.name, lines, len(pages), index+1, shortened(last.runs[0].Text), last.Y, last.runs[0].Size, last.Y-pdfreport.BodyBottom())
 	}
 }
 
-// layoutHeadingCarriesOn reports whether the page at index may end its body with
-// the heading line it ends with: the heading carries on at the top of the page
-// after it, the heading is one no page holds whole, and this page is filled to its
-// foot but for the lines and the block's first kept piece that moved on to the
-// page after it with them.
-//
-// A heading no page holds whole is drawn over as many pages as its lines need, so
-// every page its earlier portions fill ends with one of its lines at the foot of
-// the body. When its last portion's last line does not fit over the block's first
-// kept piece, the layout moves that line, and as many before it as the block needs,
-// on to the next page with the block, so that they and the piece fit there
-// together (PRD #584 milestone 1b, decision 6). The page before then ends with a
-// heading line, short of its foot by the room those moved lines and the block's
-// first kept piece would have taken under it, and no more. That is the one case
-// this reports true for:
-//
-//   - the page after opens with one or more lines of that heading, in the same
-//     font, at the same size, in the same ink, and its first body text follows them
-//     on that page (layoutHeadingRunOpening);
-//   - the heading is one no page holds whole: its lines that end this page and
-//     those that open the next, together with the room the block's first kept
-//     piece takes under them, are taller than a page's body less the room it keeps
-//     under itself, so two short headings of one kind in a row are no continuation
-//     (layoutHeadingIsOverTall);
-//   - this page is filled to its foot but for the moved lines and the block's
-//     first kept piece, which layoutHeadingBlockFirst measures on the page after
-//     (layoutHeadingSitsAtTheFoot).
-//
-// A heading left alone at a page's foot with blank space under it is still no
-// continuation: the page after must open with lines of that very heading and the
-// block's first kept piece must follow them on that page, or nothing is excused.
-func layoutHeadingCarriesOn(index int, pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) bool {
-	last := lowestLine(pages[index])
+// layoutPages returns the layout's pages as the reader reads a rendered file's:
+// each page's runs and shapes, and the header and footer rules a report draws
+// around the document's body, bodyTopGap above its top edge and bodyFootGap
+// under its foot. The invariants a rendered file is held to then measure a layout
+// test's page from the same body edges the layout fills (pageBand,
+// pageBodyHeight), and a layout test needs no copy of them.
+func layoutPages(pages [][]pdfreport.TestRun, shapes [][]pdfreport.TestShape) []*pdfPage {
+	read := make([]*pdfPage, 0, len(pages))
 
-	leading, ok := headingLeadings[last[0].Size]
-	if !ok {
-		return false
-	}
-
-	opening, followed := layoutHeadingRunOpening(pages[index+1], last)
-	if len(opening) == 0 {
-		return false
-	}
-
-	// The next page's heading run ends there and the block follows it: these
-	// lines are the ones that moved on with the block, and the room the block's
-	// first kept piece took under them is the rest of what this page gave up. A
-	// middle portion's next page is the heading's own lines only, and gives the
-	// block nothing.
-	blockFirst := 0
-
-	if followed {
-		var ok bool
-
-		blockFirst, ok = layoutHeadingBlockFirst(pages[index+1], shapes[index+1], opening)
-		if !ok {
-			return false
+	for index, runs := range pages {
+		page := &pdfPage{
+			num: index,
+			rules: []pdfRule{
+				{X: 0, Y: pdfreport.BodyTop() + bodyTopGap, W: 0, H: 0},
+				{X: 0, Y: pdfreport.BodyBottom() - bodyFootGap, W: 0, H: 0},
+			},
 		}
-	}
 
-	if !layoutHeadingIsOverTall(layoutHeadingRunEnding(pages[index], last), opening, leading, blockFirst) {
-		return false
-	}
-
-	if !followed {
-		// The next page's heading fills it: the heading's own portion, with no
-		// body text after it, moved nothing on, so this page is held to its
-		// foot as strictly as before.
-		return layoutHeadingSitsAtTheFoot(last, shapes[index], 0, 0)
-	}
-
-	return layoutHeadingSitsAtTheFoot(last, shapes[index], len(opening), blockFirst)
-}
-
-// layoutHeadingBlockFirst returns the drawn height, in points, of the block's
-// first kept piece on the page after the excused one, from the bottom of the
-// heading run's last line's slot down to the piece's bottom, and false for a page
-// that holds no body text after the heading run.
-//
-// The proxy is drawn from the page's runs and shapes. A block that begins a box — a
-// workload card, a notice box, the summary's tile row — starts a fill or an outline
-// just under the heading run, and that shape's bottom is the kept piece's bottom:
-// the whole card, the box's part on this page, the tile row. Any other block's
-// first kept piece is its first line, whose baseline stands for its bottom. A shape
-// only belongs to the block when it begins at or above the block's second line: a
-// later block's shape begins below the block's own lines, and the heading's own
-// rule or gold rule begins above its last line's slot, so neither is measured. A
-// run's baseline stands a line's descent above the piece's own bottom, which
-// layoutHeadingSitsAtTheFoot's one leading covers.
-func layoutHeadingBlockFirst(next []pdfreport.TestRun, nextShapes []pdfreport.TestShape, opening [][]pdfreport.TestRun) (int, bool) {
-	lines := layoutLines(next)
-	if len(opening) == 0 || len(lines) <= len(opening) {
-		return 0, false
-	}
-
-	heading := opening[len(opening)-1][0]
-	slotBottom := heading.Y - (headingLeadings[heading.Size] - heading.Size)
-	block := lines[len(opening):]
-
-	bottom := block[0][0].Y
-
-	if len(block) > 1 {
-		for _, shape := range nextShapes {
-			if len(shape.Rects) == 0 {
-				continue
-			}
-
-			top, low := shape.Rects[0].Y+shape.Rects[0].H, shape.Rects[0].Y
-
-			for _, rect := range shape.Rects[1:] {
-				top, low = max(top, rect.Y+rect.H), min(low, rect.Y)
-			}
-
-			if top < block[1][0].Y || top > slotBottom {
-				continue
-			}
-
-			bottom = min(bottom, low)
+		for _, run := range runs {
+			page.runs = append(page.runs, layoutTextRun(index, run))
 		}
-	}
 
-	return slotBottom - bottom, true
-}
-
-// layoutHeadingRunOpening returns the lines of the heading line last that open the
-// page next — its lines drawn alike (layoutHeadingLinesAlike) from the page's first
-// body line down — and whether a line of another kind follows them on that page. An
-// empty run means the next page does not open with that heading.
-func layoutHeadingRunOpening(next, last []pdfreport.TestRun) (opening [][]pdfreport.TestRun, followed bool) {
-	lines := layoutLines(next)
-
-	end := 0
-
-	for end < len(lines) && layoutHeadingLinesAlike(last, lines[end]) {
-		end++
-	}
-
-	return lines[:end], end < len(lines)
-}
-
-// layoutHeadingRunEnding returns the lines of the heading line last that end a
-// page's body: its lines drawn alike without a line of another kind between them
-// and the foot.
-func layoutHeadingRunEnding(page, last []pdfreport.TestRun) [][]pdfreport.TestRun {
-	lines := layoutLines(page)
-
-	start := len(lines)
-
-	for start > 0 && layoutHeadingLinesAlike(last, lines[start-1]) {
-		start--
-	}
-
-	return lines[start:]
-}
-
-// layoutRunHeight returns how tall a run of a heading's lines is, in points: from
-// the top of its first line's slot to the bottom of its last one. A heading that
-// follows another heading of the same style leaves the space its call opened with,
-// so the run's own extent is the only honest measure of how much of the page it
-// holds.
-func layoutRunHeight(lines [][]pdfreport.TestRun, leading int) int {
-	if len(lines) == 0 {
-		return 0
-	}
-
-	return lines[0][0].Y - lines[len(lines)-1][0].Y + leading
-}
-
-// layoutHeadingIsOverTall reports whether the heading is one no page holds whole:
-// its lines that end this page, those that open the next and the room the block's
-// first kept piece takes under the heading's last line are together taller than a
-// page's body less the room a heading keeps under itself. blockFirst is 0 for a
-// middle portion, whose next page holds the heading's lines and no block. Two short
-// headings of one kind in a row stay far short of that even with a block under the
-// second: 28 pt of lines plus at most some 98 pt of block, far below the 684 pt a
-// page's own 720 pt body leaves above the 36 pt it keeps, however closed to the
-// foot the first of them sits.
-func layoutHeadingIsOverTall(ending, opening [][]pdfreport.TestRun, leading, blockFirst int) bool {
-	height := layoutRunHeight(ending, leading) + layoutRunHeight(opening, leading) + blockFirst
-
-	return height > pdfreport.BodyHeight()-keepWithHeading
-}
-
-// layoutHeadingSitsAtTheFoot reports whether the heading line is as low on the
-// page as the lines and the block's first kept piece that moved on from it leave
-// it: its baseline stands at most moved leadings, the piece's drawn height, one
-// more leading and the room that leading leaves under the line, plus the extra its
-// shape adds, above the document's bottom edge.
-//
-// Only a portion of a heading no page holds whole, or the page before the lines its
-// last portion moved with its block, ends a page that close to its foot; a heading
-// that ends a page with room left under it sits the room it keeps (keepWithHeading,
-// 36 pt) above it. The one leading on top covers the rounding a filled portion
-// leaves under its last line and the descent a run's baseline stands above the
-// piece's own bottom.
-//
-// A run of more than one moved line must be one no shorter run could have served
-// (document.tailLines moves the fewest that leave the block its room): every line a
-// portion keeps back but the first pushes the block one leading further down the
-// page it opens on, so the page after fits the block under moved lines only when the
-// portion's shape's lead above its first line, every moved line and the block's
-// first kept piece fill the page's body — with one line fewer they would not, and
-// the block would run over the body's foot. The lines count only as moved when they
-// would have fitted in this page's body below the lines that end it, as they did
-// before they moved: a portion that simply filled the page leaves its remainder to
-// the page after, and that page's lines are the heading's next portion, as many as
-// fit there, not a run that made room for the block. A run moved for no want of room
-// would still pass the tolerance above with the count it made up.
-func layoutHeadingSitsAtTheFoot(last []pdfreport.TestRun, shapes []pdfreport.TestShape, moved, blockFirst int) bool {
-	leading, ok := headingLeadings[last[0].Size]
-	if !ok {
-		return false
-	}
-
-	foot := pdfreport.BodyBottom()
-	lastSlotBottom := last[0].Y + last[0].Size - leading
-
-	// The heading lines that open the page after moved from this one only when it
-	// held them before they moved: the last of them stood on the page, its slot's
-	// bottom at the foot or above it. Only then is the count of moved lines the page
-	// after's to hold to the fewest.
-	if moved > 1 && lastSlotBottom-moved*leading >= foot &&
-		layoutHeadingLeadOn(shapes)+(moved-1)*leading+blockFirst <= pdfreport.BodyHeight() {
-		return false
-	}
-
-	tolerance := moved*leading + blockFirst + leading + (leading - last[0].Size) + layoutHeadingExtra(last[0].Y, shapes)
-
-	return last[0].Y-foot <= tolerance
-}
-
-// layoutHeadingLeadOn returns the room the heading's shape takes above its first
-// line, in points: the --ring rule's gap under a section heading, the one shape the
-// kinds draw above their lines. A per-target heading's --gold rule stands at the
-// line's left and a Resource details ID heading's band lies behind it, so neither
-// takes any (layout.go's tallTail.lead).
-func layoutHeadingLeadOn(shapes []pdfreport.TestShape) int {
-	for _, shape := range shapes {
-		for _, rect := range shape.Rects {
-			if shape.Op == "S" && rect.H == 0 && rect.W >= headingColumnWidth {
-				return headingRuleExtra
-			}
-		}
-	}
-
-	return 0
-}
-
-// layoutHeadingExtra returns the room the heading's shape adds under its line, in
-// points: the --ring rule's gap under a section heading, drawn above the line, or
-// the foot of the band behind a Resource details ID heading, drawn as a fill that
-// holds the line. A per-target heading's --gold rule at the line's left adds
-// nothing under it. The room is taken from the shapes the page draws, as
-// layout.go's headingStyle.indentOf and tallHeading add it.
-func layoutHeadingExtra(y int, shapes []pdfreport.TestShape) int {
-	extra := 0
-
-	for _, shape := range shapes {
-		for _, rect := range shape.Rects {
-			switch shape.Op {
-			case "f":
-				if rect.W >= headingColumnWidth && rect.Y <= y && y <= rect.Y+rect.H {
-					extra = max(extra, headingBandExtra)
+		if index < len(shapes) {
+			for _, shape := range shapes[index] {
+				rects := make([]pdfRule, 0, len(shape.Rects))
+				for _, rect := range shape.Rects {
+					rects = append(rects, pdfRule{X: rect.X, Y: rect.Y, W: rect.W, H: rect.H})
 				}
-			case "S":
-				if rect.H == 0 && rect.W >= headingColumnWidth && rect.Y > y {
-					extra = max(extra, headingRuleExtra)
-				}
+
+				page.shapes = append(page.shapes, newShape(shape.Op, pdfRGB{}, pdfRGB{}, 0, rects, nil))
 			}
 		}
+
+		read = append(read, page)
 	}
 
-	return extra
+	return read
 }
 
-// layoutHeadingRuns reports whether every run is drawn at one of the heading
-// sizes, so the line is a heading's.
-func layoutHeadingRuns(runs []pdfreport.TestRun) bool {
-	for _, run := range runs {
-		if !headingSizes[run.Size] {
-			return false
-		}
+// layoutTextRun returns a layout test's run as the reader reads a run of a
+// rendered file: its ink's hex value as the thousandths rg writes, so two runs in
+// one ink read alike, as they do in a rendered file.
+func layoutTextRun(page int, run pdfreport.TestRun) pdfTextRun {
+	read := pdfTextRun{Page: page, X: run.X, Y: run.Y, Font: run.Font, Size: run.Size, Text: run.Text, Colour: pdfRGB{R: -1, G: -1, B: -1}}
+
+	ink, err := strconv.ParseUint(strings.TrimPrefix(run.Colour, "#"), 16, 24)
+	if err != nil {
+		// No ink the writer draws in: the run keeps a colour no rg writes.
+		return read
 	}
 
-	return len(runs) > 0
-}
+	component := func(shift uint) int { return int((ink>>shift)&0xff) * 1000 / 0xff }
+	read.Colour = pdfRGB{R: component(16), G: component(8), B: component(0)}
 
-// layoutHeadingLinesAlike reports whether the two lines are drawn the same way:
-// as many runs each, in the same font, at the same size and in the same ink, so
-// two headings of one kind in a row are no continuation of one heading.
-func layoutHeadingLinesAlike(last, first []pdfreport.TestRun) bool {
-	if !layoutHeadingRuns(first) || len(first) != len(last) {
-		return false
-	}
-
-	for i, run := range last {
-		if run.Font != first[i].Font || run.Size != first[i].Size || run.Colour != first[i].Colour {
-			return false
-		}
-	}
-
-	return true
-}
-
-// layoutLines returns a page's runs grouped by baseline in drawing order, its
-// highest line first: the page's furniture, under the body's foot, is left out.
-func layoutLines(page []pdfreport.TestRun) [][]pdfreport.TestRun {
-	lines := make([][]pdfreport.TestRun, 0, len(page))
-
-	for _, run := range page {
-		if run.Y <= pdfreport.BodyBottom() {
-			// The page's furniture, or an edge no body line reaches.
-			continue
-		}
-
-		if n := len(lines); n > 0 && lines[n-1][0].Y == run.Y {
-			lines[n-1] = append(lines[n-1], run)
-
-			continue
-		}
-
-		lines = append(lines, []pdfreport.TestRun{run})
-	}
-
-	return lines
+	return read
 }
 
 // lowestLine returns the runs of a page's lowest line, the one drawn last.

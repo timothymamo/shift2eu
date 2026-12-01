@@ -24,17 +24,15 @@ const (
 	// shift2euAssess(inventory, options) runs one assessment. inventory is the
 	// inventory document as a string; options is an object with targets (an
 	// array of target key strings, or ["all"]), regions (an array of
-	// {target, region} objects of strings), estimate (a boolean),
-	// schemaVersion (a string, "" for the default) and inventoryName (a
-	// string, "" for a pasted inventory). A missing property is its zero
-	// value; a mistyped one, or an array of more than maxEntries entries, is a
-	// usage error.
+	// {target, region} objects of strings), estimate (a boolean) and
+	// inventoryName (a string, "" for a pasted inventory). A missing property
+	// is its zero value; a mistyped one, or an array of more than maxEntries
+	// entries, is a usage error.
 	nameAssess jsName = "shift2euAssess"
 
 	nameTargets       jsName = "targets"
 	nameRegions       jsName = "regions"
 	nameEstimate      jsName = "estimate"
-	nameSchemaVersion jsName = "schemaVersion"
 	nameInventoryName jsName = "inventoryName"
 	nameTarget        jsName = "target"
 	nameRegion        jsName = "region"
@@ -43,6 +41,11 @@ const (
 	// from an object that only has a length.
 	nameArray   jsName = "Array"
 	nameIsArray jsName = "isArray"
+
+	// nameUint8Array is the Uint8Array constructor: the PDF's bytes reach the
+	// page as one, filled by js.CopyBytesToJS, since the PDF is binary data
+	// and no string (PRD #584).
+	nameUint8Array jsName = "Uint8Array"
 )
 
 // The kinds of a failure, as the page reads them.
@@ -57,7 +60,7 @@ const (
 const (
 	msgWrongArguments = "the page called the module with the wrong arguments"
 	msgBadOptions     = "the options are malformed: targets and regions must be arrays of at most 64 entries, " +
-		"of strings and of {target, region} objects of strings, estimate a boolean, schemaVersion and inventoryName strings"
+		"of strings and of {target, region} objects of strings, estimate a boolean, inventoryName a string"
 	msgPanic = "the assessment failed unexpectedly; the page can run another one"
 )
 
@@ -92,9 +95,10 @@ func main() {
 // result or the error for the page.
 //
 // The page must treat the returned object's fields as follows: error and kind
-// are plain text, which it shows with textContent and never as markup; markdown
-// and json are the downloads' bytes, which it offers as blobs and never
-// inserts as HTML; only html is markup, the HTML reporter's fragment. A panic
+// are plain text, which it shows with textContent and never as markup; pdf is
+// the download's bytes, a Uint8Array, which it offers as a blob and never
+// inserts into the page; only html (a string) is markup, the HTML reporter's
+// fragment. A panic
 // in the assessment is recovered and returned as an internal failure with a
 // constant message, so the module stays usable for the next assessment. A
 // JavaScript exception thrown by a getter of the options object is no panic:
@@ -127,10 +131,18 @@ func assess(assessor *web.Assessor, args []js.Value) (result any) {
 	}
 
 	return map[string]any{
-		"markdown": string(report.Markdown),
-		"json":     string(report.JSON),
-		"html":     string(report.HTML),
+		"pdf":  bytesToJS(report.PDF),
+		"html": string(report.HTML),
 	}
+}
+
+// bytesToJS returns b as a new Uint8Array of the same bytes.
+func bytesToJS(b []byte) js.Value {
+	uint8Array := get(js.Global(), nameUint8Array)
+	array := uint8Array.New(len(b))
+	js.CopyBytesToJS(array, b)
+
+	return array
 }
 
 // options converts the page's options object to web.Options. A missing
@@ -144,10 +156,6 @@ func options(v js.Value) (opts web.Options, ok bool) {
 	}
 
 	opts.Estimate = estimate.Truthy()
-
-	if opts.SchemaVersion, ok = stringProperty(v, nameSchemaVersion); !ok {
-		return web.Options{}, false
-	}
 
 	if opts.InventoryName, ok = stringProperty(v, nameInventoryName); !ok {
 		return web.Options{}, false
