@@ -7,5 +7,5 @@
 # dist.integrity` on every bump; ci/claudecodepin fails the pull request
 # until it matches what the registry publishes.
 # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
-version: 2.1.332
-integrity: sha512-f4JWhzwYutJIHScC7/dYOPX6s28tt7ZADhsOi8zwOHq5fFPEuUeChh2NMfinSg0GrUckYxaeebC4h0DqiKzLcw==
+version: 2.1.333
+integrity: sha512-DX5OhLe/2KSF8RhNE+qHfgksGAT4Cn8r9dpq1PNxNcQIg/6XPoOivqOTm3qjHOp0DDJPA01S9xeqSqvD5rV7ig==
