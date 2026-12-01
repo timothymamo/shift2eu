@@ -32,7 +32,8 @@ const (
 	// vmToolsOtelcolDownload is the download itself: it writes the archive, `${dir}/${name}`, from the release's
 	// `${base}/${name}`. Only those two arguments are pinned - what is fetched, and from where - because the
 	// curl's other flags (https only, its deadlines) belong to TestInfraWorkflowCurlsHaveTimeouts, which pins
-	// them on every curl each workflow makes (issue #434).
+	// them on every curl of every downloading workflow, ci.yml's and the scheduled audit's included (issues
+	// #434 and #795).
 	vmToolsOtelcolDownload = `-o "${dir}/${name}" "${base}/${name}"`
 	// vmToolsOtelcolIssuer is the OIDC issuer of the release workflow's keyless signature: the archives are
 	// signed by a GitHub Actions workflow, not by a long-lived key.
