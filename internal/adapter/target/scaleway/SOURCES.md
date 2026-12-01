@@ -199,8 +199,10 @@ records where each fact comes from, so the snapshot can be checked and refreshed
     set (*Container Registry*).
 
   The availability page and its CSV withdrew no region the snapshot records: every recorded offering
-  is still marked available in each region the snapshot lists for it (one plan range, POP2, differs
-  in Milan: see *Instances*). (The check ran in that direction only: the page also marks offerings
+  is still marked available in each region the snapshot lists for it. One plan range, POP2, was
+  priced in Milan though the CSV marks it unavailable there: since issue #806 its prices leave out
+  `it-mil` in *Instances*, *Kubernetes Kapsule* and *Kubernetes Kapsule Dedicated* (*Prices*, *Which
+  region, and zones*; *Instances*). (The check ran in that direction only: the page also marks offerings
   available in regions the snapshot leaves out on purpose, such as Load Balancer and Clusters for
   Apache Kafka® in Milan; *Left out on purpose*.)
   Because every price was re-read, **`retrievedOn` is 2026-12-01** (ADR 0007).
@@ -365,7 +367,12 @@ and their storage per GiB and node (ADR 0047).
   than the estimate. The `fr-par-3` prices are listed in *Instances* and are not recorded. Where a plan's
   prices are the same in every region of its offering, the snapshot has one price with an empty `regions`
   list; where the plan is offered only in some regions, its price lists them, and an estimate elsewhere
-  says there is no price (ADR 0024). No recorded plan price, storage price or fixed fee differs between
+  says there is no price (ADR 0024). **A plan's price regions** are the regions of its offering where
+  the price data prices it **and** the availability page (its CSV) marks its range available, in at
+  least one zone (the regions rule's reading, *Rules applied*). Where the two disagree, the
+  availability page governs: it is what Scaleway says it sells (decided for issue #806, when the price
+  data still priced POP2 in `it-mil-1` and the CSV of 2026-12-01 marked POP2 unavailable in every
+  Milan zone; *Instances*). No recorded plan price, storage price or fixed fee differs between
   regions, only between zones: of Paris for Instances, and, since PRD #552 milestone 6, the second zones
   of Amsterdam and Warsaw for Redis (*Managed Database for Redis*, the `nl-ams-2` and `pl-waw-2`
   prices, not recorded).
@@ -976,16 +983,24 @@ Category `compute.vm` (virtual machines; Elastic Metal is `compute.baremetal`). 
   the Development range PLAY2 and the General Purpose ranges PRO2 and POP2, at the price of their
   `fr-par-1` and `fr-par-2` zones in Paris (*Prices*, *Which region, and zones*). The page's data gives
   PLAY2 and PRO2 in Paris, Amsterdam and Warsaw only, so their prices list those three regions and an
-  estimate in `it-mil` finds no price for them. POP2 has one price in every zone it is offered in,
-  including `it-mil-1`, so one price with an empty `regions` list. The rows give storage only as Block
-  Storage, priced apart (*Block Storage*), so no plan includes storage. The last column is the
-  `fr-par-3` price, not recorded.
-  **The sources disagree on POP2 in Milan** (noted on 2026-12-01, not changed): the price data of both
-  catalogues still prices every POP2 plan in `it-mil-1` (`POP2-2C-8G` €0.0735), and SDK
-  `api/instance/v1` serves it-mil-1, but the availability page's CSV and embedded data of 2026-12-01
-  mark the POP2 range "Not Available" (`unavailable`) in all three Milan zones. The price data is this
-  section's source for a plan's price regions, so POP2 keeps its Milan price; the conflict is reported
-  for a decision.
+  estimate in `it-mil` finds no price for them. POP2's prices list the same three regions: the price data also
+  prices it in `it-mil-1`, but the availability page marks it unavailable in Milan (below). The rows
+  give storage only as Block Storage, priced apart (*Block Storage*), so no plan includes storage. The
+  last column is the `fr-par-3` price, not recorded.
+  **The sources disagree on POP2 in Milan; the availability page governs** (noted on 2026-12-01,
+  decided for issue #806): the price data of both catalogues still prices every POP2 plan in
+  `it-mil-1` (`POP2-2C-8G` €0.0735), and SDK `api/instance/v1` serves it-mil-1, but the availability
+  page's CSV and embedded data of 2026-12-01 mark the POP2 range "Not Available" (`unavailable`) in all
+  three Milan zones. A plan's price regions are those where the price data prices it and the
+  availability page marks its range available (*Prices*, *Which region, and zones*), so every POP2
+  price lists `fr-par`, `nl-ams` and `pl-waw`, and leaves out `it-mil`.
+  **Every other Instance range was checked against the CSV saved on 2026-12-01**, for a range priced
+  where the CSV marks it unavailable: none. PLAY2 (`par1`, `par2`, every Amsterdam and Warsaw zone) and
+  PRO2 (every Paris, Amsterdam and Warsaw zone) match their price regions, and both are "Not Available"
+  in Milan. So **Instances price no plan in Milan**: the only ranges the CSV marks available there are
+  BASIC3-X, STANDARD3-X, COMPUTE3-X and MEMORY3-X, which are not recorded (*Left out on purpose*). The
+  offering keeps `it-mil` as a region (those ranges and SDK `api/instance/v1`, above), so an estimate
+  in `it-mil` names no plan and finds no price, as for PLAY2 and PRO2 before.
 - **Storage price:** an Instance's root and data volumes are *Block Storage* volumes, billed separately
   from the Instance. The snapshot records the *Block Storage* price for them (*Storage* price page, the
   "Block Storage 5K" row, €0.000130/GB per hour, × 730 = `0.0949` per GiB a month, read 2026-11-13; see
@@ -1002,16 +1017,16 @@ Category `compute.vm` (virtual machines; Elastic Metal is `compute.baremetal`). 
 | `PRO2-S` | 8 | 32 GB | 0.22338 | `163.0674` | `fr-par`, `nl-ams`, `pl-waw` | 0.33558 |
 | `PRO2-M` | 16 | 64 GB | 0.44676 | `326.1348` | `fr-par`, `nl-ams`, `pl-waw` | 0.67116 |
 | `PRO2-L` | 32 | 128 GB | 0.89454 | `653.0142` | `fr-par`, `nl-ams`, `pl-waw` | 1.3413 |
-| `POP2-2C-8G` | 2 | 8 GB | 0.0735 | `53.655` | all | 0.1103 |
-| `POP2-4C-16G` | 4 | 16 GB | 0.147 | `107.31` | all | 0.2205 |
-| `POP2-6C-24G` | 6 | 24 GB | 0.2205 | `160.965` | all | 0.33075 |
-| `POP2-8C-32G` | 8 | 32 GB | 0.29 | `211.70` | all | 0.435 |
-| `POP2-12C-48G` | 12 | 48 GB | 0.435 | `317.55` | all | 0.6525 |
-| `POP2-16C-64G` | 16 | 64 GB | 0.59 | `430.70` | all | 0.885 |
-| `POP2-24C-96G` | 24 | 96 GB | 0.885 | `646.05` | all | 1.3275 |
-| `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | all | 1.77 |
-| `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | all | 2.655 |
-| `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | all | 3.525 |
+| `POP2-2C-8G` | 2 | 8 GB | 0.0735 | `53.655` | `fr-par`, `nl-ams`, `pl-waw` | 0.1103 |
+| `POP2-4C-16G` | 4 | 16 GB | 0.147 | `107.31` | `fr-par`, `nl-ams`, `pl-waw` | 0.2205 |
+| `POP2-6C-24G` | 6 | 24 GB | 0.2205 | `160.965` | `fr-par`, `nl-ams`, `pl-waw` | 0.33075 |
+| `POP2-8C-32G` | 8 | 32 GB | 0.29 | `211.70` | `fr-par`, `nl-ams`, `pl-waw` | 0.435 |
+| `POP2-12C-48G` | 12 | 48 GB | 0.435 | `317.55` | `fr-par`, `nl-ams`, `pl-waw` | 0.6525 |
+| `POP2-16C-64G` | 16 | 64 GB | 0.59 | `430.70` | `fr-par`, `nl-ams`, `pl-waw` | 0.885 |
+| `POP2-24C-96G` | 24 | 96 GB | 0.885 | `646.05` | `fr-par`, `nl-ams`, `pl-waw` | 1.3275 |
+| `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | `fr-par`, `nl-ams`, `pl-waw` | 1.77 |
+| `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | `fr-par`, `nl-ams`, `pl-waw` | 2.655 |
+| `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | `fr-par`, `nl-ams`, `pl-waw` | 3.525 |
 
 ### Kubernetes Kapsule
 
@@ -1049,7 +1064,10 @@ control-plane type is chosen when the cluster is created (FAQ).
   node flavours are those of *Instances*. Which Instance types may be Kapsule nodes is an **inference**:
   no page read lists them, but the *Instances* price page's data offers a "Kapsule" machine image for every
   PLAY2, PRO2 and POP2 type, in the same zones as the type itself. Prices and regions are those of
-  *Instances*: PLAY2 and PRO2 in Paris, Amsterdam and Warsaw, POP2 in every region.
+  *Instances*: PLAY2, PRO2 and POP2 in Paris, Amsterdam and Warsaw. POP2 lost `it-mil` with
+  *Instances* (issue #806: the availability page marks POP2 unavailable in Milan), so no node is priced
+  in Milan; the offering keeps `it-mil`, where the availability page marks Kapsule available (the
+  cluster, not its node types).
 - **Storage price:** a Kapsule node's root volume and the cluster's persistent volumes are *Block
   Storage* volumes, billed separately from the node, as for *Instances*. The snapshot records the *Block
   Storage* price, `0.0949` per GiB a month (the "Block Storage 5K" row, €0.000130/GB per hour × 730, read
@@ -1066,16 +1084,16 @@ control-plane type is chosen when the cluster is created (FAQ).
 | `PRO2-S` | 8 | 32 GB | 0.22338 | `163.0674` | `fr-par`, `nl-ams`, `pl-waw` |
 | `PRO2-M` | 16 | 64 GB | 0.44676 | `326.1348` | `fr-par`, `nl-ams`, `pl-waw` |
 | `PRO2-L` | 32 | 128 GB | 0.89454 | `653.0142` | `fr-par`, `nl-ams`, `pl-waw` |
-| `POP2-2C-8G` | 2 | 8 GB | 0.0735 | `53.655` | all |
-| `POP2-4C-16G` | 4 | 16 GB | 0.147 | `107.31` | all |
-| `POP2-6C-24G` | 6 | 24 GB | 0.2205 | `160.965` | all |
-| `POP2-8C-32G` | 8 | 32 GB | 0.29 | `211.70` | all |
-| `POP2-12C-48G` | 12 | 48 GB | 0.435 | `317.55` | all |
-| `POP2-16C-64G` | 16 | 64 GB | 0.59 | `430.70` | all |
-| `POP2-24C-96G` | 24 | 96 GB | 0.885 | `646.05` | all |
-| `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | all |
-| `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | all |
-| `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | all |
+| `POP2-2C-8G` | 2 | 8 GB | 0.0735 | `53.655` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-4C-16G` | 4 | 16 GB | 0.147 | `107.31` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-6C-24G` | 6 | 24 GB | 0.2205 | `160.965` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-8C-32G` | 8 | 32 GB | 0.29 | `211.70` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-12C-48G` | 12 | 48 GB | 0.435 | `317.55` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-16C-64G` | 16 | 64 GB | 0.59 | `430.70` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-24C-96G` | 24 | 96 GB | 0.885 | `646.05` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | `fr-par`, `nl-ams`, `pl-waw` |
 
 ### Kubernetes Kapsule Dedicated
 
@@ -1131,10 +1149,13 @@ Dedicated control plane, Dedicated 4, 8 or 16, which share the same availability
 - **Prices** (*Instances* price page, read 2026-11-13): the worker nodes, as for *Kubernetes Kapsule*
   (the same inference about which Instance types are nodes), with the same price regions: PLAY2 and PRO2
   are priced in Paris, Amsterdam and Warsaw only, so their prices list those three regions and an
-  estimate in `it-mil` finds no price for them; POP2 has one price in every region, so an empty
-  `regions` list. The *Containers* price page read on 2026-11-19 confirms these price regions: its
-  embedded node SKUs (`/instance/server/<type>/<zone>`) price PLAY2 and PRO2 only in zones of `fr-par`,
-  `nl-ams` and `pl-waw`, and every recorded POP2 type in those and in `it-mil-1` too.
+  estimate in `it-mil` finds no price for them. The *Containers* price page read on 2026-11-19 prices
+  PLAY2 and PRO2 only in zones of `fr-par`, `nl-ams` and `pl-waw` in its embedded node SKUs
+  (`/instance/server/<type>/<zone>`), and every recorded POP2 type in those and in `it-mil-1` too. POP2
+  had one price with an empty `regions` list until issue #806: the availability page marks POP2
+  unavailable in Milan and governs (*Prices*, *Which region, and zones*; *Instances*), so POP2 too is
+  priced in Paris, Amsterdam and Warsaw only, and no node is priced in Milan; the offering keeps
+  `it-mil` for its Dedicated control plane (above).
 - **Fixed fee per cluster** (the control plane, ADR 0026; *Containers* price page
   <https://www.scaleway.com/en/pricing/containers/>, read 2026-11-13 and again on 2026-11-19 for
   `it-mil`): Dedicated-4 costs €0.11 an hour per cluster, × 730 = 80.30, recorded as `80.30` with an
@@ -1161,16 +1182,16 @@ Dedicated control plane, Dedicated 4, 8 or 16, which share the same availability
 | `PRO2-S` | 8 | 32 GB | 0.22338 | `163.0674` | `fr-par`, `nl-ams`, `pl-waw` |
 | `PRO2-M` | 16 | 64 GB | 0.44676 | `326.1348` | `fr-par`, `nl-ams`, `pl-waw` |
 | `PRO2-L` | 32 | 128 GB | 0.89454 | `653.0142` | `fr-par`, `nl-ams`, `pl-waw` |
-| `POP2-2C-8G` | 2 | 8 GB | 0.0735 | `53.655` | all |
-| `POP2-4C-16G` | 4 | 16 GB | 0.147 | `107.31` | all |
-| `POP2-6C-24G` | 6 | 24 GB | 0.2205 | `160.965` | all |
-| `POP2-8C-32G` | 8 | 32 GB | 0.29 | `211.70` | all |
-| `POP2-12C-48G` | 12 | 48 GB | 0.435 | `317.55` | all |
-| `POP2-16C-64G` | 16 | 64 GB | 0.59 | `430.70` | all |
-| `POP2-24C-96G` | 24 | 96 GB | 0.885 | `646.05` | all |
-| `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | all |
-| `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | all |
-| `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | all |
+| `POP2-2C-8G` | 2 | 8 GB | 0.0735 | `53.655` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-4C-16G` | 4 | 16 GB | 0.147 | `107.31` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-6C-24G` | 6 | 24 GB | 0.2205 | `160.965` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-8C-32G` | 8 | 32 GB | 0.29 | `211.70` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-12C-48G` | 12 | 48 GB | 0.435 | `317.55` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-16C-64G` | 16 | 64 GB | 0.59 | `430.70` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-24C-96G` | 24 | 96 GB | 0.885 | `646.05` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | `fr-par`, `nl-ams`, `pl-waw` |
+| `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | `fr-par`, `nl-ams`, `pl-waw` |
 
 ### Load Balancer
 
@@ -1881,9 +1902,13 @@ Prices and plans left out (PRD #190 milestone 4, read 2026-11-13):
 - **The `fr-par-3` zone prices** of PRO2 and POP2 Instances and Kubernetes nodes, about 1.5 times the
   other zones' (*Instances*): zones are not modelled, and a region has one price per plan (*Prices*).
 - **Instance and node ranges not recorded:** BASIC2, BASIC3, STANDARD2 and STANDARD3 (General Purpose,
-  priced in Paris, Amsterdam and Milan only), GP1 and the DEV1 and STARDUST1 Development types (earlier
-  generations with local storage), the Specialized ranges (Memory, Compute and Network Optimized), GPU
-  Instances, and the `-WIN` Windows POP2 rows. They are priced on the page; the snapshot keeps a smaller,
+  priced in Paris, Amsterdam and Milan only; the availability CSV writes them `BASIC2-A`,
+  `STANDARD2-A`, `BASIC3-X` and `STANDARD3-X`), `COMPUTE3-X` and `MEMORY3-X` (as the CSV writes them,
+  marked available in Paris, Amsterdam and Milan), GP1 and the DEV1 and STARDUST1 Development types
+  (earlier generations with local storage), the Specialized ranges (Memory, Compute and Network
+  Optimized: `POP2-HM`, `POP2-HC`, `POP2-HN`), GPU Instances, and the `-WIN` Windows POP2 rows. The
+  four `-X` ranges are the only Instance ranges the CSV of 2026-12-01 marks available in Milan, so
+  *Instances* and the Kubernetes offerings price no plan there (*Instances*, issue #806). They are priced on the page; the snapshot keeps a smaller,
   fully cited general-purpose set (*Prices*, *Plans chosen*).
 - **Elastic Metal servers not recorded:** every server other than the eight under *Elastic Metal*. Some
   have different hourly prices in different zones (`EM-A315X-SSD`: €0.1529 in Paris, €0.153 in Amsterdam

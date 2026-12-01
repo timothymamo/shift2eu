@@ -57,16 +57,16 @@ Instances | compute.vm | ipv6, snapshots | fr-par, it-mil, nl-ams, pl-waw
   plan: PLAY2-MICRO | 4 vcpu | 8 GiB | 0 GiB storage | 40.2084 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 20.1042 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-PICO | 1 vcpu | 2 GiB | 0 GiB storage | 10.4244 EUR @ fr-par, nl-ams, pl-waw
-  plan: POP2-12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 317.55 EUR @ -
-  plan: POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 430.70 EUR @ -
-  plan: POP2-24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 646.05 EUR @ -
-  plan: POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 53.655 EUR @ -
-  plan: POP2-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 861.40 EUR @ -
-  plan: POP2-48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1292.10 EUR @ -
-  plan: POP2-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 107.31 EUR @ -
-  plan: POP2-64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1715.50 EUR @ -
-  plan: POP2-6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 160.965 EUR @ -
-  plan: POP2-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 211.70 EUR @ -
+  plan: POP2-12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 317.55 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 430.70 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 646.05 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 53.655 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 861.40 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1292.10 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 107.31 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1715.50 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 160.965 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 211.70 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-L | 32 vcpu | 128 GiB | 0 GiB storage | 653.0142 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-M | 16 vcpu | 64 GiB | 0 GiB storage | 326.1348 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 163.0674 EUR @ fr-par, nl-ams, pl-waw
@@ -77,16 +77,16 @@ Kubernetes Kapsule | kubernetes.managed | autoscaling | fr-par, it-mil, nl-ams, 
   plan: PLAY2-MICRO | 4 vcpu | 8 GiB | 0 GiB storage | 40.2084 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 20.1042 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-PICO | 1 vcpu | 2 GiB | 0 GiB storage | 10.4244 EUR @ fr-par, nl-ams, pl-waw
-  plan: POP2-12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 317.55 EUR @ -
-  plan: POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 430.70 EUR @ -
-  plan: POP2-24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 646.05 EUR @ -
-  plan: POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 53.655 EUR @ -
-  plan: POP2-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 861.40 EUR @ -
-  plan: POP2-48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1292.10 EUR @ -
-  plan: POP2-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 107.31 EUR @ -
-  plan: POP2-64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1715.50 EUR @ -
-  plan: POP2-6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 160.965 EUR @ -
-  plan: POP2-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 211.70 EUR @ -
+  plan: POP2-12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 317.55 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 430.70 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 646.05 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 53.655 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 861.40 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1292.10 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 107.31 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1715.50 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 160.965 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 211.70 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-L | 32 vcpu | 128 GiB | 0 GiB storage | 653.0142 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-M | 16 vcpu | 64 GiB | 0 GiB storage | 326.1348 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 163.0674 EUR @ fr-par, nl-ams, pl-waw
@@ -97,16 +97,16 @@ Kubernetes Kapsule Dedicated | kubernetes.managed | autoscaling, node-high-avail
   plan: PLAY2-MICRO | 4 vcpu | 8 GiB | 0 GiB storage | 40.2084 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 20.1042 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-PICO | 1 vcpu | 2 GiB | 0 GiB storage | 10.4244 EUR @ fr-par, nl-ams, pl-waw
-  plan: POP2-12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 317.55 EUR @ -
-  plan: POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 430.70 EUR @ -
-  plan: POP2-24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 646.05 EUR @ -
-  plan: POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 53.655 EUR @ -
-  plan: POP2-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 861.40 EUR @ -
-  plan: POP2-48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1292.10 EUR @ -
-  plan: POP2-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 107.31 EUR @ -
-  plan: POP2-64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1715.50 EUR @ -
-  plan: POP2-6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 160.965 EUR @ -
-  plan: POP2-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 211.70 EUR @ -
+  plan: POP2-12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 317.55 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 430.70 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 646.05 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 53.655 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 861.40 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1292.10 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 107.31 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1715.50 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 160.965 EUR @ fr-par, nl-ams, pl-waw
+  plan: POP2-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 211.70 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-L | 32 vcpu | 128 GiB | 0 GiB storage | 653.0142 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-M | 16 vcpu | 64 GiB | 0 GiB storage | 326.1348 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 163.0674 EUR @ fr-par, nl-ams, pl-waw
