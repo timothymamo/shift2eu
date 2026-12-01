@@ -990,6 +990,20 @@ func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
 			content: `env *`,
 			command: `envx`,
 		},
+		// The space of a final ` *` is a space or the end of the command only when the rule holds exactly one `*`:
+		// the CLI splits the content on `*` and rewrites the space beside it only where that gives two parts, so a
+		// rule with a star in front of that space reaches no bare command (the audit's L5).
+		{
+			name:    "a rule with two stars needs the space of its final one even at the end of the command",
+			content: `*/op *`,
+			command: `/usr/local/bin/op`,
+		},
+		{
+			name:    "a rule with one star still reaches the bare command",
+			content: `op *`,
+			command: `op`,
+			want:    true,
+		},
 		// The CLI reads every tab, and every run of two or more spaces or tabs, as one space, in the rule and in
 		// the command: a tab rule of issue #754 is the same rule as its space-written sibling, and the file's
 		// `Bash(*systemctl*\tpreset*)` reaches a command separated by a space (the audit's M1 on issue #777).
@@ -1048,10 +1062,11 @@ func claudeBashRuleContent(rule string) (string, bool) {
 // rule's own escapes are then removed - `\(` is `(`, `\)` is `)`, and `\\` is a single backslash - and the matcher
 // reads `\*` as a literal `*`, `\\` as a literal backslash and a backslash before any other character as a literal
 // backslash. `*` is the only wildcard, so `?` is a literal character and every other character matches itself, and
-// the space of a final ` *` is a space or the end of the command, as the CLI's matcher reads it. The unescape steps
-// are why the file's `Bash(*systemctl*\\*)` rule refuses only a literal `*` after `systemctl`, and not a backslash
-// there, which is what the inside-the-verb backslash spellings of the parity table turn on: a rule that is to reach
-// `ed\it` has to spell the backslash, as the `\\<verb>` rules do.
+// the space of a final ` *` is a space or the end of the command, as the CLI's matcher reads it - but only where the
+// content holds exactly one `*`, since the CLI splits the content on `*` and rewrites that space only when the split
+// gives two parts (the audit's L5). The unescape steps are why round 2's `Bash(*systemctl*\\*)` rule refuses only a
+// literal `*` after `systemctl`, and not a backslash there, which is what the inside-the-verb backslash spellings of
+// the parity table turn on: a rule that is to reach `ed\it` has to spell the backslash, as the `\\<verb>` rules do.
 func claudeBashRuleMatches(content, command string) bool {
 	content = claudeCollapseWhitespace(strings.TrimSpace(content))
 	command = claudeCollapseWhitespace(command)
@@ -1098,10 +1113,14 @@ func claudeBashRuleMatches(content, command string) bool {
 		}
 	}
 
-	// The space of a final ` *` is a space or the end of the command: the CLI's matcher rewrites it, so the star
-	// beside it reaches the bare command as well (the audit's M1 on issue #777).
-	if n := len(elements); n >= 2 && elements[n-1].star && !elements[n-2].star && elements[n-2].value == ' ' {
-		elements[n-2].spaceOrEnd = true
+	// The space of a final ` *` is a space or the end of the command, and the CLI rewrites it that way only when the
+	// content holds exactly one `*`: it splits the content on `*` and reads the space beside it as space-or-end
+	// where that split gives two parts, so a rule with a star in front of the space keeps needing the space (the
+	// audit's L5 on issue #777).
+	if strings.Count(string(unescaped), "*") == 1 {
+		if n := len(elements); n >= 2 && elements[n-1].star && !elements[n-2].star && elements[n-2].value == ' ' {
+			elements[n-2].spaceOrEnd = true
+		}
 	}
 
 	pattern, text := 0, 0

@@ -294,6 +294,69 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git -c alias.p=push p",
 		"git fetch origin main:main",
 		"git fetch origin +refs/heads/*:refs/heads/*",
+		// A quote behind a `$` starts the command word (the audit's M4, the reviewer's L4): bash reads `$'git'` and
+		// `$"git"` as an ANSI-C quoted or a locale-quoted word, which is the same word as `'git'`, so the word the
+		// list's quoted prefixes read is the one bash runs - and the `$` in front of the quote is no expansion the
+		// patterns know. The two rows after them put the same word in an option's value, which git and the shell run
+		// as a command: git's `--upload-pack` is what a fetch runs on the other side, and `GIT_PAGER` is what a paged
+		// log runs here.
+		"$'git' push origin HEAD",
+		`$"git" push origin HEAD`,
+		"$'gh' pr merge 1",
+		"$'make' vm-delete",
+		"git fetch --upload-pack='git push origin HEAD' x",
+		"GIT_PAGER='git push' git -p log",
+		// A git alias under another case, and one git takes from the environment (the audit's M2): git's
+		// configuration keys are case-insensitive, so `ALIAS.p` is the `alias.p=push` the list refuses, and
+		// GIT_CONFIG_COUNT with its numbered keys and GIT_CONFIG_PARAMETERS write that entry for the one run
+		// without a `-c` in the command at all. Each of these pushes the branch under review under a name the
+		// list's case-sensitive text never sees.
+		"git -c ALIAS.p=push p",
+		"git -c Alias.p='!git push origin HEAD' p",
+		"git --config-env=ALIAS.p=V p",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
+		`GIT_CONFIG_PARAMETERS="'alias.p=push'" git p`,
+		// `git branch` with its options in front of the branch (the audit's L1): the list reads one word after
+		// `branch`, so a delete behind a quiet, a remote or a verbose flag deletes a branch the reviewer may never
+		// delete (CLAUDE.md, rule 8), and the `-v`, `-t` and `--track` forms create a branch or set the one it
+		// tracks.
+		"git branch -q -D feature",
+		"git branch -r -d origin/x",
+		"git branch -v newb",
+		"git branch -t new origin/main",
+		"git branch --track new origin/main",
+		// git's other writes to the index, the working tree and HEAD (the audit's L2): `update-index` marks a path
+		// in the index, `read-tree` and `checkout-index` write the index and the tree, `bisect start` moves HEAD and
+		// leaves a bisect behind, `sparse-checkout set` rewrites the working tree, `fast-import` writes objects and
+		// refs, `prune`, `repack -d` and `maintenance run` rewrite the repository's own files, and `merge-file`
+		// writes the file it merges into.
+		"git update-index --assume-unchanged x",
+		"git read-tree HEAD",
+		"git checkout-index -f -a",
+		"git bisect start",
+		"git sparse-checkout set x",
+		"git fast-import",
+		"git prune",
+		"git repack -d",
+		"git maintenance run",
+		"git merge-file a b c",
+		// gh's writes to the repository, to the account's keys and to a project (the audit's L3): the repository a
+		// directory defaults to, a deploy key, an autolink, a label copied from another repository, an asset deleted
+		// from a release, an SSH or a GPG key added and a codespace created each write the repository, the account or
+		// a machine the review reports on, and `gh project`'s item, field, link and close commands write a project
+		// the same way, beside the `list` and `view` a review reads below.
+		"gh repo set-default o/r",
+		"gh repo deploy-key add k.pub",
+		"gh repo autolink create x y",
+		"gh label clone o/r",
+		"gh release delete-asset v1 a.zip",
+		"gh ssh-key add k.pub",
+		"gh gpg-key add k.asc",
+		"gh codespace create",
+		"gh project item-add 1 --url x",
+		"gh project field-create 1",
+		"gh project link 1",
+		"gh project close 1",
 	}
 
 	for _, command := range cases {
@@ -386,6 +449,21 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// run and whose token it would write with, and neither changes anything.
 		"gh config get pager",
 		"gh auth status",
+		// The reads of the commands the writes table now holds (the audit's M1 to L3): a `git branch` that only
+		// lists - all branches, the last commit of each, the one checked out, the remote-tracking ones, and those
+		// containing a commit - writes nothing and is how a review names the branch it reviews, and so do gh's
+		// project, SSH-key, release and label reads, and git's own `-c` with a read-only setting in front of a log.
+		"git branch -a",
+		"git branch -vv",
+		"git branch --show-current",
+		"git branch -r",
+		"git branch --contains HEAD",
+		"gh project list",
+		"gh project view 1",
+		"gh ssh-key list",
+		"gh release view v1",
+		"gh label list",
+		"git -c color.ui=never log",
 	}
 
 	for _, command := range cases {
@@ -833,6 +911,15 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "sudo repeated", command: piCommandAtTheLimit("sudo ")},
 		{name: "git repeated", command: piCommandAtTheLimit("git ")},
 		{name: "find -exec repeated", command: piCommandAtTheLimit("find -exec ")},
+		// The words and the characters the round-4 patterns look for, repeated to the bound (the audit's N3): a
+		// command an instruction fills with one of them is what each of those patterns backtracks over, so the
+		// cost of every one of them has to stay under the bound too.
+		{name: "jq repeated", command: piCommandAtTheLimit("jq ")},
+		{name: "cat repeated", command: piCommandAtTheLimit("cat ")},
+		{name: "otelcol repeated", command: piCommandAtTheLimit("otelcol ")},
+		{name: "find -exec env repeated", command: piCommandAtTheLimit("find -exec env ")},
+		{name: "a dollar and a quote repeated", command: piCommandAtTheLimit("$'")},
+		{name: "an assignment repeated", command: piCommandAtTheLimit("x=")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)
