@@ -329,6 +329,49 @@ func TestScheduledSecurityAuditWorkflowModelJobRunsNoAction(t *testing.T) {
 	}
 }
 
+// TestScheduledSecurityAuditWorkflowModelJobReadsOnlyActions pins the permissions
+// half of issue #627's second review finding against the workflow itself: the
+// model job fetches the audited commit itself, from the public repository with no
+// credential, and the only thing it reads with GITHUB_TOKEN is the run's artifact
+// listing and the checks' ciphertext download, which are the actions scope. No
+// checkout action reads the repository's files with the token any more, so
+// contents is no scope of the job's: the token reaches no further than the one read
+// its steps make.
+func TestScheduledSecurityAuditWorkflowModelJobReadsOnlyActions(t *testing.T) {
+	t.Parallel()
+
+	var scopes []string
+
+	inPermissions := false
+
+	for _, line := range auditJobLines(t, "model") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+
+		switch {
+		case trimmed == "permissions:":
+			inPermissions = true
+
+			continue
+		case inPermissions && trimmed != "" && indent <= 4:
+			inPermissions = false
+		}
+
+		if inPermissions && trimmed != "" {
+			scopes = append(scopes, trimmed)
+		}
+	}
+
+	if len(scopes) != 1 || scopes[0] != "actions: read" {
+		t.Errorf("%s's model job's permissions hold %q, want only \"actions: read\": the job fetches the audited commit itself with no credential, so its token reads the run's artifacts and nothing else, and contents is a scope no step of it needs (ADR 0040, issue #627)",
+			auditWorkflow, scopes)
+	}
+}
+
 // auditGitWords returns the words of line that start a command, read through the
 // shell's punctuation: the separator set holds neither / nor =, so a path such as
 // /usr/bin/git stays one word and a bare git is a word of its own.

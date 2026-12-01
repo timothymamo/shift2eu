@@ -316,12 +316,13 @@ const (
 		"      contents: read\n" +
 		"      actions: read\n" +
 		"      attestations: read\n"
-	// auditModelPermissions is the model job's permissions block: what it reads
-	// is exactly the checkout and the artifact listing.
-	auditModelPermissions = "    # GITHUB_TOKEN reads only: contents for the checkout, actions for the\n" +
-		"    # artifact listing and the download. No secret is in a job's env:.\n" +
+	// auditModelPermissions is the model job's permissions block, whose comment no
+	// other job shares: the fetch is anonymous (the repository is public), so the
+	// token reads actions alone, for the artifact listing and the download (the
+	// second review finding of issue #627).
+	auditModelPermissions = "    # GITHUB_TOKEN reads only actions, for the artifact listing and the download:\n" +
+		"    # The fetch is anonymous: the repository is public, and no secret is in a job's env:.\n" +
 		"    permissions:\n" +
-		"      contents: read\n" +
 		"      actions: read\n"
 	// auditRecordStep is the checks job's first Go and API step, which the cases
 	// that need a script anchor on.
@@ -362,8 +363,11 @@ const (
 	auditModelSocat = "          sudo dpkg -i \"${RUNNER_TEMP}/socat.deb\"\n"
 	// auditModelArtifactsCommand is the model job's artifact check, the one command
 	// of the job that runs a program built from main before the model session: the
-	// anchor of the cases that run it through a path the shell resolves.
-	auditModelArtifactsCommand = "          if ! /srv/audit/tools/auditpublish artifacts -job model -gh \"$(command -v gh)\" -tmp \"${RUNNER_TEMP}\"; then\n"
+	// anchor of the cases that run it through a path the shell resolves. It names
+	// gh by its absolute path, as the workflow does: a $(command -v gh) in a line
+	// that names the tools directory is a command substitution the tools' allow
+	// list refuses (the second review finding of issue #627).
+	auditModelArtifactsCommand = "          if ! /srv/audit/tools/auditpublish artifacts -job model -gh /usr/bin/gh -tmp \"${RUNNER_TEMP}\"; then\n"
 	// auditAgeInstall is the model job's installation of age, the line that puts
 	// the checksummed tarball's binary into the root-owned directory: the anchor of
 	// the cases that install it from anywhere else.
@@ -372,15 +376,14 @@ const (
 	// programs built from main, the go build -o outputs.
 	auditRunnerInstall    = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditrun\" /srv/audit/tools/auditrun\n"
 	auditPublisherInstall = "          sudo install -o root -g root -m 0555 \"${RUNNER_TEMP}/auditpublish\" /srv/audit/tools/auditpublish\n"
-	// auditModelPath is the one PATH a step of the model job carries once the model
-	// session has run, the checkout step included: the image's own PATH puts
+	// auditModelPath is the one PATH the model job's steps carry once the model
+	// session has run, its fetch step included: the image's own PATH puts
 	// directories the runner's user can write (~/.local/bin, ~/.cargo/bin) ahead of
-	// /usr/bin, so a write during the session could plant a git for
-	// actions/checkout's post step to run with the run's token, or a bash (issue
-	// #614's review round 2).
+	// /usr/bin, so a write during the session could plant a program a later step
+	// resolves by PATH, or a bash (issue #614's review round 2, issue #627).
 	auditModelPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 	// auditModelPathEnv is the step-level env: head the model job's later steps and
-	// its checkout step carry that PATH in, as the accepted fixture writes them.
+	// its fetch step carry that PATH in, as the accepted fixture writes them.
 	auditModelPathEnv = "        env:\n          PATH: " + auditModelPath + "\n"
 	// auditHardeningStep is the model-free step that hardens the runner: it must
 	// run before the sandbox preflight, which is inside the model step, and it
@@ -396,6 +399,8 @@ const (
 		auditDockerStop +
 		"          sudo systemctl disable docker.service docker.socket || rc=$?\n" +
 		auditDockerSocketRemoval +
+		auditToolsDirOwners +
+		auditToolsDirWant +
 		auditSudoRuleRemoval +
 		"          if [ \"${rc}\" -ne 0 ]; then\n" +
 		"            echo \"::error title=Audit model::the runner could not be hardened: see runbook step 10\"\n" +
@@ -418,6 +423,13 @@ const (
 	// still refuses a socket that is there.
 	auditDockerSocketRemoval = "          sudo rm -f /var/run/docker.sock || rc=$?\n"
 	auditSudoRuleRemoval     = "          sudo rm -f /etc/sudoers.d/runner || rc=$?\n"
+	// auditToolsDirOwners and auditToolsDirWant are the hardening step's stat of
+	// the audit directory's owners and modes and the list it compares them with
+	// (round L of issue #614's review): the two lines of the model job that name
+	// /srv/audit/tools more than once and are allowed to, and the anchor of the
+	// case that writes that stat in another shape.
+	auditToolsDirOwners = "          owners=\"$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)\"\n"
+	auditToolsDirWant   = "          want=\"$(printf '%s\\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')\"\n"
 	// auditDockerSocketCheck is the hardening step's refusal of a Docker socket
 	// still there after the step removed the file, and auditDockerActiveCheck its
 	// refusal of a daemon still running: the removal of the file no longer shows
@@ -2491,7 +2503,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "the stale Docker socket file removed after the runner user's sudo rule",
-			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval+auditSudoRuleRemoval, auditSudoRuleRemoval+auditDockerSocketRemoval),
+			workflow: mutate(t, acceptedWorkflow, auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant+auditSudoRuleRemoval, auditSudoRuleRemoval+auditDockerSocketRemoval+auditToolsDirOwners+auditToolsDirWant),
 			wantIn:   "after sudo rm -f /etc/sudoers.d/runner || rc=$?, on a line of its own, want it before",
 		},
 		{
@@ -4559,6 +4571,14 @@ func TestAuditWorkflow(t *testing.T) {
 // that add a step to that job anchor on.
 const auditModelUploadStep = "      - name: Upload the model's ciphertext\n"
 
+// auditToolsDirSubstitution is the one pinned run of a tool in
+// /srv/audit/tools, the artifact check, with a command substitution in its
+// argument: the line names the directory once, as the allow list requires, and
+// the substitution's own words break the directory's name, so the pinned
+// line's words no longer describe what the shell runs (the second review
+// finding of issue #627).
+const auditToolsDirSubstitution = `if ! /srv/audit/tools/auditpublish artifacts -job model -gh $(cp x /srv/audit/too${u}ls/plant) -tmp "${RUNNER_TEMP}"; then`
+
 // auditRequireRefusal fails unless messages hold one of wantAny, and names what
 // the case is about: a document the check accepts holds no message at all, and a
 // message holding none of wantAny names no cause the case is about, so the case
@@ -4579,6 +4599,24 @@ func auditRequireRefusal(t *testing.T, messages, wantAny []string, what string) 
 	}
 
 	t.Errorf("AuditWorkflow() = %q, want a message naming one of %v: %s is no shape the audit's workflow takes (ADR 0040, issue #627)", messages, wantAny, what)
+}
+
+// TestAuditWorkflowRefusesTheContentsScopeInTheModelJob pins the permissions
+// half of issue #627's second review finding: the model job fetches the audited
+// commit itself, from the public repository with no credential, and the only
+// read its token makes is the run's artifact listing and the checks' ciphertext
+// download, which are the actions scope. No checkout action reads the
+// repository's files with the token any more, so a contents scope is one the job
+// holds and no step needs: the block is actions alone (ADR 0040, issue #627).
+func TestAuditWorkflowRefusesTheContentsScopeInTheModelJob(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	doc := mutate(t, acceptedWorkflow, auditModelPermissions, auditModelPermissions+"      contents: read\n")
+
+	auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"contents"},
+		"the model job's permissions with a contents scope")
 }
 
 // TestAuditWorkflowRefusesAnActionInTheModelJob pins the first half of issue
@@ -4602,19 +4640,20 @@ func TestAuditWorkflowRefusesAnActionInTheModelJob(t *testing.T) {
 	cases := []struct {
 		name string
 		step string
-		// wantAny are the words a message about the case holds: the action it
-		// refuses, or the post: step it refuses it for.
+		// wantAny are the words a message about the case holds: the rule's own,
+		// never the older generic refusal of any uses: line, which would let a
+		// case pass for a rule the model job's action does not draw.
 		wantAny []string
 	}{
 		{
 			name:    "the checkout action",
 			step:    action("Check out the audited commit", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"),
-			wantAny: []string{"post:", "post step", "actions/checkout"},
+			wantAny: []string{"the model job runs the action"},
 		},
 		{
 			name:    "an action no allow list holds",
 			step:    action("Set up Go", "actions/setup-go@0123456789012345678901234567890123456789 # v5.0.0"),
-			wantAny: []string{"post:", "post step", "actions/setup-go"},
+			wantAny: []string{"the model job runs the action"},
 		},
 	}
 
@@ -4630,6 +4669,17 @@ func TestAuditWorkflowRefusesAnActionInTheModelJob(t *testing.T) {
 	}
 }
 
+// auditFetchStepWith returns the accepted workflow with line added to the fetch
+// step's script, after its last command: the step's three commands stay as they
+// are, so a message about a command the step no longer runs - the spec's "runs
+// no ..." - can never stand in for the rule the case is about.
+func auditFetchStepWith(t *testing.T, acceptedWorkflow, line string) string {
+	t.Helper()
+	const checkout = "          /usr/bin/git -C \"${GITHUB_WORKSPACE}\" checkout --quiet --detach \"${AUDIT_SHA}\"\n"
+
+	return mutate(t, acceptedWorkflow, checkout, checkout+"          "+line+"\n")
+}
+
 // TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath pins the second
 // half of issue #627's item 1: the model job fetches the audited commit itself,
 // with /usr/bin/git by its absolute path, and settles no credential in the
@@ -4637,40 +4687,30 @@ func TestAuditWorkflowRefusesAnActionInTheModelJob(t *testing.T) {
 // run's token. A line of that job that runs git by the name the shell resolves
 // through PATH, or that persists a credential, is refused, however the fetch is
 // written: the post step git reads a repository's own config out of is the one
-// an absolute path leaves no room for.
+// an absolute path leaves no room for. Each case asserts the rule's own words,
+// not one the spec's missing commands would draw.
 func TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath(t *testing.T) {
 	t.Parallel()
 
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
 
-	// fetch is the step the case is about: a fetch of the audited commit, made
-	// with the one command line the case writes.
-	fetch := func(command string) string {
-		return "      - name: Fetch the audited commit\n" +
-			"        timeout-minutes: 5\n" +
-			"        env:\n" +
-			"          AUDIT_SHA: ${{ github.sha }}\n" +
-			"        run: |\n" +
-			"          set -euo pipefail\n" +
-			"          " + command + "\n"
-	}
-
 	cases := []struct {
 		name string
-		step string
-		// wantAny are the words a message about the case holds: the path git is
-		// run by, or the credential the fetch would settle.
+		line string
+		// wantAny are the words a message about the case holds: the rule that
+		// refuses the git it runs by, or the rule that refuses the header it
+		// settles in the repository.
 		wantAny []string
 	}{
 		{
 			name:    "a git the shell resolves through PATH",
-			step:    fetch(`git -C "${GITHUB_WORKSPACE}" fetch --no-tags origin "${AUDIT_SHA}"`),
-			wantAny: []string{"/usr/bin/git", "absolute path"},
+			line:    `git -C "${GITHUB_WORKSPACE}" fetch --no-tags origin "${AUDIT_SHA}"`,
+			wantAny: []string{"runs git as"},
 		},
 		{
 			name:    "a fetch that settles the run's token in the repository",
-			step:    fetch(`/usr/bin/git -c http.extraheader="AUTHORIZATION: basic ${AUDIT_GIT_TOKEN}" -C "${GITHUB_WORKSPACE}" fetch --no-tags origin "${AUDIT_SHA}"`),
-			wantAny: []string{"extraheader", "credential"},
+			line:    `/usr/bin/git -c http.extraheader="AUTHORIZATION: basic ${AUDIT_GIT_TOKEN}" -C "${GITHUB_WORKSPACE}" fetch --no-tags origin "${AUDIT_SHA}"`,
+			wantAny: []string{"names an http.extraheader"},
 		},
 	}
 
@@ -4678,10 +4718,106 @@ func TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := mutate(t, acceptedWorkflow, auditModelUploadStep, tc.step+auditModelUploadStep)
+			doc := auditFetchStepWith(t, acceptedWorkflow, tc.line)
 
 			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
-				"a model job that fetches the audited commit with "+strings.TrimSpace(tc.step))
+				"a model job that fetches the audited commit with "+tc.line)
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute pins comment
+// item 5 of issue #627, the git config route, and the second half of its item
+// 1's credential rule: the session's write past the CLI's permission rules
+// could plant a core.fsmonitor, a core.hooksPath or an [include] in the
+// repository's own config or in ~/.gitconfig, and a later git would run the
+// planted program whatever PATH said. The action that ran that later git is
+// gone, and the check keeps the route closed: no -c override, no config
+// subcommand, no upload-pack hook a remote names, no URL whose userinfo carries
+// a credential, and extraheader in any case, since a config key's case is not
+// its meaning. Each case keeps the fetch step's three commands, so the spec's
+// missing-command messages cannot satisfy it, and asserts the words a message
+// about the line holds.
+func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	cases := []struct {
+		name string
+		line string
+		// wantAny are the words a message about the case holds: the override,
+		// subcommand, hook, userinfo or credential the line writes, each as the
+		// message quotes the line, or the rule's own words for a word of the
+		// header the line names.
+		wantAny []string
+	}{
+		{
+			name:    "a config override that includes another file",
+			line:    `/usr/bin/git -c include.path=x fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"-c include.path=x"},
+		},
+		{
+			name:    "a config override that allows the ext transport",
+			line:    `/usr/bin/git -c protocol.ext.allow=always fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"protocol.ext.allow=always"},
+		},
+		{
+			name:    "the config subcommand, on the fsmonitor",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" config core.fsmonitor x`,
+			wantAny: []string{"config core.fsmonitor"},
+		},
+		{
+			name:    "the config subcommand, on the hooks path",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" config core.hooksPath x`,
+			wantAny: []string{"config core.hooksPath"},
+		},
+		{
+			name:    "an upload-pack hook a remote names",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --upload-pack=x "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"--upload-pack=x"},
+		},
+		{
+			name:    "an upload-pack hook in its short form",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch -u ./x "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"fetch -u ./x"},
+		},
+		{
+			name:    "a URL that carries userinfo",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet "https://x:y@github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"x:y@github.com"},
+		},
+		{
+			name:    "a URL whose userinfo is two variables",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet "https://${A}:${B}@github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"${A}:${B}@github.com"},
+		},
+		{
+			// The extraheader rule reads the word in any case: git's config
+			// keys are case-insensitive in their section and name out, so
+			// http.extraHeader settles the same header as http.extraheader.
+			name:    "an extraheader in mixed case",
+			line:    `/usr/bin/git -c http.extraHeader=x fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"http.extraHeader"},
+		},
+		{
+			// The credential word rule: a helper is a credential settled in the
+			// repository's own config, where a git the session replaces could
+			// read it.
+			name:    "a credential helper settled in the repository",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" config --local credential.helper store`,
+			wantAny: []string{`with "credential" in its line`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditFetchStepWith(t, acceptedWorkflow, tc.line)
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
+				"a model job whose git line is "+tc.line)
 		})
 	}
 }
@@ -4718,6 +4854,43 @@ func TestAuditWorkflowRefusesEveryToolsDirWriteOutsideTheAllowList(t *testing.T)
 
 			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/tools"},
 				"the model job's line "+tc.line)
+		})
+	}
+
+	// The hardening step's two stat lines are the third shape the allow list
+	// holds: they name the directory more than once, and the stat is the one
+	// read the launcher cannot make itself. The shape is pinned, so a stat line
+	// that reads other fields is no part of the allow list; and a command
+	// substitution in a pinned run line is another command, which the pinned
+	// line's own words no longer describe (the second review finding of issue
+	// #627). The accepted shape's pinned lines hold ${RUNNER_TEMP},
+	// ${GITHUB_WORKSPACE} and ${AUDIT_PUBLISH_PUBLIC_KEY}, so a ${NAME} word
+	// stays allowed: only a $( ) opens a command of its own.
+	shapes := []struct {
+		name string
+		doc  string
+		// wantAny are the words a message about the case holds: the line the
+		// allow list refuses, or the stat it refuses for its shape.
+		wantAny []string
+	}{
+		{
+			name:    "the stat of the owners and modes in another shape",
+			doc:     mutate(t, acceptedWorkflow, auditToolsDirOwners, strings.Replace(auditToolsDirOwners, "'%U:%G %a %n'", "'%U %a %n'", 1)),
+			wantAny: []string{"/srv/audit/tools"},
+		},
+		{
+			name:    "a command substitution inside an allowed run line",
+			doc:     mutate(t, acceptedWorkflow, auditModelSocat, auditModelSocat+"          "+auditToolsDirSubstitution+"\n"),
+			wantAny: []string{"$(cp x /srv/audit/too"},
+		},
+	}
+
+	for _, tc := range shapes {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(tc.doc)), tc.wantAny,
+				"the model job's "+tc.name)
 		})
 	}
 }

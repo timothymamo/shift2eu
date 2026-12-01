@@ -350,6 +350,12 @@ func TestCheckLayoutRefusesAnythingElse(t *testing.T) {
 		// 0700 keeps the write bit the ADR's layout must not have, without
 		// handing it to group or other.
 		{name: "the tools directory keeps a write bit", wantNamed: "srv/audit/tools", mutate: chmodPath(0o700, tools)},
+		// Each tool is the program the run reaches for by its path there, so a
+		// tool of another mode is refused for its write bit, and one that is no
+		// regular file is refused whether or not its target exists (ADR 0040,
+		// issue #614; CheckLayout's checkRequiredFiles).
+		{name: "a tool keeps a write bit", wantNamed: "srv/audit/tools/age", mutate: chmodPath(0o775, toolsAge)},
+		{name: "a tool is a symbolic link", wantNamed: "srv/audit/tools/age", mutate: mutateTree(tools, linkElsewhere(toolsAge))},
 
 		// bin/ holds the wrapper alone, and no one writes it (issue #277,
 		// round J): a second entry there is a program in place of the one the
