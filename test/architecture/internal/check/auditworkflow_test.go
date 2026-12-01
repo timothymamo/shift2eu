@@ -82,6 +82,16 @@ import (
 //     The model job reads the Claude Code pin file into the outputs its install
 //     step's env: names, and that step is required (test/lint's install check,
 //     issue #277).
+//   - The model job fetches the audited commit itself, with /usr/bin/git by its
+//     absolute path - init, fetch and checkout, and no line that runs git by the
+//     bare word the shell resolves through PATH - and runs no action but the
+//     artifact upload, the one known to run no post: step: an action's code
+//     lives where the model session could have written it, and its post step
+//     runs after the model step, by PATH lookup and with ACTIONS_RUNTIME_TOKEN
+//     (issue #627). Its lines that name /srv/audit/tools are an allow list, not
+//     a list of writing verbs: the directory's creation, the three installs, the
+//     hardening step's stat lines and the four lines that run the tools, and
+//     nothing else (issue #627's third review finding).
 //   - Every Go command after the step that runs go mod download carries
 //     GOFLAGS=-mod=readonly GOPROXY=off.
 //   - The generate GitHub App token step is in the publish job alone, pinned to
@@ -4541,6 +4551,173 @@ func TestAuditWorkflow(t *testing.T) {
 			if joined := strings.Join(fresh, "\n"); !strings.Contains(joined, tc.wantIn) {
 				t.Errorf("AuditWorkflow() = %q, want a message containing %q", fresh, tc.wantIn)
 			}
+		})
+	}
+}
+
+// auditModelUploadStep is the head of the model job's last step, which the cases
+// that add a step to that job anchor on.
+const auditModelUploadStep = "      - name: Upload the model's ciphertext\n"
+
+// auditRequireRefusal fails unless messages hold one of wantAny, and names what
+// the case is about: a document the check accepts holds no message at all, and a
+// message holding none of wantAny names no cause the case is about, so the case
+// would pass for another rule's refusal.
+func auditRequireRefusal(t *testing.T, messages, wantAny []string, what string) {
+	t.Helper()
+
+	if len(messages) == 0 {
+		t.Fatalf("AuditWorkflow() draws no message, want one naming %v: %s is no shape the audit's workflow takes (ADR 0040, issue #627)", wantAny, what)
+	}
+
+	joined := strings.Join(messages, "\n")
+
+	for _, want := range wantAny {
+		if strings.Contains(joined, want) {
+			return
+		}
+	}
+
+	t.Errorf("AuditWorkflow() = %q, want a message naming one of %v: %s is no shape the audit's workflow takes (ADR 0040, issue #627)", messages, wantAny, what)
+}
+
+// TestAuditWorkflowRefusesAnActionInTheModelJob pins the first half of issue
+// #627's item 1: an action's code is unpacked under the runner's own
+// _actions/ directory, which the model session's writes could have replaced,
+// and much of it runs as a post: step after the model step, by PATH lookup and
+// with the job's ACTIONS_RUNTIME_TOKEN. The model job's steps are therefore run:
+// steps, and the only uses: it holds is the one action known to run no post:
+// step, actions/upload-artifact at its pinned commit, which the accepted shape
+// carries - every other action, actions/checkout's own included, is refused.
+func TestAuditWorkflowRefusesAnActionInTheModelJob(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	// action is a step of the model job that runs the action uses, named name.
+	action := func(name, uses string) string {
+		return "      - name: " + name + "\n        timeout-minutes: 5\n        uses: " + uses + "\n"
+	}
+
+	cases := []struct {
+		name string
+		step string
+		// wantAny are the words a message about the case holds: the action it
+		// refuses, or the post: step it refuses it for.
+		wantAny []string
+	}{
+		{
+			name:    "the checkout action",
+			step:    action("Check out the audited commit", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"),
+			wantAny: []string{"post:", "post step", "actions/checkout"},
+		},
+		{
+			name:    "an action no allow list holds",
+			step:    action("Set up Go", "actions/setup-go@0123456789012345678901234567890123456789 # v5.0.0"),
+			wantAny: []string{"post:", "post step", "actions/setup-go"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, auditModelUploadStep, tc.step+auditModelUploadStep)
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
+				"the model job's step "+strings.TrimSpace(tc.step))
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath pins the second
+// half of issue #627's item 1: the model job fetches the audited commit itself,
+// with /usr/bin/git by its absolute path, and settles no credential in the
+// repository the fetch makes - no http.extraheader, whose value would be the
+// run's token. A line of that job that runs git by the name the shell resolves
+// through PATH, or that persists a credential, is refused, however the fetch is
+// written: the post step git reads a repository's own config out of is the one
+// an absolute path leaves no room for.
+func TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	// fetch is the step the case is about: a fetch of the audited commit, made
+	// with the one command line the case writes.
+	fetch := func(command string) string {
+		return "      - name: Fetch the audited commit\n" +
+			"        timeout-minutes: 5\n" +
+			"        env:\n" +
+			"          AUDIT_SHA: ${{ github.sha }}\n" +
+			"        run: |\n" +
+			"          set -euo pipefail\n" +
+			"          " + command + "\n"
+	}
+
+	cases := []struct {
+		name string
+		step string
+		// wantAny are the words a message about the case holds: the path git is
+		// run by, or the credential the fetch would settle.
+		wantAny []string
+	}{
+		{
+			name:    "a git the shell resolves through PATH",
+			step:    fetch(`git -C "${GITHUB_WORKSPACE}" fetch --no-tags origin "${AUDIT_SHA}"`),
+			wantAny: []string{"/usr/bin/git", "absolute path"},
+		},
+		{
+			name:    "a fetch that settles the run's token in the repository",
+			step:    fetch(`/usr/bin/git -c http.extraheader="AUTHORIZATION: basic ${AUDIT_GIT_TOKEN}" -C "${GITHUB_WORKSPACE}" fetch --no-tags origin "${AUDIT_SHA}"`),
+			wantAny: []string{"extraheader", "credential"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, auditModelUploadStep, tc.step+auditModelUploadStep)
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
+				"a model job that fetches the audited commit with "+strings.TrimSpace(tc.step))
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesEveryToolsDirWriteOutsideTheAllowList pins the third
+// review finding of issue #627: the model job's lines that name
+// /srv/audit/tools are an allow list, not a list of verbs, so a write the old
+// verb list never read - tar -C, unzip -d, dd of=, rsync, sed -i, truncate, a
+// copy inside sh -c, or a working directory moved there - is refused like a cp.
+// The directory is root-owned and mode 0555, and sudo is gone before the model
+// session: this rule is the drift guard that keeps a later edit from putting a
+// program there, beside the layout CheckLayout holds.
+func TestAuditWorkflowRefusesEveryToolsDirWriteOutsideTheAllowList(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	cases := []struct{ name, line string }{
+		{name: "tar -C into the tools directory", line: `tar -C /srv/audit/tools -xzf "${RUNNER_TEMP}/age.tar.gz"`},
+		{name: "unzip -d into the tools directory", line: `unzip -q "${RUNNER_TEMP}/age.zip" -d /srv/audit/tools`},
+		{name: "dd of= into the tools directory", line: `dd if="${RUNNER_TEMP}/x" of=/srv/audit/tools/age`},
+		{name: "rsync into the tools directory", line: `rsync -a "${RUNNER_TEMP}/x" /srv/audit/tools/`},
+		{name: "sed -i on a tool", line: `sed -i 's/x/y/' /srv/audit/tools/age`},
+		{name: "truncate on a tool", line: `truncate -s0 /srv/audit/tools/age`},
+		{name: "a copy inside sh -c", line: `sh -c 'cp "${RUNNER_TEMP}/age" /srv/audit/tools/'`},
+		{name: "a working directory moved into the tools directory", line: `cd /srv/audit/tools`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, auditModelSocat, auditModelSocat+"          "+tc.line+"\n")
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/tools"},
+				"the model job's line "+tc.line)
 		})
 	}
 }

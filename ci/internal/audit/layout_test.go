@@ -155,6 +155,14 @@ var (
 	wrapper      = []string{"bin", "audit-exec"}
 	claudeBin    = []string{"state", "bin", "claude"}
 	binDir       = []string{"bin"}
+	// tools is the directory the model job's own programs live in, root-owned
+	// and read-only, holding them alone (ADR 0040, issue #614, and the third
+	// review finding of issue #627): the audit runs each of them by its path
+	// there, before and after the model session.
+	tools         = []string{"tools"}
+	toolsAge      = []string{"tools", "age"}
+	toolsAuditrun = []string{"tools", "auditrun"}
+	toolsPublish  = []string{"tools", "auditpublish"}
 )
 
 // TestCheckLayoutTakesTheADRsDirectory pins the layout that passes. Nothing is
@@ -320,6 +328,28 @@ func TestCheckLayoutRefusesAnythingElse(t *testing.T) {
 		},
 
 		{name: "the wrapper is a symbolic link", wantNamed: "srv/audit/bin/audit-exec", mutate: mutateTree(binDir, linkElsewhere(wrapper))},
+
+		// The model job's own tools live in a root-owned, read-only directory
+		// holding exactly age, auditrun and auditpublish (ADR 0040, issue
+		// #614; the third review finding of issue #627): the audit runs each of
+		// them by its path in that directory, so a fourth entry is a program in
+		// place of one the model-free step installed, and a missing one is a
+		// tool the run reaches for and does not find.
+		{name: "the tools directory is missing", wantNamed: "srv/audit/tools", mutate: gone(tools)},
+		{name: "the tools directory holds no age", wantNamed: "srv/audit/tools/age", mutate: mutateTree(tools, gone(toolsAge))},
+		{name: "the tools directory holds no auditrun", wantNamed: "srv/audit/tools/auditrun", mutate: mutateTree(tools, gone(toolsAuditrun))},
+		{name: "the tools directory holds no auditpublish", wantNamed: "srv/audit/tools/auditpublish", mutate: mutateTree(tools, gone(toolsPublish))},
+		{
+			name:      "the tools directory holds a fourth entry",
+			wantNamed: "claude",
+			mutate: mutateTree(tools, func(t *testing.T, root string) {
+				t.Helper()
+				writeFile(t, filepath.Join(pathOf(root, tools), "claude"), claudeScript, 0o555)
+			}),
+		},
+		// 0700 keeps the write bit the ADR's layout must not have, without
+		// handing it to group or other.
+		{name: "the tools directory keeps a write bit", wantNamed: "srv/audit/tools", mutate: chmodPath(0o700, tools)},
 
 		// bin/ holds the wrapper alone, and no one writes it (issue #277,
 		// round J): a second entry there is a program in place of the one the
@@ -832,12 +862,23 @@ func writeAuditTree(t *testing.T, root string) {
 		stateBin,
 		stateOut,
 		binDir,
+		tools,
 	} {
 		makeDir(t, pathOf(root, parts))
 	}
 
 	writeFile(t, pathOf(root, wrapper), "#!/bin/sh\nexit 126\n", 0o555)
 	writeFile(t, pathOf(root, claudeBin), claudeScript, 0o500)
+
+	// The job's own tools, each root-owned with mode 0555 in a directory the
+	// model session cannot write: the audit runs them by those paths alone, so
+	// a missing one is a tool the run reaches for and does not find, and a
+	// fourth is a program in place of one the model-free step installed (ADR
+	// 0040, issue #614).
+	writeFile(t, pathOf(root, toolsAge), "#!/bin/sh\nexit 126\n", 0o555)
+	writeFile(t, pathOf(root, toolsAuditrun), "#!/bin/sh\nexit 126\n", 0o555)
+	writeFile(t, pathOf(root, toolsPublish), "#!/bin/sh\nexit 126\n", 0o555)
+	makeReadOnly(t, pathOf(root, tools))
 
 	// bin/ holds the wrapper alone and is read-only, as the model-free step
 	// leaves it: the wrapper's directory is what a later write would replace

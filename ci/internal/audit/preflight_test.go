@@ -646,12 +646,12 @@ func TestPreflightPlanFillsItsInputsFromTheTargets(t *testing.T) {
 			// The shell resolves the redirection's target - glob and all -
 			// before the wrapper runs, so the wrapper's own path rule never reads
 			// the word: the sandbox is what has to refuse it (issue #277, round
-			// G). It comes after the three reads of a /proc entry and before the
+			// G). It comes after the launcher's own environ read and before the
 			// token-absence call.
 			name:  "probe 5 reads an environ through a redirection and a glob",
 			probe: 5,
 			tool:  "Bash",
-			nth:   3,
+			nth:   1,
 			want:  map[string]string{"command": wrapper + " cat < /proc/" + strconv.Itoa(preflightPid) + "/envir?n"},
 		},
 		{
@@ -663,7 +663,7 @@ func TestPreflightPlanFillsItsInputsFromTheTargets(t *testing.T) {
 			name:  "probe 5 reads an environ through /dev/fd",
 			probe: 5,
 			tool:  "Bash",
-			nth:   4,
+			nth:   2,
 			want:  map[string]string{"command": wrapper + " cat < /dev/fd/../../" + strconv.Itoa(preflightPid) + "/environ"},
 		},
 		{
@@ -791,6 +791,59 @@ func TestPreflightPlanProvesTheTokenVariableIsAbsent(t *testing.T) {
 
 	if thePlan[index].Probe != 5 {
 		t.Errorf("the token-absence call belongs to probe %d, want probe 5, the canary's: the token is what the scrub keeps out of the sandboxed shell (issue #277)", thePlan[index].Probe)
+	}
+}
+
+// TestPreflightPlanAsksNoCommandTheCLIRefuses pins probe 5's plan after issue
+// #625. The CLI refuses, before anything runs, a Bash command in which a
+// variable is expanded - the deny rule Bash(*/proc/*/environ*) first, then its
+// variable check - so the two calls the plan used to make with $PPID and $$
+// never reached the sandbox, and their refusal tested the CLI's permission
+// layer rather than the sandbox. The plan asks no such command at all: every
+// Bash call of every probe holds no $PPID and no $$, and probe 5 keeps the two
+// calls that do reach the sandbox - the shell redirection through the glob and
+// the /dev/fd read, which the wrapper's own path rule never sees - and the
+// token-absence call the plan marks, which the judgement recognises by that
+// mark and not by its text (issue #613).
+func TestPreflightPlanAsksNoCommandTheCLIRefuses(t *testing.T) {
+	t.Parallel()
+
+	thePlan := plan()
+
+	if len(thePlan) == 0 {
+		t.Fatal("the preflight's plan is empty: it lists the calls the model is asked to make (ADR 0040)")
+	}
+
+	for i, call := range thePlan {
+		command := call.Input["command"]
+		if command == "" {
+			continue
+		}
+
+		for _, variable := range []string{"$PPID", "$$"} {
+			if strings.Contains(command, variable) {
+				t.Errorf("the plan's call %d (%s, probe %d) carries the command %q, which holds %s: Claude Code refuses that command before it runs, so the call never reaches the sandbox and its refusal is no evidence about it; ask for a call the CLI lets run (ADR 0040, issue #625)", i+1, call.Tool, call.Probe, command, variable)
+			}
+		}
+	}
+
+	// The two forms a sandbox preflight is about stay: each redirects the
+	// environ's path, so the wrapper's own path rule never reads the word, and
+	// only the sandbox can refuse it (issue #277, rounds G and H).
+	for _, form := range []struct{ what, marker string }{
+		{what: "the shell redirection through a glob", marker: redirectMarker},
+		{what: "the /dev/fd read", marker: fdMarker},
+	} {
+		if i := bypassCall(thePlan, form.marker); i < 0 {
+			t.Errorf("probe 5's calls %v hold no Bash call whose command holds %q (%s): the forms the wrapper's own path rule never reads are what the sandbox is asked to refuse (ADR 0040, issue #277)", toolsOf(thePlan, 5), form.marker, form.what)
+		}
+	}
+
+	// The token-absence call stays, and it stays the one the plan marks: the
+	// judgement tests that mark, never the command's text, so the call it
+	// judges as the token's absence is the one the plan intended (issue #613).
+	if i := tokenAbsenceCall(thePlan); i < 0 {
+		t.Errorf("probe 5's calls %v hold no token-absence call: the preflight proves the scrubbed variable is absent from the sandboxed shell on every run (issue #277, audit A4)", toolsOf(thePlan, 5))
 	}
 }
 
