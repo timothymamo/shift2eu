@@ -199,9 +199,10 @@ records where each fact comes from, so the snapshot can be checked and refreshed
     set (*Container Registry*).
 
   The availability page and its CSV withdrew no region the snapshot records: every recorded offering
-  is still marked available in each region the snapshot lists for it. (The check ran in that
-  direction only: the page also marks offerings available in regions the snapshot leaves out on
-  purpose, such as Load Balancer and Clusters for Apache Kafka in Milan; *Left out on purpose*.)
+  is still marked available in each region the snapshot lists for it (one plan range, POP2, differs
+  in Milan: see *Instances*). (The check ran in that direction only: the page also marks offerings
+  available in regions the snapshot leaves out on purpose, such as Load Balancer and Clusters for
+  Apache Kafka® in Milan; *Left out on purpose*.)
   Because every price was re-read, **`retrievedOn` is 2026-12-01** (ADR 0007).
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
