@@ -7,12 +7,12 @@ records where each fact comes from, so the snapshot can be checked and refreshed
 
 - **Retrieved on:** 2026-12-01, the date every plan and price was last read (the monthly catalog check
   of December 2026, below; before it 2026-11-27 for PRD #571 milestone 7, 2026-11-26 for PRD #552
-  milestone 6, and first read on 2026-11-13 for PRD #190 milestone 4, ADR 0024). The snapshot's `retrievedOn` and `sourceURL` name the prices, the facts most
-  likely to change. The regions and capabilities were compiled and verified on 2026-11-10 and
-  re-verified on 2026-11-11 for PRD #14 (below); the prices changed no offering, capability or region.
-  *Kubernetes Kapsule Dedicated*'s regions, and its plans' price regions, were re-checked on 2026-11-19
-  for issue #211 (below), which added `it-mil`, and again on 2026-11-26. The availability page was last
-  read in full on 2026-11-26.
+  milestone 6, and first read on 2026-11-13 for PRD #190 milestone 4, ADR 0024). The snapshot's
+  `retrievedOn` and `sourceURL` name the prices, the facts most likely to change. The regions and
+  capabilities were compiled and verified on 2026-11-10 and re-verified on 2026-11-11 for PRD #14
+  (below); the prices changed no offering, capability or region. *Kubernetes Kapsule Dedicated*'s
+  regions, and its plans' price regions, were re-checked on 2026-11-19 for issue #211 (below), which
+  added `it-mil`, and again on 2026-11-26. The availability page was last read in full on 2026-11-26.
 - **Compiled, then verified against the live pages.** The snapshot was first compiled from Scaleway's
   documentation source and Go SDK at the commits below, because `www.scaleway.com` then answered HTTP 403.
   On the same date every region and capability was checked against the live public pages cited below
@@ -171,13 +171,13 @@ records where each fact comes from, so the snapshot can be checked and refreshed
     directory outside the repository and never committed: <https://www.scaleway.com/en/pricing/> and
     its *Instances*, *Storage*, *Managed Databases*, *Containers* and *Elastic Metal* pages (under
     *Prices*), <https://www.scaleway.com/en/product-availability-by-region/> with its Download CSV
-    (the page's embedded record last `updatedAt` 2026-11-27T10:46:39Z), <https://www.scaleway.com/en/betas/>,
-    and the DNS, Kafka and OpenSearch documentation pages the sections cite. The five price pages
-    embed the whole price catalogue (`catalogProducts`) in two versions: the *Managed Databases* and
-    *Containers* pages carry one, the *Instances*, *Storage* and *Elastic Metal* pages the other. They
-    differ only in Instance, Elastic Metal, Dedibox, Apple silicon, File Storage and database rows the
-    snapshot does not record (badges, default images, the prices of unrecorded servers); every
-    recorded price is the same in both;
+    (the page's embedded record last `updatedAt` 2026-11-27T10:46:39Z),
+    <https://www.scaleway.com/en/betas/>, and the DNS, Kafka and OpenSearch documentation pages the
+    sections cite. The five price pages embed the whole price catalogue (`catalogProducts`) in two
+    versions: the *Managed Databases* and *Containers* pages carry one, the *Instances*, *Storage* and
+    *Elastic Metal* pages the other. They differ only in Instance, Elastic Metal, Dedibox, Apple
+    silicon, File Storage and database rows the snapshot does not record (badges, default images, the
+    prices of unrecorded servers); every recorded price is the same in both;
   - `scaleway/scaleway-sdk-go`, branch `main` at commit `6d37573851463b8f2b225defed7c2bb44f7f9f6d`
     (2026-12-01), for every offering's API regions (*API reference and SDK*, read on 2026-12-01).
 
@@ -198,7 +198,10 @@ records where each fact comes from, so the snapshot can be checked and refreshed
     `fc227874c0` ("feat(registry): add it-mil region (#3709)", 2026-11-27), the condition its section
     set (*Container Registry*).
 
-  The availability page and its CSV still mark every recorded offering in the regions it lists.
+  The availability page and its CSV withdrew no region the snapshot records: every recorded offering
+  is still marked available in each region the snapshot lists for it. (The check ran in that
+  direction only: the page also marks offerings available in regions the snapshot leaves out on
+  purpose, such as Load Balancer and Clusters for Apache Kafka in Milan; *Left out on purpose*.)
   Because every price was re-read, **`retrievedOn` is 2026-12-01** (ADR 0007).
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
@@ -1888,8 +1891,9 @@ Prices and plans left out (PRD #190 milestone 4, read 2026-11-13):
 - **Database node types not recorded:** DB-DEV-S/M/L/XL and DB-GP-XS/S/M/L/XL (the earlier generation,
   with local storage). RDB-DEDICATED3 was in this entry, priced in `it-mil` only, until the 2026-12-01
   check found it sold in Paris and Amsterdam too; its `it-mil` price is still not recorded, as Milan is
-  not a region of the database offerings (*Managed Database for PostgreSQL and MySQL*, Milan). The "Multi-AZ option", for Read Replicas
-  only, and backup and snapshot storage ("Backups/Snapshots: €0.03/GB/month") are not recorded either.
+  not a region of the database offerings (*Managed Database for PostgreSQL and MySQL*, Milan). The
+  "Multi-AZ option", for Read Replicas only, and backup and snapshot storage ("Backups/Snapshots:
+  €0.03/GB/month") are not recorded either.
 - **Database storage for the HA standby:** not added; see *Prices*, *Database storage*.
 - **Block Storage snapshots** (€0.000049/GB/hour) and **Block Storage 15K** (*Block Storage*): one
   storage price per region, the 5K class.
