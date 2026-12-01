@@ -1309,9 +1309,13 @@ func TestTelemetrySwitchNeverReadsTheKeyFile(t *testing.T) {
 // to name and would miss (less, sort, an interpreter, openssl, mv, the spaced curl uploads), the quoted # patterns and
 // ${#x} whose # is no comment, a continuation before the path, the folder names in a tested path that hold a program's
 // name as a substring (overhead, thread, resource), a redirection to the null device, a comment, the shape the switch
-// has, and a variable that holds no path to it. The check is a per-line guard on the switch's own text, not a data-flow
-// analysis: a path written to a file on one line and read on another is out of its reach, and so is a path the line
-// never spells at all, a glob such as `/etc/shift2eu/*` or the text `eval` builds and runs.
+// has, and a variable that holds no path to it. The check is a structural rule on the switch's own text, not a data-flow
+// analysis: a line names the key file when one of its words holds the path, a part of the path cut short after /etc/,
+// the variable the path comes from or the name of a key variable, and the line is allowed only as the whole-line
+// assignment of the path or as the existence test, so a glob such as `/etc/shift2eu/*`, an export form and the text
+// `eval` builds and runs are refused with the readers. What it cannot follow is a value that leaves the text for a file:
+// a path written to a file on one line and read on another is out of its reach, as a path a program is handed a form of
+// is.
 func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 	t.Parallel()
 
@@ -1874,6 +1878,148 @@ func TestTelemetryKeyFileReadProblemsBites(t *testing.T) {
 			script: keyFile + "a=/etc/shift2eu/otelcol\nk=\"$a.env\"\ncat \"$k\"\n",
 			want:   true,
 			why:    "the folder and the suffix are joined on the second line, so no line spells the path the read names, and the value crosses three lines: a guard that follows one line at a time follows none of them (issue #777)",
+		},
+		// The rows below are the export forms the rule names but the table never tried (issue #777 point 2, the
+		// audit's L5): every one of them marks the assignment of the path exported, so the path reaches the environment
+		// of every program the script starts after it, and each form is a word the switch never writes.
+		{
+			name:   "set -o allexport makes the assignment of the path exported",
+			script: "set -o allexport\n" + keyFile + "bash -c :\n",
+			want:   true,
+			why:    "`set -o allexport` marks every later assignment exported as `set -a` does, so the first line's path reaches the environment of every program the script starts after it, and the assignment line is the shape the check allows on its own (issue #777)",
+		},
+		{
+			name:   "a combined set flag that holds the allexport attribute",
+			script: "set -ea\n" + keyFile + "bash -c :\n",
+			why:    "`set -ea` is `set -e` and `set -a` in one word, so it exports the path as `set -a` does while the check reads the word `set` alone (issue #777)",
+			want:   true,
+		},
+		{
+			name:   "declare -x of a variable holding the path on one line",
+			script: keyFile + `declare -x k="${key_file}"; bash -c :` + "\n",
+			want:   true,
+			why:    "`declare -x k` puts the path the assignment names in every later program's environment, so the line that declares it exported is the read (issue #777)",
+		},
+		{
+			name:   "typeset -x of a variable holding the path on one line",
+			script: keyFile + `typeset -x k="${key_file}"; bash -c :` + "\n",
+			want:   true,
+			why:    "typeset is declare's other name, so `-x` marks the variable exported as `declare -x` does (issue #777)",
+		},
+		{
+			name:   "local -x of a variable holding the path on one line",
+			script: keyFile + `f() { local -x k="${key_file}"; bash -c :; }; f` + "\n",
+			want:   true,
+			why:    "`local -x` marks the variable exported as `declare -x` does, and the exported path reaches the bash the function starts (issue #777)",
+		},
+		{
+			name:   "a backslash before the exporting builtin",
+			script: keyFile + "\\export key_file\n",
+			want:   true,
+			why:    "the backslash escapes nothing, so the word is `export` to the shell and the path reaches every later program's environment (issue #777)",
+		},
+		{
+			name:   "an exporting builtin in single quotes",
+			script: keyFile + "'export' key_file\n",
+			want:   true,
+			why:    "the quotes are removed before the shell looks the word up, so the line runs the builtin `export` (issue #777)",
+		},
+		{
+			name:   "the exporting builtin behind builtin",
+			script: keyFile + "builtin export key_file\n",
+			want:   true,
+			why:    "`builtin export` runs the builtin `export`, so the path reaches every later program's environment whatever word stands in front of it (issue #777)",
+		},
+		{
+			name:   "the exporting builtin behind command -p",
+			script: keyFile + "command -p export key_file\n",
+			want:   true,
+			why:    "`command -p` runs the builtin `export` as `command export` does, so a check that reads the first word alone misses it (issue #777)",
+		},
+		{
+			name:   "the path in front of env",
+			script: keyFile + `env k="${key_file}" bash -c :` + "\n",
+			want:   true,
+			why:    "env takes the assignment as its own environment, so bash starts with the path in its environment whether or not the path was exported (issue #777)",
+		},
+		// The rows below are the spellings of the path that reach the same file without holding its literal text (issue
+		// #777 point 2, the audit's L5): a folder and a bare name, a character class, a glob, a doubled or dotted
+		// separator, a broken pair of quotes, and a brace expansion. Each one names the key file to the shell, so a check
+		// that compares a word against the whole path alone reads none of them.
+		{
+			name:   "a cd into the folder and the file's bare name",
+			script: "cd /etc/shift2eu && cat otelcol.env\n",
+			want:   true,
+			why:    "the second command names the key file by the bare name the folder holds, and the shell resolves it against the folder the first command entered (issue #777)",
+		},
+		{
+			name:   "a character class in place of a letter",
+			script: "cat /etc/shift2eu/otelcol.[e]nv\n",
+			want:   true,
+			why:    "`[e]` is `e` to bash, so the glob names the key file (issue #777)",
+		},
+		{
+			name:   "a question mark in place of a letter",
+			script: "cat /etc/shift2eu/otelcol.?nv\n",
+			want:   true,
+			why:    "`?` is any one character, so the glob names the key file among whatever the folder holds (issue #777)",
+		},
+		{
+			name:   "a glob over the folder's whole contents",
+			script: "cat /etc/shift2eu/*\n",
+			want:   true,
+			why:    "the glob names every file of the folder, the key file among them, so the read prints the key (issue #777)",
+		},
+		{
+			name:   "a doubled separator in the path",
+			script: "cat /etc//shift2eu/otelcol.env\n",
+			want:   true,
+			why:    "the shell resolves `//` as `/`, so the word names the key file whichever text the check compares (issue #777)",
+		},
+		{
+			name:   "a dot segment in the path",
+			script: "cat /etc/./shift2eu/otelcol.env\n",
+			want:   true,
+			why:    "the shell resolves `/./` as `/`, so the word names the key file whichever text the check compares (issue #777)",
+		},
+		{
+			name:   "a pair of quotes inside the path",
+			script: `cat "/etc/shift2eu/otelcol"".env"` + "\n",
+			want:   true,
+			why:    "bash joins the parts the quotes break into one word, `/etc/shift2eu/otelcol.env`, so the read prints the key (issue #777)",
+		},
+		{
+			name:   "a brace expansion of the file's suffix",
+			script: "cat /etc/shift2eu/otelcol.{env,}\n",
+			want:   true,
+			why:    "bash expands the brace to `otelcol.env`, the key file, so the read prints the key (issue #777)",
+		},
+		// The rows below are the file tests' other operators (issue #777 point 2, the audit's L5): the check allows the
+		// existence test `-f` alone, which is the switch's, so a test of another attribute of the same file is refused
+		// as `[[ -f ... ]]` is, rather than widening what a line may do with the file.
+		{
+			name:   "the existence test of the variable the path was assigned to",
+			script: keyFile + `[ -f "${key_file}" ] && bash -c :` + "\n",
+			want:   false,
+			why:    "the switch tests the file with `-f` and nothing else, so the check has to keep allowing the one operator the switch uses",
+		},
+		{
+			name:   "a readability test of the variable the path was assigned to",
+			script: keyFile + `[ -r "${key_file}" ] && bash -c :` + "\n",
+			want:   true,
+			why:    "`-r` is no test the switch makes, so the line is refused as `[[ -f ... ]]` is: only `-f` is allowed (issue #777)",
+		},
+		{
+			name:   "a non-empty test of the variable the path was assigned to",
+			script: keyFile + `[ -s "${key_file}" ] && bash -c :` + "\n",
+			want:   true,
+			why:    "`-s` is no test the switch makes, so the line is refused as `[[ -f ... ]]` is: only `-f` is allowed (issue #777)",
+		},
+		{
+			name:   "an existence test of the variable the path was assigned to with -e",
+			script: keyFile + `[ -e "${key_file}" ] && bash -c :` + "\n",
+			want:   true,
+			why:    "`-e` is no test the switch makes, so the line is refused as `[[ -f ... ]]` is: only `-f` is allowed (issue #777)",
 		},
 		// The rows below are what the check still lets through, and refuses to refuse (issue #755 point 4, the
 		// reviewer's and the auditor's round 5).

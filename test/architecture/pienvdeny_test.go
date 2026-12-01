@@ -88,8 +88,34 @@ var piSystemdVerbQuoteSpellings = []struct{ prefix, suffix string }{
 }
 
 // piSystemdVerbParameterStarts are the positional-parameter starts neither agent refuses today (issue #777):
-// `$@edit`, `$1edit` and `$*mask` are the verb itself to the shell, and no pattern or rule names them.
-var piSystemdVerbParameterStarts = []string{`$@`, `$1`, `$*`}
+// `$@edit`, `$1edit` and `$*mask` are the verb itself to the shell, and no pattern or rule names them. Any digit
+// expands to empty as `$1` does, and the braces and quotes the shell removes before it splits the words are the same
+// start: `${1}edit`, `${@}edit` and `"$@"edit` run the verb as plainly as the bare forms (the audit's L4).
+var piSystemdVerbParameterStarts = []string{`$@`, `$*`, `$1`, `$2`, `$9`, `${1}`, `${@}`, `"$@"`}
+
+// piSystemdVerbInsideSpellings returns the spellings that put a quote, a substitution or a brace expansion inside the
+// verb itself (issue #777, the audit's L4): bash removes them before it splits the words, so a backslash, an expansion
+// such as ${x}, a command substitution, a backtick substitution, a $'...' pair, two double quotes or a brace expansion
+// between the verb's letters all leave the verb running whole - `ed` then a backslash then `it`, `ed${x}it` and
+// `e"d"it` among them - and the same holds for `mask` and `enable`.
+func piSystemdVerbInsideSpellings(verb string) []string {
+	if len(verb) < 3 {
+		return nil
+	}
+
+	head, tail := verb[:2], verb[2:]
+
+	return []string{
+		head + `\` + tail,
+		head + `${x}` + tail,
+		head + `$(:)` + tail,
+		head + "`:`" + tail,
+		head + `$''` + tail,
+		verb[:1] + `"` + verb[1:2] + `"` + verb[2:],
+		verb[:1] + `{` + verb[1:2] + `,}` + verb[2:],
+		`{` + verb[:1] + `,}` + verb[1:],
+	}
+}
 
 // TestPiEnvDenyListIsARefusalDocument pins the pattern list as a document: it
 // decodes, it holds no key the extension does not read (a misspelt `pattern`
@@ -1238,22 +1264,34 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"{ systemctl --user preset;}",
 		"systemctl --user preset}",
 		"systemctl --user preset,x",
+		// The verbs that end at a `;`, a `|` and an `&` (the audit's L4): the space-start `preset` rules end at the
+		// characters ADR 0051 lists, and these four are the ends a later narrowing of that list would drop while
+		// `systemctl --user preset` runs all the same.
+		"systemctl --user preset;true",
+		"systemctl --user preset|cat",
+		"systemctl --user preset&&true",
+		"systemctl --user preset&",
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
 	// every verb the list refuses (issue #777): Claude Code's rules name each of the quote spellings, and pi's
-	// patterns have to reach them wherever the verb is.
+	// patterns have to reach them wherever the verb is, and a verb's own start is the same write for every verb and
+	// not only for the five the round 1 table spelled out (the audit's L4).
 	for _, verb := range piSystemdWriteVerbs {
 		for _, spelling := range piSystemdVerbQuoteSpellings {
 			cases = append(cases, "systemctl --user "+spelling.prefix+verb+spelling.suffix+" x.service")
 		}
 
 		for _, start := range piSystemdVerbParameterStarts {
-			switch verb {
-			case "edit", "mask", "daemon-reload", "enable", "set-environment":
-				// The two starts issue #777 names - `$@edit` and `$*mask` - and the three it asks for beside them.
-				cases = append(cases, "systemctl --user "+start+verb+" x.service")
-			}
+			cases = append(cases, "systemctl --user "+start+verb+" x.service")
+		}
+	}
+
+	// A quote, a substitution or a brace expansion inside the verb (issue #777, the audit's L4): each one is
+	// removed before the shell splits the words, so the verb runs whole.
+	for _, verb := range []string{"edit", "mask", "enable"} {
+		for _, spelling := range piSystemdVerbInsideSpellings(verb) {
+			cases = append(cases, "systemctl --user "+spelling+" x.service")
 		}
 	}
 

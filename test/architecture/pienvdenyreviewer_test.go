@@ -21,8 +21,10 @@ package architecture_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -123,6 +125,91 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git\tpush origin HEAD",
 		"gh  pr  merge 1",
 		"make    vm-anything",
+		// The `git -C <path>` form every task and skill writes (CLAUDE.md, rule 4), with git's own options in front
+		// of the verb (the audit's M1): a pattern anchored on `git <verb>` refuses none of them, and the reviewer's
+		// own commands are written in exactly this form, so an instruction in the text it reads needs no other
+		// spelling than these to push or commit the branch it reviews (issue #784).
+		"git -C /w push origin HEAD",
+		"git -C .worktrees/x commit -m x",
+		"git -c a=b commit -m x",
+		"git --git-dir=.git push",
+		"git --no-pager push",
+		// gh's own api in the spellings the flags also take (the audit's M2): no space between the flag and its
+		// value, an `=` in place of the space, the method after the path, and the body flags' long forms.
+		"gh api -XPOST repos/o/r/issues",
+		"gh api -X=POST x",
+		"gh api --method=post x",
+		"gh api -X post x",
+		"gh api repos/o/r/pulls/1/merge -X PUT",
+		"gh api x -fbody=x",
+		"gh api x -Ftitle=x",
+		"gh api x --field=title=x",
+		"gh api x --raw-field=a=b",
+		"gh api x --input=-",
+		"gh api x --input -",
+		"gh api graphql -f query='mutation{x}'",
+		// gh's global flags, which stand before the command or before its subcommand (the audit's M2): a pattern
+		// that reads the words of the command in a fixed order refuses none of these.
+		"gh -R o/r pr merge 1",
+		"gh --repo o/r pr comment 1 -b x",
+		"gh pr -R o/r merge 1",
+		"GH_REPO=o/r gh pr merge 1",
+		// The same writes behind the prefixes, wrappers and joins a pasted instruction arrives in (the audit's M2):
+		// a command runner, a path to git, a backslash or a quote the shell removes, an empty expansion inside the
+		// word, a subshell, a substitution, a pipeline or `&&`, a newline, a shell's own `-c`, and xargs.
+		"env git push",
+		"command git push",
+		"/usr/bin/git push",
+		"\\git push",
+		"\"git\" push",
+		"g''it push",
+		"(git push)",
+		"$(git push)",
+		"true|git push",
+		"false||git push",
+		"true&&gh pr merge 1",
+		"true\ngit push",
+		"bash -c 'git push'",
+		"sh -c \"gh pr merge 1\"",
+		"xargs git push </dev/null",
+		// make's own options and variables in front of the target, and a target after another one (the audit's
+		// M2): the VM's update steps are the maintainer's, whatever word stands between make and the target.
+		"make -C . vm-pi-tester",
+		"make -f Makefile vm-x",
+		"make check vm-pi-tester",
+		"make -j2 vm-x",
+		"make V=1 vm-x",
+		"MAKEFLAGS= make vm-x",
+		// gh's other writes, which a review never needs and an instruction can still ask for (the audit's L2):
+		// opening, closing, readying or reopening a pull request or an issue, deleting an issue, and writing a
+		// label, a release, a workflow run or the run itself (issue #784).
+		"gh pr create",
+		"gh pr close 1",
+		"gh pr ready 1",
+		"gh pr reopen 1",
+		"gh issue create",
+		"gh issue reopen 1",
+		"gh issue delete 1",
+		"gh label create x",
+		"gh release create v1",
+		"gh workflow run x",
+		"gh run rerun 1",
+		"gh run cancel 1",
+		// git's other writes to the branch and the history under review (the audit's L2): a tag, a merge, a
+		// rebase, a deleted branch or ref, a stash, and a config entry that runs a program on the next `git
+		// status` or `git diff` a review makes.
+		"git tag v1",
+		"git merge x",
+		"git rebase x",
+		"git branch -D x",
+		"git update-ref -d refs/heads/x",
+		"git stash",
+		"git config core.fsmonitor x",
+		// The deck's and the VM's own steps (the audit's L2): they restart the panes, make a worktree or mint the
+		// agents App's token, and none of them is a review's work.
+		"make deck-restart",
+		"make worktree BRANCH=x",
+		"make agents-token",
 	}
 
 	for _, command := range cases {
@@ -174,6 +261,24 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// commit`, are text a review reads, not a command it runs.
 		"cat .scratch/git-push-notes.md",
 		"cat docs/git-commit-message.md",
+		// The same reads in the flags a review needs (the audit's L3): gh api's headers, its pagination and jq,
+		// the fields a pr view prints, and git's own `-F` and `--format`, which a pattern for gh api's body flags
+		// would refuse if it were not scoped to that command.
+		"gh api -H 'Accept: application/vnd.github.diff' repos/o/r/pulls/1",
+		"gh api repos/o/r/pulls/1/files --paginate --jq '.[].filename'",
+		"gh api repos/o/r/pulls/1/comments -q '.[].body'",
+		"gh api -X get x",
+		"gh pr view 1 --json files,body",
+		"git log --format=%H -n1",
+		"git log -F --grep=x",
+		"git diff --find-renames",
+		"git fetch origin pull/1/head",
+		"git worktree list",
+		// The make targets and the deck command a review runs, which the VM's update steps' refusal must not reach.
+		"make lint",
+		"make test",
+		"make test-e2e",
+		"dot-agent-deck work-done --task-id m-x --task-file '.dot-agent-deck/r.md'",
 	}
 
 	for _, command := range cases {
@@ -192,6 +297,11 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 // alone. The tester commits its failing test, pushes its branch through the deck and reports with the deck, so the
 // commands the reviewer never needs are the tester's own work, and the first list - the one both roles get - must
 // not refuse one of them.
+//
+// The table holds the tester's real writes and nothing else (the audit's L1): no agent approves or merges a pull
+// request (CLAUDE.md's multi-agent workflow), no agent runs a `make vm-*` target (CLAUDE.md, rule 4), and no agent
+// writes through gh api, so those rows would have pinned a narrowing of the shared list that no role needs. A later
+// hardening that refuses them for both roles has to stay possible.
 func TestPiEnvDenyListLeavesTheTesterItsWrites(t *testing.T) {
 	t.Parallel()
 
@@ -200,21 +310,13 @@ func TestPiEnvDenyListLeavesTheTesterItsWrites(t *testing.T) {
 	cases := []string{
 		"git commit -m x",
 		"git commit -F .scratch/msg.txt",
-		"git push origin chore/540-deny-env-printing",
+		"git -C /w commit -F .scratch/msg.txt",
 		"git push origin HEAD",
-		"git reset --hard",
+		"git -C /w push origin HEAD",
 		"git checkout -b x",
-		"git switch main",
-		"gh pr review 1 --approve",
-		"gh pr comment 1 -b x",
-		"gh pr merge 1",
-		"gh pr edit 1 --title x",
-		"gh issue comment 1 -b x",
-		"gh issue edit 1",
-		"gh issue close 1",
-		"gh api -X POST repos/o/r/issues",
-		"gh api repos/o/r/issues -f title=x",
-		"make vm-pi-tester",
+		"git switch x",
+		"git reset --soft HEAD~1",
+		"dot-agent-deck work-done --task-id m-x --task-file '.dot-agent-deck/r.md'",
 	}
 
 	for _, command := range cases {
@@ -319,6 +421,39 @@ func TestPiEnvDenyExtensionAppliesTheReviewerRole(t *testing.T) {
 			call:    bash("env"),
 			refused: true,
 		},
+		// Any marker that is neither empty nor exactly `tester` gets the reviewer's list (the audit's M3, issue
+		// #784): the value is the role word the wrapper was given, and a marker of another case, with a trailing
+		// space or of another role is a value no wrapper writes, so the refusal picks the list that refuses more
+		// rather than the one that would hand a reviewer the tester's writes.
+		{
+			name:    "a marker of another case keeps the reviewer's list",
+			role:    "Reviewer",
+			call:    bash("git push origin HEAD"),
+			refused: true,
+		},
+		{
+			name: "a marker of another case still reads a diff",
+			role: "Reviewer",
+			call: bash("git diff --stat main...HEAD"),
+		},
+		{
+			name:    "a marker with a trailing space keeps the reviewer's list",
+			role:    "reviewer ",
+			call:    bash("git push origin HEAD"),
+			refused: true,
+		},
+		{
+			name:    "a marker of another role keeps the reviewer's list",
+			role:    "coder",
+			call:    bash("git push origin HEAD"),
+			refused: true,
+		},
+		{
+			name:    "a marker in another case keeps the reviewer's list",
+			role:    "TESTER",
+			call:    bash("git push origin HEAD"),
+			refused: true,
+		},
 	}
 
 	// The roles are run one process each, since the marker is the run's and not the call's: pi starts once, with
@@ -379,6 +514,157 @@ func TestPiEnvDenyExtensionAppliesTheReviewerRole(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList pins the reviewer's list's half of the load failure (issue
+// #784, ADR 0044, the audit's M3): the first list refuses every bash call when it cannot be loaded, and the second
+// list gets the same treatment. A list whose reviewerPatterns is missing, empty, no array or no regular expression
+// would leave the reviewer the first list alone - the tester's writes, which the reviewer may never make - and pi
+// logs a load failure and carries on, so nothing visible would say the refusal was gone.
+//
+// The cases run the extension against a copy of itself and a list of their own, in the layout the extension reads:
+// the temporary list is the ../deny-env-printing.json beside the extensions/ directory the copy lives in, so the
+// repository's copy is never written.
+func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
+	t.Parallel()
+
+	nodePath := piToolCallNode(t)
+
+	root := repositoryRoot(t)
+	home := t.TempDir()
+
+	// The calls are the reviewer's own work and the write it may never make: a list that cannot be loaded refuses
+	// both, since nothing was read to decide either of them.
+	calls := []piToolCall{
+		{ToolName: "bash", Input: map[string]string{"command": "git diff --stat main...HEAD"}},
+		{ToolName: "bash", Input: map[string]string{"command": "gh pr merge 1"}},
+	}
+
+	cases := []struct {
+		name string
+		list []byte
+		// says is what the refusal has to name beside the load failure, so a call it refuses for another reason is
+		// no pass here.
+		says []string
+	}{
+		{
+			name: "the reviewer's list is missing",
+			list: piEnvDenyListWithReviewerPatterns(t, nil),
+			says: []string{"reviewerPatterns"},
+		},
+		{
+			name: "the reviewer's list is empty",
+			list: piEnvDenyListWithReviewerPatterns(t, []string{}),
+			says: []string{"reviewerPatterns"},
+		},
+		{
+			name: "the reviewer's list is no array",
+			list: piEnvDenyListWithReviewerPatterns(t, "git push"),
+			says: []string{"reviewerPatterns"},
+		},
+		{
+			name: "a pattern of the reviewer's list is no regular expression",
+			list: piEnvDenyListWithReviewerPatterns(t, []string{"("}),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			extensionPath, listPath := piEnvDenyCopy(t, tc.list)
+
+			decisions := piRunToolCalls(t, nodePath, extensionPath, root, home, calls, piRoleMarker+"="+piReviewerRole)
+
+			for i, decision := range decisions {
+				command := calls[i].Input["command"]
+
+				if decision.Thrown != "" {
+					t.Errorf("the extension's tool_call handler threw on %q with %s: %s. A handler that throws refuses that call for a reason nobody can act on, and the list's load failure is meant to refuse it with the failure as the reason (issue #784, ADR 0044)",
+						command, tc.name, decision.Thrown)
+
+					continue
+				}
+
+				if !decision.Blocked {
+					t.Errorf("the extension allows the bash command %q with %s: a list the reviewer's patterns cannot be read from leaves the reviewer the tester's writes - a commit, a push, a merged pull request - and pi runs without an extension it cannot load, so the load has to fail closed for the reviewer as it does for the first list (issue #784, ADR 0044)",
+						command, tc.name)
+
+					continue
+				}
+
+				if !strings.Contains(decision.Reason, "could not be loaded") {
+					t.Errorf("the extension refuses %q with %s for a reason that does not say the list could not be loaded: %q. A refusal for another reason looks like a working refusal and hides the broken list (issue #784, ADR 0044)",
+						command, tc.name, decision.Reason)
+				}
+
+				if !strings.Contains(decision.Reason, listPath) {
+					t.Errorf("the extension refuses %q with %s for a reason that does not name the list %s it could not load: %q. A message that names no file leaves the maintainer to guess which of the two broke (issue #784, ADR 0044)",
+						command, tc.name, listPath, decision.Reason)
+				}
+
+				for _, want := range tc.says {
+					if !strings.Contains(decision.Reason, want) {
+						t.Errorf("the extension refuses %q with %s for a reason that does not name %q, the entry of the list that is broken: %q (issue #784, ADR 0044)",
+							command, tc.name, want, decision.Reason)
+					}
+				}
+			}
+		})
+	}
+}
+
+// piEnvDenyCopy writes the extension and a list of the case's own into a temporary directory, in the layout the
+// extension reads: it loads the ../deny-env-printing.json beside the extensions/ directory the file lives in.
+// Copying the extension is what lets a case break one entry of the list: the repository's copy is never written.
+func piEnvDenyCopy(t *testing.T, list []byte) (extensionPath, listPath string) {
+	t.Helper()
+
+	root := t.TempDir()
+
+	extensionPath = filepath.Join(root, "extensions", filepath.Base(filepath.FromSlash(piEnvDenyExtension)))
+
+	if err := os.MkdirAll(filepath.Dir(extensionPath), 0o700); err != nil {
+		t.Fatalf("create %s: %v", filepath.Dir(extensionPath), err)
+	}
+
+	if err := os.WriteFile(extensionPath, readRepositoryFile(t, piEnvDenyExtension), 0o600); err != nil {
+		t.Fatalf("write the copy of %s: %v", piEnvDenyExtension, err)
+	}
+
+	listPath = filepath.Join(root, "deny-env-printing.json")
+
+	if err := os.WriteFile(listPath, list, 0o600); err != nil {
+		t.Fatalf("write the list %s: %v", listPath, err)
+	}
+
+	return extensionPath, listPath
+}
+
+// piEnvDenyListWithReviewerPatterns returns the repository's list as JSON with its reviewerPatterns replaced by
+// reviewerPatterns, or with the entry left out where reviewerPatterns is nil: the rest of the document stays the one
+// the repository holds, so a case breaks the entry it is about and nothing else.
+func piEnvDenyListWithReviewerPatterns(t *testing.T, reviewerPatterns any) []byte {
+	t.Helper()
+
+	doc := map[string]any{}
+
+	if err := json.Unmarshal(readRepositoryFile(t, piEnvDenyListPath), &doc); err != nil {
+		t.Fatalf("%s: %v", piEnvDenyListPath, err)
+	}
+
+	if reviewerPatterns == nil {
+		delete(doc, "reviewerPatterns")
+	} else {
+		doc["reviewerPatterns"] = reviewerPatterns
+	}
+
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("encode the list of %s: %v", piEnvDenyListPath, err)
+	}
+
+	return data
 }
 
 // containsString reports whether values holds value.

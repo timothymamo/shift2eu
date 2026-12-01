@@ -3105,6 +3105,10 @@ func TestPiTesterHandsPiItsRole(t *testing.T) {
 		{name: "the reviewer", role: deckReviewerRole},
 		{name: "the tester, with another value in the wrapper's environment", role: deckTesterRole, parent: "coder"},
 		{name: "the reviewer, with another value in the wrapper's environment", role: deckReviewerRole, parent: "coder"},
+		// The dangerous direction (issue #784, the audit's N2): the marker the pane's environment holds is the
+		// tester's, and a wrapper that left it in place would take the reviewer's refusal off the reviewer that
+		// started after it.
+		{name: "the reviewer, with the tester's value in the wrapper's environment", role: deckReviewerRole, parent: deckTesterRole},
 	}
 
 	for _, tc := range cases {
@@ -3168,6 +3172,87 @@ func TestPiTesterHandsPiItsRole(t *testing.T) {
 // comments name the tester throughout (issue #785).
 var piTesterMessagePrefixes = []string{"pi-tester: ", "vm-pi-tester: "}
 
+// piTesterMessages reads the messages of one script's text, and reports each one that names the tester alone: the
+// scan reads the code lines and not the comments - a comment that explains the tester is no message - and the lines
+// a backslash continues are joined, since the shell removes the backslash and the newline before it runs the command
+// (the audit's N1): the wrapper prints a long message by continuing it on the next physical line, so a prefix on one
+// line and its text on the next are one message, and a scan that read one physical line at a time would read the
+// prefix and miss the text. It returns the number of messages it read, so a run that read none is no pass, and one
+// problem per message that names the tester alone.
+func piTesterMessages(text string) (int, []string) {
+	var (
+		messages int
+		problems []string
+	)
+
+	for _, line := range piTesterMessageLines(text) {
+		if !slices.ContainsFunc(piTesterMessagePrefixes, func(prefix string) bool { return strings.Contains(line.text, prefix) }) {
+			continue
+		}
+
+		messages++
+
+		if strings.Contains(strings.ToLower(line.text), "the tester") {
+			problems = append(problems, fmt.Sprintf("line %d prints %q, which names the tester alone: the wrapper starts the tester and the reviewer, and a reviewer pane that stops reads a line about a role it is not, so a message names pi - \"pi is not started\" - or the role it was given (issue #785)",
+				line.number, strings.TrimSpace(line.text)))
+		}
+	}
+
+	return messages, problems
+}
+
+// piTesterMessageLine is one line of a script as the shell runs it: its text with the backslash-newline continuations
+// joined, and the physical line it starts on, for a failure message.
+type piTesterMessageLine struct {
+	number int
+	text   string
+}
+
+// piTesterMessageLines returns the lines of one script's text as the shell runs them, a whole-line comment left
+// out: a backslash at the end of a physical line continues it on the next, and the shell removes both before it runs
+// anything (issue #785, the audit's N1).
+func piTesterMessageLines(text string) []piTesterMessageLine {
+	physical := strings.Split(text, "\n")
+
+	lines := make([]piTesterMessageLine, 0, len(physical))
+
+	var (
+		pending strings.Builder
+		number  int
+	)
+
+	for i, line := range physical {
+		if number == 0 {
+			number = i + 1
+		}
+
+		if pending.Len() == 0 && strings.HasPrefix(strings.TrimSpace(line), "#") {
+			number = 0
+
+			continue
+		}
+
+		if strings.HasSuffix(line, "\\") && i+1 < len(physical) {
+			pending.WriteString(strings.TrimSuffix(line, "\\"))
+
+			continue
+		}
+
+		pending.WriteString(line)
+		lines = append(lines, piTesterMessageLine{number: number, text: pending.String()})
+
+		pending.Reset()
+
+		number = 0
+	}
+
+	if pending.Len() > 0 {
+		lines = append(lines, piTesterMessageLine{number: number, text: pending.String()})
+	}
+
+	return lines
+}
+
 // TestPiTesterMessagesNameNoRoleAlone pins issue #785: one wrapper starts both pi roles, so no message it or its
 // installer prints names the tester alone. A reviewer pane that fails otherwise reports "the tester is not started",
 // which sends the maintainer to the wrong pane and the wrong role. The scan reads the code lines of both scripts,
@@ -3184,28 +3269,77 @@ func TestPiTesterMessagesNameNoRoleAlone(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			messages := 0
+			messages, problems := piTesterMessages(readRepoFile(t, tc.path))
 
-			for i, line := range strings.Split(readRepoFile(t, tc.path), "\n") {
-				if strings.HasPrefix(strings.TrimSpace(line), "#") {
-					continue
-				}
-
-				if !slices.ContainsFunc(piTesterMessagePrefixes, func(prefix string) bool { return strings.Contains(line, prefix) }) {
-					continue
-				}
-
-				messages++
-
-				if strings.Contains(strings.ToLower(line), "the tester") {
-					t.Errorf("%s's line %d prints %q, which names the tester alone: the wrapper starts the tester and the reviewer, and a reviewer pane that stops reads a line about a role it is not, so a message names pi - \"pi is not started\" - or the role it was given (issue #785)",
-						tc.path, i+1, strings.TrimSpace(line))
-				}
+			for _, problem := range problems {
+				t.Errorf("%s's %s", tc.path, problem)
 			}
 
 			if messages == 0 {
 				t.Errorf("%s holds no line holding one of %v, so this scan read no message of it and pins nothing (issue #785)",
 					tc.path, piTesterMessagePrefixes)
+			}
+		})
+	}
+}
+
+// TestPiTesterMessageScanJoinsContinuations pins the scan's reading of a message the audit's N1 found it missing
+// (issue #785): the wrapper prints a long message by continuing it on the next physical line, so the prefix and the
+// text the backslash splits are one message, and a scan that read one physical line at a time would read the prefix,
+// find no text to judge and pass a message that names the tester alone.
+func TestPiTesterMessageScanJoinsContinuations(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		text string
+		// messages is the number of messages the scan has to read.
+		messages int
+		// problems is the number it has to report.
+		problems int
+	}{
+		{
+			name:     "a message on one line that names the tester alone",
+			text:     "printf 'pi-tester: the tester is not started\\n'\n",
+			messages: 1,
+			problems: 1,
+		},
+		{
+			// The bite: the prefix ends the first physical line, the text that names the tester alone opens the
+			// second, and the shell prints them as the one message the prefix starts.
+			name:     "a message whose prefix and text a continuation splits, naming the tester alone",
+			text:     "printf 'pi-tester: \\\nthe tester is not started\\n'\n",
+			messages: 1,
+			problems: 1,
+		},
+		{
+			name:     "a message whose prefix and text a continuation splits, naming pi",
+			text:     "printf 'pi-tester: \\\npi is not started\\n'\n",
+			messages: 1,
+			problems: 0,
+		},
+		{
+			name:     "a comment that names the tester alone",
+			text:     "# pi-tester: the tester is not started\n",
+			messages: 0,
+			problems: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			messages, problems := piTesterMessages(tc.text)
+
+			if messages != tc.messages {
+				t.Errorf("piTesterMessages read %d messages in %q, want %d (%v): a scan that reads no message, or reads one twice, pins nothing about what a script prints (issue #785)",
+					messages, tc.text, tc.messages, problems)
+			}
+
+			if len(problems) != tc.problems {
+				t.Errorf("piTesterMessages reported %d problems in %q, want %d (%v): a message the backslash splits is one message, so a text that names the tester alone on the second physical line has to be reported (issue #785, the audit's N1)",
+					len(problems), tc.text, tc.problems, problems)
 			}
 		})
 	}

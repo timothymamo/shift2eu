@@ -733,6 +733,53 @@ var claudeProjectRefusedCommands = []string{
 	"systemctl --user preset,x",
 }
 
+// claudeProjectSystemdParityCommands returns the systemctl deny-parity rows the table above shares with pi's
+// (issue #777, the audit's L4): every spelling pienvdeny_test.go pins for the pi patterns a Claude Code rule has to
+// refuse as well, since a refusal one agent makes and the other misses leaves the same route into the user
+// manager's environment open. The rows are built from that table's verb and spelling lists rather than spelled out,
+// so a verb or a start added there cannot be missing here: the positional-parameter starts and the quote spellings
+// stand in front of every verb, the inside-the-verb spellings for the three the audit names, and `$(:;echo edit)`,
+// nine and twelve continuations before `edit` and the `;`, `|` and `&` ends of `preset` are the pi-only rows of
+// round 1 that this table lacked.
+func claudeProjectSystemdParityCommands() []string {
+	var commands []string
+
+	for _, verb := range piSystemdWriteVerbs {
+		for _, start := range piSystemdVerbParameterStarts {
+			commands = append(commands, "systemctl --user "+start+verb+" x.service")
+		}
+
+		for _, spelling := range piSystemdVerbQuoteSpellings {
+			commands = append(commands, "systemctl --user "+spelling.prefix+verb+spelling.suffix+" x.service")
+		}
+	}
+
+	for _, verb := range []string{"edit", "mask", "enable"} {
+		for _, spelling := range piSystemdVerbInsideSpellings(verb) {
+			commands = append(commands, "systemctl --user "+spelling+" x.service")
+		}
+	}
+
+	commands = append(commands,
+		"systemctl --user $(:;echo edit) x.service",
+		"systemctl --user $(:&echo mask)",
+		"systemctl --user $(:|echo daemon-reload)",
+	)
+
+	for _, continuations := range []int{9, 12} {
+		commands = append(commands, "systemctl --user "+strings.Repeat("\\\n", continuations)+"edit x.service")
+	}
+
+	commands = append(commands,
+		"systemctl --user preset;true",
+		"systemctl --user preset|cat",
+		"systemctl --user preset&&true",
+		"systemctl --user preset&",
+	)
+
+	return commands
+}
+
 // TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue
 // #754 ask for: no `Bash` rule of the project's settings file may reach a command of the table above, so a rule
 // widened until it refuses `make stop`, `./scripts/loop.sh` or `systemctl --user list-timers` fails here instead of
@@ -810,7 +857,7 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 
 	slices.Sort(rules)
 
-	for _, command := range claudeProjectRefusedCommands {
+	for _, command := range append(claudeProjectRefusedCommands, claudeProjectSystemdParityCommands()...) {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 
