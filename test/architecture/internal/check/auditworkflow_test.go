@@ -320,7 +320,7 @@ const (
 	// other job shares: the fetch is anonymous (the repository is public), so the
 	// token reads actions alone, for the artifact listing and the download (the
 	// second review finding of issue #627).
-	auditModelPermissions = "    # GITHUB_TOKEN reads only actions, for the artifact listing and the download:\n" +
+	auditModelPermissions = "    # GITHUB_TOKEN reads only actions, for the artifact listing and the download.\n" +
 		"    # The fetch is anonymous: the repository is public, and no secret is in a job's env:.\n" +
 		"    permissions:\n" +
 		"      actions: read\n"
@@ -4680,15 +4680,32 @@ func auditFetchStepWith(t *testing.T, acceptedWorkflow, line string) string {
 	return mutate(t, acceptedWorkflow, checkout, checkout+"          "+line+"\n")
 }
 
+// auditModulesStepWith returns the accepted workflow with line added to the
+// model job's Go modules download step, after its own command: the git and
+// credential rules hold every line of that job, so a case about one of them is
+// read on a step the fetch step's pinned script says nothing about, and the
+// step's command stays as it is, so the spec's "runs no ..." can never stand in
+// for the rule the case is about.
+func auditModulesStepWith(t *testing.T, acceptedWorkflow, line string) string {
+	t.Helper()
+	const (
+		modules = "          go mod download\n"
+		next    = "      - name: Read the Claude Code pin\n"
+	)
+
+	return mutate(t, acceptedWorkflow, modules+next, modules+"          "+line+"\n"+next)
+}
+
 // TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath pins the second
 // half of issue #627's item 1: the model job fetches the audited commit itself,
 // with /usr/bin/git by its absolute path, and settles no credential in the
 // repository the fetch makes - no http.extraheader, whose value would be the
 // run's token. A line of that job that runs git by the name the shell resolves
-// through PATH, or that persists a credential, is refused, however the fetch is
-// written: the post step git reads a repository's own config out of is the one
-// an absolute path leaves no room for. Each case asserts the rule's own words,
-// not one the spec's missing commands would draw.
+// through PATH, or that persists a credential, is refused, on any of its steps:
+// the post step git reads a repository's own config out of is the one an
+// absolute path leaves no room for. Each case asserts the rule's own words, not
+// one the spec's missing commands would draw, and is read on a step the fetch
+// step's pinned script does not cover.
 func TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath(t *testing.T) {
 	t.Parallel()
 
@@ -4718,10 +4735,56 @@ func TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
+				"a model job that runs "+tc.line)
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesAFetchStepLineOutsideItsPinnedScript pins the rule
+// that closes every spelling of issue #627's config route at once: the fetch
+// step's script is exactly the four lines the accepted shape holds - set -euo
+// pipefail and the three /usr/bin/git commands - and any other line in it is
+// refused, whether or not a deny list below would read it. The deny list cannot
+// see a shell line that writes .git/config with no git and no config word in
+// it, nor a git option no list names yet; a pinned script sees every line, so a
+// later edit cannot settle a hook, a config or a program in the repository the
+// audit copies. The step keeps its three commands, so the spec's "runs no ..."
+// can never stand in for the refusal of the added line.
+func TestAuditWorkflowRefusesAFetchStepLineOutsideItsPinnedScript(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	cases := []struct {
+		name string
+		line string
+		// wantAny are the words a message about the case holds: the pinned
+		// script's own phrase, never a word of the line it quotes.
+		wantAny []string
+	}{
+		{
+			name:    "a shell line that writes the repository's config",
+			line:    `printf '[core]\n\thooksPath = ${RUNNER_TEMP}/hooks\n' > "${GITHUB_WORKSPACE}/.git/config"`,
+			wantAny: []string{"holds a line its pinned script does not"},
+		},
+		{
+			name:    "a git command the deny list reads nothing in",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" status`,
+			wantAny: []string{"holds a line its pinned script does not"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			doc := auditFetchStepWith(t, acceptedWorkflow, tc.line)
 
 			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
-				"a model job that fetches the audited commit with "+tc.line)
+				"a model job whose fetch step adds "+tc.line)
 		})
 	}
 }
@@ -4732,12 +4795,15 @@ func TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath(t *testing.T) {
 // could plant a core.fsmonitor, a core.hooksPath or an [include] in the
 // repository's own config or in ~/.gitconfig, and a later git would run the
 // planted program whatever PATH said. The action that ran that later git is
-// gone, and the check keeps the route closed: no -c override, no config
-// subcommand, no upload-pack hook a remote names, no URL whose userinfo carries
-// a credential, and extraheader in any case, since a config key's case is not
-// its meaning. Each case keeps the fetch step's three commands, so the spec's
-// missing-command messages cannot satisfy it, and asserts the words a message
-// about the line holds.
+// gone, and the deny list keeps the route closed as the layer behind the fetch
+// step's pinned script: no -c override in any spacing, no --config-env, no
+// template directory, no config subcommand, no upload-pack program a remote or
+// a clone names, no line continuation, no URL whose userinfo carries a
+// credential, and extraheader in any case, since a config key's case is not its
+// meaning. Each case is read on a step the fetch step's pinned script does not
+// cover, keeps that step's own command and asserts the rule's own phrase, never
+// a word of the line the message quotes, so a rule that only quotes the line
+// cannot satisfy it.
 func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.T) {
 	t.Parallel()
 
@@ -4746,60 +4812,72 @@ func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.
 	cases := []struct {
 		name string
 		line string
-		// wantAny are the words a message about the case holds: the override,
-		// subcommand, hook, userinfo or credential the line writes, each as the
-		// message quotes the line, or the rule's own words for a word of the
-		// header the line names.
+		// wantAny are the words a message about the case holds: the phrase of
+		// the rule that refuses the line, never a word of the line itself,
+		// which the message quotes whether or not its rule read it.
 		wantAny []string
 	}{
 		{
 			name:    "a config override that includes another file",
-			line:    `/usr/bin/git -c include.path=x fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
-			wantAny: []string{"-c include.path=x"},
+			line:    `/usr/bin/git -c include.path=x -C "${GITHUB_WORKSPACE}" status`,
+			wantAny: []string{"a config override (-c)"},
 		},
 		{
-			name:    "a config override that allows the ext transport",
-			line:    `/usr/bin/git -c protocol.ext.allow=always fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
-			wantAny: []string{"protocol.ext.allow=always"},
+			// The shell gives git -c and its value as two words even with no
+			// space between them, so the rule reads -c as a word.
+			name:    "a config override with no space after it",
+			line:    `/usr/bin/git -c"core.fsmonitor=x" -C "${GITHUB_WORKSPACE}" status`,
+			wantAny: []string{"a config override (-c)"},
+		},
+		{
+			name:    "a config read from an environment variable",
+			line:    `/usr/bin/git --config-env=core.hooksPath=HP -C "${GITHUB_WORKSPACE}" status`,
+			wantAny: []string{"a config read from an environment variable (--config-env)"},
+		},
+		{
+			// git init --template copies the template's config and hooks/*
+			// into .git, which the copy step carries into the audit.
+			name:    "a template directory git init would copy",
+			line:    `/usr/bin/git init --quiet --template="${RUNNER_TEMP}/t" x`,
+			wantAny: []string{"a template directory (--template)"},
 		},
 		{
 			name:    "the config subcommand, on the fsmonitor",
 			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" config core.fsmonitor x`,
-			wantAny: []string{"config core.fsmonitor"},
+			wantAny: []string{"the config subcommand"},
 		},
 		{
 			name:    "the config subcommand, on the hooks path",
 			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" config core.hooksPath x`,
-			wantAny: []string{"config core.hooksPath"},
+			wantAny: []string{"the config subcommand"},
 		},
 		{
-			name:    "an upload-pack hook a remote names",
+			name:    "an upload-pack program a remote names",
 			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --upload-pack=x "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
-			wantAny: []string{"--upload-pack=x"},
+			wantAny: []string{"an upload-pack program (--upload-pack)"},
 		},
 		{
-			name:    "an upload-pack hook in its short form",
-			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch -u ./x "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
-			wantAny: []string{"fetch -u ./x"},
-		},
-		//nolint:gosec // G101: an invented userinfo the check must refuse, not a credential
-		{
-			name:    "a URL that carries userinfo",
-			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet "https://x:y@github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
-			wantAny: []string{"x:y@github.com"},
+			// On git fetch, -u is --update-head-ok; only clone and ls-remote
+			// take it as --upload-pack. The refusal covers those too.
+			name:    "an upload-pack program in its short form, on a clone",
+			line:    `/usr/bin/git clone -u ./x "https://github.com/${GITHUB_REPOSITORY}"`,
+			wantAny: []string{"the upload-pack short form (-u"},
 		},
 		{
-			name:    "a URL whose userinfo is two variables",
-			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet "https://${A}:${B}@github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
-			wantAny: []string{"${A}:${B}@github.com"},
+			// A continuation joins the next line into the same command, so a
+			// git line the rule reads is not the command the shell runs.
+			name:    "a line continuation on a git line",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" \`,
+			wantAny: []string{"a line continuation"},
 		},
+		// The extraheader rule reads the word in any case: git's config keys
+		// are case-insensitive in their section and name out, so
+		// http.extraHeader settles the same header as http.extraheader. The
+		// line holds no -c, so only that rule can refuse it.
 		{
-			// The extraheader rule reads the word in any case: git's config
-			// keys are case-insensitive in their section and name out, so
-			// http.extraHeader settles the same header as http.extraheader.
-			name:    "an extraheader in mixed case",
-			line:    `/usr/bin/git -c http.extraHeader=x fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
-			wantAny: []string{"http.extraHeader"},
+			name:    "an extraheader in mixed case, with no -c on the line",
+			line:    `/usr/bin/git fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}" # http.extraHeader`,
+			wantAny: []string{"names an http.extraheader"},
 		},
 		{
 			// The credential word rule: a helper is a credential settled in the
@@ -4809,13 +4887,24 @@ func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.
 			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" config --local credential.helper store`,
 			wantAny: []string{`with "credential" in its line`},
 		},
+		//nolint:gosec // G101: an invented userinfo the check must refuse, not a credential
+		{
+			name:    "a URL that carries userinfo",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet "https://x:y@github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"a URL that carries userinfo"},
+		},
+		{
+			name:    "a URL whose userinfo is two variables",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet "https://${A}:${B}@github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+			wantAny: []string{"a URL that carries userinfo"},
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := auditFetchStepWith(t, acceptedWorkflow, tc.line)
+			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
 
 			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
 				"a model job whose git line is "+tc.line)
