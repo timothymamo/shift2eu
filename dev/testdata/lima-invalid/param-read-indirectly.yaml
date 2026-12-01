@@ -96,10 +96,11 @@ param:
   otelcolContribVersion: "v0.166.0"
   # SHA-256 of otelcol-contrib_<version without v>_linux_<arch>.tar.gz, per architecture, as the release's own
   # <asset>.sha256 files publish them; checked as the gh digests are, a digest left behind fails provisioning.
+  # The archive's digest, never the digest of its .sha256 file (issue #791): vm-tools.yml checks both.
   # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.166.0
-  otelcolContribSha256Amd64: "4f29ea6b57f839898598321f25e70bc471b6bd5c2ebbf0f4e10bcf82ed3e77de"
+  otelcolContribSha256Amd64: "928cb39c115d428c53211818b7e33cd8b26810b8896dc74e0bd13b8d1457c391"
   # renovate: datasource=github-release-attachments depName=open-telemetry/opentelemetry-collector-releases digestVersion=v0.166.0
-  otelcolContribSha256Arm64: "26054e830e7a8747de28ddc2e5baa8e1ff276df4ae63801f8475d4a0af14dd46"
+  otelcolContribSha256Arm64: "595e0f99e24d6e161f6fb4a0deea28ac18c4b93c5a4ee482fd3c0f85cbf15582"
   # crane resolves a tag to its digest without pulling the image (docs/guide/verify-releases.md).
   # renovate: datasource=go depName=github.com/google/go-containerregistry
   craneVersion: "v0.22.1"
@@ -115,6 +116,12 @@ param:
   # when the VM is created, for a host whose network reaches archive.ubuntu.com slowly or not at all
   # (docs/dev-environment.md, The Ubuntu mirror). Not a tool version: no Renovate comment.
   ubuntuMirror: "http://archive.ubuntu.com/ubuntu"
+  # The mirror the security URIs (security.ubuntu.com) of ubuntu.sources point at (issue #790): opt-in and apart
+  # from ubuntuMirror, so a mirror picked for speed never carries the security updates unless asked to. The
+  # default is where cloud-init points them, so it changes nothing. make vm-create UBUNTU_SECURITY_MIRROR=<url>
+  # sets it, for a host whose network cannot reach security.ubuntu.com (docs/dev-environment.md, The Ubuntu
+  # mirror). Not a tool version: no Renovate comment.
+  ubuntuSecurityMirror: "http://security.ubuntu.com/ubuntu"
 
 provision:
   # The swap file, before the installs below, so they already run with it. Its own step, so the swap's
@@ -241,26 +248,35 @@ provision:
         'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "5";' \
         >"${root}/etc/apt/apt.conf.d/80shift2eu-timeouts"
 
-      # The archive URIs cloud-init writes into ubuntu.sources become the ubuntuMirror param; the security URIs
-      # (security.ubuntu.com) stay, so a mirror picked for speed never carries the security updates. The param is
-      # checked again here, as limactl edit can set it without make vm-up: an http:// or https:// URL with a host,
-      # of letters, digits and . - / : _ ~ only, so no backslash for awk -v to read as an escape.
-      # The default is where cloud-init points the archive, so it changes nothing, even with no ubuntu.sources.
-      # Idempotent: once rewritten, a URIs line names the mirror, and a field that is the mirror and an archive URI
-      # at once (a mirror on archive.ubuntu.com's own host) is rewritten to itself. A country mirror, whose host
-      # only ends in that name, is no match (the host must follow ://). A file with
-      # no archive URI that does not already name the mirror (a ports file, a country mirror) fails the step and
-      # stays as it was: a warning would leave the VM on the archive the mirror was meant to replace. It is set
-      # when the VM is created; this step keeps it at every boot (docs/dev-environment.md, The Ubuntu mirror).
-      case "${PARAM_ubuntuMirror:?Lima passes the ubuntuMirror param of dev/lima.yaml}" in
-        *[!A-Za-z0-9./:_~-]*) mirror_ok=0 ;;
-        http://[A-Za-z0-9]* | https://[A-Za-z0-9]*) mirror_ok=1 ;;
-        *) mirror_ok=0 ;;
-      esac
-      if [ "${mirror_ok}" -ne 1 ]; then
-        echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror} is not an http:// or https:// URL with a host, of letters, digits and . - / : _ ~ only. Nothing rewritten."
-        exit 1
-      fi
+      # The archive URIs cloud-init writes into ubuntu.sources become the ubuntuMirror param. The security URIs
+      # (security.ubuntu.com) stay on Canonical unless the ubuntuSecurityMirror param is set (issue #790), so a
+      # mirror picked for speed never carries the security updates by itself. Both params are checked again here,
+      # as limactl edit can set them without make vm-up: an http:// or https:// URL with a host, of letters,
+      # digits and . - / : _ ~ only, so no backslash for awk -v to read as an escape.
+      # Each default is where cloud-init points its URIs, so both at their defaults change nothing, even with no
+      # ubuntu.sources. Idempotent: once rewritten, a URIs line names the mirror (or the security mirror), and a
+      # field that is the mirror and an archive URI at once (a mirror on archive.ubuntu.com's own host) is
+      # rewritten to itself. A country mirror, whose host only ends in that name, is no match (the host must
+      # follow ://). A file with no URI to rewrite that does not already name a mirror (a ports file, a country
+      # mirror) fails the step and stays as it was: a warning would leave the VM on the host the mirror was meant
+      # to replace. They are set when the VM is created; this step keeps them at every boot
+      # (docs/dev-environment.md, The Ubuntu mirror).
+      for param in ubuntuMirror ubuntuSecurityMirror; do
+        if [ "${param}" = ubuntuMirror ]; then
+          value="${PARAM_ubuntuMirror:?Lima passes the ubuntuMirror param of dev/lima.yaml}"
+        else
+          value="${PARAM_ubuntuSecurityMirror:?Lima passes the ubuntuSecurityMirror param of dev/lima.yaml}"
+        fi
+        case "${value}" in
+          *[!A-Za-z0-9./:_~-]*) mirror_ok=0 ;;
+          http://[A-Za-z0-9]* | https://[A-Za-z0-9]*) mirror_ok=1 ;;
+          *) mirror_ok=0 ;;
+        esac
+        if [ "${mirror_ok}" -ne 1 ]; then
+          echo >&2 "${param} ${value} is not an http:// or https:// URL with a host, of letters, digits and . - / : _ ~ only. Nothing rewritten."
+          exit 1
+        fi
+      done
       sources="${root}/etc/apt/sources.list.d/ubuntu.sources"
       # One awk program, POSIX awk only (the Mac's is BSD's), for the guard, the rewrite and the message alike, so
       # the URIs field and the archive match are defined once. It looks only at the URIs field; every other line, a
@@ -272,11 +288,13 @@ provision:
       # match(), keeping each separator (a continuation's leading whitespace too) as it is, and a field that is
       # exactly an http(s)://archive.ubuntu.com/ubuntu URI, with or without its trailing slash, becomes the mirror
       # with one: per field, in one pass, so any number of archive URIs is rewritten, a mirror on
-      # archive.ubuntu.com's own host included, and a line with none comes out byte for byte. mode=rewrite prints
-      # the file; mode=find exits 0 when the field holds an archive URI, mode=named when it already names the
-      # mirror; mode=list prints the field's lines.
+      # archive.ubuntu.com's own host included, and a line with none comes out byte for byte. When smirror is set
+      # (empty is the default security mirror), an http(s)://security.ubuntu.com/ubuntu URI becomes smirror the
+      # same way. mode=rewrite prints the file; mode=find exits 0 when the field holds a URI to rewrite,
+      # mode=named when it already names a mirror; mode=list prints the field's lines.
       uris_awk='
         function archive(f) { return f ~ /^https?:\/\/archive\.ubuntu\.com\/ubuntu\/?$/ }
+        function security(f) { return f ~ /^https?:\/\/security\.ubuntu\.com\/ubuntu\/?$/ }
         /^#/ { if (mode == "rewrite") print; next }
         !/^[ \t]/ { uris = ($0 ~ /^[Uu][Rr][Ii][Ss]:/) }
         !uris { if (mode == "rewrite") print; next }
@@ -286,34 +304,44 @@ provision:
           if (match(rest, /^[Uu][Rr][Ii][Ss]:/)) { out = substr(rest, 1, RLENGTH); rest = substr(rest, RLENGTH + 1) }
           while (match(rest, /[^ \t]+/)) {
             sep = substr(rest, 1, RSTART - 1); f = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
-            if (archive(f)) { found = 1; f = mirror "/" } else if (f == mirror || f == mirror "/") named = 1
+            if (archive(f)) { found = 1; f = mirror "/" }
+            else if (smirror != "" && security(f)) { found = 1; f = smirror "/" }
+            else if (f == mirror || f == mirror "/" || (smirror != "" && (f == smirror || f == smirror "/"))) named = 1
             out = out sep f
           }
           if (mode == "rewrite") print out rest
         }
         END { if (mode == "find") exit !found; if (mode == "named") exit !named }'
       mirror="${PARAM_ubuntuMirror%/}"
-      if [ "${mirror}" != "http://archive.ubuntu.com/ubuntu" ]; then
+      # Empty when the security mirror is its default, with or without its trailing slash: the awk program then
+      # leaves the security URIs alone.
+      smirror="${PARAM_ubuntuSecurityMirror%/}"
+      if [ "${smirror}" = "http://security.ubuntu.com/ubuntu" ]; then
+        smirror=""
+      fi
+      # Named in every message: either mirror can be why the step failed.
+      mirrors="ubuntuMirror ${PARAM_ubuntuMirror} and ubuntuSecurityMirror ${PARAM_ubuntuSecurityMirror}"
+      if [ "${mirror}" != "http://archive.ubuntu.com/ubuntu" ] || [ -n "${smirror}" ]; then
         if [ ! -f "${sources}" ]; then
-          echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror}: ${sources} does not exist, so the mirror cannot be set (docs/dev-environment.md, The Ubuntu mirror)."
+          echo >&2 "${mirrors}: ${sources} does not exist, so the mirror cannot be set (docs/dev-environment.md, The Ubuntu mirror)."
           exit 1
         fi
-        if awk -v mode=find -v mirror="${mirror}" "${uris_awk}" "${sources}"; then
+        if awk -v mode=find -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}"; then
           # Written beside the file and copied back with cat, which keeps its mode and owner. The trap removes the
           # temporary file on every exit, a failed awk included, but not after a failed cat: that copy may have
           # stopped halfway and truncated ubuntu.sources, so the temporary file is the only complete copy and stays,
           # named on stderr. apt reads only the *.list and *.sources names of sources.list.d, so it is no source.
           new="${sources}.shift2eu-new"
           trap 'rm -f "${new}"' EXIT
-          awk -v mode=rewrite -v mirror="${mirror}" "${uris_awk}" "${sources}" >"${new}"
+          awk -v mode=rewrite -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}" >"${new}"
           if ! cat "${new}" >"${sources}"; then
             trap - EXIT
-            echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror}: copying ${new} over ${sources} failed; ${sources} may be truncated, the rewritten file is kept at ${new} (copy it over ${sources} by hand; docs/dev-environment.md, The Ubuntu mirror)."
+            echo >&2 "${mirrors}: copying ${new} over ${sources} failed; ${sources} may be truncated, the rewritten file is kept at ${new} (copy it over ${sources} by hand; docs/dev-environment.md, The Ubuntu mirror)."
             exit 1
           fi
-        elif ! awk -v mode=named -v mirror="${mirror}" "${uris_awk}" "${sources}"; then
-          echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror}: ${sources} has no http(s)://archive.ubuntu.com/ubuntu URI to rewrite and does not name the mirror, so the mirror cannot be set; nothing changed. Its URIs lines (docs/dev-environment.md, The Ubuntu mirror):"
-          awk -v mode=list -v mirror="${mirror}" "${uris_awk}" "${sources}" >&2 || true
+        elif ! awk -v mode=named -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}"; then
+          echo >&2 "ubuntuMirror ${PARAM_ubuntuMirror} and ubuntuSecurityMirror ${PARAM_ubuntuSecurityMirror}: ${sources} has no http(s)://archive.ubuntu.com/ubuntu or (with a security mirror set) http(s)://security.ubuntu.com/ubuntu URI to rewrite and names no mirror, so the mirror cannot be set; nothing changed. Its URIs lines (docs/dev-environment.md, The Ubuntu mirror):"
+          awk -v mode=list -v mirror="${mirror}" -v smirror="${smirror}" "${uris_awk}" "${sources}" >&2 || true
           exit 1
         fi
       fi
