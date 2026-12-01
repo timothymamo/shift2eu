@@ -20,11 +20,18 @@ import (
 // the first table that shows a global offering.
 //
 // The note is the report's own words, so a golden pins its exact wording: this
-// constant is the same sentence, for the assertions that count it. A report that
-// shows no global offering says neither the mark nor the note.
+// constant is the same sentence, for the assertions that count it. It says that
+// SOURCES.md names where the offering is served, or records that as not stated,
+// because a target may record a name server's location as not stated (the audit
+// of PR #783: Scaleway's Domains and DNS section does). A report that shows no
+// global offering says neither the mark nor the note.
 const globalNote = "`(global)` means not bound to a region you choose, including the one `--region` " +
 	"names: the provider serves the offering from its own locations, which may be outside the EU and " +
-	"which the target's `SOURCES.md` names."
+	"which the target's `SOURCES.md` names, or records as not stated."
+
+// globalNoteLocations is the clause that says a target may record where the
+// offering is served as not stated, which the note has to carry.
+const globalNoteLocations = "names, or records as not stated"
 
 // globalMark is what a report writes after the name of a global offering.
 const globalMark = "(global)"
@@ -147,6 +154,17 @@ func TestReportGlobalOfferings(t *testing.T) {
 		// section adds stays below the note.
 		assertNoteUnder(t, got, "## Resources", globalNote)
 	})
+
+	t.Run("the note allows a location recorded as not stated", func(t *testing.T) {
+		t.Parallel()
+
+		// A target need not say where its name servers are: Scaleway's section
+		// records that as not stated, so the note cannot say SOURCES.md always
+		// names the locations (the audit of PR #783).
+		if count := strings.Count(string(got), globalNoteLocations); count != 1 {
+			t.Errorf("the report says %q %d times, want once:\n%s", globalNoteLocations, count, got)
+		}
+	})
 }
 
 // TestReportNoGlobalOfferingSaysNeither pins that a report whose best offerings
@@ -257,6 +275,14 @@ func TestReportComparisonGlobalOfferings(t *testing.T) {
 
 		if count := strings.Count(string(got), globalNote); count != 1 {
 			t.Errorf("the report says what (global) means %d times, want once:\n%s", count, got)
+		}
+	})
+
+	t.Run("the note allows a location recorded as not stated", func(t *testing.T) {
+		t.Parallel()
+
+		if count := strings.Count(string(got), globalNoteLocations); count != 1 {
+			t.Errorf("the report says %q %d times, want once:\n%s", globalNoteLocations, count, got)
 		}
 	})
 

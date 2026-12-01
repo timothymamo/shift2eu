@@ -398,7 +398,7 @@ func writeGlobalNote(f *fragment, verdicts []assessment.Verdict, noted *bool) {
 
 	f.paragraph(code("(global)").words(" means not bound to a region you choose, including the one ").
 		code("--region").words(" names: the provider serves the offering from its own locations, which may be " +
-		"outside the EU and which the target's ").code("SOURCES.md").words(" names."))
+		"outside the EU and which the target's ").code("SOURCES.md").words(" names, or records as not stated."))
 
 	*noted = true
 }

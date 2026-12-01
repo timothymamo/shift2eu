@@ -1,15 +1,15 @@
 # PRD #571: OpenSearch and Kafka as taxonomy categories
 
-**Status:** In progress, milestones 1 to 7 done; milestone 8 (comparison, docs and close) remains. The maintainer decided all six questions under *Decisions and
+**Status:** Complete (milestones 1 to 8 done; milestone 8 on 2026-11-30). The maintainer decided all six questions under *Decisions and
 decided questions* on 2026-11-25, as recommended, and met decided question 2's gate on 2026-11-27 (both
 Scaleway products generally available since June 2026). Milestone 1's ADR is
-[0047](../docs/adr/0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md).
+[0047](../../docs/adr/0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md).
 **Issue:** #571
 
 ## Problem
 
-PRD #552 ([prds/552-more-taxonomy-categories.md](552-more-taxonomy-categories.md)) added seven taxonomy
-categories ([ADR 0046](../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md)),
+PRD #552 ([prds/done/552-more-taxonomy-categories.md](552-more-taxonomy-categories.md)) added seven taxonomy
+categories ([ADR 0046](../../docs/adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md)),
 and its decided question 1 left two well-bounded candidates for a follow-up: managed OpenSearch and
 managed Kafka. Today both are `unclassified`, so fit `none` on every target, by definition:
 
@@ -346,7 +346,7 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 - [x] A version 2 resource of either new category takes `vcpus`, `memoryGiB`, `storageGiB`, `count` and
   `usage.hoursPerMonth`, and nothing else; a resource of another category keeps exactly the fields it
   takes today.
-- [ ] Inventories without the new categories keep their reports: in milestones 1 to 4 no existing
+- [x] Inventories without the new categories keep their reports: in milestones 1 to 4 no existing
   golden file of such an inventory changes (the e2e `assess-*` goldens, the report adapters' goldens;
   the `examples/` goldens change in milestone 1 only because the samples gain resources of the new
   categories); in milestones 5 to 7 such a golden may change only in its catalog line's or `snapshot`
@@ -385,23 +385,23 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 **Inventory guide**
 
-- [ ] Run as the guide runs them, against synthetic fixtures in each call's documented response shape,
+- [x] Run as the guide runs them, against synthetic fixtures in each call's documented response shape,
   sanitised as CLAUDE.md rule 2 says (`123456789012`, `192.0.2.0/24`, `example.com`, all-zero GUIDs and
   UUIDs) and never captured from a real account, each source's jq program
   classifies every `rawType` in *How the sources classify* into its category, with the capabilities and
   sizes the tables give, and writes a schema version 2 inventory the binary accepts (the existing e2e
   test, its category list per source: AWS gains both categories, GCP and Azure `messaging.kafka` only).
-- [ ] An OpenSearch Service domain on `Elasticsearch_6.8`, an Event Hubs namespace, an Azure AI Search
+- [x] An OpenSearch Service domain on `Elasticsearch_6.8`, an Event Hubs namespace, an Azure AI Search
   service and an `AWS::KafkaConnect::Connector` in the fixtures stay `unclassified`; an
   `AWS::MSK::Configuration` and an OpenSearch Serverless security policy are not in the inventory; the
   AWS Config rows of a domain the service call lists (`AWS::OpenSearch::Domain`,
   `AWS::Elasticsearch::Domain`) are not in the inventory twice.
-- [ ] The guide says, beside the Azure table, when to change an Event Hubs namespace to
+- [x] The guide says, beside the Azure table, when to change an Event Hubs namespace to
   `messaging.kafka` by hand.
-- [ ] Every new command in the guide only lists, describes or gets, and the AWS policy, GCP roles and
+- [x] Every new command in the guide only lists, describes or gets, and the AWS policy, GCP roles and
   Azure role in the guide cover it (*review*, and the existing `cloud-read-only` checks where they
   apply).
-- [ ] Every new call keeps only the fields its program reads, with an explicit `--query`, `--format`
+- [x] Every new call keeps only the fields its program reads, with an explicit `--query`, `--format`
   or Resource Graph `project` (*Only the fields the program reads*; the guide's *Privacy* section,
   `docs/guide/inventory.md`). Two offline tests pin it:
   - *the fixtures:* every key in a new call's raw-output fixture is one that call's jq program reads (an
@@ -415,10 +415,10 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
     `aws kafka` command has a `--query`, the `gcloud managed-kafka` command a `--format`, and the
     Resource Graph query a `project`, and, where the projection parses, that it names only the fields
     under *Only the fields the program reads*. A half of this that cannot be made a test is *review*.
-- [ ] *Review:* no data-plane permission and no configuration or credentials call is used or granted
+- [x] *Review:* no data-plane permission and no configuration or credentials call is used or granted
   (*No data-plane or configuration access*): the guide's AWS policy, GCP roles and Azure role name
   none of the permissions listed there.
-- [ ] The site's inventory page shows the guide's new commands (`test/site`, which compares the page
+- [x] The site's inventory page shows the guide's new commands (`test/site`, which compares the page
   with the guide).
 
 **Catalogs**
@@ -436,15 +436,15 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   the pages checked (UpCloud: no Kafka product; Scaleway: general availability not confirmed), and the
   *Products not in the snapshot* lines of OVHcloud and UpCloud no longer list OpenSearch or Kafka as
   having no category.
-- [ ] *Review:* no price in a snapshot comes from a page that was neither fetched from public
+- [x] *Review:* no price in a snapshot comes from a page that was neither fetched from public
   documentation nor saved by the maintainer; no saved page is committed (`TestNoTrackedSavedPages`).
 
 **Architecture and formats**
 
-- [ ] `make check` passes, including depguard and `test/architecture` for every release target.
-- [ ] *Review:* the inventory file format stays at schema version 2, the catalog snapshot format at
+- [x] `make check` passes, including depguard and `test/architecture` for every release target.
+- [x] *Review:* the inventory file format stays at schema version 2, the catalog snapshot format at
   version 2 and the JSON report at its current versions; the ADR of milestone 1 records why.
-- [ ] *Review:* no direct source-service-to-target-service table exists anywhere: the guide maps
+- [x] *Review:* no direct source-service-to-target-service table exists anywhere: the guide maps
   `rawType` to a category, the catalogs map offerings to categories, and only the taxonomy joins them.
 
 ## Milestones
@@ -607,7 +607,7 @@ lands, its report shows the new categories as fit `none` with "no offering in th
    current). If general availability is not
    confirmed: Scaleway's `SOURCES.md` *Left out on purpose* records both products, the pages checked and
    what reverses it, and no offering is added. Depends on 1 and PRD #552 milestone 6.
-8. [ ] **Comparison, docs and close.** An e2e fixture inventory with a resource of each new category,
+8. [x] **Comparison, docs and close.** An e2e fixture inventory with a resource of each new category,
    assessed against all three targets, golden for Markdown and JSON; the README and the `CLAUDE.md`
    status line updated. Moves this PRD to `prds/done/` and closes #571. Depends on 2 to 7.
 
@@ -635,7 +635,7 @@ lands, its report shows the new categories as fit `none` with "no offering in th
   are.
 - **Plan pricing with storage per node.** Both categories are ByPlan on vCPUs and memory, and storage is
   per node × `count`, unlike the managed databases (*Estimates*). Recorded in
-  [ADR 0047](../docs/adr/0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md),
+  [ADR 0047](../../docs/adr/0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md),
   with the boundaries, the field rows and why no format version changes.
 - **No inventory format version.** As ADR 0023 and ADR 0046: `taxonomy.ParseCategory` accepts a new
   value in a version 1 or 2 file; the field table gains rows for new categories only, so no existing

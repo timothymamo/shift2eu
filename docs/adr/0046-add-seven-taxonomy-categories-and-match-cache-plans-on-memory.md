@@ -7,7 +7,7 @@
 
 ## Context
 
-PRD #552 ([prds/552-more-taxonomy-categories.md](../../prds/552-more-taxonomy-categories.md)) adds the
+PRD #552 ([prds/done/552-more-taxonomy-categories.md](../../prds/done/552-more-taxonomy-categories.md)) adds the
 taxonomy categories that common source services need. Today the taxonomy has nine categories, and every
 other resource is `unclassified`, fit `none` on every target: caches, MongoDB-compatible databases, load
 balancers, topics, serverless containers, container registries and file shares show up as blockers

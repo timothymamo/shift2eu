@@ -7,7 +7,7 @@
 
 ## Context
 
-PRD #571 ([prds/571-opensearch-kafka-categories.md](../../prds/571-opensearch-kafka-categories.md))
+PRD #571 ([prds/done/571-opensearch-kafka-categories.md](../../prds/done/571-opensearch-kafka-categories.md))
 takes up the two candidates [ADR 0046](0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md)
 left for a follow-up: managed OpenSearch and managed Kafka. Today both are `unclassified`, fit `none` on
 every target, although OVHcloud runs both, UpCloud runs OpenSearch, and Scaleway documents both (their

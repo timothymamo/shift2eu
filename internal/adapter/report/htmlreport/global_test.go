@@ -23,10 +23,16 @@ const (
 	globalMark = "(global)"
 	// globalNote is the note the report says once: the report's own words with
 	// the mark and SOURCES.md as code, and the apostrophe escaped as the reporter
-	// escapes every text character.
+	// escapes every text character. It says that SOURCES.md names where the
+	// offering is served, or records that as not stated (the audit of PR #783).
 	globalNote = "<p><code>(global)</code> means not bound to a region you choose, including the one " +
 		"<code>--region</code> names: the provider serves the offering from its own locations, which may " +
-		"be outside the EU and which the target&#39;s <code>SOURCES.md</code> names.</p>"
+		"be outside the EU and which the target&#39;s <code>SOURCES.md</code> names, or records as not " +
+		"stated.</p>"
+	// globalNoteLocations is the clause that says a target may record where the
+	// offering is served as not stated, which the note has to carry. It holds no
+	// character the reporter escapes, so it is the same text in the fragment.
+	globalNoteLocations = "names, or records as not stated"
 	// globalBestCell is the best-offering cell of a verdict whose best offering is
 	// the global "DNS Zone", tied with the global "DNS Zone Premium".
 	globalBestCell = "<td><code>DNS Zone</code> (global) (tie: <code>DNS Zone Premium</code> (global))</td>"
@@ -106,6 +112,17 @@ func TestReportGlobalOfferings(t *testing.T) {
 
 		if count := strings.Count(got, globalNote); count != 1 {
 			t.Errorf("the fragment says what (global) means %d times, want once:\n%s", count, got)
+		}
+	})
+
+	t.Run("the note allows a location recorded as not stated", func(t *testing.T) {
+		t.Parallel()
+
+		// A target need not say where its name servers are: Scaleway's section
+		// records that as not stated, so the note cannot say SOURCES.md always
+		// names the locations (the audit of PR #783).
+		if count := strings.Count(got, globalNoteLocations); count != 1 {
+			t.Errorf("the fragment says %q %d times, want once:\n%s", globalNoteLocations, count, got)
 		}
 	})
 }
@@ -192,6 +209,14 @@ func TestReportComparisonGlobalOfferings(t *testing.T) {
 
 		if count := strings.Count(got, globalNote); count != 1 {
 			t.Errorf("the fragment says what (global) means %d times, want once:\n%s", count, got)
+		}
+	})
+
+	t.Run("the note allows a location recorded as not stated", func(t *testing.T) {
+		t.Parallel()
+
+		if count := strings.Count(got, globalNoteLocations); count != 1 {
+			t.Errorf("the fragment says %q %d times, want once:\n%s", globalNoteLocations, count, got)
 		}
 	})
 

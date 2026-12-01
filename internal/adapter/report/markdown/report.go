@@ -269,7 +269,7 @@ func renderBestOffering(v assessment.Verdict) string {
 // ADR 0048).
 const globalNoteText = "`(global)` means not bound to a region you choose, including the one " +
 	"`--region` names: the provider serves the offering from its own locations, which may be " +
-	"outside the EU and which the target's `SOURCES.md` names."
+	"outside the EU and which the target's `SOURCES.md` names, or records as not stated."
 
 // globalMark returns what a report writes after the name of an offering:
 // " (global)" when global is true, and nothing otherwise.
