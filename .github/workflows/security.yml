@@ -24,7 +24,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # cache: false: a mutable Go build cache must not feed govulncheck (issue #627, ADR 0040).
+      # cache: false, as on every setup-go step of every workflow: a mutable Go build cache must not feed
+      # govulncheck (issue #627, ADR 0040).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -65,8 +66,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # cache: false, as the govulncheck job's: setup-go's cache key names only the runner OS and go.sum, so
-      # an entry saved here is one that job restores (issue #627, ADR 0040).
+      # cache: false, as the govulncheck job's and every setup-go step's (issue #627, ADR 0040): setup-go's
+      # cache key names only the runner's OS and architecture, the Go release and go.sum, and the Actions
+      # cache is shared by every workflow on a ref. The govulncheck job restores no cache; this is defence in
+      # depth: no entry is saved here that it could restore if its own cache were ever turned on.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

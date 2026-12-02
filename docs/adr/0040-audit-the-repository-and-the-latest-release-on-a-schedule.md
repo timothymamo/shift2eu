@@ -14,8 +14,8 @@
   issue #687 derives the Go row 2 builds govulncheck with from go.mod at install (2026-11-27);
   issues #625 and #627 drop probe 5's two calls the CLI refuses, correct the scrub's premise, replace
   the model job's `actions/checkout` with a `git` fetch by absolute path, add `tools/` to the layout and
-  record the residuals that remain (2026-12-01); issue #627 turns setup-go's cache off in every
-  workflow that runs a Go security scanner (2026-12-02)
+  record the residuals that remain (2026-12-01); issue #627 turns setup-go's cache off, and the
+  golangci-lint action's, in every workflow (2026-12-02)
 - Date: 2026-11-21, amended 2026-11-22 to 2026-12-02
 
 ## Context
@@ -2714,7 +2714,8 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   case the `actions/checkout` replacement still covers. *Corrected 2026-11-26 (round 3):* the deferral
   first rested on "no workflow restores an Actions cache (`setup-go` runs with `cache: false`)", which
   is false: `ci.yml`'s test job and `security.yml`'s two setup-go steps run setup-go with its default,
-  which restores a Go cache. That fits "The Actions cache (residual risk)" below: no release-relevant
+  which restores a Go cache. *Amended 2026-12-02 (issue #627, item 3):* no longer true: those three
+  steps set `cache: false`; see "The `setup-go` cache" below. That fits "The Actions cache (residual risk)" below: no release-relevant
   workflow restores a cache, and CI's caches are accepted. The model job's `GITHUB_TOKEN` is read-only,
   but that is not enough on its own: every action the job runs, `actions/checkout`'s post step included,
   is handed `ACTIONS_RUNTIME_TOKEN`, which can write the Actions cache. What keeps a model step's change
@@ -2886,15 +2887,25 @@ job at the encrypt step and hand the ciphertext over by a root-owned path. Neith
 
 **The `setup-go` cache (issue #627, item 3): adopted.** *Decided by the maintainer 2026-12-02.* A
 mutable Go build cache must not feed `govulncheck` and `gosec`: that was the auditor's argument, since a
-poisoned build cache on `main` could hide a finding or change a test result, and `release.yml` already
-sets `cache: false` for the same reason. `ci.yml`'s test job and `security.yml`'s `govulncheck` and
-`codeql` jobs now set `cache: false` on their setup-go steps. The rule is held over the whole workflow,
-not over the scanning job alone: setup-go's cache key names only the runner's OS and `go.sum`, so an
-entry any job of the workflow saves is one the scan restores. `test/architecture`'s
-`TestWorkflowsRunningAGoScannerDisableTheGoCache` holds every workflow that runs a Go security scanner
-(`govulncheck`, `golangci-lint` with its `gosec`, or `make lint`, `make vuln` or `make check`) to it, as
-`TestReleaseWorkflowDisablesTheGoCache` holds `release.yml`. ci.yml's `lint-target` job already ran
-setup-go with `cache: false` and `golangci-lint-action` with `skip-cache: true`. *Trade-off accepted:*
+poisoned build cache on `main` could hide a finding or change a test result. `release.yml` already
+sets `cache: false` for a reason of its own (state from the test job or CI must not reach a release
+build), which the same reading of a mutable cache serves. `ci.yml`'s test job and `security.yml`'s
+`govulncheck` and `codeql` jobs now set `cache: false` on their setup-go steps. ci.yml's `lint-target`
+job already ran setup-go with `cache: false` and `golangci-lint-action` with `skip-cache: true`, and
+`govulncheck` now sets `cache: false`, so the scanning jobs restore no cache: the setting on the other
+steps is defence in depth, so that no entry is saved that a scanning job could restore if its own cache
+were ever turned on. *Amended 2026-12-02 (issue #627, item 3, test round):* the rule is held over
+**every workflow**, not over the workflows that run a Go security scanner. The Actions cache is shared
+by every workflow on a ref, and setup-go's cache key names only the runner's OS and architecture, the
+Go release and `go.sum`, so any workflow's entry is one a scan with its cache on would restore; and a
+detector of scanning workflows missed scans run indirectly (a script, another make target that comes
+to depend on `lint` or `vuln`, a composite action or a local reusable workflow). `test/architecture`'s
+`TestEveryWorkflowTurnsTheGoCacheOff` holds every `actions/setup-go` step of every workflow under
+`.github/workflows` to `cache: false` and every `golangci/golangci-lint-action` step to
+`skip-cache: true`, and counts each action's mentions in a workflow against the steps its reader
+recognised, so a step the reader cannot read fails the check rather than slipping by;
+`TestWorkflowGoCacheGaps` pins the reader on fixtures, as `TestReleaseWorkflowDisablesTheGoCache`
+holds `release.yml`. *Trade-off accepted:*
 the reviewer's cost argument against it stands: `ci.yml` and `security.yml` neither run the audit nor
 hold its secrets; Actions scopes a pull request's caches to its ref, so `main` and the scheduled audit
 cannot restore a pull request's cache; the jobs that lose their cache are slower on every run; and the
@@ -3159,8 +3170,11 @@ Actions cache**: `release.yml`'s setup-go steps set `cache: false`, which `test/
 `TestReleaseWorkflowDisablesTheGoCache` and `TestGoCacheGaps` pin, and the audit workflow itself restores
 none (no `actions/cache`, no setup-go; the check refuses the first). CI workflows on `main` that do
 restore a cache could read a poisoned entry; their results are checks, not releases, and that is accepted.
-*Amended 2026-12-02 (issue #627, item 3):* no workflow that runs a Go security scanner restores a Go
-cache either (`TestWorkflowsRunningAGoScannerDisableTheGoCache`, "The `setup-go` cache" above).
+*Amended 2026-12-02 (issue #627, item 3):* `main`'s workflows restore no cache at all today: none uses
+`actions/cache`, every setup-go step sets `cache: false`, both setup-node steps set
+`package-manager-cache: false` and the golangci-lint action sets `skip-cache: true`. A workflow on `main`
+that restores a cache is therefore a risk of a workflow added later; `TestEveryWorkflowTurnsTheGoCacheOff`
+now holds the Go part of that ("The `setup-go` cache" above).
 
 **Left to PR 5c**, and settled in The checks job's rows 6 to 15 below: rows 6 to 11 and 13 to 15 and
 their containers and flags; the trivy, cosign and scorecard pins; the checks job's read scopes (to be
