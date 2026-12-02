@@ -4662,32 +4662,37 @@ func auditRemoving(t *testing.T, doc, line string) string {
 	return strings.ReplaceAll(doc, line, "")
 }
 
+// auditNodeLibClause is the node_modules refusal's last clause, the one that reads the result of the
+// search each step runs for node's third global folder, $PREFIX/lib/node, under either layout the runner
+// image installs its node in: the search is a command of its own, so a glob the condition carried left [
+// with too many words as soon as the runner image held two nodes, a status the condition reads as false
+// and, inside an if, neither set -e nor the ERR trap catches (issue #836).
+const auditNodeLibClause = `[ -n "${libnode}" ]`
+
+// auditWithNodeLibGlob returns condition, the record or the verify step's node_modules refusal, with the
+// clause that reads the search's result replaced by the glob the step carried before issue #836: the
+// form that fails open once the runner image holds two nodes.
+func auditWithNodeLibGlob(t *testing.T, condition string) string {
+	t.Helper()
+
+	if !strings.Contains(condition, auditNodeLibClause) {
+		t.Fatalf("the fixture's node_modules refusal holds no %q clause, want node's third global folder refused through the search's result (issue #836): %q", auditNodeLibClause, condition)
+	}
+
+	return strings.ReplaceAll(condition, auditNodeLibClause, `[ -e /home/runner/*/externals/node*/lib/node ]`)
+}
+
 // auditWithoutNodeLibClause returns condition, the record and the verify step's node_modules refusal,
-// without the clauses that name node's third global folder, externals/node*/lib/node: the clauses the
-// check must pin, in whichever form the shipped step writes them, and one way the steps lose the refusal
-// (issue #836).
+// without the clause that reads the search's result: the refusal without node's third global folder,
+// externals/node*/lib/node, and one way the steps lose it (issue #836).
 func auditWithoutNodeLibClause(t *testing.T, condition string) string {
 	t.Helper()
 
-	clauses := strings.Split(strings.TrimSuffix(condition, "\n"), " || ")
-	kept := make([]string, 0, len(clauses))
-	removed := 0
-
-	for _, clause := range clauses {
-		if strings.Contains(clause, "externals/node*/lib/node") {
-			removed++
-
-			continue
-		}
-
-		kept = append(kept, clause)
+	if !strings.Contains(condition, auditNodeLibClause) {
+		t.Fatalf("the fixture's node_modules refusal holds no %q clause, want node's third global folder refused with the others (issue #836): %q", auditNodeLibClause, condition)
 	}
 
-	if removed == 0 {
-		t.Fatalf("the fixture's node_modules refusal holds no clause naming externals/node*/lib/node, want node's third global folder refused with the others (issue #836): %q", condition)
-	}
-
-	return strings.Join(kept, " || ") + "\n"
+	return strings.ReplaceAll(condition, " || "+auditNodeLibClause, "")
 }
 
 // TestAuditWorkflowRefusesTheContentsScopeInTheModelJob pins the permissions
@@ -5288,13 +5293,36 @@ const auditModelListCompareBranch = "          if ! find /home/runner/work/_acti
 	"            exit 1\n" +
 	"          fi\n"
 
+// auditModelLibNodeSearch is the search both steps run for node's third global folder, $PREFIX/lib/node,
+// under either layout the runner image installs its node in (issue #836). Its result, ${libnode}, is what
+// the node_modules refusal's last clause reads: a glob in the condition left [ with too many words as soon
+// as the runner image held two nodes, whose status 2 the condition reads as false - a refusal that fails
+// open, with neither set -e nor the ERR trap catching it inside an if.
+const auditModelLibNodeSearch = "find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit"
+
+// auditModelRecordLibNode is the record step's search for node's third global folder, whole: the command
+// of its own whose result the refusal's last clause reads, inside a trap unreadable ERR / trap - ERR pair
+// of its own, in the shape the step's other searches take, so that a find that cannot read a directory
+// ends the step with its own ::error line, never with set -e's bare exit (issue #836).
+const auditModelRecordLibNode = "          trap unreadable ERR\n" +
+	"          libnode=\"$(" + auditModelLibNodeSearch + ")\"\n" +
+	"          trap - ERR\n"
+
+// auditModelVerifyLibNode is the verify step's search for node's third global folder, whole, with the
+// handler its own line carries: the verify step sets no ERR trap, so the search's failure is handled where
+// it happens, with the step's ::error line and exit 1, so that a directory the find cannot read fails the
+// step before the action's code runs (issue #836).
+const auditModelVerifyLibNode = "          libnode=\"$(" + auditModelLibNodeSearch + ")\" || { echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\"; exit 1; }\n"
+
 // auditModelNoModulesBranch is the record and the verify step's refusal of a node_modules directory on the
 // upload action's path - from the action's own directory up to /, the last place node looks - or in the
 // runner's global folders, /home/runner/.node_modules and /home/runner/.node_libraries: node loads code out
 // of one, and no digest of the action's own tree covers it (issue #813, item 10, the round's audit L1 and
 // review S3). Node's third global folder, $PREFIX/lib/node, is refused the same way, under either layout
-// the runner image installs its node in, externals/ or cached/externals/ (issue #836).
-const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -e /home/runner/*/externals/node*/lib/node ] || [ -e /home/runner/*/cached/externals/node*/lib/node ]; then\n" +
+// the runner image installs its node in, externals/ or cached/externals/, through the result of the
+// search each step runs before this refusal: a glob here instead fails open once the runner image holds
+// two nodes (issue #836).
+const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n \"${libnode}\" ]; then\n" +
 	"            echo \"::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
@@ -5310,11 +5338,11 @@ const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/r
 // writes it, which is the shipped step: the digests of the runner's own unpacked copy of the upload action
 // and of the runner's node binaries, the tree's every entry, both installed root-owned with mode 0444 under
 // /srv/audit, which the session cannot write either; its refusal of a node_modules directory on the
-// action's path or in the runner's global folders, node's third one included, and of a manifest that names
-// neither the action's code nor a node; its short timeout-minutes, so a stalled search cannot spend the
-// session's budget; and its ERR trap around the searches, its own output on fd 3 and its own ::error line,
-// so that a tree the step cannot read ends it with that line, never with set -e's bare exit (issue #813,
-// item 10, issue #836).
+// action's path or in the runner's global folders, node's third one included, through the result of the
+// search it runs first, and of a manifest that names neither the action's code nor a node; its short
+// timeout-minutes, so a stalled search cannot spend the session's budget; and its ERR trap around the
+// searches, its own output on fd 3 and its own ::error line, so that a tree the step cannot read ends it
+// with that line, never with set -e's bare exit (issue #813, item 10, issue #836).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
 	"        timeout-minutes: 3\n" +
 	"        run: |\n" +
@@ -5334,6 +5362,7 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	"          trap - ERR\n" +
 	auditModelTreeInstall +
 	"          rm -f \"${RUNNER_TEMP}/actions.list\"\n" +
+	auditModelRecordLibNode +
 	auditModelNoModulesBranch +
 	auditModelCoveredBranch
 
@@ -5349,8 +5378,9 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 // auditModelVerifyBlock is the verify step, whole: it runs the root-only PATH's /usr/bin/sha256sum --check
 // --strict against the manifest the record step installed, lists the tree and compares the list with the
 // one the record step installed through the root-only PATH's /usr/bin/cmp -s, in one pipe that leaves no
-// file of the step's own under $RUNNER_TEMP, and re-checks the node_modules refusal, each branch naming
-// runbook step 10, so the run fails before the action's code runs at all (issue #836).
+// file of the step's own under $RUNNER_TEMP, and re-checks the node_modules refusal through the result of a
+// search of its own, each branch naming runbook step 10, so the run fails before the action's code runs at
+// all (issue #836).
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
@@ -5362,6 +5392,7 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"            exit 1\n" +
 	"          fi\n" +
 	auditModelListCompareBranch +
+	auditModelVerifyLibNode +
 	auditModelNoModulesBranch
 
 // auditModelVerifyListFile is the verify step's list of the tree written to a file of the step's own under
@@ -5629,10 +5660,11 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 // search cannot spend the session's budget; and the exec 3>&1 / unreadable() ERR trap pair, so a tree the
 // step cannot read ends it with the step's own ::error line, never with set -e's bare exit. Both steps
 // refuse node's third global folder, $PREFIX/lib/node (externals/node*/lib/node), with the two they
-// already refuse. The verify step compares the tree through one pipe into /usr/bin/cmp -s, so it writes no
-// file of its own under $RUNNER_TEMP, which the model session could have written. And the model job's
-// steps stay within its own timeout-minutes, with the 5 minutes of set-up and post steps, as the checks
-// job's do (ADR 0040).
+// already refuse, through the result of a find each step runs as a command of its own: the globs the step
+// first wrote fail open once the runner image holds two nodes. The verify step compares the tree through
+// one pipe into /usr/bin/cmp -s, so it writes no file of its own under $RUNNER_TEMP, which the model
+// session could have written. And the model job's steps stay within its own timeout-minutes, with the 5
+// minutes of set-up and post steps, as the checks job's do (ADR 0040).
 func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	t.Parallel()
 
@@ -5706,32 +5738,91 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 
 	// Node's third global folder, $PREFIX/lib/node, under either layout the runner image installs its node
 	// in: the record and the verify step refuse the global folders node's other two names, and this one is
-	// refused in the same form, in both steps (issue #836).
+	// refused the same way, in both steps, through the result of a search each step runs before its refusal
+	// (issue #836). The search is a command of its own because a glob in the condition left [ with too many
+	// words as soon as the runner image held two nodes - a status 2 the if's condition reads as false and,
+	// inside an if, neither set -e nor the ERR trap catches, so the step passed (issue #836). Each case is
+	// one way of losing the search, the clause that reads it, or the handler that makes its failure loud.
 	withoutNodeLib := auditWithoutNodeLibClause(t, auditModelNoModulesBranch)
+	withNodeLibGlob := auditWithNodeLibGlob(t, auditModelNoModulesBranch)
+	libNodeMissing := "the step that refuses a node_modules directory on the action's path and node's first two " +
+		"global folders but not $PREFIX/lib/node, node's third, where node loads code no digest of the action's " +
+		"tree covers"
 
-	t.Run("a record step without the refusal of node's third global folder is refused", func(t *testing.T) {
-		t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		doc     string
+		wantAny []string
+		what    string
+	}{
+		{
+			name: "a record step without the search of node's third global folder",
+			doc: recordStep(auditRemoving(t, auditModelRecordBlock,
+				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
+			wantAny: []string{"libnode", "externals/node*/lib/node"},
+			what: "the record step that runs no search for $PREFIX/lib/node, node's third global folder, so the " +
+				"clause that reads the search's result reads a variable the step never sets",
+		},
+		{
+			name: "a record step whose search of node's third global folder sits outside a trap unreadable ERR pair",
+			doc: recordStep(mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
+				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
+			wantAny: []string{"trap unreadable ERR", "ERR trap"},
+			what: "the record step whose search for $PREFIX/lib/node runs outside the trap unreadable ERR / " +
+				"trap - ERR pair the shipped step wraps each of its searches in, so a find that cannot read a " +
+				"directory ends the step with set -e's bare exit instead of the runbook line the maintainer recovers from",
+		},
+		{
+			name:    "a record step without the clause that reads the search of node's third global folder",
+			doc:     recordStep(mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withoutNodeLib)),
+			wantAny: []string{"libnode", "externals/node*/lib/node"},
+			what:    "the record step that " + libNodeMissing,
+		},
+		{
+			name:    "a record step with the old glob in place of the clause that reads the search of node's third global folder",
+			doc:     recordStep(mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withNodeLibGlob)),
+			wantAny: []string{"libnode", "externals/node*/lib/node"},
+			what: "the record step whose node_modules refusal reads the glob " +
+				"/home/runner/*/externals/node*/lib/node again, which leaves [ with too many words and so passes " +
+				"once the runner image holds two nodes, in place of the result of the step's own search",
+		},
+		{
+			name: "a verify step without the search of node's third global folder",
+			doc: verifyStep(auditRemoving(t, auditModelVerifyBlock,
+				"          libnode=\"$("+auditModelLibNodeSearch+")\" || { echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\"; exit 1; }\n")),
+			wantAny: []string{"libnode", "externals/node*/lib/node"},
+			what: "the verify step that runs no search for $PREFIX/lib/node, node's third global folder, so the " +
+				"clause that reads the search's result reads a variable the step never sets",
+		},
+		{
+			name: "a verify step whose search of node's third global folder has no handler for its failure",
+			doc: verifyStep(mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
+				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
+			wantAny: []string{"libnode", "could not be read"},
+			what: "the verify step whose search for $PREFIX/lib/node carries no handler of its own - the step sets " +
+				"no ERR trap, so set -e's bare exit alone would end it, with no runbook line the maintainer recovers from",
+		},
+		{
+			name:    "a verify step without the clause that reads the search of node's third global folder",
+			doc:     verifyStep(mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withoutNodeLib)),
+			wantAny: []string{"libnode", "externals/node*/lib/node"},
+			what:    "the verify step that " + libNodeMissing,
+		},
+		{
+			name:    "a verify step with the old glob in place of the clause that reads the search of node's third global folder",
+			doc:     verifyStep(mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withNodeLibGlob)),
+			wantAny: []string{"libnode", "externals/node*/lib/node"},
+			what: "the verify step whose node_modules refusal reads the glob " +
+				"/home/runner/*/externals/node*/lib/node again, which leaves [ with too many words and so passes " +
+				"once the runner image holds two nodes, in place of the result of the step's own search",
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
 
-		doc := recordStep(mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withoutNodeLib))
-
-		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
-			[]string{"externals/node*/lib/node", "lib/node"},
-			"the record step that refuses a node_modules directory on the action's path and node's first two "+
-				"global folders but not $PREFIX/lib/node, node's third, where node loads code no digest of the "+
-				"action's tree covers")
-	})
-
-	t.Run("a verify step without the refusal of node's third global folder is refused", func(t *testing.T) {
-		t.Parallel()
-
-		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withoutNodeLib))
-
-		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
-			[]string{"externals/node*/lib/node", "lib/node"},
-			"the verify step that refuses a node_modules directory on the action's path and node's first two "+
-				"global folders but not $PREFIX/lib/node, node's third, where node loads code no digest of the "+
-				"action's tree covers")
-	})
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.wantAny, tc.what)
+		})
+	}
 
 	// The verify step's comparison: the tree listed straight into the root-only PATH's cmp -s, in one pipe,
 	// so the step writes no file under $RUNNER_TEMP, which the session could have written (issue #836).
