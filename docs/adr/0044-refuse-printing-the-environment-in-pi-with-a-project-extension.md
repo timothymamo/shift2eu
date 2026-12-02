@@ -1344,7 +1344,7 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
   (`local 'A=b'`); and any `--l…` after `git fsck`. `git log -S"x"` stays refused, like `git log -S'x'`; a
   follow-up may narrow the splice pattern for a quote after `-S` or `-G`. Each of these writes the path,
   number, format or word out to pass, which a review can always do.
-- **Issue #815's fifth round** (the fourth round's audit holes, rows in `pienvdenyreviewer_test.go`). Three forms the patterns above
+- **Issue #815's fifth round** (the final audit's holes, rows in `pienvdenyreviewer_test.go`). Three forms the patterns above
   let through:
   - *A `|` inside a quoted jq program in front of gh api's write.* gh api's pattern reads its segment as
     `[^\n;&|]`, so the pipe inside `--jq '.[] | .a'` ended the segment and the write flags after it were never
@@ -1369,6 +1369,7 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     backtick or a `$`. It reads `read`'s options (`-e`, `-r`, `-s`, `--`, and `-d`, `-i`, `-n`, `-N`, `-p`,
     `-t` and `-u` with their value, quoted or not), so a quoted value stays allowed (`read -r -d '' line`,
     `read -p 'a b: ' x`); `-a`'s value is a name too, so `read -a HO""ME` is refused.
+  - `reviewerReason` names `printf -v "$name" x` and `read x "$y"` as accepted false refusals.
   - *Still open after issue #815's fifth round* (allowed for the reviewer, no row; a later round needs a row
     for each; the sixth round's list below carries every one of them):
     - gh api's quoted pipe behind more than eight quoted strings or escapes
@@ -1438,13 +1439,12 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     most of three runs: `git ` 178 ms (still the slowest), `gh at ` 81 ms, `${BASH_CMDS[` 9 ms,
     `BASH_ALIASES[` 3 ms; `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` passes with the bound
     unchanged.
-  - `reviewerReason` names each of these, and `printf -v "$name" x` and `read x "$y"` as accepted false
-    refusals.
+  - `reviewerReason` names each of these, and the sixth round's accepted false refusals below.
   - *Accepted false refusals, sixth round.* For the reviewer: a quoted word of letters and dashes right after
     one of those git group verbs and its options, even a value or a read (`git config -f 'file' --list`,
     `git config --get-regexp 'alias'`, `git bundle 'verify' f`); any `alias` word followed by an `=` on its
     line, text included (`grep -n 'alias x=' f`); and any `hash` followed by an option holding `p` on its
-    line. Each writes the word out, or uses the grep tool, to pass.
+    line, text included (`grep -n 'hash -p' docs`). Each writes the word out, or uses the grep tool, to pass.
   - *Measured at the limit, sixth round.* Every input of
     `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (69) passes with the bound unchanged, and
     the inputs this round's patterns read were measured by hand, both lists, Node 26.13.1: `git ` 114 ms,
@@ -1457,10 +1457,17 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     The slowest input is about a ninth of the 1000 ms bound; no group repeat exceeds eight.
   - *Still open after issue #815's sixth round* (allowed for the reviewer, no row; each is rated low by the
     final audit because it writes no ref, pull request or VM state, or needs a spelling no review uses, and
-    keeping it unmade is the prompt's rule):
+    keeping it unmade is the prompt's rule; the general list above, *Still open, and why*, holds too: plain
+    shell writes, a program the reviewer writes and runs, a command assembled from a variable's value and
+    `git fetch`, and so does the Claude Code parity gap, *Claude Code parity for the shared forms*):
     - gh api's quoted `|` behind more than eight quoted strings or escapes
-      (`gh api x 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' '|' -XPOST`): the bound every scanner here keeps, so its cost
-      stays linear.
+      (`gh api x 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' '|' -XPOST`), or with the write more than 512 characters
+      after a quoted string followed by more than 120 unquoted characters: the bound every scanner here
+      keeps, so its cost stays linear.
+    - An alias whose `=` is not literal text (`e==; alias g${e}git`, `alias g$'\075'git`): bash builds the
+      `name=value` word from an expansion the alias pattern never sees, beside a command assembled from a
+      variable's value. A non-interactive `bash -c` expands no alias unless an earlier line ran
+      `shopt -s expand_aliases`, so a one-line `alias …; g push` defines a name it does not run.
     - The quoted-`|` cut in git's `[^\n;&|]` scanners: `git fetch --x='a|b' origin a:b`,
       `git log --format='%h|%s' --output=/tmp/x`, and the same in front of hash-object's `-w`, archive's `-o`
       and fsck's `--l…`; reading quoted strings there would need the brace scanner's shape in each of them.
@@ -1477,6 +1484,48 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     `BASH_CMDS`, text and reads included (`declare -p BASH_ALIASES`, `grep BASH_CMDS f`,
     `echo ${!BASH_ALIASES[@]}`). Each reads the table as `"${BASH_ALIASES[@]}"`, or uses the grep tool, to
     pass.
+- **Issue #815's seventh round** (the last audit's L1 and L3 and the last review's credential reads; rows in
+  `pienvdenyreviewer_test.go`). The reviewer's list now also refuses:
+  - *A quote inside `hash`'s option cluster* (L1): `hash -r"p" /usr/bin/git g; g push`, `hash -"r"p …` and
+    `hash -d"p" …`. bash removes the quotes before `hash` reads the cluster, so each is the `hash -p` entry
+    the sixth round refuses. The cluster after the dash is now read as up to sixteen letters, quotes and
+    backslashes before the `p` (it was quotes, then letters), so a quote between letters no longer ends it.
+  - *A `]` inside a `BASH_CMDS` or `BASH_ALIASES` subscript* (L3): `: ${BASH_CMDS["]"]=/usr/bin/git}; "]" push`.
+    bash reads the quoted `]` as part of the subscript, which the sixth round's scanner ended at the first
+    `]`. The subscript is now any text up to 512 characters, read lazily, before `=`, `+=` or `:=`.
+  - *The credential reads* (the last review's finding): `gh auth token` (with options, `-h github.com`),
+    `gh auth git-credential get` and `git credential fill`, also behind a pipe
+    (`printf 'protocol=https\nhost=github.com\n\n' | git credential fill`). They print the agents' App
+    token, which a review never needs. A new pattern reads them as the group pattern reads gh's and git's
+    words: through quotes and backslashes in the command word, behind a path and behind up to eight option
+    groups before and after `auth` or `credential` (`"gh" auth token`, `gh --hostname x auth token`,
+    `git -c a=b credential fill`); a quoted `token` or `fill` was refused already, by the splice pattern.
+    `gh auth status` stays allowed. The shared list (the tester's too) and Claude Code's deny rules already
+    refuse the plain spellings (`\bgh auth token`, `git … credential fill`, `gh auth git-credential`; this
+    record's Decision, gh's token printers and the credential helpers), but not the quoted command word or an option before `auth`
+    (`"gh" auth token`, `gh --hostname x auth token`); refusing those for the tester and for Claude Code is a
+    proposed follow-up. Neither list was ever a general credential guard: reading a key or token file
+    (`cat` of it) is the prompt's rule, CLAUDE.md rule 3.
+  - `reviewerReason` names the three refusals, and the text false refusal of `hash … -p` beside the alias one.
+  - *Accepted false refusals, seventh round.* For the reviewer: a line that names `BASH_CMDS[` or
+    `BASH_ALIASES[` and has an `=` up to 512 characters later, a read included
+    (`echo "${BASH_CMDS[@]}"; x=1`); and a text mention of the credential reads (`grep -n 'git credential
+    fill' docs`, as the shared list already refuses). Each splits the line, or uses the grep tool, to pass.
+  - *Measured at the limit, seventh round.* Every input of
+    `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (86, 17 of them this round's shapes) passes
+    with the bound unchanged, and the inputs this round's patterns read were measured by hand, both lists,
+    Node 26.13.1, the most of three runs at load average 4.4: `git ` 142 ms (still the slowest, about a
+    seventh of the 1000 ms bound), `git {` 138 ms, `gh pr {` 108 ms, `gh at ` 103 ms, `git worktree '`
+    74 ms, `git config '` 74 ms, `gh auth ` 65 ms, `gh auth -h x ` 38 ms, `git credential ` 35 ms,
+    `git credential -x ` 29 ms, `git -c x credential ` 27 ms, `hash ` 10 ms, `${BASH_CMDS[` 8 ms,
+    `BASH_CMDS["]"` 6 ms, `hash -"r` 6 ms. The three patterns this round changes or adds cost at most 8 ms
+    on any of them (`hash ` repeated); no group repeat exceeds eight.
+  - *Still open after issue #815's seventh round* (allowed for the reviewer, no row; the sixth round's list
+    above holds as written):
+    - A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p`
+      (`hash -rrrrrrrrrrrrrrrrrp /usr/bin/git g`), or a `p` written as an ANSI-C quote (`hash -$'p' …`):
+      the bound keeps the scanner linear, and the `$'…'` is the assembled-value case.
+    - The credential reads' quoted and optioned spellings for the tester and Claude Code (above).
 - **Measured at the limit, issue #815's fifth round.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
   pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
   average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms

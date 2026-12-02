@@ -3620,7 +3620,9 @@ such as `--del` as well), a config value set (`git config <name> <value>`, `--ad
 config removal or edit (`git config --unset`, `--unset-all`, `--remove-section`, `--rename-section`, `--edit`,
 `-e`, also behind `--global`, `--local` or `-f <file>`, and `git config edit`; `--get`, `--get-regexp`,
 `--list` and `-l` stay allowed), a `git credential approve|reject` (and the non-commands `store|erase`), any
-use of git's credential helpers (`git credential-store`, `git credential-cache`), a `-c alias.*`,
+use of git's credential helpers (`git credential-store`, `git credential-cache`), a credential read that
+prints the agents' App token (`gh auth token` with its options, `gh auth git-credential get`,
+`git credential fill`, behind a pipe too; `gh auth status` stays allowed), a `-c alias.*`,
 `-c include.path` or `-c includeIf.*.path` in any case, or the names `HOME`, `XDG_CONFIG_HOME`,
 `GH_CONFIG_DIR`, `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`,
 `GIT_CONFIG_VALUE_<n>`, `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` as a bare word anywhere, which an
@@ -3657,9 +3659,10 @@ writes, the built-in alias `new` of their `create` (`gh release new`, `gh repo n
 download` too), the whole
 `gh codespace` and `gh copilot` groups (`list` and `suggest` too), and `gh co`, gh's own alias of
 `gh pr checkout` (`gh alias list` stays allowed); a shell alias defined with an `=` or a `hash -p` entry
-(`alias g=git; g push`, `builtin alias g=git`, `\alias g=git`, `hash -p /usr/bin/git g`; a bare `alias`, a
-bare `hash`, `type git` and `command -v git` stay allowed), and the same written into bash's tables
-`BASH_ALIASES` and `BASH_CMDS` (any bare mention of either name, `BASH_CMDS[g]=/usr/bin/git` too;
+(`alias g=git; g push`, `builtin alias g=git`, `\alias g=git`, `hash -p /usr/bin/git g`, `hash -r"p" …`;
+a bare `alias`, `alias -p`, a bare `hash`, `type git` and `command -v git` stay allowed), and the same
+written into bash's tables `BASH_ALIASES` and `BASH_CMDS` (any bare mention of either name,
+`BASH_CMDS[g]=/usr/bin/git` and a quoted `]` in the subscript too;
 `echo "${BASH_ALIASES[@]}"` stays allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and
 `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method other than `GET` (in any
 case), with `-f`, `-F`, `--field`, `--raw-field` or `--input`, or with any quoted option; `make vm-*`,
