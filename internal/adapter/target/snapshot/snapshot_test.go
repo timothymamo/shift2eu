@@ -2672,3 +2672,384 @@ func globalWithNested(t *testing.T, key, raw string) string {
 		offering[key] = json.RawMessage(raw)
 	})
 }
+
+// categoryDocument returns validDocument whose one offering serves categories
+// alone, with the optional offering key named by key set to raw when raw is not
+// empty, so a case adds exactly one optional key to an offering of the category
+// that key needs (ADR 0055).
+func categoryDocument(t *testing.T, categories, key, raw string) string {
+	t.Helper()
+
+	if !json.Valid([]byte(categories)) {
+		t.Fatalf("categoryDocument(): %s is not a JSON value", text.Quote(categories))
+	}
+
+	if raw != "" && !json.Valid([]byte(raw)) {
+		t.Fatalf("categoryDocument(): %s is not a JSON value", text.Quote(raw))
+	}
+
+	return offeringDoc(t, func(offering map[string]json.RawMessage) {
+		offering["categories"] = json.RawMessage(categories)
+
+		if raw != "" {
+			offering[key] = json.RawMessage(raw)
+		}
+	})
+}
+
+// nodeCountDocument returns validDocument whose one offering serves cache.redis
+// and states the node count it bills as nodeCount, the optional key ADR 0055
+// adds, or no nodeCount at all when nodeCount is empty.
+func nodeCountDocument(t *testing.T, nodeCount string) string {
+	t.Helper()
+
+	return categoryDocument(t, `["cache.redis"]`, "nodeCount", nodeCount)
+}
+
+// minimumStorageDocument returns validDocument whose one offering serves
+// storage.file and states the fewest GiB it bills for as minimumStorageGiB, the
+// optional key ADR 0055 adds, or no minimumStorageGiB at all when minimum is
+// empty.
+func minimumStorageDocument(t *testing.T, minimum string) string {
+	t.Helper()
+
+	return categoryDocument(t, `["storage.file"]`, "minimumStorageGiB", minimum)
+}
+
+// TestParseNodeCount pins the optional nodeCount key of a version 2 document
+// (ADR 0055): the number of nodes the target bills one service of the offering
+// at, read into the catalog as catalog.NodeCount. A document without the key
+// reads as it always did, with no offering billing a count, which is not a count
+// of 0 nodes.
+func TestParseNodeCount(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		data      string
+		wantCount catalog.NodeCount
+	}{
+		{
+			name:      "a fixed count",
+			data:      nodeCountDocument(t, `{"min": 2, "max": 2}`),
+			wantCount: catalog.NodeCount{Min: 2, Max: 2},
+		},
+		{
+			name:      "a bounded count",
+			data:      nodeCountDocument(t, `{"min": 3, "max": 7}`),
+			wantCount: catalog.NodeCount{Min: 3, Max: 7},
+		},
+		{
+			name:      "one node",
+			data:      nodeCountDocument(t, `{"min": 1, "max": 1}`),
+			wantCount: catalog.NodeCount{Min: 1, Max: 1},
+		},
+		{
+			name:      "the largest count an inventory holds",
+			data:      nodeCountDocument(t, `{"min": 1, "max": 100000}`),
+			wantCount: catalog.NodeCount{Min: 1, Max: 100000},
+		},
+		{
+			name: "a document without the key bills any count",
+			data: nodeCountDocument(t, ""),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			document, err := snapshot.Parse([]byte(tc.data))
+			if err != nil {
+				t.Fatalf("Parse() returned unexpected error: %v", err)
+			}
+
+			offerings := document.Catalog.Offerings()
+			if len(offerings) != 1 {
+				t.Fatalf("Parse().Catalog.Offerings() returned %d offerings, want 1", len(offerings))
+			}
+
+			if got := offerings[0].NodeCount; got != tc.wantCount {
+				t.Errorf("Offerings()[0].NodeCount = %+v, want %+v", got, tc.wantCount)
+			}
+		})
+	}
+
+	t.Run("every offering of a document without the key bills any count", func(t *testing.T) {
+		t.Parallel()
+
+		document, err := snapshot.Parse([]byte(pricedDocument))
+		if err != nil {
+			t.Fatalf("Parse() of a document without a node count returned unexpected error: %v", err)
+		}
+
+		for _, offering := range document.Catalog.Offerings() {
+			if got := offering.NodeCount; got != (catalog.NodeCount{}) {
+				t.Errorf("offering %s has NodeCount %+v, want the zero value: a document without the key bills any count",
+					text.Quote(offering.Name), got)
+			}
+		}
+	})
+}
+
+// TestParseNodeCountErrors pins how the reader refuses a nodeCount it cannot
+// read (snapshot.ErrDecode: a missing, unknown or repeated key, null, a
+// non-object, a number that is not an integer) and one the domain refuses
+// (catalog.ErrInvalidNodeCount: bounds out of range, or a category whose count is
+// not the nodes of one service). The reader refuses only what the document alone
+// shows; every other value is catalog.New's to check.
+func TestParseNodeCountErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		data    string
+		wantErr error
+	}{
+		{
+			name:    "no min",
+			data:    nodeCountDocument(t, `{"max": 2}`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "no max",
+			data:    nodeCountDocument(t, `{"min": 2}`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "an empty object",
+			data:    nodeCountDocument(t, `{}`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "an unknown key",
+			data:    nodeCountDocument(t, `{"min": 1, "max": 1, "bogus": 1}`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "null",
+			data:    nodeCountDocument(t, `null`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "an array",
+			data:    nodeCountDocument(t, `[1, 1]`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a number",
+			data:    nodeCountDocument(t, `2`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a bound with a fraction",
+			data:    nodeCountDocument(t, `{"min": 1, "max": 1.5}`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a bound that is a string",
+			data:    nodeCountDocument(t, `{"min": "1", "max": 1}`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "null bound",
+			data:    nodeCountDocument(t, `{"min": null, "max": 1}`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name: "a repeated nodeCount",
+			data: docIn(t, nodeCountDocument(t, `{"min": 1, "max": 1}`),
+				`"nodeCount": {`, `"nodeCount": {"min": 1, "max": 1}, "nodeCount": {`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a minimum below one node",
+			data:    nodeCountDocument(t, `{"min": 0, "max": 1}`),
+			wantErr: catalog.ErrInvalidNodeCount,
+		},
+		{
+			name:    "a maximum below the minimum",
+			data:    nodeCountDocument(t, `{"min": 3, "max": 2}`),
+			wantErr: catalog.ErrInvalidNodeCount,
+		},
+		{
+			name:    "a maximum above the cap",
+			data:    nodeCountDocument(t, `{"min": 1, "max": 100001}`),
+			wantErr: catalog.ErrInvalidNodeCount,
+		},
+		{
+			// compute.vm's count is instances, not the nodes of one service, so
+			// the offering may not bill a node count (ADR 0055).
+			name:    "a category that does not count nodes",
+			data:    categoryDocument(t, `["compute.vm"]`, "nodeCount", `{"min": 1, "max": 1}`),
+			wantErr: catalog.ErrInvalidNodeCount,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			checkParseRefuses(t, tc.data, tc.wantErr, "nodeCount")
+		})
+	}
+}
+
+// TestParseMinimumStorageGiB pins the optional minimumStorageGiB key of a
+// version 2 document (ADR 0055): the fewest GiB the target bills one instance of
+// the offering for, read into the catalog as Offering.MinimumStorageGiB. A
+// document without the key reads as it always did, with no minimum on any
+// offering, which is not a minimum of 0 GiB: a written 0 is refused.
+func TestParseMinimumStorageGiB(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		data       string
+		wantMinGiB int64
+	}{
+		{
+			name:       "a quarter of a TiB",
+			data:       minimumStorageDocument(t, `250`),
+			wantMinGiB: 250,
+		},
+		{
+			name:       "one GiB",
+			data:       minimumStorageDocument(t, `1`),
+			wantMinGiB: 1,
+		},
+		{
+			name:       "the largest minimum",
+			data:       minimumStorageDocument(t, `1073741824`),
+			wantMinGiB: 1 << 30,
+		},
+		{
+			name: "a document without the key bills no minimum",
+			data: minimumStorageDocument(t, ""),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			document, err := snapshot.Parse([]byte(tc.data))
+			if err != nil {
+				t.Fatalf("Parse() returned unexpected error: %v", err)
+			}
+
+			offerings := document.Catalog.Offerings()
+			if len(offerings) != 1 {
+				t.Fatalf("Parse().Catalog.Offerings() returned %d offerings, want 1", len(offerings))
+			}
+
+			if got := offerings[0].MinimumStorageGiB; got != tc.wantMinGiB {
+				t.Errorf("Offerings()[0].MinimumStorageGiB = %d, want %d", got, tc.wantMinGiB)
+			}
+		})
+	}
+
+	t.Run("every offering of a document without the key bills no minimum", func(t *testing.T) {
+		t.Parallel()
+
+		document, err := snapshot.Parse([]byte(pricedDocument))
+		if err != nil {
+			t.Fatalf("Parse() of a document without a minimum returned unexpected error: %v", err)
+		}
+
+		for _, offering := range document.Catalog.Offerings() {
+			if got := offering.MinimumStorageGiB; got != 0 {
+				t.Errorf("offering %s has MinimumStorageGiB %d, want 0: a document without the key bills no minimum",
+					text.Quote(offering.Name), got)
+			}
+		}
+	})
+}
+
+// TestParseMinimumStorageGiBErrors pins how the reader refuses a
+// minimumStorageGiB it cannot read (snapshot.ErrDecode: a written 0, null, a
+// non-integer) and one the domain refuses (catalog.ErrInvalidMinimumStorage: a
+// value out of range, or a category whose storage is not priced by the GiB).
+func TestParseMinimumStorageGiBErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		data    string
+		wantErr error
+	}{
+		{
+			// "no minimum" has one spelling: the key left out (ADR 0055).
+			name:    "a written zero",
+			data:    minimumStorageDocument(t, `0`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "null",
+			data:    minimumStorageDocument(t, `null`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a fraction",
+			data:    minimumStorageDocument(t, `250.5`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a string",
+			data:    minimumStorageDocument(t, `"250"`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name: "a repeated minimumStorageGiB",
+			data: docIn(t, minimumStorageDocument(t, `250`),
+				`"minimumStorageGiB": 250`, `"minimumStorageGiB": 250, "minimumStorageGiB": 250`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a negative minimum",
+			data:    minimumStorageDocument(t, `-1`),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:    "a minimum above the cap",
+			data:    minimumStorageDocument(t, `1073741825`),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// A cache's storage is not priced by the GiB (ADR 0046).
+			name:    "a category that is not priced by the GiB",
+			data:    categoryDocument(t, `["cache.redis"]`, "minimumStorageGiB", `250`),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			checkParseRefuses(t, tc.data, tc.wantErr, "minimumStorageGiB")
+		})
+	}
+}
+
+// checkParseRefuses pins that Parse refuses data with an error wrapping want, on
+// one line, naming key.
+func checkParseRefuses(t *testing.T, data string, want error, key string) {
+	t.Helper()
+
+	_, err := snapshot.Parse([]byte(data))
+
+	if !errors.Is(err, want) {
+		t.Fatalf("Parse() returned error %v, want one wrapping %v", err, want)
+	}
+
+	msg := err.Error()
+
+	if strings.ContainsAny(msg, "\r\n") {
+		t.Errorf("Parse() error = %q, want a single line", msg)
+	}
+
+	if !strings.Contains(msg, key) {
+		t.Errorf("Parse() error = %q, want it to name %s", msg, text.Quote(key))
+	}
+}
