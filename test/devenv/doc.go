@@ -90,10 +90,16 @@
 //     is read, up to its terminator line: the word alone, past the literal
 //     block's own indentation and, for <<-, the line's leading tabs, so an
 //     indented "  EOF" ends no <<EOF. A << inside arithmetic, $(( ... )) or
-//     (( ... )) whose )) closes it on the same line, is a shift and opens
-//     none; a (( no )) closes on its line is read as nested subshells, as
-//     bash reads it, and its << opens a heredoc. A heredoc a script
-//     never ends is reported.
+//     (( ... )), is a shift and opens none. Whether a (( is arithmetic the
+//     first ) on its line that closes no bracket opened inside it decides, as
+//     bash reads it: followed by a second ) it is the arithmetic's )); alone,
+//     the (( is nested subshells, whose << opens a heredoc. A line that ends
+//     before that ) carries the arithmetic open into the next lines, where a
+//     << is still a shift (issue #835). A $( ... ) inside arithmetic is read
+//     as one unit, whose case patterns' ")" close nothing of it, and a << in
+//     it opens a heredoc. A heredoc a script never ends is reported, and so
+//     are an arithmetic it never closes and one a later line ends with a ) and
+//     no )), which bash would have read as subshells.
 //   - Only a literal block (run: |, |-, |+, or nothing but a comment on its
 //     key's line) is read line by line. A curl or
 //     a timeout command in a run: value YAML folds into one line - a command
@@ -110,9 +116,14 @@
 // What it still reads more than a shell does: a loop's opener word in a string
 // at a command start ("echo 'a; for b'") is reported as a loop, and
 // "for f in $(a; b); do" as one with no "; do" to pair, a curl or a timeout
-// command written inside a heredoc's body is still found and counted, and a <<
-// inside arithmetic that spans lines opens a heredoc, which is reported when
-// the script never ends it. What it does not read
+// command written inside a heredoc's body is still found and counted. Accepted
+// limits (issue #835): a variable named done or esac at the start of an
+// arithmetic's line is read as that word, as before; a string still open when
+// its script ends is not reported, which
+// hides no loop while loop openers are read off the raw line; and a script with
+// CRLF line endings never ends its heredocs (their terminator line reads
+// "EOF\r"), which is reported, not passed over, and the workflows are LF. What
+// it does not read
 // at all, out of scope: an eval of a variable, a repeat that xargs or another
 // program makes, and a loop hidden in a variable or a function defined
 // elsewhere. It counts only loops written "for ...; do" on one line.

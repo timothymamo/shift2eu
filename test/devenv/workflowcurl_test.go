@@ -198,14 +198,27 @@ type workflowShellQuotes struct {
 	depth []int
 }
 
+// workflowNest is one region workflowHeredocWords reads a line's code inside, beyond the line's own code: an
+// arithmetic, (( ... )) or $(( ... )), whose << is a shift, or a $( ... ) substitution written inside one, whose
+// << opens a heredoc again. depth counts the brackets opened inside the region and not yet closed, and cases a
+// substitution's case ... esac still open, whose pattern's ")" closes nothing (issue #835).
+type workflowNest struct {
+	subst bool
+	depth int
+	cases int
+	line  int // the line the region opened on
+}
+
 // workflowScriptState is what a run: script's lines carry to the next: the loops still open, the heredocs whose
-// bodies are still to come, first first, the case ... esac still open, and the strings and substitutions a line
-// left open, so the next line starts inside them (issue #814).
+// bodies are still to come, first first, the case ... esac still open, the strings and substitutions a line
+// left open, so the next line starts inside them (issue #814), and the arithmetic, with the substitutions inside
+// it, a line left open, so a << on the next line is still a shift (issue #835).
 type workflowScriptState struct {
-	loops    []workflowShellLoop
-	heredocs []workflowHeredoc
-	cases    int
-	quotes   workflowShellQuotes
+	loops      []workflowShellLoop
+	heredocs   []workflowHeredoc
+	cases      int
+	quotes     workflowShellQuotes
+	arithmetic []workflowNest
 }
 
 // workflowCurlScan is what reading a workflow's shape gives: the site of every line by its number, and the
@@ -252,11 +265,18 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 	)
 
 	// finish ends the script being read: a heredoc it opened and never ended swallowed the rest of it as data,
-	// whose loops the scan did not read, so it is reported rather than passed over (issue #814).
+	// whose loops the scan did not read, so it is reported rather than passed over (issue #814). So is an
+	// arithmetic it opened and never closed: the scan read the rest of the script inside it, where a << opens no
+	// heredoc (issue #835).
 	finish := func() {
 		for _, heredoc := range state.heredocs {
 			scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: a heredoc opened here (<<%s) never reaches its %s line before its run: script ends, so these checks read the rest of the script as its body and would miss the loops there: end the heredoc with a line that is its word alone (issue #814)",
 				workflow, heredoc.line, heredoc.word, heredoc.word))
+		}
+
+		if len(state.arithmetic) > 0 {
+			scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: an arithmetic (( opened here is never closed by its )) before its run: script ends, so these checks read the rest of the script inside it, where a << opens no heredoc: close the arithmetic, or write it on one line (issue #835)",
+				workflow, state.arithmetic[0].line))
 		}
 
 		state = workflowScriptState{}
@@ -482,7 +502,7 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 // its own and then writes another command after the done is counted inside that loop all the same: more passes,
 // never fewer.
 func workflowScriptLine(workflow string, line int, body string, state workflowScriptState) (problems []string, next workflowScriptState, inside []workflowShellLoop) {
-	next = workflowScriptState{loops: slices.Clone(state.loops), heredocs: slices.Clone(state.heredocs), cases: state.cases, quotes: state.quotes}
+	next = workflowScriptState{loops: slices.Clone(state.loops), heredocs: slices.Clone(state.heredocs), cases: state.cases, quotes: state.quotes, arithmetic: slices.Clone(state.arithmetic)}
 
 	if len(next.heredocs) > 0 {
 		// A heredoc's body: data, up to and with its terminator line, which is the word alone - after its leading
@@ -590,7 +610,14 @@ func workflowScriptLine(workflow string, line int, body string, state workflowSc
 		}
 	}
 
-	for _, heredoc := range workflowHeredocWords(script, code) {
+	heredocs, arithmetic, closed := workflowHeredocWords(script, code, line, state.arithmetic)
+	if !closed {
+		problems = append(problems, fmt.Sprintf("%s:%d: a ) closes no bracket of the arithmetic (( opened on an earlier line and no )) follows it, so bash reads that (( as nested subshells, whose << would open heredocs these checks did not read: write the arithmetic on one line (issue #835): %s", workflow, line, script))
+	}
+
+	next.arithmetic = arithmetic
+
+	for _, heredoc := range heredocs {
 		heredoc.line = line
 		next.heredocs = append(next.heredocs, heredoc)
 	}
@@ -683,76 +710,163 @@ func workflowStrictCommandStart(text string, at int, separators string) bool {
 	return false
 }
 
-// workflowArithmeticCloses reports whether the code after a (( holds the )) that closes it, past the brackets
-// opened and closed inside: a ) that closes no bracket of its own and no )) means bash reads the (( as two
-// subshells.
-func workflowArithmeticCloses(after string) bool {
-	depth := 0
+// workflowArithmeticOpens reports whether bash reads a (( as arithmetic, given the code after it on its line:
+// the first ) that closes no bracket opened inside it decides. Followed by a second ), it is the arithmetic's
+// )), and the (( is arithmetic; alone, bash reads the (( as two nested subshells. A line that ends before that )
+// leaves the arithmetic open into the next lines, as bash reads it. A $( ... ) inside the arithmetic is read as
+// one unit, whose own brackets and case patterns' ")" close nothing of the arithmetic (issue #835).
+func workflowArithmeticOpens(after string) bool {
+	_, closed := workflowNesting(after, []workflowNest{{}}, 0, true, nil)
 
-	for at := 0; at < len(after); at++ {
+	return closed
+}
+
+// workflowSubstitutionOpens reports whether the code at `at` opens a $( ... ) substitution: a $( not followed by
+// a second (, which opens a $(( ... )) arithmetic instead.
+func workflowSubstitutionOpens(code string, at int) bool {
+	return code[at] == '$' && at+1 < len(code) && code[at+1] == '(' && (at+2 == len(code) || code[at+2] != '(')
+}
+
+// workflowWordAt reports whether the word starts a command word at `at` of a line's code, as
+// workflowCommandWords reads one.
+func workflowWordAt(code string, at int, word string) bool {
+	if !strings.HasPrefix(code[at:], word) || (at > 0 && !strings.ContainsRune(workflowCommandStart, rune(code[at-1]))) {
+		return false
+	}
+
+	end := at + len(word)
+
+	return end == len(code) || strings.ContainsRune(workflowWordEnd, rune(code[end]))
+}
+
+// workflowNesting walks a line's code from inside the regions open at its start (none: the line's own code) and
+// returns the regions it leaves open at its end. It calls heredoc, when not nil, with the place of each << that
+// opens a heredoc: one in the line's own code or in a substitution, never one in arithmetic, where it is a shift,
+// and never a <<< here-string. A (( in code or in a substitution opens arithmetic when workflowArithmeticOpens
+// says bash reads it as such. Only inside arithmetic is a $( ... ) read as a region of its own (issue #835):
+// elsewhere its << opens a heredoc all the same, and workflowShellCode carries it across lines.
+//
+// A ) that closes no bracket of an arithmetic and no )) means bash reads that (( as nested subshells: the second
+// result is false. With untilClosed, the walk is workflowArithmeticOpens' lookahead and stops at the first region
+// opened before it that closes, or at such a ); without it, the arithmetic ends there and the walk goes on.
+func workflowNesting(code string, open []workflowNest, line int, untilClosed bool, heredoc func(at int)) ([]workflowNest, bool) {
+	var (
+		nests  = slices.Clone(open)
+		closed = true
+	)
+
+	for at := 0; at < len(code); at++ {
+		c := code[at]
+		twice := at+1 < len(code) && code[at+1] == c
+
+		if n := len(nests); n > 0 && !nests[n-1].subst {
+			// Inside arithmetic: brackets and substitutions count, and nothing else, a << among the rest, does.
+			top := &nests[n-1]
+
+			switch {
+			case workflowSubstitutionOpens(code, at):
+				nests = append(nests, workflowNest{subst: true, line: line})
+				at++
+			case c == '(':
+				top.depth++
+			case c != ')':
+				// Any other character of arithmetic: a << among them is a shift.
+			case top.depth > 0:
+				top.depth--
+			case twice:
+				nests = nests[:n-1]
+				at++
+
+				if untilClosed && len(nests) == 0 {
+					return nil, true
+				}
+			default:
+				if untilClosed {
+					return nil, false
+				}
+
+				closed = false
+				nests = nests[:n-1]
+			}
+
+			continue
+		}
+
 		switch {
-		case after[at] == '(':
-			depth++
-		case after[at] != ')':
-		case depth > 0:
-			depth--
-		case at+1 < len(after) && after[at+1] == ')':
-			return true
-		default:
-			return false
+		case c == '(' && twice && workflowArithmeticOpens(code[at+2:]):
+			nests = append(nests, workflowNest{line: line})
+			at++
+
+			continue
+		case c == '<' && twice:
+			if at+2 < len(code) && code[at+2] == '<' {
+				at += 2
+
+				continue
+			}
+
+			if heredoc != nil {
+				heredoc(at)
+			}
+
+			at++
+
+			continue
+		}
+
+		n := len(nests)
+		if n == 0 {
+			continue
+		}
+
+		// Inside a substitution inside arithmetic: its own brackets, its case ... esac and the ) that closes it.
+		top := &nests[n-1]
+
+		switch {
+		case workflowSubstitutionOpens(code, at):
+			nests = append(nests, workflowNest{subst: true, line: line})
+			at++
+		case c == '(':
+			top.depth++
+		case c == ')':
+			switch {
+			case top.depth > 0:
+				top.depth--
+			case top.cases > 0:
+				// A case pattern's close, such as the a) of "case $x in a) ...": it closes no bracket.
+			default:
+				nests = nests[:n-1]
+			}
+		case workflowWordAt(code, at, "case"):
+			top.cases++
+		case workflowWordAt(code, at, "esac"):
+			top.cases = max(top.cases-1, 0)
 		}
 	}
 
-	return false
+	return nests, closed
 }
 
 // workflowHeredocWords returns the heredocs a script line opens, in the order it writes them: a << outside a
 // string, a comment (read on the line's code) and arithmetic ($(( ... )) or (( ... )), whose << is a shift), not a
 // <<< here-string, followed by an optional -, then the word, bare or in quotes (read on the raw line, without its
-// backslashes). A bare word must start with a letter or an underscore. Arithmetic is read on the line alone: only a
-// (( whose )) closes it on the same line is arithmetic, as bash reads a (( no )) closes as nested subshells, whose
-// << opens a heredoc. One that spans lines therefore opens a heredoc at its <<, whose missing terminator the scan
-// reports when the script ends (issue #814).
-func workflowHeredocWords(raw, code string) []workflowHeredoc {
+// backslashes). A bare word must start with a letter or an underscore. The line starts inside the arithmetic, and
+// the substitutions inside it, that the lines before left open (open), and the second result is what it leaves
+// open for the next (workflowNesting): a (( that bash reads as arithmetic, closed by its )) on this line or on a
+// later one, holds shifts, and a $( ... ) inside it heredocs again; a (( that bash reads as nested subshells, whose
+// first unmatched ) on its line is no )), holds heredocs. The third is false when a ) on this line ends an
+// arithmetic opened on an earlier one without a )), which bash would have read as subshells (issue #835).
+func workflowHeredocWords(raw, code string, line int, open []workflowNest) ([]workflowHeredoc, []workflowNest, bool) {
 	var (
-		heredocs   []workflowHeredoc
-		arithmetic []int // the open brackets inside each arithmetic still open at this point, innermost last
+		heredocs []workflowHeredoc
+		starts   []int
 	)
 
-	for at := 0; at+1 < len(code); at++ {
-		switch {
-		case code[at] == '(' && code[at+1] == '(' && workflowArithmeticCloses(code[at+2:]):
-			arithmetic = append(arithmetic, 0)
-			at++
+	left, closed := workflowNesting(code, open, line, false, func(at int) { starts = append(starts, at) })
 
-			continue
-		case len(arithmetic) > 0 && code[at] == '(':
-			arithmetic[len(arithmetic)-1]++
-
-			continue
-		case len(arithmetic) > 0 && code[at] == ')':
-			switch {
-			case arithmetic[len(arithmetic)-1] > 0:
-				arithmetic[len(arithmetic)-1]--
-			case code[at+1] == ')':
-				arithmetic = arithmetic[:len(arithmetic)-1]
-				at++
-			}
-
-			continue
-		case len(arithmetic) > 0, code[at] != '<' || code[at+1] != '<':
-			continue
-		}
-
-		if at+2 < len(code) && code[at+2] == '<' {
-			at += 2
-
-			continue
-		}
-
+	for _, at := range starts {
 		rest, dash := strings.CutPrefix(raw[at+2:], "-")
 		rest = strings.TrimLeft(rest, " \t")
-		at++
 
 		if rest == "" {
 			continue
@@ -777,7 +891,7 @@ func workflowHeredocWords(raw, code string) []workflowHeredoc {
 		}
 	}
 
-	return heredocs
+	return heredocs, left, closed
 }
 
 // workflowShellCode returns a script line's code: the line as long as it is, with the text inside single and
