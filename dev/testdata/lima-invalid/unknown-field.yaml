@@ -8,11 +8,13 @@
 #
 # Everything the agents need is installed here, so nothing about the agent
 # toolchain has to be installed on the host. See docs/dev-environment.md.
-# 2.2.0: the first Lima release that ships the ubuntu-26.04 image template the base names.
-minimumLimaVersion: 2.2.0
+
+# 2.1.2: the first Lima release whose templates/_images holds ubuntu-26.04.yaml, the image template the base
+# names (2.1.0 and 2.1.1 ship none).
+minimumLimaVersion: 2.1.2
 
 # The base names the Ubuntu release the apt budget (the apt step's time-outs and the install's download bound)
-# was measured on, not the floating ubuntu-lts, so the release never moves under those values unseen (issues
+# were measured on, not the floating ubuntu-lts, so the release never moves under those values unseen (issues
 # #794, #819 V3). Moving it means re-measuring that budget and updating measuredUbuntuRelease in
 # test/devenv/limaapt_test.go, whose TestLimaBaseNamesTheMeasuredUbuntuRelease fails until then. A Lima template
 # name, not a version Renovate can track, so it carries no renovate comment.
@@ -256,10 +258,15 @@ provision:
       # fails with apt's own error in /var/log/cloud-init-output.log. These values do not bound apt-get install's
       # .deb downloads: each .deb pays the same 2 x Timeout per attempt, one after another, so a mirror that
       # stalls mid-install could outlast the boot limit. The next step bounds them itself (issue #819 V1): it
-      # fetches the .deb files with `timeout 180 apt-get install --download-only`, then unpacks them with
-      # `apt-get install --no-download` and no time-out, so dpkg is never killed mid-install. The boot's worst
-      # case is then 273 s for the index fetch + 180 s for the download + 120 s for the rest of the boot, 573 s,
-      # inside Lima's 600 (test/devenv/limaapt_test.go, TestAPTBootBudgetWithTheInstallDownload). All values
+      # fetches the .deb files with `timeout --kill-after=15 180 apt-get install --download-only`, then unpacks
+      # them with `apt-get install --no-download` and no time-out, so dpkg is never killed mid-install. apt's
+      # share of the boot is then 273 s for the index fetch + 180 s for the download + 15 s of kill-after; with
+      # an assumed 120 s for the rest of the boot that is 588 s, inside Lima's 600 (test/devenv/limaapt_test.go,
+      # TestAPTBootBudgetWithTheInstallDownload). The 120 s is an assumption, not a bound: the provisioning's
+      # later curl downloads (Go, Node, golangci-lint, ...) run `curl -fsSL` with no --max-time and are not
+      # bounded yet (a follow-up). A slow but working mirror that needs more than 180 s for the download now
+      # fails the step too (exit 124); the next boot resumes the partial files from
+      # /var/cache/apt/archives/partial. All values
       # were measured on the Ubuntu release the base names (issue #794). The name holds no period: apt.conf.d
       # ignores a file whose name has one.
       mkdir -p "${root}/etc/apt/apt.conf.d"
@@ -399,10 +406,14 @@ provision:
         # --error-on=any (issue #794): a failed index fetch otherwise exits 0 and the VM comes up without, say, the
         # security index; with it the step fails with apt's own E: lines in /var/log/cloud-init-output.log.
         apt-get update --error-on=any
-        # Issue #819 V1: the download runs under its own 180-second bound (the boot budget in the apt step's
-        # comment above), and the unpack under none, so a stalled mirror fails the step with timeout's exit 124
-        # while dpkg is never killed halfway through a package; a killed download is simply fetched again.
-        timeout 180 apt-get install -y --no-install-recommends --download-only ${pkgs}
+        # Issue #819 V1: the download runs under its own 180-second bound, SIGKILLed 15 s later if it ignores the
+        # SIGTERM (the boot budget in the apt step's comment above), and the unpack under none, so a stalled
+        # mirror fails the step with timeout's exit 124 while dpkg is never killed halfway through a package. A
+        # slow but working mirror that needs more than 180 s fails it the same way; the next boot resumes the
+        # partial downloads from /var/cache/apt/archives/partial. The || branch says which bound ran out and
+        # which mirror it fetched from, and keeps timeout's status (issue #819 V2). It names the mirror by the
+        # URIs lines the step above wrote from the param, as that step alone reads the param itself (issue #498).
+        timeout --kill-after=15 180 apt-get install -y --no-install-recommends --download-only ${pkgs} || { rc=$?; echo >&2 "dev/lima.yaml: apt-get install's download failed or did not finish within its 180-second bound (issue #819, exit ${rc}); it fetched from the ubuntuMirror param's mirror, $(grep -h '^URIs:' /etc/apt/sources.list.d/ubuntu.sources | tr '\n' ' ')- pick a faster one with that param (docs/dev-environment.md, The Ubuntu mirror)"; exit "${rc}"; }
         apt-get install -y --no-install-recommends --no-download ${pkgs}
       fi
       ln -sfn /usr/bin/fdfind /usr/local/bin/fd

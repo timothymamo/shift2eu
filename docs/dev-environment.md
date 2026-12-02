@@ -228,10 +228,11 @@ with `make vm-delete vm-create`, then, once the agents use the App ([The agents 
 The refresh's first mint writes the bot identity and sets it as the VM's git identity, so the agents
 commit as the bot without another step.
 
-Lima itself runs on the Mac, so it is not pinned in the template: `dev/lima.yaml` accepts Lima 2.2 or
-newer (`minimumLimaVersion`), the first release with the `_images/ubuntu-26.04` template its base names.
-The base names that release rather than the floating `ubuntu-lts`, because apt's time-out budget was
-measured on it (issues #794 and #819): moving the base means measuring that budget again. CI runs `limactl validate dev/lima.yaml` with the Lima pinned as
+Lima itself runs on the Mac, so it is not pinned in the template: `dev/lima.yaml` accepts Lima 2.1.2 or
+newer (`minimumLimaVersion`), the first release whose `templates/_images` holds `ubuntu-26.04.yaml`, the
+template its base names (2.1.0 and 2.1.1 ship none). The base names that Ubuntu release rather than the
+floating `ubuntu-lts`, because apt's time-out budget was measured on it (issues #794 and #819): moving the
+base means measuring that budget again. CI runs `limactl validate dev/lima.yaml` with the Lima pinned as
 `LIMA_VERSION` in `.github/workflows/vm-tools.yml`, installed from its release tarball once it is
 checked against lima-vm/lima's GitHub build attestation (`gh attestation verify` with the runner's own
 gh, pinned to Lima's `release.yml` and the commit its tag names) and against `LIMA_SHA256`, on every
@@ -479,12 +480,18 @@ call (issues #498 and #794). A mirror that stalls (no data for 15 seconds) or ne
 index fetch (`apt-get update`, three files) then fails provisioning in about 4.5 minutes at worst, measured
 against apt 3.2, well inside Lima's 10-minute boot limit, with apt's own error in
 `/var/log/cloud-init-output.log` instead of Lima's generic timeout. The package downloads of
-`apt-get install` are not bounded that way: it pays the same 2 x 15 seconds per attempt for each `.deb`, one
-after another, so a mirror that stalls during them can still outlast the boot limit; a host that never
-answers fails fast there too, as apt skips its addresses after the first time-out. The provisioning's
+`apt-get install` are not bounded that way, as each `.deb` pays the same 2 x 15 seconds per attempt, one
+after another, so the provisioning bounds them itself (issue #819): it fetches the packages with
+`timeout --kill-after=15 180 apt-get install --download-only` and then unpacks them with no time-out, so
+dpkg is never killed mid-install. A download that runs out of its 180 seconds fails the step with exit 124
+and a line on stderr naming the bound and the mirror's `URIs:`; the next boot resumes the partial files
+from `/var/cache/apt/archives/partial`. apt's share of the boot is then at most 273 + 180 + 15 seconds, and
+with an assumed 120 seconds for the rest 588, inside Lima's 600; the provisioning's later `curl` downloads
+are not bounded yet. The provisioning's
 `apt-get update` runs with `--error-on=any`, so an index it could not fetch, such as the security pocket's,
-fails the step instead of being skipped with a warning. A slow but moving mirror never
-trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
+fails the step instead of being skipped with a warning. A slow but moving mirror never trips the index
+fetch's timeout, but one that needs more than 180 seconds for the packages fails the download's bound:
+`UBUNTU_MIRROR` is for both. The drop-in stays in
 `/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`, unattended-upgrades),
 not only to the provisioning.
 
@@ -3782,8 +3789,8 @@ boundary against the VM user, who has sudo. The script:
   rebuild), and `PI_OFFLINE=1`, set by the wrapper whatever the pane holds and never on the allow list
   (issue #819): pi then downloads no tool (`fd` and `rg` come from apt), checks no version, refreshes no
   model catalog and uploads no bug report, while its DeepSeek calls go on as before; a model added after
-  the pinned pi release shows up only with a Renovate pi bump. The other agents' keys, the GitHub token variables and the telemetry headers are not in pi's
-  environment, so printing it shows only the DeepSeek key and the pane variables. They are not out of the
+  the pinned pi release shows up only with a Renovate pi bump. The other agents' keys, the GitHub token
+  variables and the telemetry headers are not in pi's environment, so printing it shows only the DeepSeek key and the pane variables. They are not out of the
   tester's reach: it runs as the same user, so `daemon.env`, the App token file and other processes'
   `/proc/<pid>/environ` stay readable, guarded only by pi's refusal: its file tools refuse the App token
   folder `~/.config/shift2eu` (by path and as an ancestor of a `grep` or `find`; a glob may name it) as

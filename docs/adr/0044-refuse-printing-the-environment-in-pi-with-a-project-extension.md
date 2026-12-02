@@ -1148,7 +1148,7 @@ amendments of issues #777, #784 and #785), *#815* (this amendment's G bullets) a
 | A quoted option word after the other git verbs: `git hash-object '-w' f`, `git archive '-o' x HEAD`, `git fsck '--lost-found'` | reviewer | Each writes into `.git` or a file, as a redirect would | #815 5, #815 6 |
 | Other builtins that set a variable by a spliced name: `mapfile`, `readarray`, `getopts`, `let`, `declare -n r=HO""ME; r=/tmp`, `eval HO""ME=/tmp` | reviewer | Rated low by the final audit; the prompt's rule | #815 5, #815 6 |
 | A splice behind more than eight quoted strings or escapes, behind a quoted string of more than 120 characters, or more than 120 characters after the last quoted string | reviewer | The splice pattern's bounds, kept for linear cost | #815 A3 |
-| A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p` | reviewer | The bound keeps the scanner linear | #815 7 |
+| A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p`, or a `p` written as an ANSI-C quote (`hash -$'p' …`) | reviewer | The bound keeps the scanner linear; the `$'…'` is the assembled-value case | #815 7 |
 | A `BASH_CMDS` or `BASH_ALIASES` subscript over 512 characters inside `${…}` | reviewer | The lazy subscript stops at 512 to keep the scanner linear | #815 8 |
 
 **Accepted false refusals** (refused although they write nothing a list guards; each is written another way to
@@ -1776,8 +1776,14 @@ forms of G3 below; see the amendment after this one.
   treats a tab between words as a space. It does, read from the pinned CLI 2.1.334 (`.github/claude-code.yaml`):
   its function `bcn` is `e.replace(/[ \t]{2,}|\t/g," ")`, every tab and every run of two or more blanks to one
   space; `Nee`'s fourth argument turns that normalisation on; the Bash tool's matcher `Ywe` calls
-  `Nee(e,n,!1,!0)`; and the rule filter's prefix and wildcard branches apply it to the rule and to the command
-  alike. ADR 0051's round-3b amendment found the same in 2.1.333. Claude Code's documentation
+  `Nee(e,n,!1,!0)`; and the permission-rule filter applies it to the rule and to the command alike. That
+  filter maps every candidate command to `{cmdToMatch:Ye,normalizedCommand:bcn(Ye)}`; its wildcard branch
+  (`case"wildcard":`) first checks the normalised command against `bcn(tt.pattern)`'s literal start and then
+  calls `Ywe(tt.pattern,st)`, and its prefix branch (`case"prefix":{let Ft=ct??=bcn(tt.prefix)`, at byte
+  338378361 of the 2.1.334 binary) compares that normalised prefix with the normalised command (`yt===Ft`,
+  `yt.startsWith(Ft+" ")`). The raw comparison `case"prefix":return n===e.prefix||n.startsWith(e.prefix+" ")`
+  belongs to `fHt`, the sandbox-exclusion matcher, not to the permission rules. All thirteen removed rules are
+  wildcard rules, so the prefix branch only matters for a rule added later. ADR 0051's round-3b amendment found the same in 2.1.333. Claude Code's documentation
   (https://code.claude.com/docs/en/permissions) and its changelog say nothing about tabs, so this rests on
   reading the pinned CLI and is re-checked at each pin bump. An exact rule (one with no `*`) is not
   normalised, but none of the removed rules was exact, and no exact deny rule holds whitespace; an exact allow
