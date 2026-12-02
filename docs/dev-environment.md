@@ -471,11 +471,14 @@ without swap.
 
 ### The Ubuntu mirror
 
-Every `apt-get` call of the provisioning runs with a timeout of 30 seconds and 5 retries, from the
+Every `apt-get` call of the provisioning runs with a timeout of 15 seconds and 2 retries, from the
 apt drop-in `/etc/apt/apt.conf.d/80shift2eu-timeouts` that the provisioning writes before its first `apt-get`
-call (issue #498). A connection that stalls (no data for 30 seconds) then fails provisioning within minutes,
-with apt's own error in `/var/log/cloud-init-output.log`, instead of hanging until Lima gives up. A slow but
-moving mirror never trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
+call (issues #498 and #794). A mirror that stalls (no data for 15 seconds) or never answers then fails
+provisioning in about 4.5 minutes at worst, measured against apt 3.2, well inside Lima's 10-minute boot
+limit, with apt's own error in `/var/log/cloud-init-output.log` instead of Lima's generic timeout. The
+provisioning's `apt-get update` runs with `--error-on=any`, so an index it could not fetch, such as the
+security pocket's, fails the step instead of being skipped with a warning. A slow but moving mirror never
+trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
 `/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`, unattended-upgrades),
 not only to the provisioning.
 

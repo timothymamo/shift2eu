@@ -238,14 +238,19 @@ provision:
       # SHIFT2EU_APT_ROOT is empty in the guest; only the tests (test/devenv/limaaptstep_test.go) set it, to a
       # fake root, as SHIFT2EU_SWAP_ROOT does for the swap step. Kept to bash 3.2, which the tests may run.
       root="${SHIFT2EU_APT_ROOT:-}"
-      # One drop-in covers every apt-get call of every step, update, install and remove alike: a connection that
-      # stalls (no data for 30 seconds) fails, and each fetch is retried 5 times, so a mirror that stays down
-      # fails provisioning with apt's own error in /var/log/cloud-init-output.log instead of hanging. A slow but
-      # moving mirror never trips the timeout: that is what the ubuntuMirror param is for. The name holds no
-      # period: apt.conf.d ignores a file whose name has one.
+      # One drop-in covers every apt-get call of every step, update, install and remove alike (issues #498, #794).
+      # Timeout is apt's inactivity limit, for the connect and for each transfer: 15 seconds with no answer or no
+      # byte fails the attempt, so a slow but moving mirror never trips it (that is what the ubuntuMirror param is
+      # for). Retries 2 waits 1 s and 2 s between attempts. Measured against apt 3.2 (issue #794): apt dials all
+      # of a host's addresses at once, 250 ms apart, and skips every address that timed out for the rest of the
+      # apt-get call, so a host that never answers fails in 0.25 s per address + Timeout + 3 s, about 20 s for
+      # security.ubuntu.com's 11 addresses. A host that accepts and then sends nothing costs 2 x Timeout per
+      # attempt and file, its files one after another: 3 suites x 3 attempts x 30 s + 3 s, about 4.5 minutes,
+      # the worst case, well inside Lima's 10-minute boot limit, so provisioning fails with apt's own error in
+      # /var/log/cloud-init-output.log. The name holds no period: apt.conf.d ignores a file whose name has one.
       mkdir -p "${root}/etc/apt/apt.conf.d"
-      printf '%s\n' '// dev/lima.yaml, issue 498: a stalled mirror fails and is retried instead of hanging.' \
-        'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "5";' \
+      printf '%s\n' '// dev/lima.yaml, issues 498 and 794: a stalled or dead mirror fails well inside the 10-minute boot limit.' \
+        'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' 'Acquire::Retries "2";' \
         >"${root}/etc/apt/apt.conf.d/80shift2eu-timeouts"
 
       # The archive URIs cloud-init writes into ubuntu.sources become the ubuntuMirror param. The security URIs
@@ -377,7 +382,9 @@ provision:
       # downloads an unpinned fd into ~/.pi/agent/bin at runtime (issue #800).
       pkgs="build-essential ca-certificates curl fd-find git gnupg jq make ripgrep slirp4netns uidmap unzip"
       if ! dpkg -s ${pkgs} >/dev/null 2>&1; then
-        apt-get update
+        # --error-on=any (issue #794): a failed index fetch otherwise exits 0 and the VM comes up without, say, the
+        # security index; with it the step fails with apt's own E: lines in /var/log/cloud-init-output.log.
+        apt-get update --error-on=any
         apt-get install -y --no-install-recommends ${pkgs}
       fi
       ln -sfn /usr/bin/fdfind /usr/local/bin/fd
