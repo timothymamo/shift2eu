@@ -63,13 +63,10 @@ func TestEveryWorkflowTurnsTheGoCacheOff(t *testing.T) {
 		// A step the reader does not recognise is a step no cache check reads, so it would keep whatever
 		// cache it keeps unseen by every error below: each mention of an action's repository in the file
 		// must be a step the reader hands the check. The count is quote-insensitive, so a uses: value an
-		// editor put in quotes names a step just the same, and it folds the case, as the reader does, since
-		// GitHub resolves an action's owner and repository case-insensitively: the reader is what fails a
-		// style it cannot read rather than the file.
-		lowered := strings.ToLower(string(src))
-
+		// editor put in quotes names a step just the same, and it folds the case and counts a comment's
+		// mention too (mentions): the reader is what fails a style it cannot read rather than the file.
 		for _, action := range slices.Sorted(maps.Keys(cacheOffInputs)) {
-			if named, read := strings.Count(lowered, action+"@"), len(stepsUsing(src, action)); read != named {
+			if named, read := mentions(src, action), len(stepsUsing(src, action)); read != named {
 				t.Errorf("%s names %s@ %d times, but the reader recognised %d steps of it, want the same number: a step the reader does not recognise is a step no cache check reads, and a mention is not a step, since a comment that names the action counts as a mention too, so reword it", path, action, named, read)
 			}
 		}
