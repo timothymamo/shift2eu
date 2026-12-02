@@ -167,7 +167,10 @@
 // refuses still draws the message that names them, and hold it to
 // upload-artifact as its one action (no post: step after the model step), to
 // git run only as /usr/bin/git with no credential settled, and to an allow list
-// of the lines that name /srv/audit/tools (issue #627). Its patterns are compiled
+// of the lines that name /srv/audit/tools (issue #627); the fetch step's script
+// is pinned exactly (set -euo pipefail and its three /usr/bin/git lines), git
+// runs in no other step of the model job, and no env: name of that job or of
+// its steps starts with GIT_. Its patterns are compiled
 // by mustCompile, guarded by the longest literal every match holds
 // (requiredLiteral, read from the parsed pattern), so a line or script that
 // lacks it is passed over without running the regexp: the same answers,

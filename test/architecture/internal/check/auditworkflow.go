@@ -162,7 +162,15 @@ type auditJob struct {
 	// timeout of its own with its exit recorded, in every step but the ones
 	// that download and verify the tools (round F of PR 5c).
 	boundsTools bool
+	// gitStep, when not "", is the one step of the job that runs git (issue
+	// #627, round 3's audit and review): no line of another step runs it, and
+	// no env: name of the job or of any of its steps starts with GIT_, the
+	// variables git reads a config, a directory or a program from.
+	gitStep string
 }
+
+// auditFetchStep is the model job's one git step, whose script is pinned.
+const auditFetchStep = "Fetch the audited commit"
 
 // secretValue is the expression that reads the secret name.
 func secretValue(name string) string { return "${{ secrets." + name + " }}" }
@@ -923,12 +931,13 @@ var auditJobs = []auditJob{
 		// reads only the run's artifact listing and the checks' download.
 		permissions:      []string{"actions"},
 		downloadsModules: "Download the Go modules",
+		gitStep:          auditFetchStep,
 		steps: []auditStep{
 			// No action (issue #627): /usr/bin/git fetches the commit the run
 			// started on, with no credential, so no post: step runs after the
 			// model session.
 			{
-				name:     "Fetch the audited commit",
+				name:     auditFetchStep,
 				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
 				envNames: []string{"PATH", "AUDIT_SHA"},
 				runs:     []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
@@ -1235,6 +1244,7 @@ type auditReader struct {
 // container is given (containerRules).
 func (a *auditReader) lineRules() {
 	model := a.jobLines("model")
+	fetch := a.stepLines("model", auditFetchStep)
 	inDocker := false
 
 	for i, line := range a.r.raw {
@@ -1260,7 +1270,7 @@ func (a *auditReader) lineRules() {
 				a.r.fail("line %d: the model job runs %s (%q): it runs no check, no container and no release code, which are the checks job's (ADR 0040)", num, m[1], trimmed)
 			}
 
-			a.modelToolRules(num, line, trimmed)
+			a.modelToolRules(num, line, trimmed, fetch[num])
 
 			// The model job runs no container at all; its own rule refuses one.
 			inDocker = false
@@ -1385,16 +1395,24 @@ var auditInstallLine = mustCompile(`^(?:sudo\s+)?install\s`)
 // punctuation (shellWords), so a tool after a ;, in a $(...), between
 // backticks or as an assignment's value is a word like any other. Only the
 // directory's creation and the three installs write into /srv/audit/tools.
-func (a *auditReader) modelToolRules(num int, line, trimmed string) {
+// inFetch is a line of the fetch step, the one step that may run git.
+func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool) {
 	if strings.Contains(line, "GITHUB_PATH") {
 		a.r.fail("line %d: the model job names $GITHUB_PATH (%q): want no PATH entry at all, every tool run by its path in %s, so no later step, the upload's included, resolves a program the model session could plant (ADR 0040, issue #614)", num, trimmed, auditToolsDir)
+	}
+
+	// GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, and
+	// GIT_CONFIG_PARAMETERS, settle a config with no option on a git line, as
+	// a prefix, an export or a $GITHUB_ENV entry alike (round 3's audit).
+	if strings.Contains(line, "GIT_CONFIG") {
+		a.r.fail("line %d: the model job names GIT_CONFIG (%q): want no git's config through the environment, which settles a config, hook or program for a git run whose line names none (ADR 0040, issue #627)", num, trimmed)
 	}
 
 	words := shellWords(line)
 
 	a.toolsDirLine(num, trimmed)
 	a.modelAction(num, trimmed)
-	a.modelGit(num, trimmed, words)
+	a.modelGit(num, trimmed, words, inFetch)
 
 	if auditInstallLine.MatchString(trimmed) && !strings.Contains(trimmed, " -d ") {
 		a.toolInstallLine(num, trimmed)
@@ -1477,17 +1495,29 @@ func (a *auditReader) modelAction(num int, trimmed string) {
 // is left in .git/config for a git the session could have replaced to read.
 // A /usr/bin/git line also holds no config override, config subcommand or
 // upload-pack program, and no URL with userinfo, which the fetch would write
-// into .git/FETCH_HEAD (round 1's audit and review of issue #627).
-func (a *auditReader) modelGit(num int, trimmed string, words []string) {
+// into .git/FETCH_HEAD (round 1's audit and review of issue #627). Outside
+// the fetch step (inFetch false) a line runs git by no word at all (round 3's
+// audit and review): the fetch step's pinned script holds every git line the
+// job needs, so a clone --config, an abbreviated --templ= or --upload=, an
+// -u./x, an --exec-path or a submodule no deny list names is refused too.
+func (a *auditReader) modelGit(num int, trimmed string, words []string, inFetch bool) {
 	runsGit := false
+	anyGit := false
 
 	for _, word := range words {
 		switch {
 		case word == auditGit:
 			runsGit = true
+			anyGit = true
 		case word == "git" || strings.HasSuffix(word, "/git"):
+			anyGit = true
+
 			a.r.fail("line %d: the model job runs git as %q (%q): want %s, its absolute path, which no PATH lookup and no directory the runner's user can write stands in for (ADR 0040, issue #627)", num, word, trimmed, auditGit)
 		}
+	}
+
+	if anyGit && !inFetch {
+		a.r.fail("line %d: the model job runs git outside its fetch step (%q): want git only in the step %q, whose script is pinned, so no option, variable or later edit settles a config, hook or program in the repository the audit copies (ADR 0040, issue #627)", num, trimmed, auditFetchStep)
 	}
 
 	// git's config keys are case-insensitive in their section and name, so
@@ -1839,6 +1869,50 @@ func (a *auditReader) jobLines(key string) map[int]bool {
 	return lines
 }
 
+// stepLines returns the line numbers of the job key's step named name: from
+// its "- name:" line to the next line, comments and blank lines aside, that
+// is indented no deeper than its dash. A step whose name is not its first key
+// is not found, so its lines are no step's, and a rule that admits only that
+// step's lines refuses them.
+func (a *auditReader) stepLines(key, name string) map[int]bool {
+	job := a.jobLines(key)
+	lines := map[int]bool{}
+	dash := -1
+
+	for i, line := range a.r.raw {
+		num := i + 1
+		if !job[num] {
+			dash = -1
+
+			continue
+		}
+
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if dash >= 0 && indent <= dash {
+			dash = -1
+		}
+
+		if item, isItem := strings.CutPrefix(trimmed, "- "); dash < 0 && isItem {
+			if k, v, ok := yamlread.KeyValue(item); ok && k == "name" {
+				if value, err := yamlread.Scalar(v); err == nil && value == name {
+					dash = indent
+				}
+			}
+		}
+
+		if dash >= 0 {
+			lines[num] = true
+		}
+	}
+
+	return lines
+}
+
 // keys reads lines as a block mapping and reports every key outside want and
 // every key of required it lacks. It returns the entries it read, nil when it
 // cannot read them.
@@ -1980,6 +2054,12 @@ func (a *auditReader) job(e yamlread.Entry, spec auditJob) {
 		return
 	}
 
+	// The keys' allow list refuses a job-level env: already; its names are
+	// still read, so a GIT_ one draws its own message too.
+	if v, ok := keys["env"]; ok && spec.gitStep != "" {
+		a.gitEnv(v, path)
+	}
+
 	if v, ok := keys["name"]; ok {
 		a.exact(v, path+": name", spec.name, "")
 	}
@@ -2015,6 +2095,22 @@ func (a *auditReader) job(e yamlread.Entry, spec auditJob) {
 
 		if t, ok := keys["timeout-minutes"]; ok && spec.stepsWithinJob {
 			a.stepsWithin(t, path, steps)
+		}
+	}
+}
+
+// gitEnv refuses every name of an env: that starts with GIT_ (issue #627,
+// round 3's audit and review): GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_n and
+// GIT_CONFIG_VALUE_n settles a config for a git run with no option on its
+// line, and GIT_DIR, GIT_EXEC_PATH and GIT_TEMPLATE_DIR name a repository, a
+// program or a template the same way.
+func (a *auditReader) gitEnv(e yamlread.Entry, path string) {
+	for _, l := range a.r.block(e, path+": env") {
+		name, _, _ := strings.Cut(l.Text, ":")
+		name = strings.Trim(strings.TrimSpace(name), `"'`)
+
+		if strings.HasPrefix(name, "GIT_") {
+			a.r.fail("line %d: %s sets %s in its env:, want no GIT_ variable in the model job, since git's config through the environment settles a config, hook or program for a git run whose line names none (ADR 0040, issue #627)", l.Num, path, name)
 		}
 	}
 }
@@ -2165,6 +2261,10 @@ func (a *auditReader) steps(e yamlread.Entry, path string, spec auditJob) []audi
 		}
 
 		a.step(s, fmt.Sprintf("%s: step %q (line %d)", path, s.name, s.num), want, downloaded)
+
+		if e, ok := s.keys["env"]; ok && spec.gitStep != "" {
+			a.gitEnv(e, fmt.Sprintf("%s: step %q (line %d)", path, s.name, s.num))
+		}
 
 		// A script the reader cannot follow was reported by step already.
 		if run, ok := s.keys["run"]; ok {
@@ -2716,6 +2816,7 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 			continue
 		}
 
+		// The YAML reader's final newline leaves one empty last line.
 		if i == len(lines)-1 && line == "" {
 			continue
 		}
