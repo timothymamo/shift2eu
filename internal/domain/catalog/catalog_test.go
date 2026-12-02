@@ -1283,6 +1283,11 @@ func TestCatalogConstants(t *testing.T) {
 	if catalog.MaxBillingCapHours != 744 {
 		t.Errorf("MaxBillingCapHours = %d, want 744 hours, the hours of a 31-day month", catalog.MaxBillingCapHours)
 	}
+
+	if catalog.MaxNodeCount != 100_000 {
+		t.Errorf("MaxNodeCount = %d, want 100000, the inventory's largest count (ADR 0025, ADR 0055)",
+			catalog.MaxNodeCount)
+	}
 }
 
 // Amount.String formats an exact amount as a plain decimal: at least two
@@ -2632,6 +2637,350 @@ func TestNewGlobalOffering(t *testing.T) {
 
 			if diff := cmp.Diff(tc.offering.FixedFees, got[0].FixedFees); diff != "" {
 				t.Errorf("Offerings()[0].FixedFees changed (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestCountsNodes pins which categories' count is the nodes of one service, and
+// so which offerings may state the node count they bill (ADR 0055): the caches,
+// the managed databases, the search clusters and the Kafka clusters. Everything
+// else counts something the target does not sell by the node: kubernetes.managed
+// scales its node pools freely, and a Kapsule node limit is a ceiling, not a
+// billed count.
+func TestCountsNodes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		category taxonomy.Category
+		want     bool
+	}{
+		{name: "cache.redis", category: taxonomy.CacheRedis, want: true},
+		{name: "database.postgresql", category: taxonomy.DatabasePostgreSQL, want: true},
+		{name: "database.mysql", category: taxonomy.DatabaseMySQL, want: true},
+		{name: "database.mongodb", category: taxonomy.DatabaseMongoDB, want: true},
+		{name: "search.opensearch", category: taxonomy.SearchOpenSearch, want: true},
+		{name: "messaging.kafka", category: taxonomy.MessagingKafka, want: true},
+		// A cluster's node pools scale freely (ADR 0055).
+		{name: "kubernetes.managed", category: taxonomy.KubernetesManaged},
+		{name: "compute.vm", category: taxonomy.ComputeVM},
+		{name: "compute.baremetal", category: taxonomy.ComputeBareMetal},
+		{name: "storage.block", category: taxonomy.StorageBlock},
+		{name: "storage.object", category: taxonomy.StorageObject},
+		{name: "storage.file", category: taxonomy.StorageFile},
+		{name: "messaging.topic", category: taxonomy.MessagingTopic},
+		{name: "messaging.queue", category: taxonomy.MessagingQueue},
+		{name: "registry.container", category: taxonomy.RegistryContainer},
+		{name: "network.loadbalancer", category: taxonomy.NetworkLoadBalancer},
+		{name: "network.dns", category: taxonomy.NetworkDNS},
+		{name: "serverless.function", category: taxonomy.ServerlessFunction},
+		{name: "unclassified", category: taxonomy.Unclassified},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := catalog.CountsNodes(tc.category); got != tc.want {
+				t.Errorf("CountsNodes(%q) = %t, want %t", tc.category, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNewNodeCount pins the node count an offering may state (ADR 0055): the
+// zero value is the one spelling of "bills any count", Min from 1 to
+// MaxNodeCount with Max at least Min is kept as given on a category whose count
+// is one service's nodes, and anything else is ErrInvalidNodeCount in one line
+// naming the offering and nodeCount.
+func TestNewNodeCount(t *testing.T) {
+	t.Parallel()
+
+	const offeringName = "Example Cache"
+
+	// counted is an offering of categories that states count, so a case breaks
+	// exactly one of the two.
+	counted := func(count catalog.NodeCount, categories ...taxonomy.Category) catalog.Offering {
+		return catalog.Offering{
+			Name:       offeringName,
+			Categories: categories,
+			Regions:    []string{"fr-par"},
+			NodeCount:  count,
+		}
+	}
+
+	tests := []struct {
+		name       string
+		count      catalog.NodeCount
+		categories []taxonomy.Category
+		wantErr    error
+	}{
+		{
+			name:       "no count, the offering bills any",
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+		},
+		{
+			name:       "exactly one node",
+			count:      catalog.NodeCount{Min: 1, Max: 1},
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+		},
+		{
+			name:       "two to three nodes",
+			count:      catalog.NodeCount{Min: 2, Max: 3},
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+		},
+		{
+			name:       "the largest count an inventory holds",
+			count:      catalog.NodeCount{Min: 1, Max: catalog.MaxNodeCount},
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+		},
+		{
+			name:       "database.postgresql",
+			count:      catalog.NodeCount{Min: 1, Max: 3},
+			categories: []taxonomy.Category{taxonomy.DatabasePostgreSQL},
+		},
+		{
+			name:       "database.mysql",
+			count:      catalog.NodeCount{Min: 2, Max: 2},
+			categories: []taxonomy.Category{taxonomy.DatabaseMySQL},
+		},
+		{
+			name:       "database.mongodb",
+			count:      catalog.NodeCount{Min: 3, Max: 3},
+			categories: []taxonomy.Category{taxonomy.DatabaseMongoDB},
+		},
+		{
+			name:       "search.opensearch",
+			count:      catalog.NodeCount{Min: 3, Max: 6},
+			categories: []taxonomy.Category{taxonomy.SearchOpenSearch},
+		},
+		{
+			name:       "messaging.kafka",
+			count:      catalog.NodeCount{Min: 3, Max: 30},
+			categories: []taxonomy.Category{taxonomy.MessagingKafka},
+		},
+		{
+			name:       "an offering serving several counted categories",
+			count:      catalog.NodeCount{Min: 1, Max: 1},
+			categories: []taxonomy.Category{taxonomy.DatabaseMySQL, taxonomy.DatabasePostgreSQL},
+		},
+		{
+			name:       "a minimum below one node",
+			count:      catalog.NodeCount{Min: 0, Max: 1},
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+		{
+			name:       "a maximum below the minimum",
+			count:      catalog.NodeCount{Min: 3, Max: 2},
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+		{
+			name:       "a negative minimum",
+			count:      catalog.NodeCount{Min: -1, Max: 2},
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+		{
+			name:       "a maximum above the cap",
+			count:      catalog.NodeCount{Min: 1, Max: catalog.MaxNodeCount + 1},
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+		{
+			// A cluster's node pools scale freely, so no offering of it bills a
+			// fixed count of nodes (ADR 0055).
+			name:       "kubernetes.managed does not count nodes",
+			count:      catalog.NodeCount{Min: 1, Max: 1},
+			categories: []taxonomy.Category{taxonomy.KubernetesManaged},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+		{
+			name:       "compute.vm does not count nodes",
+			count:      catalog.NodeCount{Min: 1, Max: 1},
+			categories: []taxonomy.Category{taxonomy.ComputeVM},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+		{
+			name:       "storage.block does not count nodes",
+			count:      catalog.NodeCount{Min: 1, Max: 1},
+			categories: []taxonomy.Category{taxonomy.StorageBlock},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+		{
+			// One category of the offering counts no nodes, so the offering may
+			// not bill a node count at all.
+			name:       "one category that does not count nodes spoils the offering",
+			count:      catalog.NodeCount{Min: 1, Max: 1},
+			categories: []taxonomy.Category{taxonomy.CacheRedis, taxonomy.ComputeVM},
+			wantErr:    catalog.ErrInvalidNodeCount,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat, err := catalog.New(targetName, validSnapshot(), []catalog.Offering{counted(tc.count, tc.categories...)})
+
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("New() with node count %+v returned unexpected error: %v", tc.count, err)
+				}
+
+				if got := cat.Offerings()[0].NodeCount; got != tc.count {
+					t.Errorf("Offerings()[0].NodeCount = %+v, want %+v", got, tc.count)
+				}
+
+				return
+			}
+
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("New() with node count %+v on %v returned error %v, want one wrapping %v",
+					tc.count, tc.categories, err, tc.wantErr)
+			}
+
+			msg := err.Error()
+
+			if strings.ContainsAny(msg, "\r\n") {
+				t.Errorf("New() error = %q, want a single line", msg)
+			}
+
+			for _, want := range []string{offeringName, "nodeCount"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("New() error = %q, want it to name %s", msg, text.Quote(want))
+				}
+			}
+		})
+	}
+}
+
+// TestNewMinimumStorageGiB pins the fewest GiB an offering bills one instance
+// for (ADR 0055): 0 is the one spelling of "no minimum", 1 to
+// MaxIncludedStorageGiB is kept as given on an offering whose every category is
+// priced by the GiB, and anything else is ErrInvalidMinimumStorage in one line
+// naming the offering and minimumStorageGiB.
+func TestNewMinimumStorageGiB(t *testing.T) {
+	t.Parallel()
+
+	const offeringName = "Example File Storage"
+
+	// billed is an offering of categories that states minimum, so a case breaks
+	// exactly one of the two.
+	billed := func(minimum int64, categories ...taxonomy.Category) catalog.Offering {
+		return catalog.Offering{
+			Name:              offeringName,
+			Categories:        categories,
+			Regions:           []string{"fr-par"},
+			MinimumStorageGiB: minimum,
+		}
+	}
+
+	tests := []struct {
+		name       string
+		minimum    int64
+		categories []taxonomy.Category
+		wantErr    error
+	}{
+		{
+			name:       "no minimum",
+			categories: []taxonomy.Category{taxonomy.StorageFile},
+		},
+		{
+			name:       "one GiB, the smallest minimum",
+			minimum:    1,
+			categories: []taxonomy.Category{taxonomy.StorageFile},
+		},
+		{
+			name:       "a quarter of a TiB",
+			minimum:    250,
+			categories: []taxonomy.Category{taxonomy.StorageFile},
+		},
+		{
+			name:       "the largest minimum",
+			minimum:    catalog.MaxIncludedStorageGiB,
+			categories: []taxonomy.Category{taxonomy.StorageObject},
+		},
+		{
+			name:       "a block volume that bills a minimum",
+			minimum:    100,
+			categories: []taxonomy.Category{taxonomy.StorageBlock},
+		},
+		{
+			name:       "an offering serving several per-GiB categories",
+			minimum:    250,
+			categories: []taxonomy.Category{taxonomy.StorageFile, taxonomy.StorageObject},
+		},
+		{
+			name:       "a negative minimum",
+			minimum:    -1,
+			categories: []taxonomy.Category{taxonomy.StorageFile},
+			wantErr:    catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:       "a minimum above the cap",
+			minimum:    catalog.MaxIncludedStorageGiB + 1,
+			categories: []taxonomy.Category{taxonomy.StorageFile},
+			wantErr:    catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// A cache's storage is not priced by the GiB (ADR 0046).
+			name:       "cache.redis is not priced by the GiB",
+			minimum:    250,
+			categories: []taxonomy.Category{taxonomy.CacheRedis},
+			wantErr:    catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:       "compute.vm is not priced by the GiB",
+			minimum:    250,
+			categories: []taxonomy.Category{taxonomy.ComputeVM},
+			wantErr:    catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// One category of the offering is not priced by the GiB, so the
+			// offering may not state a minimum at all.
+			name:       "one category that is not priced by the GiB spoils the offering",
+			minimum:    250,
+			categories: []taxonomy.Category{taxonomy.StorageFile, taxonomy.CacheRedis},
+			wantErr:    catalog.ErrInvalidMinimumStorage,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat, err := catalog.New(targetName, validSnapshot(), []catalog.Offering{billed(tc.minimum, tc.categories...)})
+
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("New() with a minimum of %d GiB returned unexpected error: %v", tc.minimum, err)
+				}
+
+				if got := cat.Offerings()[0].MinimumStorageGiB; got != tc.minimum {
+					t.Errorf("Offerings()[0].MinimumStorageGiB = %d, want %d", got, tc.minimum)
+				}
+
+				return
+			}
+
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("New() with a minimum of %d GiB on %v returned error %v, want one wrapping %v",
+					tc.minimum, tc.categories, err, tc.wantErr)
+			}
+
+			msg := err.Error()
+
+			if strings.ContainsAny(msg, "\r\n") {
+				t.Errorf("New() error = %q, want a single line", msg)
+			}
+
+			for _, want := range []string{offeringName, "minimumStorageGiB"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("New() error = %q, want it to name %s", msg, text.Quote(want))
+				}
 			}
 		})
 	}
