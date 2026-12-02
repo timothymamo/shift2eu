@@ -3779,7 +3779,10 @@ boundary against the VM user, who has sudo. The script:
   `DOT_AGENT_DECK_PANE_CAPABILITY`, the socket and the like) that its pi extension and
   `dot-agent-deck work-done` need, plus the marker `SHIFT2EU_PI_TESTER=1`, which makes
   `/etc/profile.d/shift2eu.sh` leave `daemon.env` unsourced in the tester's login shells (from the next VM
-  rebuild). The other agents' keys, the GitHub token variables and the telemetry headers are not in pi's
+  rebuild), and `PI_OFFLINE=1`, set by the wrapper whatever the pane holds and never on the allow list
+  (issue #819): pi then downloads no tool (`fd` and `rg` come from apt), checks no version, refreshes no
+  model catalog and uploads no bug report, while its DeepSeek calls go on as before; a model added after
+  the pinned pi release shows up only with a Renovate pi bump. The other agents' keys, the GitHub token variables and the telemetry headers are not in pi's
   environment, so printing it shows only the DeepSeek key and the pane variables. They are not out of the
   tester's reach: it runs as the same user, so `daemon.env`, the App token file and other processes'
   `/proc/<pid>/environ` stay readable, guarded only by pi's refusal: its file tools refuse the App token
