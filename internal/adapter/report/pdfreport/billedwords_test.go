@@ -62,6 +62,7 @@ func billedCaseWords(t *testing.T, size *inventory.Size, set func(*estimate.Esti
 // for the billing cases of ADR 0055, shared with the Markdown report's test: each
 // reporter words the note in its own code, and both must give the same words,
 // which one file both read keeps from drifting (the review of #557 and #558).
+// Update it with -update in one package, then run the other package without it.
 const billedCellWordsFile = "../testdata/billed-cell-words.golden"
 
 // TestEstimateCellBilledWords pins the four wordings ADR 0055 puts in the PDF's

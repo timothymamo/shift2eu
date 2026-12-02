@@ -44,7 +44,8 @@ func offeredVerdict(v assessment.Verdict, best string) assessment.Verdict {
 // registry plan does not state, and a size no plan holds shows the largest plan
 // the same way, so the reader sees how far off the images are (ADR 0055). Since
 // ADR 0055 a tied offering may be the one whose plan the estimate prices, and the
-// cell then names that offering after the plan, as the Markdown report's does.
+// cell then names that offering after the plan, as the Markdown report's does; an
+// estimate that names no offering is taken as on the best one.
 func TestRegistryPlanCellWords(t *testing.T) {
 	t.Parallel()
 
@@ -76,7 +77,7 @@ func TestRegistryPlanCellWords(t *testing.T) {
 			best: "Example Container Registry",
 			e: &estimate.Estimate{
 				Estimated: true,
-				Offering:  "Example Container Registry Multi-node",
+				Offering:  "Example Container Registry Premium",
 				Plan: &estimate.Plan{
 					Name:               "S",
 					IncludedStorageGiB: 200,
@@ -84,7 +85,24 @@ func TestRegistryPlanCellWords(t *testing.T) {
 					Price:              estimate.FromAmount(173010),
 				},
 			},
-			want: "S (200 GiB included), on Example Container Registry Multi-node",
+			want: "S (200 GiB included), on Example Container Registry Premium",
+		},
+		{
+			// A hand-built verdict often leaves the estimate's offering empty,
+			// and an empty offering means the plan is the best offering's: the
+			// cell says nothing rather than name an offering it does not know.
+			name: "an estimate with no offering is taken as on the best offering",
+			best: "Example Container Registry",
+			e: &estimate.Estimate{
+				Estimated: true,
+				Plan: &estimate.Plan{
+					Name:               "S",
+					IncludedStorageGiB: 200,
+					Priced:             true,
+					Price:              estimate.FromAmount(173010),
+				},
+			},
+			want: "S (200 GiB included)",
 		},
 		{
 			name: "a size no plan holds shows the largest plan's storage",
@@ -102,11 +120,11 @@ func TestRegistryPlanCellWords(t *testing.T) {
 			name: "a largest plan from a tied offering names that offering",
 			best: "Example Container Registry",
 			e: &estimate.Estimate{
-				Offering: "Example Container Registry Multi-node",
+				Offering: "Example Container Registry Premium",
 				Reason:   estimate.NoPlanLargeEnough,
 				Largest:  &estimate.Plan{Name: "L", IncludedStorageGiB: 5120},
 			},
-			want: "no plan large enough (largest: L, 5120 GiB included), on Example Container Registry Multi-node",
+			want: "no plan large enough (largest: L, 5120 GiB included), on Example Container Registry Premium",
 		},
 	}
 
