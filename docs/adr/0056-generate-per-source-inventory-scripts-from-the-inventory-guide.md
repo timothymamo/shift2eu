@@ -63,11 +63,17 @@ The generator refuses a program holding the delimiter line.
   programs, naming `make inventory-scripts`. `ci/sitebuild` copies the committed files; it does not
   generate.
 - **How the blocks become a script.** Each collect command becomes one function, `step_<n>`, named by
-  its comment, and is called as `if ! step_<n>; then <record the failure>; fi`, so a failed command is
-  reported and the run goes on (PRD #828 decision 9). Because `set -e` is ignored inside a function
-  called from `if`, the commands of one step are chained with `&&` in the generated function: a step's
-  later commands never run after an earlier one failed, and the step is then reported as failed. A
-  command whose comment starts `# Optional` runs only with `--with-optional`. The first command of each
+  its comment, and is called as `run_step step_<n> <name>`, so a failed command is reported and the run
+  goes on (PRD #828 decision 9). `run_step` runs the step in a subshell with `set -o pipefail`, so a
+  failed call at a pipeline's head fails the step, and an ERR trap (`set -E`): a command that fails at
+  the step's own level ends the step, so its later commands never run, `{ ...; }` groups included,
+  while one that fails deeper, inside a loop the guide writes, only marks the step failed and the loop
+  goes on, as the guide says its loops do. The step fails on either; it warns, named in the end-of-run
+  summary with exit 0, when it succeeds but writes to stderr, as the guide's paged list does when what
+  it collected may be incomplete. A step's stderr is shown once it ends. The script itself keeps
+  `pipefail` on throughout. The commands of one step are still chained with `&&` in the generated
+  function, so the text reads as what it does. A command whose comment starts `# Optional` runs only
+  with `--with-optional`. The first command of each
   *Collect from ...* section, which sets the guide's variables, is replaced by the script's option
   handling; the generator holds that command's exact text and fails when the guide's changes, so a new
   variable cannot slip through unset. The *Build* command keeps its shape, with its `-f` path and its
@@ -76,7 +82,25 @@ The generator refuses a program holding the delimiter line.
   component and removes only a directory it created in that run. A `--out` whose `mkdir` fails (its
   parent is a regular file, say) exits 2 before any CLI call and removes nothing. A `--out` that is
   itself a symbolic link is refused, but a symbolic link among the *parents* of `--out` is allowed:
-  macOS's `/tmp` is one.
+  macOS's `/tmp` is one. `--out`'s `mkdir -p` comes before any CLI call, and the configured region is
+  read by one (`aws configure get region`), so a run that finds no region exits 2 and leaves an empty
+  `--out` behind. When `<out>/<source>` existed empty before the run, it is kept, and the message names
+  the region directories the run removed from it.
+- **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
+  files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
+  The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`
+  that fails exits 5 with the raw output kept and named. The inventory is built into that directory and
+  written to `<out>/<source>.inventory.json` only once built, after a second check that the path is no
+  symbolic link and no directory (a directory exits 5); any failure of the build or of that write exits
+  5, keeps the raw output, and says when an earlier run's inventory is still there, unchanged. The
+  write is no rename into place yet: the fake-CLI test's `PATH` offers no `mv`, and adding it is the
+  follow-up that makes the replace atomic.
+- **The help's guide link names `main`, not a tag.** A committed script carries no version (it is
+  generated from the guide, not at release), so `--help` and the tool messages link the guide on
+  `main`; the release archive's copy is the same file.
+- **The fake CLIs' answers.** The fake-CLI test answers from `test/e2e/testdata/inventory-scripts/`,
+  and some answers are the guide's own fixtures, reused from `test/e2e/testdata/inventory-guide/`, the
+  files the jq programs' test reads.
 
 ### The read-only test runs each script against fake CLIs (decision 8)
 
@@ -104,8 +128,13 @@ reads the scripts too, so a write is caught twice: in the text, and when it runs
   the scripts belong in the repository and the release archive too.
 - **Generating at build time, uncommitted.** Nothing to read on GitHub at a tag, a `.goreleaser.yaml`
   hook to write them, and no shellcheck of the files a visitor runs.
-- **Relying on `set -e` inside each step.** `set -e` is ignored in a function called from `if`, so a
-  step's later commands would run after an earlier one failed; the `&&` chain makes the failure explicit.
+- **Calling each step as `if ! step_<n>`, with `&&` chains alone.** `set -e` is ignored in a function
+  called from `if`, so a failed call at a pipeline's head, in a `{ ...; }` group or in a loop's
+  iteration other than the last went unreported (the first review round). `run_step`'s subshell, with
+  `pipefail` and the ERR trap, reports every one of them.
+- **`set -e` inside each step's subshell.** It ends a step on its first failure, but it is inherited by
+  the loops' pipeline subshells too, so a failed call would end the loop and lose the other buckets,
+  load balancers or zones, against the guide's "the loops below go on when one call fails".
 
 ## Consequences
 
