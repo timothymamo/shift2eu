@@ -296,7 +296,7 @@ const (
 	auditNoCredentials    = "          persist-credentials: false\n"
 	auditArtifactUpload   = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
 	auditChecksIf         = "    timeout-minutes: 355\n    if: ${{ " + auditGuard + " }}\n"
-	auditModelIf          = "    timeout-minutes: 120\n    if: ${{ " + auditGuard + " }}\n"
+	auditModelIf          = "    timeout-minutes: 198\n    if: ${{ " + auditGuard + " }}\n"
 	auditPublishIf        = "    timeout-minutes: 30\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
 	// no other job shares: the five read scopes rows 6 to 15 read GitHub with
@@ -1893,7 +1893,7 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "another guard in the model job",
-			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 120\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 198\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
 			wantIn:   "guard",
 		},
 		{
@@ -4614,6 +4614,82 @@ func auditRequireRefusal(t *testing.T, messages, wantAny []string, what string) 
 	t.Errorf("AuditWorkflow() = %q, want a message naming one of %v: %s is no shape the audit's workflow takes (ADR 0040, issue #627)", messages, wantAny, what)
 }
 
+// auditRequireNewRefusal fails unless got draws a message accepted does not, and one of wantAny names the
+// case's cause: the difference auditFresh takes, without its demand that the accepted shape draw nothing.
+// Issue #836's cases are decided while the accepted shape still waits for the pin they ask for, and the
+// same cases hold once the pin has landed, when accepted draws no message at all.
+func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what string) {
+	t.Helper()
+
+	seen := make(map[string]bool, len(accepted))
+
+	for _, m := range accepted {
+		seen[auditLineNumber.ReplaceAllString(m, "(line)")] = true
+	}
+
+	fresh := make([]string, 0, len(got))
+
+	for _, m := range got {
+		if !seen[auditLineNumber.ReplaceAllString(m, "(line)")] {
+			fresh = append(fresh, m)
+		}
+	}
+
+	if len(fresh) == 0 {
+		t.Fatalf("AuditWorkflow() draws no message the accepted shape does not, want one naming %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", wantAny, what)
+	}
+
+	joined := strings.Join(fresh, "\n")
+
+	for _, want := range wantAny {
+		if strings.Contains(joined, want) {
+			return
+		}
+	}
+
+	t.Errorf("AuditWorkflow() = %q, want a message naming one of %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", fresh, wantAny, what)
+}
+
+// auditRemoving returns doc without every occurrence of line, failing unless doc holds one: a case that
+// mistypes the fixture cannot pass for the wrong reason (issue #836).
+func auditRemoving(t *testing.T, doc, line string) string {
+	t.Helper()
+
+	if !strings.Contains(doc, line) {
+		t.Fatalf("the fixture holds no %q, want the line the case removes (issue #836)", line)
+	}
+
+	return strings.ReplaceAll(doc, line, "")
+}
+
+// auditWithoutNodeLibClause returns condition, the record and the verify step's node_modules refusal,
+// without the clauses that name node's third global folder, externals/node*/lib/node: the clauses the
+// check must pin, in whichever form the shipped step writes them, and one way the steps lose the refusal
+// (issue #836).
+func auditWithoutNodeLibClause(t *testing.T, condition string) string {
+	t.Helper()
+
+	clauses := strings.Split(strings.TrimSuffix(condition, "\n"), " || ")
+	kept := make([]string, 0, len(clauses))
+	removed := 0
+
+	for _, clause := range clauses {
+		if strings.Contains(clause, "externals/node*/lib/node") {
+			removed++
+
+			continue
+		}
+
+		kept = append(kept, clause)
+	}
+
+	if removed == 0 {
+		t.Fatalf("the fixture's node_modules refusal holds no clause naming externals/node*/lib/node, want node's third global folder refused with the others (issue #836): %q", condition)
+	}
+
+	return strings.Join(kept, " || ") + "\n"
+}
+
 // TestAuditWorkflowRefusesTheContentsScopeInTheModelJob pins the permissions
 // half of issue #627's second review finding: the model job fetches the audited
 // commit itself, from the public repository with no credential, and the only
@@ -5202,10 +5278,12 @@ const (
 	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
 
-// auditModelListCompareBranch is the verify step's comparison of a fresh list of the tree with the one the
-// record step installed, through the root-only PATH's /usr/bin/cmp -s, never the bare word the shell
-// resolves through PATH: a tree the session changed or added to fails the step before the action's code runs.
-const auditModelListCompareBranch = "          if ! /usr/bin/cmp -s \"${RUNNER_TEMP}/actions.list.verify\" /srv/audit/actions.list; then\n" +
+// auditModelListCompareBranch is the verify step's listing of the tree through one pipe into the
+// root-only PATH's /usr/bin/cmp -s, against the list the record step installed: never the bare word the
+// shell resolves through PATH, and never a file of the verify step's own under $RUNNER_TEMP, which the
+// model session could have written after the record step ran. A tree the session changed or added to
+// fails the step before the action's code runs (issue #813, item 10, issue #836).
+const auditModelListCompareBranch = "          if ! find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
 	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
@@ -5214,8 +5292,9 @@ const auditModelListCompareBranch = "          if ! /usr/bin/cmp -s \"${RUNNER_T
 // upload action's path - from the action's own directory up to /, the last place node looks - or in the
 // runner's global folders, /home/runner/.node_modules and /home/runner/.node_libraries: node loads code out
 // of one, and no digest of the action's own tree covers it (issue #813, item 10, the round's audit L1 and
-// review S3).
-const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then\n" +
+// review S3). Node's third global folder, $PREFIX/lib/node, is refused the same way, under either layout
+// the runner image installs its node in, externals/ or cached/externals/ (issue #836).
+const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -e /home/runner/*/externals/node*/lib/node ] || [ -e /home/runner/*/cached/externals/node*/lib/node ]; then\n" +
 	"            echo \"::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
@@ -5228,31 +5307,50 @@ const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/r
 	"          fi\n"
 
 // auditModelRecordBlock is the record step, whole: its dash through its last line, as the accepted shape
-// writes it. The step digests the runner's own unpacked copy of the upload action and the runner's node
-// binaries, lists the tree's every entry, and installs both root-owned with mode 0444 under /srv/audit,
-// which the session cannot write either; it refuses a node_modules directory on the action's path or in the
-// runner's global folders, and a manifest that names neither the action's code nor a node.
+// writes it, which is the shipped step: the digests of the runner's own unpacked copy of the upload action
+// and of the runner's node binaries, the tree's every entry, both installed root-owned with mode 0444 under
+// /srv/audit, which the session cannot write either; its refusal of a node_modules directory on the
+// action's path or in the runner's global folders, node's third one included, and of a manifest that names
+// neither the action's code nor a node; its short timeout-minutes, so a stalled search cannot spend the
+// session's budget; and its ERR trap around the searches, its own output on fd 3 and its own ::error line,
+// so that a tree the step cannot read ends it with that line, never with set -e's bare exit (issue #813,
+// item 10, issue #836).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
-	"        timeout-minutes: 5\n" +
+	"        timeout-minutes: 3\n" +
 	"        run: |\n" +
 	"          set -euo pipefail\n" +
+	auditModelRecordTrapLines +
 	"          manifest=\"${RUNNER_TEMP}/actions.sha256\"\n" +
+	"          trap unreadable ERR\n" +
 	"          {\n" +
 	"            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
 	auditModelNodeLine +
 	"          } > \"${manifest}\"\n" +
+	"          trap - ERR\n" +
 	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
 	"          rm -f \"${manifest}\"\n" +
+	"          trap unreadable ERR\n" +
 	auditModelTreeLine +
+	"          trap - ERR\n" +
 	auditModelTreeInstall +
 	"          rm -f \"${RUNNER_TEMP}/actions.list\"\n" +
 	auditModelNoModulesBranch +
 	auditModelCoveredBranch
 
+// auditModelRecordTrapLines is the head of the record step's script that keeps a search it cannot read from
+// ending the step with set -e's own bare exit: the output descriptor its failures go to (fd 3, since the
+// digests' group sends fd 1 to the manifest), the function that writes the step's ::error line there, and
+// the ERR trap that runs it around each search (issue #813, item 10, the round's audit L2).
+const auditModelRecordTrapLines = "          exec 3>&1\n" +
+	"          unreadable() {\n" +
+	"            echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\" >&3\n" +
+	"          }\n"
+
 // auditModelVerifyBlock is the verify step, whole: it runs the root-only PATH's /usr/bin/sha256sum --check
-// --strict against the manifest the record step installed, re-lists the tree and compares the list with the
-// one the record step installed through /usr/bin/cmp, and re-checks the node_modules refusal, each branch
-// naming runbook step 10, so the run fails before the action's code runs at all.
+// --strict against the manifest the record step installed, lists the tree and compares the list with the
+// one the record step installed through the root-only PATH's /usr/bin/cmp -s, in one pipe that leaves no
+// file of the step's own under $RUNNER_TEMP, and re-checks the node_modules refusal, each branch naming
+// runbook step 10, so the run fails before the action's code runs at all (issue #836).
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
@@ -5263,10 +5361,14 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n" +
-	"          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list.verify\"\n" +
 	auditModelListCompareBranch +
-	"          rm -f \"${RUNNER_TEMP}/actions.list.verify\"\n" +
 	auditModelNoModulesBranch
+
+// auditModelVerifyListFile is the verify step's list of the tree written to a file of the step's own under
+// $RUNNER_TEMP, which the accepted shape's one pipe into /usr/bin/cmp -s does not write: the model session
+// could have written the file the step then compares, and a step that leaves nothing there has nothing the
+// session could have written (issue #836).
+const auditModelVerifyListFile = "          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list.verify\"\n"
 
 // auditModelUploadTail is the last lines of the model job's upload step, its inputs: a step pasted after
 // them is a step after the upload, which is the job's last (issue #813, item 10).
@@ -5519,5 +5621,154 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"node_modules"},
 			"the verify step that compares the tree with no refusal of a node_modules directory the session put on "+
 				"the action's path after the record step ran")
+	})
+}
+
+// TestAuditWorkflowPinsTheRecordAndVerifySteps pins issue #836's follow-ups of PR #833 to the model job's
+// two model-free steps. The record step's shipped lines are pinned: its timeout-minutes, so a stalled
+// search cannot spend the session's budget; and the exec 3>&1 / unreadable() ERR trap pair, so a tree the
+// step cannot read ends it with the step's own ::error line, never with set -e's bare exit. Both steps
+// refuse node's third global folder, $PREFIX/lib/node (externals/node*/lib/node), with the two they
+// already refuse. The verify step compares the tree through one pipe into /usr/bin/cmp -s, so it writes no
+// file of its own under $RUNNER_TEMP, which the model session could have written. And the model job's
+// steps stay within its own timeout-minutes, with the 5 minutes of set-up and post steps, as the checks
+// job's do (ADR 0040).
+func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	// recordStep and verifyStep return the accepted workflow with the step's block replaced by block.
+	recordStep := func(block string) string {
+		return mutate(t, acceptedWorkflow, auditModelRecordBlock, block)
+	}
+
+	verifyStep := func(block string) string {
+		return mutate(t, acceptedWorkflow, auditModelVerifyBlock, block)
+	}
+
+	// unreadableFunction is the record step's ERR trap's function, whole, as the shipped step writes it.
+	const unreadableFunction = "          unreadable() {\n" +
+		"            echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\" >&3\n" +
+		"          }\n"
+
+	// The record step's shipped lines, one at a time: each case is a step the accepted shape's own text
+	// would not draw a message for before issue #836, and each draws one the accepted shape does not.
+	for _, tc := range []struct {
+		name    string
+		block   string
+		wantAny []string
+		what    string
+	}{
+		{
+			name:    "a record step without its exec 3>&1",
+			block:   auditRemoving(t, auditModelRecordBlock, "          exec 3>&1\n"),
+			wantAny: []string{"exec 3>&1"},
+			what: "the record step that sends the ERR trap's ::error line to fd 1, the digests' own output, and so " +
+				"into the manifest it installs, instead of to the step's output on fd 3",
+		},
+		{
+			name:    "a record step without its unreadable() function",
+			block:   auditRemoving(t, auditModelRecordBlock, unreadableFunction),
+			wantAny: []string{"unreadable"},
+			what: "the record step whose ERR trap runs a function that is no command, so a search it cannot read " +
+				"ends the step with no ::error line of its own",
+		},
+		{
+			name:    "a record step without its trap unreadable ERR lines",
+			block:   auditRemoving(t, auditModelRecordBlock, "          trap unreadable ERR\n"),
+			wantAny: []string{"trap unreadable ERR"},
+			what: "the record step that sets no ERR trap around its searches, so a tree it cannot read ends it " +
+				"with set -e's bare exit instead of the runbook line the maintainer recovers from",
+		},
+		{
+			name:    "a record step whose timeout-minutes is 1 in place of the shipped 3",
+			block:   mutate(t, auditModelRecordBlock, "        timeout-minutes: 3\n", "        timeout-minutes: 1\n"),
+			wantAny: []string{"timeout-minutes"},
+			what: "the record step with a timeout-minutes of its own that is not the shipped 3: the short timeout " +
+				"is what keeps a stalled search from spending the session's budget (ADR 0040)",
+		},
+		{
+			name:    "a record step whose timeout-minutes is 5 in place of the shipped 3",
+			block:   mutate(t, auditModelRecordBlock, "        timeout-minutes: 3\n", "        timeout-minutes: 5\n"),
+			wantAny: []string{"timeout-minutes"},
+			what: "the record step with a timeout-minutes of 5, which is no 3 and puts the job's steps' own " +
+				"timeouts past the job's",
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(recordStep(tc.block))), tc.wantAny, tc.what)
+		})
+	}
+
+	// Node's third global folder, $PREFIX/lib/node, under either layout the runner image installs its node
+	// in: the record and the verify step refuse the global folders node's other two names, and this one is
+	// refused in the same form, in both steps (issue #836).
+	withoutNodeLib := auditWithoutNodeLibClause(t, auditModelNoModulesBranch)
+
+	t.Run("a record step without the refusal of node's third global folder is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := recordStep(mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withoutNodeLib))
+
+		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
+			[]string{"externals/node*/lib/node", "lib/node"},
+			"the record step that refuses a node_modules directory on the action's path and node's first two "+
+				"global folders but not $PREFIX/lib/node, node's third, where node loads code no digest of the "+
+				"action's tree covers")
+	})
+
+	t.Run("a verify step without the refusal of node's third global folder is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withoutNodeLib))
+
+		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
+			[]string{"externals/node*/lib/node", "lib/node"},
+			"the verify step that refuses a node_modules directory on the action's path and node's first two "+
+				"global folders but not $PREFIX/lib/node, node's third, where node loads code no digest of the "+
+				"action's tree covers")
+	})
+
+	// The verify step's comparison: the tree listed straight into the root-only PATH's cmp -s, in one pipe,
+	// so the step writes no file under $RUNNER_TEMP, which the session could have written (issue #836).
+	t.Run("a verify step that writes its tree's list under $RUNNER_TEMP is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelListCompareBranch,
+			auditModelVerifyListFile+auditModelListCompareBranch))
+
+		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
+			[]string{"actions.list.verify", "RUNNER_TEMP"},
+			"the verify step that writes the tree's list to a file of its own under $RUNNER_TEMP and compares "+
+				"that file, where the model session could have written the file the step then trusts")
+	})
+
+	t.Run("a verify step without the piped cmp -s is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelListCompareBranch, ""))
+
+		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/cmp"},
+			"the verify step whose tree is not listed straight into the root-only PATH's "+
+				"/usr/bin/cmp -s - /srv/audit/actions.list, so nothing compares the tree the session left with the "+
+				"one the record step installed")
+	})
+
+	// The model job's timeouts, the checks job's rule: the steps' own timeout-minutes, and the 5 minutes of
+	// set-up and post steps, stay within the job's (issue #836, ADR 0040).
+	t.Run("a model job whose steps are past its own timeout is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelIf,
+			"    timeout-minutes: 197\n    if: ${{ "+auditGuard+" }}\n")
+
+		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"timeout-minutes"},
+			"the model job whose steps' own timeout-minutes, with the job's 5 minutes of set-up and post steps, "+
+				"are past the job's: the steps stay within the job's timeout, so that a step's own timeout fires "+
+				"before the job's and no later step is skipped")
 	})
 }
