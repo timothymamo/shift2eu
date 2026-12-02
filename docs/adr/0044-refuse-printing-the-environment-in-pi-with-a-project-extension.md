@@ -1102,3 +1102,115 @@ it is in `reviewerPatterns` and `reviewerReason`, in `.pi/deny-env-printing.json
     refuses it, and the round 5b rows pin it.
   - **Abbreviated writes** (F4). `--tr…`, `--uns…`, `--edit` and `--set-upstream-t…` are refused by round
     5's `--t…`, `--u…`, `--e…` and `--se…`; the round 5b rows pin them.
+
+## Amendment (2026-12-02, issue #815): the open forms decided, git config's removals, `.git`'s writers
+
+Issue #815 gathered the follow-ups of PR #810: rows for the refusals this record only documented (G1), the
+reviewer's config removals and `.git` writers (G2), the tab rules of `.claude/settings.json` (G3), and a
+decision on every form rounds 4 and 5 left open (G4). The patterns are in `.pi/deny-env-printing.json` and its
+copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
+`pienvdenyreviewer_test.go` and `claudesettings_test.go`.
+
+- **The documented false refusals are rows now** (G1). `git tag -l`, `git send-pack --dry-run`,
+  `git replay --ref-action=print`, `git branch -a 'fix/*'`, `git branch -l 'fix/*'` and
+  `git branch --merged main 'fix/*'` are refused rows of the reviewer's table, so a later round that narrows
+  one of those verbs sees what a review loses. Every refused and allowed table fails on a repeated row, and
+  the shapes round 5 measured by hand are inputs of the 32 KB cost test.
+- **git config's removals and edits** (G2). Refused: `git config` followed, anywhere in its segment, by
+  `--unset`, `--unset-all`, `--remove-section` or `--rename-section` (read by the prefixes git accepts,
+  `--un…`, `--rem…`, `--ren…`), `--edit` (`--ed…`) or a short group holding `e` (`-e`, `-le`), whatever comes
+  before it (`--global`, `--local`, `--system`, `-f <file>`, `--file <file>`), and git 2.46's `git config edit`
+  after up to eight option groups; git's dashed `git-config` reads the same. `git config unset`,
+  `remove-section` and `rename-section` (git 2.46) were refused already, by the two-word shape of a value set.
+  Allowed: `git config --get`, `--get-all`, `--get-regexp`, `--list`, `-l`, `git config list` and
+  `git config get <name>`'s older form `--get <name>` (git 2.46's `get <name>` stays refused, as round 4
+  says). A value that begins with `-e` or `--un` after `git config` is refused too.
+- **`.git`'s writers** (G2). The verbs add `pack-refs`, `write-tree`, `commit-tree` and `update-server-info`,
+  and `commit-graph … write` and `multi-pack-index … write` after up to eight option groups. `hash-object` is
+  refused when `-w` follows it in its segment. `commit-graph verify`, `multi-pack-index verify`,
+  `hash-object <file>` and `hash-object --stdin` stay allowed.
+- **G4, closed for the reviewer** (each a refused row, its reads an allowed row):
+  - *A quote or backslash in git's and gh's words up to the verb.* A new pattern refuses a `git` command
+    whose first word after up to eight option groups (an option and its value, neither quoted), or the dashed
+    program's name, holds a quote or a backslash: `git 'push'`, `git pu''sh`, `git \push`, `git '-C' x push`
+    and `git -C "/tmp/a b" push`. A second does the same for gh's group word, the option groups after it and
+    the verb: `gh 'auth' switch`, `gh pr 'merge' 1`, `gh pr -R "a b" merge 1`. For `gh api` the verb is `api`
+    itself, so its own options are not read by it (`gh api -H 'Accept: …' <path>` stays allowed), and `gh api`
+    refuses any quoted option instead (`gh api x '-f' a=b`, `gh api x "-X" POST`). Bash removes quotes and
+    backslashes before it splits words, so every spelling of a verb with them is the verb; reading them as a
+    refusal of their own, rather than spelling every split of every verb, is the one rule that holds for all of
+    them. Quotes after the verb stay allowed: `git log --format='%h %s'`, `git log --grep 'x'`,
+    `gh pr view 1 --json title --jq '.title'`.
+  - *A backslash-newline.* A `git`, `gh` or `make` command whose line ends in a backslash-newline is refused
+    (`git \<newline>push`, `make \<newline>vm-delete`): bash joins the lines before it reads the words, and a
+    pattern that followed the join through every other pattern would double each of them.
+  - *A built command word.* A new pattern refuses, at a command position (the start of a segment, after the
+    keywords, redirects, assignments and wrappers the shared list's prefix reads), a word holding a brace
+    expansion (`{` followed by `,` or `..` in the same word: `{git,} push`), an ANSI-C or locale quote
+    (`$'\x67it' push`) or a bare parameter expansion (`$x push`, `${x} push`, `"$x" push`, and so
+    `x=git; $x push`). None is a spelling the literal words reach, and each runs the command it names. A
+    brace block (`{ git log; }`), an expansion or a quote in an argument (`echo {a,b}`, `ls {x,y}.go`,
+    `printf $'a\n'`, `echo $"x"`, `echo $x`, `cd "$HOME"`) and an assignment (`IFS=$'\n' …`) stay allowed.
+  - *git configuration from a file.* `-c` and `--config-env` refuse `include.` and `includeIf.` in any case
+    beside `alias.`, and the environment pattern adds `GIT_CONFIG_GLOBAL=` and `GIT_CONFIG_SYSTEM=` anywhere
+    (an `export` too): an included or named file defines an alias the reviewer's own `git log` runs.
+  - *Working-tree writers.* `git format-patch` (every form, `--stdout` too), `git diff --output` (and the
+    same option of `log`, `show`, `whatchanged`, `range-diff` and the `diff-*` plumbing), `git archive -o` or
+    `--o…`, `git bundle create`, and through gh `download` (`gh run download`, and `gh release download`, the
+    same write). `git archive --list`, `git bundle verify` and `gh run view --log` stay allowed.
+  - *gh's agent tasks and codespaces.* `gh agent-task create` (and its aliases `agent-tasks`, `agent`,
+    `agents`) is refused as the other groups' writes are; the whole `gh codespace` group, `gh cs` too, is
+    refused, `list` included, by decision: no review reaches a codespace.
+- **G4, closed for both roles** (the shared list). The same command-position pattern without the parameter
+  form refuses a command word built by a brace expansion or written with ANSI-C or locale quoting, for any
+  command: `{env,}`, `{printenv,}`, `$'en'v`, `$'\x65nv'`, `$'op' read x`, `$"op" read x`. It is not limited
+  to the printers' names because the built word is what hides the name: `e{n,}v` and `{e..e}nv` are `env`
+  too. The tester's commands stay allowed (`{ git log; }`, `echo {a,b}`, `printf $'a\n'`). The shared
+  `reason` says so in one sentence.
+- **Claude Code parity for the shared forms.** Claude Code's deny rules do not refuse these six forms, and no
+  rule is added. Its rules are prefix globs matched against the command as Claude Code's own parser reads it,
+  and whether that parser expands a brace or an ANSI-C quote in the command word cannot be checked offline
+  (as for `2>&1 env` above). The glob that would reach them without that knowledge is a rule on the word's
+  first characters (`Bash({*)`, `Bash($'*)`, `Bash($"*)`), which refuses every brace block and every
+  quoted command word, the work included; this record writes no Claude rule that wide (as for `make *-p*`
+  above), and the tester's tests pin no Claude row for them. The Consequences' sentence that neither list
+  refuses `$'en'v`, `$'op' read x` and `$"op" read x` now holds for Claude Code alone.
+- **Still open, and why** (each allowed for the reviewer, and the shared list's open forms as before):
+  - plain shell writes, a redirect, `sed -i`, `cp`: the reviewer writes into its scratchpad, and a pattern
+    cannot tell a path inside the worktree from one outside it (the worktree's path is the task's, a relative
+    path depends on the shell's directory);
+  - a program the reviewer writes and runs (a script, a Go test, a `-c core.pager=<file>`): the list reads the
+    command, not what the program does;
+  - spellings built at run time: `eval`, `bash -c` with joined strings, `a=gi; ${a}t push`,
+    `printf … | sh`. The pieces are words no pattern can join, and the joins are endless.
+
+  A pattern list cannot close every spelling of a command: it reads text, bash runs it. The list stays a
+  second layer beside the reviewer's prompt, and `reviewerReason` says it misses spellings built at run time.
+- **Accepted false refusals, added.** For the reviewer: a quoted or escaped word, or quoted option value,
+  before git's or gh's verb (`git -C "$W" log`, `git -c 'x=y' log`, `gh pr -R "o/r" view 1`), and a bash
+  line that names `git` or `gh` and then a quoted word as text (`echo "gh" 'x'`); a quoted option or value
+  starting with `-` anywhere after `gh api`; a value beginning with `-e`, `--un`, `--rem`, `--ren` or `--ed`
+  anywhere after `git config`; a word `--output` anywhere after `git log`, `show` or `diff`, a path's too
+  (`git log -- --output`); `git format-patch --stdout`; `gh release download`; `gh codespace list`; a
+  `git`, `gh` or `make` command continued on a second line; a parameter expansion as the command word
+  (`$EDITOR x`, `"$GO" test`). For both roles: a brace expansion, an ANSI-C quote or a locale quote in a
+  command word (`{a,b}x`, `x$'\t'y` as a command).
+- **`reviewerReason`** names the config removals and the files they read, the `.git` and working-tree
+  writers, `gh … download`, the agent task and the codespace group, the quoted, escaped, continued and built
+  spellings, and that a spelling built at run time is beyond any pattern list.
+- **The tab rules** (G3). The thirteen `.claude/settings.json` deny rules that repeated a space rule with a
+  tab (`Bash(*systemctl*\t<verb>*)` for the user manager's verbs, and `preset\t`) are gone: Claude Code
+  reads every tab in a rule and in the command as one space, so each refused nothing its sibling did not
+  (`TestProjectClaudeSettingsDenyNoTabDuplicate`).
+- **Measured at the limit.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`, both
+  lists, Node 26.13.1, one run at load average 1.6 on 8 CPUs: `;` 50 ms, `&` 50 ms, `(` 48 ms, `)` 48 ms,
+  `""` 37 ms, `"` 36 ms, `systemctl ` 34 ms, `systemctl ${` 34 ms, `|` 34 ms, `{` 34 ms, a backtick 33 ms,
+  single quotes 32 ms, `$(` 26 ms, `git '` 20 ms, `$'` 19 ms, `$"` 19 ms, a backslash and a newline 18 ms,
+  `git ` 17 ms, `find -exec env ` 17 ms, `sudo ` 17 ms, `make ` 13 ms, `'g'` 13 ms, `find -exec ` 12 ms,
+  `'/git-` 12 ms, `jq ` 11 ms, `'"\` 11 ms, `git-` 10 ms, `cat ` 9 ms, `git -` 8 ms, `git diff --output=`
+  7 ms, `git branch -- ` 6 ms, `otelcol ` 5 ms, `git config --unset ` 5 ms, `git branch --merged ` 5 ms,
+  `x=` 5 ms, `git branch --abbrev ` 5 ms, `gh codespace ` 4 ms, `git branch --merged main ` 4 ms,
+  `GIT_CONFIG_GLOBAL=` 4 ms, `gh repo -R o/r ` 4 ms, `git branch --no-` 3 ms, `$x ` 2 ms. By hand, the
+  shapes the new patterns read: `{ ` 41 ms, `{a` 25 ms, `e{` 25 ms, `git -C x ` 25 ms, `{a,` 14 ms, `$'x`
+  13 ms, `git log x ` 13 ms, `git archive x ` 10 ms, `git hash-object x ` 8 ms, `git config x ` 6 ms,
+  `gh pr -R x ` 5 ms. The slowest is about a twentieth of the 1000 ms bound. No group repeat exceeds eight.
