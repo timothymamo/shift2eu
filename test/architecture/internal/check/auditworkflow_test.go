@@ -5216,6 +5216,11 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"            exit 1\n" +
 	"          fi\n"
 
+// auditModelNodeLine is the record step's search for the runner's node binaries, as the shipped workflow
+// writes it: the whole of /home/runner to the depth of either layout the runner image uses, externals/ or
+// cached/externals/, and no other root and no other pattern (issue #813, item 10).
+const auditModelNodeLine = "            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n"
+
 // auditModelUploadTail is the last lines of the model job's upload step, its inputs: a step pasted after
 // them is a step after the upload, which is the job's last (issue #813, item 10).
 const auditModelUploadTail = "          name: model-result\n          path: ${{ runner.temp }}/model-result.age\n          retention-days: 1\n          if-no-files-found: error\n"
@@ -5355,4 +5360,40 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"--strict"},
 			"the verify step's check without --strict, which passes on a manifest line it cannot read")
 	})
+
+	// Each case is one way of widening the search the record step makes for the runner's node: a root, a
+	// depth or a pattern the shipped line does not name is a search that covers files the check never
+	// read, and one that covers no node at all leaves the code the upload runs unchecked (issue #813, item
+	// 10, the round's audit L2 and review S2 and S7).
+	for _, tc := range []struct {
+		name string
+		line string
+	}{
+		{
+			name: "a narrowed root",
+			line: "            find /home/runner/work -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+		},
+		{
+			name: "no maxdepth",
+			line: "            find /home/runner -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+		},
+		{
+			name: "a depth of one",
+			line: "            find /home/runner -maxdepth 1 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+		},
+		{
+			name: "the looser bin/node pattern",
+			line: "            find /home/runner -maxdepth 6 -path '*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+		},
+	} {
+		t.Run("a node search with "+tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, auditModelNodeLine, tc.line)
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"externals/node"},
+				"the record step's search for the runner's node with "+tc.name+", which the shipped line alone is: "+
+					"a search of another root, depth or pattern covers files the check never read, or no node at all")
+		})
+	}
 }
