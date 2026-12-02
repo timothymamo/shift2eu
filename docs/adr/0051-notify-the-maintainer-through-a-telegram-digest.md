@@ -291,8 +291,8 @@ missing secret or a failing curl) stands.
   expansion's operator, `${` and a name followed by `-`, `=`, `+` or `?` (with or without `:`), or by a
   `/pattern/` or `//pattern/` substitution (`${x/a/edit}`). Any run of `'`, `"`, `\` and `$` may sit between
   that start and the verb, so `$'edit'` is reached. The verb ends at the end of the command or at a space, `;`,
-  `&`, `|`, `(`, `)`, `<`, `>`, a backtick, `'`, `"`, `{`, `}`, `,`, `\` or `$`. pi still lacks three starts
-  Claude Code's rules have: a `$(` whose substitution holds a `;`, `&` or `|` before the verb
+  `&`, `|`, `(`, `)`, `<`, `>`, a backtick, `'`, `"`, `{`, `}`, `,`, `\` or `$`. pi lacked three starts
+  Claude Code's rules have (closed by the amendment of issue #777, below): a `$(` whose substitution holds a `;`, `&` or `|` before the verb
   (`$(:;echo edit)`), since the scan stops at those characters; a verb after more than eight separators; and a
   `'`, `"` or `\` right after a word character (`"$x"edit`, `$x"edit"`, `$x'edit'`, `$x\edit`, for every one
   of the fourteen verbs), since pi counts a quote or backslash only after one of its own starts, while Claude
@@ -309,13 +309,11 @@ missing secret or a failing curl) stands.
 - **What stays open.** Claude Code splits a compound command, and may split a command substitution, before it
   matches a rule against each part; how it does so is not visible from this repository, so the rules for a
   bare newline and for `$(`/backtick starts guard the spelling the test pins, not a verified behaviour of
-  Claude Code (review finding S3). A verb quoted inside the word (`ed''it`), brace-expanded inside the word
-  (`ed{,}it`) or built at run time still slips both agents, as the amendment of issue #754 says. So does a
-  positional or special parameter that expands to nothing, glued before the verb
-  (`systemctl --user $@edit x.service`, `$1edit`, `$*mask`): bash runs it as the verb
-  (`printf '[%s]\n' $@edit $1edit $*mask` prints `[edit]`, `[edit]`, `[mask]`), and neither pi's pattern nor
-  any of Claude Code's rules names `@`, `*` or a digit as a start. These forms, and the quote-after-a-word
-  starts pi lacks, are left for a follow-up issue on the parity of pi's pattern and Claude Code's rules.
+  Claude Code (review finding S3). A verb built at run time still slips both agents, as the amendment of
+  issue #754 says. The empty-quote and brace spellings inside the verb (`ed''it`, `ed{,}it`), a positional or
+  special parameter that expands to nothing glued before it (`systemctl --user $@edit x.service`, `$1edit`,
+  `$*mask`: bash runs each as the verb, `printf '[%s]\n' $@edit $1edit $*mask` prints `[edit]`, `[edit]`,
+  `[mask]`) and the quote-after-a-word starts pi lacked are closed by the amendment of issue #777, below.
 - **Accepted false refusals.** The `$(*<verb>*` and `${*<verb>*` rules reach anything after a `$(` or `${`,
   so `systemctl status $(cat x) && git commit -F .scratch/edit-msg` is refused. The `,` start refuses
   `systemctl --user list-units --type=service,mask`, a read whose type list names `mask`. And a read-only
@@ -324,3 +322,121 @@ missing secret or a failing curl) stands.
   tool instead.
   The pattern's change reaches pi only after the maintainer runs `make vm-pi-tester`, since the tester runs the
   installed, root-owned copy.
+
+## Amendment (2026-12-01, issue #777)
+
+- **Patterns, not a shell parser, in both agents.** The gaps the amendment of issue #770 left open are closed
+  in the pattern and in the globs. A parser would read the command as bash does, but neither agent can run
+  one in its refusal (Claude Code matches globs, pi's extension matches the list's regular expressions in
+  Node), and a parser of our own would be a second, larger thing to keep right. The rules stay a second layer
+  beside CLAUDE.md rule 3; the VM is the boundary.
+- **pi, four patterns in place of one.** The verb rule keeps its scan and its bound of eight separators, and
+  now takes `'`, `"` and `\` as starts of their own, so a quote or backslash right after a word character
+  (`"$x"edit`, `$x"edit"`, `$x'edit'`, `$x\edit`) reaches the verb for all fourteen verbs, and lets up to
+  eight of `'`, `"`, `\`, `$` and the special parameters `$@`, `$*`, `$!`, `$0`-`$9` sit between the start and
+  the verb (`$@edit`, `$1edit`, `$*mask`). Three patterns join it, with the same start, run, verbs and end:
+  one crosses any number of continuations (`systemctl`, any text but `;`, `&` and `|`, newlines included, a
+  `\`, then text with no `\`), so nine or twelve `\`-newline continuations before the verb are reached; one
+  enters a `$(` and reads to its `)` or the next `(`, whatever `;`, `&` or `|` it holds
+  (`$(:;echo edit)`); and one refuses a `systemctl` command holding an empty quote pair or a brace
+  alternative anywhere (`''`, `""`, `{,`, `,}`), which covers `ed''it`, `e""dit`, `ed{,}it` and `ma{,}sk`.
+- **Claude Code.** For each of the fourteen verbs a rule `*systemctl*$*<verb>*` (the `$` followed by
+  anything, so `$@`, `$1` and `$*` before the verb are reached, as `$(` and `${` already were), the same
+  four empty-pair and brace rules (`*systemctl*''*`, `*systemctl*""*`, `*systemctl*{,*`, `*systemctl*,}*`),
+  and `preset` ended by `)`, `}`, `,`, `;`, `&` or `|` (`(systemctl --user preset)`,
+  `{ systemctl --user preset;}`, `systemctl --user preset,x`); `presets` stays allowed in both agents.
+  Whether Claude Code's own parser reads a rule holding `)` before its closing paren, `Bash(*systemctl*
+  preset)*)`, as the test's matcher does is not visible from this repository, as for the `$(` rules.
+- **Bounded, by structure and by measurement.** No pattern repeats a group more than eight times
+  (`TestPiEnvDenyListPatternsCannotBacktrackWithoutBound`, which now checks `reviewerPatterns` too). Measured
+  in Node on 20,000 characters (2026-12-01, the inputs of the amendment of issue #770 plus repeated
+  `systemctl $(`, repeated `systemctl \`, a `$(` followed by text, a continuation followed by lines and runs
+  of quotes and of `$@` after `systemctl`), the worst case of the systemctl patterns is 205 ms (repeated
+  `systemctl ${`), against 120 ms for the same input before this change; repeated `systemctl \` costs 152 ms,
+  repeated `systemctl $(` 118 ms, repeated `systemctl` 162 ms, every other input under 3 ms. The slowest input
+  of the whole list, 20,000 characters of alternating quotes after `systemctl`, costs 1.7 s in one of the
+  shared env prefix patterns, as it did before this change (1.8 s); the extension's 32 KB limit bounds it.
+- **Accepted false refusals.** pi refuses a `systemctl` command holding an empty quote pair or a brace
+  alternative anywhere before a `;`, `&`, `|` or newline, and a multi-line command that names `systemctl`,
+  holds a `\` later and a verb at a word start after that; Claude Code's `$*<verb>*` rules refuse any
+  `systemctl` command with a `$` before a verb's text (`systemctl --user status $u && cat linker.md`), and
+  its empty-pair rules refuse `systemctl ... ""`. None of these is a command the agents need.
+- **What stays open.** A verb built at run time (`v=ed; systemctl --user ${v}it`, `eval`, a script the agent
+  writes) slips both agents: no pattern can follow a value. A quote pair with text inside the verb
+  (`e'd'it`) is closed by the round-2 amendment below.
+  More than eight redirections joined by `&` or `|` characters (`2>&1` nine times) before the verb are past
+  pi's bound, since its continuation pattern stops at those characters.
+
+## Amendment (2026-12-01, issue #777, round 2): the spellings inside the verb
+
+The audit of the amendment above (its L4) found the spellings that put a backslash, an expansion, a
+substitution or a quote with text between the verb's letters: `ed\it`, `ed${x}it`, `ed$(:)it`,
+``ed`:`it``, `e"d"it`, and their `mask` and `enable` twins. bash removes each before it splits the words,
+so each runs the verb whole, and neither agent refused them.
+
+- **pi, one pattern for every verb.** A `systemctl` command (up to a `;`, `&`, `|` or newline) in which a
+  letter is followed right away by a backslash and a letter or a newline, by `${` or `$(`, by a backtick, or
+  by a `'` or `"` and a letter is refused: `\bsystemctl\b[^\n;&|]*[A-Za-z](\\[A-Za-z\n]|\$[{(]|`|["'][A-Za-z])`.
+  It names no verb, so it reaches every split of all fourteen verbs, and of any verb systemctl adds.
+- **Claude Code, six rules.** Globs have no letter class, so Claude Code refuses a `systemctl` command
+  holding any backslash, `${`, `$(`, backtick, `"` or `'` after `systemctl` (`*systemctl*\\\\*`, see round 3
+  below for that spelling, `*systemctl*${*`, `*systemctl*$(*`, ``*systemctl*`*``, `*systemctl*"*`,
+  `*systemctl*'*`). The older per-verb quote, backslash and substitution rules stay; these cover them.
+- **Accepted false refusals.** pi refuses a `systemctl` command with a letter glued to a quote, a backslash or
+  a substitution anywhere in it (`systemctl --user status a"b"`, `systemctl --user cat x${u}`). Claude Code
+  refuses every `systemctl` command that quotes, escapes or substitutes anything, and anything after it in
+  the same command line that does (`systemctl --user status "x.service"`,
+  `systemctl --user status && git commit -m 'x'`): the agents name units bare and commit with `-F`, so none
+  of these is a command they need, and `status`, `list-timers`, `is-enabled`, `list-unit-files` and
+  `restart` with bare names stay allowed in both.
+- **Bounded.** The pattern has no group repeat. Measured in Node on 20,000 characters (2026-12-01), its
+  worst input is repeated `systemctl ` at 36 ms (repeated `systemctl \` 32 ms, `systemctl ${` 29 ms,
+  `systemctl $(` 28 ms); the slowest input of the whole list is still alternating quotes in the shared env
+  prefix patterns, 0.58 s, as before this change, bounded by the extension's 32 KB limit. Those figures were
+  taken at 20,000 characters; at the 32 KB limit the list took seconds, which round 3 below and
+  [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s round-3 amendment fix.
+
+## Amendment (2026-12-01, issue #777, round 3): Claude Code's rule escapes, and bounded `systemctl` tails
+
+- **Claude Code unescapes a rule twice** (the audit's M1, read from the installed Claude Code 2.1.333). The rule's
+  content is what lies between the first unescaped `(` after `Bash` and the final `)`. First the rule's own
+  escapes come off: `\(` is `(`, `\)` is `)` and `\\` is one backslash. Then the wildcard matcher reads `\*` as a
+  literal `*`, `\\` as a literal backslash and a backslash before any other character as a literal backslash;
+  `*` is the only wildcard, so `?` is a literal character. Round 2's `Bash(*systemctl*\\*)` (JSON), the content
+  `*systemctl*\*`, therefore refused only a literal `*` after `systemctl`, and `ed\it`, `ma\sk` and `en\able`
+  were refused by no rule. The rule is now `"Bash(*systemctl*\\\\\\\\*)"` in JSON, the content
+  `*systemctl*\\\\*`, which the first step turns into `*systemctl*\\*` and the second reads as a literal
+  backslash followed by the wildcard. The per-verb `*systemctl*\<verb>*` rules were right already: the first
+  step leaves `\e` alone, and the second reads it as a literal backslash before `e`. No other rule of the file
+  holds a `?`, an escaped parenthesis or a doubled backslash. `claudeBashRuleMatches` in
+  `test/architecture/claudesettings_test.go` models both steps, and `TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI`
+  pins it.
+- **pi's `systemctl` tails are bounded.** Every `systemctl` pattern read the rest of its command from each
+  `systemctl` on the line, which cost seconds at the extension's 32 KB limit on a line of repeated `systemctl `.
+  Each tail is now at most 512 characters (100 after a `>&`, `>|` or `&>`), and two patterns refuse a
+  `systemctl` followed by 512 characters of one segment (no `;`, `&` or `|`), or by 100 after such a redirect,
+  so every command the unbounded tails refused is still refused. Accepted false refusal: a `systemctl` command
+  that long. Measured at 32 KB, load average 38 on 8 CPUs: repeated `systemctl ` 56 to 80 ms and `systemctl ${`
+  62 to 72 ms across both lists (0.62 s and 0.55 s before); ADR 0044's round-3 amendment has the rest.
+
+## Amendment (2026-12-01, issue #777, round 3b): Claude Code's whitespace, and the tab `preset` rule
+
+- **Claude Code normalises whitespace before it matches** (the audit, read from the installed Claude Code
+  2.1.333). Before the two unescape steps of round 3, the rule's content is trimmed, and every tab and every
+  run of two or more spaces or tabs becomes one space; the command is normalised the same way. A tab in a rule
+  is therefore a space, and a command written with a tab meets the space-written rules. A final ` *` is read
+  as "a space and anything, or the end of the command": `Bash(env *)` refuses the bare `env` too (but not
+  `envx`). `claudeBashRuleMatches` in `test/architecture/claudesettings_test.go` models both, and
+  `TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI` pins them.
+- **The tab `preset` rule is gone.** `Bash(*systemctl*\tpreset*)` read as `*systemctl* preset*`, which refused
+  `systemctl --user status presets.service` and `systemctl --user list-timers && ls presets`, the reads the
+  bounded `preset` rules of issue #770 exist to allow. Its tab spelling, `systemctl --user<TAB>preset
+  x.service`, is refused by `*systemctl* preset *` once the tab is a space, so the rule is removed and nothing
+  it refused is allowed. The other tab rules (`*systemctl*\t<verb>*` for the thirteen other verbs and
+  `*systemctl* preset\t*`) read as their space-written twins: they stay, duplicates that refuse nothing more and
+  nothing less. No rule holds a double space or a leading or trailing space. Every final ` *` in the file
+  only gains the bare command: for the deny rules (`env *`, `printenv *`, the `op *` spellings, the
+  `-exec ... op *` rules, `*systemctl* preset *`) that refuses the same command without arguments, which
+  `Bash(env)`, `Bash(op)` and `*systemctl* preset` refused already; for the allow rules (`go build *`, `go test
+  *`, `go vet *`, `dot-agent-deck work-done *`) it allows the bare `go build`, `go test`, `go vet` and
+  `dot-agent-deck work-done`, which write nothing the argument forms do not.

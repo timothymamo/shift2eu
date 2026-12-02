@@ -81,11 +81,11 @@ cat "${list}"
 cat <<'INSTALL'
 SHIFT2EU_PITESTER_LIST
   if ! sh -n "${tmp}/pi-tester.sh"; then
-    echo "vm-pi-tester: the tester's wrapper does not parse; nothing installed" >&2
+    echo "vm-pi-tester: the pi wrapper does not parse; nothing installed" >&2
     return 1
   fi
   if [ "$(tail -n 1 "${tmp}/pi-tester.sh")" != 'allowlisted exec "${pi}" --no-approve --no-extensions --session-dir "${sessions}" --extension "${extension}" --extension "${deck}" --skill "${skills}" "$@"' ]; then
-    echo "vm-pi-tester: the tester's wrapper does not end with its exec line, so it arrived cut short; nothing installed" >&2
+    echo "vm-pi-tester: the pi wrapper does not end with its exec line, so it arrived cut short; nothing installed" >&2
     return 1
   fi
   sudo install -d -o root -g root -m 0755 "${dir}" "${dir}/extensions"
@@ -95,7 +95,7 @@ SHIFT2EU_PITESTER_LIST
   sudo mv -f "${dir}/.deny-env-printing.json.new" "${dir}/deny-env-printing.json"
   sudo install -o root -g root -m 0755 "${tmp}/pi-tester.sh" "${dir}/.pi-tester.sh.new"
   sudo mv -f "${dir}/.pi-tester.sh.new" "${dir}/pi-tester.sh"
-  echo "vm-pi-tester: installed the tester's wrapper and env-printing refusal in ${dir}"
+  echo "vm-pi-tester: installed the pi wrapper and env-printing refusal in ${dir}"
   echo "vm-pi-tester: done"
 }
 vm_pi_tester
