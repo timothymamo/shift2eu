@@ -182,19 +182,30 @@ const (
 	workflowRunFolded
 )
 
-// workflowHeredoc is a heredoc a script line opened: the word its terminator line writes, and the line it opened
-// on.
+// workflowHeredoc is a heredoc a script line opened: the word its terminator line writes, whether it was opened
+// as <<- (whose terminator line may start with tabs), and the line it opened on.
 type workflowHeredoc struct {
 	word string
+	dash bool
 	line int
 }
 
+// workflowShellQuotes is what a script line leaves open at its end for the next to start inside: the strings and
+// substitutions workflowShellCode reads (its stack, the code state at the bottom) and the open brackets of each
+// $( substitution among them. The zero value is a line that starts in code.
+type workflowShellQuotes struct {
+	stack []int
+	depth []int
+}
+
 // workflowScriptState is what a run: script's lines carry to the next: the loops still open, the heredocs whose
-// bodies are still to come, first first, and the case ... esac still open.
+// bodies are still to come, first first, the case ... esac still open, and the strings and substitutions a line
+// left open, so the next line starts inside them (issue #814).
 type workflowScriptState struct {
 	loops    []workflowShellLoop
 	heredocs []workflowHeredoc
 	cases    int
+	quotes   workflowShellQuotes
 }
 
 // workflowCurlScan is what reading a workflow's shape gives: the site of every line by its number, and the
@@ -235,6 +246,7 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 		block   string // the key whose block the deeper lines belong to, "" for none
 		fold    workflowRunFold
 		runLine int // the line of the step's run: key
+		bodyAt  int // the literal block's own indentation, set by its first line, 0 before it
 		state   workflowScriptState
 		site    workflowCurlSite
 	)
@@ -243,7 +255,7 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 	// whose loops the scan did not read, so it is reported rather than passed over (issue #814).
 	finish := func() {
 		for _, heredoc := range state.heredocs {
-			scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: a heredoc opened here (<<%s) never reaches its %s line before its run: script ends, so these checks read the rest of the script as its body and would miss the loops there: end the heredoc, or write the shift as $(( x * 2 )) (issue #814)",
+			scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: a heredoc opened here (<<%s) never reaches its %s line before its run: script ends, so these checks read the rest of the script as its body and would miss the loops there: end the heredoc with a line that is its word alone (issue #814)",
 				workflow, heredoc.line, heredoc.word, heredoc.word))
 		}
 
@@ -270,7 +282,7 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 			problems, next, inside := workflowScriptLine(workflow, i+1, script, state)
 			scan.problems = append(scan.problems, problems...)
 			state, site.loops = next, next.loops
-			lineLoops, lineText, scriptLine = inside, script, true
+			lineLoops, lineText, scriptLine = inside, strings.TrimSpace(script), true
 		}
 
 		// foldLine reads the line as one of a run: value YAML folds: counted inside the loops open before it,
@@ -297,7 +309,7 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 
 			switch {
 			case key == "run":
-				block, runLine, fold = key, i+1, workflowRunLiteral
+				block, runLine, fold, bodyAt = key, i+1, workflowRunLiteral, 0
 
 				switch inner, quoted, closed := workflowYAMLQuoted(value); {
 				case value == "" || strings.HasPrefix(value, "|"):
@@ -333,7 +345,13 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 
 			switch fold {
 			case workflowRunLiteral:
-				scanScript(trimmed)
+				// The script's line is the block's line without the block's own indentation, which its first
+				// line sets: a heredoc's terminator must be its word alone, past that indentation (issue #814).
+				if bodyAt == 0 {
+					bodyAt = indent
+				}
+
+				scanScript(line[min(indent, bodyAt):])
 			case workflowRunInline:
 				// The first deeper line folds the command on the key's line into one shell line with it.
 				fold = workflowRunFolded
@@ -463,19 +481,29 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 // ("... | while read x; do") is outside the first and inside the second. A command on a line that closes a loop of
 // its own and then writes another command after the done is counted inside that loop all the same: more passes,
 // never fewer.
-func workflowScriptLine(workflow string, line int, script string, state workflowScriptState) (problems []string, next workflowScriptState, inside []workflowShellLoop) {
-	next = workflowScriptState{loops: slices.Clone(state.loops), heredocs: slices.Clone(state.heredocs), cases: state.cases}
+func workflowScriptLine(workflow string, line int, body string, state workflowScriptState) (problems []string, next workflowScriptState, inside []workflowShellLoop) {
+	next = workflowScriptState{loops: slices.Clone(state.loops), heredocs: slices.Clone(state.heredocs), cases: state.cases, quotes: state.quotes}
 
 	if len(next.heredocs) > 0 {
-		// A heredoc's body: data, up to and with its terminator line.
-		if strings.TrimSpace(script) == next.heredocs[0].word {
+		// A heredoc's body: data, up to and with its terminator line, which is the word alone - after its leading
+		// tabs for a <<- heredoc - and no line that only holds it among spaces (issue #814).
+		terminator := body
+		if next.heredocs[0].dash {
+			terminator = strings.TrimLeft(terminator, "\t")
+		}
+
+		if terminator == next.heredocs[0].word {
 			next.heredocs = next.heredocs[1:]
 		}
 
 		return nil, next, slices.Clone(next.loops)
 	}
 
-	code := workflowShellCode(script)
+	script := strings.TrimSpace(body)
+
+	var code string
+
+	code, next.quotes = workflowShellCode(script, state.quotes)
 
 	const (
 		opens = iota
@@ -562,8 +590,9 @@ func workflowScriptLine(workflow string, line int, script string, state workflow
 		}
 	}
 
-	for _, word := range workflowHeredocWords(script, code) {
-		next.heredocs = append(next.heredocs, workflowHeredoc{word: word, line: line})
+	for _, heredoc := range workflowHeredocWords(script, code) {
+		heredoc.line = line
+		next.heredocs = append(next.heredocs, heredoc)
 	}
 
 	return problems, next, append(slices.Clone(next.loops), closedHere...)
@@ -654,16 +683,40 @@ func workflowStrictCommandStart(text string, at int, separators string) bool {
 	return false
 }
 
-// workflowHeredocWords returns the terminator words of the heredocs a script line opens, in the order it writes
-// them: a << outside a string and a comment (read on the line's code), not a <<< here-string, followed by an
-// optional -, then the word, bare or in quotes (read on the raw line, without its backslashes). A bare word must
-// start with a letter or an underscore, so the shift of $((1<<2)) opens none; a shift by a variable,
-// $(( x << y )), still reads as one, whose missing terminator the scan reports when the script ends.
-func workflowHeredocWords(raw, code string) []string {
-	var words []string
+// workflowHeredocWords returns the heredocs a script line opens, in the order it writes them: a << outside a
+// string, a comment (read on the line's code) and arithmetic ($(( ... )) or (( ... )), whose << is a shift), not a
+// <<< here-string, followed by an optional -, then the word, bare or in quotes (read on the raw line, without its
+// backslashes). A bare word must start with a letter or an underscore. Arithmetic is read on the line alone: one
+// that spans lines opens a heredoc at a << on its later lines, whose missing terminator the scan reports when the
+// script ends (issue #814).
+func workflowHeredocWords(raw, code string) []workflowHeredoc {
+	var (
+		heredocs   []workflowHeredoc
+		arithmetic []int // the open brackets inside each arithmetic still open at this point, innermost last
+	)
 
 	for at := 0; at+1 < len(code); at++ {
-		if code[at] != '<' || code[at+1] != '<' {
+		switch {
+		case code[at] == '(' && code[at+1] == '(':
+			arithmetic = append(arithmetic, 0)
+			at++
+
+			continue
+		case len(arithmetic) > 0 && code[at] == '(':
+			arithmetic[len(arithmetic)-1]++
+
+			continue
+		case len(arithmetic) > 0 && code[at] == ')':
+			switch {
+			case arithmetic[len(arithmetic)-1] > 0:
+				arithmetic[len(arithmetic)-1]--
+			case code[at+1] == ')':
+				arithmetic = arithmetic[:len(arithmetic)-1]
+				at++
+			}
+
+			continue
+		case len(arithmetic) > 0, code[at] != '<' || code[at+1] != '<':
 			continue
 		}
 
@@ -673,7 +726,8 @@ func workflowHeredocWords(raw, code string) []string {
 			continue
 		}
 
-		rest := strings.TrimLeft(strings.TrimPrefix(raw[at+2:], "-"), " \t")
+		rest, dash := strings.CutPrefix(raw[at+2:], "-")
+		rest = strings.TrimLeft(rest, " \t")
 		at++
 
 		if rest == "" {
@@ -682,7 +736,7 @@ func workflowHeredocWords(raw, code string) []string {
 
 		if quote := rest[0]; quote == '\'' || quote == '"' {
 			if end := strings.IndexByte(rest[1:], quote); end > 0 {
-				words = append(words, rest[1:1+end])
+				heredocs = append(heredocs, workflowHeredoc{word: rest[1 : 1+end], dash: dash})
 			}
 
 			continue
@@ -695,23 +749,24 @@ func workflowHeredocWords(raw, code string) []string {
 
 		word := strings.ReplaceAll(rest[:end], `\`, "")
 		if word != "" && (word[0] == '_' || ('A' <= word[0] && word[0] <= 'Z') || ('a' <= word[0] && word[0] <= 'z')) {
-			words = append(words, word)
+			heredocs = append(heredocs, workflowHeredoc{word: word, dash: dash})
 		}
 	}
 
-	return words
+	return heredocs
 }
 
 // workflowShellCode returns a script line's code: the line as long as it is, with the text inside single and
 // double quotes and each character a backslash escapes blanked to "_", and nothing from a comment's "#" on. A
 // backtick or a $( inside double quotes opens code again until it closes. A backslash that ends the line is kept,
-// so a continued line still reads as one. The line is read alone: a string or a substitution that spans lines is
-// read line by line, as the scan's limits in doc.go say. The order of the cases below is load-bearing: inside
-// single quotes nothing but the closing quote counts, so that case comes first; a backslash escapes the next
-// character in code and in double quotes alike, so it comes before the quotes and the substitutions; and inside
-// double quotes only a closing quote, a backtick and a $( count, so those come before the case that blanks the
-// rest of a double-quoted string, which comes before the cases that read code alone.
-func workflowShellCode(line string) string {
+// so a continued line still reads as one. The line starts inside the strings and substitutions the line before
+// left open (open), and the second result is what it leaves open for the next, so a done inside a string that
+// spans lines is no code (issue #814); a comment ends the line with them as they stand. The order of the cases
+// below is load-bearing: inside single quotes nothing but the closing quote counts, so that case comes first; a
+// backslash escapes the next character in code and in double quotes alike, so it comes before the quotes and the
+// substitutions; and inside double quotes only a closing quote, a backtick and a $( count, so those come before
+// the case that blanks the rest of a double-quoted string, which comes before the cases that read code alone.
+func workflowShellCode(line string, open workflowShellQuotes) (string, workflowShellQuotes) {
 	const (
 		code      = iota // the line's own code, a backtick's or a $( substitution's
 		single           // inside '...'
@@ -723,8 +778,20 @@ func workflowShellCode(line string) string {
 	var (
 		out   = []byte(line)
 		stack = []int{code}
-		depth []int // the open brackets of each $( substitution
+		depth = slices.Clone(open.depth) // the open brackets of each $( substitution
 	)
+
+	if len(open.stack) > 0 {
+		stack = slices.Clone(open.stack)
+	}
+
+	left := func() workflowShellQuotes {
+		if len(stack) == 1 && len(depth) == 0 {
+			return workflowShellQuotes{}
+		}
+
+		return workflowShellQuotes{stack: stack, depth: depth}
+	}
 
 	for i := 0; i < len(line); i++ {
 		state := stack[len(stack)-1]
@@ -758,7 +825,7 @@ func workflowShellCode(line string) string {
 		case c == '"':
 			stack = append(stack, double)
 		case c == '#' && (i == 0 || strings.ContainsRune(workflowCommandStart, rune(line[i-1]))):
-			return string(out[:i])
+			return string(out[:i]), left()
 		case state == substProc && c == '(':
 			depth[len(depth)-1]++
 		case state == substProc && c == ')':
@@ -770,7 +837,7 @@ func workflowShellCode(line string) string {
 		}
 	}
 
-	return string(out)
+	return string(out), left()
 }
 
 // workflowKeyValue returns a step key's value as the scan reads it: without the anchors (&a) and tags (!!str)
@@ -803,19 +870,35 @@ func workflowKeyOpens(value string) bool {
 }
 
 // workflowYAMLQuoted reads a value written in YAML quotes: its text without the one pair of surrounding quotes,
-// whether it starts with a quote, and whether that quote closes on the line. A value the line does not close
-// continues on the next one, which YAML folds into it (issue #814).
+// whether it starts with a quote, and whether that quote closes on the line, with nothing after it but a " #"
+// comment. The closing quote is the first one no escape covers: a backslash's in double quotes, a doubled ”
+// in single quotes. A value the line does not close continues on the next one, which YAML folds into it (issue
+// #814).
 func workflowYAMLQuoted(value string) (inner string, quoted, closed bool) {
 	if value == "" || (value[0] != '"' && value[0] != '\'') {
 		return value, false, false
 	}
 
 	quote := value[0]
-	if len(value) < 2 || value[len(value)-1] != quote || (quote == '"' && value[len(value)-2] == '\\') {
-		return value, true, false
+
+	for at := 1; at < len(value); at++ {
+		switch {
+		case quote == '"' && value[at] == '\\':
+			at++
+		case value[at] != quote:
+		case quote == '\'' && at+1 < len(value) && value[at+1] == '\'':
+			at++
+		default:
+			rest := value[at+1:]
+			if trimmed := strings.TrimLeft(rest, " \t"); trimmed == "" || (len(trimmed) < len(rest) && trimmed[0] == '#') {
+				return value[1:at], true, true
+			}
+
+			return value, true, false
+		}
 	}
 
-	return value[1 : len(value)-1], true, true
+	return value, true, false
 }
 
 // workflowStepName returns a step item's name, which its - name: writes, and "" for a step that names none: an

@@ -82,14 +82,23 @@
 //     stricter command start: first on its line, or after a ;, &, |, ( or
 //     backtick, a { word, or a then, else, do, time or ! (no ")" or quote).
 //     "echo done" closes nothing, and inside case ... esac neither does a
-//     "done)" pattern.
-//   - A heredoc's body (<<WORD, <<-WORD, <<'WORD', <<"WORD") up to its
-//     terminator line is data; a heredoc a script never ends is reported.
-//   - Only a literal block (run: |, |- or |+) is read line by line. A curl or
+//     "done)" pattern. A string or a substitution a line leaves open carries
+//     into the next line, which starts inside it, so a done in a string that
+//     spans lines closes nothing either; a comment ends the line with them as
+//     they stand.
+//   - No loop word of a heredoc's body (<<WORD, <<-WORD, <<'WORD', <<"WORD")
+//     is read, up to its terminator line: the word alone, past the literal
+//     block's own indentation and, for <<-, the line's leading tabs, so an
+//     indented "  EOF" ends no <<EOF. A << inside arithmetic, $(( ... )) or
+//     (( ... )) on one line, is a shift and opens none. A heredoc a script
+//     never ends is reported.
+//   - Only a literal block (run: |, |-, |+, or nothing but a comment on its
+//     key's line) is read line by line. A curl or
 //     a timeout command in a run: value YAML folds into one line - a command
 //     on the key's line with deeper lines under it, a folded >, a quoted value
 //     spanning lines - is counted and reported as one the scan cannot place; a
-//     one-line run: in YAML quotes is read without them.
+//     one-line run: in YAML quotes is read without them, a " #" comment after
+//     its closing quote included.
 //   - A curl or a timeout command on any other line of a job that is no
 //     script line - a key's line, a step written as a flow mapping, a block
 //     under another key - is reported as one the scan cannot place, except
@@ -98,7 +107,10 @@
 //
 // What it still reads more than a shell does: a loop's opener word in a string
 // at a command start ("echo 'a; for b'") is reported as a loop, and
-// "for f in $(a; b); do" as one with no "; do" to pair. What it does not read
+// "for f in $(a; b); do" as one with no "; do" to pair, a curl or a timeout
+// command written inside a heredoc's body is still found and counted, and a <<
+// inside arithmetic that spans lines opens a heredoc, which is reported when
+// the script never ends it. What it does not read
 // at all, out of scope: an eval of a variable, a repeat that xargs or another
 // program makes, and a loop hidden in a variable or a function defined
 // elsewhere. It counts only loops written "for ...; do" on one line.
