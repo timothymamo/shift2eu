@@ -166,17 +166,26 @@ price in the estimate region (after the `not-offered` check, unchanged):
 1. **Run the resource's count.** If any of them is on an offering whose `NodeCount` is zero or has
    `Max ≥ c`, only those are considered: an offering that must drop nodes is chosen only when no tied
    tier runs them all.
-2. **Cheapest by billed plan cost**: the plan price × `billed(c)`, ties broken by ADR 0027's and ADR
+2. **When none runs it, the largest `Max` first.** If every one of them is on an offering with
+   `Max < c`, the offering with the largest `Max` comes first: the target cannot run the resource's
+   nodes on any of them, and the tier that runs the most nodes is the closest to what it would bill.
+   Comparing bills alone would pick the largest under-estimate, the tier that drops the most nodes.
+3. **Cheapest by billed plan cost**: the plan price × `billed(c)`, ties broken by ADR 0027's and ADR
    0046's order (fewer vCPUs unless memory-matched, less memory, plan name, offering name).
 
 Where every tied offering has a zero `NodeCount`, `billed(c)` is `c` for all, so step 1 keeps every plan
-and step 2 orders them exactly as today: **an estimate on offerings without the key does not change.**
+and step 3 orders them exactly as today: **an estimate on offerings without the key does not change.**
 `no-price`, `no-plan-large-enough`, `Largest` and `not-offered` are decided as today, before this step.
 ADR 0029's caveat about mixed caps still holds; the comparison is of monthly prices × billed count.
 
 This is how the tie case is priced at the base tier: Scaleway's Standalone Redis is `{1, 1}` and Redis
 Cluster `{3, 6}`, so a 1-node cache compares €100.01 × 1 with €73.2433 × 3 and takes Standalone. No
 "base tier" marker is added: the snapshot states the counts the pages state, and the order follows.
+
+Step 2 decides a count no tier runs: a 4-node UpCloud Valkey cache of 4 GiB finds Managed Valkey
+`{1, 1}` (`1x2xCPU-4GB`, €91.25 × 1) and Managed Valkey Multi-node `{2, 3}` (`2x2xCPU-4GB`, €86.1806 ×
+3). Neither runs 4 nodes; Multi-node runs the most, so it is chosen and billed at 3 nodes, €258.54
+`(billed at 3 nodes: the offering's maximum; the resource has 4)`, not €91.25 for a single node.
 
 ### Minimum billed size (issue #558)
 
@@ -281,15 +290,17 @@ The Markdown estimate cell appends, after "(count assumed 1)" and before the hou
 
 | Case | Wording |
 |---|---|
-| `Min == Max` | `(billed at 2 nodes: the offering runs exactly 2)` |
+| lowered to `Max` (any offering) | `(billed at 2 nodes: the offering's maximum; the resource has 3)` |
+| raised, `Min == Max` | `(billed at 2 nodes: the offering runs exactly 2)` |
 | raised to `Min` | `(billed at 3 nodes: the offering's minimum)` |
-| lowered to `Max` | `(billed at 2 nodes: the offering's maximum; the resource has 3)` |
 | raised to the minimum size | `(billed at 250 GiB: the offering's minimum)` |
 
-One node is singular: `(billed at 1 node: the offering runs exactly 1)`. A count
-lowered to the maximum always takes the third wording, a fixed count included:
+"Lowered to `Max`" takes precedence over "runs exactly": a count lowered to the
+maximum always takes the first wording, a fixed count included,
 `(billed at 2 nodes: the offering's maximum; the resource has 3)` on a `{2, 2}`
-offering, so the reader sees the nodes dropped. The PDF report
+offering, so the reader sees the nodes dropped. "Runs exactly" is for a count
+raised to a fixed count. One node is singular: `(billed at 1 node: the
+offering's maximum; the resource has 2)`. The PDF report
 ([0049](0049-write-the-pdf-report-with-a-standard-library-writer.md)) words
 its Monthly estimate cell as the Markdown report does, so it shows the same words
 in the same place. The HTML report shows the amount alone in its estimate cell
@@ -341,6 +352,9 @@ and MySQL (1, 2, 3 by tier), OpenSearch (1, 3, 6) and Kafka (3, 6); Scaleway Kaf
 UpCloud OpenSearch (1; 3 to 15), MySQL and PostgreSQL Multi-node (2 to 3). Counts in multiples of 3 are
 billed within the bounds at the resource's count, with no step rule. UpCloud's per-plan database
 minimum storage needs a plan key, which the same issue may add under this ADR's pattern.
+
+OVHcloud File Storage's 150 GiB minimum (its `SOURCES.md`) is left for when the offering is added to
+the snapshot: its catalog has no `storage.file` offering yet, so `minimumStorageGiB` `150` applies then.
 
 ## Alternatives considered
 
@@ -395,6 +409,9 @@ minimum storage needs a plan key, which the same issue may add under this ADR's 
   | `registry.container`, 150 GiB | Scaleway *Container Registry* | not priced | 4.05 (150 × 0.027) |
   | `registry.container`, no size | OVHcloud or Scaleway | not priced | not estimated: size unknown |
 
+- The Markdown and PDF reports show the billed wording in their Monthly estimate cells, in the same
+  words and place; the JSON report's v3 writes `billedCount` and `billedStorageGiB`; the HTML report
+  shows the amount alone, as since issue #373.
 - OVHcloud's MongoDB storage prices are for the tier's 3 nodes (`SOURCES.md`); an Advanced service
   billed above 3 nodes keeps that storage price, low for its extra nodes, as before.
 - A source registry is still `partial` on both targets (no `encryption-at-rest`); its estimate is shown
