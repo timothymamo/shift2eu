@@ -76,6 +76,78 @@ type Offering struct {
 	// It applies to plan prices only, never to StoragePrices or FixedFees
 	// (ADR 0029). In a Catalog it is 0 or from 1 to MaxBillingCapHours.
 	PlanBillingCapHours int64
+	// NodeCount is the number of nodes the target bills one service of the
+	// offering at, for every plan and region (ADR 0055); the zero value means
+	// the offering bills any count. Only an offering whose every category
+	// CountsNodes accepts may state one.
+	NodeCount NodeCount
+	// MinimumStorageGiB is the fewest GiB the target bills one instance of the
+	// offering for (one share, volume or bucket), in every region (ADR 0055);
+	// 0 means no minimum. Only an offering whose every category is priced by
+	// the GiB (storage.block, storage.object, storage.file) may state one, from
+	// 1 to MaxIncludedStorageGiB.
+	MinimumStorageGiB int64
+}
+
+// NodeCount is the number of nodes a target bills one service of an offering
+// at (ADR 0055). The zero value means the offering bills any count.
+type NodeCount struct {
+	Min int64 // at least 1
+	Max int64 // at least Min, at most MaxNodeCount
+}
+
+// IsZero reports whether n is the zero value: the offering bills any count.
+func (n NodeCount) IsZero() bool {
+	return n == NodeCount{}
+}
+
+// Billed returns the node count the target bills for a resource of count
+// nodes: count clamped to [Min, Max], or count itself when n is zero.
+func (n NodeCount) Billed(count int64) int64 {
+	switch {
+	case n.IsZero():
+		return count
+	case count < n.Min:
+		return n.Min
+	case count > n.Max:
+		return n.Max
+	default:
+		return count
+	}
+}
+
+// MaxNodeCount is the largest NodeCount.Max: the inventory's largest count
+// (ADR 0025).
+const MaxNodeCount = 100_000
+
+// nodeCounted lists the categories whose count is the nodes of one service
+// (ADR 0055). It is read-only.
+var nodeCounted = []taxonomy.Category{
+	taxonomy.CacheRedis,
+	taxonomy.DatabasePostgreSQL,
+	taxonomy.DatabaseMySQL,
+	taxonomy.DatabaseMongoDB,
+	taxonomy.SearchOpenSearch,
+	taxonomy.MessagingKafka,
+}
+
+// CountsNodes reports whether a resource of category c counts the nodes of one
+// service, so an offering of it may bill a NodeCount: cache.redis,
+// database.postgresql, database.mysql, database.mongodb, search.opensearch and
+// messaging.kafka (ADR 0055). kubernetes.managed is not one: a cluster's node
+// pools scale freely.
+func CountsNodes(c taxonomy.Category) bool {
+	return slices.Contains(nodeCounted, c)
+}
+
+// pricedPerGiB lists the categories priced by the GiB stored (ADR 0024,
+// ADR 0046), which an offering's MinimumStorageGiB may apply to. It is
+// read-only.
+var pricedPerGiB = []taxonomy.Category{taxonomy.StorageBlock, taxonomy.StorageObject, taxonomy.StorageFile}
+
+// pricedByGiB reports whether category c is priced by the GiB stored.
+func pricedByGiB(c taxonomy.Category) bool {
+	return slices.Contains(pricedPerGiB, c)
 }
 
 // FixedFee returns the fixed monthly fee the offering charges per instance in
@@ -708,6 +780,14 @@ func normalise(o Offering) (Offering, error) {
 			ErrInvalidBillingCap, o.PlanBillingCapHours, MaxBillingCapHours)
 	}
 
+	if err := checkNodeCount(o); err != nil {
+		return Offering{}, err
+	}
+
+	if err := checkMinimumStorage(o); err != nil {
+		return Offering{}, err
+	}
+
 	o = clone(o)
 	o.Categories = sortedUnique(o.Categories)
 	o.Capabilities = sortedUnique(withImplied(o.Capabilities))
@@ -717,6 +797,53 @@ func normalise(o Offering) (Offering, error) {
 	o.FixedFees = fixedFees
 
 	return o, nil
+}
+
+// checkNodeCount checks an offering's NodeCount (ADR 0055): zero, or bounds
+// 1 <= Min <= Max <= MaxNodeCount on an offering whose every category
+// CountsNodes accepts.
+func checkNodeCount(o Offering) error {
+	n := o.NodeCount
+	if n.IsZero() {
+		return nil
+	}
+
+	for _, cat := range o.Categories {
+		if !CountsNodes(cat) {
+			return fmt.Errorf("nodeCount: %w: category %s does not count nodes",
+				ErrInvalidNodeCount, text.Quote(string(cat)))
+		}
+	}
+
+	if n.Min < 1 || n.Max < n.Min || n.Max > MaxNodeCount {
+		return fmt.Errorf("nodeCount: %w: min %d, max %d, want 1 <= min <= max <= %d",
+			ErrInvalidNodeCount, n.Min, n.Max, MaxNodeCount)
+	}
+
+	return nil
+}
+
+// checkMinimumStorage checks an offering's MinimumStorageGiB (ADR 0055): 0, or
+// 1 to MaxIncludedStorageGiB on an offering whose every category is priced by
+// the GiB.
+func checkMinimumStorage(o Offering) error {
+	if o.MinimumStorageGiB == 0 {
+		return nil
+	}
+
+	for _, cat := range o.Categories {
+		if !pricedByGiB(cat) {
+			return fmt.Errorf("minimumStorageGiB: %w: category %s is not priced by the GiB",
+				ErrInvalidMinimumStorage, text.Quote(string(cat)))
+		}
+	}
+
+	if o.MinimumStorageGiB < 1 || o.MinimumStorageGiB > MaxIncludedStorageGiB {
+		return fmt.Errorf("minimumStorageGiB: %w: %d, want 0 (no minimum) or 1 to %d",
+			ErrInvalidMinimumStorage, o.MinimumStorageGiB, MaxIncludedStorageGiB)
+	}
+
+	return nil
 }
 
 // checkGlobal checks the region model of a global offering (PRD #581): every

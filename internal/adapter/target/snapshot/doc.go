@@ -37,11 +37,20 @@
 // within schema version 2, the third recorded exception to ADR 0007's
 // version policy after fixedFees and planBillingCapHours: every existing
 // snapshot reads unchanged, and snapshots are embedded in the binary that
-// reads them.
+// reads them. An offering's nodeCount (ADR 0055), the number of nodes the
+// target bills one service at, may be left out, which means any count; when
+// present it is an object with exactly the integer keys min and max, both
+// required, and null is refused; its bounds, and whether the offering's
+// categories count nodes (catalog.CountsNodes), are catalog.New's to check. An
+// offering's minimumStorageGiB (ADR 0055), the fewest GiB the target bills one
+// instance for, may be left out, which means no minimum; when present it is an
+// integer, and 0 or null is refused, so "no minimum" has one spelling; its
+// range and categories are catalog.New's to check. Both are further recorded
+// exceptions to ADR 0007 within schema version 2.
 //
 // Numbers are read from their JSON text, never through float64 (number.go):
-// vcpus, storageGiB and planBillingCapHours are integers without a fraction or
-// an exponent;
+// vcpus, storageGiB, planBillingCapHours, nodeCount's min and max and
+// minimumStorageGiB are integers without a fraction or an exponent;
 // memoryGiB and amount are exact decimals without an exponent, with at most 3
 // and 4 fractional digits, stored as thousandths of a GiB and ten-thousandths
 // of a euro. Zero with a minus sign and a value outside int64 are refused; any
@@ -51,7 +60,8 @@
 // share (ADR 0009), which holds the rules of the first five items below, worded
 // as it words them for the inventory file reader too. This package keeps the
 // format's own decisions: its keys, every one required but a plan's vcpus,
-// fixedFees, planBillingCapHours and global; null refused
+// fixedFees, planBillingCapHours, global, nodeCount and minimumStorageGiB;
+// null refused
 // everywhere; the size cap; the schema version it reads, 2; the number
 // grammar; the checks after the walk; and its sentinels. Parse refuses a
 // document, with an error, unless all of these hold, checked in this order:

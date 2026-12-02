@@ -35,7 +35,12 @@
 // (ADR 0026), are a price list too, and when there are any they must cover
 // every region of the offering, so no region reads as free by omission. An
 // offering's PlanBillingCapHours, the most hours a month its plans are billed
-// (ADR 0029), is 0 for uncapped or from 1 to MaxBillingCapHours. It keeps each
+// (ADR 0029), is 0 for uncapped or from 1 to MaxBillingCapHours. An offering's
+// NodeCount, the nodes it bills one service at (ADR 0055), is zero for any
+// count or 1 <= Min <= Max <= MaxNodeCount, and only on an offering whose every
+// category CountsNodes accepts; its MinimumStorageGiB, the fewest GiB it bills,
+// is 0 for none or from 1 to MaxIncludedStorageGiB, and only on an offering
+// whose every category is priced by the GiB. It keeps each
 // offering's plans sorted by name and every price list sorted by first region,
 // the every-region price first, and a snapshot's default region as given. A
 // zero Catalog has not been validated; later layers only receive catalogs built

@@ -106,6 +106,14 @@ var (
 	// ErrInvalidBillingCap is returned for an offering whose PlanBillingCapHours
 	// is negative or above MaxBillingCapHours.
 	ErrInvalidBillingCap = errors.New("invalid plan billing cap")
+	// ErrInvalidNodeCount is returned for an offering whose NodeCount has a Min
+	// below 1, a Max below Min or above MaxNodeCount, or that serves a category
+	// CountsNodes is false for (ADR 0055).
+	ErrInvalidNodeCount = errors.New("invalid node count")
+	// ErrInvalidMinimumStorage is returned for an offering whose
+	// MinimumStorageGiB is below 0 or above MaxIncludedStorageGiB, or that
+	// serves a category not priced by the GiB (ADR 0055).
+	ErrInvalidMinimumStorage = errors.New("invalid minimum storage")
 )
 
 // regionSet holds an offering's regions, each once, so a price region is

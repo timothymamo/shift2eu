@@ -297,8 +297,8 @@ func diff(got, want catalog.Catalog) string {
 }
 
 // equalOffering reports whether a and b are the same offering, field by field,
-// global flag, plans, prices, storage prices, fixed fees and plan billing cap
-// included.
+// global flag, plans, prices, storage prices, fixed fees, plan billing cap,
+// node count and minimum billed storage included.
 func equalOffering(a, b catalog.Offering) bool {
 	return a.Name == b.Name &&
 		slices.Equal(a.Categories, b.Categories) &&
@@ -308,7 +308,9 @@ func equalOffering(a, b catalog.Offering) bool {
 		slices.EqualFunc(a.Plans, b.Plans, equalPlan) &&
 		slices.EqualFunc(a.StoragePrices, b.StoragePrices, equalPrice) &&
 		slices.EqualFunc(a.FixedFees, b.FixedFees, equalPrice) &&
-		a.PlanBillingCapHours == b.PlanBillingCapHours
+		a.PlanBillingCapHours == b.PlanBillingCapHours &&
+		a.NodeCount == b.NodeCount &&
+		a.MinimumStorageGiB == b.MinimumStorageGiB
 }
 
 // equalPlan reports whether a and b are the same plan, prices included.
@@ -328,9 +330,10 @@ func equalPrice(a, b catalog.Price) bool {
 // describe formats o for a violation message, quoting every value.
 func describe(o catalog.Offering) string {
 	return fmt.Sprintf("{Name: %s, Categories: %s, Capabilities: %s, Regions: %s, Global: %t, Plans: %s, StoragePrices: %s, "+
-		"FixedFees: %s, PlanBillingCapHours: %d}",
+		"FixedFees: %s, PlanBillingCapHours: %d, NodeCount: %d-%d, MinimumStorageGiB: %d}",
 		text.Quote(o.Name), quoteAll(o.Categories), quoteAll(o.Capabilities), quoteAll(o.Regions), o.Global,
-		describePlans(o.Plans), describePrices(o.StoragePrices), describePrices(o.FixedFees), o.PlanBillingCapHours)
+		describePlans(o.Plans), describePrices(o.StoragePrices), describePrices(o.FixedFees), o.PlanBillingCapHours,
+		o.NodeCount.Min, o.NodeCount.Max, o.MinimumStorageGiB)
 }
 
 // describePlans formats plans for a violation message, quoting every value.

@@ -14,8 +14,8 @@ import (
 // has found to be 2. jsondoc refuses an unknown, inexact or repeated key, a
 // value of the wrong JSON type, a missing key and a string that escapes a lone
 // surrogate; walk decides the keys, all of them required but an offering's
-// fixedFees (ADR 0026), planBillingCapHours (ADR 0029) and global (PRD #581),
-// and reads every
+// fixedFees (ADR 0026), planBillingCapHours (ADR 0029), global (PRD #581),
+// nodeCount and minimumStorageGiB (ADR 0055), and reads every
 // value without jsondoc.Walker.Null, so null is refused like any other value of
 // the wrong type, and is never read as an absent optional key.
 func walk(w *jsondoc.Walker) (document, error) {
@@ -98,6 +98,8 @@ func readOffering(w *jsondoc.Walker) (offering, error) {
 		emptyFees error
 		// zeroCap refuses a planBillingCapHours of 0, once the object is read.
 		zeroCap error
+		// zeroMinimum refuses a minimumStorageGiB of 0, once the object is read.
+		zeroMinimum error
 		// globalFalse holds where a "global": false was read, once the object
 		// is read, so its error can name the offering.
 		globalFalse string
@@ -125,6 +127,10 @@ func readOffering(w *jsondoc.Walker) (offering, error) {
 			o.fixedFees, emptyFees, err = fixedFees(w)
 		case keyPlanBillingCapHours:
 			o.planBillingCapHours, zeroCap, err = planBillingCapHours(w)
+		case keyNodeCount:
+			o.nodeCount, err = nodeCount(w)
+		case keyMinimumStorageGiB:
+			o.minimumStorageGiB, zeroMinimum, err = minimumStorageGiB(w)
 		}
 
 		return err
@@ -139,6 +145,10 @@ func readOffering(w *jsondoc.Walker) (offering, error) {
 
 	if zeroCap != nil {
 		return offering{}, zeroCap
+	}
+
+	if zeroMinimum != nil {
+		return offering{}, zeroMinimum
 	}
 
 	if globalFalse != "" {
@@ -190,6 +200,54 @@ func planBillingCapHours(w *jsondoc.Walker) (hours int64, zero, err error) {
 	}
 
 	return hours, zero, nil
+}
+
+// nodeCount reads the next value: an object with exactly the integer keys min
+// and max, both required, the node count the offering bills (ADR 0055). Their
+// ranges, and whether the offering's categories count nodes, are catalog.New's
+// rules.
+func nodeCount(w *jsondoc.Walker) (catalog.NodeCount, error) {
+	var n catalog.NodeCount
+
+	err := w.Object(nodeCountKeys, func(key string) error {
+		var err error
+
+		switch key {
+		case keyMin:
+			n.Min, err = integer(w)
+		case keyMax:
+			n.Max, err = integer(w)
+		}
+
+		return err
+	})
+	if err != nil {
+		return catalog.NodeCount{}, err
+	}
+
+	return n, nil
+}
+
+// minimumStorageGiB reads the next value: an integer, the fewest GiB the
+// offering bills one instance for (ADR 0055). For 0 it returns, besides the
+// value, the ErrDecode error that refuses it, so "no minimum" has one spelling
+// (the key left out); the caller reports that error once the offering's object
+// has been read, as it does a 0 cap. A negative value or one above
+// catalog.MaxIncludedStorageGiB is returned: that is catalog.New's rule.
+func minimumStorageGiB(w *jsondoc.Walker) (gib int64, zero, err error) {
+	path, at := w.Path(), w.Position()
+
+	gib, err = integer(w)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	if gib == 0 {
+		zero = fmt.Errorf("%w: %s at %s is 0, want at least 1 (leave the key out for no minimum)",
+			ErrDecode, text.Quote(path), at)
+	}
+
+	return gib, zero, nil
 }
 
 // fixedFees reads the next value: an array of price objects, an offering's
