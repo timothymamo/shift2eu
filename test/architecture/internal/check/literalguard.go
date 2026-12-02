@@ -15,9 +15,13 @@ import (
 // than the regexp's backtracker, which the race detector makes slower still.
 // The answer is the regexp's own in every case: a string without the literal
 // holds no match, so each guarded method returns what the regexp returns
-// for it.
+// for it. The regexp is a named field, not an embedded one, so only the
+// guarded methods below can be called on a guardedRegexp: an unguarded
+// method of regexp.Regexp (Match, FindIndex, ReplaceAllString, Split, ...)
+// does not compile, rather than run without the guard (issue #814).
 type guardedRegexp struct {
-	*regexp.Regexp
+	// re is the compiled pattern.
+	re *regexp.Regexp
 
 	// literal is text every match of the regexp holds, or "" when the pattern
 	// names none, and the regexp then always runs.
@@ -27,7 +31,7 @@ type guardedRegexp struct {
 // mustCompile compiles pattern as regexp.MustCompile does, guarded by the
 // longest literal every match of it holds.
 func mustCompile(pattern string) *guardedRegexp {
-	return &guardedRegexp{Regexp: regexp.MustCompile(pattern), literal: requiredLiteral(pattern)}
+	return &guardedRegexp{re: regexp.MustCompile(pattern), literal: requiredLiteral(pattern)}
 }
 
 // absent reports whether s cannot hold a match because it lacks the literal.
@@ -37,7 +41,7 @@ func (g *guardedRegexp) absent(s string) bool {
 
 // MatchString is regexp.Regexp's MatchString.
 func (g *guardedRegexp) MatchString(s string) bool {
-	return !g.absent(s) && g.Regexp.MatchString(s)
+	return !g.absent(s) && g.re.MatchString(s)
 }
 
 // FindString is regexp.Regexp's FindString.
@@ -46,7 +50,7 @@ func (g *guardedRegexp) FindString(s string) string {
 		return ""
 	}
 
-	return g.Regexp.FindString(s)
+	return g.re.FindString(s)
 }
 
 // FindStringIndex is regexp.Regexp's FindStringIndex.
@@ -55,7 +59,7 @@ func (g *guardedRegexp) FindStringIndex(s string) []int {
 		return nil
 	}
 
-	return g.Regexp.FindStringIndex(s)
+	return g.re.FindStringIndex(s)
 }
 
 // FindStringSubmatch is regexp.Regexp's FindStringSubmatch.
@@ -64,7 +68,7 @@ func (g *guardedRegexp) FindStringSubmatch(s string) []string {
 		return nil
 	}
 
-	return g.Regexp.FindStringSubmatch(s)
+	return g.re.FindStringSubmatch(s)
 }
 
 // FindStringSubmatchIndex is regexp.Regexp's FindStringSubmatchIndex.
@@ -73,7 +77,7 @@ func (g *guardedRegexp) FindStringSubmatchIndex(s string) []int {
 		return nil
 	}
 
-	return g.Regexp.FindStringSubmatchIndex(s)
+	return g.re.FindStringSubmatchIndex(s)
 }
 
 // FindAllString is regexp.Regexp's FindAllString.
@@ -82,7 +86,7 @@ func (g *guardedRegexp) FindAllString(s string, n int) []string {
 		return nil
 	}
 
-	return g.Regexp.FindAllString(s, n)
+	return g.re.FindAllString(s, n)
 }
 
 // FindAllStringIndex is regexp.Regexp's FindAllStringIndex.
@@ -91,7 +95,7 @@ func (g *guardedRegexp) FindAllStringIndex(s string, n int) [][]int {
 		return nil
 	}
 
-	return g.Regexp.FindAllStringIndex(s, n)
+	return g.re.FindAllStringIndex(s, n)
 }
 
 // FindAllStringSubmatch is regexp.Regexp's FindAllStringSubmatch.
@@ -100,7 +104,7 @@ func (g *guardedRegexp) FindAllStringSubmatch(s string, n int) [][]string {
 		return nil
 	}
 
-	return g.Regexp.FindAllStringSubmatch(s, n)
+	return g.re.FindAllStringSubmatch(s, n)
 }
 
 // FindAllStringSubmatchIndex is regexp.Regexp's FindAllStringSubmatchIndex.
@@ -109,7 +113,17 @@ func (g *guardedRegexp) FindAllStringSubmatchIndex(s string, n int) [][]int {
 		return nil
 	}
 
-	return g.Regexp.FindAllStringSubmatchIndex(s, n)
+	return g.re.FindAllStringSubmatchIndex(s, n)
+}
+
+// ReplaceAllString is regexp.Regexp's ReplaceAllString: a string without the
+// literal holds no match, so it comes back unchanged.
+func (g *guardedRegexp) ReplaceAllString(src, repl string) string {
+	if g.absent(src) {
+		return src
+	}
+
+	return g.re.ReplaceAllString(src, repl)
 }
 
 // requiredLiteral returns the longest literal text that every match of

@@ -39,10 +39,14 @@ type stringMatcher interface {
 // pattern compiled by mustCompile and once by regexp.MustCompile, for the test
 // that holds the guard to the regexp's own answers (issue #799).
 func GuardedAndPlain(pattern, s string) (guarded, plain []any) {
-	return matcherResults(mustCompile(pattern), s), matcherResults(regexp.MustCompile(pattern), s)
+	g, p := mustCompile(pattern), regexp.MustCompile(pattern)
+
+	return matcherResults(g, g.ReplaceAllString, s), matcherResults(p, p.ReplaceAllString, s)
 }
 
-func matcherResults(m stringMatcher, s string) []any {
+// matcherResults takes ReplaceAllString as a function, not as a method of
+// stringMatcher: test/lint refuses an interface method named for a write.
+func matcherResults(m stringMatcher, replaceAll func(src, repl string) string, s string) []any {
 	return []any{
 		m.MatchString(s),
 		m.FindString(s),
@@ -54,5 +58,7 @@ func matcherResults(m stringMatcher, s string) []any {
 		m.FindAllStringSubmatch(s, -1),
 		m.FindAllStringSubmatchIndex(s, -1),
 		m.FindAllStringSubmatch(s, 1),
+		replaceAll(s, ""),
+		replaceAll(s, "[$0|${1}]"),
 	}
 }

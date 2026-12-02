@@ -174,7 +174,10 @@
 // by the longest literal every match holds (requiredLiteral, read from the
 // parsed pattern), so a line or script that lacks it is passed over without
 // running the regexp: the same answers, several times faster under the race
-// detector (issue #799).
+// detector (issue #799). The guarded regexp holds its regexp in a named field,
+// so only its guarded methods can be called on it (issue #814).
+// ReleaseWorkflow's patterns stay plain: its regexp time is mostly
+// case-insensitive secrets patterns, which hold no literal to guard by.
 //
 // ReleasePleaseWorkflow and ReleasePleaseConfig hold the workflow that
 // proposes the next release, .github/workflows/release-please.yml, and the
