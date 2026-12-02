@@ -2960,7 +2960,12 @@ two model-free steps check the code it runs:
   pipeline under `pipefail` and so reaches the same runbook-step-10 line, never `set -e`'s bare exit.
   Its search for node's third global folder is the record step's, with `|| { echo "::error ...the
   upload action's tree could not be read: see runbook step 10"; exit 1; }` on its line, since the step
-  sets no ERR trap. What is checked: a file
+  sets no ERR trap. `check.AuditWorkflow` refuses, in this step, a path under `$RUNNER_TEMP` in
+  either spelling, the variable or its literal `/home/runner/work/_temp`, and, in this step and the
+  record step, a `set +` line (or `shopt -u`), which would turn off the `pipefail` the one pipe and
+  the `set -e` the ERR trap depend on, and any assignment of `libnode` but the pinned search, which
+  would empty the refusal's last clause; `test/architecture` holds the check's fixture's two steps to
+  the shipped workflow's, line by line, comments aside. What is checked: a file
   changed or removed, by its digest; an entry added, removed or retyped (a directory or a link in a
   file's place), by the sorted entry list; and no `node_modules` on the action's path or in node's
   global folders. What is not: the environment the action's node starts with (below), and anything node
@@ -3287,13 +3292,20 @@ input, so the token inherits exactly the App's grants of Decision 1, and holds n
 four, `contents`, `pull-requests`, `issues` and `security-events`, until the first full run failed on the
 last); the publish step alone holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
-**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 120 (its model step 90, around the preflight's 10-minute and
+**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 198 (120 until issue #836; its model step 90, around the preflight's 10-minute and
 the audit's 40-minute deadlines), publish 30; every step has its own `timeout-minutes`. *Amended
 2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
 the job's limit, not a step's, could end a step still within its own and skip every later step, the
 encrypt and the upload included. The model job's limit rises to 198, its steps' 193 plus the 5 minutes of
 set-up and post steps, and `check.AuditWorkflow` holds the model job to the checks job's rule: its steps'
 timeouts, with those 5 minutes, stay within the job's, so a step's own timeout always fires first.
+The steps' 193 and the 5 sit exactly at the job's 198 ("no more than"), with no slack: raising any
+step's `timeout-minutes` needs the job's limit raised in the same change. The publish job (30 minutes,
+its steps' timeouts adding up to 80) is not held to that rule yet: it is out of issue #836's scope and
+proposed as a follow-up. Until then the job's limit can end a publish step still within its own: the
+run fails on GitHub's cancellation instead of a step's runbook line, and the steps after it do not
+run, so whatever the cancelled step had not yet published stays unpublished; nothing is published
+that the steps before it did not check.
 
 **The Actions cache (residual risk).** Anything in the checks job runs as the runner's user and could read
 the Actions runtime token and save cache entries scoped to `main`, which every other workflow on `main`

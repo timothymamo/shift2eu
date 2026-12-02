@@ -771,9 +771,24 @@ var (
 	verifyTreeCond     = `if ! find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list`
 	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyTreeCond), verifyTreeCond,
 		"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10")
-	verifyTempFile = command(`\$\{?RUNNER_TEMP\b`,
-		`a path under ${RUNNER_TEMP} (such as actions.list.verify), want the tree listed through one pipe into /usr/bin/cmp -s -: the model session could have written a file there that the step then trusts (issue #836)`)
-	verifyLibNode = command(wholeLine(libNodeSearch+` || { echo "`+unreadableMsg+`"; exit 1; }`),
+	// The literal path is what $RUNNER_TEMP holds on GitHub-hosted runners, so
+	// a step that spells it out writes the same file the session could have
+	// written (issue #836).
+	verifyTempFile = command(`\$\{?RUNNER_TEMP\b|/home/runner/work/_temp\b`,
+		`a path under ${RUNNER_TEMP} or its literal /home/runner/work/_temp (such as actions.list.verify), want the tree listed through one pipe into /usr/bin/cmp -s -: the model session could have written a file there that the step then trusts (issue #836)`)
+	// Neither step turns a shell option off: the verify step's one pipe fails
+	// a tree it cannot read under pipefail alone, and the record step's ERR
+	// trap runs under set -e alone (issue #836).
+	shellOptionOff = command(`(?m)(?:^|[;&|({!]|[ \t])[ \t]*(?:set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]|shopt[ \t]+-[A-Za-z]*u)`,
+		`set + (or shopt -u), a shell option turned off after set -euo pipefail: the verify step's one pipe and the record step's ERR trap depend on pipefail and set -e (issue #836)`)
+	// Nothing reassigns libnode after the search: the node_modules refusal's
+	// last clause reads the search's result (issue #836).
+	libNodeReassigned = command(`(?:^|[^A-Za-z0-9_])libnode\+?=`+notPrefix(strings.TrimPrefix(libNodeSearch, `libnode=`)),
+		`a libnode assignment other than the pinned `+libNodeSearch+`: the node_modules refusal's last clause reads the search's result (issue #836)`)
+	libNodeBound = command(`(?:^|[^A-Za-z0-9_])(?:unset|read|declare|local|export|typeset|readonly|mapfile|readarray|for)[ \t][^\n;&|]*\blibnode\b|printf[ \t]+-v[ \t]+libnode\b|\$\{libnode:?[=?]`,
+		`a libnode bound by unset, read, declare, local, export, for, printf -v or ${libnode:=...}: the node_modules refusal's last clause reads the search's result alone (issue #836)`)
+	recordStepRefuses = []auditCommand{shellOptionOff, libNodeReassigned, libNodeBound}
+	verifyLibNode     = command(wholeLine(libNodeSearch+` || { echo "`+unreadableMsg+`"; exit 1; }`),
 		libNodeSearch+` || { echo "`+unreadableMsg+`"; exit 1; }, on a line of its own: the search for node's third global folder, $PREFIX/lib/node (externals/node*/lib/node), whose failure names the runbook step, since the step sets no ERR trap`)
 	verifyNoModules = recordNoModules
 	recordCovered   = failureBranch(
@@ -806,6 +821,29 @@ var (
 		`if ! .github/scripts/install-claude-code.sh "<dir>" "<package>" "<integrity>"`,
 		"::error title=Audit model::the Claude Code CLI did not install: see runbook step 11")
 )
+
+// notPrefix returns a pattern that matches, at its position, any text that
+// does not start with text: RE2 has no lookahead, so it is the alternatives
+// "the first byte differs, or it matches and the rest is notPrefix", ending
+// at the end of the input as well.
+func notPrefix(text string) string {
+	pattern := ""
+
+	for i := len(text) - 1; i >= 0; i-- {
+		c := regexp.QuoteMeta(text[i : i+1])
+		differs := `[^` + c + `]|\z`
+
+		if pattern == "" {
+			pattern = `(?:` + differs + `)`
+
+			continue
+		}
+
+		pattern = `(?:` + differs + `|` + c + pattern + `)`
+	}
+
+	return pattern
+}
 
 // failureBranch returns the command of a step's failure branch: the if whose
 // condition cond matches, up to its ; then, an echo of exactly the ::error
@@ -1087,6 +1125,7 @@ var auditJobs = []auditJob{
 					recordFd3, recordUnreadable, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
 					recordTree, recordTreeTrapped, recordTreeInstall, recordLibNode, recordNoModules, recordCovered,
 				},
+				refuses: recordStepRefuses,
 				order: []auditCommand{
 					recordFd3, recordUnreadable, recordDigestsTrapped, recordInstall,
 					recordTreeTrapped, recordTreeInstall, recordLibNode, recordNoModules, recordCovered,
@@ -1135,7 +1174,7 @@ var auditJobs = []auditJob{
 				name:    "Verify the upload action's digests",
 				env:     []auditRead{auditRootPath},
 				runs:    []auditCommand{verifyDigests, verifyTreeCompared, verifyLibNode, verifyNoModules},
-				refuses: []auditCommand{verifyTempFile},
+				refuses: append([]auditCommand{verifyTempFile}, recordStepRefuses...),
 				order:   []auditCommand{verifyDigests, verifyTreeCompared, verifyLibNode, verifyNoModules},
 			},
 			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},

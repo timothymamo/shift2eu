@@ -1333,7 +1333,9 @@ jobs:
     runs-on: ubuntu-24.04
     # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 193,
     # and with the job's 5 minutes of set-up and post steps they stay within its 198 (test/architecture
-    # holds the sum), so a step's own timeout always fires before the job's (issue #836).
+    # holds the sum), so a step's own timeout always fires before the job's (issue #836). The 193 + 5
+    # sit exactly at the 198 ("no more than"): raising any step's timeout needs this limit raised in the
+    # same change.
     timeout-minutes: 198
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
