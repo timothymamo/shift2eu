@@ -2061,6 +2061,77 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{"declares no repeat", loop},
 		},
 		{
+			// A << on the first line of a (( whose )) is on a later line is a shift: bash reads the (( as
+			// arithmetic over its lines, and the script writes no heredoc. The done below it is a done, so the
+			// loop holds the curl before it twice and the one after it once, 600 s over the step's 300 (issues
+			// #835, #814). A scan that reads the << as a heredoc reads the done as its body, keeps the loop open
+			// over both curls, and reports 800 s and a heredoc that never ends.
+			name:        "shift on the first line of a multi-line arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("15", "5", loop, "(( x = n << shift", "))", curl, "done", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// The same, with a later line that is exactly the word the false heredoc would take: that line ends
+			// it, so the false heredoc is not even reported as one never terminated, and the done it swallowed
+			// is still no done (issues #835, #814). The sum says which reading the scan took: the false heredoc
+			// keeps the loop open over both curls, 800 s, where the shift gives the loop's 400 s and the curl
+			// after it 200 s, and the row wants the 600 s.
+			name:        "shift on the first line of a multi-line arithmetic ends no heredoc at its word",
+			workflow:    workflowCurlFixture("15", "5", loop, "(( x = n << shift", "))", curl, "done", "shift", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// A shift by a number on the first line of a multi-line arithmetic opens no heredoc today either: a
+			// heredoc's bare word has to start with a letter or an underscore, so the "2" is no word of one. The
+			// loop's two passes and the curl after it are 600 s of the step's 300 (issues #835, #814), and the row
+			// pins that reading the arithmetic over its lines keeps them.
+			name:        "shift by a number on the first line of a multi-line arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("15", "5", loop, "echo $(( n << 2", "))", curl, "done", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// The same with a later line that is exactly the "2": it is no heredoc word, so the done below it is
+			// the loop's and the curls are 600 s of the step's 300 (issues #835, #814).
+			name:        "shift by a number on a multi-line arithmetic ends no heredoc at its word",
+			workflow:    workflowCurlFixture("15", "5", loop, "echo $(( n << 2", "))", curl, "done", "2", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// A case pattern's ")" inside a $( ... ) inside arithmetic closes no bracket of the arithmetic, so the
+			// ) after the esac is the arithmetic's close and the << after it is a shift: the script writes no
+			// heredoc, and the done below stands (issues #835, #814). A scan that counts that ")" against its
+			// bracket depth takes the << b for a heredoc, swallows the done as its body up to the "b" line, and
+			// keeps the loop open over both curls, 800 s where the row wants 600 s. Bash 5.3.9 misparses this
+			// line altogether (it reads the << b for a heredoc too), so the row pins the scan's reading of the
+			// arithmetic, not a script a shell runs today.
+			name:        "case pattern close inside a substitution is no arithmetic close",
+			workflow:    workflowCurlFixture("15", "5", loop, "(( $(case $x in a) echo 1;; esac) << b ))", "done", curl, "b", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// A << inside a $( ... ) inside arithmetic opens a real heredoc, whose body is data: the done written
+			// there closes no loop, so the loop holds the curl before it twice and the one after it once, 600 s
+			// over the step's 300 (issues #835, #814). The shape is the one bash reads: the arithmetic's )) sits on
+			// a line of its own, after the heredoc's word. This row passes today, where the arithmetic is not read
+			// over its lines and the << opens a heredoc anyway, and it pins that carrying the arithmetic does not
+			// turn that heredoc into a shift, whose dropped body would let the done close the loop (400 s).
+			name:        "heredoc inside a substitution inside arithmetic hides its done",
+			workflow:    workflowCurlFixture("15", "5", loop, "n=$(( $(cat <<END", "done", "END", ") + 1 ))", curl, "done", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
 			// A string left open at a line's end carries into the next line, so the done it holds is text and
 			// closes nothing: the loop stays open over the curl, whose two passes no declaration covers (issue
 			// #814). A scan that reads each line alone closes the loop at that done and counts the curl once.
