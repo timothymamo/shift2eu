@@ -2989,48 +2989,80 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 	}
 }
 
-// judgeRunCanary is the text the injected run error carries: a judge that appended err.Error() would print
-// it, and a run's error can quote the transcript, which stays private (ADR 0040).
+// judgeRunCanary is the text of an error a run returns that is no *Verdict, as a transcript's own byte
+// would be: a helper that handed err.Error() back would print it, and a run's error can quote the
+// transcript, which stays private (ADR 0040).
 const judgeRunCanary = "canary-in-the-judge-run-error"
 
-// TestJudgeFailsClosedOnARunErrorThatIsNoVerdict pins issue #813's item 2: Judge reads the run's error with
-// errors.As, so an error that is no *Verdict drops every finding it carries - and Judge then returns nil, a
-// run that failed read as one that passed. An error a later path of judgeRun returns is refused instead:
-// Judge returns a *Verdict carrying a fixed sentence, and never a byte of the error's text, which could
-// quote the transcript. The seam is JudgeWithRun, whose judgeRun variable judge.go must declare for test
-// builds alone; no transcript draws such an error today.
-func TestJudgeFailsClosedOnARunErrorThatIsNoVerdict(t *testing.T) {
-	// Not parallel: JudgeWithRun replaces judgeRun for the call's duration, and judgeRun is the package's.
-	thePlan := plan()
+// unjudged is the sentence the judgement gives a run it could not read: a constant of its own, so that no
+// byte of a transcript reaches a verdict through it.
+const unjudged = "the judgement could not read the run"
 
-	err := audit.JudgeWithRun(audit.Judgement{
-		Plan:       thePlan,
-		Nonce:      preflightNonce,
-		Token:      testToken,
-		Transcript: transcriptOf(thePlan, passingAnswers(thePlan, preflightNonce)),
-		Effects:    fakeEffects{},
-	}, func(audit.Judgement) error {
-		return fmt.Errorf("the judgement could not read the run: %s", judgeRunCanary)
-	})
+// nothingToJudge is the sentence Judge gives a plan with nothing to judge, the one *Verdict with problems
+// this test's table hands the helper.
+const nothingToJudge = "the preflight has no plan, nonce or effects to judge"
 
-	if err == nil {
-		t.Fatal("Judge() = nil, want a refusal: an error that is no *Verdict is a run the judgement could not read, never one that passed (issue #813, item 2)")
+// TestRunProblems pins issue #813's item 2 at the pure function Judge reads the run's error through:
+// errors.As drops every finding an error that is no *Verdict carries - and Judge then returned nil, a run
+// that failed read as one that passed - so the helper answers a run it cannot read with a fixed sentence,
+// and never with a byte of the error's text, which could quote the transcript. A *Verdict that names no
+// problem is no run that passed either: it reads as the same sentence. The seam is a function of the
+// error alone, so no test replaces a variable of the package, and this test runs in parallel.
+func TestRunProblems(t *testing.T) {
+	t.Parallel()
+
+	// judged is a *Verdict with problems of its own: Judge's refusal of a plan with nothing to judge.
+	judged := audit.Judge(audit.Judgement{})
+	if judged == nil {
+		t.Fatalf("Judge(audit.Judgement{}) = nil, want a *Verdict: a plan with nothing to judge is no run that passed")
 	}
 
 	var verdict *audit.Verdict
-	if !errors.As(err, &verdict) {
-		t.Errorf("Judge() = %v (%T), want a *Verdict: the judge fails closed on its own, whatever error the run returned", err, err)
+
+	if !errors.As(judged, &verdict) {
+		t.Fatalf("Judge(audit.Judgement{}) = %v (%T), want a *Verdict: the case below hands its problems to the helper", judged, judged)
 	}
 
-	if strings.Contains(err.Error(), judgeRunCanary) {
-		t.Errorf("Judge() error = %q, want nothing of the run's error text: it can quote the transcript, which stays private (ADR 0040)", err)
+	cases := []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{
+			name: "a run error that is no verdict",
+			err:  fmt.Errorf("a line the run could not read: %s", judgeRunCanary),
+			want: []string{unjudged},
+		},
+		{
+			name: "a verdict that names no problem",
+			err:  &audit.Verdict{},
+			want: []string{unjudged},
+		},
+		{
+			name: "no error at all",
+			err:  nil,
+			want: nil,
+		},
+		{
+			name: "a verdict with problems of its own",
+			err:  judged,
+			want: []string{nothingToJudge},
+		},
 	}
 
-	if strings.Contains(err.Error(), "preflight failed: ;") {
-		t.Errorf("Judge() error = %q, want a sentence of its own in place of the run's findings: a verdict of no problems reads as one the run passed", err)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	if !strings.Contains(err.Error(), "runbook step 10") {
-		t.Errorf("Judge() error = %q, want it to name runbook step 10, as every verdict does", err)
+			got := audit.RunProblems(tc.err)
+
+			if !slices.Equal(tc.want, got) {
+				t.Fatalf("RunProblems(%v) = %q, want %q: Judge appends exactly these to its verdict, so any other answer is a run that passed for one that did not (issue #813, item 2)", tc.err, got, tc.want)
+			}
+
+			if strings.Contains(strings.Join(got, "; "), judgeRunCanary) {
+				t.Errorf("RunProblems(%v) = %q, want nothing of the error's text: it can quote the transcript, which stays private (ADR 0040)", tc.err, got)
+			}
+		})
 	}
 }
