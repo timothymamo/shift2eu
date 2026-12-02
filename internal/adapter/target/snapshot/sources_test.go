@@ -188,13 +188,14 @@ func checkSnapshotSources(t *testing.T, catalogPath string) {
 		}
 	}
 
-	for _, violation := range priceCitationViolations(document, string(sources)) {
+	for _, violation := range citationViolations(document, string(sources)) {
 		t.Errorf("%s: %s", sourcesPath, violation)
 	}
 }
 
-// priceCitationViolations returns every way a snapshot's plans, prices, fixed
-// fees and plan billing cap are not cited in the SOURCES.md beside it: in each
+// citationViolations returns every way a snapshot's plans, prices, fixed
+// fees, plan billing cap, billed node count and minimum billed size are not
+// cited in the SOURCES.md beside it: in each
 // offering's own "### " subsection, every plan name appears exactly as the
 // catalog holds it and every price amount as Amount.String renders it, as a
 // Markdown code span, so a price in SOURCES.md and a price in catalog.json can be
@@ -202,8 +203,10 @@ func checkSnapshotSources(t *testing.T, catalogPath string) {
 // is cited the same way (ADR 0026). The most hours a month an offering bills one
 // instance of one of its plans for is cited as a code span too, as the number of
 // hours, so the cap behind a plan price is as traceable as the price (ADR 0029).
-// An offering with no plans, storage prices, fixed fees and no cap has nothing to
-// cite.
+// A node count is cited as each of its bounds, and a minimum billed size as the
+// fewest GiB it bills, as every other snapshot fact is (ADR 0055). An offering
+// with no plans, storage prices, fixed fees, no cap and neither billing fact has
+// nothing to cite.
 //
 // It is a pure function so the rule can be pinned on an invented priced document:
 // the invented document pins the rule independently of the embedded snapshots'
@@ -211,7 +214,7 @@ func checkSnapshotSources(t *testing.T, catalogPath string) {
 // section, an offering without a section and a section naming no offering are
 // checkSnapshotSources's own findings, reported there, so this function yields
 // nothing for them.
-func priceCitationViolations(doc snapshot.Document, sources string) []string {
+func citationViolations(doc snapshot.Document, sources string) []string {
 	offerings, ok := section(strings.Split(sources, "\n"), offeringsHeading)
 	if !ok {
 		return nil
@@ -267,6 +270,36 @@ func priceCitationViolations(doc snapshot.Document, sources string) []string {
 				violations = append(violations, fmt.Sprintf(
 					"offering %s: plan billing cap %s has no code span in its section, so the cap is untraceable",
 					text.Quote(offering.Name), text.Quote(hours)))
+			}
+		}
+
+		// A node count is cited as each bound, and a minimum billed size as the
+		// fewest GiB, so a reader can find the sentence that states the number the
+		// estimate bills (ADR 0055).
+		if offering.NodeCount != (catalog.NodeCount{}) {
+			bounds := []int64{offering.NodeCount.Min}
+			if offering.NodeCount.Max != offering.NodeCount.Min {
+				bounds = append(bounds, offering.NodeCount.Max)
+			}
+
+			for _, bound := range bounds {
+				value := strconv.FormatInt(bound, 10)
+
+				if _, ok := spans[value]; !ok {
+					violations = append(violations, fmt.Sprintf(
+						"offering %s: node count %s has no code span in its section, so the count is untraceable",
+						text.Quote(offering.Name), text.Quote(value)))
+				}
+			}
+		}
+
+		if offering.MinimumStorageGiB > 0 {
+			minimum := strconv.FormatInt(offering.MinimumStorageGiB, 10)
+
+			if _, ok := spans[minimum]; !ok {
+				violations = append(violations, fmt.Sprintf(
+					"offering %s: minimum billed size %s has no code span in its section, so the minimum is untraceable",
+					text.Quote(offering.Name), text.Quote(minimum)))
 			}
 		}
 	}
@@ -589,10 +622,146 @@ func TestPriceCitations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := priceCitationViolations(document, tc.sources)
+			got := citationViolations(document, tc.sources)
 
 			if len(got) != len(tc.want) {
-				t.Fatalf("priceCitationViolations() returned %d violations %q, want %d",
+				t.Fatalf("citationViolations() returned %d violations %q, want %d",
+					len(got), got, len(tc.want))
+			}
+
+			for i, want := range tc.want {
+				if !strings.Contains(got[i], want) {
+					t.Errorf("violation %d = %q, want it to name %s", i, got[i], text.Quote(want))
+				}
+			}
+		})
+	}
+}
+
+// sourcesCountedDocument is a version 2 snapshot with two offerings that state
+// the two optional billing facts ADR 0055 adds: a cache that bills two to three
+// nodes, and a file share that bills at least 250 GiB. Every name and amount is
+// invented, so the rule that both are cited in the SOURCES.md can be pinned on a
+// document whose data cannot change under it.
+const sourcesCountedDocument = `{
+  "schemaVersion": 2,
+  "target": "Example Cloud",
+  "sourceURL": "https://www.example.com/pricing/",
+  "retrievedOn": "2026-12-02",
+  "regions": ["xx-par"],
+  "defaultRegion": "xx-par",
+  "offerings": [
+    {
+      "name": "Example Cache",
+      "categories": ["cache.redis"],
+      "capabilities": ["node-high-availability"],
+      "regions": ["xx-par"],
+      "plans": [
+        {
+          "name": "CACHE-M",
+          "vcpus": 2,
+          "memoryGiB": 4,
+          "storageGiB": 0,
+          "prices": [{ "amount": 8, "currency": "EUR", "regions": ["xx-par"] }]
+        }
+      ],
+      "storagePrices": [],
+      "nodeCount": { "min": 2, "max": 3 }
+    },
+    {
+      "name": "Example Files",
+      "categories": ["storage.file"],
+      "capabilities": [],
+      "regions": ["xx-par"],
+      "plans": [],
+      "storagePrices": [{ "amount": 0.15, "currency": "EUR", "regions": ["xx-par"] }],
+      "minimumStorageGiB": 250
+    }
+  ]
+}`
+
+// inventedCountedSources returns a SOURCES.md for sourcesCountedDocument: one
+// "### <offering>" section per offering, each linking the page it comes from and
+// citing the spans it is given as code spans of their own.
+func inventedCountedSources(cache, files []string) string {
+	lines := []string{"# Sources", "", offeringsHeading, ""}
+
+	for _, section := range []struct {
+		name  string
+		spans []string
+	}{
+		{"Example Cache", cache},
+		{"Example Files", files},
+	} {
+		lines = append(lines, "### "+section.name, "",
+			"The offering comes from https://www.example.com/pricing/.", "")
+
+		for _, span := range section.spans {
+			lines = append(lines, "Cited: `"+span+"`.")
+		}
+
+		lines = append(lines, "")
+	}
+
+	return strings.Join(append(lines, licencesHeading, "", "MIT."), "\n")
+}
+
+// TestBillingFactCitations pins the two billing facts ADR 0055 adds to the
+// code-span rule: an offering's nodeCount is cited in its section as each of its
+// bounds, and its minimumStorageGiB as the fewest GiB it bills, as a plan's cap is
+// cited as the hours it bills for. An uncited count or minimum leaves the number
+// the estimate prices a resource at untraceable to the page that states it.
+func TestBillingFactCitations(t *testing.T) {
+	t.Parallel()
+
+	document, err := snapshot.Parse([]byte(sourcesCountedDocument))
+	if err != nil {
+		t.Fatalf("Parse() of the invented counted document returned unexpected error: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		cache []string
+		files []string
+		// want holds what one violation must say, one entry per violation the
+		// rule must report. An empty list pins that the sections cite what they
+		// must.
+		want []string
+	}{
+		{
+			name:  "every count and minimum cited",
+			cache: []string{"CACHE-M", "8.00", "2", "3"},
+			files: []string{"0.15", "250"},
+		},
+		{
+			name:  "node count with no code span",
+			cache: []string{"CACHE-M", "8.00"},
+			files: []string{"0.15", "250"},
+			want: []string{
+				`offering "Example Cache": node count "2" has no code span in its section`,
+				`offering "Example Cache": node count "3" has no code span in its section`,
+			},
+		},
+		{
+			// A fixed count has one bound, so a section that cites it once is
+			// enough, and one bound is all it can lack.
+			name:  "minimum billed size with no code span",
+			cache: []string{"CACHE-M", "8.00", "2", "3"},
+			files: []string{"0.15"},
+			want: []string{
+				`offering "Example Files": minimum billed size "250" has no code span in its section`,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := citationViolations(document, inventedCountedSources(tc.cache, tc.files))
+
+			if len(got) != len(tc.want) {
+				t.Fatalf("citationViolations() returned %d violations %q, want %d",
 					len(got), got, len(tc.want))
 			}
 

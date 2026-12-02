@@ -1,6 +1,24 @@
 package pdfreport
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/timothymamo/shift2eu/internal/domain/assessment"
+)
+
+// EstimateCellWords is estimateCellSegs, for the tests: the text of a verdict's
+// Monthly estimate cell, in the report's own words, so a test can pin the billed
+// count and billed size wording of ADR 0055 without laying out a document.
+func EstimateCellWords(size int, v assessment.Verdict) string {
+	var b strings.Builder
+
+	for _, s := range estimateCellSegs(size, v) {
+		b.WriteString(s.text)
+	}
+
+	return b.String()
+}
 
 // The escaper and the literal string form are unexported: only the writer uses
 // them, and no reporter port opens them. The black-box tests reach them through

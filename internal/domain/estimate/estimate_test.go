@@ -3013,8 +3013,9 @@ func minimumStorageOffering(name string, c taxonomy.Category, minimum int64, amo
 // resource's count clamped to the offering's bounds; the estimate records the
 // billed count and the offering's count only when they differ from the
 // resource's; and the plan is chosen among the tied offerings that run the
-// resource's count, by plan price × billed count. A count above a maximum is
-// priced at the maximum, never marked a worse fit.
+// resource's count, by plan price × billed count, or, when none of them runs it,
+// the one that runs the most nodes. A count above a maximum is priced at the
+// maximum, never marked a worse fit.
 func TestForBilledCount(t *testing.T) {
 	t.Parallel()
 
@@ -3255,21 +3256,24 @@ func TestForBilledCount(t *testing.T) {
 			},
 		},
 		{
-			// No tier runs eight nodes, so every tier is considered again and
-			// the cheapest bill wins: the base tier bills one node.
-			name:      "no tier runs the count, so the cheapest bill wins",
+			// No tier runs eight nodes, so both are considered again and the tier
+			// that runs the most nodes wins: the cluster bills its maximum of six,
+			// since a tier that must drop nodes is preferred to one that drops
+			// more of them.
+			name:      "a count no tier runs is billed at the maximum of the tier that runs the most nodes",
 			resource:  cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(8)}, nil),
 			offerings: []catalog.Offering{standalone(), cluster()},
 			want: estimate.Estimate{
-				Region:       testutil.PricedDefaultRegion,
-				Estimated:    true,
-				Offering:     "Example Cache",
-				Plan:         pricedPlan("CACHE-XS", 4, 8000, 0, 1000100),
-				Monthly:      estimate.FromAmount(1000100),
-				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(1000100)},
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Cache Cluster",
+				// 6 nodes, the cluster's maximum, at 73.2433 a node.
+				Plan:         pricedPlan("CACHE-XS", 4, 8000, 0, 732433),
+				Monthly:      estimate.FromAmount(4394598),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(4394598)},
 				HoursAssumed: true,
-				BilledCount:  1,
-				NodeCount:    catalog.NodeCount{Min: 1, Max: 1},
+				BilledCount:  6,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 6},
 			},
 		},
 		{

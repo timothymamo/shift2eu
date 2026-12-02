@@ -1103,11 +1103,14 @@ func TestBillingCapEstimateThroughEmbeddedCatalog(t *testing.T) {
 // snapshot the adapter embeds: *Managed Valkey* bills exactly one node and
 // *Managed Valkey Multi-node* bills two to three, so the estimate prices the plan
 // at the resource's count clamped to those bounds, and chooses the tier that runs
-// the resource's count. A one-node 4 GiB cache is the 1-node tier's `1x2xCPU-4GB`
+// the resource's count, or, when neither runs it, the tier that runs the most
+// nodes. A one-node 4 GiB cache is the 1-node tier's `1x2xCPU-4GB`
 // at 91.25, which the multi-node tier's per-node 86.1806 can no longer undercut --
 // decision D6 of PRD #552 milestone 7 priced it there, 5.6% low, and ADR 0055
-// answers it -- and a three-node one is three times the multi-node per-node
-// price. The domain rule and the snapshot data are pinned apart, in
+// answers it -- a three-node one is three times the multi-node per-node
+// price, and a four-node one is billed the multi-node tier's maximum of three,
+// not the one node the 1-node tier would pretend to run. The domain rule and the
+// snapshot data are pinned apart, in
 // internal/domain/estimate and TestCatalogNodeCountsAndMinimumStorage; this joins
 // the two through the real embedded catalog, mapped and estimated the way an
 // assessment does it.
@@ -1176,16 +1179,17 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantAmount:    perNodeAmount * 3,
 		},
 		{
-			// Neither tier runs four nodes, so every tier is considered again and
-			// the cheapest bill wins: the 1-node tier bills one node.
-			name:            "a count no tier runs is billed at the cheapest tier's count",
+			// Neither tier runs four nodes, so the tier that runs the most nodes
+			// wins and bills its maximum of three: 3 × 86.1806 = 258.5418, not the
+			// 1-node tier's 91.25 for a service that runs a third of the nodes.
+			name:            "a count no tier runs is billed at the maximum of the tier that runs the most nodes",
 			count:           4,
-			wantOffering:    managedValkeyName,
-			wantPlan:        singleNodePlan,
-			wantPlanPrice:   singleNodePrice,
-			wantAmount:      singleNodePrice,
-			wantBilledCount: 1,
-			wantNodeCount:   catalog.NodeCount{Min: 1, Max: 1},
+			wantOffering:    valkeyMultiNodeName,
+			wantPlan:        multiNodePlan,
+			wantPlanPrice:   perNodeAmount,
+			wantAmount:      perNodeAmount * 3,
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 3},
 		},
 	}
 
