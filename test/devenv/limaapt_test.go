@@ -1947,7 +1947,9 @@ func aptFailureExitsWith(branch, name string) bool {
 // TestAPTDownloadWrapperAndFailureBranch pins what the checks of TestLimaProvisioningBoundsTheInstallDownload read from
 // an `apt-get install` line: the words of the download stop at its `||`, the kill-after of the `timeout` in front of
 // them, and the branch after it the message and the status a timed-out download leaves. The template does not spell
-// that form yet, so these rows keep the readers from misreading it when it does (issue #819 V1 and V2).
+// that form yet, so these rows keep the readers from misreading it when it does (issue #819 V1 and V2). The branch
+// names the ubuntuMirror param and the mirror the sources file itself names, never ${PARAM_ubuntuMirror}: only the
+// mirror step may read that param, so the one-script rule of issue #498 keeps it out of the download's message.
 func TestAPTDownloadWrapperAndFailureBranch(t *testing.T) {
 	t.Parallel()
 
@@ -1962,14 +1964,14 @@ func TestAPTDownloadWrapperAndFailureBranch(t *testing.T) {
 	}{
 		{
 			name: "the-form-issue-819-asks-for",
-			line: `timeout --kill-after=15 180 apt-get install -y --no-install-recommends --download-only ${pkgs} || { rc=$?; echo >&2 "issue #819: the 180-second download bound ran out on ${PARAM_ubuntuMirror}"; exit "${rc}"; }`,
+			line: `timeout --kill-after=15 180 apt-get install -y --no-install-recommends --download-only ${pkgs} || { rc=$?; echo >&2 "issue #819: the 180-second download bound ran out (exit ${rc}); it fetched from the ubuntuMirror param's mirror, $(grep -h '^URIs:' /etc/apt/sources.list.d/ubuntu.sources | tr '\n' ' ')"; exit "${rc}"; }`,
 
 			wantSeconds: aptInstallDownloadTimeoutSeconds, wantKillAfter: aptInstallDownloadKillAfterSeconds,
 			wantBranch: true, wantStatus: "rc", wantExits: true,
 		},
 		{
 			name: "the-k-spelling-of-the-kill-after",
-			line: `timeout -k 15 180 apt-get install -y --download-only ${pkgs} || { rc=$?; echo >&2 "ran out on ${PARAM_ubuntuMirror}"; exit "${rc}"; }`,
+			line: `timeout -k 15 180 apt-get install -y --download-only ${pkgs} || { rc=$?; echo >&2 "ran out on the ubuntuMirror param's mirror"; exit "${rc}"; }`,
 
 			wantSeconds: aptInstallDownloadTimeoutSeconds, wantKillAfter: aptInstallDownloadKillAfterSeconds,
 			wantBranch: true, wantStatus: "rc", wantExits: true,
@@ -2131,8 +2133,8 @@ func TestLimaProvisioningBoundsTheInstallDownload(t *testing.T) {
 		branch := aptDownloadFailureBranch(line)
 
 		if branch == "" {
-			t.Errorf("%s's download, at %s, is followed by no `||` branch, so a download that runs out of its bound ends the step with timeout's status alone: cloud-init-output.log then says neither that it was the download, nor its %d-second bound, nor which mirror the ubuntuMirror param named. Follow it with `|| { rc=$?; echo >&2 \"...the %d-second download bound of issue #819...${%s}\"; exit \"${rc}\"; }` (issue #819 V2)",
-				limaTemplateRepoPath, place, aptInstallDownloadTimeoutSeconds, aptInstallDownloadTimeoutSeconds, ubuntuMirrorEnv)
+			t.Errorf("%s's download, at %s, is followed by no `||` branch, so a download that runs out of its bound ends the step with timeout's status alone: cloud-init-output.log then says neither that it was the download, nor its %d-second bound, nor which mirror the ubuntuMirror param named. Follow it with `|| { rc=$?; echo >&2 \"...the %d-second download bound of issue #819 (exit ${rc})...the ubuntuMirror param's mirror, $(grep -h '^URIs:' %s | tr '\\n' ' ')...\"; exit \"${rc}\"; }`: name the ubuntuMirror param and the mirror the sources file itself names, not ${%s}, because the mirror step is the one script that may read that param - Lima refuses a param no script names, and a second reader would break the one-script rule of issue #498 - so this step has only that file to say which mirror it fetched from (issues #498 and #819 V2)",
+				limaTemplateRepoPath, place, aptInstallDownloadTimeoutSeconds, aptInstallDownloadTimeoutSeconds, ubuntuSourcesPath, ubuntuMirrorEnv)
 
 			return
 		}
@@ -2148,7 +2150,7 @@ func TestLimaProvisioningBoundsTheInstallDownload(t *testing.T) {
 		}
 
 		if !strings.Contains(branch, ubuntuMirrorParam) {
-			t.Errorf("%s's download failure branch, at %s, names no %s param (`%s`): the maintainer's first question after a timed-out download is which mirror it fetched from, and ${%s} is the only answer the step has (issue #819 V2)",
+			t.Errorf("%s's download failure branch, at %s, names no %s param (`%s`): the maintainer's first question after a timed-out download is which mirror it fetched from, so the branch names the param the maintainer picks the mirror with, and prints the mirror the sources file holds - the one this step actually fetched from. It cannot print ${%s} itself: the mirror step is the one script that may read that param (the one-script rule of issue #498), so the sources file is this step's only witness (issues #498 and #819 V2)",
 				limaTemplateRepoPath, place, ubuntuMirrorParam, branch, ubuntuMirrorEnv)
 		}
 
