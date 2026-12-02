@@ -1,6 +1,7 @@
 package architecture_test
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -9,27 +10,26 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
-// TestWorkflowsRunningAGoScannerDisableTheGoCache pins issue #627's item 3, which the maintainer adopted:
-// every actions/setup-go step of a workflow that runs a Go security scanner sets cache: false, because a
-// mutable Go build cache must not feed govulncheck or gosec (gosec runs inside golangci-lint, one of its
-// linters). It is releasecache_test.go's check for the release workflow, whose steps already turn the cache
-// off, held here for the workflows that scan, and its reader is the same one: stepsUsing hands the check
-// every setup-go step of the document, whichever style the step is written in.
+// TestEveryWorkflowTurnsTheGoCacheOff pins issue #627's item 3, which the maintainer adopted: every step of
+// every workflow under .github/workflows that uses actions/setup-go sets cache: false, the input that turns
+// its module and build cache off, and every step that uses golangci/golangci-lint-action sets its own,
+// skip-cache: true. A mutable Go build cache must not feed govulncheck or gosec (gosec runs inside
+// golangci-lint, one of its linters): the scan of a resource reads the objects a build put there, so an
+// entry one run leaves is a finding another run misses.
 //
-// A workflow runs a Go security scanner when a line of it that is not a comment names one of goScannerWords
-// (govulncheck, gosec, or golangci-lint, the linter the workflow runs as the binary or as
-// golangci/golangci-lint-action) or runs a make target of goScannerMakeTargets: make lint (golangci-lint,
-// with gosec among its linters), make vuln (govulncheck) or make check (lint, test, vuln and infra-check,
-// Makefile). make cover, make test, make test-e2e and make infra-check run no scanner and name none, and
-// only a whole make argument counts, so make infra-check is no make check.
+// The rule is held over every workflow, not over the ones that name a scanner, because the Actions cache
+// is shared by every workflow on a ref: setup-go's cache key names only the runner's OS and go.sum, so an
+// entry any workflow saves is one any scan restores. A detector of the workflows that scan therefore left
+// the route issue #627 closes open from beside the scan, and it read some scans as none at all: a make
+// target that starts depending on lint or vuln, a script, an argument in quotes, a composite action, a
+// local reusable workflow and a make line continued with a backslash all named a scanner it did not see.
+// Every workflow writes the same cache, so every workflow is held.
 //
-// The rule is held over the whole workflow, not over its scanning job alone, and issue #627's three steps
-// say why: security.yml's setup-go steps sit in its govulncheck job and its CodeQL job, which analyses the
-// Go code it builds, while ci.yml's is the Test job's, which runs no scanner of its own. setup-go's cache key
-// names only the runner's OS and go.sum, so a step in any job of the workflow saves the entry the scanning
-// job restores, and a step that kept the cache would leave the route issue #627 closes open from beside the
-// scan. A workflow that runs no Go security scanner is held to nothing: its cache feeds no scan.
-func TestWorkflowsRunningAGoScannerDisableTheGoCache(t *testing.T) {
+// The reader is releasecache_test.go's, whose check states the same rule for the release workflow: goCacheGaps
+// reports every step of the two actions that does not turn its cache off, stepsUsing hands the backstop the
+// steps it recognised, and cacheOffInputs names each action's input and its value. The check here is the
+// same read over every workflow the repository has.
+func TestEveryWorkflowTurnsTheGoCacheOff(t *testing.T) {
 	t.Parallel()
 
 	root := repositoryRoot(t)
@@ -43,24 +43,33 @@ func TestWorkflowsRunningAGoScannerDisableTheGoCache(t *testing.T) {
 		t.Fatal("no workflow under .github/workflows, so this test would hold no workflow to the rule")
 	}
 
-	// A detector that stopped reading a workflow would pass that workflow and hold nothing in it, so the
-	// workflows that run a Go security scanner today are named: ci.yml's lint-target job runs golangci-lint,
-	// security.yml runs govulncheck and CodeQL, and the audit's checks job runs govulncheck (issue #627). A
-	// workflow that starts scanning later is held from the day it lands.
+	// A listing that read only one spelling, or stopped reading the directory, would pass every check below
+	// on nothing: ci.yml runs the test and lint gates and security.yml runs govulncheck and CodeQL (issue
+	// #627), and both are workflows GitHub runs.
 	for _, path := range []string{
 		".github/workflows/ci.yml",
 		".github/workflows/security.yml",
-		".github/workflows/scheduled-security-audit.yml",
 	} {
-		if !runsGoSecurityScanner(readRepositoryFile(t, path)) {
-			t.Errorf("%s runs a Go security scanner, but runsGoSecurityScanner read none: every check below would hold nothing in it", path)
+		if !slices.Contains(paths, path) {
+			t.Errorf("%s is a workflow the rule holds, but workflowPaths listed %v: a check over the workflows it did read holds nothing in this one", path, paths)
 		}
 	}
 
 	for _, path := range paths {
 		src := readRepositoryFile(t, path)
 
-		gaps := goScannerCacheGaps(src)
+		// A step the reader does not recognise is a step no cache check reads, so it would keep whatever
+		// cache it keeps unseen by every error below: each mention of an action's repository in the file
+		// must be a step the reader hands the check. The count is quote-insensitive, so a uses: value an
+		// editor put in quotes names a step just the same, and the reader is what fails a style it cannot
+		// read rather than the file.
+		for _, action := range slices.Sorted(maps.Keys(cacheOffInputs)) {
+			if named, read := strings.Count(string(src), action+"@"), len(stepsUsing(src, action)); read != named {
+				t.Errorf("%s names %s@ %d times, but the reader recognised %d steps of it, want the same number: a step the reader does not recognise is a step no cache check reads", path, action, named, read)
+			}
+		}
+
+		gaps := goCacheGaps(src)
 
 		if len(gaps) == 0 {
 			continue
@@ -74,32 +83,42 @@ func TestWorkflowsRunningAGoScannerDisableTheGoCache(t *testing.T) {
 		for _, gap := range gaps {
 			id, name := workflowJobAt(jobs, gap.line)
 
-			t.Errorf("%s:%d: the %s step of job %s needs with: cache: false, and turns no cache off: a mutable Go build cache must not feed the govulncheck or gosec run of this workflow (gosec runs inside golangci-lint), and setup-go's cache key names only the runner's OS and go.sum, so an entry any job of the workflow saves is one the scan restores (issue #627)",
-				path, gap.line, gap.action, jobLabel(id, name))
+			input := cacheOffInputs[gap.action]
+
+			t.Errorf("%s:%d: the %s step of job %s sets no with: %s, so it turns no cache off: a mutable Go build cache must not feed a govulncheck or gosec run (gosec runs inside golangci-lint), and the Actions cache is shared by every workflow on a ref, so an entry any workflow saves is one the scan restores (issue #627, ADR 0040)",
+				path, gap.line, gap.action, jobLabel(id, name), input.key+": "+input.value)
 		}
 	}
 }
 
-// TestGoScannerCacheGaps pins the read the check above is stated in: a workflow that runs a Go security
-// scanner and cannot name cache: false for the runner's setup-go step is reported at the line of the step's
-// dash, and one that names it is not, whichever job of the workflow runs the scan. A workflow that runs no
-// scanner requires nothing, a comment naming gosec requires nothing, and a setup-go step's cache is turned
-// off by cache: false directly under its with: and by nothing else: cache: true, a step with no with: at all,
-// and a cache: key under env: all leave the cache on. Every step of a scanning workflow is held, so a step in
-// a job that runs no scanner is reported just the same.
-func TestGoScannerCacheGaps(t *testing.T) {
+// TestWorkflowGoCacheGaps pins the read the check above is stated in, over both actions it names and in the
+// styles the workflows are written in: a step of actions/setup-go or of golangci/golangci-lint-action is
+// reported at the line of its dash when it does not set its own action's cache-off input, and not when it
+// does. setup-go's input is cache: false and the lint action's is skip-cache: true: neither step's cache is
+// turned off by the other action's word, by a cache: key outside the step's with:, or by nothing at all, and
+// a step's with: is read in the block style and in the flow style alike.
+//
+// setup-go's input is read through @actions/core's getBooleanInput, which accepts False and FALSE as false
+// too: the test asks for the exact false, which errs on the safe side, a step that wrote FALSE failing this
+// check rather than passing it with a cache the check read as on.
+func TestWorkflowGoCacheGaps(t *testing.T) {
 	t.Parallel()
 
 	const (
-		// pin is the action's repository pin alone, for the uses: value an editor quoted.
+		// pin is the action's repository pin alone, for the uses: value an editor quoted and for the flow
+		// style, where a trailing comment after the release would end the mapping at the #.
 		pin = "@0123456789abcdef0123456789abcdef01234567"
 		// pinned is the form every action in the workflows has: a repository, a commit and the release it is,
 		// as a trailing comment.
 		pinned = pin + " # v0.0.0"
 		// setup is the step the rule is about, with its pin and its Go version and no cache line.
 		setup = "      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n"
-		// lint is the step that runs golangci-lint, and so gosec, in a job of its own.
+		// setupOff is the same step with its cache turned off.
+		setupOff = "      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          cache: false\n"
+		// lint is the step that runs golangci-lint, and so gosec, with its version and no skip-cache line.
 		lint = "      - uses: golangci/golangci-lint-action" + pinned + "\n        with:\n          version: v0.0.0\n"
+		// lintOff is the same step with its cache turned off.
+		lintOff = "      - uses: golangci/golangci-lint-action" + pinned + "\n        with:\n          version: v0.0.0\n          skip-cache: true\n"
 	)
 
 	tests := []struct {
@@ -108,121 +127,86 @@ func TestGoScannerCacheGaps(t *testing.T) {
 		want     []goCacheGap
 	}{
 		{
-			// The one scanner the workflow names is a govulncheck run, and the setup-go step that builds what
-			// it scans keeps the cache: the step is a gap.
-			name: "a govulncheck job's setup-go step without cache",
-			workflow: "jobs:\n  govulncheck:\n    steps:\n" + setup +
-				"      - name: govulncheck\n        run: govulncheck ./...\n",
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
-		},
-		{
-			name: "a govulncheck job's setup-go step with cache: false",
-			workflow: "jobs:\n  govulncheck:\n    steps:\n" +
-				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          cache: false\n" +
-				"      - name: govulncheck\n        run: govulncheck ./...\n",
-		},
-		{
-			// gosec is one of golangci-lint's linters, and make lint runs golangci-lint: the make target names
-			// a scanner the workflow never spells out.
-			name: "a make lint step's setup-go step without cache",
-			workflow: "jobs:\n  lint:\n    steps:\n" + setup +
-				"      - name: Lint\n        run: make lint\n",
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
-		},
-		{
-			// make check runs make lint and make vuln (Makefile): the workflow scans for both, and the step
-			// keeps the cache.
-			name: "a make check step's setup-go step without cache",
-			workflow: "jobs:\n  check:\n    steps:\n" + setup +
-				"      - name: Everything CI gates on\n        run: make check\n",
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
-		},
-		{
-			name: "a make vuln step's setup-go step without cache",
-			workflow: "jobs:\n  vuln:\n    steps:\n" + setup +
-				"      - name: Vulnerabilities\n        run: make vuln\n",
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
-		},
-		{
-			// A run: line may name gosec itself, the binary golangci-lint runs.
-			name: "a gosec step's setup-go step without cache",
-			workflow: "jobs:\n  gosec:\n    steps:\n" + setup +
-				"      - name: gosec\n        run: gosec ./...\n",
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
-		},
-		{
-			// The lint action is golangci-lint: a workflow that runs it runs gosec inside it.
-			name:     "a lint action step's setup-go step without cache",
-			workflow: "jobs:\n  lint:\n    steps:\n" + setup + lint,
-			want:     []goCacheGap{{line: 4, action: "actions/setup-go"}},
-		},
-		{
-			// ci.yml's own shape, the step issue #627 names: the scan runs in a job of its own, and the step
-			// in the testing job still saved the entry the lint job restores.
-			name: "a setup-go step in another job of a scanning workflow",
-			workflow: "jobs:\n  lint-target:\n    steps:\n" +
-				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          cache: false\n" + lint +
-				"  test:\n    steps:\n" + setup +
-				"      - name: Unit tests\n        run: make cover\n",
-			want: []goCacheGap{{line: 13, action: "actions/setup-go"}},
-		},
-		{
-			// No line of the workflow names a scanner: make cover runs go test alone, and the cache the step
-			// keeps feeds no scan, so nothing is required of it.
-			name: "a job without scanners, its setup-go step without cache",
-			workflow: "jobs:\n  test:\n    steps:\n" + setup +
-				"      - name: Unit tests\n        run: make cover\n",
-		},
-		{
-			// make infra-check checks the OpenTofu configuration offline and runs no scanner: its target is
-			// spelt infra-check, and one make argument is read whole, so it is no make check.
-			name: "a make infra-check step's setup-go step without cache",
-			workflow: "jobs:\n  test:\n    steps:\n" + setup +
-				"      - name: OpenTofu configuration, offline\n        run: make infra-check\n",
-		},
-		{
-			// A comment is not a line the workflow runs: naming gosec in one scans nothing.
-			name: "a comment naming gosec",
-			workflow: "jobs:\n  test:\n    steps:\n" + setup +
-				"      # gosec runs inside golangci-lint, in lint-target\n",
-		},
-		{
-			// A shell comment inside a run: script is no more run than a YAML one.
-			name: "a shell comment naming govulncheck",
-			workflow: "jobs:\n  test:\n    steps:\n" + setup +
-				"      - name: Unit tests\n        run: |\n          # govulncheck runs in security.yml\n          make cover\n",
+			name:     "a setup-go step without cache",
+			workflow: "jobs:\n  test:\n    steps:\n" + setup,
+			want:     []goCacheGap{{line: 4, action: goSetupAction}},
 		},
 		{
 			name: "a setup-go step with cache: true",
-			workflow: "jobs:\n  govulncheck:\n    steps:\n" +
-				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          cache: true\n" +
-				"      - name: govulncheck\n        run: govulncheck ./...\n",
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+			workflow: "jobs:\n  test:\n    steps:\n" +
+				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          cache: true\n",
+			want: []goCacheGap{{line: 4, action: goSetupAction}},
+		},
+		{
+			name:     "a setup-go step with cache: false",
+			workflow: "jobs:\n  test:\n    steps:\n" + setupOff,
+		},
+		{
+			// The value of the input is a scalar like any other, and a quoted one is the same word: a reader
+			// that only knew the bare form would report a step that turns its cache off.
+			name: "a setup-go step with cache: 'false'",
+			workflow: "jobs:\n  test:\n    steps:\n" +
+				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          cache: 'false'\n",
+		},
+		{
+			name: "a setup-go step with cache: \"false\"",
+			workflow: "jobs:\n  test:\n    steps:\n" +
+				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          cache: \"false\"\n",
 		},
 		{
 			// A step's env: holds its environment, not its inputs: cache: false there turns nothing off.
 			name: "a setup-go step with cache: false under env:",
-			workflow: "jobs:\n  govulncheck:\n    steps:\n" +
-				"      - uses: actions/setup-go" + pinned + "\n        env:\n          cache: false\n" +
-				"      - name: govulncheck\n        run: govulncheck ./...\n",
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+			workflow: "jobs:\n  test:\n    steps:\n" +
+				"      - uses: actions/setup-go" + pinned + "\n        env:\n          cache: false\n",
+			want: []goCacheGap{{line: 4, action: goSetupAction}},
 		},
 		{
 			name:     "a flow-style setup-go step without cache",
-			workflow: "jobs:\n  govulncheck:\n    steps:\n      - {uses: actions/setup-go" + pin + ", with: {go-version-file: go.mod}}\n",
-			want:     []goCacheGap{{line: 4, action: "actions/setup-go"}},
+			workflow: "jobs:\n  test:\n    steps:\n      - {uses: actions/setup-go" + pin + ", with: {go-version-file: go.mod}}\n",
+			want:     []goCacheGap{{line: 4, action: goSetupAction}},
 		},
 		{
 			name:     "a flow-style setup-go step with cache: false",
-			workflow: "jobs:\n  govulncheck:\n    steps:\n      - {uses: actions/setup-go" + pin + ", with: {go-version-file: go.mod, cache: false}}\n",
+			workflow: "jobs:\n  test:\n    steps:\n      - {uses: actions/setup-go" + pin + ", with: {go-version-file: go.mod, cache: false}}\n",
 		},
 		{
-			// The lint action's skip-cache is its own input: a setup-go step beside it still restores the Go
-			// cache, so the workflow's scan reads what the step saved.
-			name: "a setup-go step with skip-cache: true only, beside the lint action",
+			// skip-cache is the lint action's input, not setup-go's: a step that sets only that has the Go
+			// cache on.
+			name: "a setup-go step with skip-cache: true only",
+			workflow: "jobs:\n  test:\n    steps:\n" +
+				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          skip-cache: true\n",
+			want: []goCacheGap{{line: 4, action: goSetupAction}},
+		},
+		{
+			name:     "a golangci-lint step without skip-cache",
+			workflow: "jobs:\n  lint:\n    steps:\n" + lint,
+			want:     []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
+		},
+		{
+			name:     "a golangci-lint step with skip-cache: true",
+			workflow: "jobs:\n  lint:\n    steps:\n" + lintOff,
+		},
+		{
+			// The lint action has no cache input: cache: false is a word its inputs do not know, and the
+			// action's cache stays on.
+			name: "a golangci-lint step with cache: false only",
 			workflow: "jobs:\n  lint:\n    steps:\n" +
-				"      - uses: actions/setup-go" + pinned + "\n        with:\n          go-version-file: go.mod\n          skip-cache: true\n" + lint,
-			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+				"      - uses: golangci/golangci-lint-action" + pinned + "\n        with:\n          version: v0.0.0\n          cache: false\n",
+			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
+		},
+		{
+			// The shape ci.yml has: the job that lints and the job that tests, each with its own step, and
+			// both are reported in the order they run when neither turns its cache off.
+			name:     "both actions in one workflow, neither cache off",
+			workflow: "jobs:\n  lint-target:\n    steps:\n" + setup + "  test:\n    steps:\n" + lint,
+			want: []goCacheGap{
+				{line: 4, action: goSetupAction},
+				{line: 9, action: "golangci/golangci-lint-action"},
+			},
+		},
+		{
+			name:     "both actions in one workflow, both caches off",
+			workflow: "jobs:\n  lint-target:\n    steps:\n" + setupOff + "  test:\n    steps:\n" + lintOff,
 		},
 	}
 
@@ -232,115 +216,11 @@ func TestGoScannerCacheGaps(t *testing.T) {
 
 			// A gap is a value with no unexported state: two are the same step when they name the same line
 			// and action, which is what the reader is pinned on.
-			if diff := cmp.Diff(tc.want, goScannerCacheGaps([]byte(tc.workflow)), cmpopts.EquateComparable(goCacheGap{})); diff != "" {
-				t.Errorf("goScannerCacheGaps() mismatch (-want +got):\n%s\n%q", diff, tc.workflow)
+			if diff := cmp.Diff(tc.want, goCacheGaps([]byte(tc.workflow)), cmpopts.EquateComparable(goCacheGap{})); diff != "" {
+				t.Errorf("goCacheGaps() mismatch (-want +got):\n%s\n%q", diff, tc.workflow)
 			}
 		})
 	}
-}
-
-// goScannerWords are the words a line outside a comment names when the workflow runs a Go security scanner:
-// govulncheck, gosec, and golangci-lint, the linter gosec runs in, whether the line names the binary or the
-// action that installs it. They are substrings, so a line that names one of them inside a path or a quoted
-// version counts: "go install golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" scans as much as
-// "govulncheck ./..." fixes nothing.
-var goScannerWords = []string{"govulncheck", "gosec", "golangci-lint"}
-
-// goScannerMakeTargets are the make targets that run one of goScannerWords, read from the Makefile: lint runs
-// golangci-lint, with gosec among its linters; vuln runs govulncheck; check runs lint and vuln. test, cover
-// and test-e2e run go test alone, and infra-check runs dev/infra-check.sh, which scans nothing.
-var goScannerMakeTargets = []string{"lint", "vuln", "check"}
-
-// runsGoSecurityScanner reports whether the workflow runs a Go security scanner: whether any line of it,
-// outside a YAML or shell comment, names one of goScannerWords or runs one of goScannerMakeTargets as a whole
-// make argument. A make target counts only where make is an argument of the line too, and only spelt whole,
-// so make infra-check is no make check, and a line of a run: script is read as the script it is.
-func runsGoSecurityScanner(workflow []byte) bool {
-	for _, raw := range strings.Split(string(workflow), "\n") {
-		line := strings.TrimSpace(stripComment(raw))
-
-		if line == "" {
-			continue
-		}
-
-		for _, word := range goScannerWords {
-			if strings.Contains(line, word) {
-				return true
-			}
-		}
-
-		if runsScannerMakeTarget(line) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// runsScannerMakeTarget reports whether line runs one of goScannerMakeTargets: whether one of its whole
-// arguments is make and a later one is a target, so that its own path or another target's name is no
-// scanner.
-func runsScannerMakeTarget(line string) bool {
-	fields := strings.Fields(line)
-
-	for i, field := range fields {
-		if field != "make" {
-			continue
-		}
-
-		for _, target := range fields[i+1:] {
-			if slices.Contains(goScannerMakeTargets, target) {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-// stripComment returns line with a trailing YAML or shell comment removed: everything from the first # that
-// starts the line or follows a blank. A # inside a word, as in ${x#y} or a URL's fragment, starts no comment
-// and stays, and a # inside a quoted scalar is read as one, which only ever keeps a comment's words, never
-// drops a line's own.
-func stripComment(line string) string {
-	for i := 1; i < len(line); i++ {
-		if line[i] != '#' {
-			continue
-		}
-
-		if line[i-1] == ' ' || line[i-1] == '\t' {
-			return line[:i]
-		}
-	}
-
-	if strings.HasPrefix(line, "#") {
-		return ""
-	}
-
-	return line
-}
-
-// goScannerCacheGaps returns, in the order they run, the steps of the workflow that use actions/setup-go and
-// do not set cache: false directly under their with:, when the workflow runs a Go security scanner: every
-// step of it, whichever job the step is in. A workflow that runs no scanner has no gaps, and neither has a
-// step whose cache: false sits under with: as setup-go's input, quoted or bare: a value other than false, a
-// skip-cache: line, a cache: key under env: and a missing with: alike leave the step in the result.
-func goScannerCacheGaps(workflow []byte) []goCacheGap {
-	if !runsGoSecurityScanner(workflow) {
-		return nil
-	}
-
-	input := cacheOffInputs[goSetupAction]
-
-	var gaps []goCacheGap
-
-	for _, s := range stepsUsing(workflow, goSetupAction) {
-		if value, set := s.with[input.key]; !set || value != input.value {
-			gaps = append(gaps, goCacheGap{line: s.line, action: s.action})
-		}
-	}
-
-	return gaps
 }
 
 // workflowJobAt returns the id of the job whose block holds line of the document, and the name: the job
