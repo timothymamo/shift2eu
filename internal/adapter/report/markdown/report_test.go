@@ -2472,3 +2472,132 @@ func linesWithPrefix(tb testing.TB, out []byte, prefix string) []string {
 
 	return found
 }
+
+// billedAssessment is an assessment with one estimated resource whose size the
+// test gives and whose estimate the test then sets the billing fields on (ADR
+// 0055). Its monthly amount is an invented 40.88 EUR plan price, as
+// storageNoteAssessment's is.
+func billedAssessment(size *inventory.Size, set func(*estimate.Estimate)) assessment.Assessment {
+	monthly := estimate.FromAmount(408800)
+	e := planEstimate(monthly, "")
+	set(e)
+
+	// planEstimate models a resource that gives no count, as a compute.vm one
+	// does not have to; this assessment's resource gives the size the test sets, so
+	// only a resource priced by plan counts as assuming one.
+	e.CountAssumed = size.Count == nil && size.StorageGiB == nil
+
+	resource := estimateResource("resource-example", "")
+	resource.Category = taxonomy.CacheRedis
+	resource.Size = size
+
+	return assessment.Assessment{
+		Target:         reportTarget,
+		Snapshot:       testutil.PricedSnapshot(),
+		Source:         sourceName,
+		EstimateRegion: testutil.PricedDefaultRegion,
+		Summary:        assessment.Summary{Direct: 1, Total: 1},
+		Verdicts: []assessment.Verdict{{
+			Resource:     resource,
+			Fit:          mapping.Direct,
+			BestOffering: "Example Cache",
+			Estimate:     e,
+		}},
+		Total: &estimate.Total{Monthly: monthly, Estimated: 1, Resources: 1},
+	}
+}
+
+// TestReportEstimateBilledSizes pins the words a Monthly estimate cell adds when
+// the target bills a different node count or size than the resource has (ADR
+// 0055): the billed count, then the offering's node count and the resource's own
+// when the target drops nodes, or the billed GiB. The note follows the count the
+// report assumed and comes before the hours note; one node and one estimate
+// without a billing rule say so in the singular and say nothing at all.
+func TestReportEstimateBilledSizes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		size *inventory.Size
+		set  func(*estimate.Estimate)
+		want string
+	}{
+		{
+			name: "an offering that runs exactly two nodes",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 2}
+			},
+			want: "€40.88 (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed)",
+		},
+		{
+			name: "an offering that bills at least three nodes",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 3, catalog.NodeCount{Min: 3, Max: 7}
+			},
+			want: "€40.88 (billed at 3 nodes: the offering's minimum) (730 hours assumed)",
+		},
+		{
+			// The target runs two nodes and the resource has three, so the
+			// cell says which of the two numbers the offering's is.
+			name: "an offering billed at its maximum, with the resource's three",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(3)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 2}
+			},
+			want: "€40.88 (billed at 2 nodes: the offering's maximum; the resource has 3) (730 hours assumed)",
+		},
+		{
+			name: "a maximum of one node is singular",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(2)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 1, catalog.NodeCount{Min: 1, Max: 1}
+			},
+			want: "€40.88 (billed at 1 node: the offering's maximum; the resource has 2) (730 hours assumed)",
+		},
+		{
+			name: "a minimum billed size",
+			size: &inventory.Size{StorageGiB: sized(50)},
+			set: func(e *estimate.Estimate) {
+				e.BilledStorageGiB = 250
+				e.HoursAssumed = false
+				e.Plan = nil
+				e.Breakdown = estimate.Breakdown{Storage: e.Monthly}
+			},
+			want: "€40.88 (billed at 250 GiB: the offering's minimum)",
+		},
+		{
+			// The billed count follows the count the report had to assume.
+			name: "the billed count follows the assumed count",
+			size: &inventory.Size{MemoryGiB: sized(8)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 2}
+			},
+			want: "€40.88 (count assumed 1) (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed)",
+		},
+		{
+			name: "no billing rule leaves the cell as it was",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+			set:  func(*estimate.Estimate) {},
+			want: "€40.88 (730 hours assumed)",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			out := render(t, billedAssessment(test.size, test.set), analysis.ReportMeta{InventoryName: inventoryFileName})
+
+			cells := tableRow(t, out, "`resource-example`")
+			if len(cells) != 9 {
+				t.Fatalf("the resource row has %d cells, want 9: %q", len(cells), cells)
+			}
+
+			if got := cells[6]; got != test.want {
+				t.Errorf("Monthly estimate cell = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

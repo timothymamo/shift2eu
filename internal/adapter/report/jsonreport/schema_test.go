@@ -1264,6 +1264,42 @@ func TestSchemaV3NamesTheNeverPricedReasonAndTheOptionalVCPUs(t *testing.T) {
 	}
 }
 
+// TestSchemaV3BilledCountAndStorage pins the two optional keys ADR 0055 adds to
+// $defs/resourceEstimate in both version 3 schema files: billedCount and
+// billedStorageGiB, each an integer of at least 1, and neither of them required,
+// because an estimate without a billing rule writes neither. The frozen version 1
+// and version 2 files keep their own bytes (TestFrozenSchemaFilesAreUnchanged).
+func TestSchemaV3BilledCountAndStorage(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"assessment-v3.schema.json", "comparison-v3.schema.json"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := readSchema(t, filepath.Join("schema", name))
+			estimate := schemaAt(t, s, "/$defs/resourceEstimate")
+
+			for _, key := range []string{"billedCount", "billedStorageGiB"} {
+				field := schemaAt(t, s, "/$defs/resourceEstimate/properties/"+key)
+
+				if diff := cmp.Diff([]string{"integer"}, field.types); diff != "" {
+					t.Errorf("$defs/resourceEstimate.%s types mismatch (-want +got):\n%s", key, diff)
+				}
+
+				if field.minimum == nil || *field.minimum != 1 {
+					t.Errorf("$defs/resourceEstimate.%s minimum = %v, want 1: a target bills at least one node and one GiB",
+						key, field.minimum)
+				}
+
+				if slices.Contains(estimate.required, key) {
+					t.Errorf("$defs/resourceEstimate.required lists %s, want the key optional: an estimate without a billing rule writes neither",
+						key)
+				}
+			}
+		})
+	}
+}
+
 // TestSchemaV3MarksGlobalOfferings pins the two keys schemaVersion 3 declares
 // beside bestOffering and ties (PRD #581, The region model, Reports):
 // bestOfferingGlobal is a boolean and globalTies an array of strings, each

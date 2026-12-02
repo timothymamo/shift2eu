@@ -2289,3 +2289,239 @@ func hasNoStoragePriceMarker(body []string) bool {
 
 	return false
 }
+
+// TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
+// Valkey and MongoDB tier bills one service at. OVHcloud's SOURCES.md cites each
+// figure, and no other offering of the snapshot states either key (it records no
+// minimum billed size at all), so a refresh that adds one is caught here before
+// it changes an estimate.
+func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]catalog.NodeCount{
+		"Databases for Valkey":                 {Min: 1, Max: 1},
+		"Databases for Valkey Multi-node":      {Min: 2, Max: 2},
+		"Databases for Valkey Multi-node 3-AZ": {Min: 2, Max: 2},
+		"Managed MongoDB":                      {Min: 3, Max: 3},
+		"Managed MongoDB 3-AZ":                 {Min: 3, Max: 3},
+		"Managed MongoDB Advanced":             {Min: 3, Max: 7},
+		"Managed MongoDB Advanced 3-AZ":        {Min: 3, Max: 7},
+	}
+
+	offerings := catalogOf(t).Offerings()
+
+	seen := make(map[string]bool, len(want))
+
+	for _, o := range offerings {
+		count, counted := want[o.Name]
+
+		if !counted {
+			if o.NodeCount != (catalog.NodeCount{}) {
+				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other OVHcloud offering, and its counts beyond these are a follow-up issue",
+					text.Quote(o.Name), o.NodeCount)
+			}
+		} else {
+			seen[o.Name] = true
+
+			if o.NodeCount != count {
+				t.Errorf("offering %s has NodeCount %+v, want %+v", text.Quote(o.Name), o.NodeCount, count)
+			}
+		}
+
+		if o.MinimumStorageGiB != 0 {
+			t.Errorf("offering %s has MinimumStorageGiB %d, want 0: ADR 0055 records no minimum billed size for an OVHcloud offering",
+				text.Quote(o.Name), o.MinimumStorageGiB)
+		}
+	}
+
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("the catalog has no offering called %s, want one: ADR 0055 records a node count for it",
+				text.Quote(name))
+		}
+	}
+}
+
+// TestNodeCountEstimateThroughEmbeddedCatalog pins ADR 0055's node counts on the
+// snapshot the adapter embeds: a Valkey Production service runs exactly two nodes
+// and every MongoDB tier at least three, so a one-node cache or a one-instance
+// cluster is priced at what OVHcloud bills, not at a fraction of it. The domain
+// rule and the snapshot data are pinned apart, in internal/domain/estimate and
+// TestCatalogNodeCountsAndMinimumStorage; this joins the two through the real
+// embedded catalog, mapped and estimated the way an assessment does it.
+func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	tests := []struct {
+		name            string
+		category        taxonomy.Category
+		capabilities    []taxonomy.Capability
+		vcpus           float64
+		memoryGiB       float64
+		storageGiB      *float64
+		count           *int
+		wantOffering    string
+		wantPlan        string
+		wantMonthly     string
+		wantExact       string
+		wantBilledCount int64
+		wantNodeCount   catalog.NodeCount
+		wantPlanPart    string
+		wantStoragePart string
+	}{
+		{
+			// A cache with node-high-availability fits only the multi-node tiers,
+			// and both run exactly two nodes: 2 × 107.748 = 215.496.
+			name:            "a one-node cache with node-high-availability is billed two nodes",
+			category:        taxonomy.CacheRedis,
+			capabilities:    []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			memoryGiB:       8,
+			count:           countInt(1),
+			wantOffering:    "Databases for Valkey Multi-node",
+			wantPlan:        "Production B3-8",
+			wantMonthly:     "215.50",
+			wantExact:       "26937/125",
+			wantBilledCount: 2,
+			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 2},
+			wantPlanPart:    "26937/125",
+		},
+		{
+			// A three-node cache cannot be run by the 2-node tier, which bills
+			// its two nodes anyway: the estimate says the target drops a replica.
+			name:            "a three-node cache is billed the two nodes the tier runs",
+			category:        taxonomy.CacheRedis,
+			capabilities:    []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			memoryGiB:       8,
+			count:           countInt(3),
+			wantOffering:    "Databases for Valkey Multi-node",
+			wantPlan:        "Production B3-8",
+			wantMonthly:     "215.50",
+			wantExact:       "26937/125",
+			wantBilledCount: 2,
+			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 2},
+			wantPlanPart:    "26937/125",
+		},
+		{
+			// A cache that needs no capability fits the 1-node Discovery tier,
+			// which bills the one node it has: 107.748, as before ADR 0055.
+			name:         "a one-node cache without node-high-availability keeps the 1-node tier",
+			category:     taxonomy.CacheRedis,
+			memoryGiB:    8,
+			count:        countInt(1),
+			wantOffering: "Databases for Valkey",
+			wantPlan:     "Discovery B3-8",
+			wantMonthly:  "107.75",
+			wantExact:    "26937/250",
+			wantPlanPart: "26937/250",
+		},
+		{
+			// Every MongoDB tier runs at least three nodes: 3 × 81.322 = 243.966
+			// of plan, plus the 60 GiB above the 40 the plan includes, priced once
+			// at 0.657 EUR a GiB = 39.42.
+			name:            "a one-instance MongoDB cluster is billed three nodes",
+			category:        taxonomy.DatabaseMongoDB,
+			vcpus:           2,
+			memoryGiB:       8,
+			storageGiB:      number(100),
+			count:           countInt(1),
+			wantOffering:    "Managed MongoDB",
+			wantPlan:        "Production B3-8",
+			wantMonthly:     "283.39",
+			wantExact:       "141693/500",
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 3},
+			wantPlanPart:    "121983/500",
+			wantStoragePart: "1971/50",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The resource is a source hyperscaler's service: the estimate is
+			// through the target's catalog, so only the category, the size and the
+			// capabilities matter.
+			r := inventory.Resource{
+				ID:           "res-example",
+				RawType:      "AWS::Example::Service",
+				Category:     tc.category,
+				Region:       "eu-west-1",
+				Capabilities: tc.capabilities,
+				Size: &inventory.Size{
+					VCPUs:      maybe(tc.vcpus),
+					MemoryGiB:  number(tc.memoryGiB),
+					StorageGiB: tc.storageGiB,
+					Count:      tc.count,
+				},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote(tc.wantOffering))
+			}
+
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s", got.Plan, text.Quote(tc.wantPlan))
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if want := tc.wantExact; got.Monthly.Exact() != want {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), want)
+			}
+
+			if want := tc.wantPlanPart; got.Breakdown.Plan.Exact() != want {
+				t.Errorf("For() Breakdown.Plan.Exact() = %q, want %q", got.Breakdown.Plan.Exact(), want)
+			}
+
+			if want := tc.wantStoragePart; got.Breakdown.Storage.Exact() != want {
+				t.Errorf("For() Breakdown.Storage.Exact() = %q, want %q", got.Breakdown.Storage.Exact(), want)
+			}
+
+			if !got.Breakdown.FixedFee.IsZero() {
+				t.Errorf("For() Breakdown.FixedFee = %s, want 0: the offering charges no fixed monthly fee",
+					got.Breakdown.FixedFee)
+			}
+
+			if got.BilledCount != tc.wantBilledCount {
+				t.Errorf("For() BilledCount = %d, want %d", got.BilledCount, tc.wantBilledCount)
+			}
+
+			if got.NodeCount != tc.wantNodeCount {
+				t.Errorf("For() NodeCount = %+v, want %+v", got.NodeCount, tc.wantNodeCount)
+			}
+		})
+	}
+}
+
+// maybe returns v as a pointer when v is not 0, and nil when it is: an unset
+// inventory number is absent, never 0.
+func maybe(v float64) *float64 {
+	if v == 0 {
+		return nil
+	}
+
+	return number(v)
+}
+
+// countInt returns v as a count pointer.
+func countInt(v int) *int {
+	return &v
+}

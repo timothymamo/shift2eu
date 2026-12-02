@@ -2748,3 +2748,229 @@ func TestCatalogHonoursCancelledContext(t *testing.T) {
 		}
 	}
 }
+
+// TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
+// Redis and MongoDB tier bills one service at. Scaleway's SOURCES.md cites each
+// figure, and no other offering of the snapshot states either key (it records no
+// minimum billed size at all), so a refresh that adds one is caught here before
+// it changes an estimate.
+func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]catalog.NodeCount{
+		"Managed Database for Redis":         {Min: 1, Max: 1},
+		"Managed Database for Redis Cluster": {Min: 3, Max: 6},
+		"Managed MongoDB":                    {Min: 1, Max: 1},
+		"Managed MongoDB Replica Set":        {Min: 3, Max: 3},
+	}
+
+	offerings := catalogOf(t).Offerings()
+
+	seen := make(map[string]bool, len(want))
+
+	for _, o := range offerings {
+		count, counted := want[o.Name]
+
+		if !counted {
+			if o.NodeCount != (catalog.NodeCount{}) {
+				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other Scaleway offering, and its counts beyond these are a follow-up issue",
+					text.Quote(o.Name), o.NodeCount)
+			}
+		} else {
+			seen[o.Name] = true
+
+			if o.NodeCount != count {
+				t.Errorf("offering %s has NodeCount %+v, want %+v", text.Quote(o.Name), o.NodeCount, count)
+			}
+		}
+
+		if o.MinimumStorageGiB != 0 {
+			t.Errorf("offering %s has MinimumStorageGiB %d, want 0: ADR 0055 records no minimum billed size for a Scaleway offering",
+				text.Quote(o.Name), o.MinimumStorageGiB)
+		}
+	}
+
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("the catalog has no offering called %s, want one: ADR 0055 records a node count for it",
+				text.Quote(name))
+		}
+	}
+}
+
+// TestNodeCountEstimateThroughEmbeddedCatalog pins ADR 0055's node counts on the
+// snapshot the adapter embeds, and answers issue #558's tie: the Standalone Redis
+// and Managed MongoDB tiers bill one node, the Cluster and Replica Set tiers three
+// to six and three, so a cache without sharding or a 1-instance MongoDB cluster
+// can no longer be priced at a multi-node tier's per-node average. The domain rule
+// and the snapshot data are pinned apart, in internal/domain/estimate and
+// TestCatalogNodeCountsAndMinimumStorage; this joins the two through the real
+// embedded catalog, mapped and estimated the way an assessment does it.
+func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	tests := []struct {
+		name            string
+		category        taxonomy.Category
+		capabilities    []taxonomy.Capability
+		vcpus           float64
+		memoryGiB       float64
+		storageGiB      *float64
+		count           *int
+		wantOffering    string
+		wantPlan        string
+		wantMonthly     string
+		wantExact       string
+		wantBilledCount int64
+		wantNodeCount   catalog.NodeCount
+		wantPlanPart    string
+		wantStoragePart string
+	}{
+		{
+			// The 6 GiB cache fits both tiers, and the one-node tier is what a
+			// one-node cache can buy: 100.01, not the Cluster's 73.2433 a node.
+			name:         "a one-node 6 GiB cache is priced at the Standalone tier",
+			category:     taxonomy.CacheRedis,
+			memoryGiB:    6,
+			count:        countOf(1),
+			wantOffering: "Managed Database for Redis",
+			wantPlan:     "RED1-XS",
+			wantMonthly:  "100.01",
+			wantExact:    "10001/100",
+			wantPlanPart: "10001/100",
+		},
+		{
+			// The Standalone tier cannot run two nodes, so only the Cluster is
+			// considered, and it bills its minimum of three.
+			name:            "a two-node 6 GiB cache is billed the Cluster's minimum of three",
+			category:        taxonomy.CacheRedis,
+			memoryGiB:       6,
+			count:           countOf(2),
+			wantOffering:    "Managed Database for Redis Cluster",
+			wantPlan:        "RED1-XS",
+			wantMonthly:     "219.73",
+			wantExact:       "2197299/10000",
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 6},
+			wantPlanPart:    "2197299/10000",
+		},
+		{
+			// The 1-instance MongoDB cluster fits both tiers, and the 1-node tier
+			// is what it can buy: 127.823 of plan, plus 100 GiB of data at 0.0993.
+			name:            "a one-instance MongoDB cluster is priced at the 1-node tier",
+			category:        taxonomy.DatabaseMongoDB,
+			vcpus:           2,
+			memoryGiB:       8,
+			storageGiB:      number(100),
+			count:           countOf(1),
+			wantOffering:    "Managed MongoDB",
+			wantPlan:        "MGDB-PRO2-XXS",
+			wantMonthly:     "137.75",
+			wantExact:       "137753/1000",
+			wantPlanPart:    "127823/1000",
+			wantStoragePart: "993/100",
+		},
+		{
+			// A replicated MongoDB cluster fits only the Replica Set tier, which
+			// bills three nodes: 3 × 87.8677 of plan, plus the data once.
+			name:            "a replicated MongoDB cluster is billed three nodes",
+			category:        taxonomy.DatabaseMongoDB,
+			capabilities:    []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			vcpus:           2,
+			memoryGiB:       8,
+			storageGiB:      number(100),
+			count:           countOf(2),
+			wantOffering:    "Managed MongoDB Replica Set",
+			wantPlan:        "MGDB-PRO2-XXS",
+			wantMonthly:     "273.53",
+			wantExact:       "2735331/10000",
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 3},
+			wantPlanPart:    "2636031/10000",
+			wantStoragePart: "993/100",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := inventory.Resource{
+				ID:           "res-example",
+				RawType:      "AWS::Example::Service",
+				Category:     tc.category,
+				Region:       "eu-west-1",
+				Capabilities: tc.capabilities,
+				Size: &inventory.Size{
+					VCPUs:      vcpusOrNil(tc.vcpus),
+					MemoryGiB:  number(tc.memoryGiB),
+					StorageGiB: tc.storageGiB,
+					Count:      tc.count,
+				},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s: the tier that runs the resource's count, chosen by its billed price",
+					text.Quote(got.Offering), text.Quote(tc.wantOffering))
+			}
+
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s", got.Plan, text.Quote(tc.wantPlan))
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if want := tc.wantExact; got.Monthly.Exact() != want {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), want)
+			}
+
+			if want := tc.wantPlanPart; got.Breakdown.Plan.Exact() != want {
+				t.Errorf("For() Breakdown.Plan.Exact() = %q, want %q", got.Breakdown.Plan.Exact(), want)
+			}
+
+			if want := tc.wantStoragePart; got.Breakdown.Storage.Exact() != want {
+				t.Errorf("For() Breakdown.Storage.Exact() = %q, want %q", got.Breakdown.Storage.Exact(), want)
+			}
+
+			if !got.Breakdown.FixedFee.IsZero() {
+				t.Errorf("For() Breakdown.FixedFee = %s, want 0: the offering charges no fixed monthly fee",
+					got.Breakdown.FixedFee)
+			}
+
+			if got.BilledCount != tc.wantBilledCount {
+				t.Errorf("For() BilledCount = %d, want %d", got.BilledCount, tc.wantBilledCount)
+			}
+
+			if got.NodeCount != tc.wantNodeCount {
+				t.Errorf("For() NodeCount = %+v, want %+v", got.NodeCount, tc.wantNodeCount)
+			}
+		})
+	}
+}
+
+// vcpusOrNil returns v as a pointer when v is not 0, and nil when it is: an unset
+// inventory number is absent, never 0.
+func vcpusOrNil(v float64) *float64 {
+	if v == 0 {
+		return nil
+	}
+
+	return number(v)
+}
