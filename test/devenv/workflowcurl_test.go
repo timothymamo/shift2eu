@@ -2470,6 +2470,16 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			loops:       declared,
 			budgetCheck: true,
 		},
+		{
+			// The # on the arithmetic's second line starts no comment in bash, which reads it as arithmetic's own
+			// text; the scan cuts the line's code there and cannot tell where the arithmetic, open on the line,
+			// closes, so it reports rather than reads on (issue #835). A scan that reads the rest of the line as
+			// arithmetic closes it at the )), finds nothing to report, and would pass over a shape it cannot read.
+			name:        "comment inside an arithmetic open on its line is reported",
+			workflow:    workflowCurlFixture("10", "30", "(( x = 1 +", "2 #)) || true", "+ 3 ))"),
+			budgetCheck: true,
+			want:        []string{"a # inside an arithmetic (( ... )) still open on this line reads to these checks as a comment"},
+		},
 	}
 
 	for _, tc := range tests {
