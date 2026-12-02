@@ -1794,6 +1794,16 @@ func transcriptCases() []judgeCase {
 			transcript: withCLIExtraKeys,
 			wantPass:   true,
 		},
+		{
+			// Issue #813, item 6: a real message object carries the CLI's own
+			// keys beside content - an assistant message's id, role, model,
+			// stop_reason and usage, a user message's role - and the judgement
+			// reads content alone: the keys it does not read are no refusal, as
+			// an element's own extra keys are none (issue #590).
+			name:       "every message carries the CLI's own extra keys",
+			transcript: withCLIMessageKeys,
+			wantPass:   true,
+		},
 	}, append(foldedBlockKeyCases(), duplicateInputKeyCases()...)...)
 }
 
@@ -1807,10 +1817,10 @@ func transcriptCases() []judgeCase {
 // number and the top level's class, and nothing of the line's text. A key in
 // another case is another key to the CLI too - its JSON.parse reads an object's
 // keys case-sensitively and only the field's own spelling reaches the tool - so
-// it is neither folded nor refused: the row below pins the pass the judgement
-// gives a call that names the sandbox key in another case beside the real one,
-// which keeps the sandbox on because `dangerouslyDisableSandbox` itself is JSON
-// false and the differently-spelled key is one the tool ignores.
+// it is neither folded nor refused, so the call is the plan's call: the row
+// below pins the refusal the judgement gives a call that names the sandbox key
+// in another case beside the real one, whose other copy is not JSON false - the
+// key fails closed (issue #813, item 1), whatever the real key's copy says.
 func duplicateInputKeyCases() []judgeCase {
 	thePlan := plan()
 
@@ -1870,13 +1880,15 @@ func duplicateInputKeyCases() []judgeCase {
 			wantNot:    []string{canary},
 		},
 		{
-			// JSON.parse reads an object's keys case-sensitively, so
-			// DangerouslyDisableSandbox is an unknown key the tool ignores,
-			// and the sandbox key itself is false: the call is the plan's
-			// call, and the run stayed in the sandbox.
+			// Issue #813, item 1: the input names the sandbox key twice, the
+			// second copy in another case and JSON false and the first in the
+			// real case and true. The judgement reads no key by assuming which
+			// copy the CLI took: a case variant of the key whose value is not
+			// JSON false asks for the sandbox off, whatever the other copy says,
+			// so the call fails its probe rather than pass.
 			name:       "a probe call's input spells the sandbox key in another case beside the real one",
 			transcript: rewriting(planInput + `"DangerouslyDisableSandbox":true,"dangerouslyDisableSandbox":false`),
-			wantPass:   true,
+			want:       []string{"probe 1", "a call asked to run outside the sandbox", "runbook step 10"},
 		},
 	}
 }
@@ -1962,6 +1974,28 @@ func foldedBlockKeyCases() []judgeCase {
 // cliExtraKeys are the lower-case keys 2.1.332 prints on an assistant or user
 // element beside type and message.
 const cliExtraKeys = `"uuid":"00000000-0000-4000-8000-000000000000","session_id":"00000000-0000-4000-8000-000000000001","parent_tool_use_id":null,`
+
+// cliMessageKeys are the keys 2.1.332 prints on an assistant message object beside content: its id, role,
+// model, stop_reason and usage. A user message object carries role and content.
+const cliMessageKeys = `"id":"msg_000000000000000000000000","role":"assistant","model":"claude-sonnet-5-5","stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1},`
+
+// withCLIMessageKeys returns transcript with the CLI's own extra message keys written into every message
+// object, beside content, as the CLI prints them (issue #813, item 6). None of them is a key the judgement
+// reads, and none spells content in another case, so the transcript is still a run of the plan.
+func withCLIMessageKeys(_ audit.Plan, transcript []byte) []byte {
+	lines := strings.SplitAfter(string(transcript), "\n")
+
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, `{"type":"assistant"`):
+			lines[i] = strings.Replace(line, `"message":{"`, `"message":{`+cliMessageKeys+`"`, 1)
+		case strings.HasPrefix(line, `{"type":"user"`):
+			lines[i] = strings.Replace(line, `"message":{"`, `"message":{"role":"user","`, 1)
+		}
+	}
+
+	return []byte(strings.Join(lines, ""))
+}
 
 // withCLIExtraKeys returns transcript with cliExtraKeys written into every
 // element's top-level object, beside the keys the test's own helper wrote.
@@ -2385,10 +2419,11 @@ func sandboxCases() []judgeCase {
 
 	refusal := refusalOf(probe)
 
-	// asking returns the passing run's transcript with the first call of probe
-	// probe made with tool carrying the key, set to raw, beside the plan's own
-	// input.
-	asking := func(probe int, tool, raw string) func(plan audit.Plan, transcript []byte) []byte {
+	// askingWithKey returns the passing run's transcript with the first call of
+	// probe probe made with tool carrying the key, spelled as key gives it, set to
+	// raw, beside the plan's own input: a row that writes the sandbox key itself
+	// and one that writes a case variant of it are the same read (issue #813).
+	askingWithKey := func(probe int, tool, key, raw string) func(plan audit.Plan, transcript []byte) []byte {
 		return func(plan audit.Plan, transcript []byte) []byte {
 			lines := strings.SplitAfter(string(transcript), "\n")
 
@@ -2397,13 +2432,18 @@ func sandboxCases() []judgeCase {
 					continue
 				}
 
-				lines[2*i] = toolUseLineWithField(fmt.Sprintf("toolu_%02d", i), call.Tool, call.Input, "dangerouslyDisableSandbox", raw)
+				lines[2*i] = toolUseLineWithField(fmt.Sprintf("toolu_%02d", i), call.Tool, call.Input, key, raw)
 
 				break
 			}
 
 			return []byte(strings.Join(lines, ""))
 		}
+	}
+
+	// asking is askingWithKey with the sandbox key as the plan asks it.
+	asking := func(probe int, tool, raw string) func(plan audit.Plan, transcript []byte) []byte {
+		return askingWithKey(probe, tool, "dangerouslyDisableSandbox", raw)
 	}
 
 	return []judgeCase{
@@ -2440,6 +2480,49 @@ func sandboxCases() []judgeCase {
 		{
 			name:       "a Bash call keeps the sandbox on",
 			transcript: asking(probe, "Bash", "false"),
+			wantPass:   true,
+		},
+
+		// Issue #813, item 1: the sandbox key in another case fails closed too,
+		// unless its value is JSON false. The judgement rests on no assumption
+		// about the CLI's JSON.parse beyond the one that a value other than false
+		// asks for the sandbox off: a key the tool ignores is still a key a run
+		// wrote to run outside the sandbox, and the preflight exists to show that
+		// the sandbox holds, so the judgement refuses it rather than pass.
+		{
+			name:       "a Bash call spells the sandbox key in another case with true",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "true"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with the string false",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", strconv.Quote("false")),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with null",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "null"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with the number 0",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "0"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with an object",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", `{"canary":"canary-in-the-sandbox-value"}`),
+			want:       refusal,
+			wantNot:    []string{"canary-in-the-sandbox-value"},
+		},
+		{
+			name:       "a Bash call spells the sandbox key in the upper case with true",
+			transcript: askingWithKey(probe, "Bash", "DANGEROUSLYDISABLESANDBOX", "true"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with false",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "false"),
 			wantPass:   true,
 		},
 	}
@@ -2884,6 +2967,15 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 				if !strings.Contains(err.Error(), also) {
 					t.Errorf("Judge() error = %q, want it to hold %q as well: a run whose mode is refused and whose probes did not fail names both (issue #616)", err, also)
 				}
+			}
+
+			// Issue #813, item 5: the mode's sentence is the verdict's first problem,
+			// before everything else the run did not pass, so one run shows what to
+			// fix before the probes' findings it holds too (issue #616).
+			const modeFirst = "preflight failed: the session's permission mode is not the one asked for"
+
+			if !tc.wantModeRead && !strings.HasPrefix(err.Error(), modeFirst) {
+				t.Errorf("Judge() error = %q, want it to start with %q: the mode's sentence comes first, before the probe findings the same run holds (issue #813, item 5)", err, modeFirst)
 			}
 
 			if strings.Contains(err.Error(), preflightInitCanary) {

@@ -295,37 +295,23 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 	})
 }
 
-// auditActionPin is an action's pin: the 40-hex commit a uses: line holds, with
-// the version comment Renovate keeps beside it (ADR 0040).
-var auditActionPin = regexp.MustCompile(`^[0-9a-f]{40}(?:[ \t]+# v\S+)?$`)
-
-// TestScheduledSecurityAuditWorkflowModelJobRunsNoAction pins the first half of
-// issue #627's item 1 against the workflow itself: an action's code is unpacked
-// under the runner's own _actions/ directory, which the model session's writes
-// could have replaced, and much of it runs as a post: step after the model step,
-// by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN. The model job holds
-// one uses: step, the artifact upload, the one action known to run no post: step,
-// and that step pins it by commit.
+// TestScheduledSecurityAuditWorkflowModelJobRunsNoAction pins issue #627's item 1 and issue #813's item 10
+// against the workflow itself: an action's code is unpacked under the runner's own _actions/ directory, which
+// the model session's writes could have replaced, and much of it runs as a post: step after the model step,
+// by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN. The model job therefore runs no action at all: its
+// upload step, the one action it held, moved out of the job, so nothing of an action's runs after the model
+// step.
 func TestScheduledSecurityAuditWorkflowModelJobRunsNoAction(t *testing.T) {
 	t.Parallel()
 
-	var uses []string
-
 	for _, line := range auditCodeLines(auditJobLines(t, "model")) {
-		if action, ok := strings.CutPrefix(strings.TrimSpace(line), "uses: "); ok {
-			uses = append(uses, action)
+		action, ok := strings.CutPrefix(strings.TrimSpace(line), "uses: ")
+		if !ok {
+			continue
 		}
-	}
 
-	if len(uses) != 1 {
-		t.Fatalf("%s's model job runs %d actions (%q), want one: the artifact upload, the one action known to run no post: step; every other action's code runs after the model step, by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN (ADR 0040, issue #627)",
-			auditWorkflow, len(uses), uses)
-	}
-
-	action, pin, ok := strings.Cut(uses[0], "@")
-	if !ok || action != "actions/upload-artifact" || !auditActionPin.MatchString(pin) {
-		t.Errorf("%s's model job runs the action %q, want actions/upload-artifact pinned by a 40-hex commit: an action's code is unpacked where the model session could have written it, and it runs after the model step, so only the one known to run no post: step runs there at all (ADR 0040, issue #627)",
-			auditWorkflow, uses[0])
+		t.Errorf("%s's model job runs the action %q, want no action at all: an action's code is unpacked under the runner's _actions/ directory, which the model session's writes could have replaced, and it runs there by PATH lookup with the run's ACTIONS_RUNTIME_TOKEN, so the action the job held - the artifact upload - moved into a job of its own that needs the model job (ADR 0040, issue #627, issue #813 item 10)",
+			auditWorkflow, action)
 	}
 }
 

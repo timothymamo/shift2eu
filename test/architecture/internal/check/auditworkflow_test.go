@@ -2575,6 +2575,15 @@ func TestAuditWorkflow(t *testing.T) {
 			workflow: withoutStep(auditClaudeCodePinStep),
 			wantIn:   "Read the Claude Code pin",
 		},
+		// Issue #813, item 16: the closed list keeps one place per name, so a job
+		// that holds two steps of one name is refused rather than one of them read
+		// and the other passed over. The second step is the pin step itself, its
+		// script whole, so nothing but the doubled name is the case.
+		{
+			name:     "a step name twice in the model job",
+			workflow: withStep("      - name: Read the Claude Code pin\n", auditClaudeCodePinStep),
+			wantIn:   `holds the step "Read the Claude Code pin" twice`,
+		},
 		{
 			name:     "a container in the model job",
 			workflow: withStep(auditWrapperBuild, "      - name: Inspect the image\n        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n          docker pull ghcr.io/timothymamo/shift2eu:latest\n"),
@@ -4751,6 +4760,26 @@ func TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath(t *testing.T) {
 			line:    `/usr/bin/git -c http.extraheader="AUTHORIZATION: basic ${AUDIT_GIT_TOKEN}" -C "${GITHUB_WORKSPACE}" fetch --no-tags origin "${AUDIT_SHA}"`,
 			wantAny: []string{"names an http.extraheader"},
 		},
+		// Issue #813, item 15: the credential words are matched case-folded, as the
+		// CLI's own settings and git's config match them: a word the list holds in
+		// one case alone is a word another case spells past it.
+		{
+			name:    "a fetch whose line names the credential word Token",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --no-tags "https://example.com/Token" "${AUDIT_SHA}"`,
+			wantAny: []string{"want no credential"},
+		},
+		{
+			name:    "a fetch whose line names the credential word tOkEn",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --no-tags "https://example.com/tOkEn" "${AUDIT_SHA}"`,
+			wantAny: []string{"want no credential"},
+		},
+		{
+			// The list's other word, in another case too: the rule is one read of
+			// every credential word, not of the two the list spells.
+			name:    "a fetch whose line names the credential word Credential",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --no-tags "https://example.com/Credential" "${AUDIT_SHA}"`,
+			wantAny: []string{"want no credential"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -5147,4 +5176,86 @@ func TestAuditWorkflowRefusesEveryToolsDirWriteOutsideTheAllowList(t *testing.T)
 				"the model job's "+tc.name)
 		})
 	}
+}
+
+// auditModelUploadBlock is the model job's upload step, whole: its dash through its last input line, as the
+// accepted shape writes it.
+const auditModelUploadBlock = "      - name: Upload the model's ciphertext\n" +
+	"        timeout-minutes: 5\n" +
+	"        env:\n" +
+	"          PATH: /usr/sbin:/usr/bin:/sbin:/bin\n" +
+	"        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n" +
+	"        with:\n" +
+	"          name: model-result\n" +
+	"          path: ${{ runner.temp }}/model-result.age\n" +
+	"          retention-days: 1\n" +
+	"          if-no-files-found: error\n"
+
+// auditUploadJob is the job the accepted shape's upload step moves into: it needs the model job, so it runs
+// after the model step and no action runs in the job the model session ran in (issue #813, item 10).
+const auditUploadJob = "  upload:\n" +
+	"    name: Upload\n" +
+	"    needs: model\n" +
+	"    runs-on: ubuntu-24.04\n" +
+	"    timeout-minutes: 10\n" +
+	"    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}\n" +
+	"    environment: security-audit\n" +
+	"    permissions:\n" +
+	"      actions: write\n" +
+	"    steps:\n" +
+	"      - name: Upload the model's ciphertext\n" +
+	"        timeout-minutes: 5\n" +
+	"        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n" +
+	"        with:\n" +
+	"          name: model-result\n" +
+	"          path: ${{ runner.temp }}/model-result.age\n" +
+	"          retention-days: 1\n" +
+	"          if-no-files-found: error\n"
+
+// auditPublishHead is the publish job's head, whose needs: names the job before it.
+const auditPublishHead = "  publish:\n    name: Publish\n    needs: model\n"
+
+// TestAuditWorkflowRefusesAnActionAfterTheModelStep pins issue #813's item 10: the model job runs no action
+// after the model step, so no action's code - unpacked under the runner's _actions/ directory, which the
+// session's writes could have replaced - runs there by PATH lookup, with the run's ACTIONS_RUNTIME_TOKEN.
+// An action step added after the model step is refused, and the upload step the accepted shape carries after
+// it is no step of that job either: it moves into a job of its own that needs the model job, which the check
+// reads as a job like the other three.
+func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	// afterTheModelStep is the accepted workflow with step inserted right after the step that runs the
+	// model session: auditModelResultHead is the step after it, so the case's step is the one no action may
+	// follow.
+	afterTheModelStep := func(step string) string {
+		return mutate(t, acceptedWorkflow, auditModelResultHead, step+auditModelResultHead)
+	}
+
+	// moved is the accepted workflow with the model job's upload step taken out and placed in a job of its
+	// own that needs the model job, the publish job needing that one. Whatever frame the job is given, the
+	// model job holds no action any more, so no message may be one about its steps: the closed list would
+	// name the step it no longer holds.
+	moved := mutate(t, acceptedWorkflow, auditModelUploadBlock, "")
+	moved = mutate(t, moved, auditPublishHead, auditUploadJob+"  publish:\n    name: Publish\n    needs: upload\n")
+
+	t.Run("an action step after the model step is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := afterTheModelStep("      - name: Keep the result\n        timeout-minutes: 5\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"Keep the result"},
+			"an action step between the model step and the encrypt step")
+	})
+
+	t.Run("the upload moved into a job of its own is accepted", func(t *testing.T) {
+		t.Parallel()
+
+		for _, message := range check.AuditWorkflow([]byte(moved)) {
+			if strings.Contains(message, "jobs: model") {
+				t.Errorf("AuditWorkflow() = %q, want no message about the model job: the job runs no action after the model step, since its upload step moved into the upload job that needs it, so the model job's closed list holds no upload step (issue #813, item 10)", message)
+			}
+		}
+	})
 }
