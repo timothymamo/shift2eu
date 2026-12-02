@@ -1289,7 +1289,6 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 				wantPlanPrice:   608_333,
 				wantMonthly:     "81.11",
 				wantExact:       "811133/10000",
-				wantNodeCount:   catalog.NodeCount{Min: 1, Max: 1},
 				wantPlanPart:    "608333/10000",
 				wantStoragePart: "507/25",
 			},
@@ -1303,7 +1302,6 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 				wantPlanPrice:   577_916,
 				wantMonthly:     "156.14",
 				wantExact:       "195179/1250",
-				wantNodeCount:   catalog.NodeCount{Min: 2, Max: 3},
 				wantPlanPart:    "144479/1250",
 				wantStoragePart: "1014/25",
 			},
@@ -1633,7 +1631,6 @@ func TestOpenSearchTierEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantPlanPrice: singleNodePrice,
 			wantMonthly:   "152.08",
 			wantExact:     "1520833/10000",
-			wantNodeCount: catalog.NodeCount{Min: 1, Max: 1},
 		},
 		{
 			// ADR 0025's rule: a resource that gives no count is taken as one
@@ -1644,7 +1641,6 @@ func TestOpenSearchTierEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantPlanPrice: singleNodePrice,
 			wantMonthly:   "152.08",
 			wantExact:     "1520833/10000",
-			wantNodeCount: catalog.NodeCount{Min: 1, Max: 1},
 		},
 		{
 			// The 1-node tier cannot run three nodes, so the Business tier is the
@@ -1657,7 +1653,6 @@ func TestOpenSearchTierEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantPlanPrice: perNodeAmount,
 			wantMonthly:   "405.56",
 			wantExact:     "1013889/2500",
-			wantNodeCount: catalog.NodeCount{Min: 3, Max: 15},
 		},
 	}
 

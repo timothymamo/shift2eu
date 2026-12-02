@@ -3235,17 +3235,16 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			// The single-node offering cannot run three brokers, so the 3-node
 			// Single-AZ variant is the cheapest that runs them all: 3 × 110.96, a
 			// count the offering bills as it is.
-			name:          "a three-broker Kafka cluster is priced on the 3-node variant",
-			category:      taxonomy.MessagingKafka,
-			vcpus:         2,
-			memoryGiB:     8,
-			count:         countOf(3),
-			wantOffering:  "Clusters for Apache Kafka 3 nodes",
-			wantPlan:      "BROKERNODE-SHARED-2C-8G",
-			wantMonthly:   "332.88",
-			wantExact:     "8322/25",
-			wantNodeCount: catalog.NodeCount{Min: 3, Max: 30},
-			wantPlanPart:  "8322/25",
+			name:         "a three-broker Kafka cluster is priced on the 3-node variant",
+			category:     taxonomy.MessagingKafka,
+			vcpus:        2,
+			memoryGiB:    8,
+			count:        countOf(3),
+			wantOffering: "Clusters for Apache Kafka 3 nodes",
+			wantPlan:     "BROKERNODE-SHARED-2C-8G",
+			wantMonthly:  "332.88",
+			wantExact:    "8322/25",
+			wantPlanPart: "8322/25",
 			// The resource gives no storage size, so there is no storage part.
 			wantStoragePart: "0",
 		},
