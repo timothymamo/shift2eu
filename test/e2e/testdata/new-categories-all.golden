@@ -63,7 +63,7 @@ None.
 
 | ID | Raw type | Category | Fit | Best offering | Plan | Monthly estimate | Reasons |
 |---|---|---|---|---|---|---|---|
-| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | partial | `Databases for Valkey` (tie: `Databases for Valkey Multi-node`, `Databases for Valkey Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €215.50 | `Databases for Valkey` does not offer `sharding` |
+| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | partial | `Databases for Valkey` (tie: `Databases for Valkey Multi-node`, `Databases for Valkey Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB), on `Databases for Valkey Multi-node` | €215.50 | `Databases for Valkey` does not offer `sharding` |
 | `containers-shop` | `AWS::AppRunner::Service` | `serverless.container` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `serverless.container` |
 | `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | direct | `Managed MongoDB Advanced` (tie: `Managed MongoDB Advanced 3-AZ`) | `Advanced B3-16` (4 vCPU, 16 GiB) | €503.26 (count assumed 1) (billed at 3 nodes: the offering's minimum) | `Managed MongoDB Advanced` offers every capability the resource uses |
 | `files-shared` | `AWS::EFS::FileSystem` | `storage.file` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `storage.file` |
@@ -160,7 +160,7 @@ None.
 
 | ID | Raw type | Category | Fit | Best offering | Plan | Monthly estimate | Reasons |
 |---|---|---|---|---|---|---|---|
-| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | partial | `Managed Valkey` (tie: `Managed Valkey Multi-node`) | `2x2xCPU-8GB` (2 vCPU, 8 GiB) | €233.19 | `Managed Valkey` does not offer `sharding` |
+| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | partial | `Managed Valkey` (tie: `Managed Valkey Multi-node`) | `2x2xCPU-8GB` (2 vCPU, 8 GiB), on `Managed Valkey Multi-node` | €233.19 | `Managed Valkey` does not offer `sharding` |
 | `containers-shop` | `AWS::AppRunner::Service` | `serverless.container` | none |  |  | not estimated: no fit | no offering in the `UpCloud` catalog for `serverless.container` |
 | `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | none |  |  | not estimated: no fit | no offering in the `UpCloud` catalog for `database.mongodb` |
 | `files-shared` | `AWS::EFS::FileSystem` | `storage.file` | partial | `File Storage` (tie: `File Storage Encrypted`) |  | €76.05 | `File Storage` does not offer `snapshots` |

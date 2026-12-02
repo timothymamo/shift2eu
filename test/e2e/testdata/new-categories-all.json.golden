@@ -56,6 +56,7 @@
             "amount": "215.50",
             "countAssumed": false,
             "hoursAssumed": false,
+            "offering": "Databases for Valkey Multi-node",
             "breakdown": {
               "plan": "215.50",
               "storage": "0.00",
@@ -1036,6 +1037,7 @@
             "amount": "233.19",
             "countAssumed": false,
             "hoursAssumed": false,
+            "offering": "Managed Valkey Multi-node",
             "breakdown": {
               "plan": "233.19",
               "storage": "0.00",
