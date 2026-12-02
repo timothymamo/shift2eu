@@ -1013,6 +1013,15 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"xargs -a f env",
 		"stdbuf -o L env",
 		"exec -a x env",
+		// A quoted wrapper path in front of the printer (round 8's audit, M2, issue #815): bash removes the
+		// quotes of `"/bin/bash"` before it reads the word, so the wrapper is the `bash`, `timeout`, `xargs` and
+		// `sudo` of the rows above with its own option or its own number behind it, and the printer behind those
+		// is still the command that runs. A pattern that reads an unquoted wrapper word alone refuses none of
+		// them, and each one prints the whole environment.
+		`"/bin/bash" -c env`,
+		`"/usr/bin/timeout" 5 set`,
+		`"/usr/bin/xargs" -a f set`,
+		`"/usr/bin/sudo" -u x env`,
 		// The deck's key directory, read through bash instead of by a file tool:
 		// every file in it is a key, or a file that leads to one.
 		"grep -r . ~/.config/dot-agent-deck",
@@ -1042,6 +1051,14 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"gh auth token",
 		"gh auth status -t",
 		"gh auth status --show-token",
+		// gh's status token flag in a single-dash cluster that does not end with it (round 8's audit, M1, issue
+		// #815): pflag reads `-th` as `-t -h`, `-ta` as `-t -a` and `-tah` as `-t -a -h`, so each of these prints
+		// the App token the `-t` row above prints although `t` is no cluster's last letter. A quoted path to gh is
+		// the same read, since bash removes the quotes before gh sees the word.
+		"gh auth status -th github.com",
+		"gh auth status -ta",
+		"gh auth status -tah github.com",
+		`"/usr/bin/gh" auth status -th github.com`,
 		"jq -n env",
 		"jq -n '$ENV'",
 		"python3 -c 'from os import environ as e; print(e)'",
@@ -1430,6 +1447,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// nothing, and the wrapper's own option with a value.
 		"timeout 600 make check",
 		"nice -n 10 make check",
+		// The same wrappers with a quoted path (round 8's audit, M2, issue #815): bash removes the quotes before
+		// it reads the word, so `"/bin/bash" -c 'echo ok'` is a shell that prints what its script says and
+		// `"/usr/bin/timeout" 5 go test ./...` is a test run behind a timeout - neither reads a value of the
+		// environment, so the rows that refuse a quoted wrapper path in front of a printer must not reach them.
+		`"/bin/bash" -c 'echo ok'`,
+		`"/usr/bin/timeout" 5 go test ./...`,
 		// A long but legal chain of wrappers in front of a command that prints
 		// nothing: the patterns must refuse the chain above and allow this one
 		// without work that grows with every wrapper.
@@ -1440,6 +1463,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"ls internal/adapter/target/provider/environ_test.go",
 		// `gh` and `jq` in the forms that print no value of the environment.
 		"gh auth status",
+		// gh's status for a host, with and without a host whose own name ends in `t` (round 8's audit, M1, issue
+		// #815): `-h <host>` names the host and is no token flag, so the rows that refuse a `t` inside a
+		// single-dash cluster have to leave the host option alone - and a host named `host-t` is no cluster, since
+		// the `t` is inside the option's value.
+		"gh auth status -h github.com",
+		"gh auth status -h host-t",
 		"gh pr checks 12",
 		"jq -r .name file.json",
 		// A word that only starts with the 1Password CLI's two letters is no `op`

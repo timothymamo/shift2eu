@@ -1032,6 +1032,17 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`"gh" auth status --show-token`,
 		"gh auth status -h github.com --show-token",
 		"gh auth status -ht github.com",
+		// gh's status token flag in a single-dash cluster that does not end with it (round 8's audit, M1 on issue
+		// #815): pflag reads `-th` as `-t -h`, `-ta` as `-t -a` and `-tah` as `-t -a -h`, so each of these prints
+		// the App token the `-t` row above prints although `t` is no cluster's last letter - a pattern that asks
+		// for `t` last refuses none of them. `-at` is the one cluster whose `t` ends it and so the one today's
+		// pattern already reaches; it stands beside the others so a later rewording keeps refusing it too. A quoted
+		// path to gh is the same read: bash removes the quotes before gh sees the word.
+		"gh auth status -th github.com",
+		"gh auth status -ta",
+		"gh auth status -at",
+		"gh auth status -tah github.com",
+		`"/usr/bin/gh" auth status -th github.com`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1331,6 +1342,15 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		`"/usr/bin/git" log`,
 		`'/usr/bin/gh' pr view 1`,
 		"gh auth status -h github.com",
+		// The reads beside round 8's rows on issue #815: gh's status for a host whose name itself ends in `t` is the
+		// host option and no token cluster, so the rows that refuse a `t` anywhere in a single-dash cluster have to
+		// leave it alone; `"/bin/bash" -c 'echo ok'` is a shell printing what its script says, and
+		// `"/usr/bin/timeout" 5 go test ./...` a test run behind a timeout - a review runs neither a printer of the
+		// environment nor anything the quote in the wrapper's path changes, so the two rows that refuse that path
+		// in front of a printer must not reach them.
+		"gh auth status -h host-t",
+		`"/bin/bash" -c 'echo ok'`,
+		`"/usr/bin/timeout" 5 go test ./...`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1903,6 +1923,13 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "a double quote and a path repeated", command: piCommandAtTheLimit(`"/`)},
 		{name: "a single quote and a path repeated", command: piCommandAtTheLimit(`'/usr/`)},
 		{name: "gh auth status repeated", command: piCommandAtTheLimit("gh auth status ")},
+		// The shapes round 8's rows on issue #815 read, one per pattern they widen: a quoted wrapper path behind
+		// which a printer or a test run stands, and gh's status token flag in the cluster that does not end with
+		// it. Each is a word a later pattern has to read, so an input of that shape is what an edit to one of them
+		// could make quadratic.
+		{name: "a quoted bash path repeated", command: piCommandAtTheLimit(`"/bin/bash" -c `)},
+		{name: "a quoted timeout path repeated", command: piCommandAtTheLimit(`"/usr/bin/timeout" 5 `)},
+		{name: "gh auth status and a token cluster repeated", command: piCommandAtTheLimit("gh auth status -th ")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)
