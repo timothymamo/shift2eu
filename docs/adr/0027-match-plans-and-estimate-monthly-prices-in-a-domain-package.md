@@ -10,7 +10,11 @@
   [0046](0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md): `cache.redis` is matched on
   memory alone, and a never-priced category with a fit gets the reason `not-priced`; amended by
   [0047](0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md): `search.opensearch`
-  and `messaging.kafka` are priced by plan with their storage per node × count, not stored once
+  and `messaging.kafka` are priced by plan with their storage per node × count, not stored once; amended
+  by [0055](0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md): the plan is
+  priced and chosen at the node count its offering bills, a tier that runs the resource's count is
+  preferred, per-GiB storage is priced at least at its offering's minimum, and `registry.container` is
+  priced by stored GiB (`ByStoredGiB`)
 - Date: 2026-11-14
 
 ## Context

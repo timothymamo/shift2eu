@@ -100,6 +100,7 @@ supersedes it.
 - [0052. Read the host's secrets for one command from 1Password and keep its token out of what that command starts](adr/0052-keep-the-host-secrets-for-one-command-and-the-1password-token-out-of-what-it-starts.md)
 - [0053. Send the agents' telemetry to Honeycomb's EU region through a local OpenTelemetry Collector that holds the key](adr/0053-send-the-agents-telemetry-to-honeycomb-through-a-local-collector.md)
 - [0054. Run the reviewer on DeepSeek, the releaser on Haiku and the AI reviewer on Sonnet](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)
+- [0055. Bill node counts and minimum sizes, and price container registries by stored GiB, in target snapshot format version 2](adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)
 
 ## Writing a page
 

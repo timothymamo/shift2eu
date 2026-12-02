@@ -9,7 +9,10 @@
   schema version 2. Amended by
   [0048](0048-record-global-offerings-in-target-snapshot-format-v2-and-add-network-dns.md): an offering
   of a global category (`network.dns`) may carry an optional `global` key, within schema version 2; a
-  global offering lists no region, and its prices and fixed fees have `"regions": []`
+  global offering lists no region, and its prices and fixed fees have `"regions": []`. Amended by
+  [0055](0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md): an offering
+  may carry optional `nodeCount` and `minimumStorageGiB` keys, and a plan's `memoryGiB` is optional on
+  an offering matched on storage (`registry.container`), within schema version 2
 - Date: 2026-11-13
 
 ## Context

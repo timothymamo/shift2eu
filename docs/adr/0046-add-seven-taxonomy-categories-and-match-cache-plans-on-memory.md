@@ -2,7 +2,10 @@
 
 - Status: Accepted; amends [0025](0025-json-inventory-file-format-v2.md) (the size-field table) and
   [0027](0027-match-plans-and-estimate-monthly-prices-in-a-domain-package.md) (memory-only plan matching
-  for `cache.redis`, the reason `not-priced`)
+  for `cache.redis`, the reason `not-priced`); amended by
+  [0055](0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md):
+  `registry.container` takes `storageGiB` and is priced by it, no longer `not-priced`, and the minimum
+  billed sizes and fixed node counts this ADR left out are in snapshot format v2
 - Date: 2026-11-24
 
 ## Context

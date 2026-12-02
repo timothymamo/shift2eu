@@ -6,7 +6,9 @@
   [0047](0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md): the size-field
   rows of `search.opensearch` and `messaging.kafka`; amended by
   [0048](0048-record-global-offerings-in-target-snapshot-format-v2-and-add-network-dns.md): the size-field
-  row of `network.dns`
+  row of `network.dns`; amended by
+  [0055](0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md): the size-field
+  row of `registry.container` takes `storageGiB`
 - Date: 2026-11-13
 
 ## Context
