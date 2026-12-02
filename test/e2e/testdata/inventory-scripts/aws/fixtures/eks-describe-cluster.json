@@ -1,0 +1,6 @@
+{
+  "cluster": {
+    "name": "shop-eks",
+    "arn": "arn:aws:eks:eu-central-1:123456789012:cluster/shop-eks"
+  }
+}
