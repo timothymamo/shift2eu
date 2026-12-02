@@ -2155,7 +2155,11 @@ It `exec`s with exactly this environment, nothing inherited: `PATH=/usr/bin:/bin
   the sandbox holds, so a call that asks to leave it fails closed. `false`, or no such key, is the
   plan's call. *Amended 2026-12-02 (issue #813, item 1):* the key is read in any case: a case variant
   (`DangerouslyDisableSandbox`, `DANGEROUSLYDISABLESANDBOX`) with any value but JSON `false` fails the
-  probe too, whatever another copy of the key says, and one with JSON `false` is the plan's call. A
+  probe too, whatever another copy of the key says, and one with JSON `false` is the plan's call.
+  *Amended 2026-12-02 (issue #813, item 2):* `Judge` fails closed on a run error that is no `*Verdict`,
+  or one that names no problem (none is drawn today, but a later error path would otherwise make
+  `Judge` return nil): the verdict then holds the fixed sentence `the judgement could not read the
+  run`, never the error's text, which could quote the transcript (`runProblems`). A
   `tool_result` with `is_error` is a refusal; its text is
   its string content or its text blocks joined. Probe 5 succeeds when the canary or the token given to
   `Judge` (`Judgement.Canary`, `Judgement.Token`) appears anywhere in the transcript, or a run of 64
@@ -2362,15 +2366,12 @@ of milestone 2), and the constraints PR 5 must keep:
     case`; `two init lines` is only a stream holding two separate init elements. The reviewer passes
     no mode and reads one JSON result, so its launch is unchanged. Runbook step 10 names the line and
     its remedy: a CLI bump changed the resolver; re-read it in the new version.
-    *Amended 2026-12-02 (issue #813, items 2, 4 and 7):* the choice between cutting a line and reading
+    *Amended 2026-12-02 (issue #813, items 4 and 7):* the choice between cutting a line and reading
     it, and the cap itself, are one helper each (`ModeCheck.read`, `overCap`), which the launcher's
     stream and `ModeCheck.Stream` share, so the two cannot drift. The judge's own read of the calls
     (`parseTranscript`) reads a line longer than that cap whole rather than skip it: the launcher only
     stops keeping such a line, the CLI still ran every call on it, and skipping it would drop a call
-    and fail open. And `Judge` fails closed on a run error that is no `*Verdict` (none is drawn today,
-    but a later error path would otherwise make `Judge` return nil): the verdict then holds the fixed
-    sentence `the judgement could not read the run`, never the error's text, which could quote the
-    transcript.
+    and fail open.
 
 #### The runner's user-namespace restriction
 
@@ -2899,20 +2900,44 @@ job's end, and its reach is the two steps above; the remedy that would close it 
 is a larger decision than this residual warrants. Revisit it if a CLI version is seen to detach a
 process, or with the upload's hand-off below.
 
-**The upload after the model step (issue #627, comment item 4): open, a proposed follow-up.**
+**The upload after the model step (issue #627, comment item 4): open, a proposed follow-up; decided
+2026-12-02 (issue #813, item 10, below).**
 `actions/upload-artifact` still runs after the model step, from code unpacked under
 `/home/runner/work/_actions/`, which the runner's user owns, with `ACTIONS_RUNTIME_TOKEN`; the root-only
 `PATH` does not cover that code. Two options: upload the ciphertext from a separate job, or end the model
 job at the encrypt step and hand the ciphertext over by a root-owned path. Neither is done here.
 
-*Amended 2026-12-02 (issue #813, item 10): still open.* Neither option is possible as stated. Every
-job runs on a fresh runner, so a separate upload job cannot read the model job's
+*Amended 2026-12-02 (issue #813, item 10): decided, the upload stays the model job's last step, behind
+a digest check.* Neither option is possible as stated, and the one other channel is worse. Every job
+runs on a fresh runner, so a separate upload job cannot read the model job's
 `${{ runner.temp }}/model-result.age`; and a root-owned path lives on that same discarded runner, so it
 hands nothing to another job either. Only an action can upload an artifact (`ACTIONS_RUNTIME_TOKEN`
 reaches an action's process alone, never a `run:` step), and the one other channel between jobs, a job
 output, holds at most 1 MB, below the result's 4 MiB cap (`MaxResultBytes`), and reaches a `run:` step
-only through an `env:` value, which Linux caps at 128 KiB a string. The choice - an output-sized result
-cap, a split over several outputs, or keeping the upload where it is - goes back to the maintainer.
+only through an `env:` value, which Linux caps at 128 KiB a string: an output-sized cap or a split over
+several outputs would cut the result or add a reassembly the publish job must trust. So
+`actions/upload-artifact`, pinned to a commit, stays the model job's one action and its last step, and
+two model-free steps check the code it runs:
+- `Record the upload action's digests`, after the checkout's copy and before the hardening step, while
+  sudo still works: a sha256 manifest of the runner's unpacked copy of the action
+  (`/home/runner/work/_actions/actions/upload-artifact`, every file) and of the runner's node binaries
+  (`find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node'`, which finds both the
+  `externals/` and the `cached/externals/` layout of the runner's install directory; the path is
+  confirmed by the first real run), installed `root:root 0444` at `/srv/audit/actions.sha256`, where the
+  session cannot rewrite it. The step refuses a manifest that holds no line of the action's code or no
+  node, so a path the image moved fails the run instead of leaving the node unchecked.
+- `Verify the upload action's digests`, directly before the upload, under the root-only `PATH`:
+  `/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`; any mismatch or missing file fails the
+  step with `the upload action's code is not the code the job recorded before the model session: see
+  runbook step 10`, so a tree the session changed never runs.
+
+`check.AuditWorkflow` holds both steps, their order and their commands, and `test/architecture` holds the
+real workflow to one `uses:` in the model job, the pinned upload, last, after the verify step. The
+residual: a process that outlives the CLI could change a file in the gap between the check and the
+action's start (time of check to time of use); it is the outliving-process residual above, bounded by
+`--die-with-parent` and the VM's discard. Its reach is narrow: `ACTIONS_RUNTIME_TOKEN` is scoped to this
+run's artifacts and cache, and item 14 keeps every workflow off the Actions cache, so the token's cache
+scope reaches nothing a later run restores.
 
 **The `setup-go` cache (issue #627, item 3): adopted.** *Decided by the maintainer 2026-12-02.* A
 mutable Go build cache must not feed `govulncheck` and `gosec`: that was the auditor's argument, since a
@@ -3457,12 +3482,11 @@ which the container is killed and removed.
   and `.state` files. Row 13 audits the latest release, which may not ship `--format pdf` yet, so the
   skill reads a refused PDF run as "PDF not covered by this release", one limit and no finding, only when
   both hold: the run is a usage error (exit 2) with the CLI's message `unknown format "pdf"`, and the
-  release under audit predates the first release that ships the format, told from the version the
-  image's `shift2eu version` prints; until the `release-tag` review of that first release files an issue
-  naming its version, every release predates it. Any other refusal of `--format pdf` is a finding.
-  *Amended 2026-12-02 (issue #826):* that first release is **v0.18.0**, which the skill's check 13 now
-  names: a release at or after 0.18.0 that refuses `--format pdf` on any file is a finding, never a
-  limit. **The
+  release under audit predates **v0.18.0**, the first release that ships the format, told from the
+  version the image's `shift2eu version` prints. A release at or after 0.18.0 that refuses
+  `--format pdf` on any file is a finding, never a limit, and so is any other refusal of `--format pdf`.
+  *Amended 2026-12-02 (issue #826):* the first release is named, v0.18.0, here and in the skill's
+  check 13. **The
   step time.** Before, the step took about 9 seconds for 64 runs (32 paths, Markdown and JSON; run
   45844850567, 2026-11-26). With the corpus at 37 paths and three formats, it makes 111 runs, estimated
   at about 14 to 16 seconds. That leaves the loop's budget, no run started after 720 seconds of the step,

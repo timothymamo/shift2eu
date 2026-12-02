@@ -3205,10 +3205,23 @@ The model job's errors that point here are titled `Audit model`. What each means
   and do not change the launch or the scrub in the workflow. For a refusal at the first init element,
   nothing ran in practice, so nothing to rotate; for `two init lines`, `a key named twice or in another case`, or any refusal after the init
   element, read the run's transcript for tool calls before concluding nothing leaked.
-- `preflight failed: the judgement could not read the run; see runbook step 10`: the judge met an
-  error of its own that is no verdict, and failed closed rather than pass the run (ADR 0040, issue
-  #813). No transcript draws it today, so it means the judge's code changed: report it as an issue with
-  the CLI version pinned in `.github/claude-code.yaml`, and do not change the judge in the workflow.
+- A verdict that holds `the judgement could not read the run` (after the mode's sentence when the
+  mode is also refused): the judge met an error of its own that is no verdict, and failed closed
+  rather than pass the run (ADR 0040, issue #813). No transcript draws it today, so it means the
+  judge's code changed: report it as an issue with the CLI version pinned in
+  `.github/claude-code.yaml`, and do not change the judge in the workflow.
+- `the upload action's digests miss its code or the runner's node: see runbook step 10`: the step
+  before the hardening found no file of `actions/upload-artifact` under `/home/runner/work/_actions/`
+  or no `externals/node*/bin/node` under `/home/runner` (ADR 0040, issue #813 item 10). The runner image
+  moved the runner's install directory or the actions' unpack directory: find, on a runner of the same
+  image, where the runner keeps its node binaries and the unpacked action, change the step's paths and
+  `check.AuditWorkflow`'s patterns to match, and start the new run. Nothing ran yet, so nothing to rotate.
+- `the upload action's code is not the code the job recorded before the model session: see runbook
+  step 10`: a file of the upload action or a node binary changed, or went missing, between the step
+  before the session and the upload, and the upload did not run. The model session ran in between,
+  so treat it as a possible escape from the sandbox: keep the run's log, read the step's
+  `sha256sum` lines for the files that differ, do not re-run before the cause is known, and rotate per
+  this step (the safe default) if the session could have reached a secret.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid
