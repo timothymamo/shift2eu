@@ -471,11 +471,18 @@ without swap.
 
 ### The Ubuntu mirror
 
-Every `apt-get` call of the provisioning runs with a timeout of 30 seconds and 5 retries, from the
+Every `apt-get` call of the provisioning runs with a timeout of 15 seconds and 2 retries, from the
 apt drop-in `/etc/apt/apt.conf.d/80shift2eu-timeouts` that the provisioning writes before its first `apt-get`
-call (issue #498). A connection that stalls (no data for 30 seconds) then fails provisioning within minutes,
-with apt's own error in `/var/log/cloud-init-output.log`, instead of hanging until Lima gives up. A slow but
-moving mirror never trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
+call (issues #498 and #794). A mirror that stalls (no data for 15 seconds) or never answers during the
+index fetch (`apt-get update`, three files) then fails provisioning in about 4.5 minutes at worst, measured
+against apt 3.2, well inside Lima's 10-minute boot limit, with apt's own error in
+`/var/log/cloud-init-output.log` instead of Lima's generic timeout. The package downloads of
+`apt-get install` are not bounded that way: it pays the same 2 x 15 seconds per attempt for each `.deb`, one
+after another, so a mirror that stalls during them can still outlast the boot limit; a host that never
+answers fails fast there too, as apt skips its addresses after the first time-out. The provisioning's
+`apt-get update` runs with `--error-on=any`, so an index it could not fetch, such as the security pocket's,
+fails the step instead of being skipped with a warning. A slow but moving mirror never
+trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
 `/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`, unattended-upgrades),
 not only to the provisioning.
 
@@ -3773,6 +3780,17 @@ or restart. Run `make vm-pi-tester` when no such unit is running, or close and r
 it. To see it work, dispatch one unit and check that its reviewer pane runs pi (its stderr has
 no `pi-tester:` refusal line and the pane shows pi's banner with `deepseek-flash`) and its releaser pane runs
 Claude Code on Haiku.
+
+pi looks for `fd` at its start: `~/.pi/agent/bin/fd` first, then `fd` and `fdfind` on the `PATH`, and with
+none of them it downloads the latest fd release from GitHub into `~/.pi/agent/bin`, unpinned and unchecked.
+`dev/lima.yaml` therefore installs Ubuntu's `fd-find` with its other apt packages and links
+`/usr/local/bin/fd` to its `/usr/bin/fdfind` (issue #800). After a rebuild, check that a tester or reviewer
+pane's start shows no `fd not found. Downloading...` line and that `~/.pi/agent/bin/fd` does not exist (a
+rebuild starts with a fresh home). pi prefers `~/.pi/agent/bin` over the `PATH`, so a copy it downloaded
+earlier would shadow apt's. A user step of the provisioning removes `~/.pi/agent/bin/fd` and
+`~/.pi/agent/bin/rg` at every boot, so a VM created from this template never keeps one. A VM created before
+that step keeps its copy, as Lima copies the template only when it creates the VM: rebuild it
+(`make vm-delete vm-create`) or remove both once by hand (`rm -f ~/.pi/agent/bin/fd ~/.pi/agent/bin/rg`).
 
 ## Containers and image verification
 

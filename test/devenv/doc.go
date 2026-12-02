@@ -67,7 +67,16 @@
 // one URI or several on a URIs line, the security stanzas it leaves alone
 // unless the security mirror is set, the country mirrors it leaves alone, each
 // set mirror that finds no URI of its own as a failure, the default mirrors as
-// no change, and a second run.
+// no change, and a second run. For issue #794 they also pin the drop-in's
+// budget - its timeout and retries keep a stalled or dead mirror's index fetch
+// inside Lima's boot limit, as measured against apt 3.2 - and that the
+// provisioning's apt-get update carries --error-on=any.
+//
+// The fd tests (limafd_test.go, issue #800) pin that the system step's apt
+// package list installs fd-find and that a system step links /usr/local/bin/fd
+// to /usr/bin/fdfind after that install, and that a user step force-removes
+// pi's own ~/.pi/agent/bin/fd and rg at every boot, so pi finds apt's binaries
+// on the PATH and never downloads or keeps its own.
 //
 // TestLimaProbeNeverRunsTheGHWrapper (limaprobe_test.go, issue #479) reads the
 // template's readiness probe and pins that no command of it runs the gh
