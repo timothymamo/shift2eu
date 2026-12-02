@@ -1368,6 +1368,12 @@ func workflowSitePlace(site workflowCurlSite) string {
 // curl command under a with: key, and a step's timeout-minutes written in quotes (issue #814), and a curl outside
 // every job. Each case must report the fault it is about, and the workflow that holds every flag and fits both of
 // its budgets must report nothing.
+//
+// The cases at the end pin how the scan reads a script's heredocs, quotes and one-line run: values (issue #814): a
+// heredoc its script never ends, an indented line that ends no heredoc, a <<- and a quoted heredoc's own
+// terminators, a shift inside arithmetic, which opens no heredoc, a string left open at a line's end, which holds
+// the done written after it, a one-line run: in YAML quotes with a comment after the quotes, which is no folded
+// value, and a loop opener after "time -p", which no do: can pair.
 func TestWorkflowCurlChecksBite(t *testing.T) {
 	t.Parallel()
 
@@ -1888,6 +1894,88 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			workflow:    "name: Test\n\n" + curl + "\n\njobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n    steps:\n      - name: Download the tool\n        run: |\n          echo finished\n",
 			budgetCheck: true,
 			want:        []string{"outside every job"},
+		},
+		{
+			// A heredoc its script never ends swallows the rest of the script as its body, whose loops the scan
+			// cannot read: the script's end is reported rather than the loops there passed over (issue #814). This
+			// pins the report the scan makes today, which a finer terminator reading must keep.
+			name:        "heredoc never terminated before the script ends",
+			workflow:    workflowCurlFixture("10", "30", loop, "cat <<EOF", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"never reaches"},
+		},
+		{
+			// A <<word heredoc ends on the word itself: the two spaces the line "  EOF" carries past the literal
+			// block's own indentation keep it in the body, so the done: below it is data too and the loop stays
+			// open over the curl after the heredoc, which it runs twice with no declaration to cover it (issue
+			// #814). A scan that trims the line ends the heredoc there and reads the loop as closed.
+			name:        "indented terminator does not end a heredoc",
+			workflow:    workflowCurlFixture("10", "30", loop, "cat <<EOF", "  EOF", "done", "EOF", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"declares no repeat", loop},
+		},
+		{
+			// A <<- heredoc ends on its word once the line's leading tabs are stripped, and a quoted <<'EOF' on
+			// the word its quotes write: the curl after both runs once, 200 s of the step's 300 (issue #814). This
+			// pins what the scan reads today.
+			name:        "dash and quoted heredoc terminators end their heredocs",
+			workflow:    workflowCurlFixture("10", "5", "cat <<-EOF", "\tEOF", "cat <<'EOF'", "EOF", curl),
+			budgetCheck: true,
+		},
+		{
+			// A << inside arithmetic is a left shift, no heredoc: the loop's done is a done, so the curl before it
+			// runs twice and the one after it once, 600 s over the step's 300 (issue #814). The sum says which
+			// reading the scan took: a false heredoc swallows the done, and both curls then read as the loop's,
+			// 800 s.
+			name:        "shift inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("15", "5", loop, "n=$(( a << n ))", curl, "done", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// The same for a shift by a number, which the scan reads today: the declared loop's two passes are
+			// counted, and their 400 s overrun the step's 300 (issue #814).
+			name:        "shift by a number opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=$((1<<2))", loop, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A string left open at a line's end carries into the next line, so the done it holds is text and
+			// closes nothing: the loop stays open over the curl, whose two passes no declaration covers (issue
+			// #814). A scan that reads each line alone closes the loop at that done and counts the curl once.
+			name:        "done inside a string that spans lines closes no loop",
+			workflow:    workflowCurlFixture("10", "30", loop, `echo "first`, "done", `last"`, curl, "done"),
+			budgetCheck: true,
+			want:        []string{"declares no repeat", loop},
+		},
+		{
+			// A run: written in YAML quotes with a comment after the closing quote is a one-line script: the
+			// comment is no part of the value and the quote closes on the line. The curl runs once, 200 s of the
+			// step's 300, so nothing is reported (issue #814). A scan that reads the whole line as the value finds
+			// the quote unclosed, reads the run: as folded, and reports a curl it cannot place.
+			name:        "one-line quoted run with a trailing comment",
+			workflow:    workflowCurlStepFixture("10", "5", []string{`run: "` + plainCurl + `" # download`}, nil),
+			budgetCheck: true,
+		},
+		{
+			// The same step under 3 minutes: the curl is counted once, and its 200 s overrun the step (issue
+			// #814). This passes today, a folded line being counted all the same, so what it pins is that the run:
+			// reads as the one-line script it is, not as a value YAML folds.
+			name:        "one-line quoted run with a trailing comment the step outruns",
+			workflow:    workflowCurlStepFixture("10", "3", []string{`run: "` + plainCurl + `" # download`}, nil),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 200 s"},
+		},
+		{
+			// A for after "time -p" starts no command these checks read, so its do: pairs with no opener and is
+			// reported rather than the loop counted once (issue #814). This pins today's backstop.
+			name:        "loop opener after time -p is reported by its do",
+			workflow:    workflowCurlFixture("10", "30", "time -p for x in a b; do "+curl+"; done"),
+			budgetCheck: true,
+			want:        []string{"do:"},
 		},
 	}
 
