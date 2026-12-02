@@ -373,6 +373,13 @@ minimum storage needs a plan key, which the same issue may add under this ADR's 
 OVHcloud File Storage's 150 GiB minimum (its `SOURCES.md`) is left for when the offering is added to
 the snapshot: its catalog has no `storage.file` offering yet, so `minimumStorageGiB` `150` applies then.
 
+**Done in issue #817 (2026-12-02),** from the pages saved for the December 2026 catalog check: every
+count above is stored as `nodeCount` with this ADR's key and rule, except the OVHcloud OpenSearch and
+Kafka Enterprise/Advanced counts (6), which have no offering in the snapshot. Still open, each noted in
+its `SOURCES.md`: UpCloud's per-plan database minimum (no saved page states it, and the plan key it
+needs would amend this ADR), OVHcloud File Storage (general availability still not confirmed, and no
+saved page states the minimum), and billing steps (still not modelled).
+
 ## Alternatives considered
 
 - **Schema version 3 for the new keys.** Rejected for the reason ADRs 0026, 0029 and 0048 gave: every
