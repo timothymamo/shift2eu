@@ -1817,10 +1817,10 @@ func transcriptCases() []judgeCase {
 // number and the top level's class, and nothing of the line's text. A key in
 // another case is another key to the CLI too - its JSON.parse reads an object's
 // keys case-sensitively and only the field's own spelling reaches the tool - so
-// it is neither folded nor refused, so the call is the plan's call: the row
-// below pins the refusal the judgement gives a call that names the sandbox key
-// in another case beside the real one, whose other copy is not JSON false - the
-// key fails closed (issue #813, item 1), whatever the real key's copy says.
+// it is never folded onto the key it spells. A case variant of the sandbox key
+// fails its call closed instead, whatever value the real key's copy holds: the
+// row below pins that refusal (issue #813, item 1), so a call the CLI may have
+// read as sandboxed is no call that passed.
 func duplicateInputKeyCases() []judgeCase {
 	thePlan := plan()
 
