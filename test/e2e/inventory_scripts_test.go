@@ -86,9 +86,12 @@ const (
 // utilities, jq, and the fake's cat, awk, ln and sleep. Each run gets a PATH
 // directory of symlinks to exactly these, minus the ones its row leaves out, so
 // a row that takes a tool away is not at the mercy of where the machine keeps
-// it.
+// it. mv is a local rename, not a network or privilege tool: the run writes the
+// inventory through a temporary file beside it and renames it into place, which
+// replaces a symlink planted at the inventory path instead of following it
+// (auditor 1).
 var awsScriptTools = []string{
-	"bash", "cat", "awk", "jq", "ln", "mkdir", "mktemp", "rm", "sleep", "xargs",
+	"bash", "cat", "awk", "jq", "ln", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
 	// A few POSIX utilities a script may use for its own messages and paths;
 	// offering them changes no row, since a row that takes a tool away is the
 	// row that leaves it out of this list.
@@ -763,6 +766,8 @@ func TestInventoryScriptAWS(t *testing.T) {
 				if !strings.Contains(run.stderr, filepath.Join("inventories", "aws")) {
 					t.Errorf("stderr = %q, want it saying where the raw output is kept after a failed build (PRD #828, exit 5)", run.stderr)
 				}
+
+				wantNoStagedInventory(t, run.outDir())
 			})
 		}
 	})
@@ -939,6 +944,8 @@ func TestInventoryScriptAWS(t *testing.T) {
 		if want := []string{"aws.inventory.json"}; !slices.Equal(names, want) {
 			t.Errorf("%s holds %v, want only %v: the inventory is written through a temporary file in --out and renamed into place, so no `.aws.inventory.json.*` or `*.part` file is left behind (auditor 1)", run.outDir(), names, want)
 		}
+
+		wantNoStagedInventory(t, run.outDir())
 	})
 
 	t.Run("an inventory path that is a directory fails the build with exit 5 and keeps the raw output", func(t *testing.T) {
@@ -960,6 +967,8 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 
 		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+
+		wantNoStagedInventory(t, run.outDir())
 	})
 
 	t.Run("a --keep-raw run keeps its output private to the user", func(t *testing.T) {
@@ -1191,6 +1200,8 @@ func signalAWSScript(t *testing.T, run *signalledRun) {
 	if _, err := os.Stat(filepath.Join(run.dir, "inventories", "keep.txt")); err != nil {
 		t.Errorf("the planted sibling under --out is gone (%v), want every other file under --out left as it was", err)
 	}
+
+	wantNoStagedInventory(t, filepath.Join(run.dir, "inventories"))
 
 	assertCallsAllowed(t, readFakeCalls(t, filepath.Join(run.dir, "aws-calls.log")))
 	assertNoCanaryInRun(t, run.dir)
@@ -1581,6 +1592,38 @@ func buildGuideInventory(t *testing.T, jq, outDir string) []byte {
 	slices.Sort(inputs)
 
 	return runJQ(t, jq, "aws", inputs)
+}
+
+// wantNoStagedInventory holds a directory under --out, --out itself included,
+// to holding no file a run stages the inventory in: the temporary file mktemp
+// makes beside the inventory (`.aws.inventory.json.XXXXXX`) and any `*.part`
+// name, anywhere below it, since a rename onto a path that is a directory moves
+// the staged file inside that directory. The run renames the staged file into
+// place, or removes it when the write fails, so a staged file is left only by a
+// run that does neither (auditor 1).
+func wantNoStagedInventory(t *testing.T, dir string) {
+	t.Helper()
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.IsDir() {
+			return nil
+		}
+
+		name := entry.Name()
+		if strings.HasPrefix(name, ".aws.inventory.json.") || strings.HasSuffix(name, ".part") {
+			t.Errorf("%s holds the staged inventory %q, want no `.aws.inventory.json.*` or `*.part` file: the run writes the inventory through a temporary file beside it and renames it into place, and removes the staged file when the write fails (auditor 1)",
+				filepath.Dir(path), name)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s for a staged inventory: %v", dir, err)
+	}
 }
 
 // wantFileNames holds a directory's regular files to want, sorted: the files
