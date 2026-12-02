@@ -95,6 +95,11 @@ var piSystemdVerbQuoteSpellings = []struct{ prefix, suffix string }{
 // `$@edit`, `$1edit` and `$*mask` are the verb itself to the shell, and no pattern or rule names them. Any digit
 // expands to empty as `$1` does, and the braces and quotes the shell removes before it splits the words are the same
 // start: `${1}edit`, `${@}edit` and `"$@"edit` run the verb as plainly as the bare forms (the audit's L4).
+//
+// The Claude Code rules' parity rows for these starts are generated from this list, not spelled out beside it:
+// claudeProjectSystemdParityCommands (claudesettings_test.go) writes `systemctl --user ` and the start in front of
+// every verb of piSystemdWriteVerbs with ` x.service` after it, so dropping a start here drops the `$@`, `$1` or
+// `$*` row a Claude rule is pinned by, and adding one pins it in both agents (issue #777, issue #815).
 var piSystemdVerbParameterStarts = []string{`$@`, `$*`, `$1`, `$2`, `$9`, `${1}`, `${@}`, `"$@"`}
 
 // piSystemdVerbInsideSpellings returns the spellings that put a quote, a substitution or a brace expansion inside the
@@ -1570,6 +1575,17 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"git rerere diff",
 		"git merge-base a b",
 		"git config --get-all x",
+		// The reads the third round's splices widen the shared list's patterns for (the auditor's third round on issue
+		// #815): a quote or a backslash directly after a letter, a digit or a `-` inside a word is removed by bash, so
+		// the widened patterns read one; these are the same splice in text a command only prints or reads, and a quoted
+		// format, a quoted path behind `:` and a `${VAR}/path` command word - the word the agents run as
+		// `$GOROOT/bin/go` all day - stay allowed.
+		`git log --format='%h %s'`,
+		`git show HEAD:'a b'`,
+		`${GOROOT}/bin/go version`,
+		`echo "${HOME}/x"`,
+		`ls ~/x`,
+		`MY_HOME=/tmp/x true`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the

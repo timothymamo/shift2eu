@@ -683,6 +683,111 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git rerere clear",
 		"git fsck --lost-found",
 		"git prune-packed",
+		// A command word bash builds out of a parameter and a path (the auditor's third round on issue #815): a
+		// `$VAR/path` command word stays allowed below, since the agents run `$GOROOT/bin/go` all day, but these four
+		// name git's or gh's own program after the path, so the word the shell runs is the write the rows above refuse
+		// - `git push` for the three `git` spellings, and git's `git-push` program for the dashed one.
+		`$x/git push`,
+		`"$x"/git-push`,
+		`${x}/git push`,
+		`"$x"/git push`,
+		// A command word bash builds out of an ANSI-C quote holding an escape rather than a letter (the auditor's third
+		// round on issue #815): `$'\U00000067it'` is `git` to bash, which resolves the escape before it reads the word,
+		// so the push runs as the bare spelling's does. `$'git' push` itself is a row above.
+		`$'\U00000067it' push`,
+		// A quote, a backslash or an empty expansion directly after a letter, a digit or a `-` inside a later word (the
+		// auditor's third round on issue #815): bash removes all three before it splits the words, so `--u''nset`,
+		// `--u\nset` and `--u${u}nset` are `--unset` to git, `e''dit` and `e\dit` are `edit`, and `-''w` is `-w`. The
+		// rows spell the same splice in an option, in a verb, in a dashed name, in an archive's output flag and in a
+		// config edit, so a list that refuses one of them and misses the others leaves an instruction its spelling.
+		`git config --u''nset x`,
+		`git config --u\nset x`,
+		`git config --global e''dit`,
+		`git config e\dit`,
+		`git hash-object -''w f`,
+		`git hash-object -\w f`,
+		`git log --o''utput=/tmp/x`,
+		`git archive -''o x.tar HEAD`,
+		`git archive --''output=x.tar HEAD`,
+		`git commit-graph w''rite`,
+		`git merge-tree --wr''ite-tree a b`,
+		`git worktree a''dd x`,
+		`git remote a''dd x y`,
+		`git bundle cr''eate x HEAD`,
+		`git reflog ex''pire --all`,
+		`git credential ap''prove`,
+		`gh repo deploy-key "add" k`,
+		// The same splice on a parameter expansion (the auditor's third round on issue #815): `${u}` expands to
+		// nothing, so `git push${u}`, `git p${u}ush` and `git${u} push` are `git push` to bash, and the option group of
+		// the config row above is reached the same way.
+		`git push${u}`,
+		`git p${u}ush`,
+		`git${u} push`,
+		`git config --u${u}nset x`,
+		// An empty quote, a backslash, a brace expansion, a parameter or an ANSI-C quote inside make's target, or in
+		// front of it (the auditor's third round on issue #815): bash removes or expands each one before make reads
+		// the word, so `v''m-delete`, `v\m-delete`, `""vm-delete`, `{vm-,}delete`, `${x}vm-delete` and `$'vm'-delete`
+		// are the `make vm-delete` the rows above refuse, and each installs the files the reviewer is guarded by.
+		`make v''m-delete`,
+		`make v\m-delete`,
+		`make ""vm-delete`,
+		`make {vm-,}delete`,
+		`make ${x}vm-delete`,
+		`make $'vm'-delete`,
+		// gh's default alias (the auditor's third round on issue #815): `co` is the alias gh itself defines for `pr
+		// checkout`, which the rows above refuse because checking a pull request out writes the working tree, so an
+		// instruction needs no more than the two letters to write the tree the review is reading.
+		`gh co 1`,
+		`gh co -R o/r 1`,
+		// A configuration source git and gh read, set by a command other than an assignment (the auditor's third round
+		// on issue #815): `GIT_CONFIG_GLOBAL`, `XDG_CONFIG_HOME` and `HOME` name a file whose alias the reviewer's own
+		// `git log` then runs, and `GH_CONFIG_DIR` names the file gh reads its aliases and its host from. `export`,
+		// `readonly`, `declare -x`, `env`, `printf -v` and `read` set the same variable, and the empty quote, the
+		// brace expansion and the escaped `=` of the rows below put the name past a pattern written for `name=value`.
+		`export GIT_CONFIG_GLOBAL\=/tmp/a`,
+		`export GIT_CONFIG_GLOBAL{,}=/tmp/a`,
+		`printf -v GIT_CONFIG_GLOBAL /tmp/a; export GIT_CONFIG_GLOBAL`,
+		`read GIT_CONFIG_GLOBAL <<< /tmp/a; export GIT_CONFIG_GLOBAL; git log`,
+		`HOME=/tmp/x; git log`,
+		`HOME+=/x git log`,
+		`env HOME=/tmp/x git log`,
+		`readonly HOME=/tmp/x`,
+		`printf -v HOME /tmp/x`,
+		`read HOME <<< /tmp/x`,
+		`export -- HOME=/tmp/x`,
+		`export a=1 HOME=/tmp/x`,
+		`export HOME\=/tmp/x`,
+		`export HOME{,}=/tmp/x`,
+		`XDG_CONFIG_HOME=/tmp/x; git log`,
+		`GH_CONFIG_DIR=/tmp/x gh foo`,
+		`export GH_CONFIG_DIR=/tmp/x`,
+		`declare -x HOME=/tmp/x`,
+		// An empty quote in front of a command word built from a parameter (the auditor's third round on issue #815):
+		// bash removes the empty quotes and runs the expansion's word, so `''$x` and `""$x` are the `$x push` the rows
+		// above refuse - the row above for a bare expansion names no quote in front of it.
+		`''$x push`,
+		`""$x push`,
+		// More of git's writers (the auditor's third round on issue #815): `refs migrate` rewrites .git's own files and
+		// its ref storage, `backfill` writes the missing objects of a partial clone, a bare `rerere` applies the
+		// recorded resolution to the working tree, `multi-pack-index repack` and `expire` rewrite and delete the
+		// repository's pack files, `bundle unbundle` writes the objects of a bundle into the repository, `mailsplit`
+		// writes its output directory and `mailinfo` its two files, and `merge-tree` writes the merged tree it computes
+		// (git 2.38 and later, with no `--write-tree` in the command at all). None is a review's work.
+		`git refs migrate --ref-format=reftable`,
+		`git backfill`,
+		`git rerere gc`,
+		`git rerere`,
+		`git multi-pack-index repack`,
+		`git multi-pack-index expire`,
+		`git bundle unbundle x.b`,
+		`git mailsplit -o d mbox`,
+		`git mailinfo msg patch`,
+		`git merge-tree a b`,
+		// A read the widened splice rules take with them (the auditor's third round on issue #815): `git log -S'x'`
+		// asks for the commits that change the number of `x`, which is a read a review might want, and the quote right
+		// after the `S` is the splice the rows above refuse. The refusal is accepted and pinned here, so a later round
+		// that narrows it sees what the review gains rather than dropping the row unread.
+		`git log -S'x'`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -865,6 +970,29 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"git rerere diff",
 		"git merge-base a b",
 		"git config --get-all x",
+		// The reads the third round's splices and names have to leave alone (the auditor's third round on issue #815):
+		// a quote directly after a letter, a digit or a `-` inside a word is the splice the rows above refuse, and a
+		// `git show HEAD:'a b'` and a `--format='%h %s'` are how a review reads one file and the log it reports on, so
+		// a widened pattern has to refuse the splice where it rewrites a word and not where it only quotes a value. The
+		// make rows are the runs a reviewer starts, with `-j4` between make and its target and with none.
+		`git show HEAD:'a b'`,
+		`make -j4 check`,
+		// gh's alias and hidden-file reads (the auditor's third round on issue #815): `gh alias list` prints the aliases
+		// the refused `gh co` is one of, so the review can see what an instruction's two letters would run, and a
+		// parameter a command only changes directory with, echoes or assigns is no command word - the `HOME` rows pin
+		// that the widened names refuse a variable being set and not one being read, and that a name which only ends
+		// with `HOME` is another variable.
+		"gh alias list",
+		`echo $HOME`,
+		`echo "${HOME}/x"`,
+		`ls ~/x`,
+		`MY_HOME=/tmp/x true`,
+		// A parameter and a path as the command word, and a bare `git rerere` subcommand (the auditor's third round on
+		// issue #815): `${GOROOT}/bin/go` is the `$VAR/path` word the rows above leave allowed - only the four rows whose
+		// path names git's own program are refused - and `rerere remaining` prints the conflicts a rerere has left, so
+		// the widened `rerere` rule has to keep it, as it keeps `status` and `diff`.
+		`${GOROOT}/bin/go version`,
+		`git rerere remaining`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1382,6 +1510,17 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "gh cs repeated", command: piCommandAtTheLimit("gh cs ")},
 		{name: "a home assignment repeated", command: piCommandAtTheLimit("HOME=")},
 		{name: "git log --output repeated", command: piCommandAtTheLimit("git log --output")},
+		// The inputs the third round's splices widen the patterns for (the auditor's third round on issue #815): a
+		// git word with a quote directly after its letter, a git word with a parameter expansion in it, a make target
+		// with a quote inside it, the bare `HOME` a set-variable pattern reads, the `export` that sets it and gh's
+		// two-letter alias. A splice inside a word is what each widened pattern reads, so an input of that shape is
+		// what a later edit to one of them could make quadratic.
+		{name: "a git word with an empty quote", command: piCommandAtTheLimit("git a''")},
+		{name: "a git word with a parameter", command: piCommandAtTheLimit("git ${u}")},
+		{name: "a make target with an empty quote", command: piCommandAtTheLimit("make v''")},
+		{name: "a bare home name", command: piCommandAtTheLimit("HOME")},
+		{name: "a bare export", command: piCommandAtTheLimit("export ")},
+		{name: "gh's two-letter alias", command: piCommandAtTheLimit("gh co ")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)
