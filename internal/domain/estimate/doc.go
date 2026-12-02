@@ -24,6 +24,18 @@
 // as NeverPriced ("not-priced"). An estimate on a capped offering records the
 // cap (Estimate.BillingCapHours), so a report can state it.
 //
+// Billed counts and minimum sizes (ADR 0055): on an offering that states the
+// node count it bills (catalog.NodeCount), the plan and per-node storage are
+// priced at the resource's count clamped to the offering's bounds, and the plan
+// is chosen among the tied offerings that run the resource's count (when any
+// covering plan is on one) by its price × that billed count; a count above the
+// maximum is priced at the maximum, never a worse fit. On an offering that
+// states a minimum billed size (catalog.Offering.MinimumStorageGiB), storage is
+// priced at the larger of the resource's size and the minimum, per volume for
+// storage.block. The estimate records the billed count (Estimate.BilledCount,
+// Estimate.NodeCount) or size (Estimate.BilledStorageGiB) only when it differs
+// from the resource's, so a report can say so.
+//
 // An estimate by plan says which storage it leaves out
 // (Estimate.StorageNotIncluded, ADR 0032) when the chosen plan includes no
 // storage, its offering prices storage per GiB in the estimate region, and the
