@@ -87,7 +87,7 @@
       "capabilities": [],
       "regions": ["fr-par", "it-mil", "nl-ams", "pl-waw"],
       "plans": [],
-      "storagePrices": []
+      "storagePrices": [{ "amount": 0.027, "currency": "EUR", "regions": [] }]
     },
     {
       "name": "Domains and DNS",

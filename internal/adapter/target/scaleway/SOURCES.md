@@ -206,6 +206,9 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   available in regions the snapshot leaves out on purpose, such as Load Balancer and Clusters for
   Apache Kafka® in Milan; *Left out on purpose*.)
   Because every price was re-read, **`retrievedOn` is 2026-12-01** (ADR 0007).
+- **Container Registry priced for issue #557 (ADR 0055).** The *Containers* price page of the December
+  2026 check gives "Private images | €0.027/GB/month", which the snapshot now records as the offering's
+  storage price in every region (*Container Registry*). Nothing else changed, and `retrievedOn` stays.
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
   region (Paris, Amsterdam, Warsaw, Milan). For a zonal product it gives one mark per zone, and for a
@@ -349,7 +352,8 @@ and their storage per GiB and node (ADR 0047).
   (`POP2-2C-8G`: 0.0735 × 730 = 53.655, shown "~€53.65") and the storage tables' "Approx. per month"
   (Object Storage Standard Multi-AZ: €0.000022/GB/hour, shown €0.01606/GB/month). No plan price needed
   rounding: each hourly price × 730 has at most four fractional digits (`PLAY2-PICO`: 0.01428 × 730 =
-  `10.4244`). The storage prices that did are worked out in their sections.
+  `10.4244`). The storage prices that did are worked out in their sections. The one exception is
+  *Container Registry*'s storage price, published per GiB and month and recorded as given (its section).
 - **Monthly figures not used.** Elastic Metal tables show a monthly price far below hourly × 730
   (`EM-A116X-SSD`: €27.99 / MONTH against €0.077 / HOUR, × 730 = `56.21`). It is the monthly billing
   option, and the legal notice says "A commitment fee equivalent to one month of server rental is charged
@@ -859,9 +863,19 @@ now available in the Milan region* (2026-08-31,
   declared it. The FAQ's traffic note still names only "AMS ↔ PAR, WAW ↔ PAR, or AMS ↔ WAW" (not read
   again on 2026-12-01). `it-mil` was added on 2026-12-01, the condition this section set ("once the SDK
   or the API reference's schema declares it").
-- **Not priced** (decided question 6 of PRD #552: a registry is not estimated, reason `not-priced`): no
-  plan, storage price or fixed fee. For the record, the FAQ gives "Private images | €0.027/GB/month";
-  it is not recorded.
+- **Prices** (issue #557, ADR 0055): a storage price of `0.027` EUR per GiB and month in every region,
+  `fr-par`, `it-mil`, `nl-ams` and `pl-waw` (one price with `"regions": []`), and no plan and no fixed
+  fee. Source: the public pricing page <https://www.scaleway.com/en/pricing/containers/>, in the copy
+  the maintainer saved for the December 2026 check (read 2026-12, as data from a scratch directory
+  outside the repository, never committed), whose *Container Registry* table gives "Private images |
+  €0.027/GB/month"; the FAQ gives the same figure. The price is published per month, not per hour, so it
+  is recorded as given, with no conversion, and in GiB as the other per-GB prices are (*Units*). The
+  page names one price, not one per region, so it applies in every region of the offering. An estimate
+  prices a registry at its stored GiB × `0.027`: 150 GiB is 4.05 a month. **Not modelled:** the same
+  table's "Public images | Free up to 75GB" (a registry's stored GiB does not say which images are
+  public), and its outgoing transfer ("Inter-regional: €0.033/GB Intra-regional: free"), which no
+  inventory field records. Until issue #557 the offering was not priced (decided question 6 of PRD
+  #552) and the figure was quoted for the record only.
 
 ### Domains and DNS
 

@@ -134,6 +134,10 @@ in taxonomy terms. This file records where each fact comes from, so the snapshot
   volume (*Block Storage*, SSE-OMK): the encrypted volumes stay the *Block Storage LUKS* offerings, and
   no capability changed. `retrievedOn` is this
   date, 2026-12-01, the date every price was last read (ADR 0007).
+- **Managed Private Registry priced for issue #557 (ADR 0055).** The registry's plans `S`, `M` and `L`
+  moved from figures quoted for the reader to plans of the snapshot, matched on the storage each
+  includes, from the prices page's figures, which the December 2026 saved copy of the prices page still
+  gives unchanged (*Managed Private Registry*, *Prices*). Nothing else changed, and `retrievedOn` stays.
 
 ## Prices
 
@@ -224,10 +228,14 @@ read on 2026-11-13, or on 2026-11-14 where a section says so (issue #219). "The 
   (the Analytics pricing guide's Kafka example), so Kafka Gen 3 records the lower bound per node; none
   exists for OpenSearch, so its 3-node Gen 3 plans record none. The evidence is in *Left out on purpose*
   (OpenSearch Gen 3 included storage at 3 nodes, "Why Kafka differs").
-- **Not priced.** Load Balancer and Managed Private Registry are sold by size or plan (S, M, L, XL;
-  Small, Medium, Large), which no inventory field records, so their offerings carry no plan, storage
-  price or fixed fee, and an estimate reports them "not priced" (PRD #552, decided question 6). The
-  prices page's figures for them are in their sections, for the reader only.
+- **Not priced.** Load Balancer is sold by size (S, M, L, XL), which no inventory field records, so
+  its offerings carry no plan, storage price or fixed fee, and an estimate reports them "not priced"
+  (PRD #552, decided question 6). The prices page's figures for them are in their sections, for the
+  reader only.
+- **Managed Private Registry.** Sold by plan, Small, Medium and Large, each with a fixed amount of
+  included storage. Since issue #557 (ADR 0055) a registry's size is the GiB of images it stores, so the
+  offering records the three plans by their included storage alone, with no vCPUs and no memory, and an
+  estimate picks the cheapest plan that holds the images (its section).
 - **Managed Kubernetes.** The page prices only the control plane; worker nodes are Public Cloud
   instances "billed at standard price". A Kubernetes plan is therefore a worker node flavour at its
   *Instances* price, with the flavours the Kubernetes regions page offers. The Free plan's control plane
@@ -1894,7 +1902,18 @@ the regions page and the prices page.
   (1-AZ) and EU-WEST-PAR and EU-SOUTH-MIL (3-AZ) among its EU regions. Roubaix, Strasbourg and Warsaw are
   not ticked. The prices page prices the plans in the same four.
 
-- **Not priced** (PRD #552, decided question 6): OVHcloud sells a registry by plan with included storage, which no inventory field records. The offering records no plan and no storage price, and an estimate says "not priced". For the reader only: the prices page, read 2026-11-25, gives Small (200 GiB) at €0.0237, Medium (600 GiB) at €0.0538 and Large (5 TiB) at €0.255 an hour in Gravelines and Frankfurt, and €0.0261, €0.0592 and €0.286 in Paris and Milan. (The product page gives "Storage up to 200 GB" for Medium as well as Small; the prices page's 600 GiB is the figure quoted here.)
+- **Prices** (prices page, *Managed Private Registry*, read 2026-11-25 and again in the December 2026 saved copy, unchanged; issue #557, ADR 0055). OVHcloud sells a registry by plan with included storage, and a registry's size is the GiB of images it stores, so each plan records only its included storage, with no vCPUs and no memory (the page gives neither), and no storage price (no page prices a GiB beyond a plan). The plan's price is the page's hourly price × 730, which the page's own monthly figure equals; Large's "5 TiB" is 5120 GiB. An estimate picks the cheapest plan whose included storage holds the stored GiB; a registry larger than `L` is not estimated, and names `L` (ADR 0055).
+
+| Plan | Included storage | EUR/hour | EUR/month (× 730) | Price regions |
+|---|---|---|---|---|
+| `S` (Small) | 200 GiB | 0.0237 | `17.301` | `GRA`, `LIM` |
+| `S` (Small) | 200 GiB | 0.0261 | `19.053` | `MIL`, `PAR` |
+| `M` (Medium) | 600 GiB | 0.0538 | `39.274` | `GRA`, `LIM` |
+| `M` (Medium) | 600 GiB | 0.0592 | `43.216` | `MIL`, `PAR` |
+| `L` (Large) | 5120 GiB | 0.255 | `186.15` | `GRA`, `LIM` |
+| `L` (Large) | 5120 GiB | 0.286 | `208.78` | `MIL`, `PAR` |
+
+  The page prices Gravelines and Frankfurt (`GRA`, `LIM`) alike, and Paris and Milan (`PAR`, `MIL`) alike. **A conflict between the sources:** the product page gives Medium "Storage up to 200 GB", the same as Small, while the prices page gives Medium 600 GiB; the snapshot follows the prices page, the page that prices the plans.
 
 ### Metal Instances
 
@@ -2307,8 +2326,9 @@ Prices and plans left out (PRD #190 milestone 3, read 2026-11-13):
 
 Prices and plans left out, and minimum sizes (PRD #552 milestone 5, read 2026-11-25):
 
-- **Load Balancer sizes and Managed Private Registry plans:** not priced (decided question 6); their
-  hourly prices are quoted in their sections for the reader, and the snapshot records no plan for them.
+- **Load Balancer sizes:** not priced (decided question 6); their hourly prices are quoted in their
+  section for the reader, and the snapshot records no plan for them. Managed Private Registry's plans
+  were left out the same way until issue #557 (ADR 0055) recorded them (its section).
 - **MongoDB's free Discovery flavour** (`Discovery DB2-FREE`, Gravelines only, 512 MiB): the MongoDB
   capabilities page lists two plans only, Production and Advanced, and the flavour gives "0 vCore" and no
   price, which a plan cannot record.

@@ -557,7 +557,11 @@
       "categories": ["registry.container"],
       "capabilities": [],
       "regions": ["GRA", "LIM", "MIL", "PAR"],
-      "plans": [],
+      "plans": [
+        { "name": "S", "storageGiB": 200, "prices": [{ "amount": 17.301, "currency": "EUR", "regions": ["GRA", "LIM"] }, { "amount": 19.053, "currency": "EUR", "regions": ["MIL", "PAR"] }] },
+        { "name": "M", "storageGiB": 600, "prices": [{ "amount": 39.274, "currency": "EUR", "regions": ["GRA", "LIM"] }, { "amount": 43.216, "currency": "EUR", "regions": ["MIL", "PAR"] }] },
+        { "name": "L", "storageGiB": 5120, "prices": [{ "amount": 186.15, "currency": "EUR", "regions": ["GRA", "LIM"] }, { "amount": 208.78, "currency": "EUR", "regions": ["MIL", "PAR"] }] }
+      ],
       "storagePrices": []
     },
     {

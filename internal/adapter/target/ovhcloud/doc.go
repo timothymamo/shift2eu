@@ -22,8 +22,10 @@
 // (ADR 0011): a plan or class that adds a capability is a variant named after
 // it, such as the Multi-node and Multi-node Advanced database plans (read
 // replicas only on the Advanced one) and Block Storage 3-AZ Regional Classic.
-// The load balancer and private registry offerings record no plan or price,
-// since OVHcloud sells them by a size no inventory records (PRD 552). The
+// The load balancer offerings record no plan or price, since OVHcloud sells
+// them by a size no inventory records (PRD 552). The private registry records
+// its plans by the storage each includes alone, no vCPUs and no memory, so a
+// registry is priced by the GiB of images it stores (ADR 0055). The
 // OpenSearch and Kafka offerings (OVHcloud's Analytics family, PRD 571) price
 // a plan per node and storage per GiB per node, never at the tier's node
 // count as the managed databases' storage is (ADR 0047).

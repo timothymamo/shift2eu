@@ -39,7 +39,7 @@ Clusters for Apache Kafka Multi-AZ | messaging.kafka | node-high-availability | 
   storage price: 0.0993 EUR @ -
 Container Registry | registry.container | - | fr-par, it-mil, nl-ams, pl-waw
   plans: -
-  storage prices: -
+  storage price: 0.027 EUR @ -
 Domains and DNS | network.dns | dns-routing | -
   plans: -
   storage prices: -

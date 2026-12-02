@@ -332,7 +332,9 @@ Managed PostgreSQL Multi-node Advanced 3-AZ | database.postgresql | encryption-a
   plan: Advanced B3-8 | 2 vcpu | 8 GiB | 160 GiB storage | 185.785 EUR @ -
   storage price: 1.533 EUR @ -
 Managed Private Registry | registry.container | - | GRA, LIM, MIL, PAR
-  plans: -
+  plan: L | 0 vcpu | 0 GiB | 5120 GiB storage | 186.15 EUR @ GRA, LIM; 208.78 EUR @ MIL, PAR
+  plan: M | 0 vcpu | 0 GiB | 600 GiB storage | 39.274 EUR @ GRA, LIM; 43.216 EUR @ MIL, PAR
+  plan: S | 0 vcpu | 0 GiB | 200 GiB storage | 17.301 EUR @ GRA, LIM; 19.053 EUR @ MIL, PAR
   storage prices: -
 Metal Instances | compute.baremetal | ipv6, snapshots | GRA, LIM, SBG, WAW
   plan: bm-l1 | 16 vcpu | 128 GiB | 1920 GiB storage | 1058.50 EUR @ -
