@@ -14,8 +14,9 @@
   issue #687 derives the Go row 2 builds govulncheck with from go.mod at install (2026-11-27);
   issues #625 and #627 drop probe 5's two calls the CLI refuses, correct the scrub's premise, replace
   the model job's `actions/checkout` with a `git` fetch by absolute path, add `tools/` to the layout and
-  record the residuals that remain (2026-12-01)
-- Date: 2026-11-21, amended 2026-11-22 to 2026-12-01
+  record the residuals that remain (2026-12-01); issue #627 turns setup-go's cache off in every
+  workflow that runs a Go security scanner (2026-12-02)
+- Date: 2026-11-21, amended 2026-11-22 to 2026-12-02
 
 ## Context
 
@@ -2704,7 +2705,7 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   independent one: the step's own `bash` is resolved through `PATH`, and a `BASH_ENV` line in
   `$GITHUB_ENV` is sourced by it.
 - **Follow-up, not done here (file commands):** *Done 2026-12-01 for the checkout, issue #627; the
-  outliving process admitted as a residual, the upload left open, the cache not adopted: see "The model job's
+  outliving process admitted as a residual, the upload left open, the cache turned off (2026-12-02): see "The model job's
   fetch and probe 5" below.* Replace `actions/checkout` in the model job with a `git`
   fetch by absolute path, so that no action with a `post:` runs after the model step, held by
   `check.AuditWorkflow`. And a process that outlives the CLI's process tree (one detached from a
@@ -2730,8 +2731,8 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   `actions/checkout`.
   **Open option for the maintainer:** set `cache: false` on those three setup-go steps, held by
   a check in `test/architecture` as `release.yml`'s are, so that no workflow on `main` restores a cache
-  a post step could have poisoned. *Decided 2026-12-02 (issue #627, item 3):* not adopted; see "The
-  `setup-go` cache" in "The model job's fetch and probe 5" below.
+  a post step could have poisoned. *Decided 2026-12-02 (issue #627, item 3):* adopted by the
+  maintainer; see "The `setup-go` cache" in "The model job's fetch and probe 5" below.
 - **Follow-up, not done here:** recheck the scrub's mounts with a real bwrap on the x64 runner, the
   `.claude` `denyWrite` and the empty directory bound onto `.git` included; and a preflight probe that
   holds the class's boundary, a bare `cat` of a state path and a bare `>` into `/tmp`, both expected
@@ -2883,16 +2884,21 @@ process, or with the upload's hand-off below.
 `PATH` does not cover that code. Two options: upload the ciphertext from a separate job, or end the model
 job at the encrypt step and hand the ciphertext over by a root-owned path. Neither is done here.
 
-**The `setup-go` cache (issue #627, item 3): not adopted.** `ci.yml`'s test job and `security.yml`'s two
-setup-go steps keep setup-go's default cache. The reviewer was against `cache: false` there and the
-auditor for it, so it is left for a decision of its own, with both views below. The reviewer's reason: `ci.yml` and
-`security.yml` neither run the audit nor hold its secrets; Actions scopes a pull request's caches to its
-ref, so `main` and the scheduled audit cannot restore a pull request's cache; the cost falls on every
-run of two unrelated workflows, and consistency would extend it to every cached workflow, which is a
-separate decision, not a rider on this fix. The auditor's view is the reason to revisit it: a mutable
-cache feeds `govulncheck` and `gosec` on `main`, and a poisoned build cache could hide a finding or
-change a test result. `release.yml` already sets `cache: false`, held by `test/architecture`. This change
-touches neither workflow.
+**The `setup-go` cache (issue #627, item 3): adopted.** *Decided by the maintainer 2026-12-02.* A
+mutable Go build cache must not feed `govulncheck` and `gosec`: that was the auditor's argument, since a
+poisoned build cache on `main` could hide a finding or change a test result, and `release.yml` already
+sets `cache: false` for the same reason. `ci.yml`'s test job and `security.yml`'s `govulncheck` and
+`codeql` jobs now set `cache: false` on their setup-go steps. The rule is held over the whole workflow,
+not over the scanning job alone: setup-go's cache key names only the runner's OS and `go.sum`, so an
+entry any job of the workflow saves is one the scan restores. `test/architecture`'s
+`TestWorkflowsRunningAGoScannerDisableTheGoCache` holds every workflow that runs a Go security scanner
+(`govulncheck`, `golangci-lint` with its `gosec`, or `make lint`, `make vuln` or `make check`) to it, as
+`TestReleaseWorkflowDisablesTheGoCache` holds `release.yml`. ci.yml's `lint-target` job already ran
+setup-go with `cache: false` and `golangci-lint-action` with `skip-cache: true`. *Trade-off accepted:*
+the reviewer's cost argument against it stands: `ci.yml` and `security.yml` neither run the audit nor
+hold its secrets; Actions scopes a pull request's caches to its ref, so `main` and the scheduled audit
+cannot restore a pull request's cache; the jobs that lose their cache are slower on every run; and the
+rule is a repository-wide decision rather than a rider on this fix, which the maintainer took as one.
 
 **`tools/` in the layout (comment item 9) and its write check (comment item 7).** `CheckLayout` holds
 `/srv/audit/tools` (the layout table above): no write bit, exactly `age`, `auditrun` and `auditpublish`,
@@ -3153,6 +3159,8 @@ Actions cache**: `release.yml`'s setup-go steps set `cache: false`, which `test/
 `TestReleaseWorkflowDisablesTheGoCache` and `TestGoCacheGaps` pin, and the audit workflow itself restores
 none (no `actions/cache`, no setup-go; the check refuses the first). CI workflows on `main` that do
 restore a cache could read a poisoned entry; their results are checks, not releases, and that is accepted.
+*Amended 2026-12-02 (issue #627, item 3):* no workflow that runs a Go security scanner restores a Go
+cache either (`TestWorkflowsRunningAGoScannerDisableTheGoCache`, "The `setup-go` cache" above).
 
 **Left to PR 5c**, and settled in The checks job's rows 6 to 15 below: rows 6 to 11 and 13 to 15 and
 their containers and flags; the trivy, cosign and scorecard pins; the checks job's read scopes (to be

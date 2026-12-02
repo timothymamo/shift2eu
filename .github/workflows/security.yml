@@ -24,9 +24,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # cache: false: a mutable Go build cache must not feed govulncheck (issue #627, ADR 0040).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # govulncheck reports standard-library vulnerabilities for the Go it runs with, so that Go must be
       # the one shift2eu is built and released with.
       - name: Go matches go.mod
@@ -63,9 +65,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # cache: false, as the govulncheck job's: setup-go's cache key names only the runner OS and go.sum, so
+      # an entry saved here is one that job restores (issue #627, ADR 0040).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: go

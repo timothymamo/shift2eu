@@ -214,6 +214,14 @@
 // GoReleaser release.yml runs, building those archives with it and checking
 // each holds exactly its own binary (check.DryRunVerifiesArchives), issue #147.
 //
+// TestWorkflowsRunningAGoScannerDisableTheGoCache (scannercache_test.go) holds
+// every workflow that runs a Go security scanner (govulncheck, or gosec inside
+// golangci-lint, directly or through make lint, make vuln or make check) to
+// cache: false on every actions/setup-go step of the workflow, not of the
+// scanning job alone, since setup-go's cache key names only the runner's OS and
+// go.sum: a mutable Go build cache must not feed a security scanner (issue
+// #627, ADR 0040). TestGoScannerCacheGaps pins its helper on fixtures.
+//
 // TestTheProjectIsApacheLicensed holds the project to the Apache License 2.0
 // (issue #493, ADR 0041): the root NOTICE word for word, the root LICENSE
 // hashing to the SHA-256 of apache.org's official LICENSE-2.0.txt, so GitHub

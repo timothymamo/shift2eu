@@ -161,9 +161,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # cache: false, as release.yml's: setup-go's cache key names only the runner OS and go.sum, so an entry
+      # saved here is one lint-target's gosec could restore, and a mutable Go build cache must not feed a
+      # security scanner (issue #627, ADR 0040).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: go.mod is tidy
         run: |
           go mod tidy -diff
