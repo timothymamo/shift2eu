@@ -1385,6 +1385,18 @@ func TestSchemaV3EstimateOffering(t *testing.T) {
 				t.Errorf("$defs/resourceEstimate.offering types mismatch (-want +got):\n%s", diff)
 			}
 
+			// The key is written only when there is a name to write, so a written
+			// one is never empty: the pattern says so, and the validator holds
+			// every document to it.
+			gotPattern := ""
+			if offering.pattern != nil {
+				gotPattern = offering.pattern.String()
+			}
+
+			if diff := cmp.Diff("^.+$", gotPattern); diff != "" {
+				t.Errorf("$defs/resourceEstimate.offering pattern mismatch (-want +got):\n%s", diff)
+			}
+
 			if slices.Contains(estimate.required, "offering") {
 				t.Errorf("$defs/resourceEstimate.required lists offering, want the key optional: an estimate on the " +
 					"best offering writes none")
