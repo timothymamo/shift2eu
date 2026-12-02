@@ -2249,6 +2249,26 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
 		},
 		{
+			// An arithmetic the script never closes carries over every line after it, where a << would read as a
+			// shift and the rest of the script as arithmetic the scan cannot read: the script's end is reported
+			// rather than the lines there passed over (issue #835). A scan that carries no arithmetic past the line
+			// that opens it reports nothing here, so the row wants the report.
+			name:        "arithmetic the script never closes is reported",
+			workflow:    workflowCurlFixture("10", "30", "(( x = n << shift", "echo hi"),
+			budgetCheck: true,
+			want:        []string{"an arithmetic (( opened here is never closed"},
+		},
+		{
+			// A carried arithmetic needs its )) to be arithmetic: a later line that ends it with a ) and no ))
+			// is one bash reads as the close of nested subshells, whose << would open heredocs the scan did not
+			// read, so the line is reported (issue #835). A scan that ends the arithmetic at that ) and reports
+			// nothing here fails the row, which wants the report.
+			name:        "carried arithmetic a later line ends with a single ) is reported",
+			workflow:    workflowCurlFixture("10", "30", "(( x = n << y", ") > f)", "y"),
+			budgetCheck: true,
+			want:        []string{"a ) closes no bracket of the arithmetic (( opened on an earlier line"},
+		},
+		{
 			// A << inside a $( ... ) inside arithmetic opens a real heredoc, whose body is data: the done written
 			// there closes no loop, so the loop holds the curl before it twice and the one after it once, 600 s
 			// over the step's 300 (issues #835, #814). The shape is the one bash reads: the arithmetic's )) sits on
