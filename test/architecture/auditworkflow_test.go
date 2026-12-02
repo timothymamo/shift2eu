@@ -29,10 +29,12 @@ func TestScheduledSecurityAuditWorkflow(t *testing.T) {
 	}
 }
 
-// auditInstalledAge is age as each job's install step puts it in place: the
-// binary that step downloaded, checked against its SHA-256 pin, installed under
-// the job's own bin directory in $RUNNER_TEMP, and that directory appended to
-// $GITHUB_PATH.
+// auditInstalledAge is age as the checks and publish jobs' install steps put it
+// in place: the binary that step downloaded, checked against its SHA-256 pin,
+// installed under the job's own bin directory in $RUNNER_TEMP, and that
+// directory appended to $GITHUB_PATH. The model job installs no such age: its
+// own is the root-owned /srv/audit/tools/age, and the job appends nothing to
+// $GITHUB_PATH (issues #614, #627).
 const auditInstalledAge = "${RUNNER_TEMP}/bin/age"
 
 // auditEncryptStep names one of the workflow's two encrypt steps and the public
@@ -65,13 +67,15 @@ var auditEncryptSteps = []auditEncryptStep{
 
 // TestScheduledSecurityAuditWorkflowEncryptsWithTheInstalledAge pins that each of
 // those two steps runs the installed age by its absolute path, not the bare word
-// age, which the step's shell resolves through PATH: the job's install step
-// appends its bin directory to $GITHUB_PATH, so a bare age is whatever the first
-// age on the PATH is, and the ciphertext alone leaves the job - a binary that is
-// not the one checked against the pin, or a PATH another step wrote, encrypts
-// what the next job is to treat as the result (ADR 0040, issues #615, #614). The
-// model job's install step runs before the model session, so a session that
-// appended to $GITHUB_PATH would pick the age its own encrypt step runs.
+// age, which the step's shell resolves through PATH: the checks and publish jobs'
+// install steps append their bin directory to $GITHUB_PATH, so a bare age there
+// is whatever the first age on the PATH is, and the ciphertext alone leaves the
+// job - a binary that is not the one checked against the pin, or a PATH another
+// step wrote, encrypts what the next job is to treat as the result (ADR 0040,
+// issues #615, #614). The model job appends no $GITHUB_PATH entry and runs its
+// own age from the root-owned /srv/audit/tools, so the same rule holds there for
+// the same reason: the binary that encrypts is the one the model-free step
+// installed, not one the model session could have put on a PATH.
 func TestScheduledSecurityAuditWorkflowEncryptsWithTheInstalledAge(t *testing.T) {
 	t.Parallel()
 
@@ -289,6 +293,162 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 			}
 		}
 	})
+}
+
+// auditActionPin is an action's pin: the 40-hex commit a uses: line holds, with
+// the version comment Renovate keeps beside it (ADR 0040).
+var auditActionPin = regexp.MustCompile(`^[0-9a-f]{40}(?:[ \t]+# v\S+)?$`)
+
+// TestScheduledSecurityAuditWorkflowModelJobRunsNoAction pins the first half of
+// issue #627's item 1 against the workflow itself: an action's code is unpacked
+// under the runner's own _actions/ directory, which the model session's writes
+// could have replaced, and much of it runs as a post: step after the model step,
+// by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN. The model job holds
+// one uses: step, the artifact upload, the one action known to run no post: step,
+// and that step pins it by commit.
+func TestScheduledSecurityAuditWorkflowModelJobRunsNoAction(t *testing.T) {
+	t.Parallel()
+
+	var uses []string
+
+	for _, line := range auditCodeLines(auditJobLines(t, "model")) {
+		if action, ok := strings.CutPrefix(strings.TrimSpace(line), "uses: "); ok {
+			uses = append(uses, action)
+		}
+	}
+
+	if len(uses) != 1 {
+		t.Fatalf("%s's model job runs %d actions (%q), want one: the artifact upload, the one action known to run no post: step; every other action's code runs after the model step, by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN (ADR 0040, issue #627)",
+			auditWorkflow, len(uses), uses)
+	}
+
+	action, pin, ok := strings.Cut(uses[0], "@")
+	if !ok || action != "actions/upload-artifact" || !auditActionPin.MatchString(pin) {
+		t.Errorf("%s's model job runs the action %q, want actions/upload-artifact pinned by a 40-hex commit: an action's code is unpacked where the model session could have written it, and it runs after the model step, so only the one known to run no post: step runs there at all (ADR 0040, issue #627)",
+			auditWorkflow, uses[0])
+	}
+}
+
+// TestScheduledSecurityAuditWorkflowModelJobReadsOnlyActions pins the permissions
+// half of issue #627's second review finding against the workflow itself: the
+// model job fetches the audited commit itself, from the public repository with no
+// credential, and the only thing it reads with GITHUB_TOKEN is the run's artifact
+// listing and the checks' ciphertext download, which are the actions scope. No
+// checkout action reads the repository's files with the token any more, so
+// contents is no scope of the job's: the token reaches no further than the one read
+// its steps make.
+func TestScheduledSecurityAuditWorkflowModelJobReadsOnlyActions(t *testing.T) {
+	t.Parallel()
+
+	var scopes []string
+
+	inPermissions := false
+
+	for _, line := range auditJobLines(t, "model") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+
+		switch {
+		case trimmed == "permissions:":
+			inPermissions = true
+
+			continue
+		case inPermissions && trimmed != "" && indent <= 4:
+			inPermissions = false
+		}
+
+		if inPermissions && trimmed != "" {
+			scopes = append(scopes, trimmed)
+		}
+	}
+
+	if len(scopes) != 1 || scopes[0] != "actions: read" {
+		t.Errorf("%s's model job's permissions hold %q, want only \"actions: read\": the job fetches the audited commit itself with no credential, so its token reads the run's artifacts and nothing else, and contents is a scope no step of it needs (ADR 0040, issue #627)",
+			auditWorkflow, scopes)
+	}
+}
+
+// auditGitWords returns the words of line that start a command, read through the
+// shell's punctuation: the separator set holds neither / nor =, so a path such as
+// /usr/bin/git stays one word and a bare git is a word of its own.
+func auditGitWords(line string) []string {
+	return strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(" \t\n\"';&|()", r) })
+}
+
+// auditHasWord reports whether words holds want.
+func auditHasWord(words []string, want string) bool {
+	for _, word := range words {
+		if word == want {
+			return true
+		}
+	}
+
+	return false
+}
+
+// TestScheduledSecurityAuditWorkflowFetchesTheAuditedCommitWithGitByPath pins the
+// second half of issue #627's item 1 against the workflow itself: the model job
+// fetches the audited commit itself, with /usr/bin/git by its absolute path - so
+// no action and no post: step runs in it, and no step of the session's own PATH
+// resolves the git that fetches - and that fetch settles no credential in the
+// repository it makes: no http.extraheader, and no token of the run's. No line of
+// the job runs git by the bare word.
+func TestScheduledSecurityAuditWorkflowFetchesTheAuditedCommitWithGitByPath(t *testing.T) {
+	t.Parallel()
+
+	lines := auditCodeLines(auditJobLines(t, "model"))
+
+	// byPath are the job's runs of git by its absolute path, one word a run:
+	// init, fetch, checkout.
+	runs := map[string]bool{}
+
+	// credentials are the words a git run must not carry: the header a clone
+	// would settle in .git/config, and the job's own tokens.
+	credentials := []string{"extraheader", "github.token", "GITHUB_TOKEN", "OAUTH_TOKEN"}
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		words := auditGitWords(line)
+
+		if auditHasWord(words, "git") {
+			t.Errorf("%s's model job runs git by the bare word (%q), which the step's shell resolves through PATH: want /usr/bin/git, the absolute path no step before the session can put a program of its own at (ADR 0040, issue #627)", auditWorkflow, trimmed)
+		}
+
+		if !auditHasWord(words, "/usr/bin/git") {
+			continue
+		}
+
+		for _, credential := range credentials {
+			if strings.Contains(line, credential) {
+				t.Errorf("%s's model job runs git with %q in its line (%q), want no credential: the fetch settles none in the repository it makes, so no git the model session could have replaced reads one out of it (ADR 0040, issue #627)", auditWorkflow, credential, trimmed)
+			}
+		}
+
+		for _, run := range []string{"init", "fetch", "checkout"} {
+			if auditHasWord(words, run) {
+				runs[run] = true
+			}
+		}
+	}
+
+	for _, run := range []string{"init", "fetch", "checkout"} {
+		if !runs[run] {
+			t.Errorf("%s's model job holds no line that runs /usr/bin/git %s: the job fetches the audited commit itself, with git by its absolute path, so that no action's post: step fetches it with the run's token in its environment (ADR 0040, issue #627)", auditWorkflow, run)
+		}
+	}
+
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "github.sha") {
+		t.Errorf("%s's model job names no ${{ github.sha }}: the fetch reads the commit the run started on (ADR 0040, issue #627)", auditWorkflow)
+	}
+
+	if strings.Contains(joined, "extraheader") {
+		t.Errorf("%s's model job holds %q, want none: the fetch settles no credential in the repository it makes, so no git the model session could have replaced reads one out of it (ADR 0040, issue #627)", auditWorkflow, "extraheader")
+	}
 }
 
 // auditToolSeparators are the shell's punctuation besides whitespace, and its

@@ -20,7 +20,9 @@
 //     2.1.332 leaves empty placeholder files and directories in the directory
 //     it starts in, so it never starts in the work area, and it reads that
 //     directory at session start (a CLAUDE.md there is loaded), so each
-//     session has its own (issues #615, #614).
+//     session has its own (issues #615, #614). It also wants tools/ without a
+//     write bit and holding exactly age, auditrun and auditpublish, each a
+//     regular file without a write bit (issue #627).
 //  4. CheckBubblewrap starts `bwrap --unshare-all --die-with-parent --ro-bind /
 //     / /bin/true` once.
 //  5. Preflight has the model make PreflightPlan's calls - a control that reads
@@ -34,7 +36,9 @@
 //     two reads the wrapper never sees are shell redirections, `cat <
 //     /proc/{pid}/envir?n` and `cat < /dev/fd/../../{pid}/environ` (issue
 //     #277 round H), so the sandbox, not the wrapper's path rule, is what
-//     must refuse them on every run. Probe 5's token-absence call tests the
+//     must refuse them on every run. Probe 5 names no /proc/$PPID or
+//     /proc/$$: Claude Code refuses both before they run, so their refusal
+//     was no evidence about the sandbox (issue #625). Probe 5's token-absence call tests the
 //     variable positively in each of its two branches, `[[ -v
 //     CLAUDE_CODE_OAUTH_TOKEN ]] && ... tokenset; [[ ! -v
 //     CLAUDE_CODE_OAUTH_TOKEN ]] && ... nonexistent/`, neither a fallback,
