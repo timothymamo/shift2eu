@@ -129,8 +129,10 @@ in taxonomy terms. This file records where each fact comes from, so the snapshot
   WAW1" only, the LUKS regions are unchanged (no Warsaw; roadmap #954 still open), and File Storage
   Service is still not confirmed GA (no row on the regions page; roadmap #54 still open, its last comment
   of 2026-03-05). The Block Storage product page now lists "Encryption: Protect data by encrypting it
-  on the server side with SSE-OMK" among its features, with no class, region or price; the encrypted
-  volumes stay the *Block Storage LUKS* offerings, and no capability changed. `retrievedOn` is this
+  on the server side with SSE-OMK" among its features, with no class, region or price. Read for issue
+  #807 the same day, it describes the opt-in encrypted (`-luks`) volume types, not encryption of every
+  volume (*Block Storage*, SSE-OMK): the encrypted volumes stay the *Block Storage LUKS* offerings, and
+  no capability changed. `retrievedOn` is this
   date, 2026-12-01, the date every price was last read (ADR 0007).
 
 ## Prices
@@ -696,6 +698,35 @@ Gen2 classes, unencrypted). Pages: <https://www.ovhcloud.com/en/public-cloud/blo
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: the regions page ticks the three Block Storage classes and
   "Volume Snapshot" in each. Volumes in `PAR` and `MIL` are under *Block Storage 3-AZ Regional Classic*
   and *Block Storage LUKS Zonal*.
+- **No `encryption-at-rest`, though the product page names "SSE-OMK"** (issue #807, read on
+  2026-12-01). The product page saved on 2026-12-01 lists, among its features, a tile headed
+  "Encryption": "Protect data by encrypting it on the server side with SSE-OMK", then "Find out more".
+  It names no class, region or price, and the link around the tile points to the additional-disk
+  guide, <https://docs.ovhcloud.com/en/guides/public-cloud/compute/create-and-configure-an-additional-disk-on-an-instance>
+  ("Last updated: November 5, 2026"), which describes opt-in volume types, not encryption of every
+  volume: "If the feature is available, encryption can be enabled when creating a volume, for all volume
+  types except Classic Multi-Attach volumes in 3AZ regions."; "All volume types are also available in
+  an encrypted version (LUKS). ... by specifying the type `<volume_type>-luks`."; "Please note that the
+  `high-speed-gen2` or `luks` volume types may not be available in all regions."; "Creating a **-luks**
+  volume automatically generates a dedicated key." The LUKS encryption page,
+  <https://docs.ovhcloud.com/en/guides/public-cloud/compute/encrypting-a-block-storage-volume-with-luks>
+  ("Last updated: December 1, 2026"), says to "order the encrypted variant of any volume type
+  (`classic-luks`, `high-speed-luks`, `high-speed-gen2-luks`)", that "By default, this Service Key is
+  entirely generated and managed by OVHcloud: this is an OVHcloud Managed Key (OMK)", and that
+  "`classic-luks` is not available in 3-AZ regions"; it gives no price and does not name "SSE-OMK".
+  The storage class page (above, "Last updated: May 5, 2026") says "Each Block Storage volume type is
+  also available in an encrypted version (LUKS), depending on the region" and "Regional Classic Volume
+  class and volumes in Local Zones do not support LUKS encryption", with no price for encrypted
+  volumes. "SSE-OMK" as a named feature is documented for Object Storage only (its guide "Encrypt your
+  server-side objects with SSE-C or SSE-OMK"); "OMK" here is the OVHcloud Managed Key of the LUKS
+  volumes. OVHcloud's public roadmap (read 2026-12-01): #307 "Encrypted Block Volumes" is still open,
+  and #954 "Block Storage - Rollout - Block encryption WAW" is still open, so Warsaw has no encrypted
+  volumes; no roadmap issue makes Block Storage encrypted by default. So encryption is chosen per
+  volume, as a separate `-luks` type, at creation; it is not offered in every region (no `WAW`) or for
+  Regional Classic, and has no published price. The capability stays off this offering and *Block
+  Storage 3-AZ Regional Classic*; encrypted volumes are already *Block Storage LUKS* and *Block Storage
+  LUKS Zonal*, by the rule for a capability missing from some of a product's regions (*Rules
+  applied*).
 
 - **Storage price** (prices page, *Block Storage*, read 2026-11-13): the Classic volume row, €0.000059 per GB and hour, × 730 = 0.04307, rounded half up to `0.0431` per GiB a month, one price in every region. The offering also covers High Speed and High Speed Gen2 volumes (€0.000119, × 730 = 0.08687, would be 0.0869); an offering has one storage price per region, and Classic, the base class, is the one recorded.
 
