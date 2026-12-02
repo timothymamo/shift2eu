@@ -560,8 +560,8 @@ func byStorage(r inventory.Resource, offerings []catalog.Offering, region string
 
 	// A volume, share or bucket below the offering's minimum is billed at the
 	// minimum (ADR 0055).
-	if minimum := big.NewRat(chosen.MinimumStorageGiB, 1); stored.Cmp(minimum) < 0 && chosen.MinimumStorageGiB > 0 {
-		stored = minimum
+	if chosen.MinimumStorageGiB > 0 && stored.Cmp(big.NewRat(chosen.MinimumStorageGiB, 1)) < 0 {
+		stored = big.NewRat(chosen.MinimumStorageGiB, 1)
 		e.BilledStorageGiB = chosen.MinimumStorageGiB
 	}
 
