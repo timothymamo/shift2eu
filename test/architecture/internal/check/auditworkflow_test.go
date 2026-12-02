@@ -92,10 +92,10 @@ import (
 //     pipefail and its three commands - and git runs in no other step of the
 //     job. No line of the job keeps git's config in its environment either: no
 //     env: name of the job or of a step starts with GIT_. Its lines that name
-//     /srv/audit/tools are an allow list, not
-//     a list of writing verbs: the directory's creation, the three installs, the
-//     hardening step's stat lines and the four lines that run the tools, and
-//     nothing else (issue #627's third review finding).
+//     /srv/audit/tools are an allow list, not a list of writing verbs: the
+//     directory's creation, the three installs, the hardening step's stat lines
+//     and the four lines that run the tools, and nothing else (issue #627's
+//     third review finding).
 //   - Every Go command after the step that runs go mod download carries
 //     GOFLAGS=-mod=readonly GOPROXY=off.
 //   - The generate GitHub App token step is in the publish job alone, pinned to
@@ -4947,16 +4947,16 @@ func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.
 	}
 }
 
-// TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep pins item 1 of the
-// round 4 audit of issues #625 and #627: git runs in one step of the model job
-// alone, the fetch step, whose script is pinned to its three /usr/bin/git
-// commands. Every other step's git line is refused whatever its options: a
-// clone that settles a config, an abbreviated --templ or -u, an --exec-path
-// that names another directory and a submodule update all run git, and a git
-// line outside the fetch step is one the pinned script has not read. The deny
-// list below keeps its own messages; this rule adds one, so a case here asserts
-// the phrase this rule alone gives, and is read on a step the pinned script says
-// nothing about.
+// TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep pins item 1 of
+// round 3's audit and review of issues #625 and #627: git runs in one step of
+// the model job alone, the fetch step, whose script is pinned to its three
+// /usr/bin/git commands. Every other step's git line is refused whatever its
+// options: a clone that settles a config, an abbreviated --templ or -u, an
+// --exec-path that names another directory and a submodule update all run git,
+// and a git line outside the fetch step is one the pinned script has not read.
+// The deny list below keeps its own messages; this rule adds one, so a case
+// here asserts the phrase this rule alone gives, and is read on a step the
+// pinned script says nothing about.
 func TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep(t *testing.T) {
 	t.Parallel()
 
@@ -4969,6 +4969,17 @@ func TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep(t *testing.T) {
 		{name: "an abbreviated upload-pack option", line: `/usr/bin/git clone -u./x "https://github.com/${GITHUB_REPOSITORY}" y`},
 		{name: "a git whose exec path another directory is", line: `/usr/bin/git --exec-path=x status`},
 		{name: "a submodule update", line: `/usr/bin/git -C "${GITHUB_WORKSPACE}" submodule update --init`},
+		{
+			// The round 4 audit's probe: the modules step's script echoes a
+			// quoted word that holds a step boundary, and the clone follows it
+			// on the line after. The boundary is text of a run: block, not a
+			// step, so it widens no fetch step and the clone runs git outside
+			// the one the job has.
+			name: "a fake step boundary inside another step's script",
+			line: `echo "
+            - name: Fetch the audited commit
+              " && /usr/bin/git clone --config core.hooksPath=/x "https://github.com/${GITHUB_REPOSITORY}" y`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -4983,15 +4994,44 @@ func TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep(t *testing.T) {
 	}
 }
 
+// TestAuditWorkflowFindsTheFetchStepWhateverTheOrderOfItsKeys pins the
+// reviewer's third nit of the round 4 review of issues #625 and #627: the model
+// job's git rule admits the step named "Fetch the audited commit", not the step
+// whose dash leads with name:, and the step keys' allow list accepts id: ahead
+// of name: already, so an edit that adds one to that step is no drift at all.
+// Its pinned script would still be read; only the rule that holds git to the
+// step would refuse the three /usr/bin/git lines of that very step. The case
+// asserts that rule's own phrase absent, so a message about another rule cannot
+// stand in for it.
+func TestAuditWorkflowFindsTheFetchStepWhateverTheOrderOfItsKeys(t *testing.T) {
+	t.Parallel()
+
+	doc := mutate(t, string(auditWorkflowFixtureBytes(t)), "      - name: Fetch the audited commit\n",
+		"      - id: fetch\n        name: Fetch the audited commit\n")
+
+	const phrase = "runs git outside its fetch step"
+
+	messages := check.AuditWorkflow([]byte(doc))
+
+	for _, message := range messages {
+		if strings.Contains(message, phrase) {
+			t.Errorf("AuditWorkflow() = %q, want no message naming %q: the fetch step is the step the fixture names Fetch the audited commit, whatever the order of its keys, and the step keys' allow list accepts an id: ahead of name: (ADR 0040, issue #627)", messages, phrase)
+
+			return
+		}
+	}
+}
+
 // TestAuditWorkflowRefusesGitsConfigThroughTheEnvironmentInTheModelJob pins
-// item 2 of the round 4 audit of issues #625 and #627: git reads its config
-// from GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs,
-// and from the GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM files, so a model-job
-// env: whose name starts with GIT_ settles a config the pinned fetch step's
-// script never wrote, and so does a run line that sets one. Both are refused:
-// the environment is the one route to git's config that no option on a git
-// line names, so the deny list alone leaves it open. A step-level env: is read
-// on the model job's modules step, and the job-level env: on the job itself.
+// item 2 of round 3's audit and review of issues #625 and #627: git reads its
+// config from GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n>
+// pairs, and from the GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM files, so a
+// model-job env: whose name starts with GIT_ settles a config the pinned fetch
+// step's script never wrote, and so does a run line that sets one. Both are
+// refused: the environment is the one route to git's config that no option on
+// a git line names, so the deny list alone leaves it open. A step-level env: is
+// read on the model job's modules step, and the job-level env: on the job
+// itself.
 func TestAuditWorkflowRefusesGitsConfigThroughTheEnvironmentInTheModelJob(t *testing.T) {
 	t.Parallel()
 
