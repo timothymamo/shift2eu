@@ -643,12 +643,12 @@ func byStoredGiB(r inventory.Resource, offerings []catalog.Offering, region stri
 	}
 
 	var (
-		offered    []option
-		plansCover bool
+		offered       []option
+		anyPlanCovers bool
 	)
 
 	for _, opt := range options {
-		plansCover = plansCover || opt.covering != nil
+		anyPlanCovers = anyPlanCovers || opt.covering != nil
 
 		if opt.offering.AvailableIn(region) {
 			offered = append(offered, opt)
@@ -659,7 +659,7 @@ func byStoredGiB(r inventory.Resource, offerings []catalog.Offering, region stri
 	// that would cover it is offered in region: a per-GiB offering sold only
 	// elsewhere prices nothing here, so it does not turn the too-small reason
 	// into NotOffered (issue #817).
-	if !plansCover && len(offered) == 0 && len(all) > 0 {
+	if !anyPlanCovers && len(offered) == 0 && len(all) > 0 {
 		largest := all[0]
 		for _, op := range all[1:] {
 			if holdsMore(op, largest) {
