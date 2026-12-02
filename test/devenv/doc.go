@@ -73,8 +73,8 @@
 // unsure it counts more passes or reports, never fewer (issue #814):
 //
 //   - A loop's for, while or until and its do are read off the raw line, so
-//     one inside a string (bash -c "for ...") or after a ${#..}, a $'..\'..'
-//     or a string the previous line opened is still seen. They are read at a
+//     one inside a string (bash -c "for ...") or after a $'..\'..' or a
+//     string the previous line opened is still seen. They are read at a
 //     command start: the line's first word, or a word after a ;, &, |, (, ),
 //     backtick or quote, after a { written as a word of its own, or after a
 //     then, else, do, time or ! that itself starts a command.
@@ -85,7 +85,11 @@
 //     "done)" pattern. A string or a substitution a line leaves open carries
 //     into the next line, which starts inside it, so a done in a string that
 //     spans lines closes nothing either; a comment ends the line with them as
-//     they stand.
+//     they stand. A # after a { starts no comment, so a ${#arr[@]} length
+//     hides nothing of its line.
+//   - No loop word (for, while, until, do, done, case, esac) written inside
+//     arithmetic, outside a $( ... ) written in it, is read: in
+//     (( done = n << 1 )) done names a variable (issue #835).
 //   - No loop word of a heredoc's body (<<WORD, <<-WORD, <<'WORD', <<"WORD")
 //     is read, up to its terminator line: the word alone, past the literal
 //     block's own indentation and, for <<-, the line's leading tabs, so an
@@ -95,11 +99,16 @@
 //     bash reads it: followed by a second ) it is the arithmetic's )); alone,
 //     the (( is nested subshells, whose << opens a heredoc. A line that ends
 //     before that ) carries the arithmetic open into the next lines, where a
-//     << is still a shift (issue #835). A $( ... ) inside arithmetic is read
-//     as one unit, whose case patterns' ")" close nothing of it, and a << in
-//     it opens a heredoc. A heredoc a script never ends is reported, and so
-//     are an arithmetic it never closes and one a later line ends with a ) and
-//     no )), which bash would have read as subshells.
+//     << is still a shift (issue #835). Bash starts no comment inside
+//     arithmetic, so a line whose # the scan reads as a comment while an
+//     arithmetic is open there is reported, not carried. A $( ... ) inside
+//     arithmetic is read as one unit, whose case and esac count only at a
+//     command start, as a done does, so its case patterns' ")" close nothing
+//     of it and "grep -c case" opens no case; a << in it opens a heredoc. Each
+//     (( is decided once per line, so deep nesting reads in time. A heredoc a
+//     script never ends is reported, and so are an arithmetic it never closes
+//     and one a later line ends with a ) and no )), which bash would have read
+//     as subshells.
 //   - Only a literal block (run: |, |-, |+, or nothing but a comment on its
 //     key's line) is read line by line. A curl or
 //     a timeout command in a run: value YAML folds into one line - a command
@@ -117,16 +126,14 @@
 // at a command start ("echo 'a; for b'") is reported as a loop, and
 // "for f in $(a; b); do" as one with no "; do" to pair, a curl or a timeout
 // command written inside a heredoc's body is still found and counted. Accepted
-// limits (issue #835): a variable named done or esac at the start of an
-// arithmetic's line is read as that word, as before; a string still open when
-// its script ends is not reported, which
-// hides no loop while loop openers are read off the raw line; and a script with
-// CRLF line endings never ends its heredocs (their terminator line reads
-// "EOF\r"), which is reported, not passed over, and the workflows are LF. What
-// it does not read
-// at all, out of scope: an eval of a variable, a repeat that xargs or another
-// program makes, and a loop hidden in a variable or a function defined
-// elsewhere. It counts only loops written "for ...; do" on one line.
+// limits (issue #835): a string still open when its script ends is not
+// reported, which hides no loop while loop openers are read off the raw line;
+// and a script with CRLF line endings never ends its heredocs (their
+// terminator line reads "EOF\r"), which is reported, not passed over, and the
+// workflows are LF. What it does not read at all, out of scope: an eval of a
+// variable, a repeat that xargs or another program makes, and a loop hidden in
+// a variable or a function defined elsewhere. It counts only loops written
+// "for ...; do" on one line.
 // Nothing here runs a shell or a curl, and nothing of it reaches the network.
 // TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
