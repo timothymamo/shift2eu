@@ -1,24 +1,3 @@
-// Pins the deadlines of the curls the workflows download with, and that their worst cases fit the step and the
-// job that run them (issue #434's rule, extended by issue #795).
-//
-// A curl that waits for a stalled connection, or for a server that stops sending, has no deadline of its own,
-// and --retry repeats a whole attempt: a call's worst case is --max-time alone while it does not retry, and
-// --max-time plus --retry-max-time while it does, because the last attempt may start just before the retry
-// budget runs out and then take a full --max-time, as the budget comments of .github/workflows/vm-tools.yml
-// state theirs. curl's own backoff sleeps between attempts sit outside that sum, so the margin each workflow's
-// timeout leaves absorbs them. --retry-max-time without --retry is no budget at all: curl never retries, and the
-// flag reads as one that is not enabled. A run whose downloads stall past its step's or its job's
-// timeout-minutes is killed there, and what it did is lost.
-//
-// The other deadlines of a step are its GNU timeout commands, which wrap a tool the way --max-time wraps a
-// download: their durations are part of the step's budget too, and of the job's. A step that downloads for 1020
-// seconds and then lets trivy fetch its vulnerability database for 10 minutes needs 1620 seconds of its
-// timeout-minutes, not 1020.
-//
-// The workflows are read as text, through the small part of YAML these checks need - a job under jobs: at two
-// spaces, its keys at four, its step items at six, a step's keys at eight, a run: script's lines deeper still -
-// because the module holds no YAML reader, its tests included, and a check of flags and budgets needs no more.
-// Nothing here runs a shell or a curl, and nothing of it reaches the network.
 package devenv_test
 
 import (
@@ -36,7 +15,13 @@ const (
 	// ciWorkflow is the workflow whose lint-shell job installs the pinned shellcheck with a curl of its own.
 	ciWorkflow = ".github/workflows/ci.yml"
 	// auditWorkflow is the scheduled security audit (ADR 0040): it downloads its pinned tools, the audit's
-	// sandbox packages and, in its publish job, the two tools it scans with.
+	// sandbox packages and, in its publish job, the two tools it scans with. Its budgets, sized in PR #801 from
+	// the real asset sizes at a slowest rate of about 0.5 MB/s, with curls that do not retry (so no
+	// --retry-max-time): the checks job's download step gives gitleaks 60 s, osv-scanner 120, zizmor 60, age 60,
+	// scorecard 60, cosign 180 and trivy 120, 660 s, plus the trivy database's timeout 10m, 1260 s of its 25
+	// minutes (1500 s); the model job's install step gives the bubblewrap and socat .debs and age 120 s each, 360
+	// s of 1200 s; the publish job's download step gives gitleaks and age 120 s each, 240 s of 600 s. The test
+	// reads these numbers from the workflow, never from here: this comment only says why they are what they are.
 	auditWorkflow = ".github/workflows/scheduled-security-audit.yml"
 	// workflowDir holds the repository's workflows, every one of which these checks read.
 	workflowDir = ".github/workflows"
@@ -89,7 +74,7 @@ func workflowFiles(t *testing.T) []string {
 }
 
 // workflowShellLoop is a shell loop of a run: script that can run a command more than once: the line it opens
-// on, and that line's text, which is the key its repeat is declared by.
+// on, and that line's script text, which is the key its repeat is declared by.
 type workflowShellLoop struct {
 	line int
 	text string
@@ -106,6 +91,10 @@ var (
 	workflowShellLoopOpen = regexp.MustCompile(`(^|[\s;&|({])(for|while|until)\s[^;]*;\s*do(\s|$)`)
 	// workflowShellLoopClose closes one.
 	workflowShellLoopClose = regexp.MustCompile(`(^|[\s;&|()])done([^\w]|$)`)
+	// workflowShellLoopContinued is a loop's opener that continues on a backslash to the next line before it
+	// writes its "; do", wherever a command can start: workflowShellLoopOpen cannot pair it with its do, so the
+	// scan reports it rather than count one pass of it (issue #814).
+	workflowShellLoopContinued = regexp.MustCompile(`(^|[;&|({])\s*(for|while|until)\s[^;]*\\$`)
 	// workflowTimeoutCommand starts a GNU timeout command, wherever a command can start: at the start of the
 	// line, after a separator or a pipe, inside $(...) or (cd ... && ...), or in a case branch ("*.zip) timeout").
 	workflowTimeoutCommand = regexp.MustCompile(`(^|[\s;&|()/])timeout\s`)
@@ -146,8 +135,8 @@ var workflowCurlLoops = []workflowCurlLoop{
 //
 // The GNU timeout commands are counted in a step only when that step also runs a curl: the budget this issue
 // guards is the downloads', so a step that downloads nothing is outside it, and its loops (the 600 s check
-// loops the scheduled security audit guards with SECONDS) need no declared repeat here - those steps' own
-// timeouts are held by test/architecture's fit for that workflow (issue #795).
+// loops the scheduled security audit guards with SECONDS) need no declared repeat here. For the audit workflow
+// alone, those steps' own timeouts are held by test/architecture's fit; no other workflow's are (issue #795).
 func TestInfraWorkflowCurlBudgetsFitTheirTimeouts(t *testing.T) {
 	t.Parallel()
 
@@ -163,16 +152,17 @@ func TestInfraWorkflowCurlBudgetsFitTheirTimeouts(t *testing.T) {
 }
 
 // workflowCurlSite is where in a workflow a line sits: the job and the step that hold it, with the
-// timeout-minutes each names, and the shell loops of its run: script the line is inside, the outermost first.
+// timeout-minutes each names, whether the line is one of its step's run: script, and the shell loops of that
+// script a command on the line runs inside.
 type workflowCurlSite struct {
 	job         string
-	jobLine     int
 	jobMinutes  int // defaultJobMinutes when the job names none
 	jobTimed    bool
 	step        string // "" for a step that names none, of an action or written as "- run: |"
 	stepLine    int    // 0 until the workflow's first step
 	stepMinutes int
 	stepTimed   bool
+	script      bool // a line of the step's run: script, the only lines a shell runs (issue #814)
 	loops       []workflowShellLoop
 }
 
@@ -188,64 +178,92 @@ type workflowCurlScan struct {
 // step's keys at eight, so a script's lines are deeper than any of them and cannot read as a step or a job; a
 // blank line and a comment change no structure. A step item is a step whether it names a name: or not, so a step
 // written as "- run: |" or "- uses: ..." counts its loops and its timeout-minutes all the same. Only what these
-// checks read is read: a job's and a step's timeout-minutes, the step a line belongs to, and the shell loops it
-// is inside.
+// checks read is read: a job's and a step's timeout-minutes, the step a line belongs to, whether the line is one
+// of the step's run: script, and the shell loops a command on it runs inside.
+//
+// A step's keys that open a block of their own - run: |, env:, with: - write that block's lines deeper than the
+// keys, all at the same depth, so the depth alone cannot tell a run: script from the env: or with: beside it: the
+// block a deeper line belongs to is the one the last such key of its step opened, and only run:'s is a script
+// (issue #814). A key with a value on its own line, such as timeout-minutes: 5, opens no block. A run: whose
+// script is written on its own line is a script of that one line.
 func workflowCurlSites(workflow, text string) workflowCurlScan {
 	scan := workflowCurlScan{sites: make(map[int]workflowCurlSite)}
 
 	var (
 		inJobs  bool
 		inSteps bool
+		block   string // the step key whose block the step's deeper lines belong to, "" for none
 		site    workflowCurlSite
 	)
 
 	for i, line := range strings.Split(text, "\n") {
-		script := strings.TrimSpace(line)
+		trimmed := strings.TrimSpace(line)
 		indent := workflowIndentation(line)
 
+		// Whether the line is one of a run: script, and the loops a command on it runs inside when it is.
+		var (
+			scriptLine bool
+			lineLoops  []workflowShellLoop
+		)
+
+		scanScript := func(script string) {
+			problems, loops, inside := workflowScriptLine(workflow, i+1, script, site.loops)
+			scan.problems = append(scan.problems, problems...)
+			site.loops, lineLoops, scriptLine = loops, inside, true
+		}
+
+		// stepKey reads one of a step's keys, written at a step's key depth or after its item's "- ": a key that
+		// opens a block names the block the step's deeper lines belong to, and a run: with its script on its own
+		// line is a script of that line.
+		stepKey := func(entry string) {
+			key, value, ok := strings.Cut(entry, ":")
+			if !ok {
+				return
+			}
+
+			key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+
+			switch {
+			case value == "" || strings.HasPrefix(value, "|") || strings.HasPrefix(value, ">"):
+				block = key
+			case key == "run":
+				scanScript(value)
+			}
+		}
+
 		switch {
-		case script == "", strings.HasPrefix(script, "#"):
+		case trimmed == "", strings.HasPrefix(trimmed, "#"):
 			// A blank line and a comment hold nothing of the workflow's shape: the site around them stands.
 
 		case site.stepLine != 0 && indent > workflowStepKeyIndent:
-			// Deeper than a step's keys: a line of its run: script, which is where a curl and a timeout
-			// command sit. The loops are counted here, so the site of a command's own line already holds the
-			// loops that opened above it. A line that closes a loop pops it, then one that opens a loop pushes
-			// it, because a command on the line that opens a loop ("... | while read x; do") is inside it and
-			// a command on the line that closes it is not.
-			if script == "do" {
-				scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: a shell loop writes its do: on a line of its own, which these checks cannot pair with its opener, so they would count one pass of it: write the loop as \"...; do\" (issue #795)", workflow, i+1))
-			}
-
-			for range len(workflowShellLoopClose.FindAllString(script, -1)) {
-				if len(site.loops) > 0 {
-					site.loops = site.loops[:len(site.loops)-1]
-				}
-			}
-
-			for range workflowShellLoopOpen.FindAllString(script, -1) {
-				site.loops = append(site.loops, workflowShellLoop{line: i + 1, text: script})
+			// Deeper than a step's keys: a line of the block its last block key opened. Only a run: script's
+			// line is where a curl and a timeout command run; an env: or a with: value runs nothing, and
+			// neither its done nor its timeout is read (issue #814).
+			if block == "run" {
+				scanScript(trimmed)
 			}
 
 		case indent == 0:
 			// The workflow's own keys: jobs: opens the part these checks read, and no other key does.
-			inJobs = script == "jobs:"
+			inJobs = trimmed == "jobs:"
 			inSteps = false
 
 		case !inJobs:
 			// Above the jobs: nothing these checks read.
 
 		case indent == workflowJobIndent:
-			if job, ok := strings.CutSuffix(script, ":"); ok && workflowJobKey.MatchString(job) {
-				site = workflowCurlSite{job: job, jobLine: i + 1, jobMinutes: defaultJobMinutes}
-				inSteps = false
+			if job, ok := strings.CutSuffix(trimmed, ":"); ok && workflowJobKey.MatchString(job) {
+				site = workflowCurlSite{job: job, jobMinutes: defaultJobMinutes}
+				inSteps, block = false, ""
 			}
 
 		case site.job == "":
 			// Under jobs:, above the first job: nothing these checks read.
 
 		case indent == workflowJobKeyIndent:
-			key, value, _ := strings.Cut(script, ":")
+			// A job's own key ends the block of its last step: nothing deeper than it is that step's script.
+			block = ""
+			key, value, _ := strings.Cut(trimmed, ":")
 
 			switch strings.TrimSpace(key) {
 			case "timeout-minutes":
@@ -262,13 +280,18 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 			}
 
 		case indent == workflowStepIndent && inSteps:
-			if item, ok := strings.CutPrefix(script, "- "); ok {
+			if item, ok := strings.CutPrefix(trimmed, "- "); ok {
 				site.step, site.stepLine = workflowStepName(item), i+1
 				site.stepMinutes, site.stepTimed, site.loops = 0, false, nil
+				block = ""
+
+				stepKey(item)
 			}
 
 		case indent == workflowStepKeyIndent && site.stepLine != 0:
-			if key, value, ok := strings.Cut(script, ":"); ok && strings.TrimSpace(key) == "timeout-minutes" {
+			stepKey(trimmed)
+
+			if key, value, ok := strings.Cut(trimmed, ":"); ok && strings.TrimSpace(key) == "timeout-minutes" {
 				minutes, ok := workflowPositiveInt(value)
 				if !ok {
 					scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: %s sets timeout-minutes %q, which is no positive whole number of minutes, so nothing counts its budget against it (issue #795)", workflow, i+1, workflowStepLabel(site), strings.TrimSpace(value)))
@@ -281,11 +304,71 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 		}
 
 		stored := site
+		stored.script = scriptLine
 		stored.loops = slices.Clone(site.loops)
+
+		if scriptLine {
+			stored.loops = lineLoops
+		}
+
 		scan.sites[i+1] = stored
 	}
 
 	return scan
+}
+
+// workflowScriptLine reads one line of a run: script: the problems of a loop these checks cannot pair, the loops
+// still open after the line, and the loops a command on the line runs inside. The line's loop opens and closes are walked in the order it writes them (issue
+// #814): a done closes the innermost loop open at that point, so a loop that opens and closes on the line
+// ("for a in x y; do curl ...; done") holds the line's command and no later line's, and a command on a line that
+// closes a loop opened above it ("done") or opens one ("... | while read x; do") is outside the first and inside
+// the second. A command on a line that closes a loop of its own and then writes another command after the done
+// is counted inside that loop all the same: more passes, never fewer.
+func workflowScriptLine(workflow string, line int, script string, open []workflowShellLoop) (problems []string, loops, inside []workflowShellLoop) {
+	if script == "do" {
+		problems = append(problems, fmt.Sprintf("%s:%d: a shell loop writes its do: on a line of its own, which these checks cannot pair with its opener, so they would count one pass of it: write the loop as \"...; do\" (issue #795)", workflow, line))
+	}
+
+	if workflowShellLoopContinued.MatchString(script) {
+		problems = append(problems, fmt.Sprintf("%s:%d: a shell loop's opener continues on a backslash to the next line, which these checks cannot pair with its do:, so they would count one pass of it: write the loop's opener on one line (issue #814)", workflow, line))
+	}
+
+	type loopEvent struct {
+		at     int
+		opens  bool
+		closes bool
+	}
+
+	var events []loopEvent
+
+	for _, match := range workflowShellLoopOpen.FindAllStringIndex(script, -1) {
+		events = append(events, loopEvent{at: match[0], opens: true})
+	}
+
+	for _, match := range workflowShellLoopClose.FindAllStringIndex(script, -1) {
+		events = append(events, loopEvent{at: match[0], closes: true})
+	}
+
+	slices.SortStableFunc(events, func(a, b loopEvent) int { return a.at - b.at })
+
+	loops = slices.Clone(open)
+
+	var closedHere []workflowShellLoop
+
+	for _, event := range events {
+		switch {
+		case event.opens:
+			loops = append(loops, workflowShellLoop{line: line, text: script})
+		case event.closes && len(loops) > 0:
+			if innermost := loops[len(loops)-1]; innermost.line == line {
+				closedHere = append(closedHere, innermost)
+			}
+
+			loops = loops[:len(loops)-1]
+		}
+	}
+
+	return problems, loops, append(slices.Clone(loops), closedHere...)
 }
 
 // workflowStepName returns a step item's name, which its - name: writes, and "" for a step that names none: an
@@ -612,7 +695,7 @@ func workflowCurlBudgetProblems(workflow, text string, loops []workflowCurlLoop)
 			continue
 		}
 
-		if site, ok := scan.sites[item.line]; ok && site.job != "" {
+		if site, ok := scan.sites[item.line]; ok && site.job != "" && site.script {
 			curlSteps[stepKey{job: site.job, line: site.stepLine}] = true
 		}
 	}
@@ -650,6 +733,12 @@ func workflowCurlBudgetProblems(workflow, text string, loops []workflowCurlLoop)
 			problems = append(problems, fmt.Sprintf("%s:%d: this %s sits outside every job these checks read, so nothing counts its budget: %s (issue #795)",
 				workflow, item.line, item.kind, item.text))
 
+			continue
+		}
+
+		if !site.script {
+			// Inside a job but on no line of a run: script - an env: or a with: value, a job's or a step's key:
+			// no shell runs it, so it is no command of the step's budget (issue #814).
 			continue
 		}
 

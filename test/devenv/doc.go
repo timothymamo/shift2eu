@@ -37,10 +37,37 @@
 // TestInfraWorkflowCurlBudgetsFitTheirTimeouts adds up each curl's worst case,
 // --max-time alone, plus --retry-max-time when it retries, times the passes of
 // each shell loop it runs in (declared in the test per loop line, nested
-// loops multiplied, an undeclared loop reported); in a step that runs a curl, the step's GNU timeout commands
-// count too. Each step's and each job's sum must stay strictly below its
-// timeout-minutes (GitHub's 360 for a job that names none). The workflow tests
-// read the workflows' text and write nothing: no network.
+// loops multiplied, an undeclared loop reported); in a step that runs a curl,
+// the step's GNU timeout commands count too. Each step's and each job's sum
+// must stay strictly below its timeout-minutes (GitHub's 360 for a job that
+// names none). The workflow tests read the workflows' text and write nothing:
+// no network.
+//
+// A curl that waits for a stalled connection, or for a server that stops
+// sending, has no deadline of its own, and --retry repeats a whole attempt: a
+// call's worst case is --max-time alone while it does not retry, and
+// --max-time plus --retry-max-time while it does, because the last attempt
+// may start just before the retry budget runs out and then take a full
+// --max-time, as the budget comments of .github/workflows/vm-tools.yml state
+// theirs. curl's own backoff sleeps between attempts sit outside that sum, so
+// the margin each workflow's timeout leaves absorbs them. A run whose
+// downloads stall past its step's or its job's timeout-minutes is killed
+// there, and what it did is lost. A step's GNU timeout commands wrap a tool
+// the way --max-time wraps a download, so their durations are part of its
+// budget too: a step that downloads for 1020 seconds and then lets trivy fetch
+// its vulnerability database for 10 minutes needs 1620 seconds of its
+// timeout-minutes, not 1020.
+//
+// These checks read the workflows as text, through the small part of YAML
+// they need - a job under jobs: at two spaces, its keys at four, its step
+// items at six, a step's keys at eight, the lines of a step's run:, env: or
+// with: block deeper still - because the module holds no YAML reader, its
+// tests included. Only a run: block's lines are a script: the scan tells it
+// from an env: or a with: block beside it by the key that opened the block,
+// walks each script line's loop opens and closes in the order it writes them,
+// and reports a loop it cannot pair - a do: on a line of its own, an opener
+// continued on a backslash - rather than count one pass of it (issue #814).
+// Nothing here runs a shell or a curl, and nothing of it reaches the network.
 // TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
 // read the "VM tools" workflow's verify-pins job and pin that it downloads each
