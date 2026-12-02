@@ -456,6 +456,87 @@ func TestProjectClaudeSettingsDenyNoWriteRule(t *testing.T) {
 	}
 }
 
+// TestProjectClaudeSettingsDenyNoTabDuplicate pins one redundancy across the whole deny list (issue #815): Claude Code
+// normalises a rule's content and the command before it matches them, reading every tab as one space (see
+// claudeCollapseWhitespace and claudeBashRuleMatches below), so a rule holding a tab refuses exactly the commands the
+// same rule with a space in the tab's place refuses. The file held thirteen such pairs - the systemd user manager's
+// verbs, each written a second time with a tab - which refuse nothing their space-written sibling does not, and which
+// cost the file's reader and its review a second line to check. A tab rule with no such sibling is no failure here:
+// it may be the only rule that spells its form.
+func TestProjectClaudeSettingsDenyNoTabDuplicate(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	rules := claudeProjectDenyList(t, doc)
+
+	held := make(map[string]struct{}, len(rules))
+	for _, rule := range rules {
+		held[rule] = struct{}{}
+	}
+
+	for _, rule := range rules {
+		if !strings.Contains(rule, "\t") {
+			continue
+		}
+
+		sibling := strings.ReplaceAll(rule, "\t", " ")
+
+		if _, ok := held[sibling]; !ok {
+			continue
+		}
+
+		t.Errorf("%s: permissions.deny holds %q, which Claude Code reads as %q - it normalises every tab in a rule and in the command to one space - and the file holds that rule itself: the tab rule refuses nothing its sibling does not, and a reader of the list checks the same form twice (issue #815)",
+			claudeProjectSettingsPath, rule, sibling)
+	}
+}
+
+// claudeProjectDenyList returns permissions.deny of the document as the list of rules the file writes, in the file's
+// order and with a repeat kept: projectPermissionRules reads the same list as a set, which is what the tables above
+// need, and a test about the file's own redundancy - a rule written twice, or once with a tab and once with a space
+// - needs every entry the file holds (issue #815).
+func claudeProjectDenyList(t *testing.T, doc any) []string {
+	t.Helper()
+
+	root, ok := doc.(map[string]any)
+	if !ok {
+		t.Fatalf("%s: the document is no JSON object", claudeProjectSettingsPath)
+	}
+
+	permissions, ok := root["permissions"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no permissions object", claudeProjectSettingsPath)
+	}
+
+	value, ok := permissions["deny"]
+	if !ok {
+		t.Fatalf("%s: permissions holds no deny list", claudeProjectSettingsPath)
+	}
+
+	list, ok := value.([]any)
+	if !ok {
+		t.Fatalf("%s: permissions.deny is no list", claudeProjectSettingsPath)
+	}
+
+	rules := make([]string, 0, len(list))
+
+	for _, entry := range list {
+		rule, ok := entry.(string)
+		if !ok {
+			t.Fatalf("%s: permissions.deny holds a value that is no rule: %v", claudeProjectSettingsPath, entry)
+		}
+
+		rules = append(rules, rule)
+	}
+
+	return rules
+}
+
 // claudeProjectAllowedCommands are the commands the deny list must leave alone, and the ones a rule written for the
 // `op` of issue #746 or the user manager of issue #754 has to tell from what it refuses: a program
 // whose name only starts with its two letters (`opam`, `open`), a word that spells them inside a longer one

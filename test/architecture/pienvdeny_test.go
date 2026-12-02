@@ -1283,6 +1283,17 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"systemctl --user preset|cat",
 		"systemctl --user preset&&true",
 		"systemctl --user preset&",
+		// The command word bash builds out of a brace expansion, an ANSI-C quote or a locale quote, which ADR 0044's
+		// rounds 4 and 5 list as open for both roles (issue #815): bash expands `{env,}` and `{printenv,}` to the
+		// printer itself, reads `$'en'v` and `$'\x65nv'` as `env`, and runs `$'op'` and `$"op"` as the 1Password
+		// CLI's own word - so each of these prints the environment or a value of it, in a spelling the patterns have
+		// to reach as they reach the bare word.
+		"{env,}",
+		"{printenv,}",
+		"$'en'v",
+		"$'\\x65nv'",
+		"$'op' read x",
+		`$"op" read x`,
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
@@ -1313,6 +1324,10 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 	for _, continuations := range []int{9, 12} {
 		cases = append(cases, "systemctl --user "+strings.Repeat("\\\n", continuations)+"edit x.service")
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the commands the shared list refuses", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -1503,6 +1518,17 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"systemctl --user status",
 		"systemctl --user status dot-agent-deck.service",
 		"systemctl --user list-timers",
+		// The same forms where they print no value of the environment (issue #815): a brace expansion as a block or in
+		// an argument, ANSI-C and locale quoting of an argument's text, and a parameter or a variable a command only
+		// echoes or changes directory with. Each is a spelling the widened patterns must leave alone, since refusing
+		// one of them stops the work the refusal exists to let happen.
+		"{ git log; }",
+		"echo {a,b}",
+		"ls {x,y}.go",
+		"printf $'a\\n'",
+		`echo $"x"`,
+		"echo $x",
+		`cd "$HOME"`,
 		// The reads whose own names hold the words a widened pattern would refuse (issue #754's review, round 2;
 		// the audit's Low 2): `is-enabled` asks a question and `list-unit-files` prints the units' files, and
 		// neither writes a unit nor reloads the manager, so a pattern written as a bare `*enable*` or
@@ -1518,6 +1544,10 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"busctl --user list",
 		"journalctl --user -n 50 --no-pager",
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the commands the shared list allows", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -1556,6 +1586,26 @@ func piEnvDenyPatterns(t *testing.T) []*regexp.Regexp {
 	}
 
 	return patterns
+}
+
+// piEnvDenyUniqueRows fails the test when rows holds the same row twice (issue #815): a table is a list of
+// behaviours, so a row written again pins nothing the first one did not, leaves a reader to guess which of the two
+// is the one that matters, and costs a run of every pattern of both lists for nothing. The tables of this package
+// are what a later change reads to decide what a list refuses and allows, so they stay unique.
+func piEnvDenyUniqueRows(t *testing.T, table string, rows []string) {
+	t.Helper()
+
+	seen := make(map[string]struct{}, len(rows))
+
+	for _, row := range rows {
+		if _, ok := seen[row]; ok {
+			t.Errorf("the table of %s holds the row %q twice: a repeated row pins nothing the first one did not, and a later removal may drop the row the other one covers (issue #815)", table, row)
+
+			continue
+		}
+
+		seen[row] = struct{}{}
+	}
 }
 
 // piEnvDenyMatches returns the patterns that match command, in the order the

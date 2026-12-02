@@ -457,7 +457,110 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		// before the command - not before the sub-group - refuses none of these, and each writes the repository.
 		"gh repo -R o/r deploy-key add k.pub",
 		"gh repo -R o/r autolink create x y",
+		// The refusals ADR 0044 documents but no row pinned until now (its round 2 and round 5 lists of accepted
+		// false refusals, issue #815): the tags, a push that only pretends to send, the refs a replay would print and
+		// a branch listing filtered by a pattern are reads a review might want, and each is refused today because
+		// the verbs above refuse the command whole. A row pins a refusal the ADR admits to, so a later round that
+		// narrows one of those verbs sees what a review loses.
+		"git tag -l",
+		"git send-pack --dry-run",
+		"git replay --ref-action=print",
+		"git branch -a 'fix/*'",
+		"git branch -l 'fix/*'",
+		"git branch --merged main 'fix/*'",
+		// git config's removals and edits (ADR 0044's round 5 open list, issue #815): each takes a setting out of
+		// .git/config or rewrites its file, which changes what the next git command of the branch under review
+		// runs, and a review never needs one. git's own `--global`, `--local` and `-f` options stand in front of
+		// the option, and git's dashed program is the same program.
+		"git config --unset user.name",
+		"git config --unset-all user.name",
+		"git config --remove-section x",
+		"git config --rename-section x y",
+		"git config --edit",
+		"git config -e",
+		"git config --global --unset user.name",
+		"git config --local --unset user.name",
+		"git config -f file --unset user.name",
+		"git-config --unset x",
+		// git's writers of the object store and of .git's own files, which none of the verbs above names (ADR
+		// 0044's round 5 open list, issue #815): packed refs, a commit-graph and a multi-pack index rewritten, a tree
+		// and a commit written, an object written deliberately, and the dumb-protocol files rewritten - each writes
+		// the repository the review reports on, and none is a review's work.
+		"git pack-refs --all",
+		"git commit-graph write",
+		"git multi-pack-index write",
+		"git write-tree",
+		"git commit-tree abc123 -m x",
+		"git hash-object -w f",
+		"git hash-object --stdin -w",
+		"git update-server-info",
+		// A quoted, escaped or split subcommand word (ADR 0044's round 4 open list, the audit's M3, issue #815): bash
+		// removes the quotes and the backslash before it splits the words, so `git 'push'`, `git pu''sh` and
+		// `git \push` push the branch under review as plainly as `git push` does, and `gh 'auth' switch` changes the
+		// account the review's own reads run as.
+		"git 'push'",
+		"git pu''sh",
+		"git \\push",
+		"gh pr 'merge' 1",
+		"gh 'auth' switch",
+		// A quoted option, or a quoted value holding whitespace (ADR 0044's round 4 open list, the audit's M5, issue
+		// #815): the quote is removed before git and gh read their words, so each of these is the write the rows
+		// above refuse, with an option group the unquoted spelling does not have.
+		"git '-C' x push",
+		`git -C "/tmp/a b" push`,
+		`gh pr -R "a b" merge 1`,
+		"gh api x '-f' a=b",
+		`gh api x "-X" POST`,
+		// A backslash-newline between the words (ADR 0044's round 4 open list, the audit's M3, issue #815): bash
+		// removes the pair before it splits the words, so `git \` and a newline and `push` is `git push`, and a make
+		// target follows the same rule.
+		"git \\\npush",
+		"make \\\nvm-delete",
+		// The command word bash builds out of a brace expansion, an ANSI-C quote or a parameter (ADR 0044's round 4
+		// and round 5 open lists, the audit's L6 and the round 5 list, issue #815): `{git,}` expands to `git`,
+		// `$'\x67it'` is `git` to bash, and `$x`, `${x}` and `"$x"` are the command word a `git` assignment makes -
+		// none of them is a spelling the list's literal words reach, and each runs the write they name.
+		"{git,} push",
+		"$'\\x67it' push",
+		"x=git; $x push",
+		"${x} push",
+		`"$x" push`,
+		// git configuration from a file or from the environment (ADR 0044's round 5 open list, issue #815): an
+		// included file, or GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM naming one, defines an alias the reviewer's own
+		// `git log` then runs, and an `export` sets it for every later command of the pane.
+		"git -c include.path=/tmp/a log",
+		"git -c includeIf.onbranch:x.path=/tmp/a log",
+		"GIT_CONFIG_GLOBAL=/tmp/a git log",
+		"GIT_CONFIG_SYSTEM=/tmp/a git log",
+		"export GIT_CONFIG_GLOBAL=/tmp/a",
+		// git's and gh's writers of files in the working tree (ADR 0044's round 5 open list, issue #815): a patch, a
+		// diff written to a file, an archive, a bundle and a run's artifacts each leave a file behind in the tree the
+		// review is reading, which is a write the reviewer's remit does not allow.
+		"git format-patch -1",
+		"git diff --output=/tmp/x",
+		"git diff --output /tmp/x",
+		"git archive -o x.tar HEAD",
+		"git archive --output=x.tar HEAD",
+		"git bundle create x.b HEAD",
+		"gh run download 1",
+		// gh's own writes a review never needs (ADR 0044's round 5 open list, issue #815): an agent task, and a
+		// codespace started, stopped, reached and rebuilt - each writes the account or a machine the review reports
+		// on, and none is part of reading a diff.
+		"gh agent-task create x",
+		"gh codespace stop",
+		"gh codespace ssh",
+		"gh codespace cp a b",
+		"gh codespace rebuild",
+		// The whole `gh codespace` group, its one read included (issue #815): a review reads a diff, a commit and a
+		// pull request, and reaching a machine is no review's work, so `gh codespace list` is refused with the writes
+		// above rather than allowed beside them. That is an accepted false refusal, pinned here so the decision is a
+		// test and not a sentence a later round can drop.
+		"gh codespace list",
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the writes the reviewer's list refuses", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -526,24 +629,10 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"make test",
 		"make test-e2e",
 		"dot-agent-deck work-done --task-id m-x --task-file '.dot-agent-deck/r.md'",
-		// The git forms the reviewer's work is written in beside the rows above (the audit's M2, the reviewer's
-		// finding 2): `git show <ref>:<path>` reads one file of a commit, a fetch with no refspec updates the
-		// remote-tracking branch under refs/remotes, which a review reads, a fetch of a pull request's head writes
-		// none of the branches under review, and `git worktree list` prints the worktrees. Each of them is a read
-		// the widened git patterns must leave alone, as the `git diff`, `git log` and `gh` reads above are.
+		// The git form the reviewer's work is written in beside the rows above (the audit's M2): `git show
+		// <ref>:<path>` reads one file of a commit, and the fetch and worktree reads it shares with the rows above
+		// are pinned there, once each (issue #815).
 		"git show HEAD:x",
-		"git fetch origin",
-		"git fetch origin pull/1/head",
-		"git worktree list",
-		"git diff",
-		"git log",
-		"gh pr view 1",
-		"gh pr diff 1",
-		"gh pr checks 1",
-		"gh issue view 1",
-		"gh api repos/o/r/pulls/1",
-		"make test",
-		"make check",
 		// gh's own configuration and session, read rather than written (the audit's L2): the value a `config get`
 		// prints and the account `auth status` names are what a review reads to know which pager or editor gh would
 		// run and whose token it would write with, and neither changes anything.
@@ -596,7 +685,46 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// to pin a second separate-value read that must stay allowed.
 		"git branch --format '%(refname)' --sort -committerdate",
 		"git branch --list",
+		// git's reads of the config and .git writers the writes table now holds (ADR 0044's round 5 open list,
+		// issue #815): a setting's value, the whole list, a regular expression over it, the verify modes of the graph
+		// and index writers, an object hashed without `-w`, an object read and the refs themselves - each prints
+		// what a review needs and writes nothing, so the patterns that refuse the writers have to leave them alone.
+		"git config --get user.name",
+		"git config --list",
+		"git config -l",
+		"git config --get-regexp x",
+		"git commit-graph verify",
+		"git multi-pack-index verify",
+		"git hash-object f",
+		"git cat-file -p HEAD",
+		"git show-ref",
+		// The same reads in the forms ADR 0044's rounds 4 and 5 left open and this change refuses where they write
+		// (issue #815): a quoted format, pattern or jq expression is an argument rather than the subcommand, a
+		// parameter a command only echoes or changes directory with is no command word, a brace expansion in an
+		// argument or as a block runs what it names, an ANSI-C or locale quoted argument is text, and a diff,
+		// archive listing, bundle verification and run's log write nothing. Each is a read a review makes, so the
+		// widened patterns have to leave every one of them alone.
+		"git log --format='%h %s'",
+		"git log --grep 'x'",
+		"gh api repos/o/r/pulls --jq '.[].number'",
+		"gh pr view 1 --json title --jq '.title'",
+		"git -C /x/y log",
+		"gh api x --jq '.a'",
+		"{ git log; }",
+		"echo {a,b}",
+		"ls {x,y}.go",
+		"printf $'a\\n'",
+		`echo $"x"`,
+		"echo $x",
+		`cd "$HOME"`,
+		"git archive --list",
+		"git bundle verify x.b",
+		"gh run view 1 --log",
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the reads the reviewer's list allows", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -634,7 +762,20 @@ func TestPiEnvDenyListLeavesTheTesterItsWrites(t *testing.T) {
 		"git switch x",
 		"git reset --soft HEAD~1",
 		"dot-agent-deck work-done --task-id m-x --task-file '.dot-agent-deck/r.md'",
+		// The shared list's command word built out of a brace expansion, an ANSI-C quote or a locale quote is
+		// widened for both roles (ADR 0044's round 4 open list, issue #815): the tester's own commands must still
+		// run, so none of these forms may be refused - a block of brace-expanded words, an expansion in an
+		// argument, and quoted text a command only prints.
+		"{ git log; }",
+		"echo {a,b}",
+		"ls {x,y}.go",
+		"printf $'a\\n'",
+		`echo $"x"`,
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the commands the tester keeps", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -1052,6 +1193,30 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "find -exec env repeated", command: piCommandAtTheLimit("find -exec env ")},
 		{name: "a dollar and a quote repeated", command: piCommandAtTheLimit("$'")},
 		{name: "an assignment repeated", command: piCommandAtTheLimit("x=")},
+		// The shapes round 5 measured only by hand (ADR 0044's round 5, "Measured at the limit", issue #815): the
+		// words the reviewer's git, gh and `git branch` patterns read, each measured by hand once and by no test, so a
+		// later pattern that makes one of them slow fails here instead of stalling a reviewer's call.
+		{name: "a quote, a slash and a dashed git word", command: piCommandAtTheLimit("'/git-")},
+		{name: "a dashed git word", command: piCommandAtTheLimit("git-")},
+		{name: "git and its option dash", command: piCommandAtTheLimit("git -")},
+		{name: "git branch and a bare end-of-options", command: piCommandAtTheLimit("git branch -- ")},
+		{name: "git branch and an abbreviated no-value option", command: piCommandAtTheLimit("git branch --no-")},
+		{name: "git branch --merged", command: piCommandAtTheLimit("git branch --merged ")},
+		{name: "git branch --abbrev", command: piCommandAtTheLimit("git branch --abbrev ")},
+		{name: "git branch --merged main", command: piCommandAtTheLimit("git branch --merged main ")},
+		{name: "gh repo with a repository option", command: piCommandAtTheLimit("gh repo -R o/r ")},
+		// One input per pattern shape the closed forms of issue #815 add: a quote behind the git word, a locale quote,
+		// a parameter as the command word, a backslash-newline, git config's removal option, git's config
+		// environment, a diff's output file and gh's codespace group. An input none of the patterns reads costs
+		// nothing, and a shape that turns out quadratic has a row that says so.
+		{name: "a quote behind the git word repeated", command: piCommandAtTheLimit("git '")},
+		{name: "a locale quote repeated", command: piCommandAtTheLimit(`$"`)},
+		{name: "a parameter as the command word repeated", command: piCommandAtTheLimit("$x ")},
+		{name: "a backslash and a newline repeated", command: piCommandAtTheLimit("\\\n")},
+		{name: "git config --unset repeated", command: piCommandAtTheLimit("git config --unset ")},
+		{name: "an assignment of git's config environment repeated", command: piCommandAtTheLimit("GIT_CONFIG_GLOBAL=")},
+		{name: "git diff --output= repeated", command: piCommandAtTheLimit("git diff --output=")},
+		{name: "gh codespace repeated", command: piCommandAtTheLimit("gh codespace ")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)
