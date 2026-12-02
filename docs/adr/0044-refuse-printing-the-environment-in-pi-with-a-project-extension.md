@@ -1572,6 +1572,46 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     - A credential file read by a plain reader, `cat ~/.config/gh/hosts.yml` (gh's token when gh keeps it
       in a file): neither list is a general credential guard (the seventh round, above); CLAUDE.md rule 3 is
       the rule.
+- **Issue #815's ninth round** (the round 8 audit's M1 and M2; rows in `pienvdeny_test.go` and
+  `pienvdenyreviewer_test.go`). The branch's last fix round, by the maintainer's decision of 2026-12-02. Both lists
+  now also refuse:
+  - *gh's status token flag anywhere in a cluster* (M1): `gh auth status -th github.com`, `gh auth status -ta`,
+    `gh auth status -tah github.com` and `"/usr/bin/gh" auth status -th github.com`. pflag reads `-th` as `-t`
+    and `-h`, so the token flag need not end the cluster. The reviewer's credential pattern and the shared
+    list's gh-token pattern read `-[A-Za-z]*t[A-Za-z]*` for `-[A-Za-z]*t\b` after a blank: the first character
+    after the `-` is a letter, so `--hostname` is no cluster. The shared pattern also reads quotes and
+    backslashes after its `gh` word (`\bgh['"\\]*`), so a quoted path ending in `gh` is its word too.
+    `gh auth status`, `gh auth status -h github.com` and `gh auth status -h host-t` stay allowed.
+  - *A quoted wrapper path that takes an option or a number* (M2, shared list, both roles): `"/bin/bash" -c env`,
+    `"/usr/bin/timeout" 5 set`, `"/usr/bin/xargs" -a f set` and `"/usr/bin/sudo" -u x env`. The wrapper run's
+    path prefix read no quote, so a quoted wrapper was refused only when the command it ran came straight after
+    it. Every command-position pattern (the shared list's twelve, and the reviewer's command-word-is-a-parameter
+    pattern that shares their prefix) now reads, before its run of up to six wrappers, one optional wrapper that
+    opens with a quote or a backslash: `['"\\]`, the old path prefix, an optional quote, the wrapper's name, an
+    optional quote, and the run's own option group. The audit proposed widening the run's prefix itself (quotes
+    in the path, `['"\\]*` around the name); measured, that made each quote of a line a place where any wrapper
+    could start or be an option's value, and `"bash" -c ` repeated to 32 KB took 61 s in one pattern
+    (`"/bin/bash" -c ` 2.3 s): the quoted wrapper is read once, first, and the run stays as it was.
+    `"/bin/bash" -c 'echo ok'` and `"/usr/bin/timeout" 5 go test ./...` stay allowed.
+  - The shared `reason` names the quoted wrapper and the status token flags; `reviewerReason` says the `t` is read
+    anywhere in a single-dash cluster.
+  - *Measured at the limit, ninth round.* Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
+    passes with the bound unchanged. By hand, both lists, Node 26.13.1, the most of three runs at load average
+    0.4 to 2.1 on 8 CPUs: `git ` 118 ms (still the slowest, about an eighth of the 1000 ms bound), `gh auth status `
+    80 ms (the shared gh-token pattern 46 ms of it), `gh auth ` 59 ms, `"` 43 ms, single quotes 43 ms,
+    `"/bin/bash" -c ` 37 ms, `'"\` 29 ms, `gh auth status -th ` 24 ms, `sudo ` 20 ms, `"bash" -c ` 18 ms,
+    `"/usr/bin/sudo" -u x ` 12 ms, `"/usr/bin/timeout" 5 ` 9 ms, `"/usr/bin/xargs" -a f ` 8 ms. No group repeat
+    exceeds eight.
+  - *Still open after issue #815's ninth round*: no further fix round (the maintainer's stopping rule, 2026-12-02:
+    a regex deny list never reaches zero gaps). The sixth, seventh and eighth rounds' lists above hold as written.
+    - L1, brace-built commands such as `{/usr/bin/git,push}`: refused by the brace patterns, no gap; noted only.
+    - L2, accepted false refusals for the reviewer: `cat "notes/git push.txt"` and `grep -rn "git push" docs`
+      (refused before this round as well).
+    - The tester's list and Claude Code's deny rules lack the reviewer's quoted-path spellings (`"/usr/bin/git"`
+      and the like) for the commands they refuse.
+    - A quoted wrapper inside the run, after a first one (`sudo "/bin/bash" -c env`), a quote inside the
+      wrapper's path with none before it (`/usr/bin/"bash" -c env`), a quoted `flock` or `chroot`, and a quoted
+      wrapper after `find -exec`: the quoted wrapper is read only first, to keep the patterns linear.
 - **Measured at the limit, issue #815's fifth round.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
   pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
   average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms
