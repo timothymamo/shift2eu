@@ -573,7 +573,11 @@ func byStorage(r inventory.Resource, offerings []catalog.Offering, region string
 // there (ADR 0055, amending ADR 0027). Among the priced plans, only those on an
 // offering that runs nodes (catalog.NodeCount zero or Max at least nodes) are
 // considered when there is any; then each plan's monthly price × the node
-// count its offering bills is compared. On offerings without a node count this
+// count its offering bills is compared. When none runs nodes, the offering
+// with the largest Max comes first, then the cheapest bill (billedBefore): the
+// tier that runs the most nodes is the closest to what the target would bill,
+// where the cheapest bill alone would pick the largest under-estimate. On
+// offerings without a node count this
 // is the monthly price × nodes for every plan, so the order is the monthly
 // price's, as before. It compares monthly plan prices, not the hours-scaled
 // Breakdown.Plan: that picks the cheapest estimate only while every covering
@@ -616,12 +620,30 @@ func (m matcher) cheapest(covering []offeredPlan, region string, nodes int64) (o
 			continue
 		}
 
-		if !found || p.bill < best.bill || (p.bill == best.bill && m.smaller(p.op, best.op)) {
+		if !found || m.billedBefore(p.op, best.op, p.bill, best.bill, anyRuns) {
 			best, found = p, true
 		}
 	}
 
 	return best.op, found
+}
+
+// billedBefore reports whether plan a, billed aBill on an offering with node
+// count aCount, comes before plan b in cheapest's order. When no priced
+// offering runs the resource's count (runsAny false), the offering that runs
+// the most nodes (the largest Max) comes first, as the closest to what the
+// target would bill (ADR 0055); then, and otherwise, the cheaper bill, then
+// the smaller plan.
+func (m matcher) billedBefore(a, b offeredPlan, aBill, bBill int64, runsAny bool) bool {
+	if !runsAny && a.offering.NodeCount.Max != b.offering.NodeCount.Max {
+		return a.offering.NodeCount.Max > b.offering.NodeCount.Max
+	}
+
+	if aBill != bBill {
+		return aBill < bBill
+	}
+
+	return m.smaller(a, b)
 }
 
 // matcher holds how a resource's category is matched to plans: on vCPUs and

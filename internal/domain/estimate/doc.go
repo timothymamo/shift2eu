@@ -28,8 +28,9 @@
 // node count it bills (catalog.NodeCount), the plan and per-node storage are
 // priced at the resource's count clamped to the offering's bounds, and the plan
 // is chosen among the tied offerings that run the resource's count (when any
-// covering plan is on one) by its price × that billed count; a count above the
-// maximum is priced at the maximum, never a worse fit. On an offering that
+// covering plan is on one) by its price × that billed count; when none runs it,
+// the offering with the largest maximum comes first, then the cheapest bill. A
+// count above the maximum is priced at the maximum, never a worse fit. On an offering that
 // states a minimum billed size (catalog.Offering.MinimumStorageGiB), storage is
 // priced at the larger of the resource's size and the minimum, per volume for
 // storage.block. The estimate records the billed count (Estimate.BilledCount,
