@@ -16,8 +16,9 @@
 //   - "## Summary": a table of the number of resources per fit, and in total;
 //   - "## Resources": one table row per verdict, in the assessment's order, with
 //     the ID, raw type, category, fit, best offering, then, with estimates on,
-//     the plan (name and size, or "no plan large enough" and the largest plan)
-//     and the monthly estimate (the amount, any fixed fee it includes, then
+//     the plan (name and size, or "no plan large enough" and the largest plan,
+//     then ", on `<offering>`" when the estimate is on an offering other than
+//     the best one, ADR 0055) and the monthly estimate (the amount, any fixed fee it includes, then
 //     "(count assumed 1)" when the resource gives no count, the node count or
 //     size the target bills when it differs from the resource's (ADR 0055:
 //     "(billed at 2 nodes: the offering runs exactly 2)", "(billed at 3 nodes:

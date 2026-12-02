@@ -11,8 +11,12 @@ import (
 )
 
 // update is the -update flag every golden test in the repository shares, so one
-// go test invocation with -update rewrites the golden files of the package under
-// test and nothing else.
+// go test invocation with -update rewrites the golden files the packages under
+// test write. Most golden files belong to one package, but a file two packages
+// compare against is rewritten by either: the Markdown and PDF reports both
+// write internal/adapter/report/testdata/billed-cell-words.golden. Update such a
+// file from one package, then run the other without -update to confirm it
+// agrees.
 var update = flag.Bool("update", false, "rewrite golden files with the rendered output instead of comparing")
 
 // Golden compares got with the golden file at path and fails tb when the two

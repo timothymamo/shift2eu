@@ -317,21 +317,22 @@ offering *Databases for Valkey* and the plan `Production B3-8` of the tied *Data
 Multi-node*. A plan cell that named only the plan would leave it beside an offering that does not sell
 it, so when `Estimate.Offering` differs from `Verdict.BestOffering` the Markdown Plan cell ends with
 ", on" and the offering as a code span, as in "`Production B3-8` (2 vCPU, 8 GiB), on `Databases for
-Valkey Multi-node`", for a chosen plan and for the "no plan large enough (largest: …)" cell alike, and the PDF report's
-Plan cell ends with the same words, the offering set as a value. A plan on the best offering leaves
-the cell as it was. The HTML report's Plan cell shows the plan's name alone since issue #373, without
-its size or any other detail, and gets no suffix either: its Best offering and Plan columns stay one
-value each, and the PDF, the site's download, carries the full cell.
+Valkey Multi-node`", for a chosen plan and for the "no plan large enough (largest: …)" cell alike,
+and the PDF report's Plan cell ends with the same words, the offering set as a value. A plan on the
+best offering leaves the cell as it was. The HTML report's Plan cell shows the plan's name alone
+since issue #373, without its size or any other detail, and gets no suffix either: its Best offering
+and Plan columns stay one value each, and the PDF, the site's download, carries the full cell.
 
-**JSON report**, `schemaVersion` 3: `$defs/resourceEstimate` gains three optional keys under ADR 0018's
-rule, as ADR 0048 added its keys: `billedCount` (integer, minimum 1) and `billedStorageGiB` (integer,
-minimum 1), each present only when the estimate sets it, and `offering` (a non-empty string), the
-offering the estimate is on, present only when it differs from the resource's `bestOffering`, for an
-estimated resource and for one no plan is large enough for. `assessment-v3.schema.json` and
-`comparison-v3.schema.json` declare them, describe `ByStoredGiB` registries in `$defs/plan`'s `vcpus` and
-`memoryGiB` descriptions ("0 for a registry plan matched on storage alone"), and their reason list drops
-nothing (`not-priced` stays for load balancers and DNS). Version 2 writes neither key; the frozen v1 and
-v2 files do not change (`TestFrozenSchemaFilesAreUnchanged`).
+**JSON report**, `schemaVersion` 3: `$defs/resourceEstimate` gains three optional keys under ADR
+0018's rule, as ADR 0048 added its keys: `billedCount` (integer, minimum 1) and `billedStorageGiB`
+(integer, minimum 1), each present only when the estimate sets it, and `offering` (a non-empty
+string), the offering the estimate is on, present whenever the document writes the estimate's plan
+(estimated, `no-price`, `no-storage-price` or `no-plan-large-enough`) and that offering differs from
+the resource's `bestOffering`. `assessment-v3.schema.json` and `comparison-v3.schema.json` declare
+them, describe `ByStoredGiB` registries in `$defs/plan`'s `vcpus` and `memoryGiB` descriptions ("0
+for a registry plan matched on storage alone"), and their reason list drops nothing (`not-priced`
+stays for load balancers and DNS). Version 2 writes none of the three keys; the frozen v1 and v2
+files do not change (`TestFrozenSchemaFilesAreUnchanged`).
 
 ### Data, in the same change
 
