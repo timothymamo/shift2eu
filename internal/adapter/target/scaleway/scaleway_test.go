@@ -2967,6 +2967,158 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 	}
 }
 
+// TestCatalogRegistryStoragePrice pins what ADR 0055 records for Scaleway's
+// *Container Registry*: no plan, and a storage price of 0.027 EUR a GiB a month
+// for private images in every region the offering is available in, Milan
+// included — the one registry price Scaleway publishes, since its other registry
+// figures are per image or per API call and no inventory field records those.
+func TestCatalogRegistryStoragePrice(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	o := offeringNamed(t, cat, "Container Registry")
+
+	if len(o.Plans) != 0 {
+		t.Errorf("offering %s lists %d plans, want none: Scaleway bills a registry by the GiB stored, not by plan (ADR 0055)",
+			text.Quote(o.Name), len(o.Plans))
+	}
+
+	if len(o.FixedFees) != 0 {
+		t.Errorf("offering %s lists fixed fees, want none: Scaleway publishes no monthly fee for a registry",
+			text.Quote(o.Name))
+	}
+
+	const want = catalog.Amount(270) // 0.027 EUR a GiB a month
+
+	for _, region := range o.Regions {
+		got, ok := o.StoragePrice(region)
+		if !ok {
+			t.Errorf("offering %s lists no storage price in region %s, want %s a GiB a month",
+				text.Quote(o.Name), text.Quote(region), want)
+
+			continue
+		}
+
+		if got != want {
+			t.Errorf("offering %s storage price in region %s = %s, want %s: the container pricing page's price a GiB a month for private images",
+				text.Quote(o.Name), text.Quote(region), got, want)
+		}
+	}
+}
+
+// TestRegistryEstimateThroughEmbeddedCatalog pins issue #557 on the snapshot the
+// adapter embeds: a registry.container resource is priced by its stored GiB,
+// 150 × 0.027 = 4.05, in the default region and in Milan, where Scaleway declares
+// the registry since 2026-11-27; and a registry without a size is not estimated
+// for its size (ADR 0055). The domain rule and the snapshot data are pinned apart,
+// in internal/domain/estimate and TestCatalogRegistryStoragePrice; this joins the
+// two through the real embedded catalog, mapped and estimated the way an
+// assessment does it.
+func TestRegistryEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	tests := []struct {
+		name        string
+		storageGiB  *float64
+		region      string
+		wantMonthly string
+		wantExact   string
+		wantReason  estimate.Reason
+	}{
+		{
+			name:        "150 GiB in the default region",
+			storageGiB:  number(150),
+			wantMonthly: "4.05",
+			wantExact:   "81/20",
+		},
+		{
+			// Milan prices the registry as Paris and Amsterdam do: one per-GiB
+			// amount covers every region of the offering.
+			name:        "150 GiB in Milan",
+			storageGiB:  number(150),
+			region:      "it-mil",
+			wantMonthly: "4.05",
+			wantExact:   "81/20",
+		},
+		{
+			name:       "a registry with no size is not estimated for its size",
+			wantReason: estimate.NoSize,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			region := tc.region
+			if region == "" {
+				region = cat.Snapshot().DefaultRegion
+			}
+
+			r := inventory.Resource{
+				ID:       "registry-example",
+				RawType:  "AWS::ECR::Repository",
+				Category: taxonomy.RegistryContainer,
+				Region:   "eu-west-1",
+				Size:     &inventory.Size{StorageGiB: tc.storageGiB},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if tc.wantReason != "" {
+				if got.Estimated {
+					t.Fatalf("For() estimated %s, want no estimate: reason %s",
+						got.Monthly, text.Quote(string(tc.wantReason)))
+				}
+
+				if got.Reason != tc.wantReason {
+					t.Fatalf("For() Reason = %s, want %s", text.Quote(string(got.Reason)), text.Quote(string(tc.wantReason)))
+				}
+
+				return
+			}
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate", text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != "Container Registry" {
+				t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote("Container Registry"))
+			}
+
+			// The amount is the storage part, never a plan's: Scaleway sells no
+			// registry plan.
+			if got.Plan != nil {
+				t.Errorf("For() Plan = %v, want none: the offering sells no plan", got.Plan)
+			}
+
+			if !got.Breakdown.Plan.IsZero() {
+				t.Errorf("For() Breakdown.Plan = %s, want 0", got.Breakdown.Plan)
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if got.Monthly.Exact() != tc.wantExact {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), tc.wantExact)
+			}
+
+			if got.CountAssumed || got.HoursAssumed {
+				t.Errorf("For() CountAssumed and HoursAssumed = %t and %t, want false and false: a registry is billed by what it stores",
+					got.CountAssumed, got.HoursAssumed)
+			}
+		})
+	}
+}
+
 // vcpusOrNil returns v as a pointer when v is not 0, and nil when it is: an unset
 // inventory number is absent, never 0.
 func vcpusOrNil(v float64) *float64 {

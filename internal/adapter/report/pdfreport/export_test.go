@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
+	"github.com/timothymamo/shift2eu/internal/domain/estimate"
 )
 
 // EstimateCellWords is estimateCellSegs, for the tests: the text of a verdict's
@@ -14,6 +15,19 @@ func EstimateCellWords(size int, v assessment.Verdict) string {
 	var b strings.Builder
 
 	for _, s := range estimateCellSegs(size, v) {
+		b.WriteString(s.text)
+	}
+
+	return b.String()
+}
+
+// PlanCellWords is planCellSegs, for the tests: the text of an estimate's Plan
+// cell, in the report's own words, so a test can pin how a registry plan is shown
+// by the GiB it includes (issue #557, ADR 0055) without laying out a document.
+func PlanCellWords(size int, e *estimate.Estimate) string {
+	var b strings.Builder
+
+	for _, s := range planCellSegs(size, e) {
 		b.WriteString(s.text)
 	}
 

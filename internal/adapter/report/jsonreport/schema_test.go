@@ -1302,6 +1302,32 @@ func TestSchemaV3NamesTheNeverPricedReasonAndTheOptionalVCPUs(t *testing.T) {
 	}
 }
 
+// TestSchemaV3RegistryPlanMatchesOnStorage pins what ADR 0055 says the version 3
+// schemas tell a reader of a registry plan: $defs/plan's vcpus and memoryGiB
+// descriptions say that 0 is a plan matched on the storage it includes, a
+// registry's plan, which states no vCPUs and no memory. Without it a reader of
+// "vcpus": 0 would take a registry plan for one whose target gives no count.
+func TestSchemaV3RegistryPlanMatchesOnStorage(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"assessment-v3.schema.json", "comparison-v3.schema.json"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := readSchema(t, filepath.Join("schema", name))
+
+			for _, field := range []string{"vcpus", "memoryGiB"} {
+				description := schemaAt(t, s, "/$defs/plan/properties/"+field).description
+
+				if !strings.Contains(strings.ToLower(description), "registry plan") {
+					t.Errorf("the description of $defs/plan.%s in %s is\n%q\nwant it to say that 0 is a registry plan, "+
+						"matched on the storage it includes (ADR 0055)", field, name, description)
+				}
+			}
+		})
+	}
+}
+
 // TestSchemaV3BilledCountAndStorage pins the two optional keys ADR 0055 adds to
 // $defs/resourceEstimate in both version 3 schema files: billedCount and
 // billedStorageGiB, each an integer of at least 1, and neither of them required,

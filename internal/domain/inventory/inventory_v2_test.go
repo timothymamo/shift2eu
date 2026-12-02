@@ -505,8 +505,12 @@ func TestNewAcceptsVersion2FieldsPerCategory(t *testing.T) {
 			resource: withCategory(vm("container-example"), taxonomy.ServerlessContainer),
 		},
 		{
-			name:     "registry.container without a size",
-			resource: withCategory(vm("registry-example"), taxonomy.RegistryContainer),
+			// A registry's size is the GiB of images stored, which the existing
+			// storageGiB field holds (ADR 0055, amending ADR 0025): no new field,
+			// and the file stays at schema version 2.
+			name: "registry.container",
+			resource: sized("registry-example", taxonomy.RegistryContainer,
+				inventory.Size{StorageGiB: ptr(150.0)}, nil),
 		},
 		{
 			name:     "unclassified without a size",
@@ -1098,6 +1102,25 @@ func TestNewRejectsVersion2FieldsPerCategory(t *testing.T) {
 			resources: second(sized("aa-registry", taxonomy.RegistryContainer,
 				inventory.Size{Count: ptr(1)}, nil)),
 			wantPath: "resources[1].size.count",
+		},
+		{
+			// A registry is sized by the GiB it stores and nothing else (ADR 0055).
+			name: "vcpus on registry.container",
+			resources: second(sized("aa-registry", taxonomy.RegistryContainer,
+				inventory.Size{VCPUs: ptr(2.0)}, nil)),
+			wantPath: "resources[1].size.vcpus",
+		},
+		{
+			name: "memoryGiB on registry.container",
+			resources: second(sized("aa-registry", taxonomy.RegistryContainer,
+				inventory.Size{MemoryGiB: ptr(1.0)}, nil)),
+			wantPath: "resources[1].size.memoryGiB",
+		},
+		{
+			name: "hoursPerMonth on registry.container",
+			resources: second(sized("aa-registry", taxonomy.RegistryContainer,
+				inventory.Size{}, &inventory.Usage{HoursPerMonth: ptr(730.0)})),
+			wantPath: "resources[1].usage.hoursPerMonth",
 		},
 		{
 			name: "count on unclassified",

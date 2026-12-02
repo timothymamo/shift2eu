@@ -2045,6 +2045,240 @@ func TestNewAcceptsPlansWithoutVCPUsOnACacheOffering(t *testing.T) {
 	}
 }
 
+// TestNewAcceptsRegistryPlansMatchedOnStorage pins ADR 0055's registry plan: on
+// an offering whose every category is matched on included storage alone
+// (catalog.MatchesOnStorage), a plan gives the GiB it includes and no vCPUs and
+// no memory, and anything else is ErrInvalidPlan. On any other offering a plan
+// still needs its memory, so a plan that gives neither is refused there.
+func TestNewAcceptsRegistryPlansMatchedOnStorage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		offeringName = "Example Registry"
+		planName     = "S"
+	)
+
+	// registryOffering sells one plan in fr-par for the categories given, so a
+	// case breaks exactly one of the plan's fields or one of the categories.
+	registryOffering := func(categories []taxonomy.Category, plan catalog.Plan) catalog.Offering {
+		plan.Name = planName
+		plan.Prices = []catalog.Price{{Amount: 173010, Currency: catalog.EUR}}
+
+		return catalog.Offering{
+			Name:       offeringName,
+			Categories: categories,
+			Regions:    []string{"fr-par"},
+			Plans:      []catalog.Plan{plan},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		offering catalog.Offering
+		wantErr  error
+		// wantMsg lists the substrings the error must hold besides the offering
+		// name: the plan name and the field at fault.
+		wantMsg []string
+		// wantStorageGiB is the included storage the accepted plan keeps.
+		wantStorageGiB int64
+	}{
+		{
+			// OVHcloud's registry is sold in plans that include a fixed amount of
+			// storage and give neither vCPUs nor memory (ADR 0055).
+			name: "a registry plan with no vcpus and no memory",
+			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
+				catalog.Plan{IncludedStorageGiB: 200}),
+			wantStorageGiB: 200,
+		},
+		{
+			name: "a registry plan with vcpus",
+			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
+				catalog.Plan{VCPUs: 2, IncludedStorageGiB: 200}),
+			wantErr: catalog.ErrInvalidPlan,
+			wantMsg: []string{planName, "vcpus"},
+		},
+		{
+			// A registry plan's memory is not the target's to invent: a plan
+			// matched on storage alone states none.
+			name: "a registry plan with memory",
+			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
+				catalog.Plan{MemoryMilliGiB: 8000, IncludedStorageGiB: 200}),
+			wantErr: catalog.ErrInvalidPlan,
+			wantMsg: []string{planName, "memoryGiB"},
+		},
+		{
+			// The included storage is what a registry plan is matched on, so a plan
+			// without it holds no images at all.
+			name: "a registry plan that includes no storage",
+			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
+				catalog.Plan{IncludedStorageGiB: 0}),
+			wantErr: catalog.ErrInvalidPlan,
+			wantMsg: []string{planName, "storageGiB"},
+		},
+		{
+			// One offering serving a registry beside another category could match
+			// that other category on vCPUs and memory, so its plans need both.
+			name: "a registry plan on an offering that also serves compute.vm",
+			offering: registryOffering(
+				[]taxonomy.Category{taxonomy.RegistryContainer, taxonomy.ComputeVM},
+				catalog.Plan{IncludedStorageGiB: 200}),
+			wantErr: catalog.ErrInvalidPlan,
+			wantMsg: []string{planName, "vcpus"},
+		},
+		{
+			// Every other offering keeps the rule ADR 0024 set: a plan gives its
+			// memory.
+			name: "a compute plan that gives no memory",
+			offering: registryOffering([]taxonomy.Category{taxonomy.ComputeVM},
+				catalog.Plan{VCPUs: 2, IncludedStorageGiB: 20}),
+			wantErr: catalog.ErrInvalidPlan,
+			wantMsg: []string{planName, "memoryGiB"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat, err := catalog.New(targetName, validSnapshot(), []catalog.Offering{tc.offering})
+
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("New() error = %v, want one wrapping %v", err, tc.wantErr)
+				}
+
+				msg := err.Error()
+
+				if strings.ContainsAny(msg, "\r\n") {
+					t.Errorf("New() error = %q, want a single line", msg)
+				}
+
+				for _, want := range append([]string{offeringName}, tc.wantMsg...) {
+					if !strings.Contains(msg, want) {
+						t.Errorf("New() error = %q, want it to name %s", msg, text.Quote(want))
+					}
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("New() returned unexpected error: %v", err)
+			}
+
+			plans := cat.Offerings()[0].Plans
+			if len(plans) != 1 {
+				t.Fatalf("New() kept %d plans, want 1", len(plans))
+			}
+
+			if plans[0].IncludedStorageGiB != tc.wantStorageGiB {
+				t.Errorf("the plan's included storage = %d GiB, want %d", plans[0].IncludedStorageGiB, tc.wantStorageGiB)
+			}
+
+			if plans[0].VCPUs != 0 || plans[0].MemoryMilliGiB != 0 {
+				t.Errorf("the plan's vCPUs and memory = %d and %d, want 0 and 0: a storage-matched plan states neither",
+					plans[0].VCPUs, plans[0].MemoryMilliGiB)
+			}
+		})
+	}
+}
+
+// TestNewRegistryOfferingPricesPlansOrStorage pins ADR 0055's split of a
+// registry's pricing: an offering matched on storage records plans or a per-GiB
+// storage price, never both, because ADR 0024 reads a storage price beside plans
+// as the price of a GiB beyond the plan and no registry page publishes one. An
+// offering of any other category may still carry both, as a compute offering
+// does with extra storage.
+func TestNewRegistryOfferingPricesPlansOrStorage(t *testing.T) {
+	t.Parallel()
+
+	const offeringName = "Managed Private Registry"
+
+	plan := catalog.Plan{
+		Name:               "S",
+		IncludedStorageGiB: 200,
+		Prices:             []catalog.Price{{Amount: 173010, Currency: catalog.EUR}},
+	}
+	storagePrice := catalog.Price{Amount: 270, Currency: catalog.EUR}
+
+	// registryOffering sells what the case gives in fr-par.
+	registryOffering := func(categories []taxonomy.Category, plans []catalog.Plan, prices []catalog.Price) catalog.Offering {
+		return catalog.Offering{
+			Name:          offeringName,
+			Categories:    categories,
+			Regions:       []string{"fr-par"},
+			Plans:         plans,
+			StoragePrices: prices,
+		}
+	}
+
+	tests := []struct {
+		name     string
+		offering catalog.Offering
+		wantErr  error
+	}{
+		{
+			name: "plans alone",
+			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
+				[]catalog.Plan{plan}, nil),
+		},
+		{
+			// Scaleway charges per GiB stored and sells no plan (ADR 0055).
+			name: "a storage price alone",
+			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
+				nil, []catalog.Price{storagePrice}),
+		},
+		{
+			name: "plans and a storage price",
+			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
+				[]catalog.Plan{plan}, []catalog.Price{storagePrice}),
+			wantErr: catalog.ErrInvalidPlan,
+		},
+		{
+			// A compute offering prices the GiB beyond what its plans include, as
+			// ADR 0027 says, so both stay allowed there.
+			name: "a compute offering with plans and a storage price",
+			offering: registryOffering([]taxonomy.Category{taxonomy.ComputeVM},
+				[]catalog.Plan{{
+					Name: "EC-2-4", VCPUs: 2, MemoryMilliGiB: 4000, IncludedStorageGiB: 20,
+					Prices: []catalog.Price{{Amount: 250000, Currency: catalog.EUR}},
+				}}, []catalog.Price{storagePrice}),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := catalog.New(targetName, validSnapshot(), []catalog.Offering{tc.offering})
+
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("New() returned unexpected error: %v", err)
+				}
+
+				return
+			}
+
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("New() error = %v, want one wrapping %v", err, tc.wantErr)
+			}
+
+			msg := err.Error()
+
+			if strings.ContainsAny(msg, "\r\n") {
+				t.Errorf("New() error = %q, want a single line", msg)
+			}
+
+			for _, want := range []string{offeringName, "storage price"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("New() error = %q, want it to name %s", msg, text.Quote(want))
+				}
+			}
+		})
+	}
+}
+
 // TestNewPlanBillingCapHours pins the optional monthly billing cap of an
 // offering's plans (ADR 0029): 0 is the domain's one spelling of "uncapped", a
 // cap from 1 to MaxBillingCapHours is kept as given, and a negative cap or one
@@ -2684,6 +2918,52 @@ func TestCountsNodes(t *testing.T) {
 
 			if got := catalog.CountsNodes(tc.category); got != tc.want {
 				t.Errorf("CountsNodes(%q) = %t, want %t", tc.category, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestMatchesOnStorage pins which categories' plans are matched on the storage
+// they include, and so which offerings may state a plan with no vCPUs and no
+// memory (ADR 0055): registry.container alone, whose cost is driven by the GiB
+// of images stored. Every other category is matched on vCPUs and memory, on
+// memory alone (cache.redis, ADR 0046), or is not matched to a plan at all.
+func TestMatchesOnStorage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		category taxonomy.Category
+		want     bool
+	}{
+		{name: "registry.container", category: taxonomy.RegistryContainer, want: true},
+		// A cache is matched on memory alone, which is not storage.
+		{name: "cache.redis", category: taxonomy.CacheRedis},
+		{name: "compute.vm", category: taxonomy.ComputeVM},
+		{name: "compute.baremetal", category: taxonomy.ComputeBareMetal},
+		{name: "kubernetes.managed", category: taxonomy.KubernetesManaged},
+		{name: "database.postgresql", category: taxonomy.DatabasePostgreSQL},
+		{name: "database.mysql", category: taxonomy.DatabaseMySQL},
+		{name: "database.mongodb", category: taxonomy.DatabaseMongoDB},
+		{name: "search.opensearch", category: taxonomy.SearchOpenSearch},
+		{name: "messaging.kafka", category: taxonomy.MessagingKafka},
+		{name: "storage.block", category: taxonomy.StorageBlock},
+		{name: "storage.object", category: taxonomy.StorageObject},
+		{name: "storage.file", category: taxonomy.StorageFile},
+		{name: "messaging.topic", category: taxonomy.MessagingTopic},
+		{name: "messaging.queue", category: taxonomy.MessagingQueue},
+		{name: "network.loadbalancer", category: taxonomy.NetworkLoadBalancer},
+		{name: "network.dns", category: taxonomy.NetworkDNS},
+		{name: "serverless.function", category: taxonomy.ServerlessFunction},
+		{name: "unclassified", category: taxonomy.Unclassified},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := catalog.MatchesOnStorage(tc.category); got != tc.want {
+				t.Errorf("MatchesOnStorage(%q) = %t, want %t", tc.category, got, tc.want)
 			}
 		})
 	}

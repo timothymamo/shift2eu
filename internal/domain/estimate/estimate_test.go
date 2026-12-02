@@ -123,14 +123,15 @@ func TestPricingOf(t *testing.T) {
 		{name: "messaging.queue", category: taxonomy.MessagingQueue, want: estimate.ByUsage},
 		// PRD #552: caches and MongoDB databases are priced by plan, file shares
 		// by GiB, topics and serverless containers by usage, and load balancers
-		// and registries are never priced (ADR 0046).
+		// are never priced (ADR 0046); a registry is priced by its stored GiB
+		// (ADR 0055).
 		{name: "cache.redis", category: taxonomy.CacheRedis, want: estimate.ByPlan},
 		{name: "database.mongodb", category: taxonomy.DatabaseMongoDB, want: estimate.ByPlan},
 		{name: "storage.file", category: taxonomy.StorageFile, want: estimate.ByStorage},
 		{name: "messaging.topic", category: taxonomy.MessagingTopic, want: estimate.ByUsage},
 		{name: "serverless.container", category: taxonomy.ServerlessContainer, want: estimate.ByUsage},
 		{name: "network.loadbalancer", category: taxonomy.NetworkLoadBalancer, want: estimate.NotPriced},
-		{name: "registry.container", category: taxonomy.RegistryContainer, want: estimate.NotPriced},
+		{name: "registry.container", category: taxonomy.RegistryContainer, want: estimate.ByStoredGiB},
 		// PRD #581's public DNS zone is not priced either: a target bills a zone
 		// yearly and the sources bill per zone and per query, which no inventory
 		// field records.
@@ -151,6 +152,23 @@ func TestPricingOf(t *testing.T) {
 				t.Errorf("PricingOf(%q) = %q, want %q", tc.category, got, tc.want)
 			}
 		})
+	}
+
+	// The methods are part of what a reader sees, so each one's spelling is
+	// pinned: a registry's stored-GiB method is "stored-gib" (ADR 0055).
+	for _, method := range []struct {
+		value estimate.Method
+		want  string
+	}{
+		{value: estimate.ByPlan, want: "plan"},
+		{value: estimate.ByStorage, want: "storage"},
+		{value: estimate.ByStoredGiB, want: "stored-gib"},
+		{value: estimate.ByUsage, want: "usage"},
+		{value: estimate.NotPriced, want: "not-priced"},
+	} {
+		if got := string(method.value); got != method.want {
+			t.Errorf("a method's value = %q, want %q", got, method.want)
+		}
 	}
 }
 
@@ -1936,13 +1954,14 @@ func TestFor(t *testing.T) {
 			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NeverPriced},
 		},
 		{
-			// A registry sells plans with included storage on one target and prices
-			// stored GiB on another: one method would misprice one of them.
-			name:      "not-priced: a registry.container with a fit",
-			resource:  registryResource(),
+			// A registry is priced by its stored GiB (ADR 0055), so a registry that
+			// gives no size is not estimated for a reason the reader can act on:
+			// it is not a category that is never priced.
+			name:      "no-size: a registry.container with a fit and no stored GiB",
+			resource:  registryResource(nil),
 			offerings: []catalog.Offering{registryOffering()},
 			region:    testutil.PricedDefaultRegion,
-			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NeverPriced},
+			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NoSize},
 		},
 		{
 			// A public DNS zone is billed yearly per zone, and the sources bill per
@@ -2809,13 +2828,44 @@ func registryOffering() catalog.Offering {
 	}
 }
 
-// registryResource is a registry.container resource.
-func registryResource() inventory.Resource {
+// registryPlanOffering sells a registry's plans, each the GiB it includes, and
+// prices no GiB beside them: a registry offering records plans or a storage
+// price, never both (ADR 0055).
+func registryPlanOffering(name string, plans ...catalog.Plan) catalog.Offering {
+	return catalog.Offering{
+		Name:       name,
+		Categories: []taxonomy.Category{taxonomy.RegistryContainer},
+		Regions:    []string{testutil.PricedDefaultRegion},
+		Plans:      plans,
+	}
+}
+
+// registryPlan is one plan of a registry offering: the GiB of images it holds
+// and its monthly price, with no vCPUs and no memory, which a registry plan does
+// not state (ADR 0055).
+func registryPlan(name string, includedStorageGiB int64, amount catalog.Amount) catalog.Plan {
+	return plan(name, 0, 0, includedStorageGiB, amount)
+}
+
+// storedGiBOffering sells a registry by the GiB stored, as Scaleway's container
+// registry does, and sells no plan.
+func storedGiBOffering(name string, amount catalog.Amount) catalog.Offering {
+	return catalog.Offering{
+		Name:          name,
+		Categories:    []taxonomy.Category{taxonomy.RegistryContainer},
+		Regions:       []string{testutil.PricedDefaultRegion},
+		StoragePrices: []catalog.Price{price(amount)},
+	}
+}
+
+// registryResource is a registry.container resource: the GiB of images stored.
+func registryResource(size *inventory.Size) inventory.Resource {
 	return inventory.Resource{
 		ID:       "registry-example",
 		RawType:  "AWS::ECR::Repository",
 		Category: taxonomy.RegistryContainer,
 		Region:   "eu-west-1",
+		Size:     size,
 	}
 }
 
@@ -3515,6 +3565,161 @@ func TestForMinimumStorageGiB(t *testing.T) {
 				Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(250000)},
 				BilledStorageGiB: 250,
 			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat := newCatalog(t, tc.offerings)
+			got := estimate.For(mapping.Map(newResource(t, tc.resource), cat), testutil.PricedDefaultRegion)
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("For() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestForStoredGiB pins the estimate of a registry.container resource (ADR
+// 0055): its size is the GiB of images stored, and it is priced at that size ×
+// the offering's per-GiB price, or by the cheapest plan whose included storage
+// holds it. The lowest amount across the tied best offerings wins, ties by
+// offering name; a size no plan holds is not priced at the largest plan but
+// named with it; and a registry that gives no size is not estimated for its size,
+// which is what the reader must add.
+func TestForStoredGiB(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		resource  inventory.Resource
+		offerings []catalog.Offering
+		want      estimate.Estimate
+	}{
+		{
+			// Scaleway charges per GiB stored: 150 GiB × 0.027 EUR = 4.05.
+			name:      "a registry priced per GiB is its stored GiB times the price",
+			resource:  registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{storedGiBOffering("Example Registry", 270)},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// OVHcloud sells plans: the smallest that holds 150 GiB includes 200.
+			name:     "the smallest plan that holds the images is priced",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 173010),
+				registryPlan("M", 600, 392740),
+				registryPlan("L", 5120, 1861500))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("S", 0, 0, 200, 173010),
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+		},
+		{
+			// A plan's price need not rise with the storage it includes, so the
+			// cheapest covering plan is chosen, not the smallest one: both hold 150
+			// GiB, and M costs less than S.
+			name:     "the cheapest plan that holds the images is chosen",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 200000),
+				registryPlan("M", 600, 150000))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("M", 0, 0, 600, 150000),
+				Monthly:   estimate.FromAmount(150000),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(150000)},
+			},
+		},
+		{
+			// One offering prices plans and one prices the GiB, and both are best
+			// candidates: the lower amount wins, 4.05 against 173.01.
+			name:     "the lowest amount across the tied offerings wins",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{
+				registryPlanOffering("Example Registry Alpha", registryPlan("S", 200, 173010)),
+				storedGiBOffering("Example Registry Beta", 270),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry Beta",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// Two offerings bill the same amount for the same 150 GiB: the
+			// offering name settles it, in byte order.
+			name:     "a tie across offerings is settled by the offering name",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{
+				storedGiBOffering("Example Registry Beta", 270),
+				storedGiBOffering("Example Registry Alpha", 270),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry Alpha",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// 6000 GiB is beyond every plan's included storage, and a plan that
+			// cannot hold the images is not what the target bills for them: the
+			// reason names the largest plan instead of pricing it (ADR 0055).
+			name:     "a size no plan holds is not estimated at the largest plan",
+			resource: registryResource(&inventory.Size{StorageGiB: f(6000)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 173010),
+				registryPlan("M", 600, 392740),
+				registryPlan("L", 5120, 1861500))},
+			want: estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example Registry",
+				Largest:  pricedPlan("L", 0, 0, 5120, 1861500),
+			},
+		},
+		{
+			// Both offerings hold the same 5120 GiB, so the plan name, then the
+			// offering name, names the largest plan (ADR 0055).
+			name:     "the largest plan of a tie is named by plan name",
+			resource: registryResource(&inventory.Size{StorageGiB: f(6000)}),
+			offerings: []catalog.Offering{
+				registryPlanOffering("Example Registry Alpha", registryPlan("XL", 5120, 1900000)),
+				registryPlanOffering("Example Registry Beta", registryPlan("L", 5120, 1861500)),
+			},
+			want: estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example Registry Beta",
+				Largest:  pricedPlan("L", 0, 0, 5120, 1861500),
+			},
+		},
+		{
+			// An unsized registry is not "not priced": the category is priced by
+			// the GiB now, and the reason says what the user must add (ADR 0055).
+			name:      "a registry that gives no size is not estimated for its size",
+			resource:  registryResource(nil),
+			offerings: []catalog.Offering{storedGiBOffering("Example Registry", 270)},
+			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NoSize},
 		},
 	}
 

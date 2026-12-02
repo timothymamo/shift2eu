@@ -2706,3 +2706,42 @@ func TestCatalogErrorNamesNoOtherTarget(t *testing.T) {
 		}
 	}
 }
+
+// TestSizedRegistryIsNoFit pins that issue #557 leaves UpCloud as it is: it
+// serves no registry at all, so a registry that gives the GiB of images stored,
+// which ADR 0055 now prices on the targets that sell one, finds no offering and
+// is not estimated for lack of a fit rather than for a size.
+func TestSizedRegistryIsNoFit(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	r := inventory.Resource{
+		ID:       "registry-example",
+		RawType:  "AWS::ECR::Repository",
+		Category: taxonomy.RegistryContainer,
+		Region:   "eu-west-1",
+		Size:     &inventory.Size{StorageGiB: number(150)},
+	}
+
+	inv, err := inventory.New("aws", []inventory.Resource{r})
+	if err != nil {
+		t.Fatalf("inventory.New() returned unexpected error: %v", err)
+	}
+
+	mapped := mapping.Map(inv.Resources()[0], cat)
+	if mapped.Fit != mapping.None {
+		t.Errorf("Map() fit = %q, want %q: no UpCloud offering serves %s",
+			mapped.Fit, mapping.None, text.Quote(string(taxonomy.RegistryContainer)))
+	}
+
+	got := estimate.For(mapped, cat.Snapshot().DefaultRegion)
+
+	if got.Estimated {
+		t.Fatalf("For() estimated %s, want no estimate", got.Monthly)
+	}
+
+	if got.Reason != estimate.NoFit {
+		t.Errorf("For() Reason = %s, want %s", text.Quote(string(got.Reason)), text.Quote(string(estimate.NoFit)))
+	}
+}

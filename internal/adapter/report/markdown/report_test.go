@@ -2601,3 +2601,144 @@ func TestReportEstimateBilledSizes(t *testing.T) {
 		})
 	}
 }
+
+// registryAssessment is an assessment with one registry.container verdict whose
+// estimate the test gives, sized by the GiB of images stored (ADR 0055). The
+// assessment is hand-built, so the row's cells are pinned on words and amounts
+// ADR 0055 states and not on a golden file.
+func registryAssessment(e *estimate.Estimate) assessment.Assessment {
+	resource := inventory.Resource{
+		ID:       "registry-example",
+		RawType:  "AWS::ECR::Repository",
+		Category: taxonomy.RegistryContainer,
+		Region:   "eu-west-1",
+		Size:     &inventory.Size{StorageGiB: sized(150)},
+	}
+
+	a := assessment.Assessment{
+		Target:         reportTarget,
+		Snapshot:       testutil.PricedSnapshot(),
+		Source:         sourceName,
+		EstimateRegion: testutil.PricedDefaultRegion,
+		Summary:        assessment.Summary{Direct: 1, Total: 1},
+		Verdicts: []assessment.Verdict{{
+			Resource:     resource,
+			Fit:          mapping.Direct,
+			BestOffering: "Example Container Registry",
+			Estimate:     e,
+		}},
+	}
+
+	// hasEstimates reads a.Total, so a total is set even when nothing was
+	// estimated: the report writes the Plan and Monthly estimate columns for it.
+	estimated := 0
+	if e.Estimated {
+		estimated = 1
+	}
+
+	a.Total = &estimate.Total{Monthly: e.Monthly, Estimated: estimated, Resources: 1}
+
+	return a
+}
+
+// TestReportRegistryEstimate pins what a report says about a registry that issue
+// #557 prices by its stored GiB (ADR 0055): the amount of the plan that holds the
+// images, with the plan shown by its name and the GiB it includes (never the
+// vCPUs and memory a registry plan does not have), and, when no plan holds them,
+// "not estimated: no plan large enough" with the largest plan named the same
+// way. A registry without a size is "size unknown", not "not priced".
+func TestReportRegistryEstimate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		estimate *estimate.Estimate
+		wantPlan string
+		wantCell string
+	}{
+		{
+			name: "a registry priced by the plan that holds its images",
+			estimate: &estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Container Registry",
+				Plan: &estimate.Plan{
+					Name:               "S",
+					IncludedStorageGiB: 200,
+					Priced:             true,
+					Price:              estimate.FromAmount(173010),
+				},
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+			wantPlan: "`S` (200 GiB included)",
+			wantCell: "€17.30",
+		},
+		{
+			// A registry takes neither a count nor hours, so the amount stands
+			// alone in its cell.
+			name: "a registry priced by the GiB stored",
+			estimate: &estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Container Registry",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+			wantCell: "€4.05",
+		},
+		{
+			name: "a size no plan holds",
+			estimate: &estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example Container Registry",
+				Largest: &estimate.Plan{
+					Name:               "L",
+					IncludedStorageGiB: 5120,
+					Priced:             true,
+					Price:              estimate.FromAmount(1861500),
+				},
+			},
+			wantPlan: "no plan large enough (largest: `L`, 5120 GiB included)",
+			wantCell: "not estimated: no plan large enough",
+		},
+		{
+			name: "a registry without a size",
+			estimate: &estimate.Estimate{
+				Region: testutil.PricedDefaultRegion,
+				Reason: estimate.NoSize,
+			},
+			wantCell: "not estimated: size unknown",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			out := render(t, registryAssessment(test.estimate), analysis.ReportMeta{InventoryName: inventoryFileName})
+
+			cells := tableRow(t, out, "`registry-example`")
+
+			// A row whose trailing cells are empty is written without them, so the
+			// row is padded to the eight cells a full one has.
+			for len(cells) < 8 {
+				cells = append(cells, "")
+			}
+
+			if len(cells) != 8 {
+				t.Fatalf("the resource row has %d cells, want 8: %q", len(cells), cells)
+			}
+
+			// The Plan cell comes before the Monthly estimate cell.
+			if got := cells[5]; got != test.wantPlan {
+				t.Errorf("Plan cell = %q, want %q", got, test.wantPlan)
+			}
+
+			if got := cells[6]; got != test.wantCell {
+				t.Errorf("Monthly estimate cell = %q, want %q", got, test.wantCell)
+			}
+		})
+	}
+}

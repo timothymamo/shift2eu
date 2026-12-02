@@ -107,6 +107,37 @@ const pricedDocument = `{
   ]
 }`
 
+// registryDocument is a version 2 catalog document of one registry offering,
+// the category ADR 0055 makes match on the storage a plan includes: its plans
+// give the GiB they include and neither vCPUs nor memory. A case adds the one
+// key it breaks.
+const registryDocument = `{
+  "schemaVersion": 2,
+  "target": "Example Cloud",
+  "sourceURL": "https://www.example.com/docs/",
+  "retrievedOn": "2026-11-10",
+  "regions": ["fr-par"],
+  "defaultRegion": "fr-par",
+  "offerings": [
+    {
+      "name": "Example Registry",
+      "categories": ["registry.container"],
+      "capabilities": [],
+      "regions": ["fr-par"],
+      "plans": [
+        {
+          "name": "S",
+          "storageGiB": 200,
+          "prices": [
+            { "amount": 17.301, "currency": "EUR", "regions": [] }
+          ]
+        }
+      ],
+      "storagePrices": []
+    }
+  ]
+}`
+
 // doc returns validDocument with each old, new pair applied in order, so a case
 // shows the one thing it breaks and leaves every other field valid. A pair whose
 // old text is absent fails the test rather than leaving the document valid by
@@ -1775,6 +1806,97 @@ func TestParsePlanWithoutVCPUs(t *testing.T) {
 
 		if msg := err.Error(); !strings.Contains(msg, "vcpus") {
 			t.Errorf("Parse() error = %q, want it to name vcpus", msg)
+		}
+	})
+}
+
+// TestParsePlanWithoutMemoryGiB pins the other plan key ADR 0055 makes
+// optional: a plan's memoryGiB, on an offering whose every category is matched
+// on included storage alone, which registry.container is. Absent, the plan's
+// memory is 0 and the domain decides; a written 0 is refused with ErrDecode, so
+// "not given" has one spelling; and on any other offering a plan without memory
+// is still refused, by the domain, because no other plan can be matched without
+// it.
+func TestParsePlanWithoutMemoryGiB(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a registry plan without vcpus and memory reads as neither", func(t *testing.T) {
+		t.Parallel()
+
+		document, err := snapshot.Parse([]byte(registryDocument))
+		if err != nil {
+			t.Fatalf("Parse() of a registry plan without vcpus and memoryGiB returned unexpected error: %v", err)
+		}
+
+		plans := document.Catalog.Offerings()[0].Plans
+		if len(plans) != 1 {
+			t.Fatalf("Parse() kept %d plans, want the document's 1", len(plans))
+		}
+
+		if plans[0].VCPUs != 0 || plans[0].MemoryMilliGiB != 0 {
+			t.Errorf("the plan's vCPUs and memory = %d and %d, want 0 and 0 for a plan matched on storage",
+				plans[0].VCPUs, plans[0].MemoryMilliGiB)
+		}
+
+		// The storage it includes is what the plan is matched on.
+		if plans[0].IncludedStorageGiB != 200 {
+			t.Errorf("the plan's included storage = %d GiB, want 200", plans[0].IncludedStorageGiB)
+		}
+	})
+
+	t.Run("a written memory of zero is refused", func(t *testing.T) {
+		t.Parallel()
+
+		for _, memory := range []string{`0`, `0.0`} {
+			data := docIn(t, registryDocument, `"storageGiB": 200,`, `"storageGiB": 200, "memoryGiB": `+memory+`,`)
+
+			_, err := snapshot.Parse([]byte(data))
+			if !errors.Is(err, snapshot.ErrDecode) {
+				t.Fatalf("Parse() of a plan that writes memoryGiB %s returned error %v, want one wrapping %v",
+					memory, err, snapshot.ErrDecode)
+			}
+
+			msg := err.Error()
+
+			if strings.ContainsAny(msg, "\r\n") {
+				t.Errorf("Parse() error = %q, want a single line", msg)
+			}
+
+			for _, want := range []string{"offerings[0].plans[0].memoryGiB", "leave the key out"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("Parse() error = %q, want it to hold %s", msg, text.Quote(want))
+				}
+			}
+		}
+	})
+
+	t.Run("a cache plan without memoryGiB is refused by the domain", func(t *testing.T) {
+		t.Parallel()
+
+		data := docIn(t, registryDocument, `"categories": ["registry.container"],`, `"categories": ["cache.redis"],`)
+
+		_, err := snapshot.Parse([]byte(data))
+		if !errors.Is(err, catalog.ErrInvalidPlan) {
+			t.Fatalf("Parse() error = %v, want one wrapping %v", err, catalog.ErrInvalidPlan)
+		}
+
+		if msg := err.Error(); !strings.Contains(msg, "memoryGiB") {
+			t.Errorf("Parse() error = %q, want it to name memoryGiB", msg)
+		}
+	})
+
+	t.Run("a compute plan without memoryGiB is refused by the domain", func(t *testing.T) {
+		t.Parallel()
+
+		withoutMemory := withoutNested(t, pricedDocument, planPath, "memoryGiB")
+
+		_, err := snapshot.Parse([]byte(withoutMemory))
+		if !errors.Is(err, catalog.ErrInvalidPlan) {
+			t.Fatalf("Parse() error = %v, want one wrapping %v", err, catalog.ErrInvalidPlan)
+		}
+
+		if msg := err.Error(); !strings.Contains(msg, "memoryGiB") {
+			t.Errorf("Parse() error = %q, want it to name memoryGiB", msg)
 		}
 	})
 }

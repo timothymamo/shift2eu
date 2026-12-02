@@ -1973,12 +1973,12 @@ func TestOpenSearchAndKafkaPlansAndPrices(t *testing.T) {
 }
 
 // TestNotPricedOfferingsCarryNoPrice pins PRD #552's decided question 6 on the
-// embedded snapshot: OVHcloud bills a load balancer by size and a private
-// registry by plan, and neither size is recorded in an inventory, so no method
-// could price them (the categories' reason is "not priced"). A plan in the
-// snapshot format carries a price, so neither offering may list a plan, a
-// per-GiB storage price or a fixed fee: an estimate never reads a missing price
-// as zero.
+// embedded snapshot: OVHcloud bills a load balancer by size, and a size is not
+// recorded in an inventory, so no method could price it (the category's reason is
+// "not priced"). A plan in the snapshot format carries a price, so the offering
+// may list no plan, no per-GiB storage price and no fixed fee: an estimate never
+// reads a missing price as zero. The private registry, which this test pinned
+// beside it until issue #557, is priced by plan now (ADR 0055).
 func TestNotPricedOfferingsCarryNoPrice(t *testing.T) {
 	t.Parallel()
 
@@ -1990,7 +1990,6 @@ func TestNotPricedOfferingsCarryNoPrice(t *testing.T) {
 	}{
 		{offering: "Load Balancer", category: taxonomy.NetworkLoadBalancer},
 		{offering: "Load Balancer 3-AZ", category: taxonomy.NetworkLoadBalancer},
-		{offering: "Managed Private Registry", category: taxonomy.RegistryContainer},
 	}
 
 	for _, tc := range tests {
@@ -2005,7 +2004,7 @@ func TestNotPricedOfferingsCarryNoPrice(t *testing.T) {
 			}
 
 			if len(o.Plans) != 0 {
-				t.Errorf("offering %s lists plans %s, want none: OVHcloud prices a load balancer by size and a registry by plan, none of which an inventory records, so the snapshot records no plan (PRD #552 decided question 6)",
+				t.Errorf("offering %s lists plans %s, want none: OVHcloud prices a load balancer by size, which an inventory records nowhere, so the snapshot records no plan (PRD #552 decided question 6)",
 					text.Quote(o.Name), planNames(o.Plans))
 			}
 
@@ -2509,6 +2508,254 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 
 			if got.NodeCount != tc.wantNodeCount {
 				t.Errorf("For() NodeCount = %+v, want %+v", got.NodeCount, tc.wantNodeCount)
+			}
+		})
+	}
+}
+
+// TestCatalogRegistryPlans pins what ADR 0055 records for OVHcloud's *Managed
+// Private Registry*: three plans, each the GiB of images it holds and no vCPUs or
+// memory (its price page gives neither), priced at the page's hourly price ×
+// 730 — the page's own monthly figure — in Ireland and Germany (GRA, LIM) and, a
+// little dearer, in Milan and Paris (MIL, PAR). The offering records plans or a
+// storage price, never both, since no registry page publishes a price per GiB.
+func TestCatalogRegistryPlans(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	o := offeringNamed(t, cat, "Managed Private Registry")
+
+	plans := []struct {
+		plan     string
+		included int64
+		cheap    catalog.Amount
+		dear     catalog.Amount
+	}{
+		{plan: "S", included: 200, cheap: 17_301, dear: 19_053},
+		{plan: "M", included: 600, cheap: 39_274, dear: 43_216},
+		{plan: "L", included: 5_120, cheap: 186_150, dear: 208_780},
+	}
+
+	if len(o.Plans) != len(plans) {
+		t.Fatalf("offering %s lists %d plans, want %d: SOURCES.md's S, M and L",
+			text.Quote(o.Name), len(o.Plans), len(plans))
+	}
+
+	for _, tc := range plans {
+		t.Run(tc.plan, func(t *testing.T) {
+			t.Parallel()
+
+			p := planNamed(t, o, tc.plan)
+
+			if p.IncludedStorageGiB != tc.included {
+				t.Errorf("offering %s plan %s included storage = %d GiB, want %d",
+					text.Quote(o.Name), text.Quote(p.Name), p.IncludedStorageGiB, tc.included)
+			}
+
+			// A registry plan states neither: the page gives none, and a figure the
+			// source does not state may not be invented (ADR 0011).
+			if p.VCPUs != 0 || p.MemoryMilliGiB != 0 {
+				t.Errorf("offering %s plan %s records %d vCPUs and %d thousandths of a GiB, want 0 and 0: a registry plan is matched on the storage it includes alone",
+					text.Quote(o.Name), text.Quote(p.Name), p.VCPUs, p.MemoryMilliGiB)
+			}
+
+			for _, region := range []string{"GRA", "LIM"} {
+				got, ok := o.PlanPrice(tc.plan, region)
+				if !ok {
+					t.Fatalf("offering %s lists no price for plan %s in region %s, want %s a month",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), tc.cheap)
+				}
+
+				if got != tc.cheap {
+					t.Errorf("offering %s plan %s price in region %s = %s, want %s: the page's hourly price x 730",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), got, tc.cheap)
+				}
+			}
+
+			for _, region := range []string{"MIL", "PAR"} {
+				got, ok := o.PlanPrice(tc.plan, region)
+				if !ok {
+					t.Fatalf("offering %s lists no price for plan %s in region %s, want %s a month",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), tc.dear)
+				}
+
+				if got != tc.dear {
+					t.Errorf("offering %s plan %s price in region %s = %s, want %s: the page's hourly price x 730",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), got, tc.dear)
+				}
+			}
+		})
+	}
+
+	if len(o.StoragePrices) != 0 {
+		t.Errorf("offering %s lists %d storage prices beside its plans, want none: a registry offering records plans or a storage price, never both (ADR 0055)",
+			text.Quote(o.Name), len(o.StoragePrices))
+	}
+}
+
+// TestRegistryEstimateThroughEmbeddedCatalog pins issue #557 on the snapshot the
+// adapter embeds: a registry.container resource is priced from the GiB of images
+// it stores, by the smallest plan of *Managed Private Registry* that holds them,
+// in the price of the region the estimate is for. A size beyond the L plan is not
+// estimated at it, but names it, so the reader sees how far off the images are,
+// and a registry without a size is not estimated for its size (ADR 0055). The
+// domain rule and the snapshot data are pinned apart, in internal/domain/estimate
+// and TestCatalogRegistryPlans; this joins the two through the real embedded
+// catalog, mapped and estimated the way an assessment does it.
+func TestRegistryEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	tests := []struct {
+		name            string
+		storageGiB      *float64
+		region          string
+		wantOffering    string
+		wantPlan        string
+		wantIncludedGiB int64
+		wantMonthly     string
+		wantExact       string
+		wantReason      estimate.Reason
+		wantLargest     string
+		wantLargestGiB  int64
+	}{
+		{
+			// 150 GiB fits the S plan's 200: 0.0237 an hour × 730 = 17.301.
+			name:            "150 GiB in the default region is the S plan",
+			storageGiB:      number(150),
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "S",
+			wantIncludedGiB: 200,
+			wantMonthly:     "17.30",
+			wantExact:       "17301/1000",
+		},
+		{
+			// The same 150 GiB in Paris, where the page lists 0.0261 an hour:
+			// 19.053.
+			name:            "150 GiB in Paris is the S plan at the Paris price",
+			storageGiB:      number(150),
+			region:          "PAR",
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "S",
+			wantIncludedGiB: 200,
+			wantMonthly:     "19.05",
+			wantExact:       "19053/1000",
+		},
+		{
+			// 300 GiB no longer fits 200, so the M plan's 600 holds it: 39.274.
+			name:            "300 GiB is the M plan",
+			storageGiB:      number(300),
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "M",
+			wantIncludedGiB: 600,
+			wantMonthly:     "39.27",
+			wantExact:       "39274/1000",
+		},
+		{
+			name:            "1000 GiB is the L plan",
+			storageGiB:      number(1000),
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "L",
+			wantIncludedGiB: 5_120,
+			wantMonthly:     "186.15",
+			wantExact:       "3723/20",
+		},
+		{
+			// 6000 GiB is beyond the L plan's 5120, and a plan that cannot hold
+			// the images is not what OVHcloud bills for them.
+			name:           "6000 GiB outgrows every plan",
+			storageGiB:     number(6000),
+			wantOffering:   "Managed Private Registry",
+			wantReason:     estimate.NoPlanLargeEnough,
+			wantLargest:    "L",
+			wantLargestGiB: 5_120,
+		},
+		{
+			name:       "a registry with no size is not estimated for its size",
+			wantReason: estimate.NoSize,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			region := tc.region
+			if region == "" {
+				region = cat.Snapshot().DefaultRegion
+			}
+
+			r := inventory.Resource{
+				ID:       "registry-example",
+				RawType:  "AWS::ECR::Repository",
+				Category: taxonomy.RegistryContainer,
+				Region:   "eu-west-1",
+				Size:     &inventory.Size{StorageGiB: tc.storageGiB},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if tc.wantReason != "" {
+				if got.Estimated {
+					t.Fatalf("For() estimated %s, want no estimate: reason %s",
+						got.Monthly, text.Quote(string(tc.wantReason)))
+				}
+
+				if got.Reason != tc.wantReason {
+					t.Fatalf("For() Reason = %s, want %s", text.Quote(string(got.Reason)), text.Quote(string(tc.wantReason)))
+				}
+
+				if got.Offering != tc.wantOffering {
+					t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote(tc.wantOffering))
+				}
+
+				if got.Largest == nil || got.Largest.Name != tc.wantLargest {
+					t.Fatalf("For() Largest = %v, want %s: the plan that holds the most images", got.Largest, text.Quote(tc.wantLargest))
+				}
+
+				if got.Largest.IncludedStorageGiB != tc.wantLargestGiB {
+					t.Errorf("For() Largest.IncludedStorageGiB = %d, want %d",
+						got.Largest.IncludedStorageGiB, tc.wantLargestGiB)
+				}
+
+				return
+			}
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate", text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote(tc.wantOffering))
+			}
+
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s", got.Plan, text.Quote(tc.wantPlan))
+			}
+
+			if got.Plan.IncludedStorageGiB != tc.wantIncludedGiB {
+				t.Errorf("For() Plan.IncludedStorageGiB = %d, want %d", got.Plan.IncludedStorageGiB, tc.wantIncludedGiB)
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if got.Monthly.Exact() != tc.wantExact {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), tc.wantExact)
+			}
+
+			// A registry takes no count and no hours, so no note about either may
+			// appear under its amount.
+			if got.CountAssumed || got.HoursAssumed {
+				t.Errorf("For() CountAssumed and HoursAssumed = %t and %t, want false and false: a registry is billed by what it stores",
+					got.CountAssumed, got.HoursAssumed)
 			}
 		})
 	}
