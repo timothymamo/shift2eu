@@ -8,10 +8,16 @@
 #
 # Everything the agents need is installed here, so nothing about the agent
 # toolchain has to be installed on the host. See docs/dev-environment.md.
-minimumLimaVersion: 2.0.0
+# 2.2.0: the first Lima release that ships the ubuntu-26.04 image template the base names.
+minimumLimaVersion: 2.2.0
 
+# The base names the Ubuntu release the apt budget (the apt step's time-outs and the install's download bound)
+# was measured on, not the floating ubuntu-lts, so the release never moves under those values unseen (issues
+# #794, #819 V3). Moving it means re-measuring that budget and updating measuredUbuntuRelease in
+# test/devenv/limaapt_test.go, whose TestLimaBaseNamesTheMeasuredUbuntuRelease fails until then. A Lima template
+# name, not a version Renovate can track, so it carries no renovate comment.
 base:
-  - template:_images/ubuntu-lts
+  - template:_images/ubuntu-26.04
 
 vmType: vz
 cpus: 4
@@ -247,10 +253,15 @@ provision:
       # security.ubuntu.com's 11 addresses. A host that accepts and then sends nothing costs 2 x Timeout per
       # attempt and file, its files one after another: 3 suites x 3 attempts x 30 s + 3 s, about 4.5 minutes,
       # the index fetch's (apt-get update's) worst case, well inside Lima's 10-minute boot limit, so provisioning
-      # fails with apt's own error in /var/log/cloud-init-output.log. apt-get install's .deb downloads have no
-      # such bound: each .deb pays the same 2 x Timeout per attempt, one after another, so a mirror that stalls
-      # mid-install can outlast the boot limit; a dead host still fails fast, its addresses skipped after the
-      # first time-out. The name holds no period: apt.conf.d ignores a file whose name has one.
+      # fails with apt's own error in /var/log/cloud-init-output.log. These values do not bound apt-get install's
+      # .deb downloads: each .deb pays the same 2 x Timeout per attempt, one after another, so a mirror that
+      # stalls mid-install could outlast the boot limit. The next step bounds them itself (issue #819 V1): it
+      # fetches the .deb files with `timeout 180 apt-get install --download-only`, then unpacks them with
+      # `apt-get install --no-download` and no time-out, so dpkg is never killed mid-install. The boot's worst
+      # case is then 273 s for the index fetch + 180 s for the download + 120 s for the rest of the boot, 573 s,
+      # inside Lima's 600 (test/devenv/limaapt_test.go, TestAPTBootBudgetWithTheInstallDownload). All values
+      # were measured on the Ubuntu release the base names (issue #794). The name holds no period: apt.conf.d
+      # ignores a file whose name has one.
       mkdir -p "${root}/etc/apt/apt.conf.d"
       printf '%s\n' '// dev/lima.yaml, issues 498 and 794: a stalled or dead mirror fails well inside the 10-minute boot limit.' \
         'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' 'Acquire::Retries "2";' \
@@ -388,7 +399,11 @@ provision:
         # --error-on=any (issue #794): a failed index fetch otherwise exits 0 and the VM comes up without, say, the
         # security index; with it the step fails with apt's own E: lines in /var/log/cloud-init-output.log.
         apt-get update --error-on=any
-        apt-get install -y --no-install-recommends ${pkgs}
+        # Issue #819 V1: the download runs under its own 180-second bound (the boot budget in the apt step's
+        # comment above), and the unpack under none, so a stalled mirror fails the step with timeout's exit 124
+        # while dpkg is never killed halfway through a package; a killed download is simply fetched again.
+        timeout 180 apt-get install -y --no-install-recommends --download-only ${pkgs}
+        apt-get install -y --no-install-recommends --no-download ${pkgs}
       fi
       ln -sfn /usr/bin/fdfind /usr/local/bin/fd
       # gh comes from its release below; Ubuntu's older package goes, so there is one gh on the PATH.

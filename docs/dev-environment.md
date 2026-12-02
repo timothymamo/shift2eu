@@ -228,8 +228,10 @@ with `make vm-delete vm-create`, then, once the agents use the App ([The agents 
 The refresh's first mint writes the bot identity and sets it as the VM's git identity, so the agents
 commit as the bot without another step.
 
-Lima itself runs on the Mac, so it is not pinned in the template: `dev/lima.yaml` accepts Lima 2.0 or
-newer (`minimumLimaVersion`). CI runs `limactl validate dev/lima.yaml` with the Lima pinned as
+Lima itself runs on the Mac, so it is not pinned in the template: `dev/lima.yaml` accepts Lima 2.2 or
+newer (`minimumLimaVersion`), the first release with the `_images/ubuntu-26.04` template its base names.
+The base names that release rather than the floating `ubuntu-lts`, because apt's time-out budget was
+measured on it (issues #794 and #819): moving the base means measuring that budget again. CI runs `limactl validate dev/lima.yaml` with the Lima pinned as
 `LIMA_VERSION` in `.github/workflows/vm-tools.yml`, installed from its release tarball once it is
 checked against lima-vm/lima's GitHub build attestation (`gh attestation verify` with the runner's own
 gh, pinned to Lima's `release.yml` and the commit its tag names) and against `LIMA_SHA256`, on every
