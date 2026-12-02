@@ -10,10 +10,11 @@
 // SOURCES.md records where each offering, capability, region, plan and price
 // comes from, and the licence of each source.
 //
-// The snapshot covers OVHcloud Public Cloud only, in the regions OVHcloud has
-// in EU member states, with one region code per location as the regions page
-// prints it (PRD 11). A capability that OVHcloud offers in only some of a
-// product's regions makes a separate offering, since an offering has one set
+// The snapshot covers OVHcloud Public Cloud, in the regions OVHcloud has in EU
+// member states, with one region code per location as the regions page prints
+// it (PRD 11), and one Web Cloud offering, DNS zone (PRD 581). A capability
+// that OVHcloud offers in only some of a product's regions makes a separate
+// offering, since an offering has one set
 // of capabilities for all its regions: the 3-AZ variants, highly available
 // across zones (zone-high-availability) in the 3-AZ regions only, and the two
 // Block Storage LUKS offerings, encrypted volumes that are not offered in every
@@ -26,8 +27,7 @@
 // since OVHcloud sells them by a size no inventory records (PRD 552). The
 // OpenSearch and Kafka offerings (OVHcloud's Analytics family, PRD 571) price
 // a plan per node and storage per GiB per node, never at the tier's node
-// count as the managed databases' storage is (ADR 0047). DNS zone (PRD 581),
-// a Web Cloud product and the one offering outside Public Cloud, is the
+// count as the managed databases' storage is (ADR 0047). DNS zone is the
 // snapshot's one global offering ("global": true, no region of its own, ADR
 // 0048): it serves network.dns with dnssec, is available in every declared
 // region and records no plan or price.

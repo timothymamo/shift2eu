@@ -405,9 +405,10 @@ in `RBX`), so `GRA` stays the default for the same reason as before.
 every plan of the new offerings (the Gen 2 OpenSearch and Kafka flavours are priced in both, not in
 `RBX`), so `GRA` stays the default.
 
-**Unchanged on 2026-12-02 (PRD #581 milestone 5):** *DNS zone* is global, so it is available in every
-declared region alike and adds one offering to each; it carries no price. The counts above each gain one
-and their order does not change, so `GRA` stays the default.
+**Unchanged on 2026-12-02 (PRD #581 milestone 5)** with the one new offering, of 36 in all: *DNS zone*
+is global, hosted in none of the regions and available in all of them (ADR 0048), so every count above
+gains one: `GRA` and `LIM` 22 each, `SBG` 21, `RBX` and `WAW` 20, and `PAR` and `MIL` 17 each. The order
+does not change, and *DNS zone* carries no price, so `GRA` stays the default.
 
 The choice says nothing about which region is cheapest or best. Prices are the same in every 1-AZ region
 where a plan is offered; the 3-AZ regions charge more for databases (*Prices*).
@@ -988,7 +989,7 @@ Category `network.dns` (PRD #581 milestone 5). A **global** offering (PRD #581, 
 option A, ADR 0048): `"global": true` with no region of its own. A Web Cloud product, the one exception
 to the Public Cloud scope (*Rules applied*). Pages, each fetched live on 2026-12-02 with an anonymous
 client and read in full, the site navigation around each article included (each documentation page is
-over 1.4 MB of HTML), as data from a scratch directory outside the repository and never committed:
+over 1.3 MiB of HTML), as data from a scratch directory outside the repository and never committed:
 
 - <https://docs.ovhcloud.com/en/guides/web-cloud/domains/dns-zone-create> ("Creating an OVHcloud DNS
   zone for a domain name", "Last updated: November 18, 2026");
@@ -997,7 +998,10 @@ over 1.4 MB of HTML), as data from a scratch directory outside the repository an
 - <https://docs.ovhcloud.com/en/guides/web-cloud/domains/dns-dnssec> ("Last updated: November 18,
   2026");
 - <https://www.ovhcloud.com/en-ie/domains/options/dns-anycast/> (the Anycast DNS option, Ireland
-  edition).
+  edition);
+- <https://docs.ovhcloud.com/en/guides/network/global-load-balancer/global-load-balancer-routing-policies>
+  (Global Load Balancer routing policies, "Last updated: November 17, 2026"; listed in the site
+  navigation of the three documentation pages above), for `dns-routing` only.
 
 - **Category fit: a hosted zone for a domain registered anywhere.** The create page orders a zone on its
   own: "In the Standalone DNS zone tile, click Order", then "enter in the Domain name field the domain
@@ -1040,11 +1044,21 @@ over 1.4 MB of HTML), as data from a scratch directory outside the repository an
   ("Tick the DNS Anycast option (paid) if needed"), and the Anycast page prices it at "€1.09 ex.
   VAT/year/Domain". It changes where the zone's name servers answer from, not what the zone offers, so
   it is not an offering of its own, adds no capability, and is not priced (below).
-- **No `dns-routing`.** No page checked offers answers that depend on the client's location, on weights
-  or on the health of the endpoints (the taxonomy's `dns-routing`): the record types above are plain
-  records, and none of the four pages mentions geolocation, weighted or failover answers outside its site
-  navigation (whose "geolocate a website" and "failover IP" entries are Web Hosting and Bare Metal
-  guides). The Anycast page's redirection is the name servers' anycast: a query goes "to the secondary
+- **No `dns-routing`: the one product that offers it is in alpha.** OVHcloud's Global Load Balancer
+  answers by the client's location, by weight and by the health of the endpoints (the taxonomy's
+  `dns-routing`): "Global Load Balancer answers DNS queries for your zone, and chooses each answer
+  according to the record's routing policy and the health of your servers"; "Geolocation answers by
+  where the query comes from"; "Weighted shares the visitors between the entries by weight"; "Failover
+  sends everyone to the primary, and switches to the secondary when the primary's health check finds it
+  unavailable". But the same page warns: "Global Load Balancer is in alpha, for testing only: do not use
+  it for production workloads. Screens and behaviour may change before general availability." The
+  snapshot records only generally available products and features (as it leaves out Serverless and File
+  Storage Service, *Left out on purpose*), so `dns-routing` is left out (*Left out on purpose*), as of
+  2026-12-02: not because nothing offers it, but because what does is in alpha. The DNS zone itself answers with plain records: the record
+  types above are plain records, and none of the four DNS zone and Anycast pages mentions geolocation,
+  weighted or failover answers outside its site navigation (whose "geolocate a website" and "failover IP"
+  entries are Web Hosting and Bare Metal guides, and whose Global Load Balancer entries are the alpha
+  product above). The Anycast page's redirection is the name servers' anycast: a query goes "to the secondary
   DNS server that is physically closest", "The redirection depends on its geographical proximity to the
   request", and "Their request would also be redirected to the nearest secondary server, if the DNS
   server became unavailable". Every server holds the same duplicated records ("duplicates your DNS
@@ -2283,8 +2297,14 @@ Active Archive, and Cold Archive in Paris only). Pages: <https://www.ovhcloud.co
   Load Balancer (no matching category); Local Zones (PRD #11). MongoDB, Valkey, Load Balancer and Managed
   Private Registry are offerings since PRD #552 milestone 5, OpenSearch and Kafka since PRD #571
   milestone 5, and the Web Cloud DNS zone since PRD #581 milestone 5.
-- **DNS zone `dns-routing`, and the Anycast DNS option** (PRD #581 milestone 5): no page checked offers
-  geolocation, weighted or failover answers; the Anycast option sends a query to the nearest name server
+- **Global Load Balancer: DNS geolocation, weighted and failover answers, in alpha** (PRD #581
+  milestone 5). The one OVHcloud product that routes DNS answers (the taxonomy's `dns-routing`) is "in
+  alpha, for testing only: do not use it for production workloads" on 2026-12-02 (*DNS zone*, No
+  `dns-routing`), so it is no offering and *DNS zone* does not list `dns-routing`. Re-check its status
+  at each catalog check; once it is generally available, weigh it for `dns-routing` again.
+- **DNS zone `dns-routing`, and the Anycast DNS option** (PRD #581 milestone 5): none of the DNS zone
+  and Anycast pages offers geolocation, weighted or failover answers (only the alpha Global Load
+  Balancer above does); the Anycast option sends a query to the nearest name server
   holding the same records, which is not a routed answer, and is an option of the zone, not an offering
   (*DNS zone*). Domain registration, private zones and resolvers are not `network.dns` (PRD #581) and
   are not recorded.

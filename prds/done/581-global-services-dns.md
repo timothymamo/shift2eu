@@ -208,8 +208,8 @@ Found on 2026-11-25 (milestones 5 and 6 re-read each page and cite it in `SOURCE
   `ns200.anycast.me`/`dns200.anycast.me`, and no page names their country or city, so their location is
   recorded as not stated; DNSSEC case 3 signs a zone for a domain registered elsewhere, so `dnssec`; the
   Anycast page's redirection by "geographical proximity" and to "the nearest secondary server, if the DNS
-  server became unavailable" is the name servers' anycast over the same records, not a routed answer, so
-  no `dns-routing`; no page prices the standalone zone. The pages and quotes are in OVHcloud's
+  server became unavailable" is the name servers' anycast over the same records, not a routed answer,
+  and the Global Load Balancer, which does route answers, is in alpha, so no `dns-routing`; no page prices the standalone zone. The pages and quotes are in OVHcloud's
   `SOURCES.md`, *DNS zone*.
 - **Scaleway: Domains and DNS.** PRD #552 recorded that Scaleway hosts external zones by API. On
   2026-11-25 every documentation page tried answered HTTP 403 to an automated client,
@@ -383,7 +383,8 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   "no offering in the `UpCloud` catalog for `network.dns`", and is a blocker; on Scaleway the same until milestone 6 lands.
 - [x] On OVHcloud a `network.dns` resource with no capability has fit `direct` and the DNS zone as best
   offering; one listing a capability the offering does not list is `partial` naming it (`dns-routing`:
-  milestone 5 confirmed OVHcloud has no routing policies).
+  milestone 5 confirmed OVHcloud has no generally available routing policies; its Global Load Balancer
+  is in alpha).
 - [x] A `network.dns` resource with a fit is not estimated, "not priced" in the Markdown and HTML reports
   and `not-priced` in the JSON report, and is not counted as 0 in a total.
 
@@ -568,6 +569,15 @@ also wait on its answer)
 
 **Decided in a milestone**
 
+- **Milestone 5: OVHcloud gets the offering, not a record of absence** (2026-12-02, from the pages
+  fetched live that day). OVHcloud's catalog serves `network.dns` with one global Web Cloud offering,
+  *DNS zone*, listing `dnssec` (the DNSSEC page's case 3, a zone for a domain registered elsewhere) and
+  not `dns-routing`: no generally available OVHcloud product answers by location, weight or health. The
+  Global Load Balancer, which does, is "in alpha, for testing only" and recorded under *Left out on
+  purpose*, and the Anycast option routes a query to the nearest name server holding the same records,
+  which is not a routed answer. No plan, storage price or fixed fee (not priced); the name servers'
+  location is recorded as not stated. A routed source zone is therefore `partial` on OVHcloud, missing
+  `dns-routing`.
 - **Milestone 6: Scaleway gets the offering, not a record of absence** (2026-11-30, from the pages the
   maintainer saved on 2026-11-27). The pages confirm that a zone for an external domain is hosted and
   generally available, so Scaleway's catalog serves `network.dns` with one global offering, *Domains and
@@ -599,7 +609,8 @@ also wait on its answer)
 4. **`dns-routing` as a capability.** Route 53 weighted, latency, failover, geolocation and
    multivalue records, and Cloud DNS routing policies, answer differently by client or by health; a target
    with plain records would serve them `direct` and hide that failover stops working. OVHcloud documents
-   no such answers (milestone 5 confirmed), Scaleway's dynamic records (weight, Geo IP, health check, views) route answers (milestone 6). *Recommendation:*
+   no such answers in a generally available product (milestone 5 confirmed: its Global Load Balancer
+   is in alpha), Scaleway's dynamic records (weight, Geo IP, health check, views) route answers (milestone 6). *Recommendation:*
    add `dns-routing`, "the zone answers depend on the client's location, on weights or on the health of
    the endpoints", derived from a count of routed record sets per zone, with no record data written.
    The cost is one more call per zone and a record-set permission (`route53:ListResourceRecordSets`,
@@ -656,8 +667,10 @@ also wait on its answer)
 - Milestone 5 (settled): from the four pages, fetched live on 2026-12-02, OVHcloud's name server
   locations for a zone without Anycast (not stated: no page names a country or city for the `ovh.net`
   or `ovh.ca` servers, and a domain suffix says nothing about location; Anycast adds "four points of
-  presence around the world", unnamed); no page offers geolocation, weighted or failover answers (the
-  Anycast redirection is to the nearest name server holding the same records, so no `dns-routing`); the
+  presence around the world", unnamed); none of the four pages offers geolocation, weighted or failover
+  answers (the Anycast redirection is to the nearest name server holding the same records), and the one
+  OVHcloud product that does, the Global Load Balancer (its routing policies page, "Last updated:
+  November 17, 2026"), is "in alpha, for testing only", so no `dns-routing`; the
   DNSSEC API covers a zone for a domain registered elsewhere (case 3, `POST
   /domain/zone/{zoneName}/dnssec`, so `dnssec`); a standalone zone is ordered from the "Standalone DNS
   zone" tile with no beta mark, so it is generally available. OVHcloud's `SOURCES.md`, *DNS zone*,
