@@ -600,11 +600,7 @@ func TestLimaProvisioningRunsAPTWithTimeoutsAndRetries(t *testing.T) {
 			t.Fatalf("%s never names %s, so there is no drop-in whose options this pins (issue #498)", limaTemplateRepoPath, aptTimeoutsDropin)
 		}
 
-		statement := aptDropinStatement(scripts[dropinStep].text())
-		if statement == "" {
-			t.Fatalf("%s's drop-in %s has no statement this test can read: aptDropinStatement follows the line whose redirect names the file back through its continuation lines, so a printf whose redirect or name moved onto another line leaves nothing to read (issue #794)",
-				limaTemplateRepoPath, aptTimeoutsDropin)
-		}
+		statement := aptDropinStatementOrFail(t, scripts[dropinStep].text())
 
 		for _, name := range aptAcquireOptions {
 			match := aptAcquireOption(name).FindStringSubmatch(statement)
@@ -801,6 +797,22 @@ func aptDropinStatement(text string) string {
 	return strings.Join(statement, "\n")
 }
 
+// aptDropinStatementOrFail returns the statement that writes the drop-in, and fails the test on the empty one
+// instead: aptDropinStatement follows the line whose redirect names the file back through its continuation lines, so a
+// printf whose redirect or name moved onto another line leaves nothing to read (issue #794). One helper keeps the
+// message the same where a test reads the statement directly and where aptDropinValues reads it for its three values.
+func aptDropinStatementOrFail(t *testing.T, text string) string {
+	t.Helper()
+
+	statement := aptDropinStatement(text)
+	if statement == "" {
+		t.Fatalf("%s's drop-in %s has no statement this test can read: aptDropinStatement follows the line whose redirect names the file back through its continuation lines, so a printf whose redirect or name moved onto another line leaves nothing to read (issue #794)",
+			limaTemplateRepoPath, aptTimeoutsDropin)
+	}
+
+	return statement
+}
+
 // shellCode returns one line of a script without the shell's comment on it.
 func shellCode(line string) string {
 	if hash := shellCommentStart(line); hash >= 0 {
@@ -817,13 +829,7 @@ func shellCode(line string) string {
 func aptDropinValues(t *testing.T, text string) (aptTimeouts, bool) {
 	t.Helper()
 
-	statement := aptDropinStatement(text)
-	if statement == "" {
-		t.Fatalf("%s's drop-in %s has no statement this test can read: aptDropinStatement follows the line whose redirect names the file back through its continuation lines, so a printf whose redirect or name moved onto another line leaves nothing to read (issue #794)",
-			limaTemplateRepoPath, aptTimeoutsDropin)
-
-		return aptTimeouts{}, false
-	}
+	statement := aptDropinStatementOrFail(t, text)
 
 	var (
 		values aptTimeouts
@@ -1113,10 +1119,10 @@ var aptSwallowsFailure = regexp.MustCompile(`\|\|[ \t]*(?:true|:)(?:[ \t]*(?:$|[
 // so that `--error-on=any` fails nothing - and the empty string for a line whose failure the step takes. Beyond the
 // `|| true` and `|| :` that aptSwallowsFailure reads, it names the other spellings that throw the status away: a `||`
 // of any kind (`|| /bin/true`, `|| exit 0`, `|| report`), an `&&` list (bash carries on past a failed command that is
-// no list's last), a pipe `|` (the status is then the pipe's last command's, whatever `pipefail` says - and a step
-// needs no pipefail to read as failing here), a single `&` that backgrounds the update (its status is nobody's), a
-// leading `if`, `elif`, `while` or `until` that turns the update into a condition, a `!` that negates it, and a
-// `set +e` - or any other `set` flag carrying the e - on the update's own line (issue #794).
+// no list's last), a pipe `|` (the pipeline's status is its last command's unless the step sets `pipefail`, which this
+// reader does not assume it does, so a pipe is reported either way), a single `&` that backgrounds the update (its
+// status is nobody's), a leading `if`, `elif`, `while` or `until` that turns the update into a condition, a `!` that
+// negates it, and a `set +e` - or any other `set` flag carrying the e - on the update's own line (issue #794).
 //
 // The operator checks are whole-line on purpose, so a line such as `apt-get update --error-on=any || { echo failed
 // >&2; exit 1; }` keeps the failure and is reported all the same: the safe direction, as the test on the template
@@ -1158,9 +1164,10 @@ func aptUpdateDiscardsFailure(text string) string {
 var aptConditionWords = []string{"if", "elif", "while", "until"}
 
 // aptLoneOperatorAt returns where operator first appears in code as an operator of its own, or -1 when it does not:
-// one with no other operator beside it, so that the `|` of `||` and the `&` of `&&` are none of its own. A `&` beside
-// a `>` is no operator either, as that redirection only moves a descriptor rather than the status (`2>&1`, `>&2`,
-// `&>log`).
+// one with no other operator beside it, so that the `|` of `||` and the `&` of `&&` are none of its own. A redirection
+// that carries the character is no operator either, as it only moves a descriptor rather than the status: `2>&1`, `>&2`
+// and `&>log` for the `&`, whose `>` is on either side, `0<&1` and `<&-` for the `&` after a `<`, and bash's
+// noclobber override `>|` for the `|` after a `>`.
 func aptLoneOperatorAt(code string, operator byte) int {
 	for i := 0; i < len(code); i++ {
 		if code[i] != operator {
@@ -1171,7 +1178,16 @@ func aptLoneOperatorAt(code string, operator byte) int {
 			continue
 		}
 
-		if operator == '&' && ((i > 0 && code[i-1] == '>') || (i+1 < len(code) && code[i+1] == '>')) {
+		if i > 0 {
+			switch {
+			case operator == '|' && code[i-1] == '>':
+				continue
+			case operator == '&' && (code[i-1] == '>' || code[i-1] == '<'):
+				continue
+			}
+		}
+
+		if operator == '&' && i+1 < len(code) && code[i+1] == '>' {
 			continue
 		}
 
@@ -1184,7 +1200,8 @@ func aptLoneOperatorAt(code string, operator byte) int {
 // liftsErrexit says whether a simple command switches the shell's fail-fast off, which makes the status of every
 // later command irrelevant to the step: `set +e`, its long spelling `set +o errexit`, or a combined flag that carries
 // the e (`set +eux`, `set +eu -o pipefail`). It reads the flags by the same rule setsErrexit does, so a step that
-// lifts errexit with combined flags is no step that keeps it.
+// lifts errexit with combined flags is no step that keeps it - and its long spelling, like setsErrexit's, names the
+// option directly after its flag, so `set -o errexit +o pipefail` lifts nothing (issue #794).
 func liftsErrexit(words []string) bool {
 	if len(words) < 2 || words[0] != "set" {
 		return false
@@ -1196,7 +1213,7 @@ func liftsErrexit(words []string) bool {
 		}
 	}
 
-	return slices.Contains(words[1:], "+o") && slices.Contains(words[1:], "errexit")
+	return setNamesOption(words, "+o", "errexit")
 }
 
 // setsErrexit says whether a simple command switches the shell's fail-fast on: a `set` with -e in its flags (`-e`,
@@ -1213,7 +1230,20 @@ func setsErrexit(words []string) bool {
 		}
 	}
 
-	return slices.Contains(words[1:], "-o") && slices.Contains(words[1:], "errexit")
+	return setNamesOption(words, "-o", "errexit")
+}
+
+// setNamesOption says whether a `set` command carries the long spelling of a flag, `flag` with its option directly
+// after it (`+o errexit`, `-o errexit`). The neighbour is what counts: `set -o errexit +o pipefail` sets errexit and
+// lifts nothing, so a rule that found the two words anywhere in the line would read it the wrong way round.
+func setNamesOption(words []string, flag, name string) bool {
+	for i := 1; i+1 < len(words); i++ {
+		if words[i] == flag && words[i+1] == name {
+			return true
+		}
+	}
+
+	return false
 }
 
 // errexitAt returns whether the shell's fail-fast is on when a step reaches the line at index line of its script, and
@@ -1260,7 +1290,7 @@ func TestAPTSwallowsFailure(t *testing.T) {
 		{name: "a-negation", line: "! apt-get update --error-on=any", wantDiscard: true},
 		{name: "an-if-with-a-negation", line: "if ! apt-get update --error-on=any; then exit 0; fi", wantDiscard: true},
 		{name: "an-if", line: "if apt-get update --error-on=any; then echo ok; fi", wantDiscard: true},
-		{name: "an-elifs-condition", line: "elif apt-get update --error-on=any; then echo ok; fi", wantDiscard: true},
+		{name: "an-elif-condition", line: "elif apt-get update --error-on=any; then echo ok; fi", wantDiscard: true},
 		{name: "a-while-loop", line: "while apt-get update --error-on=any; do sleep 1; done", wantDiscard: true},
 		{name: "an-until-loop", line: "until apt-get update --error-on=any; do sleep 1; done", wantDiscard: true},
 		{name: "a-command-after-it", line: "apt-get update --error-on=any; echo done"},
@@ -1269,9 +1299,12 @@ func TestAPTSwallowsFailure(t *testing.T) {
 		{name: "a-pipe", line: "apt-get update --error-on=any | tee /var/log/apt-update.log", wantDiscard: true},
 		{name: "a-pipe-after-a-redirect", line: "apt-get update --error-on=any 2>&1 | tail -n 5", wantDiscard: true},
 		{name: "a-backgrounded-update", line: "apt-get update --error-on=any &", wantDiscard: true},
+		{name: "a-redirect-then-a-background", line: "apt-get update --error-on=any 2>&1 &", wantDiscard: true},
 		{name: "a-backgrounded-update-and-another-command", line: "apt-get update --error-on=any & echo started", wantDiscard: true},
 		{name: "a-redirect-alone", line: "apt-get update --error-on=any 2>&1"},
 		{name: "a-redirect-onto-a-file", line: "apt-get update --error-on=any &>/var/log/apt-update.log"},
+		{name: "a-noclobber-redirect", line: "apt-get update --error-on=any >| /var/log/apt-update.log"},
+		{name: "a-descriptor-move-from-stdin", line: "apt-get update --error-on=any 3<&1"},
 	}
 
 	for _, tc := range cases {
@@ -1304,6 +1337,8 @@ func TestLiftsErrexit(t *testing.T) {
 		{name: "set-plus-e", words: []string{"set", "+e"}, want: true},
 		{name: "set-plus-eux", words: []string{"set", "+eux"}, want: true},
 		{name: "set-plus-o-errexit", words: []string{"set", "+o", "errexit"}, want: true},
+		{name: "set-plus-o-errexit-then-minus-o-pipefail", words: []string{"set", "+o", "errexit", "-o", "pipefail"}, want: true},
+		{name: "set-minus-o-errexit-then-plus-o-pipefail", words: []string{"set", "-o", "errexit", "+o", "pipefail"}, sets: true},
 		{name: "the-scripts-own-set", words: []string{"set", "-eux", "-o", "pipefail"}, sets: true},
 		{name: "set-minus-e", words: []string{"set", "-e"}, sets: true},
 		{name: "set-minus-u-only", words: []string{"set", "-u"}},
@@ -1351,6 +1386,7 @@ func TestErrexitAt(t *testing.T) {
 		{name: "a-lift-before-the-update", script: []string{"set -e", "set +e", update}, wantSet: "set +e"},
 		{name: "a-lift-of-combined-flags", script: []string{"set -eux -o pipefail", "set +eux", update}, wantSet: "set +eux"},
 		{name: "a-lift-then-a-raise", script: []string{"set +e", "set -e", update}, want: true, wantSet: "set -e"},
+		{name: "a-set-then-another-flag", script: []string{"set -o errexit +o pipefail", update}, want: true, wantSet: "set -o errexit +o pipefail"},
 		{name: "a-set-after-the-update-does-not-count", script: []string{update, "set -e"}},
 	}
 
