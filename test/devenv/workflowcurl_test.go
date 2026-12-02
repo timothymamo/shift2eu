@@ -867,8 +867,12 @@ func workflowJobHolds(lines []string, sites map[int]workflowCurlSite, job, loopL
 // step that runs no curl (counted for nothing, so neither its loop nor its duration is reported), a curl written
 // as /usr/bin/curl or inside backticks, a loop that opens and closes on one line, a loop whose opener continues on
 // a backslash, a step whose env: or with: block sits beside its run: script, a loop that writes its do: on a line of
-// its own, a --retry that is no number of attempts and a --retry-max-time that is no number of seconds (issue
-// #814), and a curl outside every job. Each case must report the fault it is about, and the workflow that holds
+// its own, a run: behind an anchor, a tag or a comment, with its key in quotes, as a block scalar that strips its
+// last newline or with its command on the key's line, a run: command whose script continues under an env: block, a
+// curl deeper than a key that is no run:, a loop opener that continues on a backslash after then, after a semicolon
+// or inside backticks, a do: with a command or a comment on its line, a C-style loop, a done inside a string or a
+// trailing comment, a --retry that is no number of attempts and a --retry-max-time that is no number of seconds
+// (issue #814), and a curl outside every job. Each case must report the fault it is about, and the workflow that holds
 // every flag and fits both of its budgets must report nothing.
 func TestWorkflowCurlChecksBite(t *testing.T) {
 	t.Parallel()
@@ -1065,6 +1069,149 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{"do: on a line of its own", "one pass"},
 		},
 		{
+			// A run: whose block opens behind an anchor still runs a script: the anchor is no part of the block's
+			// lines, and a scan that reads the key's value alone finds no script there and counts nothing (issue
+			// #814).
+			name:        "run with an anchor",
+			workflow:    workflowCurlStepFixture("10", "3", []string{"run: &a |"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to"},
+		},
+		{
+			// The same for a tag on the key's line (issue #814).
+			name:        "run with a tag",
+			workflow:    workflowCurlStepFixture("10", "3", []string{"run: !!str |"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to"},
+		},
+		{
+			// The same for a comment on the key's line, which holds no script of its own: the script is on the
+			// lines under it (issue #814).
+			name:        "run with a comment on its line",
+			workflow:    workflowCurlStepFixture("10", "3", []string{"run: # download"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to"},
+		},
+		{
+			// The same for the key written in quotes, which names the same run: (issue #814).
+			name:        "run key in quotes",
+			workflow:    workflowCurlStepFixture("10", "3", []string{`"run": |`}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to"},
+		},
+		{
+			// The same for a block scalar that strips its last newline: |- opens a block as | does (issue #814).
+			name:        "run as a block scalar that strips its last newline",
+			workflow:    workflowCurlStepFixture("10", "3", []string{"run: |-"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to"},
+		},
+		{
+			// A run: whose command starts on its own line is that one-line script, and the curl on it runs and
+			// counts (issue #814).
+			name:        "run command on the key's own line",
+			workflow:    workflowCurlStepFixture("10", "3", []string{"run: " + curl}, nil),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to"},
+		},
+		{
+			// An env: block beside a run: whose command starts on the key's own line: the lines under the run:
+			// are that script's continuation lines, whatever block the keys before it opened (issue #814).
+			name: "run command after an env block continues under it",
+			workflow: workflowCurlStepFixture("10", "3",
+				[]string{"env:", "  NOTE: start", "run: echo start"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to"},
+		},
+		{
+			// The env: block's own timeout command is no script line, so the step's budget counts its curl alone:
+			// 400 s of it over the step's 3 minutes, and 0 s of timeout commands (issue #814).
+			name:        "env block beside a run script the step outruns",
+			workflow:    workflowCurlKeyedFixture("10", "3", "env", []string{"NOTE: done", "TIMEOUT: timeout 10m"}, loop, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s", "timeout commands to 0 s"},
+		},
+		{
+			// The same for a with: block (issue #814).
+			name:        "with block beside a run script the step outruns",
+			workflow:    workflowCurlKeyedFixture("10", "3", "with", []string{"NOTE: done", "TIMEOUT: timeout 10m"}, loop, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s", "timeout commands to 0 s"},
+		},
+		{
+			// A curl written deeper than a key that is not run: runs in no script these checks know, so they
+			// report it as one they cannot place instead of passing over it (issue #814).
+			name:        "curl deeper than a key that is no run",
+			workflow:    workflowCurlStepFixture("10", "5", []string{"working-directory: |"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{"cannot place", "run:"},
+		},
+		{
+			// The opener continues on a backslash after then, where a command starts as it does at the line's
+			// start: nothing pairs it with its do:, so the loop is reported rather than counted once (issue #814).
+			name:        "loop opener continued after then",
+			workflow:    workflowCurlFixture("10", "5", "if true; then for a in x y \\", "  z; do", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"backslash", "one pass"},
+		},
+		{
+			// The same inside a backtick, where a command starts too (issue #814).
+			name:        "loop opener continued inside backticks",
+			workflow:    workflowCurlFixture("10", "5", "tool=\"`for arch in amd64 \\", " arm64; do echo x; done`\""),
+			budgetCheck: true,
+			want:        []string{"backslash", "one pass"},
+		},
+		{
+			// The opener writes its do: on the next line after a backslash: one pass is what the scan can see of
+			// the loop, so it reports it instead (issue #814).
+			name:        "loop opener continued after a semicolon",
+			workflow:    workflowCurlFixture("10", "5", "for arch in amd64 arm64; \\", "  do "+curl+"; done"),
+			budgetCheck: true,
+			want:        []string{"one pass"},
+		},
+		{
+			// A do: with a command on its line cannot be paired with its opener either, so the loop would be
+			// counted once: the check reports it instead (issue #814).
+			name:        "do with a command on its line",
+			workflow:    workflowCurlFixture("10", "5", "for a in x y z", "do "+curl),
+			budgetCheck: true,
+			want:        []string{"do: on a line of its own", "one pass"},
+		},
+		{
+			// The same for a do: with a comment on its line (issue #814).
+			name:        "do with a comment on its line",
+			workflow:    workflowCurlFixture("10", "5", "for a in x y z", "do # download", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"do: on a line of its own", "one pass"},
+		},
+		{
+			// A C-style for writes its passes in the opener itself, where the scan reads no "; do" to pair: it
+			// reports the loop rather than count one pass of it (issue #814).
+			name:        "C-style loop",
+			workflow:    workflowCurlFixture("10", "5", "for ((i=0; i<3; i++)); do", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"one pass"},
+		},
+		{
+			// A done inside a string closes no loop: the loop still holds the curl, whose two passes overrun the
+			// step's 5 minutes (issue #814).
+			name:        "done inside a string closes no loop",
+			workflow:    workflowCurlFixture("10", "5", loop, `echo "all done"`, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for a done in a trailing comment (issue #814).
+			name:        "done inside a trailing comment closes no loop",
+			workflow:    workflowCurlFixture("10", "5", loop, "echo x # done", curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
 			name:      "retry is not a number of attempts",
 			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--retry 3", "--retry lots", 1)),
 			flagCheck: true,
@@ -1192,6 +1339,37 @@ func workflowCurlKeyedFixture(jobMinutes, stepMinutes, key string, values []stri
 	}
 
 	fixture.WriteString("        run: |\n          set -euo pipefail\n")
+
+	for _, line := range script {
+		fixture.WriteString("          " + line + "\n")
+	}
+
+	return fixture.String()
+}
+
+// workflowCurlStepFixture builds a workflow of one job and one step named "Download the tool", for the bite cases
+// that write the step's keys themselves: the job's timeout-minutes when jobMinutes is not empty, the step's when
+// stepMinutes is not, the step's key lines as keys, each at a step's key depth, and the lines the script sits on as
+// script, deeper than any step key. A block a key opens writes its value with the two spaces its own block gives
+// it, as keys writes "env:" and "  NOTE: 1" (issue #814).
+func workflowCurlStepFixture(jobMinutes, stepMinutes string, keys, script []string) string {
+	var fixture strings.Builder
+
+	fixture.WriteString("jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n")
+
+	if jobMinutes != "" {
+		fmt.Fprintf(&fixture, "    timeout-minutes: %s\n", jobMinutes)
+	}
+
+	fixture.WriteString("    steps:\n      - name: Download the tool\n")
+
+	if stepMinutes != "" {
+		fmt.Fprintf(&fixture, "        timeout-minutes: %s\n", stepMinutes)
+	}
+
+	for _, key := range keys {
+		fmt.Fprintf(&fixture, "        %s\n", key)
+	}
 
 	for _, line := range script {
 		fixture.WriteString("          " + line + "\n")
