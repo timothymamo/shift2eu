@@ -15,10 +15,12 @@ import (
 // than the regexp's backtracker, which the race detector makes slower still.
 // The answer is the regexp's own in every case: a string without the literal
 // holds no match, so each guarded method returns what the regexp returns
-// for it. The regexp is a named field, not an embedded one, so only the
-// guarded methods below can be called on a guardedRegexp: an unguarded
-// method of regexp.Regexp (Match, FindIndex, ReplaceAllString, Split, ...)
-// does not compile, rather than run without the guard (issue #814).
+// for it. The regexp is a named, unexported field, not an embedded one, so
+// outside this package's own files only the guarded methods below can be
+// called on a guardedRegexp: an unguarded method of regexp.Regexp (Match,
+// FindIndex, ReplaceAllString, Split, ...) does not compile there, rather
+// than run without the guard. A file of this package can still reach g.re
+// and call one, which review, not the compiler, keeps out (issue #814).
 type guardedRegexp struct {
 	// re is the compiled pattern.
 	re *regexp.Regexp
