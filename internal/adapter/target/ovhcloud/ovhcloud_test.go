@@ -2516,8 +2516,8 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 // TestCatalogRegistryPlans pins what ADR 0055 records for OVHcloud's *Managed
 // Private Registry*: three plans, each the GiB of images it holds and no vCPUs or
 // memory (its price page gives neither), priced at the page's hourly price ×
-// 730 — the page's own monthly figure — in Ireland and Germany (GRA, LIM) and, a
-// little dearer, in Milan and Paris (MIL, PAR). The offering records plans or a
+// 730 — the page's own monthly figure — in Gravelines and Limburg (GRA, LIM) and,
+// a little dearer, in Milan and Paris (MIL, PAR). The offering records plans or a
 // storage price, never both, since no registry page publishes a price per GiB.
 func TestCatalogRegistryPlans(t *testing.T) {
 	t.Parallel()
@@ -2531,9 +2531,9 @@ func TestCatalogRegistryPlans(t *testing.T) {
 		cheap    catalog.Amount
 		dear     catalog.Amount
 	}{
-		{plan: "S", included: 200, cheap: 17_301, dear: 19_053},
-		{plan: "M", included: 600, cheap: 39_274, dear: 43_216},
-		{plan: "L", included: 5_120, cheap: 186_150, dear: 208_780},
+		{plan: "S", included: 200, cheap: 173_010, dear: 190_530},
+		{plan: "M", included: 600, cheap: 392_740, dear: 432_160},
+		{plan: "L", included: 5_120, cheap: 1_861_500, dear: 2_087_800},
 	}
 
 	if len(o.Plans) != len(plans) {
@@ -2650,7 +2650,7 @@ func TestRegistryEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantPlan:        "M",
 			wantIncludedGiB: 600,
 			wantMonthly:     "39.27",
-			wantExact:       "39274/1000",
+			wantExact:       "19637/500",
 		},
 		{
 			name:            "1000 GiB is the L plan",
@@ -2715,13 +2715,23 @@ func TestRegistryEstimateThroughEmbeddedCatalog(t *testing.T) {
 					t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote(tc.wantOffering))
 				}
 
-				if got.Largest == nil || got.Largest.Name != tc.wantLargest {
-					t.Fatalf("For() Largest = %v, want %s: the plan that holds the most images", got.Largest, text.Quote(tc.wantLargest))
+				// Largest is set for NoPlanLargeEnough alone: a reason that names no
+				// largest plan, such as a registry without a size, has none.
+				if tc.wantReason == estimate.NoPlanLargeEnough {
+					if got.Largest == nil || got.Largest.Name != tc.wantLargest {
+						t.Fatalf("For() Largest = %v, want %s: the plan that holds the most images", got.Largest, text.Quote(tc.wantLargest))
+					}
+
+					if got.Largest.IncludedStorageGiB != tc.wantLargestGiB {
+						t.Errorf("For() Largest.IncludedStorageGiB = %d, want %d",
+							got.Largest.IncludedStorageGiB, tc.wantLargestGiB)
+					}
+
+					return
 				}
 
-				if got.Largest.IncludedStorageGiB != tc.wantLargestGiB {
-					t.Errorf("For() Largest.IncludedStorageGiB = %d, want %d",
-						got.Largest.IncludedStorageGiB, tc.wantLargestGiB)
+				if got.Largest != nil {
+					t.Errorf("For() Largest = %+v, want nil: only no-plan-large-enough names the plan that holds the most images", got.Largest)
 				}
 
 				return

@@ -797,7 +797,8 @@ func TestBillingFactCitations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			cited := snapshot.Document{}
+			var cited snapshot.Document
+
 			if tc.document == "" {
 				cited = document
 			} else {

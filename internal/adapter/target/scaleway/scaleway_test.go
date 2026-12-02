@@ -598,17 +598,23 @@ func TestNewCategoryOfferingsAndPrices(t *testing.T) {
 	t.Run("no plans", func(t *testing.T) {
 		t.Parallel()
 
-		// PRD #552 milestone 6's decision 3 and 6: a load balancer and a registry
-		// are billed by a size an inventory never records, and a topic and a
-		// serverless container by usage, so none of the four is sold by plan.
+		// PRD #552 milestone 6's decision 3 and 6: a load balancer is billed by a
+		// size an inventory never records, and a topic and a serverless container by
+		// usage, so none of the three is sold by plan; the registry is priced by the
+		// GiB stored instead, never by plan (ADR 0055).
 		tests := []struct {
 			offering string
 			category taxonomy.Category
+			// stored is whether the offering is priced by the GiB stored, which the
+			// container registry is: a registry listing plans and a storage price at
+			// once is refused (ADR 0055), so its storage price is pinned by
+			// TestCatalogRegistryStoragePrice instead.
+			stored bool
 		}{
 			{offering: "Load Balancer", category: taxonomy.NetworkLoadBalancer},
 			{offering: "Topics and Events", category: taxonomy.MessagingTopic},
 			{offering: "Serverless Containers", category: taxonomy.ServerlessContainer},
-			{offering: "Container Registry", category: taxonomy.RegistryContainer},
+			{offering: "Container Registry", category: taxonomy.RegistryContainer, stored: true},
 		}
 
 		for _, tc := range tests {
@@ -627,7 +633,7 @@ func TestNewCategoryOfferingsAndPrices(t *testing.T) {
 						text.Quote(o.Name), planNames(o))
 				}
 
-				if len(o.StoragePrices) != 0 {
+				if !tc.stored && len(o.StoragePrices) != 0 {
 					t.Errorf("offering %s lists %d storage prices, want none", text.Quote(o.Name), len(o.StoragePrices))
 				}
 

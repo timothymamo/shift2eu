@@ -2156,6 +2156,10 @@ func TestParseRequiresEveryVersion2Key(t *testing.T) {
 			wrong:    `[]`,
 			misspelt: [2]string{`"memoryGiB": 4,`, `"MemoryGiB": 4,`},
 			repeated: [2]string{`"memoryGiB": 4,`, `"memoryGiB": 4, "memoryGiB": 4,`},
+			// ADR 0055 makes the key optional: a compute plan without memory reads
+			// with none, which the domain refuses as ErrInvalidPlan (a registry plan
+			// states none at all), not this layer.
+			optional: true,
 		},
 		{
 			name:     "plan storageGiB",

@@ -3664,6 +3664,86 @@ func TestForStoredGiB(t *testing.T) {
 			},
 		},
 		{
+			// The offering whose plans cannot hold the images adds no candidate
+			// at all, so the per-GiB offering beside it prices them: 150 GiB ×
+			// 0.027 = 4.05, not no-plan-large-enough, since an offering does
+			// hold them (ADR 0055).
+			name:     "a per-GiB offering prices a size the plans beside it cannot hold",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{
+				registryPlanOffering("Example Registry Alpha", registryPlan("S", 100, 173010)),
+				storedGiBOffering("Example Registry Beta", 270),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry Beta",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// Two plans of one offering hold the 150 GiB at the same price, so
+			// the one that includes less storage is chosen rather than selling
+			// the reader storage they do not need (ADR 0055).
+			name:     "a tie between covering plans is settled by less included storage",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("M", 600, 173010),
+				registryPlan("S", 200, 173010))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("S", 0, 0, 200, 173010),
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+		},
+		{
+			// Two plans include the same 200 GiB at the same price, so only the
+			// plan name, in byte order, settles which one is priced.
+			name:     "a tie between covering plans is settled by plan name",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 173010),
+				registryPlan("M", 200, 173010))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("M", 0, 0, 200, 173010),
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+		},
+		{
+			// NotOffered, not NoPrice: the registry offering is sold in another
+			// region only, so the estimate region has none to price the GiB at.
+			name:     "not-offered: the registry offering is not available in the region",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{{
+				Name:          "Example Registry",
+				Categories:    []taxonomy.Category{taxonomy.RegistryContainer},
+				Regions:       []string{"xx-ams"},
+				StoragePrices: []catalog.Price{price(270)},
+			}},
+			want: estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NotOffered},
+		},
+		{
+			// NoPrice stays for the other case: the offering is offered in the
+			// estimate region, and only its per-GiB price is missing there.
+			name:     "no-price: the registry offering prices no GiB in the region",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{{
+				Name:          "Example Registry",
+				Categories:    []taxonomy.Category{taxonomy.RegistryContainer},
+				Regions:       []string{testutil.PricedDefaultRegion, testutil.ReportSecondRegion},
+				StoragePrices: []catalog.Price{price(270, testutil.ReportSecondRegion)},
+			}},
+			want: estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NoPrice},
+		},
+		{
 			// Two offerings bill the same amount for the same 150 GiB: the
 			// offering name settles it, in byte order.
 			name:     "a tie across offerings is settled by the offering name",

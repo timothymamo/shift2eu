@@ -2056,6 +2056,9 @@ func TestNewAcceptsRegistryPlansMatchedOnStorage(t *testing.T) {
 	const (
 		offeringName = "Example Registry"
 		planName     = "S"
+		// quotedPlan is how the plan's name appears in an error message, so a
+		// wantMsg check cannot pass on any other capital S in it.
+		quotedPlan = `plan "S"`
 	)
 
 	// registryOffering sells one plan in fr-par for the categories given, so a
@@ -2095,7 +2098,7 @@ func TestNewAcceptsRegistryPlansMatchedOnStorage(t *testing.T) {
 			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
 				catalog.Plan{VCPUs: 2, IncludedStorageGiB: 200}),
 			wantErr: catalog.ErrInvalidPlan,
-			wantMsg: []string{planName, "vcpus"},
+			wantMsg: []string{quotedPlan, "vcpus"},
 		},
 		{
 			// A registry plan's memory is not the target's to invent: a plan
@@ -2104,7 +2107,7 @@ func TestNewAcceptsRegistryPlansMatchedOnStorage(t *testing.T) {
 			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
 				catalog.Plan{MemoryMilliGiB: 8000, IncludedStorageGiB: 200}),
 			wantErr: catalog.ErrInvalidPlan,
-			wantMsg: []string{planName, "memoryGiB"},
+			wantMsg: []string{quotedPlan, "memoryGiB"},
 		},
 		{
 			// The included storage is what a registry plan is matched on, so a plan
@@ -2113,7 +2116,7 @@ func TestNewAcceptsRegistryPlansMatchedOnStorage(t *testing.T) {
 			offering: registryOffering([]taxonomy.Category{taxonomy.RegistryContainer},
 				catalog.Plan{IncludedStorageGiB: 0}),
 			wantErr: catalog.ErrInvalidPlan,
-			wantMsg: []string{planName, "storageGiB"},
+			wantMsg: []string{quotedPlan, "storageGiB"},
 		},
 		{
 			// One offering serving a registry beside another category could match
@@ -2123,7 +2126,7 @@ func TestNewAcceptsRegistryPlansMatchedOnStorage(t *testing.T) {
 				[]taxonomy.Category{taxonomy.RegistryContainer, taxonomy.ComputeVM},
 				catalog.Plan{IncludedStorageGiB: 200}),
 			wantErr: catalog.ErrInvalidPlan,
-			wantMsg: []string{planName, "vcpus"},
+			wantMsg: []string{quotedPlan, "vcpus"},
 		},
 		{
 			// Every other offering keeps the rule ADR 0024 set: a plan gives its
@@ -2132,7 +2135,7 @@ func TestNewAcceptsRegistryPlansMatchedOnStorage(t *testing.T) {
 			offering: registryOffering([]taxonomy.Category{taxonomy.ComputeVM},
 				catalog.Plan{VCPUs: 2, IncludedStorageGiB: 20}),
 			wantErr: catalog.ErrInvalidPlan,
-			wantMsg: []string{planName, "memoryGiB"},
+			wantMsg: []string{quotedPlan, "memoryGiB"},
 		},
 	}
 
