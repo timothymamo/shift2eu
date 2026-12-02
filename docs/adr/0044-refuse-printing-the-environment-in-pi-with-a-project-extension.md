@@ -1343,6 +1343,60 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
   (`local 'A=b'`); and any `--l…` after `git fsck`. `git log -S"x"` stays refused, like `git log -S'x'`; a
   follow-up may narrow the splice pattern for a quote after `-S` or `-G`. Each of these writes the path,
   number, format or word out to pass, which a review can always do.
+- **Round 5** (the round 4 audit's holes, rows in `pienvdenyreviewer_test.go`). Three forms the patterns above
+  let through:
+  - *A `|` inside a quoted jq program in front of gh api's write.* gh api's pattern reads its segment as
+    `[^\n;&|]`, so the pipe inside `--jq '.[] | .a'` ended the segment and the write flags after it were never
+    read: `gh api x --jq '|' -XPOST`, `gh api x --jq '.[] | .a' -X POST`, `gh api x --jq '|' -f a=b`,
+    `gh api x --jq ".a|.b" --method POST` and `gh api x -q '.a | .b' -F a=b` were allowed. A new pattern
+    reads gh api's segment as the brace scanner reads git's and gh's: unquoted runs, each single-quoted
+    string, each double-quoted string without a backslash and each backslash escape as one unit, up to eight
+    of them, and refuses the same write flags after them. More than 120 unquoted characters after a quoted
+    string refuse any write flag later on the line (within 512 characters), as the brace scanner does. The
+    reads with a quoted pipe and no write behind it stay allowed (`gh api x --jq '.[] | .number'`,
+    `gh api repos/o/r/pulls --jq '.[] | select(.draft) | .number'`). The old pattern stays as it is, so a
+    write with no quoted pipe in front of it is refused behind any number of quoted strings, as before. A
+    double-quoted string holding a backslash on a gh line was refused already, by the brace scanner.
+  - *A quoted option word after git's verb.* Bash removes the quotes before git reads the word, so
+    `git diff '--output=/tmp/x'`, `git diff "--output=/tmp/x"` and `git log '--output' /tmp/x` write the
+    file. The `--output` branch of the git pattern now takes quotes and backslashes in front of `--output`
+    and behind it (`--output-indicator-new=x` stays allowed). A quote inside the word (`--out''put`) was
+    refused already, by the splice pattern.
+  - *A configuration name spliced with no `=`.* `printf -v` and `read` take the name as a word of its own, so
+    `printf -v HO""ME /tmp`, `read HO""ME` and `read -r HO\ME` set `HOME` with no `name=` text. A new
+    pattern refuses a name word of `printf -v`, and of `read`, holding a quote, a backslash, a brace, a
+    backtick or a `$`. It reads `read`'s options (`-e`, `-r`, `-s`, `--`, and `-d`, `-i`, `-n`, `-N`, `-p`,
+    `-t` and `-u` with their value, quoted or not), so a quoted value stays allowed (`read -r -d '' line`,
+    `read -p 'a b: ' x`); `-a`'s value is a name too, so `read -a HO""ME` is refused.
+  - *Still open after round 5* (allowed for the reviewer, no row; a later round needs a row for each):
+    - gh api's quoted pipe behind more than eight quoted strings or escapes
+      (`gh api x 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' '|' -XPOST`), or with the write more than 512 characters
+      after a quoted string followed by more than 120 unquoted characters: the eight-quoted-strings bound
+      the brace scanner has, kept.
+    - The same cut in the other patterns that read a segment as `[^\n;&|]`: a quoted `|` in front of git's
+      `--output` (`git log --format='%h|%s' --output=/tmp/x`), of a fetch's refspec
+      (`git fetch --x='a|b' origin a:b`), and of hash-object's `-w`, archive's `-o` and fsck's `--l…`.
+    - A quoted option word after the other git verbs the pattern reads an option of: `git hash-object '-w' f`,
+      `git archive '-o' x HEAD`, `git fsck '--lost-found'`.
+    - Other builtins that set a variable named by a word: `mapfile` and `readarray` (`mapfile HO""ME`,
+      `readarray -t HO\ME`), `getopts` (`getopts a HO""ME`), `let` (`let HO""ME=1`), a name reference whose
+      target is spliced (`declare -n r=HO""ME; r=/tmp`: the splice is after the `=`), and `eval`, which
+      removes the quotes and runs the result (`eval HO""ME=/tmp`).
+- **Accepted false refusals, round 5.** For the reviewer: a name word of `printf -v` holding a quote, a
+  backslash, a brace, a backtick or a `$` (`printf -v "$name" x`), and any later word of a `read` holding one
+  (`read x "$y"`, and a word `read` followed by a quoted one in text, `echo read 'x'`); a gh api line with a
+  quoted string followed by more than 120 unquoted characters and then a write flag anywhere within 512
+  characters, a pipe's command included (`gh api x --jq '.a' <120 characters> | grep -f p`). Each writes the
+  name or the line out to pass.
+- **Measured at the limit, round 5.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
+  pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
+  average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms
+  (the new gh api pattern 28 ms of it), `git '` 90 ms, `git "` 88 ms, `gh api '` 86 ms, `gh api x "` 81 ms,
+  `gh api x '' ` 76 ms, `gh co ` 73 ms, `gh api x \` 69 ms, `git diff "--output=` 68 ms, `gh api x "|" `
+  66 ms, `gh api x '|' ` 64 ms, `git log '--output' ` 41 ms, every other input 11 ms or less (`read -d '' `
+  11 ms, `read -p ` 4 ms, `read ` 3 ms, `printf -v ` 2 ms). The three patterns this round changes or adds
+  cost at most 28 ms on any of them; the slowest input is still about a seventh of the 1000 ms bound. No
+  group repeat exceeds eight, and no repeat inside a repeated group exceeds 120.
 - **Measured at the limit, final audit.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (69) and twelve shapes the final audit's patterns
   read, both lists, Node 26.13.1, the most of three runs at load average 0.3 to 2.6 on 8 CPUs: `git {`
