@@ -75,6 +75,10 @@ type auditStep struct {
 	refuses []auditCommand
 	// order are commands of runs its script must hold in this order.
 	order []auditCommand
+	// script, when not nil, is the step's whole script, line by line: any
+	// other line, a comment included, is refused (issue #627, round 2's audit
+	// and review), so no spelling a deny list misses settles anything in it.
+	script []string
 	// check is the coverage ID of a step that reads the release's files or
 	// its image (rows 7, 8, 9, 11 and 13, review round D of PR 5c): every
 	// command of auditBounded it runs is under a timeout and records its
@@ -929,6 +933,15 @@ var auditJobs = []auditJob{
 				envNames: []string{"PATH", "AUDIT_SHA"},
 				runs:     []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
 				order:    []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
+				// The script exactly (issue #627, round 2's audit and review):
+				// a shell line that writes .git/config or .git/hooks names no
+				// git, and a git option no deny list names yet would pass one.
+				script: []string{
+					"set -euo pipefail",
+					`/usr/bin/git init --quiet "${GITHUB_WORKSPACE}"`,
+					`/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+					`/usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"`,
+				},
 			},
 			{name: "Download the Go modules", runs: []auditCommand{modDownload}},
 			// The step that reads the Claude Code pin file into its outputs, for
@@ -1498,9 +1511,15 @@ func (a *auditReader) modelGit(num int, trimmed string, words []string) {
 	}
 
 	for _, route := range auditGitConfigRoutes {
-		if strings.Contains(trimmed, route.text) {
+		if route.re.MatchString(trimmed) {
 			a.r.fail("line %d: the model job runs %s with %s (%q): want only the pinned init, fetch and checkout, so no option settles a config, hook or program in the repository the audit copies, where a later git or the session would run it (ADR 0040, issue #627)", num, auditGit, route.what, trimmed)
 		}
+	}
+
+	// The next line would be read as one without git, so its options would
+	// pass every rule above (round 2's audit of issue #627).
+	if strings.HasSuffix(trimmed, `\`) {
+		a.r.fail("line %d: the model job runs %s with a line continuation (%q): want each git command on a line of its own, since the line a \\ continues names no git and no rule here reads its options (ADR 0040, issue #627)", num, auditGit, trimmed)
 	}
 
 	if auditURLUserinfo.MatchString(trimmed) {
@@ -1510,12 +1529,21 @@ func (a *auditReader) modelGit(num int, trimmed string, words []string) {
 
 // auditGitConfigRoutes are the options a model-job git line must not hold:
 // each settles, or names, a config, hook or program git runs (the second
-// finding of issue #627's round 1 audit).
-var auditGitConfigRoutes = []struct{ text, what string }{
-	{" -c ", "a config override (-c)"},
-	{" config ", "the config subcommand"},
-	{"--upload-pack", "an upload-pack program (--upload-pack)"},
-	{" -u ", "an upload-pack program (-u)"},
+// finding of issue #627's round 1 audit, and its round 2 audit and review:
+// -c as a word in any spacing, --config-env and an init --template, whose
+// directory's config and hooks git copies into .git). On git fetch -u is
+// --update-head-ok, not the upload-pack: the refusal stays for the clone or
+// ls-remote a later edit could add.
+var auditGitConfigRoutes = []struct {
+	re   *guardedRegexp
+	what string
+}{
+	{mustCompile(`(?:^|\s)-c(?:\s|["']|$)`), "a config override (-c)"},
+	{mustCompile(`--config-env`), "a config read from an environment variable (--config-env)"},
+	{mustCompile(`--template`), "a template directory (--template)"},
+	{mustCompile(` config `), "the config subcommand"},
+	{mustCompile(`--upload-pack`), "an upload-pack program (--upload-pack)"},
+	{mustCompile(` -u `), "the upload-pack short form (-u, as git clone and git ls-remote take it; on git fetch it is --update-head-ok)"},
 }
 
 // auditURLUserinfo matches a URL with userinfo: an @ in its authority.
@@ -2631,6 +2659,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		return
 	}
 
+	if want.script != nil {
+		a.pinnedScript(e.Num+1, path, lines, want.script)
+	}
+
 	// A comment line is no command: a guard commented out is a guard
 	// missing, and a commented copy stands in for no command in order.
 	code := withoutComments(lines)
@@ -2672,6 +2704,23 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 
 	for _, o := range want.outcomes {
 		a.toolOutcomes(code, path, o)
+	}
+}
+
+// pinnedScript refuses every line of a step's script that is not the line its
+// pinned script holds at the same place, first is the script's first line's
+// number. A line the script lacks is left to runs, which names the command.
+func (a *auditReader) pinnedScript(first int, path string, lines, script []string) {
+	for i, line := range lines {
+		if i < len(script) && line == script[i] {
+			continue
+		}
+
+		if i == len(lines)-1 && line == "" {
+			continue
+		}
+
+		a.r.fail("line %d: %s holds a line its pinned script does not (%q): want exactly %q, so no line a deny list cannot read, such as a shell write to .git/config or .git/hooks, settles anything in the repository the audit copies (ADR 0040, issue #627)", first+i, path, strings.TrimSpace(line), script)
 	}
 }
 

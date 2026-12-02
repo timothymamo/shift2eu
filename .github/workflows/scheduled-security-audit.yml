@@ -1328,7 +1328,7 @@ jobs:
     timeout-minutes: 120
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
-    # GITHUB_TOKEN reads only actions, for the artifact listing and the download:
+    # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
     # The fetch is anonymous: the repository is public, and no secret is in a job's env:.
     permissions:
       actions: read

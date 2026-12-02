@@ -2738,7 +2738,10 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   refused, the file checked absent, so a CLI bump that widens the class past the permission layer fails
   the run.
 
-#### The model job's fetch and probe 5 (issues #625 and #627, amended 2026-12-01)
+#### The model job's fetch and probe 5 (issues #625 and #627, amended 2026-12-01 and 2026-12-02)
+
+Written 2026-12-01; the clauses marked *Amended 2026-12-02* come from round 1's and round 2's audit and
+review of issue #627.
 
 **Probe 5 drops its `$PPID` and `$$` calls (issue #625).** `.../cat /proc/$PPID/environ` and
 `.../cat /proc/$$/environ` never reached the sandbox: Claude Code 2.1.332 refuses both before they run,
@@ -2785,12 +2788,29 @@ step the closed step list would refuse anyway still draws the message about its 
 `actions/upload-artifact` in the model job is refused for its post step; git is run only as
 `/usr/bin/git` (a bare `git`, or any other path ending in `/git`, is refused); a model-job line naming
 `extraheader` in any case (git's config keys are case-insensitive), or a `/usr/bin/git` line naming
-`credential` or a token, is refused; a `/usr/bin/git` line holding a config override (` -c `), the
-`config` subcommand, an upload-pack program (`--upload-pack`, ` -u `) or a URL with userinfo (an `@` in
-its authority) is refused, so no later edit settles a hook, an `fsmonitor`, an `[include]`, an `ext`
-transport or a credential in the repository the audit copies (round 1's audit and review); and the
-fetch step's three commands are required in order. `test/architecture` holds the real workflow to the same: one
-action, upload-artifact at its pin, and `/usr/bin/git` `init`, `fetch` and `checkout` with no credential.
+`credential` or a token, is refused; and the fetch step's three commands are required in order.
+`test/architecture` holds the real workflow to the same: one action, upload-artifact at its pin, and
+`/usr/bin/git` `init`, `fetch` and `checkout` with no credential.
+- *Amended 2026-12-02 (round 2's audit and review):* **the fetch step's script is pinned exactly**:
+  `set -euo pipefail` and the three `/usr/bin/git` lines, nothing else, not even a comment; any other
+  line draws "holds a line its pinned script does not". This, not a list of words, is what keeps a later
+  edit from settling a hook, an `fsmonitor`, an `[include]`, an `ext` transport or a credential in the
+  repository from that step: it sees a shell line that writes `.git/config` or `.git/hooks` with no git
+  in it, and a git option no list names yet.
+- *Amended 2026-12-02 (round 1's and round 2's audit and review):* **a deny list is the second layer**,
+  on every `/usr/bin/git` line of the model job, the steps after the fetch included, each refusal naming
+  its cause: a config override (`-c` as a word, in any spacing, `-c"x"` too), `--config-env`, an
+  init `--template` (git copies its directory's `config` and `hooks/` into `.git`), the `config`
+  subcommand, an upload-pack program (`--upload-pack`), the upload-pack short form ` -u `, a line
+  continuation (a `\` at the end of a git line, whose next line names no git and so no rule reads it)
+  and a URL with userinfo (an `@` in its authority). On `git fetch`, `-u` is `--update-head-ok`, not the
+  upload-pack; the refusal stays for the `git clone` or `git ls-remote` a later edit could add, where
+  `-u` is `--upload-pack`.
+- *Amended 2026-12-02:* **what a line reader still cannot see.** A shell line **outside** the fetch step
+  that writes `.git/config` or `.git/hooks` without naming git (`printf ... >
+  "${GITHUB_WORKSPACE}/.git/config"`), and an indirect run (`g=/usr/bin/git; "$g" -c ...`, a script
+  file, a variable that holds the options) pass both layers; the other steps' scripts are held by their
+  required commands and the closed step list, not pinned line by line.
 - **git's config route (issue #627, comment item 5), closed.** A write past the CLI's permission rules
   (bubblewrap binds `/home` read-write under the scrub) could plant `core.fsmonitor`, `core.hooksPath` or
   an `[include]` in `$GITHUB_WORKSPACE/.git/config` or `~/.gitconfig`; `actions/checkout`'s post step
@@ -2849,7 +2869,7 @@ job at the encrypt step and hand the ciphertext over by a root-owned path. Neith
 
 **The `setup-go` cache (issue #627, item 3): not adopted.** `ci.yml`'s test job and `security.yml`'s two
 setup-go steps keep setup-go's default cache. The reviewer was against `cache: false` there and the
-auditor for it; the unit's rule needed both, so it is not adopted. The reviewer's reason: `ci.yml` and
+auditor for it, so it is left for a decision of its own, with both views below. The reviewer's reason: `ci.yml` and
 `security.yml` neither run the audit nor hold its secrets; Actions scopes a pull request's caches to its
 ref, so `main` and the scheduled audit cannot restore a pull request's cache; the cost falls on every
 run of two unrelated workflows, and consistency would extend it to every cached workflow, which is a
