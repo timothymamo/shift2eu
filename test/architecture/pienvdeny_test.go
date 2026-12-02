@@ -1308,6 +1308,13 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		`$'\145nv'`,
 		`$'\x6fp' read x`,
 		`$"en"v`,
+		// The same two built command words after a `&&` (the final audit's M1 on issue #815): the second `&` of the
+		// conjunction is no redirect, and the command behind it is read as a command word - which is why the shared
+		// list's widened command-position pattern refuses these even while it refuses the work behind the same
+		// `&&`. A row pins that the widening of that pattern and the fix of the `&&` keep refusing a printer built
+		// out of a brace expansion or an ANSI-C quote.
+		"true && {env,}",
+		"true && $'env'",
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
@@ -1586,6 +1593,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		`echo "${HOME}/x"`,
 		`ls ~/x`,
 		`MY_HOME=/tmp/x true`,
+		// A command after a `&&` (the final audit's M1 on issue #815): the second `&` of the conjunction is no
+		// redirect, and the command behind it is the one it is at the start of a line - a brace expansion in an
+		// argument is text a command prints, and `ls bin/{a,b}` lists the two files a build left. A pattern that
+		// reads the `&&`'s second `&` as a redirect puts the real command word aside and refuses each one.
+		"true && echo {a,b}",
+		"go build ./... && ls bin/{a,b}",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the

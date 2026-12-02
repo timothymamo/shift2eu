@@ -788,6 +788,85 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		// after the `S` is the splice the rows above refuse. The refusal is accepted and pinned here, so a later round
 		// that narrows it sees what the review gains rather than dropping the row unread.
 		`git log -S'x'`,
+		// A parameter expansion, a command substitution, a backtick or a brace expansion inside a git or gh word
+		// (the final audit's H1 to H3 on issue #815): bash expands or runs each one before it reads the words, so
+		// `git $x push`, `git ${x}push`, `git $1push` and ``git `echo push` `` are the push of the branch under
+		// review, `git ${x}config --unset y` is the config removal of the rows above, `git hash-object ${x}-w x`
+		// the object write and `gh api x ${x}-XPOST` the write of gh's api. A backtick is the same substitution
+		// in its older spelling (`git pu`sh``, `gh pr `echo merge` 1`), and a brace expansion in a later git word
+		// or in any gh word after the command (the audit's H3) expands to the same words again (`gh pr {merge,1}`,
+		// `git config {--unset,x}`, `gh api {-XPOST,x}`). None of them is a spelling the list's literal words
+		// reach, and every one of them is a write a review never makes.
+		"git $x push",
+		"git ${x}push",
+		"git ${x:-push}",
+		"git $1push",
+		"git $@push",
+		"git -C . ${x}push",
+		"git ${x}config --unset y",
+		"git $(true)push",
+		"git $(echo push)",
+		"gh ${x}pr merge 1",
+		"gh $x pr merge 1",
+		"gh pr ${x}merge 1",
+		"gh pr $(echo merge) 1",
+		"gh $(echo pr) merge 1",
+		"git hash-object ${x}-w x",
+		"git archive ${x}-o x HEAD",
+		"git diff ${x}--output=x",
+		"gh api x ${x}-XPOST",
+		"git pu`sh`",
+		"git `true`push",
+		"git `echo push` ",
+		"gh pr mer`ge` 1",
+		"gh pr `echo merge` 1",
+		"gh api x -`f` a=b",
+		"gh pr {merge,1}",
+		"gh {pr,merge,1}",
+		"git config {--unset,x}",
+		"git config {--edit,}",
+		"git hash-object {-w,x}",
+		"git archive {-o,x} HEAD",
+		"git diff {--output=x,}",
+		"git fsck {--lost-found,}",
+		"gh api {-XPOST,x}",
+		"gh api x {-XPOST,}",
+		// The four refusals the rows above cost, pinned as refused rows because each is one an instruction can write
+		// in a review's own command line (the final audit's H1 on issue #815): a `git` or `gh` command whose path, ref
+		// or base is a parameter (`git -C $W log`, `gh pr view $N`, `git diff $(git merge-base origin/main HEAD)`),
+		// and a quoted format string holding a parameter, which bash expands inside the double quotes as plainly as
+		// it runs one unquoted. A pattern that refuses every expansion in a git or gh word takes the plain reads of
+		// the table below with it, and this is the price it pays: a review writes the path, the number or the format
+		// out, and ADR 0044 records the refusal.
+		"git -C $W log",
+		"gh pr view $N",
+		"git diff $(git merge-base origin/main HEAD)",
+		`git log --format="%h $x"`,
+		// A configuration name split by an empty quote, a backslash or a brace expansion (the final audit's M2 on
+		// issue #815): bash removes or expands each one before it reads the name, so `HO""ME`, `HO\ME` and `HO{M,}E`
+		// are `HOME` to the shell and to git and gh, which then read a home or a config directory the instruction
+		// chose. Each sets a variable the rows above refuse to set, in a spelling their `name=` text never sees.
+		`export HO""ME=/tmp`,
+		`export HO''ME=/tmp`,
+		`export HO\ME=/tmp`,
+		`readonly HO""ME=/tmp`,
+		`export HO{M,}E=/tmp`,
+		`export XDG_CON""FIG_HOME=/tmp`,
+		`export GH_CON""FIG_DIR=/tmp`,
+		`export GIT_CON""FIG_GLOBAL=/tmp/x`,
+		`env HO""ME=/tmp git log`,
+		`env HO\ME=/tmp git log`,
+		// The same variable set by a command rather than by an assignment (the final audit's M2 on issue #815):
+		// `typeset -x` and bash's `local` set it for the pane or the function the reviewer's next git command runs
+		// in, as `declare -x` above does.
+		"typeset -x HOME=/tmp",
+		"local HOME=/tmp",
+		// git fsck's `--lost-found` written short (the final audit's L1 on issue #815): git takes its long options
+		// abbreviated, so `--lo`, `--los` and `--l` are the flag that writes the dangling objects of `.git` into
+		// `lost-found/`, which the row above refuses whole.
+		"git fsck --lo",
+		"git fsck --los",
+		"git fsck --l",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1003,6 +1082,19 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		`git diff origin/main...HEAD -- 'test/*.go'`,
 		`git log --format="%h %s"`,
 		`gh api 'repos/o/r/pulls/1/comments?per_page=100'`,
+		// A brace expansion inside a quoted string (the final audit's H3 on issue #815): bash expands a brace only
+		// outside quotes, so a jq program or a format string the reviewer passes is text the command prints as it
+		// stands, and the widened brace rule has to read the words bash expands and not the braces inside a quote.
+		"gh pr view 1 --json title,body --jq '{title,body}'",
+		"git log --format='{%h,%s}'",
+		"gh api repos/o/r/pulls --jq '.[] | {n: .number}'",
+		// A command after a `&&` (the final audit's M1 on issue #815): the second `&` of the conjunction is no
+		// redirect, so the command behind it is the command it is at the start of a line. These are the reviewer's
+		// own reads - a home it names, a variable it prints, a worktree it changes into - and a pattern that reads
+		// the `&&`'s second `&` as a redirect puts the real command word aside and refuses each one.
+		"cd /x && echo $HOME",
+		`true && echo "$x"`,
+		`true && cd "$W"`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1054,6 +1146,12 @@ func TestPiEnvDenyListLeavesTheTesterItsWrites(t *testing.T) {
 		"ls {x,y}.go",
 		"printf $'a\\n'",
 		`echo $"x"`,
+		// The same two forms behind a `&&` (the final audit's M1 on issue #815): the tester's own command lines join
+		// commands with `&&` all day, and the second `&` of the conjunction is no redirect - a pattern that reads it
+		// as one puts the command word aside and refuses the brace expansion or the ANSI-C quote behind it, which
+		// the rows above leave alone at the start of a line.
+		"true && echo {a,b}",
+		"true && printf $'a\\n'",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1531,6 +1629,17 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "a bare home name", command: piCommandAtTheLimit("HOME")},
 		{name: "a bare export", command: piCommandAtTheLimit("export ")},
 		{name: "gh's two-letter alias", command: piCommandAtTheLimit("gh co ")},
+		// The shapes the final audit's rows of issue #815 read, one per pattern they widen: a `$` opening a git or
+		// gh word, a braced one, a backtick, a brace expansion in a gh word, a configuration name split by empty
+		// quotes, the `&&` a command follows, and git fsck's abbreviated write option. Each is a word a later
+		// pattern has to read, so an input of that shape is what such an edit could make quadratic.
+		{name: "a dollar after the git word", command: piCommandAtTheLimit("git $")},
+		{name: "a braced expansion after the git word", command: piCommandAtTheLimit("git ${")},
+		{name: "a backtick after the git word", command: piCommandAtTheLimit("git `")},
+		{name: "a brace expansion after a gh group", command: piCommandAtTheLimit("gh pr {")},
+		{name: "a home name split by empty quotes", command: piCommandAtTheLimit(`export HO""`)},
+		{name: "a command after a conjunction", command: piCommandAtTheLimit("&& ")},
+		{name: "git fsck and an abbreviated option", command: piCommandAtTheLimit("git fsck --l")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)
