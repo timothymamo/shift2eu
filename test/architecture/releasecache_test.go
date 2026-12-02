@@ -225,6 +225,63 @@ func TestGoCacheGaps(t *testing.T) {
 			},
 		},
 		{
+			// The shape ci.yml has: the job that lints and the job that tests, each with its own step, and
+			// both are reported in the order they run when neither turns its cache off.
+			name: "both actions in one workflow, neither cache off",
+			workflow: "jobs:\n  lint-target:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n" +
+				"  test:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n",
+			want: []goCacheGap{
+				{line: 4, action: "actions/setup-go"},
+				{line: 9, action: "golangci/golangci-lint-action"},
+			},
+		},
+		{
+			name: "both actions in one workflow, both caches off",
+			workflow: "jobs:\n  lint-target:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: false\n" +
+				"  test:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n          skip-cache: true\n",
+		},
+		{
+			// GitHub resolves an action's owner and repository case-insensitively: Actions/Setup-Go is the
+			// same action as actions/setup-go, and a step of it with its cache on is the step this check
+			// exists for, whichever case the workflow was written in.
+			name: "an Actions/Setup-Go step without cache",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Setup-Go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+		},
+		{
+			name: "an Actions/Setup-Go step with cache: false",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Setup-Go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: false\n",
+		},
+		{
+			name: "a Golangci/Golangci-Lint-Action step without skip-cache",
+			workflow: "jobs:\n  lint:\n    steps:\n      - uses: Golangci/Golangci-Lint-Action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n",
+			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
+		},
+		{
+			// Action inputs are case-insensitive: the runner reads cache: and CACHE: as the same input.
+			// A step that turns the cache off and names the input again in another case has a cache the
+			// check cannot read as off, so it is a gap.
+			name: "a setup-go step with cache: false and CACHE: true beside it",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: false\n          CACHE: true\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+		},
+		{
+			// A cache-off input written in another case alone, with no exact cache: line, is not the word
+			// the check reads: the step fails closed and is reported.
+			name: "a setup-go step with Cache: false only",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          Cache: false\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+		},
+		{
 			// A run: block is a script, not a mapping: a line of it that reads like a step with a Go setup
 			// is no step, and the cache: line beside it is no cache: false of the step that runs it.
 			name: "a step whose run block holds a step that sets Go up",
@@ -362,6 +419,20 @@ func TestWorkflowStepsUsing(t *testing.T) {
 				"  build:\n    steps:\n      - {uses: " + goSetupAction + pin + "}\n",
 			action: goSetupAction,
 			want:   2,
+		},
+		{
+			// GitHub resolves an action's owner and repository case-insensitively, so a step written in
+			// another case is a step of the action asked for: one the count misses is one gap check short.
+			name:     "a setup-go step whose uses is in another case",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Setup-Go" + pin + "\n",
+			action:   goSetupAction,
+			want:     1,
+		},
+		{
+			name:     "a lint step whose uses is in another case",
+			workflow: "jobs:\n  lint:\n    steps:\n      - uses: Golangci/Golangci-Lint-Action" + pin + "\n",
+			action:   lint,
+			want:     1,
 		},
 		{
 			name:     "another action in the flow style, when setup-go is asked for",
