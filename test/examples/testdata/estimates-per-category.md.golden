@@ -22,8 +22,9 @@ cache does, because three nodes are the multi-node tier and OVHcloud's single-no
 is no 3-node cluster; a cache is 6 GiB of memory per node, count 2 and `node-high-availability`,
 so it is priced on the multi-node tier's per-node price, where that tier serves the cache or ties
 with the base offering (Scaleway's Redis Cluster lists no `node-high-availability`: see its
-SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer, a
-container registry and a DNS zone take no size and are not priced.
+SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer and a
+DNS zone take no size and are not priced, and a container registry is priced by the GiB of images
+it stores, so a registry with no size reads `no-size` (ADR 0055).
 
 - `OVHcloud`: prices retrieved 2026-12-01 from `https://www.ovhcloud.com/en-ie/public-cloud/prices/`, estimated in `GRA` (its default region)
 - `Scaleway`: prices retrieved 2026-12-01 from `https://www.scaleway.com/en/pricing/`, estimated in `fr-par` (its default region)
@@ -40,11 +41,11 @@ container registry and a DNS zone take no size and are not priced.
 | `OVHcloud` | `kubernetes.managed` | 2 vCPU, 4 GiB memory, count 3, 730 h/month | `Managed Kubernetes Service` | `c3-4` | €100.08 |  |
 | `OVHcloud` | `messaging.kafka` | 2 vCPU, 8 GiB memory, 100 GiB storage, count 3, 730 h/month | `Analytics for Kafka` | `Production B3-8` | €609.26 |  |
 | `OVHcloud` | `network.loadbalancer` | none | none | none | — | `not-priced` |
-| `OVHcloud` | `registry.container` | none | none | none | — | `not-priced` |
+| `OVHcloud` | `registry.container` | none | none | none | — | `no-size` |
 | `OVHcloud` | `search.opensearch` | 2 vCPU, 8 GiB memory, 80 GiB storage, count 3, 730 h/month, `node-high-availability` | `Analytics for OpenSearch Multi-node` | `Production B3-8` | €482.02 |  |
 | `OVHcloud` | `storage.block` | 100 GiB storage, count 1 | `Block Storage` | none | €4.31 |  |
 | `OVHcloud` | `storage.object` | 100 GiB storage | `Object Storage` | none | €0.71 |  |
-| `Scaleway` | `cache.redis` | 6 GiB memory, count 2, 730 h/month, `node-high-availability` | `Managed Database for Redis Cluster` | `RED1-XS` | €146.49 |  |
+| `Scaleway` | `cache.redis` | 6 GiB memory, count 2, 730 h/month, `node-high-availability` | `Managed Database for Redis Cluster` | `RED1-XS` | €219.73 |  |
 | `Scaleway` | `compute.baremetal` | 4 vCPU, 32 GiB memory, count 1, 730 h/month | `Elastic Metal` | `EM-A116X-SSD` | €56.21 |  |
 | `Scaleway` | `compute.vm` | 2 vCPU, 4 GiB memory, count 1, 730 h/month | `Instances` | `PLAY2-NANO` | €20.10 |  |
 | `Scaleway` | `database.mongodb` | 2 vCPU, 8 GiB memory, 100 GiB storage, count 3, 730 h/month | `Managed MongoDB Replica Set` | `MGDB-PRO2-XXS` | €273.53 |  |
@@ -56,7 +57,7 @@ container registry and a DNS zone take no size and are not priced.
 | `Scaleway` | `messaging.topic` | none | none | none | — | `usage-priced` |
 | `Scaleway` | `network.dns` | none | none | none | — | `not-priced` |
 | `Scaleway` | `network.loadbalancer` | none | none | none | — | `not-priced` |
-| `Scaleway` | `registry.container` | none | none | none | — | `not-priced` |
+| `Scaleway` | `registry.container` | none | none | none | — | `no-size` |
 | `Scaleway` | `search.opensearch` | 2 vCPU, 8 GiB memory, 80 GiB storage, count 3, 730 h/month, `node-high-availability` | `Cloud Essentials for OpenSearch High Availability` | `SEARCHDB-SHARED-2C-8G` | €240.64 |  |
 | `Scaleway` | `serverless.container` | none | none | none | — | `usage-priced` |
 | `Scaleway` | `serverless.function` | 1 GiB memory | none | none | — | `usage-priced` |

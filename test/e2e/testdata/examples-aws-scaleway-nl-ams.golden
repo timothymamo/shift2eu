@@ -23,7 +23,7 @@
 | `shop-cdn` | `AWS::CloudFront::Distribution` | `unclassified` | none |  |  | not estimated: no fit | depends-on `shop-assets` | not classified |
 | `shop-db` | `AWS::RDS::DBInstance` | `database.postgresql` | partial | `Managed Database for PostgreSQL and MySQL High Availability` | `DB-PRO2-XXS` (2 vCPU, 8 GiB) | €81.29 (count assumed 1) (730 hours assumed) |  | `Managed Database for PostgreSQL and MySQL High Availability` does not offer `point-in-time-restore` |
 | `shop-eks` | `AWS::EKS::Cluster` | `kubernetes.managed` | direct | `Kubernetes Kapsule` (tie: `Kubernetes Kapsule Dedicated`) | `PRO2-XS` (4 vCPU, 16 GiB) | €245.72 (730 hours assumed) (boot volume not included) | depends-on `shop-db` | `Kubernetes Kapsule` offers every capability the resource uses |
-| `shop-images` | `AWS::ECR::Repository` | `registry.container` | partial | `Container Registry` |  | not estimated: not priced |  | `Container Registry` does not offer `encryption-at-rest` |
+| `shop-images` | `AWS::ECR::Repository` | `registry.container` | partial | `Container Registry` |  | €4.05 |  | `Container Registry` does not offer `encryption-at-rest` |
 | `shop-legacy-mysql` | `AWS::RDS::DBInstance` | `database.mysql` | partial | `Managed Database for PostgreSQL and MySQL High Availability` | `DB-PRO2-XXS` (2 vCPU, 8 GiB) | €66.39 (count assumed 1) (730 hours assumed) |  | `Managed Database for PostgreSQL and MySQL High Availability` does not offer `point-in-time-restore` |
 | `shop-log-search` | `AWS::OpenSearchService::Domain` | `search.opensearch` | none |  |  | not estimated: no fit |  | not offered in `nl-ams` |
 | `shop-order-events` | `AWS::SNS::Topic` | `messaging.topic` | partial | `Topics and Events` |  | not estimated: usage-priced | depends-on `shop-orders` | `Topics and Events` does not offer `encryption-at-rest` |
@@ -70,7 +70,7 @@
 ### `shop`
 
 - Fit: 4 direct, 7 partial, 4 none
-- Monthly estimate: €1,103.11 per month for 7 of 15 resources (storage not included in 4 estimates), list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €1,107.16 per month for 8 of 15 resources (storage not included in 4 estimates), list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `USD` $518.92 for 4 of 15 resources
 - Blockers:
   - `shop-catalog-docs`: not offered in `nl-ams`
@@ -87,7 +87,7 @@
 
 ## Cost estimate
 
-- Total: €1,173.53 per month for 9 of 19 resources (storage not included in 4 estimates)
+- Total: €1,177.58 per month for 10 of 19 resources (storage not included in 4 estimates)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `nl-ams`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none

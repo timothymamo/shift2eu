@@ -19,8 +19,8 @@
 | partial | 1 | 5 | 3 |
 | none | 6 | 1 | 8 |
 | total | 12 | 12 | 12 |
-| `OVHcloud` estimate | €729.49 per month for 4 of 12 resources (storage not included in 1 estimate) |  |  |
-| `Scaleway` estimate |  | €437.44 per month for 4 of 12 resources (storage not included in 1 estimate) |  |
+| `OVHcloud` estimate | €1,053.32 per month for 4 of 12 resources (storage not included in 1 estimate) |  |  |
+| `Scaleway` estimate |  | €550.64 per month for 4 of 12 resources (storage not included in 1 estimate) |  |
 | `UpCloud` estimate |  |  | €444.43 per month for 3 of 12 resources |
 
 Estimates are list prices on each catalog's retrieval date, excluding VAT and discounts; each target's own section gives its basis.
@@ -29,13 +29,13 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 
 | ID | Category | `OVHcloud` fit | `OVHcloud` best offering | `OVHcloud` monthly estimate | `Scaleway` fit | `Scaleway` best offering | `Scaleway` monthly estimate | `UpCloud` fit | `UpCloud` best offering | `UpCloud` monthly estimate |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `cache-shop` | `cache.redis` | partial | `Databases for Valkey` | €215.50 | direct | `Managed Database for Redis Cluster` | €146.49 | partial | `Managed Valkey` | €233.19 |
+| `cache-shop` | `cache.redis` | partial | `Databases for Valkey` | €215.50 | direct | `Managed Database for Redis Cluster` | €219.73 (billed at 3 nodes: the offering's minimum) | partial | `Managed Valkey` | €233.19 |
 | `containers-shop` | `serverless.container` | none |  | not estimated: no fit | direct | `Serverless Containers` | not estimated: usage-priced | none |  | not estimated: no fit |
-| `db-docs` | `database.mongodb` | direct | `Managed MongoDB Advanced` | €179.43 (count assumed 1) | partial | `Managed MongoDB` | €97.80 (count assumed 1) | none |  | not estimated: no fit |
+| `db-docs` | `database.mongodb` | direct | `Managed MongoDB Advanced` | €503.26 (count assumed 1) (billed at 3 nodes: the offering's minimum) | partial | `Managed MongoDB` | €137.75 (count assumed 1) | none |  | not estimated: no fit |
 | `files-shared` | `storage.file` | none |  | not estimated: no fit | none |  | not estimated: no fit | partial | `File Storage` | €76.05 |
 | `kafka-events` | `messaging.kafka` | direct | `Analytics for Kafka` | €203.09 (count assumed 1) | partial | `Clusters for Apache Kafka` | €120.89 (count assumed 1) | none |  | not estimated: no fit |
 | `lb-edge` | `network.loadbalancer` | direct | `Load Balancer` | not estimated: not priced | partial | `Load Balancer` | not estimated: not priced | partial | `Managed Load Balancer` | not estimated: not priced |
-| `registry-images` | `registry.container` | direct | `Managed Private Registry` | not estimated: not priced | direct | `Container Registry` | not estimated: not priced | none |  | not estimated: no fit |
+| `registry-images` | `registry.container` | direct | `Managed Private Registry` | not estimated: size unknown | direct | `Container Registry` | not estimated: size unknown | none |  | not estimated: no fit |
 | `search-catalog` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` | €131.47 (count assumed 1) (data storage not included) | partial | `Cloud Essentials for OpenSearch High Availability` | €72.27 (count assumed 1) (data storage not included) | direct | `Managed OpenSearch Multi-node` | €135.19 (count assumed 1) |
 | `topic-events` | `messaging.topic` | none |  | not estimated: no fit | direct | `Topics and Events` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `zone-public` | `network.dns` | none |  | not estimated: no fit | direct | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
@@ -63,13 +63,13 @@ None.
 
 | ID | Raw type | Category | Fit | Best offering | Plan | Monthly estimate | Reasons |
 |---|---|---|---|---|---|---|---|
-| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | partial | `Databases for Valkey` (tie: `Databases for Valkey Multi-node`, `Databases for Valkey Multi-node 3-AZ`) | `Discovery B3-8` (2 vCPU, 8 GiB) | €215.50 | `Databases for Valkey` does not offer `sharding` |
+| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | partial | `Databases for Valkey` (tie: `Databases for Valkey Multi-node`, `Databases for Valkey Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €215.50 | `Databases for Valkey` does not offer `sharding` |
 | `containers-shop` | `AWS::AppRunner::Service` | `serverless.container` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `serverless.container` |
-| `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | direct | `Managed MongoDB Advanced` (tie: `Managed MongoDB Advanced 3-AZ`) | `Advanced B3-16` (4 vCPU, 16 GiB) | €179.43 (count assumed 1) | `Managed MongoDB Advanced` offers every capability the resource uses |
+| `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | direct | `Managed MongoDB Advanced` (tie: `Managed MongoDB Advanced 3-AZ`) | `Advanced B3-16` (4 vCPU, 16 GiB) | €503.26 (count assumed 1) (billed at 3 nodes: the offering's minimum) | `Managed MongoDB Advanced` offers every capability the resource uses |
 | `files-shared` | `AWS::EFS::FileSystem` | `storage.file` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `storage.file` |
 | `kafka-events` | `AWS::MSK::Cluster` | `messaging.kafka` | direct | `Analytics for Kafka` (tie: `Analytics for Kafka 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €203.09 (count assumed 1) | `Analytics for Kafka` offers every capability the resource uses |
 | `lb-edge` | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `network.loadbalancer` | direct | `Load Balancer` (tie: `Load Balancer 3-AZ`) |  | not estimated: not priced | `Load Balancer` offers every capability the resource uses |
-| `registry-images` | `AWS::ECR::Repository` | `registry.container` | direct | `Managed Private Registry` |  | not estimated: not priced | `Managed Private Registry` offers every capability the resource uses |
+| `registry-images` | `AWS::ECR::Repository` | `registry.container` | direct | `Managed Private Registry` |  | not estimated: size unknown | `Managed Private Registry` offers every capability the resource uses |
 | `search-catalog` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` (tie: `Analytics for OpenSearch Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €131.47 (count assumed 1) (data storage not included) | `Analytics for OpenSearch Multi-node` offers every capability the resource uses |
 | `topic-events` | `AWS::SNS::Topic` | `messaging.topic` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `messaging.topic` |
 | `zone-public` | `AWS::Route53::HostedZone` | `network.dns` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `network.dns` |
@@ -91,7 +91,7 @@ None.
 
 ### Cost estimate
 
-- Total: €729.49 per month for 4 of 12 resources (storage not included in 1 estimate)
+- Total: €1,053.32 per month for 4 of 12 resources (storage not included in 1 estimate)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `GRA`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none
@@ -112,13 +112,13 @@ None.
 
 | ID | Raw type | Category | Fit | Best offering | Plan | Monthly estimate | Reasons |
 |---|---|---|---|---|---|---|---|
-| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | direct | `Managed Database for Redis Cluster` | `RED1-XS` (4 vCPU, 8 GiB) | €146.49 | `Managed Database for Redis Cluster` offers every capability the resource uses |
+| `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | direct | `Managed Database for Redis Cluster` | `RED1-XS` (4 vCPU, 8 GiB) | €219.73 (billed at 3 nodes: the offering's minimum) | `Managed Database for Redis Cluster` offers every capability the resource uses |
 | `containers-shop` | `AWS::AppRunner::Service` | `serverless.container` | direct | `Serverless Containers` |  | not estimated: usage-priced | `Serverless Containers` offers every capability the resource uses |
-| `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | partial | `Managed MongoDB` (tie: `Managed MongoDB Replica Set`) | `MGDB-PRO2-XXS` (2 vCPU, 8 GiB) | €97.80 (count assumed 1) | `Managed MongoDB` does not offer `point-in-time-restore`; `Managed MongoDB` does not offer `read-replicas` |
+| `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | partial | `Managed MongoDB` (tie: `Managed MongoDB Replica Set`) | `MGDB-PRO2-XXS` (2 vCPU, 8 GiB) | €137.75 (count assumed 1) | `Managed MongoDB` does not offer `point-in-time-restore`; `Managed MongoDB` does not offer `read-replicas` |
 | `files-shared` | `AWS::EFS::FileSystem` | `storage.file` | none |  |  | not estimated: no fit | no offering in the `Scaleway` catalog for `storage.file` |
 | `kafka-events` | `AWS::MSK::Cluster` | `messaging.kafka` | partial | `Clusters for Apache Kafka` (tie: `Clusters for Apache Kafka 3 nodes`, `Clusters for Apache Kafka Multi-AZ`) | `BROKERNODE-SHARED-2C-8G` (2 vCPU, 8 GiB) | €120.89 (count assumed 1) | `Clusters for Apache Kafka` does not offer `encryption-at-rest` |
 | `lb-edge` | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `network.loadbalancer` | partial | `Load Balancer` |  | not estimated: not priced | `Load Balancer` does not offer `udp` |
-| `registry-images` | `AWS::ECR::Repository` | `registry.container` | direct | `Container Registry` |  | not estimated: not priced | `Container Registry` offers every capability the resource uses |
+| `registry-images` | `AWS::ECR::Repository` | `registry.container` | direct | `Container Registry` |  | not estimated: size unknown | `Container Registry` offers every capability the resource uses |
 | `search-catalog` | `AWS::OpenSearchService::Domain` | `search.opensearch` | partial | `Cloud Essentials for OpenSearch High Availability` | `SEARCHDB-SHARED-2C-8G` (2 vCPU, 8 GiB) | €72.27 (count assumed 1) (data storage not included) | `Cloud Essentials for OpenSearch High Availability` does not offer `snapshots` |
 | `topic-events` | `AWS::SNS::Topic` | `messaging.topic` | direct | `Topics and Events` |  | not estimated: usage-priced | `Topics and Events` offers every capability the resource uses |
 | `zone-public` | `AWS::Route53::HostedZone` | `network.dns` | direct | `Domains and DNS` (global) |  | not estimated: not priced | `Domains and DNS` offers every capability the resource uses |
@@ -139,7 +139,7 @@ None.
 
 ### Cost estimate
 
-- Total: €437.44 per month for 4 of 12 resources (storage not included in 1 estimate)
+- Total: €550.64 per month for 4 of 12 resources (storage not included in 1 estimate)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `fr-par`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none
