@@ -5197,7 +5197,7 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	"          manifest=\"${RUNNER_TEMP}/actions.sha256\"\n" +
 	"          {\n" +
 	"            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
-	"            find /home/runner/actions-runner/externals -path '*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
+	"            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
 	"          } > \"${manifest}\"\n" +
 	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
 	"          rm -f \"${manifest}\"\n"
