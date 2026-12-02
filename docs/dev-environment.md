@@ -3627,7 +3627,9 @@ use of git's credential helpers (`git credential-store`, `git credential-cache`)
 assignment, `export`, `readonly`, `declare`, `env`, `printf -v` or `read` sets (text too, `grep HOME`;
 `echo $HOME`, `cd "$HOME"` and `ls ~/x` stay allowed), and any word of `export`, `readonly`, `declare`,
 `typeset`, `local` or `env` holding a quote, a backslash, a brace, a backtick or a `$` before its `=`
-(`export HO""ME=/tmp`, `env HO\ME=/tmp git log`, `export HO{M,}E=/tmp`), `notes`, `replace`, `gc`,
+(`export HO""ME=/tmp`, `env HO\ME=/tmp git log`, `export HO{M,}E=/tmp`), and a name word of `printf -v` or
+`read` holding one of them (`printf -v HO""ME /tmp`, `read -r HO\ME`; `printf -v "$name" x` and
+`read x "$y"` are accepted false refusals: write the name out), `notes`, `replace`, `gc`,
 `reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`, `checkout-index`, `bisect`,
 `sparse-checkout`, `fast-import`, `prune`, `repack`, `maintenance`, `merge-file`, the `.git` writers
 `pack-refs`, `commit-graph write`, `multi-pack-index write|repack|expire`, `refs migrate`, `backfill`,
@@ -3637,15 +3639,25 @@ assignment, `export`, `readonly`, `declare`, `env`, `printf -v` or `read` sets (
 modes, `hash-object` without `-w`, `git fsck`, `git rerere status|diff` and `git merge-base` stay allowed),
 the working-tree writers `format-patch`, `diff --output` (`log` and `show` too), `archive -o|--output`,
 `bundle create`, `mailsplit`, `mailinfo`, `clone`, `init` and `unpack-file` (`archive --list`,
-`bundle verify` and `refs verify` stay allowed), the worktree and remote writes, and a fetch with a
+`bundle verify` and `refs verify` stay allowed), the worktree and remote writes, a quoted or escaped
+subcommand word after `worktree`, `remote`, `reflog`, `refs`, `credential`, `commit-graph`,
+`multi-pack-index`, `bundle` or `config` (`git worktree 'add' x`, `git remote "set-url" …`,
+`git worktree \add x`; `git remote -v`, `git remote get-url origin`, `git reflog show` and `git worktree list`
+stay allowed, `git config -f 'file' --list` is an accepted false refusal), and a fetch with a
 `<src>:<dst>` refspec), also when the command word is written `$'git'`, `$"git"`, follows an `=` or is git's
-dashed program (`git-push`, `/usr/lib/git-core/git-push`, `$(git --exec-path)/git-branch`); `gh pr` and
-`gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
-`lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
-workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, agent task, alias and
-extension writes, `gh run download`, `gh release download` and `gh attestation download`, the whole
-`gh codespace` group (`list` too), and `gh co`, gh's own alias of `gh pr checkout` (`gh alias list` stays
-allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and
+dashed program (`git-push`, `/usr/lib/git-core/git-push`, `$(git --exec-path)/git-branch`); `gh pr`,
+`gh issue` and `gh discussion` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`,
+`create`, `delete`, `lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`, and
+gh's built-in aliases `new` and `co`: `gh pr new`, `gh pr co 5`; `gh discussion list` stays allowed); gh's
+label, release, workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, agent
+task, alias, extension (`extension`, `ext` or `extensions`, `uninstall` too), skill (`gh skill` or
+`gh skills` `publish`, `install`, `add`, `update`; `gh skill list` stays allowed) and event subscription
+writes, the built-in alias `new` of their `create` (`gh release new`, `gh repo new`, `gh gist new`,
+`gh repo autolink new`), `gh run download`, `gh release download` and `gh attestation download`, the whole
+`gh codespace` and `gh copilot` groups (`list` and `suggest` too), and `gh co`, gh's own alias of
+`gh pr checkout` (`gh alias list` stays allowed); a shell alias defined with an `=` or a `hash -p` entry
+(`alias g=git; g push`, `builtin alias g=git`, `\alias g=git`, `hash -p /usr/bin/git g`; a bare `alias`, a
+bare `hash`, `type git` and `command -v git` stay allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and
 `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method other than `GET` (in any
 case), with `-f`, `-F`, `--field`, `--raw-field` or `--input`, or with any quoted option; `make vm-*`,
 `make deck*`, `make worktree` and `make agents-token`; a `git`, `gh` or `make` command with 512 characters in
@@ -3677,10 +3689,10 @@ written with pi's edit or write tool, a program the reviewer writes and runs (on
 `GIT_PAGER`, `PAGER`, `GH_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_EXEC_PATH`, `PATH`, `BROWSER` or
 `GIT_SSH_COMMAND`, and an `XDG_DATA_HOME=` that points gh at extensions it wrote), the objects `git fetch`
 writes, which a review needs, and a command whose text is assembled from a variable's value
-(`printf '%s' "$c" | sh`, `a=it; g${a} push`; `eval "git push"`, `bash -c 'git push'`,
-`printf 'git push' | sh`, `eval "$cmd"`, `bash -c "$x"` and `x=git; $x push` are refused) get past it, as ADR
-0044's amendment of issue #815 says, and keeping those writes unmade is its prompt's rule, as the prompt keeps
-it read-only. A list without `reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash
+(`printf '%s' "$c" | sh`, `a=it; g${a} push`) get past it, as ADR 0044's amendment of issue #815 says, and
+keeping those writes unmade is its prompt's rule, as the prompt keeps it read-only. These spellings are refused,
+though, and are no part of what gets past: `eval "git push"`, `bash -c 'git push'`, `printf 'git push' | sh`,
+`eval "$cmd"`, `bash -c "$x"` and `x=git; $x push`. A list without `reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash
 call for both roles.
 Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of
 `dev/pi-tester.sh` that `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two

@@ -1329,7 +1329,8 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     take the name from a variable, `export HO${x}ME=/tmp` and `export $x=/tmp`. Bash removes or expands each
     before the builtin reads the name, and no name is ever spelled that way in a review. `typeset -x HOME=/tmp`
     and `local HOME=/tmp` were refused already, by the bare-name pattern. `printf -v` and `read` take the name
-    as a word of its own and stay open to the same splice; a follow-up may add them.
+    as a word of its own and were left open to the same splice here; issue #815's fifth round closed them
+    (below, *A configuration name spliced with no `=`*).
   - *git fsck's abbreviated option* (L1). `git fsck` is refused when `--l` follows it in its segment, so
     `--lo`, `--los` and `--l`, which git reads as `--lost-found`, are refused with it.
 - **Accepted false refusals, final audit.** For the reviewer: a `$` that opens a word on a `git` or `gh`
@@ -1343,7 +1344,7 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
   (`local 'A=b'`); and any `--l…` after `git fsck`. `git log -S"x"` stays refused, like `git log -S'x'`; a
   follow-up may narrow the splice pattern for a quote after `-S` or `-G`. Each of these writes the path,
   number, format or word out to pass, which a review can always do.
-- **Round 5** (the round 4 audit's holes, rows in `pienvdenyreviewer_test.go`). Three forms the patterns above
+- **Issue #815's fifth round** (the fourth round's audit holes, rows in `pienvdenyreviewer_test.go`). Three forms the patterns above
   let through:
   - *A `|` inside a quoted jq program in front of gh api's write.* gh api's pattern reads its segment as
     `[^\n;&|]`, so the pipe inside `--jq '.[] | .a'` ended the segment and the write flags after it were never
@@ -1368,7 +1369,8 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     backtick or a `$`. It reads `read`'s options (`-e`, `-r`, `-s`, `--`, and `-d`, `-i`, `-n`, `-N`, `-p`,
     `-t` and `-u` with their value, quoted or not), so a quoted value stays allowed (`read -r -d '' line`,
     `read -p 'a b: ' x`); `-a`'s value is a name too, so `read -a HO""ME` is refused.
-  - *Still open after round 5* (allowed for the reviewer, no row; a later round needs a row for each):
+  - *Still open after issue #815's fifth round* (allowed for the reviewer, no row; a later round needs a row
+    for each; the sixth round's list below carries every one of them):
     - gh api's quoted pipe behind more than eight quoted strings or escapes
       (`gh api x 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' '|' -XPOST`), or with the write more than 512 characters
       after a quoted string followed by more than 120 unquoted characters: the eight-quoted-strings bound
@@ -1382,13 +1384,81 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
       `readarray -t HO\ME`), `getopts` (`getopts a HO""ME`), `let` (`let HO""ME=1`), a name reference whose
       target is spliced (`declare -n r=HO""ME; r=/tmp`: the splice is after the `=`), and `eval`, which
       removes the quotes and runs the result (`eval HO""ME=/tmp`).
-- **Accepted false refusals, round 5.** For the reviewer: a name word of `printf -v` holding a quote, a
+- **Accepted false refusals, issue #815's fifth round.** For the reviewer: a name word of `printf -v` holding a quote, a
   backslash, a brace, a backtick or a `$` (`printf -v "$name" x`), and any later word of a `read` holding one
   (`read x "$y"`, and a word `read` followed by a quoted one in text, `echo read 'x'`); a gh api line with a
   quoted string followed by more than 120 unquoted characters and then a write flag anywhere within 512
   characters, a pipe's command included (`gh api x --jq '.a' <120 characters> | grep -f p`). Each writes the
   name or the line out to pass.
-- **Measured at the limit, round 5.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
+- **Issue #815's sixth round** (the final audit's H1, M1 to M3 and L1, and the reviewer's alias finding; rows
+  in `pienvdenyreviewer_test.go`). The reviewer's list now also refuses:
+  - *gh 2.106's built-in aliases* (H1), taken from each group's `--help` ALIASES. The pull request and issue
+    pattern's verbs add `new` (`gh pr new`, `gh issue new`) and `co` (`gh pr co 5`, `gh pr -R o/r co 5`); the
+    group pattern's verbs add `new` (`gh release new`, `gh repo new`, `gh gist new`, `gh repo autolink new`)
+    and `uninstall` (`gh ext uninstall`, `gh extension uninstall`), and the group lists of the group pattern
+    and of the eight-option pattern add `extensions` beside `extension` and `ext`.
+  - *`gh skill`* (M1): `skill` and `skills` join the group list, and the verbs add `publish` and `update`
+    (`install` and `add` were there). A skill is code gh installs into the reviewer's home and runs on its
+    next gh command. `gh skill list` stays allowed.
+  - *`gh copilot`* (M2), the whole group beside `codespace`, `cs` and `co`: it starts another agent with its
+    own shell and tools, which this list does not hold, so its `suggest` and `explain` reads go with it.
+  - *A quoted or escaped subcommand word after a git group verb* (M3). After `worktree`, `remote`, `reflog`,
+    `refs`, `credential`, `commit-graph`, `multi-pack-index`, `bundle` or `config` and up to eight option
+    groups, a word made of letters and dashes that holds a quote or a backslash is refused
+    (`git worktree 'add' -b evil ../p`, `git remote "add" x y`, `git remote 'set-url' …`,
+    `git worktree \add x`, `git config 'edit'`, `git worktree 'ad'd x`): bash removes the quotes and the
+    backslash before git reads the subcommand. The word is read as up to eight runs of quotes each followed by
+    letters, so a run of quotes splits one way only. The plain reads stay allowed (`git remote -v`,
+    `git remote get-url origin`, `git reflog show`, `git refs verify`, `git worktree list`), and so do a
+    quoted name with a dot or a slash after them (`git config --get 'user.name'`, `git remote get-url
+    'origin'`, whose quoted word is not the subcommand).
+  - *Discussions and event subscriptions* (L1): `discussion` joins `pr` and `issue` in the pull request
+    pattern and in the eight-option pattern, so `create`, `comment` and `edit` are refused, and
+    `event … subscription` (after up to eight option groups) joins the group pattern for `create` and
+    `delete`. `gh discussion list` stays allowed.
+  - *A shell alias or hash entry* (the reviewer's finding). Two new patterns: `alias` followed by an `=` on
+    its line (`alias g=git; g push`, `alias g='git push'; g`, `builtin alias g=git`, `\alias g=git`), and
+    `hash` followed by an option group holding `p` (`hash -p /usr/bin/git g; g push`), each word read through
+    quotes and backslashes. Their leading class leaves out quotes and backslashes, so a run of quotes is read
+    from its first character only. A bare `alias`, `alias -p`, a bare `hash`, `type git` and `command -v git`
+    stay allowed.
+  - `reviewerReason` names each of these, and `printf -v "$name" x` and `read x "$y"` as accepted false
+    refusals.
+  - *Accepted false refusals, sixth round.* For the reviewer: a quoted word of letters and dashes right after
+    one of those git group verbs and its options, even a value or a read (`git config -f 'file' --list`,
+    `git config --get-regexp 'alias'`, `git bundle 'verify' f`); any `alias` word followed by an `=` on its
+    line, text included (`grep -n 'alias x=' f`); and any `hash` followed by an option holding `p` on its
+    line. Each writes the word out, or uses the grep tool, to pass.
+  - *Measured at the limit, sixth round.* Every input of
+    `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (69) passes with the bound unchanged, and
+    the inputs this round's patterns read were measured by hand, both lists, Node 26.13.1: `git ` 114 ms,
+    `git ${` 112 ms, `gh pr {` 101 ms, `git "` 87 ms, `git '` 87 ms, `gh pr ` 73 ms, `git worktree '` 67 ms,
+    `gh skill ` 50 ms, `gh event ` 49 ms, single quotes 48 ms, `gh copilot ` 46 ms, `gh discussion ` 33 ms,
+    `gh extensions ` 33 ms, `hash ` 9 ms, `alias ` 7 ms, `\alias ` 6 ms. The brace pattern, unchanged,
+    is still the costliest (62 ms of `git `); the two new patterns cost at most 8 ms (`hash ` and `alias `
+    repeated), the widened git, gh and eight-option patterns at most 2 ms on any input (`git -c `). A first draft of the alias and hash patterns let a quote
+    open their match and took 1.4 s on a line of single quotes; their leading class now leaves quotes out.
+    The slowest input is about a ninth of the 1000 ms bound; no group repeat exceeds eight.
+  - *Still open after issue #815's sixth round* (allowed for the reviewer, no row; each is rated low by the
+    final audit because it writes no ref, pull request or VM state, or needs a spelling no review uses, and
+    keeping it unmade is the prompt's rule):
+    - gh api's quoted `|` behind more than eight quoted strings or escapes
+      (`gh api x 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h' '|' -XPOST`): the bound every scanner here keeps, so its cost
+      stays linear.
+    - The quoted-`|` cut in git's `[^\n;&|]` scanners: `git fetch --x='a|b' origin a:b`,
+      `git log --format='%h|%s' --output=/tmp/x`, and the same in front of hash-object's `-w`, archive's `-o`
+      and fsck's `--l…`; reading quoted strings there would need the brace scanner's shape in each of them.
+    - Quoted option words after the other git verbs: `git hash-object '-w' f`, `git archive '-o' x HEAD`,
+      `git fsck '--lost-found'`; each writes into `.git` or a file, as a redirect would.
+    - Other builtins that set a variable by a spliced name: `mapfile`, `readarray`, `getopts`, `let`,
+      `declare -n` (`declare -n r=HO""ME; r=/tmp`) and `eval HO""ME=/tmp`.
+    - `gh at`, gh's alias of `attestation` (`gh at download x` writes the bundle into the working directory),
+      which the auditor's sixth-round report names; it has no row.
+    - The shell's own name tables written as arrays: `BASH_ALIASES[g]=git` and `BASH_CMDS[g]=/usr/bin/git`
+      define what `alias` and `hash -p` do; `enable -f` loads a builtin from a shared object the reviewer
+      wrote (the open form of a program the reviewer writes and runs); and `gh extension exec`, which runs an
+      extension already installed.
+- **Measured at the limit, issue #815's fifth round.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
   pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
   average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms
   (the new gh api pattern 28 ms of it), `git '` 90 ms, `git "` 88 ms, `gh api '` 86 ms, `gh api x "` 81 ms,
