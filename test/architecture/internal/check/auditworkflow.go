@@ -124,20 +124,20 @@ type auditRead struct {
 // the value in a message.
 type auditEnvMatch struct {
 	key  string
-	re   *regexp.Regexp
+	re   *guardedRegexp
 	want string
 }
 
 // auditCommand is a command a step's script must hold: re matches it, want
 // names it in a message.
 type auditCommand struct {
-	re   *regexp.Regexp
+	re   *guardedRegexp
 	want string
 }
 
 // command returns an auditCommand that matches pattern.
 func command(pattern, want string) auditCommand {
-	return auditCommand{re: regexp.MustCompile(pattern), want: want}
+	return auditCommand{re: mustCompile(pattern), want: want}
 }
 
 // auditJob is one job of the workflow, as the check holds it.
@@ -455,7 +455,7 @@ var (
 	anyTmpfs = command(`--tmpfs`, "--tmpfs, a writable path in a container that needs none: row 14's is the workflow's one tmpfs")
 
 	// goImageDigest is row 14's Go image pin: a tag and its @sha256: digest.
-	goImageDigest = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]*@sha256:[0-9a-f]{64}$`)
+	goImageDigest = mustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]*@sha256:[0-9a-f]{64}$`)
 )
 
 // Review round I of PR 5c: the reviewer's and the auditor's findings, each a
@@ -1075,21 +1075,21 @@ var auditReadWhere = map[string]string{ //nolint:gosec // the names of secrets a
 
 // auditCredentialRef matches a credential or variable an expression reads: a
 // secret or variable by name, the job's token, a step's token output.
-var auditCredentialRef = regexp.MustCompile(`(?i)\b(?:(secrets|vars)\s*\.\s*([A-Za-z0-9_-]+)|(github\s*\.\s*token)\b|steps\s*\.\s*([A-Za-z0-9_-]+)\s*\.\s*outputs\s*\.\s*token\b)`)
+var auditCredentialRef = mustCompile(`(?i)\b(?:(secrets|vars)\s*\.\s*([A-Za-z0-9_-]+)|(github\s*\.\s*token)\b|steps\s*\.\s*([A-Za-z0-9_-]+)\s*\.\s*outputs\s*\.\s*token\b)`)
 
 // auditInherit matches secrets: inherit, which hands a job every secret.
-var auditInherit = regexp.MustCompile(`\bsecrets\s*:\s*inherit\b`)
+var auditInherit = mustCompile(`\bsecrets\s*:\s*inherit\b`)
 
 // auditTrace matches a shell told to print its commands, and so the values
 // they expand.
-var auditTrace = regexp.MustCompile(`(?:^|[\s;&|])(?:set\s+(?:-[A-Za-z]*x[A-Za-z]*|-o\s+xtrace)|bash\s+-[A-Za-z]*x)`)
+var auditTrace = mustCompile(`(?:^|[\s;&|])(?:set\s+(?:-[A-Za-z]*x[A-Za-z]*|-o\s+xtrace)|bash\s+-[A-Za-z]*x)`)
 
 // auditModelTools are the programs the model job never runs: every check is
 // the checks job's, and no container runs beside the model.
-var auditModelTools = regexp.MustCompile("(?:^|[\\s;&|(`\"'/])(docker|podman|gitleaks|govulncheck|osv-scanner|zizmor|actionlint|cosign|trivy|scorecard)(?:$|[\\s;&|)`\"'])")
+var auditModelTools = mustCompile("(?:^|[\\s;&|(`\"'/])(docker|podman|gitleaks|govulncheck|osv-scanner|zizmor|actionlint|cosign|trivy|scorecard)(?:$|[\\s;&|)`\"'])")
 
 // auditGoCommand matches a Go command: the word go and an argument.
-var auditGoCommand = regexp.MustCompile(`(?:^|[\s;&|(])go\s+\S`)
+var auditGoCommand = mustCompile(`(?:^|[\s;&|(])go\s+\S`)
 
 // auditTrailingComment matches a # at the start of a word, which the shell
 // reads as a comment to the end of the line: on a code line it can hide a
@@ -1100,26 +1100,26 @@ var auditGoCommand = regexp.MustCompile(`(?:^|[\s;&|(])go\s+\S`)
 // (review round 5). A # inside a word (${digest#sha256:},
 // ${GITLEAKS_VERSION#v}) is code; one after whitespace or an operator
 // character inside quotes is refused too, which fails closed.
-var auditTrailingComment = regexp.MustCompile(`(?:^|[\s;&|()<>` + "`" + `])#`)
+var auditTrailingComment = mustCompile(`(?:^|[\s;&|()<>` + "`" + `])#`)
 
 // auditTempPath matches a path under /tmp or /run, which the sandbox's Bash
 // can read: the deny list does not name them.
-var auditTempPath = regexp.MustCompile(`(?:^|[\s"'=<>:|(])(/tmp|/run)(?:/|$|[\s"';)])`)
+var auditTempPath = mustCompile(`(?:^|[\s"'=<>:|(])(/tmp|/run)(?:/|$|[\s"';)])`)
 
 // auditVersionLine matches a tool's version pin in an env: block.
-var auditVersionLine = regexp.MustCompile(`^(\s+)([A-Z0-9_]+)_VERSION:\s*(\S.*)$`)
+var auditVersionLine = mustCompile(`^(\s+)([A-Z0-9_]+)_VERSION:\s*(\S.*)$`)
 
 // auditRenovate matches the Renovate comment above a pin.
-var auditRenovate = regexp.MustCompile(`^\s*# renovate: datasource=(\S+) depName=(\S+)(?: digestVersion=(\S+))?`)
+var auditRenovate = mustCompile(`^\s*# renovate: datasource=(\S+) depName=(\S+)(?: digestVersion=(\S+))?`)
 
 // auditDigestLine matches a SHA-256 pin, and captures its tool's name.
-var auditDigestLine = regexp.MustCompile(`^\s+([A-Z0-9_]+?)(?:_DEB)?_SHA256:\s*(.*)$`)
+var auditDigestLine = mustCompile(`^\s+([A-Z0-9_]+?)(?:_DEB)?_SHA256:\s*(.*)$`)
 
 // auditDigestValue is a SHA-256 pin's value: 64 lower-case hex, quoted.
-var auditDigestValue = regexp.MustCompile(`^"[0-9a-f]{64}"$`)
+var auditDigestValue = mustCompile(`^"[0-9a-f]{64}"$`)
 
 // auditPin matches an action pinned to a commit with a version comment.
-var auditPin = regexp.MustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([0-9a-f]{40})(?:\s+#\s*(v\S+))?$`)
+var auditPin = mustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([0-9a-f]{40})(?:\s+#\s*(v\S+))?$`)
 
 // AuditWorkflow returns a message for every way src, the scheduled security
 // audit's workflow, departs from the shape PRD #175 milestone 2 and ADR 0040
@@ -1284,11 +1284,11 @@ var auditRootPath = auditRead{key: "PATH", value: auditModelPath}
 var auditWriteWords = []string{"cp", "mv", "ln", "chmod", "chown", "rm", "tee", "install"}
 
 // auditToolsRedirect matches a redirect into auditToolsDir.
-var auditToolsRedirect = regexp.MustCompile(`>>?\s*["']?` + regexp.QuoteMeta(auditToolsDir) + `(?:/|["'\s]|$)`)
+var auditToolsRedirect = mustCompile(`>>?\s*["']?` + regexp.QuoteMeta(auditToolsDir) + `(?:/|["'\s]|$)`)
 
 // auditBuildLine matches a whole go build line of the model job: an output
 // under ${RUNNER_TEMP} and one package of ci/, nothing run.
-var auditBuildLine = regexp.MustCompile(`^(?:[A-Z]+=[^\s;&|<>()$` + "`" + `]+ )*go build -trimpath -o "\$\{RUNNER_TEMP\}/[a-z-]+" \./ci/[a-z]+$`)
+var auditBuildLine = mustCompile(`^(?:[A-Z]+=[^\s;&|<>()$` + "`" + `]+ )*go build -trimpath -o "\$\{RUNNER_TEMP\}/[a-z-]+" \./ci/[a-z]+$`)
 
 // shellWords splits a line on whitespace, quotes and the shell's command and
 // assignment punctuation, so a tool after ;, &, |, a subshell's (, a redirect,
@@ -1308,7 +1308,7 @@ func toolInstall(tool string) auditCommand {
 
 // auditInstallLine matches an install of a file, plain or under sudo, never
 // install -d, which makes a directory.
-var auditInstallLine = regexp.MustCompile(`^(?:sudo\s+)?install\s`)
+var auditInstallLine = mustCompile(`^(?:sudo\s+)?install\s`)
 
 // modelToolRules holds one code line of the model job to its tools' rules
 // (finding M1 of issue #614's review, ADR 0040): no $GITHUB_PATH entry in any
@@ -1402,7 +1402,7 @@ func (a *auditReader) toolInstallLine(num int, trimmed string) {
 }
 
 // auditDockerWord matches a docker command on a line.
-var auditDockerWord = regexp.MustCompile("(?:^|[\\s;&|(`\"'])docker\\s")
+var auditDockerWord = mustCompile("(?:^|[\\s;&|(`\"'])docker\\s")
 
 // auditDockerRefused are the docker subcommands the workflow never runs, read
 // after docker's global flags and its container or image management word
@@ -1421,11 +1421,11 @@ var auditDockerGlobalValue = []string{"--config", "-c", "--context", "-H", "--ho
 // unconfined security profile, an environment file, a cgroup namespace,
 // another network (container:<id> included), a sysctl or another user.
 var (
-	auditSecurityOpt = regexp.MustCompile(`(?:^|\s)--security-opt[ =]"?([^\s"]*)`)
-	auditNetworkOpt  = regexp.MustCompile(`(?:^|\s)--(?:network|net)[ =]"?([^\s"]*)`)
-	auditUserOpt     = regexp.MustCompile(`(?:^|\s)--user[ =]"?([^\s"]*)`)
-	auditShortUser   = regexp.MustCompile(`(?:^|\s)-u[ ]+"?([^\s"]*)`)
-	auditFlagRefused = regexp.MustCompile(`(?:^|\s)(--env-file|--cgroupns|--sysctl)(?:[ =]|$)`)
+	auditSecurityOpt = mustCompile(`(?:^|\s)--security-opt[ =]"?([^\s"]*)`)
+	auditNetworkOpt  = mustCompile(`(?:^|\s)--(?:network|net)[ =]"?([^\s"]*)`)
+	auditUserOpt     = mustCompile(`(?:^|\s)--user[ =]"?([^\s"]*)`)
+	auditShortUser   = mustCompile(`(?:^|\s)-u[ ]+"?([^\s"]*)`)
+	auditFlagRefused = mustCompile(`(?:^|\s)(--env-file|--cgroupns|--sysctl)(?:[ =]|$)`)
 )
 
 // auditContainerRisk matches what no container of the workflow is given, on
@@ -1433,9 +1433,9 @@ var (
 // a device. auditShortVolume is -v, read on a docker command's lines alone,
 // where it is a volume and not some other program's flag.
 var (
-	auditContainerRisk = regexp.MustCompile(`(?:^|[\s;&|("'])(--volume|--volumes-from|--mount|--privileged|--(?:network|net|pid|ipc|userns|uts)[ =]host|--cap-add|--device)(?:$|[\s=;&|)"'])`)
-	auditShortVolume   = regexp.MustCompile(`(?:^|\s)(-v)(?:$|\s)`)
-	auditTmpfsValue    = regexp.MustCompile(`(?:^|\s)--tmpfs[ =](\S+)`)
+	auditContainerRisk = mustCompile(`(?:^|[\s;&|("'])(--volume|--volumes-from|--mount|--privileged|--(?:network|net|pid|ipc|userns|uts)[ =]host|--cap-add|--device)(?:$|[\s=;&|)"'])`)
+	auditShortVolume   = mustCompile(`(?:^|\s)(-v)(?:$|\s)`)
+	auditTmpfsValue    = mustCompile(`(?:^|\s)--tmpfs[ =](\S+)`)
 )
 
 // containerRules refuses, on a line outside the model job, what no container
@@ -1490,7 +1490,7 @@ func (a *auditReader) containerRules(num int, line string, inDocker bool) bool {
 // user and not some other program's flag.
 func (a *auditReader) containerOptions(num int, line, trimmed string, docker bool) {
 	only := []struct {
-		re          *regexp.Regexp
+		re          *guardedRegexp
 		flag, value string
 	}{
 		{auditSecurityOpt, "--security-opt", "no-new-privileges"},
@@ -1500,7 +1500,7 @@ func (a *auditReader) containerOptions(num int, line, trimmed string, docker boo
 
 	if docker {
 		only = append(only, struct {
-			re          *regexp.Regexp
+			re          *guardedRegexp
 			flag, value string
 		}{auditShortUser, "-u", "65534:65534"})
 	}
@@ -1557,13 +1557,13 @@ func dockerRefusedCommands(line string) []string {
 
 // auditCreateAssign matches a variable assigned the ID of a container a
 // docker create makes, with or without a timeout, and what follows create.
-var auditCreateAssign = regexp.MustCompile(`(?:^|[\s;&|])([A-Za-z_][A-Za-z0-9_]*)="\$\((?:timeout \S+ )?docker (?:container )?create( [^\n]*)?`)
+var auditCreateAssign = mustCompile(`(?:^|[\s;&|])([A-Za-z_][A-Za-z0-9_]*)="\$\((?:timeout \S+ )?docker (?:container )?create( [^\n]*)?`)
 
 // auditStart matches a docker start and its arguments.
-var auditStart = regexp.MustCompile("(?:^|[\\s;&|(`\"'])docker (?:container )?start( [^\\n]*)?")
+var auditStart = mustCompile("(?:^|[\\s;&|(`\"'])docker (?:container )?start( [^\\n]*)?")
 
 // auditStartVar matches a variable a docker start names.
-var auditStartVar = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+var auditStartVar = mustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
 
 // containerStarts holds every docker start outside the model job to a
 // container that a docker create made with the four flags (review round D of
@@ -2535,10 +2535,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 // its command to its fi (review round I of PR 5c, L3): its exit recorded, then
 // rc 124 as the check timed out, in not-run.txt and with its limits line, and
 // any other non-zero exit as the check's tool-failed, each on a line of its own.
-func toolOutcome(check string) *regexp.Regexp {
+func toolOutcome(check string) *guardedRegexp {
 	q := regexp.QuoteMeta(check)
 
-	return regexp.MustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
+	return mustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
 		`[ \t]*if \[ "\$\{rc\}" -eq 124 \]; then\n` +
 		`[ \t]+echo "` + q + ` timed-out" >> "\$\{results\}/not-run\.txt"\n` +
 		`[ \t]+echo "` + q + `[^"\n]*" >> "\$\{results\}/limits\.txt"\n` +
@@ -2607,7 +2607,7 @@ func (a *auditReader) releaseBlocks(code, path, check string) {
 
 	els, fi := ifBlock(lines, i)
 
-	limits := regexp.MustCompile(`^[ \t]+echo "` + regexp.QuoteMeta(check) + `: [^"\n]+" >> "\$\{results\}/limits\.txt"$`)
+	limits := mustCompile(`^[ \t]+echo "` + regexp.QuoteMeta(check) + `: [^"\n]+" >> "\$\{results\}/limits\.txt"$`)
 
 	// Since review round K (B1) the else is a limits line alone: the release's
 	// file checks may have run, so an unresolved digest is a part of the check
@@ -2622,20 +2622,20 @@ func (a *auditReader) releaseBlocks(code, path, check string) {
 // auditNotRunLine matches a line that writes to not-run.txt; auditNotRunRecord
 // one in the shape the checks job writes: echo "<check id> <why id>", whole.
 var (
-	auditNotRunLine   = regexp.MustCompile(`>>? "\$\{results\}/not-run\.txt"`)
-	auditNotRunRecord = regexp.MustCompile(`^[ \t]*echo "([a-z0-9-]+) ([^"\s]+)" >> "\$\{results\}/not-run\.txt"$`)
+	auditNotRunLine   = mustCompile(`>>? "\$\{results\}/not-run\.txt"`)
+	auditNotRunRecord = mustCompile(`^[ \t]*echo "([a-z0-9-]+) ([^"\s]+)" >> "\$\{results\}/not-run\.txt"$`)
 	// auditPartExit is a part's exit recorded, the line ran_any=1 follows;
 	// auditCreateExit is a container's create recorded, which no ran_any=1
 	// follows (review round L of PR 5c, K2): a run whose create failed never
 	// started.
-	auditPartExit   = regexp.MustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.exit"$`)
-	auditCreateExit = regexp.MustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.create\.exit"$`)
+	auditPartExit   = mustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.exit"$`)
+	auditCreateExit = mustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.create\.exit"$`)
 	// auditStepEndMessage is a message that may stand between a step-level
 	// not-run record and the exit 0 that ends the step (review round M of PR
 	// 5c, M1): a line of the check's limits or an ::error annotation, never a
 	// finding or any other file; endsStep refuses one with a command
 	// substitution.
-	auditStepEndMessage = regexp.MustCompile(`^[ \t]*echo "(?:::error [^"\n]*"|[^"\n]*" >> "\$\{results\}/limits\.txt")$`)
+	auditStepEndMessage = mustCompile(`^[ \t]*echo "(?:::error [^"\n]*"|[^"\n]*" >> "\$\{results\}/limits\.txt")$`)
 )
 
 // The lines of a failure before any part ran (review round M of PR 5c, M1):
@@ -2693,9 +2693,9 @@ func (a *auditReader) whyIDs(code, path string) {
 // line that names why as a shell word (round M, M2), auditWhyID the one shape
 // such a line may take.
 var (
-	auditWhyDefault = regexp.MustCompile(`^\$\{why:-([^}]*)\}$`)
-	auditWhyWord    = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])why(?:[^A-Za-z0-9_]|$)`)
-	auditWhyID      = regexp.MustCompile(`^[ \t]*why=([a-z0-9-]+)$`)
+	auditWhyDefault = mustCompile(`^\$\{why:-([^}]*)\}$`)
+	auditWhyWord    = mustCompile(`(?:^|[^A-Za-z0-9_])why(?:[^A-Za-z0-9_]|$)`)
+	auditWhyID      = mustCompile(`^[ \t]*why=([a-z0-9-]+)$`)
 )
 
 // whyVariable holds a not-run.txt line whose why is ${why:-<default>} to why
@@ -2755,7 +2755,7 @@ func (a *auditReader) whyVariable(code, path, check, def string) {
 func (a *auditReader) partRecords(code, path, check string) {
 	lines := strings.Split(code, "\n")
 
-	if lineMatching(lines, regexp.MustCompile(`^[ \t]*ran_any=0$`)) < 0 {
+	if lineMatching(lines, mustCompile(`^[ \t]*ran_any=0$`)) < 0 {
 		a.r.fail(`%s sets no ran_any=0, on a line of its own, before its first part: %s has several parts, and is recorded as a check that did not run only when none of them ran, `+
 			`which ran_any counts (PRD #175 milestone 2, ADR 0040)`, path, check)
 
@@ -2968,7 +2968,7 @@ func inRCBranch(lines []string, i int) bool {
 
 // lineMatching returns the index of the first of lines re matches, -1 for
 // none.
-func lineMatching(lines []string, re *regexp.Regexp) int {
+func lineMatching(lines []string, re *guardedRegexp) int {
 	for i, l := range lines {
 		if re.MatchString(l) {
 			return i
@@ -3006,7 +3006,7 @@ func ifBlock(lines []string, i int) (els, fi int) {
 // auditVerification matches the first line of one of row 7's verifications,
 // under its timeout: the checksum check, gh attestation verify, cosign verify
 // and cosign verify-attestation.
-var auditVerification = regexp.MustCompile(`^[ \t]*(?:\(cd "\$\{rel\}" && )?timeout \S+ (sha256sum --check|gh attestation verify|cosign verify-attestation|cosign verify)\s`)
+var auditVerification = mustCompile(`^[ \t]*(?:\(cd "\$\{rel\}" && )?timeout \S+ (sha256sum --check|gh attestation verify|cosign verify-attestation|cosign verify)\s`)
 
 // auditVerificationKinds are row 7's five verifications, each by its first
 // line: every one of them must be there, each with its outcome branch.
@@ -3057,10 +3057,10 @@ func findingCondition(tool string) (cond, why string) {
 // other failure as a limits line, each on a line of its own. A verification is
 // one part of the check, so neither a timeout nor a failure of it is the whole
 // check that did not run (B1).
-func verificationOutcome(check, cond string) *regexp.Regexp {
+func verificationOutcome(check, cond string) *guardedRegexp {
 	q := regexp.QuoteMeta(check)
 
-	return regexp.MustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
+	return mustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
 		`[ \t]*ran_any=1\n` +
 		`[ \t]*if \[ "\$\{rc\}" -eq 124 \]; then\n` +
 		`[ \t]+echo "` + q + `: [^"\n]+" >> "\$\{results\}/limits\.txt"\n` +
@@ -3115,17 +3115,17 @@ func (a *auditReader) verifications(code, path, check string) {
 
 // auditStepTimeout matches one timeout <duration> of a script: whole
 // minutes (m), seconds (s) or a bare number of seconds.
-var auditStepTimeout = regexp.MustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*([0-9]+)([sm]?)(?:\s|$)`)
+var auditStepTimeout = mustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*([0-9]+)([sm]?)(?:\s|$)`)
 
 // auditLoopStart and auditLoopEnd are a while, until or for loop's first and
 // last lines; a loop may be the last command of a pipeline.
 var (
-	auditLoopStart = regexp.MustCompile(`^[ \t]*(?:[^\n]*\|[ \t]*)?(?:while|until|for)\s.*(?:;|\s)do$`)
-	auditLoopEnd   = regexp.MustCompile(`^[ \t]*done(?:\s|;|$)`)
+	auditLoopStart = mustCompile(`^[ \t]*(?:[^\n]*\|[ \t]*)?(?:while|until|for)\s.*(?:;|\s)do$`)
+	auditLoopEnd   = mustCompile(`^[ \t]*done(?:\s|;|$)`)
 	// auditLiteralLoop is a for loop over a list of literal words, which
 	// expands to nothing the release or the API holds: its words are how many
 	// times it runs.
-	auditLiteralLoop = regexp.MustCompile("^[ \\t]*for [A-Za-z_][A-Za-z0-9_]* in ([^;$*?\\[\\](){}\"'`\\\\]+); do$")
+	auditLiteralLoop = mustCompile("^[ \\t]*for [A-Za-z_][A-Za-z0-9_]* in ([^;$*?\\[\\](){}\"'`\\\\]+); do$")
 )
 
 // auditCaseStart and auditCaseEnd are a case statement's first and last
@@ -3133,11 +3133,11 @@ var (
 // shell function's first line, its name in the group (review round J of PR
 // 5c).
 var (
-	auditCaseStart     = regexp.MustCompile(`^[ \t]*case\s.*\sin$`)
-	auditCaseEnd       = regexp.MustCompile(`^[ \t]*esac(?:\s|;|$)`)
-	auditCaseArmEnd    = regexp.MustCompile(`;;[ \t]*$`)
-	auditFunctionStart = regexp.MustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{$`)
-	auditLocalLine     = regexp.MustCompile(`^[ \t]*local\s`)
+	auditCaseStart     = mustCompile(`^[ \t]*case\s.*\sin$`)
+	auditCaseEnd       = mustCompile(`^[ \t]*esac(?:\s|;|$)`)
+	auditCaseArmEnd    = mustCompile(`;;[ \t]*$`)
+	auditFunctionStart = mustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{$`)
+	auditLocalLine     = mustCompile(`^[ \t]*local\s`)
 )
 
 // scriptTimeouts returns the seconds the timeouts of lines add up to, and each
@@ -3476,11 +3476,11 @@ func (a *auditReader) fit(code, path string, minutes int) {
 // fit must follow or refuse; a timeout word may follow a quote (round L, K4 and
 // the auditor's L1), so one inside a quoted sh -c string is seen, and refused.
 var (
-	auditTimeoutWord     = regexp.MustCompile(`(?:^|[\s;&|('"])timeout(?:[ \t]|$)`)
-	auditTimeoutSpelling = regexp.MustCompile(`^ [0-9]+[sm]? \S`)
-	auditLoopWord        = regexp.MustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s`)
-	auditOneLineLoop     = regexp.MustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s.*;\s*do\s+\S`)
-	auditPerArgument     = regexp.MustCompile(`(?:^|[\s;&|(])(?:xargs|find\s[^\n]*-exec(?:dir)?)\s(?:[^\n]*[\s;&|('"])?timeout(?:\s|$)`)
+	auditTimeoutWord     = mustCompile(`(?:^|[\s;&|('"])timeout(?:[ \t]|$)`)
+	auditTimeoutSpelling = mustCompile(`^ [0-9]+[sm]? \S`)
+	auditLoopWord        = mustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s`)
+	auditOneLineLoop     = mustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s.*;\s*do\s+\S`)
+	auditPerArgument     = mustCompile(`(?:^|[\s;&|(])(?:xargs|find\s[^\n]*-exec(?:dir)?)\s(?:[^\n]*[\s;&|('"])?timeout(?:\s|$)`)
 )
 
 // fitShapes refuses, in a step fit holds, what its sum cannot follow (review
@@ -3575,7 +3575,7 @@ func firstWords(s string, n int) []string {
 // auditBounded matches the commands that read the release's files or its
 // image (review round D of PR 5c, A1): each one runs under a timeout of its
 // own and records its exit with || rc=$?.
-var auditBounded = regexp.MustCompile(`(?:^|[\s;&|(])(sha256sum|tar|unzip|docker (?:export|create|cp|commit|image inspect|save)|cosign|gh attestation verify)(?:\s|$)`)
+var auditBounded = mustCompile(`(?:^|[\s;&|(])(sha256sum|tar|unzip|docker (?:export|create|cp|commit|image inspect|save)|cosign|gh attestation verify)(?:\s|$)`)
 
 // bounded holds a step that reads the release or its image (want.check) to
 // what nothing the release holds can make it skip: every command of
@@ -3602,11 +3602,11 @@ func (a *auditReader) bounded(code, path, check string) {
 	// Row 7's download records its why in a variable the step's end writes
 	// (review round L of PR 5c, K1): why=<why> on a line of its own, with the
 	// end's echo "<check> ${why:-<id>}" record, is that why recorded too.
-	whyRecord := regexp.MustCompile(`(?m)^[ \t]*echo "` + regexp.QuoteMeta(check) + ` \$\{why:-[a-z0-9-]+\}" >> "\$\{results\}/not-run\.txt"$`)
+	whyRecord := mustCompile(`(?m)^[ \t]*echo "` + regexp.QuoteMeta(check) + ` \$\{why:-[a-z0-9-]+\}" >> "\$\{results\}/not-run\.txt"$`)
 
 	for _, why := range []string{"tool-failed", "timed-out"} {
 		record := `echo "` + check + ` ` + why + `" >> "${results}/not-run.txt"`
-		set := regexp.MustCompile(`(?m)^[ \t]*why=` + regexp.QuoteMeta(why) + `$`)
+		set := mustCompile(`(?m)^[ \t]*why=` + regexp.QuoteMeta(why) + `$`)
 
 		if !strings.Contains(code, record) && (!set.MatchString(code) || !whyRecord.MatchString(code)) {
 			a.r.fail("%s records no %s %s (%s, or why=%s with the step's end record echo \"%s ${why:-<why id>}\" >> \"${results}/not-run.txt\"): "+
@@ -3619,19 +3619,19 @@ func (a *auditReader) bounded(code, path, check string) {
 // word; auditGoToolRun matches one the go command runs (go run <path>/<tool>,
 // go tool <tool>), by the tool's last path element (round F of PR 5c).
 var (
-	auditToolRun   = regexp.MustCompile(`(?:^|[\s;&|(])(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign|gh attestation verify|go test)(?:\s|$)`)
-	auditGoToolRun = regexp.MustCompile(`(?:^|[\s;&|(])go\s+(?:-C\s+\S+\s+)?(?:run|tool)\s+(?:-\S+\s+)*(?:\S*/)?(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign)(?:\s|$)`)
+	auditToolRun   = mustCompile(`(?:^|[\s;&|(])(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign|gh attestation verify|go test)(?:\s|$)`)
+	auditGoToolRun = mustCompile(`(?:^|[\s;&|(])go\s+(?:-C\s+\S+\s+)?(?:run|tool)\s+(?:-\S+\s+)*(?:\S*/)?(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign)(?:\s|$)`)
 	// auditToolTimeout is the timeout a tool run is under: whole minutes or
 	// seconds.
-	auditToolTimeout = regexp.MustCompile(`(?:^|[\s;&|(])timeout [0-9]+[ms] `)
+	auditToolTimeout = mustCompile(`(?:^|[\s;&|(])timeout [0-9]+[ms] `)
 	// auditMessageLine is a line that only echoes a quoted text, to the log or
 	// to a quoted file: a tool it names is no run of it.
-	auditMessageLine = regexp.MustCompile(`^[ \t]*echo "[^"\n]*"(?: >>? "[^"\n]*")?$`)
+	auditMessageLine = mustCompile(`^[ \t]*echo "[^"\n]*"(?: >>? "[^"\n]*")?$`)
 	// auditContainerTest is the go test a container's sh -c runs (row 14), and
 	// auditBoundedStart the docker start that bounds it: timeout and rc=$? are
 	// that line's, not the container's script's.
-	auditContainerTest = regexp.MustCompile(`docker create [^\n]*\ssh -c '[^'\n]*$`)
-	auditBoundedStart  = regexp.MustCompile(`(?m)^[ \t]*timeout [0-9]+[ms] docker start [^\n]* \|\| rc=\$\?$`)
+	auditContainerTest = mustCompile(`docker create [^\n]*\ssh -c '[^'\n]*$`)
+	auditBoundedStart  = mustCompile(`(?m)^[ \t]*timeout [0-9]+[ms] docker start [^\n]* \|\| rc=\$\?$`)
 )
 
 // toolRuns holds every tool run of a checks step to a timeout of its own and
@@ -3649,7 +3649,7 @@ func (a *auditReader) toolRuns(code, path string) {
 
 		seen := map[int]bool{}
 
-		for _, re := range []*regexp.Regexp{auditGoToolRun, auditToolRun} {
+		for _, re := range []*guardedRegexp{auditGoToolRun, auditToolRun} {
 			for _, m := range re.FindAllStringSubmatchIndex(line, -1) {
 				if seen[m[2]] {
 					continue
@@ -3690,7 +3690,7 @@ func (a *auditReader) toolRun(code, path, line, tool string, pos int) {
 
 // auditDockerTimeout is the timeout right before a docker command: whole
 // minutes, seconds or a bare number of seconds.
-var auditDockerTimeout = regexp.MustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*[0-9]+[sm]? $`)
+var auditDockerTimeout = mustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*[0-9]+[sm]? $`)
 
 // dockerRuns holds every docker command of a checks step to a timeout of its
 // own and its exit handled (review round I of PR 5c, L1): timeout <N> right
@@ -3774,7 +3774,7 @@ func logicalLines(code string) []string {
 
 // auditBudget matches a loop's budget: the seconds since the step began,
 // against a number.
-var auditBudget = regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\{SECONDS\}" -ge ([0-9]+) \]; then$`)
+var auditBudget = mustCompile(`(?m)^[ \t]*if \[ "\$\{SECONDS\}" -ge ([0-9]+) \]; then$`)
 
 // budget holds a step's loop to a budget below the step's own timeout
 // (review round D of PR 5c, A3): the loop, not the step's timeout, ends it,
@@ -3799,7 +3799,7 @@ func (a *auditReader) budget(code, path, check string, minutes int) {
 
 // auditChecksumGuard matches one download's checksum guard, whole: the pin
 // compared by sha256sum under an if !, then its refusalBranch.
-var auditChecksumGuard = regexp.MustCompile(`(?m)^[ \t]*if ! echo "\$\{[A-Z0-9_]+_SHA256\}  \$\{[A-Za-z_]+\}/[A-Za-z0-9._-]+" \| sha256sum --check --strict -` + refusalBranch)
+var auditChecksumGuard = mustCompile(`(?m)^[ \t]*if ! echo "\$\{[A-Z0-9_]+_SHA256\}  \$\{[A-Za-z_]+\}/[A-Za-z0-9._-]+" \| sha256sum --check --strict -` + refusalBranch)
 
 // checksumGuards holds every checksum check of a download step to a guard
 // (round C of PR 5c, PRD #175 "A failed run is visible"): bare, the step
@@ -3906,7 +3906,7 @@ func (a *auditReader) pins() {
 }
 
 // auditPinCopy matches a version or SHA-256 pin of any env: block.
-var auditPinCopy = regexp.MustCompile(`^\s+([A-Z0-9_]+_(?:VERSION|SHA256)):\s*(\S.*)$`)
+var auditPinCopy = mustCompile(`^\s+([A-Z0-9_]+_(?:VERSION|SHA256)):\s*(\S.*)$`)
 
 // pinCopies holds every copy of a version or SHA-256 pin to the first one's
 // value: Renovate moves every copy together, so copies that differ are a hand
