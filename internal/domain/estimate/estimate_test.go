@@ -3277,6 +3277,61 @@ func TestForBilledCount(t *testing.T) {
 			},
 		},
 		{
+			// No tier runs eight nodes, and both tiers run the same maximum of
+			// six: the largest Max settles nothing, so the cheaper bill wins (6 ×
+			// 70.00 against 6 × 73.2433). Comparing monthly prices alone would
+			// pick the same plan here; the case pins that the bill, not the
+			// offering's name or the plan order, decides between equal maxima.
+			name:     "a count no tier runs bills the cheaper of two tiers that run as many",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(8)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache Cluster", catalog.NodeCount{Min: 3, Max: 6},
+					cachePlan("CACHE-XS", 4, 8, 732433)),
+				countedCacheOffering("Example Cache Value", catalog.NodeCount{Min: 2, Max: 6},
+					cachePlan("CACHE-XS", 4, 8, 700000)),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Cache Value",
+				// 6 nodes, the shared maximum, at 70.00 a node.
+				Plan:         pricedPlan("CACHE-XS", 4, 8000, 0, 700000),
+				Monthly:      estimate.FromAmount(4200000),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(4200000)},
+				HoursAssumed: true,
+				BilledCount:  6,
+				NodeCount:    catalog.NodeCount{Min: 2, Max: 6},
+			},
+		},
+		{
+			// Two tiers run the same maximum and bill the same amount for it, so
+			// neither the largest Max nor the bill decides: the plan order does —
+			// fewer vCPUs unless the category is matched on memory alone, which
+			// cache.redis is, then less memory, then plan name, then offering name
+			// (ADR 0027, ADR 0046). The memory is equal here, so the plan name
+			// decides, and CACHE-A wins although its offering sorts second.
+			name:     "a count no tier runs is billed on the first plan of the plan order when the bills tie",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(8)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache Alpha", catalog.NodeCount{Min: 3, Max: 6},
+					cachePlan("CACHE-Z", 4, 8, 732433)),
+				countedCacheOffering("Example Cache Beta", catalog.NodeCount{Min: 3, Max: 6},
+					cachePlan("CACHE-A", 4, 8, 732433)),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Cache Beta",
+				// 6 nodes at 73.2433 a node, whichever tier is chosen.
+				Plan:         pricedPlan("CACHE-A", 4, 8000, 0, 732433),
+				Monthly:      estimate.FromAmount(4394598),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(4394598)},
+				HoursAssumed: true,
+				BilledCount:  6,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 6},
+			},
+		},
+		{
 			// The plan is chosen by its price × the billed count, not by its
 			// monthly price: the dearer plan of the tier that bills two nodes
 			// costs 120.00 against the cheaper plan's 3 × 50.00.

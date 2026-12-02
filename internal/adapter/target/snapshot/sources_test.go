@@ -706,6 +706,25 @@ func inventedCountedSources(cache, files []string) string {
 	return strings.Join(append(lines, licencesHeading, "", "MIT."), "\n")
 }
 
+// fixedCountDocument returns sourcesCountedDocument with the cache billing
+// exactly two nodes instead of two to three: a fixed count, whose one bound is
+// all a section can cite or lack.
+func fixedCountDocument(t *testing.T) string {
+	t.Helper()
+
+	const (
+		counted = `"nodeCount": { "min": 2, "max": 3 }`
+		fixed   = `"nodeCount": { "min": 2, "max": 2 }`
+	)
+
+	if !strings.Contains(sourcesCountedDocument, counted) {
+		t.Fatalf("the invented counted document does not spell %s, so the test cannot fix its count",
+			text.Quote(counted))
+	}
+
+	return strings.Replace(sourcesCountedDocument, counted, fixed, 1)
+}
+
 // TestBillingFactCitations pins the two billing facts ADR 0055 adds to the
 // code-span rule: an offering's nodeCount is cited in its section as each of its
 // bounds, and its minimumStorageGiB as the fewest GiB it bills, as a plan's cap is
@@ -720,9 +739,12 @@ func TestBillingFactCitations(t *testing.T) {
 	}
 
 	tests := []struct {
-		name  string
-		cache []string
-		files []string
+		name string
+		// document is the snapshot the case cites in its SOURCES.md, and "" for
+		// the counted document every case but the fixed-count ones uses.
+		document string
+		cache    []string
+		files    []string
 		// want holds what one violation must say, one entry per violation the
 		// rule must report. An empty list pins that the sections cite what they
 		// must.
@@ -745,6 +767,23 @@ func TestBillingFactCitations(t *testing.T) {
 		{
 			// A fixed count has one bound, so a section that cites it once is
 			// enough, and one bound is all it can lack.
+			name:     "a fixed count cited once is cited enough",
+			document: fixedCountDocument(t),
+			cache:    []string{"CACHE-M", "8.00", "2"},
+			files:    []string{"0.15", "250"},
+		},
+		{
+			// The count is one number, so a section without it lacks one citation,
+			// not two: both bounds are the same span.
+			name:     "a fixed count with no code span",
+			document: fixedCountDocument(t),
+			cache:    []string{"CACHE-M", "8.00"},
+			files:    []string{"0.15", "250"},
+			want: []string{
+				`offering "Example Cache": node count "2" has no code span in its section`,
+			},
+		},
+		{
 			name:  "minimum billed size with no code span",
 			cache: []string{"CACHE-M", "8.00", "2", "3"},
 			files: []string{"0.15"},
@@ -758,7 +797,19 @@ func TestBillingFactCitations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := citationViolations(document, inventedCountedSources(tc.cache, tc.files))
+			cited := snapshot.Document{}
+			if tc.document == "" {
+				cited = document
+			} else {
+				parsed, err := snapshot.Parse([]byte(tc.document))
+				if err != nil {
+					t.Fatalf("Parse() of the case's document returned unexpected error: %v", err)
+				}
+
+				cited = parsed
+			}
+
+			got := citationViolations(cited, inventedCountedSources(tc.cache, tc.files))
 
 			if len(got) != len(tc.want) {
 				t.Fatalf("citationViolations() returned %d violations %q, want %d",

@@ -983,10 +983,21 @@ var (
 
 	// wholeFieldsV3 hold the whole-number quantities only the version 3 schemas
 	// declare: the count and the size an estimate was billed at (ADR 0055). The
-	// frozen version 2 files write neither, so the rule cannot require them there.
+	// frozen version 1 and version 2 files write neither, so the rule cannot
+	// require them there. Every other file, version 3 and any later version, is
+	// held to them, so a new version is checked by default and only an explicit
+	// addition to frozenBeforeV3 leaves it out.
 	wholeFieldsV3 = []string{
 		"/$defs/resourceEstimate/properties/billedCount",      // the nodes the plan was priced at
 		"/$defs/resourceEstimate/properties/billedStorageGiB", // the GiB the storage was priced at
+	}
+
+	// frozenBeforeV3 are the schema files written before version 3, whose bytes are
+	// frozen (TestFrozenSchemaFilesAreUnchanged): the version 3 keys cannot be
+	// required of a file whose bytes may not change.
+	frozenBeforeV3 = []string{
+		"assessment-v1.schema.json", "assessment-v2.schema.json",
+		"comparison-v1.schema.json", "comparison-v2.schema.json",
 	}
 
 	// countAndIdentifierFields hold a count or an identifier, not a quantity: an
@@ -1055,8 +1066,8 @@ func TestSchemaQuantitiesStateTheQuantityRule(t *testing.T) {
 		}
 
 		// The version 3 files state the count and the size an estimate was billed
-		// at; the frozen version 2 files do not (ADR 0055).
-		if strings.HasSuffix(schemaFile, "-v3.schema.json") {
+		// at; the frozen version 1 and version 2 files do not (ADR 0055).
+		if !slices.Contains(frozenBeforeV3, schemaFile) {
 			for _, pointer := range wholeFieldsV3 {
 				tests = append(tests, quantityField{
 					name:       label + " " + fieldName(pointer),
