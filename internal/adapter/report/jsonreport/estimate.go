@@ -255,15 +255,16 @@ func newPlan(e *estimate.Estimate) *plan {
 }
 
 // estimateOffering returns the offering v's estimate is on when it is not v's
-// best offering, for an estimate that names a plan (estimated, or no plan large
-// enough), and "" otherwise (ADR 0055).
+// best offering, whenever the document writes the estimate's plan (estimated,
+// no price, no storage price, or no plan large enough), and "" otherwise
+// (ADR 0055).
 func estimateOffering(v assessment.Verdict) string {
 	e := v.Estimate
-	if e == nil || (!e.Estimated && e.Reason != estimate.NoPlanLargeEnough) {
+	if newPlan(e) == nil {
 		return ""
 	}
 
-	if e.Offering == v.BestOffering {
+	if e.Offering == "" || e.Offering == v.BestOffering {
 		return ""
 	}
 

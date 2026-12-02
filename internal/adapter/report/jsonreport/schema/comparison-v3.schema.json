@@ -466,7 +466,7 @@
         },
         "offering": {
           "type": "string",
-          "description": "The offering the estimate is on, when it is not the resource's bestOffering: since ADR 0055 the plan may come from an offering tied with the best one, which sells the plan the estimate prices, and the largest plan of a resource that no plan is large enough for may come from one too. Absent when the estimate is on the best offering, so a reader takes the best offering as the estimate's. A consumer must accept a name it does not know.",
+          "description": "The offering the estimate is on, when it is not the resource's bestOffering: since ADR 0055 the plan may come from an offering tied with the best one, which sells the plan the estimate names. Present whenever the resource carries the estimate's plan (estimated, no-price, no-storage-price, or the largest plan for no-plan-large-enough) and that plan's offering is not the bestOffering. Absent when the estimate is on the best offering, so a reader takes the best offering as the estimate's. A consumer must accept a name it does not know.",
           "pattern": "^.+$"
         },
         "storageNotIncluded": {
