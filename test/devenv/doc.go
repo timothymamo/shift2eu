@@ -69,14 +69,39 @@
 // command or a comment after it, an opener continued on a backslash, a
 // C-style for - rather than count one pass of it (issue #814). A run: key,
 // quoted or not, opens the script whatever follows it on its line (a block
-// indicator, an anchor, a tag, a comment or a command). A curl or a timeout
-// command deeper than any other key but env: and with: is reported as one the
-// scan cannot place. The scan's limits, each failing closed where it can: it
-// reads each script line alone, blanking quoted text and cutting a trailing
-// comment, so a string, a $( ) or a heredoc that spans lines is read line by
-// line; it takes a for, while, until, do or done after any whitespace as a
-// command, so a word such as "wait for it" in an unquoted echo is reported as
-// a loop; and it counts only loops written "for ...; do" on one line.
+// indicator, an anchor, a tag, a comment or a command). Wherever the scan is
+// unsure it counts more passes or reports, never fewer (issue #814):
+//
+//   - A loop's for, while or until and its do are read off the raw line, so
+//     one inside a string (bash -c "for ...") or after a ${#..}, a $'..\'..'
+//     or a string the previous line opened is still seen. They are read at a
+//     command start: the line's first word, or a word after a ;, &, |, (, ),
+//     backtick or quote, after a { written as a word of its own, or after a
+//     then, else, do, time or ! that itself starts a command.
+//   - A done closes a loop only when read outside strings and comments, at a
+//     stricter command start: first on its line, or after a ;, &, |, ( or
+//     backtick, a { word, or a then, else, do, time or ! (no ")" or quote).
+//     "echo done" closes nothing, and inside case ... esac neither does a
+//     "done)" pattern.
+//   - A heredoc's body (<<WORD, <<-WORD, <<'WORD', <<"WORD") up to its
+//     terminator line is data; a heredoc a script never ends is reported.
+//   - Only a literal block (run: |, |- or |+) is read line by line. A curl or
+//     a timeout command in a run: value YAML folds into one line - a command
+//     on the key's line with deeper lines under it, a folded >, a quoted value
+//     spanning lines - is counted and reported as one the scan cannot place; a
+//     one-line run: in YAML quotes is read without them.
+//   - A curl or a timeout command on any other line of a job that is no
+//     script line - a key's line, a step written as a flow mapping, a block
+//     under another key - is reported as one the scan cannot place, except
+//     under an env: (a value no shell runs) and a timeout under a with:.
+//   - A timeout-minutes key is read quoted or not.
+//
+// What it still reads more than a shell does: a loop's opener word in a string
+// at a command start ("echo 'a; for b'") is reported as a loop, and
+// "for f in $(a; b); do" as one with no "; do" to pair. What it does not read
+// at all, out of scope: an eval of a variable, a repeat that xargs or another
+// program makes, and a loop hidden in a variable or a function defined
+// elsewhere. It counts only loops written "for ...; do" on one line.
 // Nothing here runs a shell or a curl, and nothing of it reaches the network.
 // TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
