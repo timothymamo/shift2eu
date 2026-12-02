@@ -1808,7 +1808,7 @@ func transcriptCases() []judgeCase {
 }
 
 // duplicateInputKeyCases pin the one object of a transcript the judgement read
-// with the folding decoder: a tool_use's input (issue #616, auditor L-b). The
+// with the folding decoder: a tool_use's input (issue #599, auditor L-b). The
 // input's keys are the plan's and the model's, and encoding/json reads the
 // object into a map, where a key named twice exactly keeps its last value - so
 // a call could pass for the plan's call, and for one that keeps the sandbox on,

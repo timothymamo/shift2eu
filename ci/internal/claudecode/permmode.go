@@ -57,9 +57,10 @@ var knownPermissionModes = []string{"default", "acceptEdits", "plan", "dontAsk",
 // way. It refuses, at the line that decides it: an init element whose
 // permissionMode is not exactly the expected one, a second init element, an
 // element that names type, subtype or permissionMode twice or in another case
-// (ReportKeyFolded, wherever the element stands), and an element other than a system one before any init element - the
-// session's turn has started under a mode nobody reported. A line that is not
-// a JSON object is skipped: it is no element, and no tool call.
+// (ReportKeyFolded, wherever the element stands), and an element other than a
+// system one before any init element - the session's turn has started under a
+// mode nobody reported. A line that is not a JSON object is skipped: it is no
+// element, and no tool call.
 type ModeCheck struct {
 	expected string
 	seenInit bool
@@ -123,22 +124,34 @@ func (m *ModeCheck) Cut() bool {
 // stdout: a line longer than the launcher's cap on a line (maxCLIStdout, its
 // newline not counted) is Cut, any other read by Line. It reports whether the
 // session is refused. The audit's judgement reads the preflight's transcript
-// through it, so both cut the same lines (issue #616).
+// through it, so both cut the same lines (issue #616): the cap is overCap's
+// and the choice between Cut and Line is read's, which the launcher's
+// resultStream.endLine shares (issue #813, item 4).
 func (m *ModeCheck) Stream(stream []byte) bool {
 	for line := range bytes.Lines(stream) {
-		var refused bool
-		if len(bytes.TrimSuffix(line, []byte("\n"))) > maxCLIStdout {
-			refused = m.Cut()
-		} else {
-			refused = m.Line(line)
-		}
-
-		if refused {
+		if m.read(line, overCap(len(bytes.TrimSuffix(line, []byte("\n"))))) {
 			return true
 		}
 	}
 
 	return m.refused != ""
+}
+
+// read reads one line of the stream the way both the launcher and Stream do:
+// Cut when the line ran past the launcher's cap, Line otherwise. It reports
+// whether the session is refused.
+func (m *ModeCheck) read(line []byte, cut bool) bool {
+	if cut {
+		return m.Cut()
+	}
+
+	return m.Line(line)
+}
+
+// overCap reports whether a line of n bytes, its newline not counted, is
+// longer than the launcher's cap on a line, maxCLIStdout.
+func overCap(n int) bool {
+	return n > maxCLIStdout
 }
 
 // Err returns the refusal once the stream has ended: nil when the init element
