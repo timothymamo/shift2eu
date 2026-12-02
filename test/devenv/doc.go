@@ -90,7 +90,9 @@
 //     is read, up to its terminator line: the word alone, past the literal
 //     block's own indentation and, for <<-, the line's leading tabs, so an
 //     indented "  EOF" ends no <<EOF. A << inside arithmetic, $(( ... )) or
-//     (( ... )) on one line, is a shift and opens none. A heredoc a script
+//     (( ... )) whose )) closes it on the same line, is a shift and opens
+//     none; a (( no )) closes on its line is read as nested subshells, as
+//     bash reads it, and its << opens a heredoc. A heredoc a script
 //     never ends is reported.
 //   - Only a literal block (run: |, |-, |+, or nothing but a comment on its
 //     key's line) is read line by line. A curl or

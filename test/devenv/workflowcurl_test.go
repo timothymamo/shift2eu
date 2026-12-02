@@ -683,12 +683,36 @@ func workflowStrictCommandStart(text string, at int, separators string) bool {
 	return false
 }
 
+// workflowArithmeticCloses reports whether the code after a (( holds the )) that closes it, past the brackets
+// opened and closed inside: a ) that closes no bracket of its own and no )) means bash reads the (( as two
+// subshells.
+func workflowArithmeticCloses(after string) bool {
+	depth := 0
+
+	for at := 0; at < len(after); at++ {
+		switch {
+		case after[at] == '(':
+			depth++
+		case after[at] != ')':
+		case depth > 0:
+			depth--
+		case at+1 < len(after) && after[at+1] == ')':
+			return true
+		default:
+			return false
+		}
+	}
+
+	return false
+}
+
 // workflowHeredocWords returns the heredocs a script line opens, in the order it writes them: a << outside a
 // string, a comment (read on the line's code) and arithmetic ($(( ... )) or (( ... )), whose << is a shift), not a
 // <<< here-string, followed by an optional -, then the word, bare or in quotes (read on the raw line, without its
-// backslashes). A bare word must start with a letter or an underscore. Arithmetic is read on the line alone: one
-// that spans lines opens a heredoc at a << on its later lines, whose missing terminator the scan reports when the
-// script ends (issue #814).
+// backslashes). A bare word must start with a letter or an underscore. Arithmetic is read on the line alone: only a
+// (( whose )) closes it on the same line is arithmetic, as bash reads a (( no )) closes as nested subshells, whose
+// << opens a heredoc. One that spans lines therefore opens a heredoc at its <<, whose missing terminator the scan
+// reports when the script ends (issue #814).
 func workflowHeredocWords(raw, code string) []workflowHeredoc {
 	var (
 		heredocs   []workflowHeredoc
@@ -697,7 +721,7 @@ func workflowHeredocWords(raw, code string) []workflowHeredoc {
 
 	for at := 0; at+1 < len(code); at++ {
 		switch {
-		case code[at] == '(' && code[at+1] == '(':
+		case code[at] == '(' && code[at+1] == '(' && workflowArithmeticCloses(code[at+2:]):
 			arithmetic = append(arithmetic, 0)
 			at++
 
