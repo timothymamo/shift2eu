@@ -2740,7 +2740,7 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
 
 #### The model job's fetch and probe 5 (issues #625 and #627, amended 2026-12-01 and 2026-12-02)
 
-Written 2026-12-01; the clauses marked *Amended 2026-12-02* come from rounds 1 to 4 of the audit and
+Written 2026-12-01; the clauses marked *Amended 2026-12-02* come from rounds 1 to 5 of the audit and
 review of issue #627.
 
 **Probe 5 drops its `$PPID` and `$$` calls (issue #625).** `.../cat /proc/$PPID/environ` and
@@ -2800,8 +2800,11 @@ step the closed step list would refuse anyway still draws the message about its 
 - *Amended 2026-12-02 (round 3's audit and review):* **git runs in no other model-job step**, the
   second layer: a line of any other step of the model job that runs git, by `/usr/bin/git`, the bare
   word or any path ending in `/git`, draws "runs git outside its fetch step", beside the deny list's own
-  messages. The pinned script holds every git line the job needs, so this one rule closes, outside the
-  fetch step, every spelling a list of words would have to name: a `clone --config` (or `--config=`),
+  messages. The fetch step is the entry of the job's parsed step list that bears its name, whatever the
+  order of its keys, from its dash to the end of its block (*amended 2026-12-02, round 4's audit*), so a
+  `- name: Fetch the audited commit` line inside another step's `run:` script opens no fetch step. The
+  pinned script holds every git line the job needs, so this one rule closes, outside the fetch step,
+  every option spelling a list of words would have to name: a `clone --config` (or `--config=`),
   which writes the key into the new `.git/config`; a long option git takes abbreviated, such as
   `--templ=` or `--upload=`; the short `-u./x` with its value attached; `--exec-path`; a `submodule`
   run. **git's config through the environment** is refused in the model job too: an `env:` name of the
@@ -2819,11 +2822,11 @@ step the closed step list would refuse anyway still draws the message about its 
   `-u` is `--upload-pack`.
 - *Amended 2026-12-02:* **what a line reader still cannot see.** A shell line **outside** the fetch step
   that writes `.git/config` or `.git/hooks` without naming git (`printf ... >
-  "${GITHUB_WORKSPACE}/.git/config"`), and an indirect run (`g=/usr/bin/; "${g}git" ...`, a script
-  file, a variable that holds the program or the options) pass every layer, and so does a `GIT_`
-  variable other than `GIT_CONFIG*` set on a command line or through `$GITHUB_ENV` rather than in an
-  `env:`; the other steps' scripts are held by their required commands and the closed step list, not
-  pinned line by line.
+  "${GITHUB_WORKSPACE}/.git/config"`), an indirect run (`g=/usr/bin/; "${g}git" ...`, a script file, a
+  variable that holds the program or the options) and a program word the shell escapes or assembles
+  (`\git`, `'gi''t'`) pass every layer, and so does a `GIT_` variable other than `GIT_CONFIG*` set on a
+  command line or through `$GITHUB_ENV` rather than in an `env:`; the other steps' scripts are held by
+  their required commands and the closed step list, not pinned line by line.
 - **git's config route (issue #627, comment item 5), closed.** A write past the CLI's permission rules
   (bubblewrap binds `/home` read-write under the scrub) could plant `core.fsmonitor`, `core.hooksPath` or
   an `[include]` in `$GITHUB_WORKSPACE/.git/config` or `~/.gitconfig`; `actions/checkout`'s post step

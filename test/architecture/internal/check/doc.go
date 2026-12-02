@@ -170,11 +170,11 @@
 // of the lines that name /srv/audit/tools (issue #627); the fetch step's script
 // is pinned exactly (set -euo pipefail and its three /usr/bin/git lines), git
 // runs in no other step of the model job, and no env: name of that job or of
-// its steps starts with GIT_. Its patterns are compiled
-// by mustCompile, guarded by the longest literal every match holds
-// (requiredLiteral, read from the parsed pattern), so a line or script that
-// lacks it is passed over without running the regexp: the same answers,
-// several times faster under the race detector (issue #799).
+// its steps starts with GIT_. Its patterns are compiled by mustCompile, guarded
+// by the longest literal every match holds (requiredLiteral, read from the
+// parsed pattern), so a line or script that lacks it is passed over without
+// running the regexp: the same answers, several times faster under the race
+// detector (issue #799).
 //
 // ReleasePleaseWorkflow and ReleasePleaseConfig hold the workflow that
 // proposes the next release, .github/workflows/release-please.yml, and the

@@ -1568,7 +1568,7 @@ var auditGitConfigRoutes = []struct {
 	re   *guardedRegexp
 	what string
 }{
-	{mustCompile(`(?:^|\s)-c(?:\s|["']|$)`), "a config override (-c)"},
+	{mustCompile(`\s-c(?:\s|["']|$)`), "a config override (-c)"},
 	{mustCompile(`--config-env`), "a config read from an environment variable (--config-env)"},
 	{mustCompile(`--template`), "a template directory (--template)"},
 	{mustCompile(` config `), "the config subcommand"},
@@ -1869,45 +1869,63 @@ func (a *auditReader) jobLines(key string) map[int]bool {
 	return lines
 }
 
-// stepLines returns the line numbers of the job key's step named name: from
-// its "- name:" line to the next line, comments and blank lines aside, that
-// is indented no deeper than its dash. A step whose name is not its first key
-// is not found, so its lines are no step's, and a rule that admits only that
-// step's lines refuses them.
+// stepLines returns the line numbers of the job key's step named name, bounded
+// by the parsed step list (round 4's audit of issues #625 and #627): the entry
+// of jobs.<key>.steps whose name: key, in any position among its keys, is
+// name, from its dash line to the last line of its block. A "- name:" line
+// inside another step's run: literal block is that step's line, not an entry
+// of the list, so it opens no step. It fails closed: when the document, the
+// job's steps or the entry cannot be read, or when no entry or more than one
+// bears name, it returns no line, and a rule that admits only that step's
+// lines refuses them all.
 func (a *auditReader) stepLines(key, name string) map[int]bool {
-	job := a.jobLines(key)
 	lines := map[int]bool{}
-	dash := -1
 
-	for i, line := range a.r.raw {
-		num := i + 1
-		if !job[num] {
-			dash = -1
+	all, err := yamlread.SplitLines([]byte(strings.Join(a.r.raw, "\n")))
+	if err != nil {
+		return lines
+	}
 
+	block, err := yamlread.Walk(all, "jobs", key, "steps")
+	if err != nil {
+		return lines
+	}
+
+	items, err := yamlread.Sequence(block)
+	if err != nil {
+		return lines
+	}
+
+	var found []yamlread.Item
+
+	for _, it := range items {
+		entries, err := yamlread.Mapping(it.Lines)
+		if err != nil {
 			continue
 		}
 
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
+		for _, e := range entries {
+			if e.Key != "name" {
+				continue
+			}
 
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		if dash >= 0 && indent <= dash {
-			dash = -1
-		}
-
-		if item, isItem := strings.CutPrefix(trimmed, "- "); dash < 0 && isItem {
-			if k, v, ok := yamlread.KeyValue(item); ok && k == "name" {
-				if value, err := yamlread.Scalar(v); err == nil && value == name {
-					dash = indent
-				}
+			if value, err := yamlread.Single(e); err == nil && value == name {
+				found = append(found, it)
 			}
 		}
+	}
 
-		if dash >= 0 {
-			lines[num] = true
-		}
+	if len(found) != 1 {
+		return lines
+	}
+
+	last := found[0].Num
+	for _, l := range found[0].Lines {
+		last = max(last, l.Num)
+	}
+
+	for num := found[0].Num; num <= last; num++ {
+		lines[num] = true
 	}
 
 	return lines
