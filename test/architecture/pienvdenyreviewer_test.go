@@ -955,6 +955,16 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh discussion edit 1",
 		"gh event subscription create x",
 		"gh event subscription delete x",
+		// A name the reviewer's own shell then runs a write under (the reviewer's round 6 finding on issue #815): the
+		// list reads the words of a command, so `alias g=git; g push` and `hash -p /usr/bin/git g; g push` are a push
+		// spelled with a word no pattern names, and `alias g='git push'; g` is the push written inside the alias's own
+		// body. `builtin alias` and `\alias` are the same definition behind bash's bypass and escape, so a `-p` hash
+		// entry, an `=` alias definition and the writes behind them are refused together with them.
+		"alias g=git; g push",
+		"alias g='git push'; g",
+		"hash -p /usr/bin/git g; g push",
+		"builtin alias g=git",
+		`\alias g=git`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1219,6 +1229,14 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"git remote get-url origin",
 		"git reflog show",
 		"git refs verify",
+		// The shell's own name tables, read rather than written (the reviewer's round 6 finding on issue #815): a bare
+		// `alias` and `hash` print what is defined, and `type git` and `command -v git` name the program a word runs,
+		// so the rows that refuse a definition and a `-p` entry have to leave every one of them alone - a review names
+		// the program behind a word it is told to run, and none of these four defines anything.
+		"alias",
+		"hash",
+		"type git",
+		"command -v git",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
