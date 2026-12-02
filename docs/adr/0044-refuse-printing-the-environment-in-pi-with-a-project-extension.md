@@ -1180,7 +1180,10 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     cannot tell a path inside the worktree from one outside it (the worktree's path is the task's, a relative
     path depends on the shell's directory);
   - a program the reviewer writes and runs (a script, a Go test, a `-c core.pager=<file>`): the list reads the
-    command, not what the program does;
+    command, not what the program does. git settings that name a program belong here too: `core.pager`,
+    `core.fsmonitor`, `core.sshCommand` and their like, set by `-c` or read from a repository's own config
+    through `git -C <dir>` or `GIT_DIR=`, run a program the reviewer could have written on its next git read;
+    the list refuses an alias and an included file, not every setting that names a program;
   - spellings built at run time: `eval`, `bash -c` with joined strings, `a=gi; ${a}t push`,
     `printf … | sh`. The pieces are words no pattern can join, and the joins are endless.
 
@@ -1202,7 +1205,48 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
   tab (`Bash(*systemctl*\t<verb>*)` for the user manager's verbs, and `preset\t`) are gone: Claude Code
   reads every tab in a rule and in the command as one space, so each refused nothing its sibling did not
   (`TestProjectClaudeSettingsDenyNoTabDuplicate`).
-- **Measured at the limit.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`, both
+- **The auditor's second round** (rows in `pienvdenyreviewer_test.go` and `pienvdeny_test.go`). The reviewer's
+  list adds:
+  - *`.git`'s object writers.* The verbs add `mktree`, `mktag`, `unpack-objects`, `index-pack`, `pack-objects`,
+    `prune-packed` and `merge-tree`, every form of it: since git 2.38 `git merge-tree a b` writes its result
+    tree by default, so `--write-tree` is no mark of the write (`--trivial-merge` is refused with it, an
+    accepted false refusal). `git rerere` is refused bare (it records resolutions) and with `forget`, `clear`
+    or `gc`; `git fsck` is refused when `--lost-found` follows it in its segment. `git fsck`,
+    `git rerere status`, `diff` and `remaining`, `git merge-base` and `git hash-object --stdin` stay allowed.
+  - *Working-tree writers.* The verbs add `clone`, `init` and `unpack-file`, and gh's groups add
+    `attestation`, whose `download` writes as `gh run download` does. `git clone`, `git init` and
+    `gh attestation download` are refused wherever they would write (outside the worktree too): accepted false
+    refusals, as `gh repo clone` is.
+  - *A brace expansion in git's verb.* The quoted-word pattern also refuses a git verb word holding a brace
+    expansion (`{` followed by `,` or `..` in the same word): `git {push,}` is `git push` to bash.
+  - *git's configuration from the home directory.* The environment pattern adds `HOME` and
+    `XDG_CONFIG_HOME` beside `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`, each with `=` or `+=`, anywhere in
+    the command, an `export` and a quoted assignment too: git reads `~/.gitconfig` and
+    `$XDG_CONFIG_HOME/git/config`, so a home the reviewer points elsewhere defines the alias its next
+    `git log` runs. Every `HOME=` and `XDG_CONFIG_HOME=` is refused for the reviewer, an accepted false refusal.
+  - *A path after an expansion stays a command word.* The command-position pattern's parameter branch now
+    refuses only a bare expansion as the whole command word (`$x push`, `${x:-git} push`, `"${x}" push`,
+    `$1 push`, `$@ push`) and a positional or braced expansion joined to more letters (`$1git push`,
+    `${x}git push`). An expansion followed by a path (`$GOROOT/bin/go test ./...`, `"$GOROOT"/bin/go version`,
+    `${GOROOT}/bin/go version`) is the agents' daily work and stays allowed; git's own patterns still refuse a
+    git under such a path through their path prefix (`$x/git push`, `"$x"/git-push`, `${x}/git push` and
+    `"$x"/git push`, each checked in Node against the reviewer's list).
+- **Measured at the limit, second round.** Every input of
+  `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (56) and ten shapes the second round's patterns
+  read, both lists, Node 26.13.1, the most of three runs at load average 4.4 to 7 on 8 CPUs: single quotes
+  51 ms, `;` 50 ms, `&` 50 ms, `(` 48 ms, `)` 48 ms, `systemctl ${` 36 ms, `systemctl ` 36 ms, `"` 36 ms,
+  `""` 36 ms, `{` 35 ms, `|` 34 ms, a backtick 34 ms, `$(` 28 ms, `'g'` 26 ms, `git {` 26 ms, `"$x" ` 23 ms,
+  `'"\` 22 ms, `git '` 21 ms, `git "` 21 ms, `sudo ` 19 ms, `$"` 19 ms, `$'` 19 ms, `git ` 18 ms,
+  `find -exec env ` 18 ms, `${x` 18 ms, a backslash and a newline 18 ms, `"$x"/` 16 ms, `{git,` 16 ms,
+  `git -c ` 15 ms, `git fsck ` 15 ms, `make ` 14 ms, `$x"` 14 ms, `git \` 14 ms, `find -exec ` 13 ms,
+  `${x}` 13 ms, `jq ` 12 ms, `'/git-` 12 ms, `git-` 11 ms, `git {a` 10 ms, `cat ` 10 ms, `$'\` 10 ms,
+  `git -` 8 ms, `git rerere ` 8 ms, `git diff --output=` 7 ms, `gh cs ` 7 ms, `otelcol ` 6 ms,
+  `git branch -- ` 6 ms, `git merge-tree ` 6 ms, every other input 5 ms or less (`HOME=` 5 ms, `HOME+=` 3 ms,
+  `$GOROOT/` 3 ms). The slowest is about a twentieth of the 1000 ms bound, as before the round; no group
+  repeat exceeds eight. `reviewerReason` names the new verbs, the `HOME` and `XDG_CONFIG_HOME` assignments,
+  the brace in git's verb, the accepted false refusals (`git clone`, `git init`, `gh attestation download`, any
+  `HOME=` or `XDG_CONFIG_HOME=`), and that a `$VAR/path` command word stays allowed.
+- **Measured at the limit, first round.** Every input of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`, both
   lists, Node 26.13.1, one run at load average 1.6 on 8 CPUs: `;` 50 ms, `&` 50 ms, `(` 48 ms, `)` 48 ms,
   `""` 37 ms, `"` 36 ms, `systemctl ` 34 ms, `systemctl ${` 34 ms, `|` 34 ms, `{` 34 ms, a backtick 33 ms,
   single quotes 32 ms, `$(` 26 ms, `git '` 20 ms, `$'` 19 ms, `$"` 19 ms, a backslash and a newline 18 ms,

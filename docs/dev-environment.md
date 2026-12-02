@@ -3623,31 +3623,35 @@ config removal or edit (`git config --unset`, `--unset-all`, `--remove-section`,
 `--list` and `-l` stay allowed), a `git credential approve|reject` (and the non-commands `store|erase`), any
 use of git's credential helpers (`git credential-store`, `git credential-cache`), a `-c
 alias.*`, `-c include.path` or `-c includeIf.*.path` in any case, or a `GIT_CONFIG_PARAMETERS`,
-`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` assignment anywhere,
+`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `HOME` or
+`XDG_CONFIG_HOME` assignment anywhere (`=` or `+=`, an `export` too),
 `notes`, `replace`, `gc`, `reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`,
 `checkout-index`, `bisect`, `sparse-checkout`, `fast-import`, `prune`, `repack`, `maintenance`, `merge-file`,
 the `.git` writers `pack-refs`, `commit-graph write`, `multi-pack-index write`, `write-tree`, `commit-tree`,
-`hash-object -w` and `update-server-info` (their `verify` modes and `hash-object` without `-w` stay allowed),
-the working-tree writers `format-patch`, `diff --output` (`log` and `show` too), `archive -o|--output` and
-`bundle create` (`archive --list` and `bundle verify` stay allowed),
+`hash-object -w`, `update-server-info`, `mktree`, `mktag`, `unpack-objects`, `index-pack`, `pack-objects`,
+`prune-packed`, `merge-tree`, `rerere` (bare, `forget`, `clear`, `gc`) and `fsck --lost-found` (their `verify`
+modes, `hash-object` without `-w`, `git fsck`, `git rerere status|diff` and `git merge-base` stay allowed),
+the working-tree writers `format-patch`, `diff --output` (`log` and `show` too), `archive -o|--output`,
+`bundle create`, `clone`, `init` and `unpack-file` (`archive --list` and `bundle verify` stay allowed),
 the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec), also when the command word is
 written `$'git'`, `$"git"`, follows an `=` or is git's dashed program (`git-push`, `/usr/lib/git-core/git-push`,
 `$(git --exec-path)/git-branch`); `gh pr`
 and `gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
 `lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
 workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, agent task, alias and
-extension writes, `gh run download` and `gh release download`, and the whole `gh codespace` group (`list`
+extension writes, `gh run download`, `gh release download` and `gh attestation download`, and the whole `gh codespace` group (`list`
 too); `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
 `refresh`, `setup-git` and `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method
 other than `GET` (in any case), with `-f`, `-F`, `--field`, `--raw-field` or `--input`, or with any quoted
 option; `make vm-*`,
 `make deck*`, `make worktree` and `make agents-token`; a `git`, `gh` or `make` command with 512 characters in
 one segment; a `git` or `gh` command with more than eight options before its verb; a `git` or `gh` command with
-a quote or a backslash in a word up to and including its verb, option values included (`git 'push'`,
+a quote or a backslash in a word up to and including its verb, option values included, or a brace expansion in
+git's verb (`git {push,}`, `git 'push'`,
 `git -C "/tmp/a b" push`, `gh pr 'merge' 1`; for `gh api` the verb is `api`, so `gh api -H 'Accept: x' <path>`
 stays allowed); a `git`, `gh` or `make` command whose line ends in a backslash-newline; and a command word
 built by a brace expansion, an ANSI-C or locale quote or a parameter (`{git,} push`, `$'\x67it' push`,
-`$x push`, `"$x" push`) (issues #784 and #815, ADR 0044, whose amendments list it in full). A bash search for
+`$x push`, `"$x" push`; an expansion followed by a path, `$GOROOT/bin/go`, stays allowed) (issues #784 and #815, ADR 0044, whose amendments list it in full). A bash search for
 one of these strings (`grep -n "git push" x`) is
 refused too: the reviewer searches with pi's grep tool. Only the tester (exactly `tester`), and a pi started
 with no or an empty marker, keep the first list alone, since the tester commits its failing test; any other
