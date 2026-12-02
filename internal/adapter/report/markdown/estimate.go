@@ -62,18 +62,34 @@ func renderRegion(a assessment.Assessment) string {
 // renderPlan renders the Plan cell of an estimate: the chosen plan's name and
 // size, or, when no plan is large enough, the largest plan's. It is empty when
 // the estimate names no plan, as for a resource priced by storage or by usage,
-// one with no fit and one whose size is unknown.
-func renderPlan(e *estimate.Estimate) string {
+// one with no fit and one whose size is unknown. When the plan is a tied
+// offering's rather than v's best offering's (ADR 0055), the cell ends with
+// ", on `<offering>`", so the plan is never left beside an offering that does
+// not sell it.
+func renderPlan(v assessment.Verdict) string {
+	e := v.Estimate
+
 	switch {
 	case e == nil:
 		return ""
 	case e.Plan != nil:
-		return codeSpan(e.Plan.Name, true) + " (" + planSize(*e.Plan) + ")"
+		return codeSpan(e.Plan.Name, true) + " (" + planSize(*e.Plan) + ")" + onOffering(v)
 	case e.Reason == estimate.NoPlanLargeEnough && e.Largest != nil:
-		return "no plan large enough (largest: " + codeSpan(e.Largest.Name, true) + ", " + planSize(*e.Largest) + ")"
+		return "no plan large enough (largest: " + codeSpan(e.Largest.Name, true) + ", " +
+			planSize(*e.Largest) + ")" + onOffering(v)
 	default:
 		return ""
 	}
+}
+
+// onOffering returns ", on `<offering>`" when v's estimate is on another
+// offering than v's best one (ADR 0055), and "" otherwise.
+func onOffering(v assessment.Verdict) string {
+	if v.Estimate == nil || v.Estimate.Offering == "" || v.Estimate.Offering == v.BestOffering {
+		return ""
+	}
+
+	return ", on " + codeSpan(v.Estimate.Offering, true)
 }
 
 // planSize renders a plan's vCPUs and memory: "1 vCPU, 2 GiB", or its memory

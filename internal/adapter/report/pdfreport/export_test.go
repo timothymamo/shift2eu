@@ -27,7 +27,7 @@ func EstimateCellWords(size int, v assessment.Verdict) string {
 func PlanCellWords(size int, v assessment.Verdict) string {
 	var b strings.Builder
 
-	for _, s := range planCellSegs(size, v.Estimate) {
+	for _, s := range planCellSegs(size, v) {
 		b.WriteString(s.text)
 	}
 

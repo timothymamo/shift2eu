@@ -338,22 +338,40 @@ func resourceCount(v assessment.Verdict) int64 {
 }
 
 // planCellSegs renders the Plan cell of an estimate: the plan's name and size,
-// or "no plan large enough" with the largest plan's.
-func planCellSegs(size int, e *estimate.Estimate) []seg {
+// or "no plan large enough" with the largest plan's. When the plan is a tied
+// offering's rather than v's best offering's (ADR 0055), the cell ends with
+// ", on" and that offering, as the Markdown report's does.
+func planCellSegs(size int, v assessment.Verdict) []seg {
+	e := v.Estimate
+
 	switch {
 	case e == nil:
 		return nil
 	case e.Plan != nil:
-		return []seg{value(size, e.Plan.Name), words(helvetica, size, " ("+planSize(*e.Plan)+")")}
+		out := []seg{value(size, e.Plan.Name), words(helvetica, size, " ("+planSize(*e.Plan)+")")}
+
+		return append(out, onOfferingSegs(size, v)...)
 	case e.Reason == estimate.NoPlanLargeEnough && e.Largest != nil:
-		return []seg{
+		out := []seg{
 			words(helvetica, size, "no plan large enough (largest: "),
 			value(size, e.Largest.Name),
 			words(helvetica, size, ", "+planSize(*e.Largest)+")"),
 		}
+
+		return append(out, onOfferingSegs(size, v)...)
 	default:
 		return nil
 	}
+}
+
+// onOfferingSegs returns ", on" and the offering v's estimate is on when that is
+// not v's best offering (ADR 0055), and nothing otherwise.
+func onOfferingSegs(size int, v assessment.Verdict) []seg {
+	if v.Estimate == nil || v.Estimate.Offering == "" || v.Estimate.Offering == v.BestOffering {
+		return nil
+	}
+
+	return []seg{words(helvetica, size, ", on "), value(size, v.Estimate.Offering)}
 }
 
 // reasonSegs renders a reason from its parts: literal text as the report's own

@@ -79,7 +79,8 @@ func (r *Reporter) marksGlobal() bool {
 }
 
 // writesBilled reports whether r's version writes an estimate's billed node
-// count and billed size (Version3, ADR 0055).
+// count and billed size, and the offering it is on when that is not the best
+// offering (Version3, ADR 0055).
 func (r *Reporter) writesBilled() bool {
 	return r.version >= Version3
 }
@@ -275,6 +276,10 @@ func (r *Reporter) newResources(verdicts []assessment.Verdict) []resource {
 		if r.writesBilled() && res.Estimate != nil && v.Estimate.Estimated {
 			res.Estimate.BilledCount = v.Estimate.BilledCount
 			res.Estimate.BilledStorageGiB = v.Estimate.BilledStorageGiB
+		}
+
+		if r.writesBilled() && res.Estimate != nil {
+			res.Estimate.Offering = estimateOffering(v)
 		}
 
 		out = append(out, res)

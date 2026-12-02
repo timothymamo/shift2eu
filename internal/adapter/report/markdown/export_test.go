@@ -26,5 +26,5 @@ var EscapeText = escapeText
 // rendering a whole report. renderPlan reads the verdict, because it compares the
 // estimate's offering with the verdict's best offering.
 func PlanCell(v assessment.Verdict) string {
-	return renderPlan(v.Estimate)
+	return renderPlan(v)
 }

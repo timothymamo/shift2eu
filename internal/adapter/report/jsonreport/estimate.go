@@ -94,7 +94,9 @@ type plan struct {
 // storage the estimate leaves out, written only when it leaves some out
 // (ADR 0032). BilledCount and BilledStorageGiB are the node count and size the
 // target bills when they differ from the resource's, written only then and
-// only in Version3 (ADR 0055).
+// only in Version3 (ADR 0055). Offering is the offering the estimate is on,
+// written only when it is not the resource's best offering (a tied offering's
+// plan, ADR 0055) and only in Version3.
 type resourceEstimate struct {
 	Estimated          bool       `json:"estimated"`
 	Amount             string     `json:"amount,omitempty"`
@@ -103,6 +105,7 @@ type resourceEstimate struct {
 	BillingCapHours    int64      `json:"billingCapHours,omitempty"`
 	BilledCount        int64      `json:"billedCount,omitempty"`
 	BilledStorageGiB   int64      `json:"billedStorageGiB,omitempty"`
+	Offering           string     `json:"offering,omitempty"`
 	StorageNotIncluded string     `json:"storageNotIncluded,omitempty"`
 	Breakdown          *breakdown `json:"breakdown,omitempty"`
 	Reason             string     `json:"reason,omitempty"`
@@ -249,6 +252,22 @@ func newPlan(e *estimate.Estimate) *plan {
 	}
 
 	return out
+}
+
+// estimateOffering returns the offering v's estimate is on when it is not v's
+// best offering, for an estimate that names a plan (estimated, or no plan large
+// enough), and "" otherwise (ADR 0055).
+func estimateOffering(v assessment.Verdict) string {
+	e := v.Estimate
+	if e == nil || (!e.Estimated && e.Reason != estimate.NoPlanLargeEnough) {
+		return ""
+	}
+
+	if e.Offering == v.BestOffering {
+		return ""
+	}
+
+	return e.Offering
 }
 
 // newResourceEstimate returns e as a resource estimate, or nil when e is nil
