@@ -1148,7 +1148,7 @@ amendments of issues #777, #784 and #785), *#815* (this amendment's G bullets) a
 | A quoted option word after the other git verbs: `git hash-object '-w' f`, `git archive '-o' x HEAD`, `git fsck '--lost-found'` | reviewer | Each writes into `.git` or a file, as a redirect would | #815 5, #815 6 |
 | Other builtins that set a variable by a spliced name: `mapfile`, `readarray`, `getopts`, `let`, `declare -n r=HO""ME; r=/tmp`, `eval HO""ME=/tmp` | reviewer | Rated low by the final audit; the prompt's rule | #815 5, #815 6 |
 | A splice behind more than eight quoted strings or escapes, behind a quoted string of more than 120 characters, or more than 120 characters after the last quoted string | reviewer | The splice pattern's bounds, kept for linear cost | #815 A3 |
-| A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p`, or a `p` written as an ANSI-C quote (`hash -$'p' …`) | reviewer | The bound keeps the scanner linear; the `$'…'` is the assembled-value case | #815 7 |
+| A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p`, or a `p` written as an ANSI-C quote (the assembled-value row above) | reviewer | The bound keeps the scanner linear; the `$'…'` is the assembled-value case | #815 7 |
 | A `BASH_CMDS` or `BASH_ALIASES` subscript over 512 characters inside `${…}` | reviewer | The lazy subscript stops at 512 to keep the scanner linear | #815 8 |
 
 **Accepted false refusals** (refused although they write nothing a list guards; each is written another way to
@@ -1783,13 +1783,14 @@ forms of G3 below; see the amendment after this one.
   338378361 of the 2.1.334 binary) compares that normalised prefix with the normalised command (`yt===Ft`,
   `yt.startsWith(Ft+" ")`). The raw comparison `case"prefix":return n===e.prefix||n.startsWith(e.prefix+" ")`
   belongs to `fHt`, the sandbox-exclusion matcher, not to the permission rules. All thirteen removed rules are
-  wildcard rules, so the prefix branch only matters for a rule added later. ADR 0051's round-3b amendment found the same in 2.1.333. Claude Code's documentation
-  (https://code.claude.com/docs/en/permissions) and its changelog say nothing about tabs, so this rests on
-  reading the pinned CLI and is re-checked at each pin bump. An exact rule (one with no `*`) is not
-  normalised, but none of the removed rules was exact, and no exact deny rule holds whitespace; an exact allow
-  rule's tab form only prompts, the safe direction. `TestProjectClaudeSettingsRefusesTheRemovedTabForms` in
-  `test/architecture/claudesettings_test.go` pins, row by row, the space rule that refuses each removed tab
-  form, so a narrowed rule or a release that reads a tab differently fails there.
+  wildcard rules, so the prefix branch only matters for a rule added later. ADR 0051's round-3b amendment
+  found the same in 2.1.333. Claude Code's documentation (https://code.claude.com/docs/en/permissions) and
+  its changelog say nothing about tabs, so this rests on reading the pinned CLI and is re-checked at each pin
+  bump. An exact rule (one with no `*`) is not normalised, but none of the removed rules was exact, and no
+  exact deny rule holds whitespace; an exact allow rule's tab form only prompts, the safe direction.
+  `TestProjectClaudeSettingsRefusesTheRemovedTabForms` in `test/architecture/claudesettings_test.go` pins, row
+  by row, the space rule that refuses each removed tab form, so a narrowed rule or a release that reads a tab
+  differently fails there.
 - **One table of the open forms** (issue #830, item 2). *Open forms (current state)*, at the top of issue
   #815's amendment, gathers every form still open and every accepted false refusal from the rounds above; the
   rounds stay as written. A round that closes or opens a form updates the table with it.

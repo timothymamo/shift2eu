@@ -408,12 +408,13 @@ provision:
         apt-get update --error-on=any
         # Issue #819 V1: the download runs under its own 180-second bound, SIGKILLed 15 s later if it ignores the
         # SIGTERM (the boot budget in the apt step's comment above), and the unpack under none, so a stalled
-        # mirror fails the step with timeout's exit 124 while dpkg is never killed halfway through a package. A
-        # slow but working mirror that needs more than 180 s fails it the same way; the next boot resumes the
-        # partial downloads from /var/cache/apt/archives/partial. The || branch says which bound ran out and
-        # which mirror it fetched from, and keeps timeout's status (issue #819 V2). It names the mirror by the
-        # URIs lines the step above wrote from the param, as that step alone reads the param itself (issue #498).
-        timeout --kill-after=15 180 apt-get install -y --no-install-recommends --download-only ${pkgs} || { rc=$?; echo >&2 "dev/lima.yaml: apt-get install's download failed or did not finish within its 180-second bound (issue #819, exit ${rc}); it fetched from the ubuntuMirror param's mirror, $(grep -h '^URIs:' /etc/apt/sources.list.d/ubuntu.sources | tr '\n' ' ')- pick a faster one with that param (docs/dev-environment.md, The Ubuntu mirror)"; exit "${rc}"; }
+        # mirror fails the step with timeout's status, 124 when the SIGTERM ended the download and 137 when the
+        # kill-after's SIGKILL did, while dpkg is never killed halfway through a package. A slow but working
+        # mirror that needs more than 180 s fails it the same way; the next boot resumes the partial downloads
+        # from /var/cache/apt/archives/partial. The || branch says which bound ran out and which mirrors it
+        # fetched from, and keeps timeout's status (issue #819 V2). It names the mirrors by the URIs lines the
+        # step above wrote from the params, as that step alone reads the params itself (issue #498).
+        timeout --kill-after=15 180 apt-get install -y --no-install-recommends --download-only ${pkgs} || { rc=$?; echo >&2 "dev/lima.yaml: apt-get install's download failed or did not finish within its 180-second bound (issue #819, exit ${rc}); it fetched from the mirrors of /etc/apt/sources.list.d/ubuntu.sources, $(grep -h '^URIs:' /etc/apt/sources.list.d/ubuntu.sources | tr '\n' ' ')- pick faster ones with the ubuntuMirror and ubuntuSecurityMirror params (docs/dev-environment.md, The Ubuntu mirror)"; exit "${rc}"; }
         apt-get install -y --no-install-recommends --no-download ${pkgs}
       fi
       ln -sfn /usr/bin/fdfind /usr/local/bin/fd

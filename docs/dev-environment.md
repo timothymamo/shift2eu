@@ -483,15 +483,15 @@ against apt 3.2, well inside Lima's 10-minute boot limit, with apt's own error i
 `apt-get install` are not bounded that way, as each `.deb` pays the same 2 x 15 seconds per attempt, one
 after another, so the provisioning bounds them itself (issue #819): it fetches the packages with
 `timeout --kill-after=15 180 apt-get install --download-only` and then unpacks them with no time-out, so
-dpkg is never killed mid-install. A download that runs out of its 180 seconds fails the step with exit 124
-and a line on stderr naming the bound and the mirror's `URIs:`; the next boot resumes the partial files
-from `/var/cache/apt/archives/partial`. apt's share of the boot is then at most 273 + 180 + 15 seconds, and
+dpkg is never killed mid-install. A download that runs out of its 180 seconds fails the step with
+timeout's status, 124 when the SIGTERM ended it and 137 when the SIGKILL 15 seconds later did, and a line
+on stderr naming the bound and the mirrors' `URIs:`; the next boot resumes the partial files from
+`/var/cache/apt/archives/partial`. apt's share of the boot is then at most 273 + 180 + 15 seconds, and
 with an assumed 120 seconds for the rest 588, inside Lima's 600; the provisioning's later `curl` downloads
-are not bounded yet. The provisioning's
-`apt-get update` runs with `--error-on=any`, so an index it could not fetch, such as the security pocket's,
-fails the step instead of being skipped with a warning. A slow but moving mirror never trips the index
-fetch's timeout, but one that needs more than 180 seconds for the packages fails the download's bound:
-`UBUNTU_MIRROR` is for both. The drop-in stays in
+are not bounded yet. The provisioning's `apt-get update` runs with `--error-on=any`, so an index it could
+not fetch, such as the security pocket's, fails the step instead of being skipped with a warning. A slow
+but moving mirror never trips the index fetch's timeout, but one that needs more than 180 seconds for the
+packages fails the download's bound: `UBUNTU_MIRROR` is for both. The drop-in stays in
 `/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`, unattended-upgrades),
 not only to the provisioning.
 
@@ -3790,8 +3790,8 @@ boundary against the VM user, who has sudo. The script:
   (issue #819): pi then downloads no tool (`fd` and `rg` come from apt), checks no version, refreshes no
   model catalog and uploads no bug report, while its DeepSeek calls go on as before; a model added after
   the pinned pi release shows up only with a Renovate pi bump. The other agents' keys, the GitHub token
-  variables and the telemetry headers are not in pi's environment, so printing it shows only the DeepSeek key and the pane variables. They are not out of the
-  tester's reach: it runs as the same user, so `daemon.env`, the App token file and other processes'
+  variables and the telemetry headers are not in pi's environment, so printing it shows only the DeepSeek
+  key and the pane variables. They are not out of the tester's reach: it runs as the same user, so `daemon.env`, the App token file and other processes'
   `/proc/<pid>/environ` stay readable, guarded only by pi's refusal: its file tools refuse the App token
   folder `~/.config/shift2eu` (by path and as an ancestor of a `grep` or `find`; a glob may name it) as
   they refuse the deck's, and its patterns refuse a command naming that folder, the token or identity file
