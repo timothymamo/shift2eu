@@ -2105,15 +2105,17 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
 		},
 		{
-			// A case pattern's ")" inside a $( ... ) inside arithmetic closes no bracket of the arithmetic, so the
+			// A case pattern's ")" inside a $( ... ) inside a (( ... )) closes no bracket of the arithmetic, so the
 			// ) after the esac is the arithmetic's close and the << after it is a shift: the script writes no
 			// heredoc, and the done below stands (issues #835, #814). A scan that counts that ")" against its
-			// bracket depth takes the << b for a heredoc, swallows the done as its body up to the "b" line, and
-			// keeps the loop open over both curls, 800 s where the row wants 600 s. Bash 5.3.9 misparses this
-			// line altogether (it reads the << b for a heredoc too), so the row pins the scan's reading of the
-			// arithmetic, not a script a shell runs today.
-			name:        "case pattern close inside a substitution is no arithmetic close",
-			workflow:    workflowCurlFixture("15", "5", loop, "(( $(case $x in a) echo 1;; esac) << b ))", "done", curl, "b", curl),
+			// bracket depth takes the << b for a heredoc, whose body is the curl and the done below it up to the "b"
+			// line, and keeps the loop open over both curls, 800 s where the row wants the loop's 400 s and the
+			// curl after it 200 s. Bash 5.3.9 accepts this script unchanged: it runs the loop's body twice and
+			// evaluates the arithmetic as a shift, so the row pins a script a shell does run. The pattern's own
+			// parentheses are what it needs: bash misreads the same arithmetic written as $(( ... )) and takes the
+			// << b there for a heredoc, which is why no row pins that form.
+			name:        "parenthesised case pattern inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("15", "5", loop, "(( $(case $x in (a) echo 1;; esac) << b ))", curl, "done", "b", curl),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
