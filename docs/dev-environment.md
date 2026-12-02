@@ -3622,25 +3622,29 @@ config removal or edit (`git config --unset`, `--unset-all`, `--remove-section`,
 `-e`, also behind `--global`, `--local` or `-f <file>`, and `git config edit`; `--get`, `--get-regexp`,
 `--list` and `-l` stay allowed), a `git credential approve|reject` (and the non-commands `store|erase`), any
 use of git's credential helpers (`git credential-store`, `git credential-cache`), a `-c
-alias.*`, `-c include.path` or `-c includeIf.*.path` in any case, or a `GIT_CONFIG_PARAMETERS`,
-`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `HOME` or
-`XDG_CONFIG_HOME` assignment anywhere (`=` or `+=`, an `export` too),
+alias.*`, `-c include.path` or `-c includeIf.*.path` in any case, or the names `HOME`, `XDG_CONFIG_HOME`,
+`GH_CONFIG_DIR`, `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`,
+`GIT_CONFIG_VALUE_<n>`, `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` as a bare word anywhere, which an assignment,
+`export`, `readonly`, `declare`, `env`, `printf -v` or `read` sets (text too, `grep HOME`; `echo $HOME`,
+`cd "$HOME"` and `ls ~/x` stay allowed),
 `notes`, `replace`, `gc`, `reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`,
 `checkout-index`, `bisect`, `sparse-checkout`, `fast-import`, `prune`, `repack`, `maintenance`, `merge-file`,
-the `.git` writers `pack-refs`, `commit-graph write`, `multi-pack-index write`, `write-tree`, `commit-tree`,
+the `.git` writers `pack-refs`, `commit-graph write`, `multi-pack-index write|repack|expire`, `refs migrate`,
+`backfill`, `bundle unbundle`, `write-tree`, `commit-tree`,
 `hash-object -w`, `update-server-info`, `mktree`, `mktag`, `unpack-objects`, `index-pack`, `pack-objects`,
 `prune-packed`, `merge-tree`, `rerere` (bare, `forget`, `clear`, `gc`) and `fsck --lost-found` (their `verify`
 modes, `hash-object` without `-w`, `git fsck`, `git rerere status|diff` and `git merge-base` stay allowed),
 the working-tree writers `format-patch`, `diff --output` (`log` and `show` too), `archive -o|--output`,
-`bundle create`, `clone`, `init` and `unpack-file` (`archive --list` and `bundle verify` stay allowed),
+`bundle create`, `mailsplit`, `mailinfo`, `clone`, `init` and `unpack-file` (`archive --list`, `bundle verify`
+and `refs verify` stay allowed),
 the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec), also when the command word is
 written `$'git'`, `$"git"`, follows an `=` or is git's dashed program (`git-push`, `/usr/lib/git-core/git-push`,
 `$(git --exec-path)/git-branch`); `gh pr`
 and `gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
 `lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
 workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, agent task, alias and
-extension writes, `gh run download`, `gh release download` and `gh attestation download`, and the whole `gh codespace` group (`list`
-too); `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
+extension writes, `gh run download`, `gh release download` and `gh attestation download`, the whole `gh codespace` group (`list`
+too), and `gh co`, gh's own alias of `gh pr checkout` (`gh alias list` stays allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
 `refresh`, `setup-git` and `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method
 other than `GET` (in any case), with `-f`, `-F`, `--field`, `--raw-field` or `--input`, or with any quoted
 option; `make vm-*`,
@@ -3651,14 +3655,22 @@ git's verb (`git {push,}`, `git 'push'`,
 `git -C "/tmp/a b" push`, `gh pr 'merge' 1`; for `gh api` the verb is `api`, so `gh api -H 'Accept: x' <path>`
 stays allowed); a `git`, `gh` or `make` command whose line ends in a backslash-newline; and a command word
 built by a brace expansion, an ANSI-C or locale quote or a parameter (`{git,} push`, `$'\x67it' push`,
-`$x push`, `"$x" push`; an expansion followed by a path, `$GOROOT/bin/go`, stays allowed) (issues #784 and #815, ADR 0044, whose amendments list it in full). A bash search for
+`$x push`, `"$x" push`, `''$x push`; an expansion followed by a path, `$GOROOT/bin/go`, stays allowed); on a
+`git` or `gh` command, a quote, a backslash or a `$` directly after a letter, a digit or a `-` outside a quoted
+string (`git config --u''nset`, `git config e\dit`, `git p${u}ush`, `git${u} push`; a quote after `=`, `:` or a
+space opens a value and stays allowed, `git log --format='%h %s'`, `git show HEAD:'a b'`, and `git log -S'x'` is
+an accepted false refusal), and a quoted word after a gh group's first word (`gh repo deploy-key "add"`); and
+on a `make` command, any quote, backslash, brace or `$` after `make` (`make v''m-delete`, `make {vm-,}delete`,
+`make ${x}vm-delete`; `make check`, `make test-e2e` and `make -j4 check` stay allowed) (issues #784 and #815, ADR
+0044, whose amendments list it in full; the list stays a set of patterns, and further spellings will be found). A bash search for
 one of these strings (`grep -n "git push" x`) is
 refused too: the reviewer searches with pi's grep tool. Only the tester (exactly `tester`), and a pi started
 with no or an empty marker, keep the first list alone, since the tester commits its failing test; any other
 value gets the reviewer's list. It is a pattern refusal of the bash tool, defence in depth, and no pattern list
 can close every spelling: other bash writes (a
-redirect, `sed -i`, `cp`), a file written with pi's edit or write tool, a program the reviewer writes and runs,
-and a command built at run time (`eval`, `bash -c` with joined strings, `a=gi; ${a}t push`, `printf ... | sh`)
+redirect, `sed -i`, `cp`), a file written with pi's edit or write tool, a program the reviewer writes and runs
+(an `XDG_DATA_HOME=` that points gh at extensions it wrote too), the objects `git fetch` writes, which a review
+needs, and a command built at run time (`eval`, `bash -c` with joined strings, `a=it; g${a} push`, `printf ... | sh`)
 get past it, as ADR 0044's amendment of issue #815 says, and keeping those writes unmade is its prompt's rule,
 as the prompt keeps it read-only. A list without
 `reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash call for both roles.

@@ -1183,9 +1183,17 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     command, not what the program does. git settings that name a program belong here too: `core.pager`,
     `core.fsmonitor`, `core.sshCommand` and their like, set by `-c` or read from a repository's own config
     through `git -C <dir>` or `GIT_DIR=`, run a program the reviewer could have written on its next git read;
-    the list refuses an alias and an included file, not every setting that names a program;
-  - spellings built at run time: `eval`, `bash -c` with joined strings, `a=gi; ${a}t push`,
-    `printf … | sh`. The pieces are words no pattern can join, and the joins are endless.
+    the list refuses an alias and an included file, not every setting that names a program. So does
+    `XDG_DATA_HOME=`: gh runs its extensions from `$XDG_DATA_HOME/gh/extensions`, so a directory the reviewer
+    filled and named there is a program the reviewer wrote, run by its next gh command (the third round leaves
+    it allowed);
+  - spellings built at run time: `eval`, `bash -c` with joined strings, `a=it; g${a} push` (still allowed
+    after the third round: the expansion follows a lone `g`, which is no git word, and the command-position
+    pattern refuses only a word that is an expansion or starts with one), `printf … | sh`. The pieces are words
+    no pattern can join, and the joins are endless;
+  - `git fetch` writes objects into `.git` and moves the remote-tracking refs, refspec or not: a review needs
+    the branch, so the fetch stays allowed and the list refuses only a fetch into a named ref
+    (`<src>:<dst>`).
 
   A pattern list cannot close every spelling of a command: it reads text, bash runs it. The list stays a
   second layer beside the reviewer's prompt, and `reviewerReason` says it misses spellings built at run time.
@@ -1231,6 +1239,59 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     `${GOROOT}/bin/go version`) is the agents' daily work and stays allowed; git's own patterns still refuse a
     git under such a path through their path prefix (`$x/git push`, `"$x"/git-push`, `${x}/git push` and
     `"$x"/git push`, each checked in Node against the reviewer's list).
+- **The auditor's third round** (rows in `pienvdenyreviewer_test.go` and `pienvdeny_test.go`). Bash removes a
+  quote, a backslash and an empty expansion before it splits the words, so a splice inside a word reaches a
+  verb the list already refuses. The reviewer's list adds:
+  - *A splice inside a git or gh word* (the auditor's M1 and M2). A new pattern reads a `git` or `gh` segment
+    left to right, stepping over each quoted string (up to 120 characters) and each backslash escape as one
+    unit, up to eight of them, and refuses a quote, a backslash or a `$` that directly follows a letter, a digit
+    or a `-` outside a quoted string, and a `$` straight after the `git` or `gh` word itself: `git config
+    --u''nset`, `--u\nset`, `--u${u}nset`, `e''dit`, `e\dit`, `-''w`, `-\w`, `--o''utput`, `w''rite`,
+    `a''dd`, `ap''prove`, `git push${u}`, `git p${u}ush`, `git${u} push`. A quote that follows `=`, `:` or a
+    space opens a value and stays allowed, and so does everything inside it: `git log --format='%h %s'`,
+    `git log --grep 'x'`, `git show HEAD:'a b'`, `gh pr view 1 --json title --jq '.title'`,
+    `gh api -H 'Accept: …' repos/…`. gh's quoted-word pattern also reads the word after the group's first
+    word, so `gh repo deploy-key "add" k` is refused as `gh pr 'merge'` was.
+  - *A splice in a make word.* A second pattern refuses a quote, a backslash, a brace or a `$` anywhere in
+    the segment after `make`: `make v''m-delete`, `make v\m-delete`, `make ""vm-delete`, `make {vm-,}delete`,
+    `make ${x}vm-delete`, `make $'vm'-delete`. `make check`, `make test-e2e`, `make -j4 check` and
+    `make check 2>&1` stay allowed.
+  - *gh's default alias `co`* (M3). `co` is gh's own alias for `pr checkout`, so `gh co` is refused beside
+    `gh codespace` and `gh cs`, whatever follows it (`gh co 1`, `gh co -R o/r 1`); `gh alias list` stays
+    allowed.
+  - *The configuration sources by name* (M4). A new pattern refuses the names `HOME`, `XDG_CONFIG_HOME`,
+    `GH_CONFIG_DIR`, `GIT_CONFIG` and `GIT_CONFIG_PARAMETERS`, `_COUNT`, `_KEY_<n>`, `_VALUE_<n>`, `_GLOBAL`
+    and `_SYSTEM` as a whole word anywhere in the command, unless a `$` or `${` reads it: `export`,
+    `readonly`, `declare -x`, `env`, `printf -v`, `read`, `export HOME\=…` and `export HOME{,}=…` set the
+    variable without the `name=` the round-4 pattern reads. `echo $HOME`, `cd "$HOME"`, `echo "${HOME}/x"`,
+    `ls ~/x`, `MY_HOME=/tmp/x true` and `GIT_CONFIG_NOSYSTEM=1 git log` stay allowed. `GH_CONFIG_DIR` names
+    the directory gh reads its aliases and its host's settings from.
+  - *Empty quotes in front of a parameter command word* (L1). The command-position pattern steps over up to
+    eight pairs of empty quotes before the expansion: `''$x push`, `""$x push`.
+  - *More of git's writers* (L2). The verbs add `refs … migrate`, `backfill`, `multi-pack-index … repack`
+    and `expire`, `bundle … unbundle`, `mailsplit` and `mailinfo`. `git refs verify`,
+    `git multi-pack-index verify` and `git bundle verify` and `list-heads` stay allowed.
+
+  The list stays a set of patterns over text: each round has found spellings the one before missed, and
+  further spellings will be found. The splice pattern's bounds are open too: a splice behind more than eight
+  quoted strings or escapes, behind a quoted string of more than 120 characters, or more than 120 characters
+  after the last quoted string is not read by it (a segment past 512 characters is refused whole, as before).
+- **Accepted false refusals, third round.** For the reviewer: any quote, backslash or `$` right after a
+  letter, a digit or a `-` outside a quoted string on a `git` or `gh` segment (`git log -S'x'`, pinned as a
+  refused row; `git log -S"x"`, `git log --grep=a\.b`, a double-quoted string holding an escaped quote); a
+  quoted third word of a gh group (`gh pr view "1"`); any quote, backslash, brace or `$` in the segment after
+  a `make` word, text included (`make test GOFLAGS='-run x'`, `grep -n "make check" Makefile`); and every
+  bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name above, as text too
+  (`grep -rn HOME docs`).
+- **Measured at the limit, third round.** Every input of
+  `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (62) and fifteen shapes the third round's
+  patterns read, both lists, Node 26.13.1, the most of three runs at load average 0.7 to 2.2 on 8 CPUs: `;`
+  59 ms, `)` 59 ms, `&` 52 ms, `git ` 45 ms (the splice pattern 28 ms of it), `""` 44 ms, `|` 41 ms, `{`
+  41 ms, a backtick 40 ms, `"` 36 ms, `systemctl ${` 34 ms, `systemctl ` 34 ms, `(` 33 ms, single quotes
+  31 ms, `git -x ` 31 ms, `git -c ` 30 ms, `git a ` 30 ms, `gh a ` 30 ms, `$(` 30 ms, `"$x" ` 28 ms,
+  `git ''` 27 ms, `git "x" ` 26 ms, `git 'x' ` 26 ms, `gh co ` 25 ms, `gh cs ` 25 ms, every other input
+  24 ms or less (`make v''` 14 ms, `git ${u}` 15 ms, `git a''` 18 ms, `''$x ` 19 ms, `HOME` 3 ms, `export `
+  2 ms). The slowest is about a seventeenth of the 1000 ms bound; no group repeat exceeds eight.
 - **Measured at the limit, second round.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (56) and ten shapes the second round's patterns
   read, both lists, Node 26.13.1, the most of three runs at load average 4.4 to 7 on 8 CPUs: single quotes
