@@ -246,15 +246,18 @@ func fits(ovhcloud, scaleway, upcloud string) map[string]string {
 // notEstimatedReason returns the estimate reason a target that serves category
 // must report, and "" for a category the estimate prices.
 //
-// network.loadbalancer and registry.container (ADR 0046) and network.dns (ADR
-// 0048) are never priced, and messaging.topic and serverless.container are
-// priced by usage (estimate.PricingOf). Every resource of a priced category in
-// the fixture is sized, so one served by a target is estimated there and the
-// comparison shows an amount.
+// network.loadbalancer (ADR 0046) and network.dns (ADR 0048) are never priced,
+// and messaging.topic and serverless.container are priced by usage
+// (estimate.PricingOf). registry.container is priced by the GiB of images it
+// stores (ADR 0055), and the fixture's registry gives no size, so it reads
+// no-size. Every resource of a priced category in the fixture is sized, so one
+// served by a target is estimated there and the comparison shows an amount.
 func notEstimatedReason(category string) string {
 	switch category {
-	case "network.loadbalancer", "registry.container", "network.dns":
+	case "network.loadbalancer", "network.dns":
 		return "not-priced"
+	case "registry.container":
+		return "no-size"
 	case "messaging.topic", "serverless.container":
 		return "usage-priced"
 	default:

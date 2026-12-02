@@ -123,14 +123,15 @@ func TestPricingOf(t *testing.T) {
 		{name: "messaging.queue", category: taxonomy.MessagingQueue, want: estimate.ByUsage},
 		// PRD #552: caches and MongoDB databases are priced by plan, file shares
 		// by GiB, topics and serverless containers by usage, and load balancers
-		// and registries are never priced (ADR 0046).
+		// are never priced (ADR 0046); a registry is priced by its stored GiB
+		// (ADR 0055).
 		{name: "cache.redis", category: taxonomy.CacheRedis, want: estimate.ByPlan},
 		{name: "database.mongodb", category: taxonomy.DatabaseMongoDB, want: estimate.ByPlan},
 		{name: "storage.file", category: taxonomy.StorageFile, want: estimate.ByStorage},
 		{name: "messaging.topic", category: taxonomy.MessagingTopic, want: estimate.ByUsage},
 		{name: "serverless.container", category: taxonomy.ServerlessContainer, want: estimate.ByUsage},
 		{name: "network.loadbalancer", category: taxonomy.NetworkLoadBalancer, want: estimate.NotPriced},
-		{name: "registry.container", category: taxonomy.RegistryContainer, want: estimate.NotPriced},
+		{name: "registry.container", category: taxonomy.RegistryContainer, want: estimate.ByStoredGiB},
 		// PRD #581's public DNS zone is not priced either: a target bills a zone
 		// yearly and the sources bill per zone and per query, which no inventory
 		// field records.
@@ -151,6 +152,23 @@ func TestPricingOf(t *testing.T) {
 				t.Errorf("PricingOf(%q) = %q, want %q", tc.category, got, tc.want)
 			}
 		})
+	}
+
+	// The methods are part of what a reader sees, so each one's spelling is
+	// pinned: a registry's stored-GiB method is "stored-gib" (ADR 0055).
+	for _, method := range []struct {
+		value estimate.Method
+		want  string
+	}{
+		{value: estimate.ByPlan, want: "plan"},
+		{value: estimate.ByStorage, want: "storage"},
+		{value: estimate.ByStoredGiB, want: "stored-gib"},
+		{value: estimate.ByUsage, want: "usage"},
+		{value: estimate.NotPriced, want: "not-priced"},
+	} {
+		if got := string(method.value); got != method.want {
+			t.Errorf("a method's value = %q, want %q", got, method.want)
+		}
 	}
 }
 
@@ -1963,13 +1981,14 @@ func TestFor(t *testing.T) {
 			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NeverPriced},
 		},
 		{
-			// A registry sells plans with included storage on one target and prices
-			// stored GiB on another: one method would misprice one of them.
-			name:      "not-priced: a registry.container with a fit",
-			resource:  registryResource(),
+			// A registry is priced by its stored GiB (ADR 0055), so a registry that
+			// gives no size is not estimated for a reason the reader can act on:
+			// it is not a category that is never priced.
+			name:      "no-size: a registry.container with a fit and no stored GiB",
+			resource:  registryResource(nil),
 			offerings: []catalog.Offering{registryOffering()},
 			region:    testutil.PricedDefaultRegion,
-			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NeverPriced},
+			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NoSize},
 		},
 		{
 			// A public DNS zone is billed yearly per zone, and the sources bill per
@@ -2836,13 +2855,44 @@ func registryOffering() catalog.Offering {
 	}
 }
 
-// registryResource is a registry.container resource.
-func registryResource() inventory.Resource {
+// registryPlanOffering sells a registry's plans, each the GiB it includes, and
+// prices no GiB beside them: a registry offering records plans or a storage
+// price, never both (ADR 0055).
+func registryPlanOffering(name string, plans ...catalog.Plan) catalog.Offering {
+	return catalog.Offering{
+		Name:       name,
+		Categories: []taxonomy.Category{taxonomy.RegistryContainer},
+		Regions:    []string{testutil.PricedDefaultRegion},
+		Plans:      plans,
+	}
+}
+
+// registryPlan is one plan of a registry offering: the GiB of images it holds
+// and its monthly price, with no vCPUs and no memory, which a registry plan does
+// not state (ADR 0055).
+func registryPlan(name string, includedStorageGiB int64, amount catalog.Amount) catalog.Plan {
+	return plan(name, 0, 0, includedStorageGiB, amount)
+}
+
+// storedGiBOffering sells a registry by the GiB stored, as Scaleway's container
+// registry does, and sells no plan.
+func storedGiBOffering(name string, amount catalog.Amount) catalog.Offering {
+	return catalog.Offering{
+		Name:          name,
+		Categories:    []taxonomy.Category{taxonomy.RegistryContainer},
+		Regions:       []string{testutil.PricedDefaultRegion},
+		StoragePrices: []catalog.Price{price(amount)},
+	}
+}
+
+// registryResource is a registry.container resource: the GiB of images stored.
+func registryResource(size *inventory.Size) inventory.Resource {
 	return inventory.Resource{
 		ID:       "registry-example",
 		RawType:  "AWS::ECR::Repository",
 		Category: taxonomy.RegistryContainer,
 		Region:   "eu-west-1",
+		Size:     size,
 	}
 }
 
@@ -2990,5 +3040,806 @@ func dataStorageMySQLOffering() catalog.Offering {
 		Regions:       []string{testutil.PricedDefaultRegion},
 		Plans:         []catalog.Plan{plan("MY-DS", 2, 4000, 0, 180000)},
 		StoragePrices: []catalog.Price{price(800)},
+	}
+}
+
+// countedCacheOffering is cacheOffering with the node count the target bills
+// (ADR 0055).
+func countedCacheOffering(name string, count catalog.NodeCount, plans ...catalog.Plan) catalog.Offering {
+	o := cacheOffering(name, plans...)
+	o.NodeCount = count
+
+	return o
+}
+
+// countedSearchOffering is searchOffering with the node count the target bills.
+func countedSearchOffering(name string, count catalog.NodeCount, plans ...catalog.Plan) catalog.Offering {
+	o := searchOffering(name, plans...)
+	o.NodeCount = count
+
+	return o
+}
+
+// countedMongoOffering is a database.mongodb offering that bills the node count
+// it is given, sells one plan and prices the service's data at 0.10 EUR a GiB.
+func countedMongoOffering(name string, count catalog.NodeCount) catalog.Offering {
+	return catalog.Offering{
+		Name:          name,
+		Categories:    []taxonomy.Category{taxonomy.DatabaseMongoDB},
+		Regions:       []string{testutil.PricedDefaultRegion},
+		Plans:         []catalog.Plan{plan("MO-8", 2, 8000, 40, 100000)},
+		StoragePrices: []catalog.Price{price(1000)},
+		NodeCount:     count,
+	}
+}
+
+// minimumStorageOffering sells category c at amount a GiB and bills at least
+// minimum GiB of it (ADR 0055).
+func minimumStorageOffering(name string, c taxonomy.Category, minimum int64, amount catalog.Amount) catalog.Offering {
+	return catalog.Offering{
+		Name:              name,
+		Categories:        []taxonomy.Category{c},
+		Regions:           []string{testutil.PricedDefaultRegion},
+		StoragePrices:     []catalog.Price{price(amount)},
+		MinimumStorageGiB: minimum,
+	}
+}
+
+// TestForBilledCount pins what an offering's node count does to an estimate
+// (ADR 0055): the plan, and the storage that is per node, are priced at the
+// resource's count clamped to the offering's bounds; the estimate records the
+// billed count and the offering's count only when they differ from the
+// resource's; and the plan is chosen among the tied offerings that run the
+// resource's count, by plan price × billed count, or, when none of them runs it,
+// the one that runs the most nodes. A count above a maximum is priced at the
+// maximum, never marked a worse fit.
+func TestForBilledCount(t *testing.T) {
+	t.Parallel()
+
+	// A cache plan per node: 8 GiB of memory at 10.00 EUR a node a month
+	// (catalog.Amount counts ten-thousandths of a euro).
+	const cacheAmount = catalog.Amount(100000)
+
+	// Two tiers of one target, as a target sells a cache: a 1-node base offering
+	// and a 3-to-6-node cluster, whose plan undercuts the base tier per node.
+	standalone := func() catalog.Offering {
+		return countedCacheOffering("Example Cache", catalog.NodeCount{Min: 1, Max: 1},
+			cachePlan("CACHE-XS", 4, 8, 1000100))
+	}
+	cluster := func() catalog.Offering {
+		return countedCacheOffering("Example Cache Cluster", catalog.NodeCount{Min: 3, Max: 6},
+			cachePlan("CACHE-XS", 4, 8, 732433))
+	}
+
+	tests := []struct {
+		name      string
+		resource  inventory.Resource
+		offerings []catalog.Offering
+		want      estimate.Estimate
+	}{
+		{
+			name:     "a fixed count of one node bills the one node the resource has",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(1)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{Min: 1, Max: 1},
+					cachePlan("CACHE-8", 2, 8, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-8", 2, 8000, 0, cacheAmount),
+				Monthly:      estimate.FromAmount(cacheAmount),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount)},
+				HoursAssumed: true,
+			},
+		},
+		{
+			// The offering runs exactly two nodes, so a one-node cache is the
+			// price of two.
+			name:     "an offering that runs exactly two bills two nodes",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(1)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{Min: 2, Max: 2},
+					cachePlan("CACHE-8", 2, 8, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-8", 2, 8000, 0, cacheAmount),
+				Monthly:      estimate.FromAmount(cacheAmount * 2),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 2)},
+				HoursAssumed: true,
+				BilledCount:  2,
+				NodeCount:    catalog.NodeCount{Min: 2, Max: 2},
+			},
+		},
+		{
+			name:     "an offering that runs three to seven nodes bills its minimum",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(1)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{Min: 3, Max: 7},
+					cachePlan("CACHE-8", 2, 8, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-8", 2, 8000, 0, cacheAmount),
+				Monthly:      estimate.FromAmount(cacheAmount * 3),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 3)},
+				HoursAssumed: true,
+				BilledCount:  3,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 7},
+			},
+		},
+		{
+			name:     "a count within the bounds is billed as it is",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(5)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{Min: 3, Max: 7},
+					cachePlan("CACHE-8", 2, 8, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-8", 2, 8000, 0, cacheAmount),
+				Monthly:      estimate.FromAmount(cacheAmount * 5),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 5)},
+				HoursAssumed: true,
+			},
+		},
+		{
+			// The target bills its maximum, and the estimate says so: a fit is
+			// about capabilities, not about the bill.
+			name:     "a count above the maximum is billed at the maximum",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(10)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{Min: 3, Max: 7},
+					cachePlan("CACHE-8", 2, 8, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-8", 2, 8000, 0, cacheAmount),
+				Monthly:      estimate.FromAmount(cacheAmount * 7),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 7)},
+				HoursAssumed: true,
+				BilledCount:  7,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 7},
+			},
+		},
+		{
+			// A resource that gives no count is taken as one (ADR 0025), and
+			// that one node is billed at the offering's minimum.
+			name:     "a resource that gives no count is billed the offering's minimum",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{Min: 3, Max: 3},
+					cachePlan("CACHE-8", 2, 8, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-8", 2, 8000, 0, cacheAmount),
+				Monthly:      estimate.FromAmount(cacheAmount * 3),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 3)},
+				CountAssumed: true,
+				HoursAssumed: true,
+				BilledCount:  3,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 3},
+			},
+		},
+		{
+			name:     "an offering without a node count bills the resource's count",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(3)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{}, cachePlan("CACHE-8", 2, 8, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-8", 2, 8000, 0, cacheAmount),
+				Monthly:      estimate.FromAmount(cacheAmount * 3),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 3)},
+				HoursAssumed: true,
+			},
+		},
+		{
+			// A search cluster shards its data across its nodes, so its storage
+			// is per node and is billed at the billed count (ADR 0047).
+			name: "per-node storage is billed at the billed count",
+			resource: searchResource(
+				&inventory.Size{VCPUs: f(2), MemoryGiB: f(8), StorageGiB: f(100), Count: n(1)}, nil),
+			offerings: []catalog.Offering{
+				countedSearchOffering("Example Search", catalog.NodeCount{Min: 3, Max: 6},
+					nodePlan("SEARCH-8", 2, 8, 10, cacheAmount)),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Search",
+				Plan:      pricedPlan("SEARCH-8", 2, 8000, 10, cacheAmount),
+				// 3 nodes × 10.00, plus 90 GiB a node × 0.10 EUR × 3 nodes.
+				Monthly:      estimate.FromAmount(cacheAmount*3 + 270000),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 3), Storage: estimate.FromAmount(270000)},
+				HoursAssumed: true,
+				BilledCount:  3,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 6},
+			},
+		},
+		{
+			// A database's storage is the whole service's data, priced once and
+			// not per node (ADR 0027): only the plan is billed at the count.
+			name: "a database's storage is billed once at the billed count",
+			resource: mongoResource(
+				&inventory.Size{VCPUs: f(2), MemoryGiB: f(8), StorageGiB: f(100), Count: n(1)}, nil),
+			offerings: []catalog.Offering{
+				countedMongoOffering("Example MongoDB", catalog.NodeCount{Min: 3, Max: 3}),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example MongoDB",
+				Plan:      pricedPlan("MO-8", 2, 8000, 40, cacheAmount),
+				// 3 nodes × 10.00, plus 60 GiB once × 0.10 EUR.
+				Monthly:      estimate.FromAmount(cacheAmount*3 + 60000),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 3), Storage: estimate.FromAmount(60000)},
+				HoursAssumed: true,
+				BilledCount:  3,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 3},
+			},
+		},
+		{
+			// The tie of issue #558's comment: two tied tiers, the cluster's
+			// plan cheaper per node, and both of them run one node. The tier that
+			// runs the resource's count is priced at its base plan, not at the
+			// cluster's per-node average.
+			name:      "a one-node cache is priced at the base tier, not the cluster's per-node average",
+			resource:  cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(1)}, nil),
+			offerings: []catalog.Offering{standalone(), cluster()},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache",
+				Plan:         pricedPlan("CACHE-XS", 4, 8000, 0, 1000100),
+				Monthly:      estimate.FromAmount(1000100),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(1000100)},
+				HoursAssumed: true,
+			},
+		},
+		{
+			// The base tier cannot run two nodes, so only the cluster is
+			// considered, and a count below its minimum is billed at the minimum.
+			name:      "a tier that cannot run the count gives way to the one that can",
+			resource:  cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(2)}, nil),
+			offerings: []catalog.Offering{standalone(), cluster()},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Cache Cluster",
+				// 3 nodes, the cluster's minimum, at 73.2433 a node.
+				Plan:         pricedPlan("CACHE-XS", 4, 8000, 0, 732433),
+				Monthly:      estimate.FromAmount(2197299),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(2197299)},
+				HoursAssumed: true,
+				BilledCount:  3,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 6},
+			},
+		},
+		{
+			// No tier runs eight nodes, so both are considered again and the tier
+			// that runs the most nodes wins: the cluster bills its maximum of six,
+			// since a tier that must drop nodes is preferred to one that drops
+			// more of them.
+			name:      "a count no tier runs is billed at the maximum of the tier that runs the most nodes",
+			resource:  cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(8)}, nil),
+			offerings: []catalog.Offering{standalone(), cluster()},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Cache Cluster",
+				// 6 nodes, the cluster's maximum, at 73.2433 a node.
+				Plan:         pricedPlan("CACHE-XS", 4, 8000, 0, 732433),
+				Monthly:      estimate.FromAmount(4394598),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(4394598)},
+				HoursAssumed: true,
+				BilledCount:  6,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 6},
+			},
+		},
+		{
+			// No tier runs eight nodes, and both tiers run the same maximum of
+			// six: the largest Max settles nothing, so the cheaper bill wins (6 ×
+			// 70.00 against 6 × 73.2433). Comparing monthly prices alone would
+			// pick the same plan here; the case pins that the bill, not the
+			// offering's name or the plan order, decides between equal maxima.
+			name:     "a count no tier runs bills the cheaper of two tiers that run as many",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(8)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache Cluster", catalog.NodeCount{Min: 3, Max: 6},
+					cachePlan("CACHE-XS", 4, 8, 732433)),
+				countedCacheOffering("Example Cache Value", catalog.NodeCount{Min: 2, Max: 6},
+					cachePlan("CACHE-XS", 4, 8, 700000)),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Cache Value",
+				// 6 nodes, the shared maximum, at 70.00 a node.
+				Plan:         pricedPlan("CACHE-XS", 4, 8000, 0, 700000),
+				Monthly:      estimate.FromAmount(4200000),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(4200000)},
+				HoursAssumed: true,
+				BilledCount:  6,
+				NodeCount:    catalog.NodeCount{Min: 2, Max: 6},
+			},
+		},
+		{
+			// Two tiers run the same maximum and bill the same amount for it, so
+			// neither the largest Max nor the bill decides: the plan order does —
+			// fewer vCPUs unless the category is matched on memory alone, which
+			// cache.redis is, then less memory, then plan name, then offering name
+			// (ADR 0027, ADR 0046). The memory is equal here, so the plan name
+			// decides, and CACHE-A wins although its offering sorts second.
+			name:     "a count no tier runs is billed on the first plan of the plan order when the bills tie",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(8)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache Alpha", catalog.NodeCount{Min: 3, Max: 6},
+					cachePlan("CACHE-Z", 4, 8, 732433)),
+				countedCacheOffering("Example Cache Beta", catalog.NodeCount{Min: 3, Max: 6},
+					cachePlan("CACHE-A", 4, 8, 732433)),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Cache Beta",
+				// 6 nodes at 73.2433 a node, whichever tier is chosen.
+				Plan:         pricedPlan("CACHE-A", 4, 8000, 0, 732433),
+				Monthly:      estimate.FromAmount(4394598),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(4394598)},
+				HoursAssumed: true,
+				BilledCount:  6,
+				NodeCount:    catalog.NodeCount{Min: 3, Max: 6},
+			},
+		},
+		{
+			// The plan is chosen by its price × the billed count, not by its
+			// monthly price: the dearer plan of the tier that bills two nodes
+			// costs 120.00 against the cheaper plan's 3 × 50.00.
+			name:     "the plan is chosen by its price times the billed count",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(2)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache Two", catalog.NodeCount{Min: 2, Max: 2},
+					cachePlan("CACHE-60", 2, 8, 600000)),
+				countedCacheOffering("Example Cache Three", catalog.NodeCount{Min: 3, Max: 3},
+					cachePlan("CACHE-50", 2, 8, 500000)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache Two",
+				Plan:         pricedPlan("CACHE-60", 2, 8000, 0, 600000),
+				Monthly:      estimate.FromAmount(1200000),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(1200000)},
+				HoursAssumed: true,
+			},
+		},
+		{
+			// Without a node count anywhere in the tiers, every plan is kept and
+			// the cheapest monthly price wins, as before ADR 0055.
+			name:     "offerings without a node count are chosen as before",
+			resource: cacheResource(&inventory.Size{MemoryGiB: f(8), Count: n(1)}, nil),
+			offerings: []catalog.Offering{
+				countedCacheOffering("Example Cache", catalog.NodeCount{}, cachePlan("CACHE-A", 4, 8, 900000)),
+				countedCacheOffering("Example Cache Cluster", catalog.NodeCount{}, cachePlan("CACHE-B", 4, 8, 732433)),
+			},
+			want: estimate.Estimate{
+				Region:       testutil.PricedDefaultRegion,
+				Estimated:    true,
+				Offering:     "Example Cache Cluster",
+				Plan:         pricedPlan("CACHE-B", 4, 8000, 0, 732433),
+				Monthly:      estimate.FromAmount(732433),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(732433)},
+				HoursAssumed: true,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat := newCatalog(t, tc.offerings)
+			got := estimate.For(mapping.Map(newResource(t, tc.resource), cat), testutil.PricedDefaultRegion)
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("For() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestForMinimumStorageGiB pins what an offering's minimum billed storage does
+// to an estimate (ADR 0055): a resource priced by the GiB is priced at the
+// larger of its own size and the offering's minimum, per volume for
+// storage.block and then × count, and the estimate records the billed size only
+// when it is above the resource's. The offering is still chosen by its per-GiB
+// price, as before ADR 0055.
+func TestForMinimumStorageGiB(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		resource  inventory.Resource
+		offerings []catalog.Offering
+		want      estimate.Estimate
+	}{
+		{
+			// 250 GiB, the offering's minimum, at 0.10 EUR a GiB: the 50 GiB the
+			// share has are billed as 250.
+			name:     "a share below the minimum is billed at the minimum",
+			resource: fileResource(&inventory.Size{StorageGiB: f(50)}),
+			offerings: []catalog.Offering{
+				minimumStorageOffering("Example File Storage", taxonomy.StorageFile, 250, 1000),
+			},
+			want: estimate.Estimate{
+				Region:           testutil.PricedDefaultRegion,
+				Estimated:        true,
+				Offering:         "Example File Storage",
+				Monthly:          estimate.FromAmount(250000),
+				Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(250000)},
+				BilledStorageGiB: 250,
+			},
+		},
+		{
+			name:     "a share above the minimum is billed at its own size",
+			resource: fileResource(&inventory.Size{StorageGiB: f(300)}),
+			offerings: []catalog.Offering{
+				minimumStorageOffering("Example File Storage", taxonomy.StorageFile, 250, 1000),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example File Storage",
+				Monthly:   estimate.FromAmount(300000),
+				Breakdown: estimate.Breakdown{Storage: estimate.FromAmount(300000)},
+			},
+		},
+		{
+			name:     "a bucket below the minimum is billed at the minimum",
+			resource: objectResource(&inventory.Size{StorageGiB: f(50)}),
+			offerings: []catalog.Offering{
+				minimumStorageOffering("Example Object Storage", taxonomy.StorageObject, 250, 1000),
+			},
+			want: estimate.Estimate{
+				Region:           testutil.PricedDefaultRegion,
+				Estimated:        true,
+				Offering:         "Example Object Storage",
+				Monthly:          estimate.FromAmount(250000),
+				Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(250000)},
+				BilledStorageGiB: 250,
+			},
+		},
+		{
+			// A block volume's storage is billed per volume, and then × count: two
+			// volumes below the minimum are two minimum-sized volumes.
+			name:     "a block volume below the minimum is billed per volume, times the count",
+			resource: blockResource(&inventory.Size{StorageGiB: f(100), Count: n(2)}),
+			offerings: []catalog.Offering{
+				minimumStorageOffering("Example Block Storage", taxonomy.StorageBlock, 200, 1000),
+			},
+			want: estimate.Estimate{
+				Region:           testutil.PricedDefaultRegion,
+				Estimated:        true,
+				Offering:         "Example Block Storage",
+				Monthly:          estimate.FromAmount(400000),
+				Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(400000)},
+				BilledStorageGiB: 200,
+			},
+		},
+		{
+			name:     "an offering without a minimum bills the resource's own size",
+			resource: fileResource(&inventory.Size{StorageGiB: f(50)}),
+			offerings: []catalog.Offering{
+				minimumStorageOffering("Example File Storage", taxonomy.StorageFile, 0, 1000),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example File Storage",
+				Monthly:   estimate.FromAmount(50000),
+				Breakdown: estimate.Breakdown{Storage: estimate.FromAmount(50000)},
+			},
+		},
+		{
+			// One volume that gives no count is taken as one (ADR 0025), and that
+			// one volume is billed at the minimum.
+			name:     "a volume that gives no count is billed one minimum-sized volume",
+			resource: blockResource(&inventory.Size{StorageGiB: f(50)}),
+			offerings: []catalog.Offering{
+				minimumStorageOffering("Example Block Storage", taxonomy.StorageBlock, 200, 1000),
+			},
+			want: estimate.Estimate{
+				Region:           testutil.PricedDefaultRegion,
+				Estimated:        true,
+				Offering:         "Example Block Storage",
+				Monthly:          estimate.FromAmount(200000),
+				Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(200000)},
+				CountAssumed:     true,
+				BilledStorageGiB: 200,
+			},
+		},
+		{
+			// The offering is still chosen by its per-GiB price, never by the
+			// amount its minimum makes of this resource (ADR 0055).
+			name:     "the offering with the lowest per-GiB price is chosen",
+			resource: fileResource(&inventory.Size{StorageGiB: f(50)}),
+			offerings: []catalog.Offering{
+				minimumStorageOffering("Example Cheap Files", taxonomy.StorageFile, 250, 1000),
+				minimumStorageOffering("Example Dear Files", taxonomy.StorageFile, 0, 2000),
+			},
+			want: estimate.Estimate{
+				Region:           testutil.PricedDefaultRegion,
+				Estimated:        true,
+				Offering:         "Example Cheap Files",
+				Monthly:          estimate.FromAmount(250000),
+				Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(250000)},
+				BilledStorageGiB: 250,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat := newCatalog(t, tc.offerings)
+			got := estimate.For(mapping.Map(newResource(t, tc.resource), cat), testutil.PricedDefaultRegion)
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("For() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestForStoredGiB pins the estimate of a registry.container resource (ADR
+// 0055): its size is the GiB of images stored, and it is priced at that size ×
+// the offering's per-GiB price, or by the cheapest plan whose included storage
+// holds it. The lowest amount across the tied best offerings wins, ties by
+// offering name; a size no plan holds is not priced at the largest plan but
+// named with it; and a registry that gives no size is not estimated for its size,
+// which is what the reader must add.
+func TestForStoredGiB(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		resource  inventory.Resource
+		offerings []catalog.Offering
+		want      estimate.Estimate
+	}{
+		{
+			// Scaleway charges per GiB stored: 150 GiB × 0.027 EUR = 4.05.
+			name:      "a registry priced per GiB is its stored GiB times the price",
+			resource:  registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{storedGiBOffering("Example Registry", 270)},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// OVHcloud sells plans: the smallest that holds 150 GiB includes 200.
+			name:     "the smallest plan that holds the images is priced",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 173010),
+				registryPlan("M", 600, 392740),
+				registryPlan("L", 5120, 1861500))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("S", 0, 0, 200, 173010),
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+		},
+		{
+			// A plan's price need not rise with the storage it includes, so the
+			// cheapest covering plan is chosen, not the smallest one: both hold 150
+			// GiB, and M costs less than S.
+			name:     "the cheapest plan that holds the images is chosen",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 200000),
+				registryPlan("M", 600, 150000))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("M", 0, 0, 600, 150000),
+				Monthly:   estimate.FromAmount(150000),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(150000)},
+			},
+		},
+		{
+			// One offering prices plans and one prices the GiB, and both are best
+			// candidates: the lower amount wins, 4.05 against 173.01.
+			name:     "the lowest amount across the tied offerings wins",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{
+				registryPlanOffering("Example Registry Alpha", registryPlan("S", 200, 173010)),
+				storedGiBOffering("Example Registry Beta", 270),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry Beta",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// The offering whose plans cannot hold the images adds no candidate
+			// at all, so the per-GiB offering beside it prices them: 150 GiB ×
+			// 0.027 = 4.05, not no-plan-large-enough, since an offering does
+			// hold them (ADR 0055).
+			name:     "a per-GiB offering prices a size the plans beside it cannot hold",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{
+				registryPlanOffering("Example Registry Alpha", registryPlan("S", 100, 173010)),
+				storedGiBOffering("Example Registry Beta", 270),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry Beta",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// Two plans of one offering hold the 150 GiB at the same price, so
+			// the one that includes less storage is chosen rather than selling
+			// the reader storage they do not need (ADR 0055).
+			name:     "a tie between covering plans is settled by less included storage",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("M", 600, 173010),
+				registryPlan("S", 200, 173010))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("S", 0, 0, 200, 173010),
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+		},
+		{
+			// Two plans include the same 200 GiB at the same price, so only the
+			// plan name, in byte order, settles which one is priced.
+			name:     "a tie between covering plans is settled by plan name",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 173010),
+				registryPlan("M", 200, 173010))},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry",
+				Plan:      pricedPlan("M", 0, 0, 200, 173010),
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+		},
+		{
+			// NotOffered, not NoPrice: the registry offering is sold in another
+			// region only, so the estimate region has none to price the GiB at.
+			name:     "not-offered: the registry offering is not available in the region",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{{
+				Name:          "Example Registry",
+				Categories:    []taxonomy.Category{taxonomy.RegistryContainer},
+				Regions:       []string{"xx-ams"},
+				StoragePrices: []catalog.Price{price(270)},
+			}},
+			want: estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NotOffered},
+		},
+		{
+			// NoPrice stays for the other case: the offering is offered in the
+			// estimate region, and only its per-GiB price is missing there.
+			name:     "no-price: the registry offering prices no GiB in the region",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{{
+				Name:          "Example Registry",
+				Categories:    []taxonomy.Category{taxonomy.RegistryContainer},
+				Regions:       []string{testutil.PricedDefaultRegion, testutil.ReportSecondRegion},
+				StoragePrices: []catalog.Price{price(270, testutil.ReportSecondRegion)},
+			}},
+			want: estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NoPrice},
+		},
+		{
+			// Two offerings bill the same amount for the same 150 GiB: the
+			// offering name settles it, in byte order.
+			name:     "a tie across offerings is settled by the offering name",
+			resource: registryResource(&inventory.Size{StorageGiB: f(150)}),
+			offerings: []catalog.Offering{
+				storedGiBOffering("Example Registry Beta", 270),
+				storedGiBOffering("Example Registry Alpha", 270),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Registry Alpha",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+		},
+		{
+			// 6000 GiB is beyond every plan's included storage, and a plan that
+			// cannot hold the images is not what the target bills for them: the
+			// reason names the largest plan instead of pricing it (ADR 0055).
+			name:     "a size no plan holds is not estimated at the largest plan",
+			resource: registryResource(&inventory.Size{StorageGiB: f(6000)}),
+			offerings: []catalog.Offering{registryPlanOffering("Example Registry",
+				registryPlan("S", 200, 173010),
+				registryPlan("M", 600, 392740),
+				registryPlan("L", 5120, 1861500))},
+			want: estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example Registry",
+				Largest:  pricedPlan("L", 0, 0, 5120, 1861500),
+			},
+		},
+		{
+			// Both offerings hold the same 5120 GiB, so the plan name, then the
+			// offering name, names the largest plan (ADR 0055).
+			name:     "the largest plan of a tie is named by plan name",
+			resource: registryResource(&inventory.Size{StorageGiB: f(6000)}),
+			offerings: []catalog.Offering{
+				registryPlanOffering("Example Registry Alpha", registryPlan("XL", 5120, 1900000)),
+				registryPlanOffering("Example Registry Beta", registryPlan("L", 5120, 1861500)),
+			},
+			want: estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example Registry Beta",
+				Largest:  pricedPlan("L", 0, 0, 5120, 1861500),
+			},
+		},
+		{
+			// An unsized registry is not "not priced": the category is priced by
+			// the GiB now, and the reason says what the user must add (ADR 0055).
+			name:      "a registry that gives no size is not estimated for its size",
+			resource:  registryResource(nil),
+			offerings: []catalog.Offering{storedGiBOffering("Example Registry", 270)},
+			want:      estimate.Estimate{Region: testutil.PricedDefaultRegion, Reason: estimate.NoSize},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat := newCatalog(t, tc.offerings)
+			got := estimate.For(mapping.Map(newResource(t, tc.resource), cat), testutil.PricedDefaultRegion)
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("For() mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

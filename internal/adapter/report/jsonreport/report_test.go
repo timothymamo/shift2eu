@@ -2816,3 +2816,185 @@ func TestReportIsDeterministicWithEstimates(t *testing.T) {
 			first, reordered)
 	}
 }
+
+// billedCountAssessment is an assessment with three estimates that pin the two
+// optional keys ADR 0055 adds: one priced at a billed node count, one priced at a
+// billed size, and one with no billing rule at all.
+func billedCountAssessment() assessment.Assessment {
+	cache := &estimate.Estimate{
+		Region:    testutil.PricedDefaultRegion,
+		Estimated: true,
+		Offering:  "Example Cache",
+		Plan: &estimate.Plan{
+			Name: "CACHE-8", MemoryMilliGiB: 8000, Priced: true, Price: estimate.FromAmount(100000),
+		},
+		Monthly:      estimate.FromAmount(200000),
+		Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000)},
+		HoursAssumed: true,
+		BilledCount:  2,
+		NodeCount:    catalog.NodeCount{Min: 2, Max: 2},
+	}
+
+	share := &estimate.Estimate{
+		Region:           testutil.PricedDefaultRegion,
+		Estimated:        true,
+		Offering:         "Example File Storage",
+		Monthly:          estimate.FromAmount(250000),
+		Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(250000)},
+		BilledStorageGiB: 250,
+	}
+
+	plain := &estimate.Estimate{
+		Region:    testutil.PricedDefaultRegion,
+		Estimated: true,
+		Offering:  "Example Cache",
+		Plan: &estimate.Plan{
+			Name: "CACHE-8", MemoryMilliGiB: 8000, Priced: true, Price: estimate.FromAmount(100000),
+		},
+		Monthly:      estimate.FromAmount(100000),
+		Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(100000)},
+		HoursAssumed: true,
+	}
+
+	return assessment.Assessment{
+		Target:         reportTarget,
+		Snapshot:       testutil.PricedSnapshot(),
+		Source:         sourceName,
+		EstimateRegion: testutil.PricedDefaultRegion,
+		Summary:        assessment.Summary{Direct: 3, Total: 3},
+		Verdicts: []assessment.Verdict{
+			{
+				Resource: inventory.Resource{
+					ID: "cache-example", RawType: "AWS::ElastiCache::ReplicationGroup",
+					Category: taxonomy.CacheRedis, Region: "eu-west-1",
+					Size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example Cache",
+				Estimate:     cache,
+			},
+			{
+				Resource: inventory.Resource{
+					ID: "share-example", RawType: "AWS::EFS::FileSystem",
+					Category: taxonomy.StorageFile, Region: "eu-west-1",
+					Size: &inventory.Size{StorageGiB: sized(50)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example File Storage",
+				Estimate:     share,
+			},
+			{
+				Resource: inventory.Resource{
+					ID: "plain-example", RawType: "AWS::ElastiCache::ReplicationGroup",
+					Category: taxonomy.CacheRedis, Region: "eu-west-1",
+					Size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example Cache",
+				Estimate:     plain,
+			},
+		},
+		Total: &estimate.Total{Monthly: estimate.FromAmount(550000), Estimated: 3, Resources: 3},
+	}
+}
+
+// TestReportBilledCount pins the two optional keys schemaVersion 3 adds for an
+// estimate the target bills at a different node count or size than the resource
+// has (ADR 0055): billedCount and billedStorageGiB. Each is written only when the
+// estimate set it, and version 2, which predates them, writes neither, so a
+// consumer of an old document reads what it always did (ADR 0018).
+func TestReportBilledCount(t *testing.T) {
+	t.Parallel()
+
+	t.Run("version 3 writes the billed count and the billed size", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderVersion(t, billedCountAssessment(), analysis.ReportMeta{InventoryName: inventoryFileName},
+			jsonreport.Version3)
+		checkDocument(t, got)
+
+		// The version 3 schema declares the keys and allows no other, so this
+		// also pins that a reader of the document finds them there.
+		checkDocumentAgainstSchema(t, got, "assessment-v3.schema.json")
+
+		document := decodeJSON(t, got)
+
+		if diff := cmp.Diff(float64(3), valueAt(t, document, "schemaVersion")); diff != "" {
+			t.Errorf("schemaVersion mismatch (-want +got):\n%s", diff)
+		}
+
+		tests := []struct {
+			id   string
+			key  string
+			want float64
+		}{
+			{id: "cache-example", key: "billedCount", want: 2},
+			{id: "share-example", key: "billedStorageGiB", want: 250},
+		}
+
+		for _, test := range tests {
+			t.Run(test.id, func(t *testing.T) {
+				t.Parallel()
+
+				at := extend(resourceIndex(t, document, test.id), "estimate")
+
+				if diff := cmp.Diff(test.want, valueAt(t, document, extend(at, test.key)...)); diff != "" {
+					t.Errorf("%q %s mismatch (-want +got):\n%s", test.id, test.key, diff)
+				}
+			})
+		}
+
+		// Each estimate writes its own key and not the other one.
+		cacheKeys := objectKeysAt(t, document, extend(resourceIndex(t, document, "cache-example"), "estimate")...)
+		if !slices.Contains(cacheKeys, "billedCount") || slices.Contains(cacheKeys, "billedStorageGiB") {
+			t.Errorf("the cache estimate keys = %q, want billedCount and no billedStorageGiB", cacheKeys)
+		}
+
+		shareKeys := objectKeysAt(t, document, extend(resourceIndex(t, document, "share-example"), "estimate")...)
+		if !slices.Contains(shareKeys, "billedStorageGiB") || slices.Contains(shareKeys, "billedCount") {
+			t.Errorf("the share estimate keys = %q, want billedStorageGiB and no billedCount", shareKeys)
+		}
+	})
+
+	t.Run("no billing rule writes no key", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderVersion(t, billedCountAssessment(), analysis.ReportMeta{InventoryName: inventoryFileName},
+			jsonreport.Version3)
+		checkDocument(t, got)
+
+		document := decodeJSON(t, got)
+
+		keys := objectKeysAt(t, document, extend(resourceIndex(t, document, "plain-example"), "estimate")...)
+
+		for _, key := range []string{"billedCount", "billedStorageGiB"} {
+			if slices.Contains(keys, key) {
+				t.Errorf("the plain estimate keys = %q, want none of them %s", keys, key)
+			}
+		}
+	})
+
+	t.Run("version 2 writes neither key", func(t *testing.T) {
+		t.Parallel()
+
+		got := render(t, billedCountAssessment(), analysis.ReportMeta{InventoryName: inventoryFileName})
+		checkDocument(t, got)
+		checkDocumentAgainstSchema(t, got, "assessment-v2.schema.json")
+
+		document := decodeJSON(t, got)
+
+		if diff := cmp.Diff(float64(2), valueAt(t, document, "schemaVersion")); diff != "" {
+			t.Errorf("schemaVersion mismatch (-want +got):\n%s", diff)
+		}
+
+		for _, id := range []string{"cache-example", "share-example"} {
+			keys := objectKeysAt(t, document, extend(resourceIndex(t, document, id), "estimate")...)
+
+			for _, key := range []string{"billedCount", "billedStorageGiB"} {
+				if slices.Contains(keys, key) {
+					t.Errorf("%q estimate keys = %q, want none of them %s: version 2 predates the key", id, keys, key)
+				}
+			}
+		}
+	})
+}

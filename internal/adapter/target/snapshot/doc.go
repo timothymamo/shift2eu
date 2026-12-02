@@ -13,11 +13,16 @@
 // the global mark. A
 // plan has a name, vcpus, memoryGiB, storageGiB and prices; a price an amount,
 // a currency and regions. Every field is required, at every level, and a list
-// may be empty, with four exceptions. A plan's vcpus (ADR 0046) may be left
+// may be empty, with the exceptions below. A plan's vcpus (ADR 0046) may be left
 // out when the target gives no vCPU count, which reads as VCPUs 0 and which
 // catalog.New accepts only on an offering matched on memory alone (cache.redis);
 // when present it is an integer of at least 1, and 0 is refused, so "not given"
-// has one spelling. An offering's fixedFees (ADR 0026), the
+// has one spelling. A plan's memoryGiB (ADR 0055) may be left out when the
+// target gives no memory, which reads as MemoryMilliGiB 0 and which
+// catalog.New accepts only on an offering matched on included storage alone
+// (catalog.MatchesOnStorage, registry.container); when present, 0 in any
+// spelling is refused, so "not given" has one spelling. An offering's
+// fixedFees (ADR 0026), the
 // fixed monthly fee per instance (one Kubernetes cluster), may be left out,
 // which means no fixed fee; when present it is a non-empty array of prices
 // covering every region of the offering once (on a global offering, one fee
@@ -37,11 +42,20 @@
 // within schema version 2, the third recorded exception to ADR 0007's
 // version policy after fixedFees and planBillingCapHours: every existing
 // snapshot reads unchanged, and snapshots are embedded in the binary that
-// reads them.
+// reads them. An offering's nodeCount (ADR 0055), the number of nodes the
+// target bills one service at, may be left out, which means any count; when
+// present it is an object with exactly the integer keys min and max, both
+// required, and null is refused; its bounds, and whether the offering's
+// categories count nodes (catalog.CountsNodes), are catalog.New's to check. An
+// offering's minimumStorageGiB (ADR 0055), the fewest GiB the target bills one
+// instance for, may be left out, which means no minimum; when present it is an
+// integer, and 0 or null is refused, so "no minimum" has one spelling; its
+// range and categories are catalog.New's to check. Both are further recorded
+// exceptions to ADR 0007 within schema version 2.
 //
 // Numbers are read from their JSON text, never through float64 (number.go):
-// vcpus, storageGiB and planBillingCapHours are integers without a fraction or
-// an exponent;
+// vcpus, storageGiB, planBillingCapHours, nodeCount's min and max and
+// minimumStorageGiB are integers without a fraction or an exponent;
 // memoryGiB and amount are exact decimals without an exponent, with at most 3
 // and 4 fractional digits, stored as thousandths of a GiB and ten-thousandths
 // of a euro. Zero with a minus sign and a value outside int64 are refused; any
@@ -50,8 +64,9 @@
 // Parse decodes a document through jsondoc, the strict JSON decoder adapters
 // share (ADR 0009), which holds the rules of the first five items below, worded
 // as it words them for the inventory file reader too. This package keeps the
-// format's own decisions: its keys, every one required but a plan's vcpus,
-// fixedFees, planBillingCapHours and global; null refused
+// format's own decisions: its keys, every one required but a plan's vcpus and
+// memoryGiB, fixedFees, planBillingCapHours, global, nodeCount and minimumStorageGiB;
+// null refused
 // everywhere; the size cap; the schema version it reads, 2; the number
 // grammar; the checks after the walk; and its sentinels. Parse refuses a
 // document, with an error, unless all of these hold, checked in this order:

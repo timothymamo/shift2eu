@@ -206,6 +206,9 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   available in regions the snapshot leaves out on purpose, such as Load Balancer and Clusters for
   Apache Kafka® in Milan; *Left out on purpose*.)
   Because every price was re-read, **`retrievedOn` is 2026-12-01** (ADR 0007).
+- **Container Registry priced for issue #557 (ADR 0055).** The *Containers* price page of the December
+  2026 check gives "Private images | €0.027/GB/month", which the snapshot now records as the offering's
+  storage price in every region (*Container Registry*). Nothing else changed, and `retrievedOn` stays.
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
   region (Paris, Amsterdam, Warsaw, Milan). For a zonal product it gives one mark per zone, and for a
@@ -349,7 +352,8 @@ and their storage per GiB and node (ADR 0047).
   (`POP2-2C-8G`: 0.0735 × 730 = 53.655, shown "~€53.65") and the storage tables' "Approx. per month"
   (Object Storage Standard Multi-AZ: €0.000022/GB/hour, shown €0.01606/GB/month). No plan price needed
   rounding: each hourly price × 730 has at most four fractional digits (`PLAY2-PICO`: 0.01428 × 730 =
-  `10.4244`). The storage prices that did are worked out in their sections.
+  `10.4244`). The storage prices that did are worked out in their sections. The one exception is
+  *Container Registry*'s storage price, published per GiB and month and recorded as given (its section).
 - **Monthly figures not used.** Elastic Metal tables show a monthly price far below hourly × 730
   (`EM-A116X-SSD`: €27.99 / MONTH against €0.077 / HOUR, × 730 = `56.21`). It is the monthly billing
   option, and the legal notice says "A commitment fee equivalent to one month of server rental is charged
@@ -863,9 +867,19 @@ now available in the Milan region* (2026-08-31,
   declared it. The FAQ's traffic note still names only "AMS ↔ PAR, WAW ↔ PAR, or AMS ↔ WAW" (not read
   again on 2026-12-01). `it-mil` was added on 2026-12-01, the condition this section set ("once the SDK
   or the API reference's schema declares it").
-- **Not priced** (decided question 6 of PRD #552: a registry is not estimated, reason `not-priced`): no
-  plan, storage price or fixed fee. For the record, the FAQ gives "Private images | €0.027/GB/month";
-  it is not recorded.
+- **Prices** (issue #557, ADR 0055): a storage price of `0.027` EUR per GiB and month in every region,
+  `fr-par`, `it-mil`, `nl-ams` and `pl-waw` (one price with `"regions": []`), and no plan and no fixed
+  fee. Source: the public pricing page <https://www.scaleway.com/en/pricing/containers/>, in the copy
+  the maintainer saved for the December 2026 check (read 2026-12, as data from a scratch directory
+  outside the repository, never committed), whose *Container Registry* table gives "Private images |
+  €0.027/GB/month"; the FAQ gives the same figure. The price is published per month, not per hour, so it
+  is recorded as given, with no conversion, and in GiB as the other per-GB prices are (*Units*). The
+  page names one price, not one per region, so it applies in every region of the offering. An estimate
+  prices a registry at its stored GiB × `0.027`: 150 GiB is 4.05 a month. **Not modelled:** the same
+  table's "Public images | Free up to 75GB" (a registry's stored GiB does not say which images are
+  public), and its outgoing transfer ("Inter-regional: €0.033/GB Intra-regional: free"), which no
+  inventory field records. Until issue #557 the offering was not priced (decided question 6 of PRD
+  #552) and the figure was quoted for the record only.
 
 ### Domains and DNS
 
@@ -1423,11 +1437,11 @@ Cluster*. High Availability (2 nodes) is in public beta and gets no offering (*L
   is not listed; its embedded data agrees. SDK `api/redis/v1` declares the same six zones (*API
   reference and SDK*), and the create page says "Managed Database for Redis™ is available in PAR1, PAR2,
   AMS1, AMS2, WAW1 and WAW2." The price data prices every node type in exactly those six zones.
-- **Node count** (decided question 10 of PRD #552, issue #558): a Standalone database is exactly **1
-  node** (create page). An estimate multiplies the plan by the resource's count, so a count above 1 is
-  priced as that many Standalone databases. A cache without `sharding` ties this offering with *Managed
-  Database for Redis Cluster*, and the estimate then takes the Cluster's lower per-node price (that
-  section, **Estimate effect**).
+- **Node count** (decided question 10 of PRD #552, issue #558, ADR 0055): a Standalone database is
+  exactly **1 node** ("a standalone database provisioned on a single node", create page), stored as
+  `nodeCount` `1` to `1`. A cache without `sharding` ties this offering with *Managed Database for Redis
+  Cluster*; the estimate prices a 1-node cache here, the tier that runs its count, and a larger one on the
+  Cluster (that section, **Estimate effect**).
 
 - **Prices** (saved copy of <https://www.scaleway.com/en/pricing/managed-databases/>, table "Managed
   Database for Redis™", read 2026-11-26; its embedded data `managedRedisDatabase.nodeTypes`): seven RED1
@@ -1498,8 +1512,8 @@ mode as an addition, not a replacement).
   *Cluster mode*: "minimum three and maximum six compute Instances"; the price page's table: "Databases
   for Redis™ are available in high availability, with clusters from 3 to 6 nodes."; the scaling page:
   "You can add up to 6 nodes.", and scaling only goes up ("The new total number of nodes has to be bigger
-  than your current number of nodes."). The snapshot format cannot hold the bounds, so an inventory count
-  below 3 is priced as given, below what Scaleway bills.
+  than your current number of nodes."). Stored as `nodeCount` `3` to `6` (ADR 0055): an inventory count
+  below 3 is billed at 3, and one above 6 at 6.
 
 - **Prices** (saved copy of <https://www.scaleway.com/en/pricing/managed-databases/>, the same table and
   data, read 2026-11-26): the same seven node types. **Per-node price, an inference.** The page gives a
@@ -1512,16 +1526,16 @@ mode as an addition, not a replacement).
   and M differ by €0.0001 at count 3). A **4- to 6-node cluster** is then priced a little high: each node
   beyond the third at the per-node average instead of the additional-node price (RED1-M: €146.4867
   against €119.72 a month). vCPU, memory, storage and regions as the base offering; no storage price.
-- **Estimate effect: an under-estimate for a cache that does not need `sharding`.** Such a cache fits
-  both Redis offerings equally (both `direct`, or both `partial` for the same missing capability, such as
-  `node-high-availability`), so the mapping reports a tie, and the estimate takes the cheapest plan across
-  the tied offerings (`internal/domain/estimate`): this offering's per-node average, which is below the
-  Standalone main-node price for every node type. A 6 GiB cache with count 1 is priced on `RED1-XS` at
-  €73.24 a month (Cluster pricing) against €100.01 for the Standalone `RED1-XS` it can actually buy, and
-  a count of 1 or 2 is a cluster Scaleway does not sell (3 to 6 nodes, above). The report names the base
-  offering, with this one as the tie, beside the Cluster price. Decided question 10 of PRD #552 accepts
-  this under-estimate until issue #558 bounds tier node counts; the same mechanism already prices a
-  PostgreSQL or MySQL database on the High Availability per-node price.
+- **Estimate effect: the tie, priced at the tier that runs the count** (issue #558, ADR 0055). A cache
+  that does not need `sharding` fits both Redis offerings equally (both `direct`, or both `partial` for
+  the same missing capability, such as `node-high-availability`), so the mapping reports a tie. This
+  offering's per-node average is below the Standalone main-node price for every node type, and until ADR
+  0055 the estimate took it: a 6 GiB cache with count 1 was priced on `RED1-XS` at €73.24 a month against
+  €100.01 for the Standalone `RED1-XS` it can actually buy. The estimate now chooses among the tied
+  tiers that run the resource's count, by plan price × the billed count: a 1-node 6 GiB cache is the
+  Standalone `RED1-XS` at €100.01, and a 2-node one this offering's `RED1-XS` billed at its 3-node
+  minimum, 3 × 73.2433 = €219.73. The PostgreSQL and MySQL High Availability per-node price is left for
+  a follow-up (ADR 0055, *Left for a follow-up*).
 
 | Plan | vCPU | Memory | Main EUR/hour | Additional EUR/hour | 3 nodes EUR/hour (main + 2 × additional) | Per node EUR/month (3 nodes × 730 ÷ 3) |
 |---|---|---|---|---|---|---|
@@ -1566,12 +1580,13 @@ default, so the base offering is the lowest tier, the **1-node** replica set; th
   "Available across the region" in Paris, "Not available" in Amsterdam and Warsaw and "Available soon"
   in Milan; its embedded data agrees. SDK `api/mongodb/v1` declares fr-par (*API reference and SDK*),
   and the price data prices only `fr-par`.
-- **Node count and volume** (decided question 10 of PRD #552, issue #558): this tier is exactly **1
-  node** (create page). The volume can grow "up to 15 TB" and "Block volume sizes cannot be decreased."
-  (*Increase volume* page); no minimum volume is stated on the MongoDB pages, and the price data carries
-  none. A database without `node-high-availability` ties this offering with *Managed MongoDB Replica
-  Set*, and the estimate then takes the Replica Set's lower per-node price (that section, **Estimate
-  effect**).
+- **Node count and volume** (decided question 10 of PRD #552, issue #558, ADR 0055): this tier is
+  exactly **1 node** ("Replica-set 1-node", "runs as a single server", create page), stored as
+  `nodeCount` `1` to `1`. The volume can grow "up to 15 TB" and "Block volume sizes cannot be
+  decreased." (*Increase volume* page); no minimum volume is stated on the MongoDB pages, and the price
+  data carries none. A database without `node-high-availability` ties this offering with *Managed
+  MongoDB Replica Set*; the estimate prices a 1-instance database here, the tier that runs its count
+  (that section, **Estimate effect**).
 
 - **Prices** (saved copy of <https://www.scaleway.com/en/pricing/managed-databases/>, tables "Managed
   MongoDB® - Cost Optimized" and "Managed MongoDB® - Production Optimized", read 2026-11-26; its embedded
@@ -1620,20 +1635,20 @@ pages. Its `snapshots` is the base offering's, and holds on this tier too.
   not read endpoints, so no `read-replicas`.
 - Regions `fr-par` only: the base offering's single region (tier-variant regions rule: the price page
   prices the 3-node set there).
-- **Node count** (decided question 10 of PRD #552, issue #558): exactly **3 nodes** (create page: "a
-  group of 3 MongoDB® servers (1 primary and 2 standby nodes)"). A DocumentDB cluster of 2 or more
-  instances, which lists `node-high-availability`, maps here; one with count 3 is priced at the set's
-  price (to within the rounding: the per-node price is rounded to 4 fractional digits, so count 3 can
-  differ from the set's price by up to €0.0001, `MGDB-PLAY2-NANO`: 3 × 45.6737 = 137.0211 against
-  137.021), and one with another count at that many thirds of it.
-- **Estimate effect: an under-estimate for a database without `node-high-availability`.** Such a
-  database (a 1-instance DocumentDB cluster, for example) fits both MongoDB offerings `direct`, so the
-  mapping reports a tie, and the estimate takes the cheapest plan across the tied offerings
-  (`internal/domain/estimate`): this offering's per-node third of the set, which is below the 1-node
-  price for every plan. A 1-instance database of 2 vCPU, 8 GiB and 100 GiB is priced at €97.80 a month
-  (Replica Set per node plus storage) against €137.75 for the 1-node *Managed MongoDB* it would buy, and
-  a count other than 3 is a set Scaleway does not sell. Decided question 10 of PRD #552 accepts this
-  under-estimate until issue #558, which already lists the DocumentDB-to-replica-set case.
+- **Node count** (decided question 10 of PRD #552, issue #558, ADR 0055): exactly **3 nodes** (create
+  page: "a group of 3 MongoDB® servers (1 primary and 2 standby nodes)"), stored as `nodeCount` `3` to
+  `3`. A DocumentDB cluster of 2 or more instances, which lists `node-high-availability`, maps here and is
+  billed at 3 nodes whatever its count: the set's price, to within the rounding (the per-node price is
+  rounded to 4 fractional digits, so 3 nodes can differ from the set's price by up to €0.0001,
+  `MGDB-PLAY2-NANO`: 3 × 45.6737 = 137.0211 against 137.021). 2 vCPU, 8 GiB, 100 GiB at count 2:
+  3 × 87.8677 + 9.93 = €273.53.
+- **Estimate effect: the tie, priced at the tier that runs the count** (issue #558, ADR 0055). A
+  database without `node-high-availability` (a 1-instance DocumentDB cluster, for example) fits both
+  MongoDB offerings `direct`, so the mapping reports a tie. This offering's per-node third of the set is
+  below the 1-node price for every plan, and until ADR 0055 the estimate took it: 2 vCPU, 8 GiB and
+  100 GiB was priced at €97.80 a month against €137.75 for the 1-node *Managed MongoDB* it would buy. The
+  estimate now chooses among the tied tiers that run the resource's count, so a 1-instance database is
+  the 1-node *Managed MongoDB* at €137.75.
 
 - **Prices** (the same page, tables and data, read 2026-11-26): the visible "Price for 3 Nodes" is the
   management fee plus three nodes in every row (POP2-16C-64G: 0.1675 + 3 × 0.962 = "€3.0535 / HOUR").
@@ -1960,12 +1975,12 @@ Prices and plans left out (PRD #552 milestone 6, read 2026-11-26):
 - **MongoDB storage on the 3-node set's other nodes:** not added; see *Managed MongoDB Replica Set*.
 - **Redis Cluster nodes beyond the third:** priced at the per-node average of the 3-node cluster, not at
   the additional-node price (*Managed Database for Redis Cluster*).
-- **No price floor for the multi-node tiers.** Nothing keeps a resource the base and variant fit equally
-  from being priced on the variant's lower per-node average: a cache without `sharding` is priced on
-  Redis Cluster pricing (6 GiB, count 1: €73.24 against the Standalone `RED1-XS` €100.01), and a MongoDB
-  database without `node-high-availability` on Replica Set pricing (2 vCPU, 8 GiB, 100 GiB, count 1:
-  €97.80 against €137.75). Decided question 10 of PRD #552 accepts the under-estimate until issue #558
-  (*Managed Database for Redis Cluster* and *Managed MongoDB Replica Set*, **Estimate effect**).
+- **No price floor for the multi-node tiers** (answered by issue #558, ADR 0055). A resource the base
+  and variant fit equally was priced on the variant's lower per-node average (a 6 GiB cache with count
+  1: €73.24 against the Standalone `RED1-XS` €100.01; a MongoDB database of 2 vCPU, 8 GiB, 100 GiB, count
+  1: €97.80 against €137.75). The Redis and MongoDB offerings now record their node counts, and the
+  estimate chooses the tier that runs the resource's count (*Managed Database for Redis Cluster* and
+  *Managed MongoDB Replica Set*, **Estimate effect**).
 
 Prices and plans left out (PRD #571 milestone 7, read 2026-11-27):
 

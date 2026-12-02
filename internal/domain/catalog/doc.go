@@ -27,15 +27,23 @@
 // euro, and a plan's memory an exact count of thousandths of a GiB. New refuses
 // a plan without a usable name, with sizes out of range or without a price (a
 // plan's vCPUs may be 0, "not given", only on an offering whose every category
-// is matched on memory alone, MatchesOnMemory, ADR 0046), a
-// duplicate plan name, a price that is negative, above MaxAmount, not in EUR or
+// is matched on memory alone, MatchesOnMemory, ADR 0046; on an offering whose
+// every category is matched on included storage alone, MatchesOnStorage,
+// registry.container, a plan states no vCPUs and no memory and includes at
+// least 1 GiB, and the offering records plans or a storage price, never both,
+// ADR 0055), a duplicate plan name, a price that is negative, above MaxAmount, not in EUR or
 // in a region the offering is not in, and two prices of one list that apply to
 // the same region (a price with no region applies to every one). An offering's
 // fixed fees, its monthly fee per instance such as a Kubernetes control plane
 // (ADR 0026), are a price list too, and when there are any they must cover
 // every region of the offering, so no region reads as free by omission. An
 // offering's PlanBillingCapHours, the most hours a month its plans are billed
-// (ADR 0029), is 0 for uncapped or from 1 to MaxBillingCapHours. It keeps each
+// (ADR 0029), is 0 for uncapped or from 1 to MaxBillingCapHours. An offering's
+// NodeCount, the nodes it bills one service at (ADR 0055), is zero for any
+// count or 1 <= Min <= Max <= MaxNodeCount, and only on an offering whose every
+// category CountsNodes accepts; its MinimumStorageGiB, the fewest GiB it bills,
+// is 0 for none or from 1 to MaxIncludedStorageGiB, and only on an offering
+// whose every category is priced by the GiB. It keeps each
 // offering's plans sorted by name and every price list sorted by first region,
 // the every-region price first, and a snapshot's default region as given. A
 // zero Catalog has not been validated; later layers only receive catalogs built

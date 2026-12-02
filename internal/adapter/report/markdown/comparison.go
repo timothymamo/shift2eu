@@ -188,7 +188,7 @@ func writeComparisonResources(b *strings.Builder, targets []assessment.TargetAss
 				codeSpan(v.BestOffering, true)+globalMark(v.BestOfferingGlobal()))
 
 			if hasEstimates(t.Assessment) {
-				row = append(row, renderEstimate(v.Estimate))
+				row = append(row, renderEstimate(v))
 			}
 		}
 

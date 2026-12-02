@@ -88,14 +88,26 @@ func milliGiB(m int64) string {
 	return whole + "." + strings.TrimRight(digits, "0")
 }
 
-// planSize renders a plan's vCPUs and memory: "1 vCPU, 2 GiB", or its memory
-// alone for a plan whose target gives no vCPU count.
+// planSize renders a plan's vCPUs and memory: "1 vCPU, 2 GiB", its memory
+// alone for a plan whose target gives no vCPU count, or the storage it
+// includes, "200 GiB included", for a registry plan, matched on storage alone
+// (ADR 0055).
 func planSize(p estimate.Plan) string {
+	if storageOnlyPlan(p) {
+		return strconv.FormatInt(p.IncludedStorageGiB, 10) + " GiB included"
+	}
+
 	if p.VCPUs == 0 {
 		return milliGiB(p.MemoryMilliGiB) + " GiB"
 	}
 
 	return strconv.FormatInt(p.VCPUs, 10) + " vCPU, " + milliGiB(p.MemoryMilliGiB) + " GiB"
+}
+
+// storageOnlyPlan reports whether p states no vCPUs and no memory: a plan
+// matched on the storage it includes alone, a registry's (ADR 0055).
+func storageOnlyPlan(p estimate.Plan) bool {
+	return p.VCPUs == 0 && p.MemoryMilliGiB == 0
 }
 
 // regionSegs returns prefix in Helvetica followed by the region as a value:
@@ -247,9 +259,10 @@ func storageNotIncluded(s estimate.StorageNotIncluded) string {
 	}
 }
 
-// estimateCellSegs renders the Monthly estimate cell of an estimate as the
-// Markdown report words it.
-func estimateCellSegs(size int, e *estimate.Estimate) []seg {
+// estimateCellSegs renders the Monthly estimate cell of v's estimate as the
+// Markdown report words it, the billed node count or size included (ADR 0055).
+func estimateCellSegs(size int, v assessment.Verdict) []seg {
+	e := v.Estimate
 	if e == nil {
 		return nil
 	}
@@ -267,6 +280,10 @@ func estimateCellSegs(size int, e *estimate.Estimate) []seg {
 		text += " (count assumed 1)"
 	}
 
+	if note := billedNote(*e, resourceCount(v)); note != "" {
+		text += " (" + note + ")"
+	}
+
 	if e.HoursAssumed {
 		text += " (" + hoursPerMonth + " hours assumed)"
 	}
@@ -278,23 +295,83 @@ func estimateCellSegs(size int, e *estimate.Estimate) []seg {
 	return []seg{words(helvetica, size, text)}
 }
 
+// billedNote says the node count or size the target bills when it differs
+// from the resource's (ADR 0055), as the Markdown report words it, or "" when
+// it does not.
+func billedNote(e estimate.Estimate, count int64) string {
+	switch {
+	case e.BilledCount > 0:
+		billed := "billed at " + nodes(e.BilledCount) + ": "
+
+		switch {
+		case e.BilledCount < count:
+			return billed + "the offering's maximum; the resource has " + strconv.FormatInt(count, 10)
+		case e.NodeCount.Min == e.NodeCount.Max:
+			return billed + "the offering runs exactly " + strconv.FormatInt(e.NodeCount.Max, 10)
+		default:
+			return billed + "the offering's minimum"
+		}
+	case e.BilledStorageGiB > 0:
+		return "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: the offering's minimum"
+	default:
+		return ""
+	}
+}
+
+// nodes formats n nodes, "1 node" in the singular.
+func nodes(n int64) string {
+	if n == 1 {
+		return "1 node"
+	}
+
+	return strconv.FormatInt(n, 10) + " nodes"
+}
+
+// resourceCount returns the count v's resource gives, or 1 when it gives none,
+// as the estimate assumes (ADR 0025).
+func resourceCount(v assessment.Verdict) int64 {
+	if v.Resource.Size == nil || v.Resource.Size.Count == nil {
+		return 1
+	}
+
+	return int64(*v.Resource.Size.Count)
+}
+
 // planCellSegs renders the Plan cell of an estimate: the plan's name and size,
-// or "no plan large enough" with the largest plan's.
-func planCellSegs(size int, e *estimate.Estimate) []seg {
+// or "no plan large enough" with the largest plan's. When the plan is a tied
+// offering's rather than v's best offering's (ADR 0055), the cell ends with
+// ", on" and that offering, as the Markdown report's does.
+func planCellSegs(size int, v assessment.Verdict) []seg {
+	e := v.Estimate
+
 	switch {
 	case e == nil:
 		return nil
 	case e.Plan != nil:
-		return []seg{value(size, e.Plan.Name), words(helvetica, size, " ("+planSize(*e.Plan)+")")}
+		out := []seg{value(size, e.Plan.Name), words(helvetica, size, " ("+planSize(*e.Plan)+")")}
+
+		return append(out, onOfferingSegs(size, v)...)
 	case e.Reason == estimate.NoPlanLargeEnough && e.Largest != nil:
-		return []seg{
+		out := []seg{
 			words(helvetica, size, "no plan large enough (largest: "),
 			value(size, e.Largest.Name),
 			words(helvetica, size, ", "+planSize(*e.Largest)+")"),
 		}
+
+		return append(out, onOfferingSegs(size, v)...)
 	default:
 		return nil
 	}
+}
+
+// onOfferingSegs returns ", on" and the offering v's estimate is on when that is
+// not v's best offering (ADR 0055), and nothing otherwise.
+func onOfferingSegs(size int, v assessment.Verdict) []seg {
+	if v.Estimate == nil || v.Estimate.Offering == "" || v.Estimate.Offering == v.BestOffering {
+		return nil
+	}
+
+	return []seg{words(helvetica, size, ", on "), value(size, v.Estimate.Offering)}
 }
 
 // reasonSegs renders a reason from its parts: literal text as the report's own

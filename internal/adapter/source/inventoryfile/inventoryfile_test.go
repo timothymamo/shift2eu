@@ -1720,9 +1720,13 @@ func TestInventoryReadsEveryTaxonomyCategory(t *testing.T) {
 			rawType:  "AWS::AppRunner::Service",
 		},
 		{
+			// A registry's size is the GiB of images stored, in the existing
+			// storageGiB field (ADR 0055).
 			name:     "registry.container",
 			category: taxonomy.RegistryContainer,
 			rawType:  "AWS::ECR::Repository",
+			size:     `"storageGiB": 150`,
+			wantSize: &inventory.Size{StorageGiB: ptr(150.0)},
 		},
 		{
 			name:     "storage.file",

@@ -154,7 +154,7 @@ func writeResources(b *strings.Builder, a assessment.Assessment, heading string)
 		}
 
 		if estimates {
-			row = append(row, renderPlan(v.Estimate), renderEstimate(v.Estimate))
+			row = append(row, renderPlan(v), renderEstimate(v))
 		}
 
 		if relations {

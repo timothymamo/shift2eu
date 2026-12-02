@@ -2472,3 +2472,330 @@ func linesWithPrefix(tb testing.TB, out []byte, prefix string) []string {
 
 	return found
 }
+
+// billedAssessment is an assessment with one estimated resource whose size the
+// test gives and whose estimate the test then sets the billing fields on (ADR
+// 0055). Its monthly amount is an invented 40.88 EUR plan price, as
+// storageNoteAssessment's is.
+func billedAssessment(size *inventory.Size, set func(*estimate.Estimate)) assessment.Assessment {
+	monthly := estimate.FromAmount(408800)
+	e := planEstimate(monthly, "")
+	set(e)
+
+	// planEstimate models a resource that gives no count, as a compute.vm one
+	// does not have to; this assessment's resource gives the size the test sets, so
+	// only a resource priced by plan counts as assuming one.
+	e.CountAssumed = size.Count == nil && size.StorageGiB == nil
+
+	resource := estimateResource("resource-example", "")
+	resource.Category = taxonomy.CacheRedis
+	resource.Size = size
+
+	return assessment.Assessment{
+		Target:         reportTarget,
+		Snapshot:       testutil.PricedSnapshot(),
+		Source:         sourceName,
+		EstimateRegion: testutil.PricedDefaultRegion,
+		Summary:        assessment.Summary{Direct: 1, Total: 1},
+		Verdicts: []assessment.Verdict{{
+			Resource:     resource,
+			Fit:          mapping.Direct,
+			BestOffering: "Example Cache",
+			Estimate:     e,
+		}},
+		Total: &estimate.Total{Monthly: monthly, Estimated: 1, Resources: 1},
+	}
+}
+
+// billedSizeCase is one row of TestReportEstimateBilledSizes: a resource size,
+// the billing fields the test sets on its estimate, and the Monthly estimate cell
+// the report gives them. The PDF report's test holds the same rows and reads the
+// same shared words file (billedCellWordsFile), so the two reporters cannot word
+// the note differently (the review of #557 and #558).
+type billedSizeCase struct {
+	name string
+	size *inventory.Size
+	set  func(*estimate.Estimate)
+	want string
+}
+
+// billedCellWordsFile is the golden file of the words a Monthly estimate cell adds
+// for the billing cases of ADR 0055, shared by the Markdown report's test and the
+// PDF report's: each reporter words the note in its own code, and both must give
+// the same words, which one file both read keeps from drifting.
+// Update it with -update in one package, then run the other package without it.
+const billedCellWordsFile = "../testdata/billed-cell-words.golden"
+
+// billedCell renders the Monthly estimate cell of c's resource.
+func billedCell(t *testing.T, c billedSizeCase) string {
+	t.Helper()
+
+	out := render(t, billedAssessment(c.size, c.set), analysis.ReportMeta{InventoryName: inventoryFileName})
+
+	cells := tableRow(t, out, "`resource-example`")
+	if len(cells) != 8 {
+		t.Fatalf("the resource row has %d cells, want 8: %q", len(cells), cells)
+	}
+
+	return cells[6]
+}
+
+// TestReportEstimateBilledSizes pins the words a Monthly estimate cell adds when
+// the target bills a different node count or size than the resource has (ADR
+// 0055): the billed count, then the offering's node count and the resource's own
+// when the target drops nodes, or the billed GiB. The note follows the count the
+// report assumed and comes before the hours note; one node and one estimate
+// without a billing rule say so in the singular and say nothing at all.
+//
+// It also holds the cells to the words file both reporters read, so the same
+// verdicts worded by the PDF report's cell must give these bytes.
+func TestReportEstimateBilledSizes(t *testing.T) {
+	t.Parallel()
+
+	tests := []billedSizeCase{
+		{
+			name: "an offering that runs exactly two nodes",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 2}
+			},
+			want: "€40.88 (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed)",
+		},
+		{
+			name: "an offering that bills at least three nodes",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 3, catalog.NodeCount{Min: 3, Max: 7}
+			},
+			want: "€40.88 (billed at 3 nodes: the offering's minimum) (730 hours assumed)",
+		},
+		{
+			// The target runs two nodes and the resource has three, so the
+			// cell says which of the two numbers the offering's is.
+			name: "an offering billed at its maximum, with the resource's three",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(3)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 2}
+			},
+			want: "€40.88 (billed at 2 nodes: the offering's maximum; the resource has 3) (730 hours assumed)",
+		},
+		{
+			name: "a maximum of one node is singular",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(2)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 1, catalog.NodeCount{Min: 1, Max: 1}
+			},
+			want: "€40.88 (billed at 1 node: the offering's maximum; the resource has 2) (730 hours assumed)",
+		},
+		{
+			name: "a minimum billed size",
+			size: &inventory.Size{StorageGiB: sized(50)},
+			set: func(e *estimate.Estimate) {
+				e.BilledStorageGiB = 250
+				e.HoursAssumed = false
+				e.Plan = nil
+				e.Breakdown = estimate.Breakdown{Storage: e.Monthly}
+			},
+			want: "€40.88 (billed at 250 GiB: the offering's minimum)",
+		},
+		{
+			// The billed count follows the count the report had to assume.
+			name: "the billed count follows the assumed count",
+			size: &inventory.Size{MemoryGiB: sized(8)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 2}
+			},
+			want: "€40.88 (count assumed 1) (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed)",
+		},
+		{
+			name: "no billing rule leaves the cell as it was",
+			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+			set:  func(*estimate.Estimate) {},
+			want: "€40.88 (730 hours assumed)",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := billedCell(t, test); got != test.want {
+				t.Errorf("Monthly estimate cell = %q, want %q", got, test.want)
+			}
+		})
+	}
+
+	// The same verdicts, cell by cell, as one file: the PDF report's test compares
+	// its own cells with it, so a reporter that changes a word alone fails here.
+	var words strings.Builder
+
+	for _, test := range tests {
+		words.WriteString("# " + test.name + "\n" + billedCell(t, test) + "\n")
+	}
+
+	testutil.Golden(t, billedCellWordsFile, []byte(words.String()))
+}
+
+// registryAssessment is an assessment with one registry.container verdict whose
+// estimate the test gives, sized by the GiB of images stored (ADR 0055). The
+// assessment is hand-built, so the row's cells are pinned on words and amounts
+// ADR 0055 states and not on a golden file.
+func registryAssessment(e *estimate.Estimate) assessment.Assessment {
+	resource := inventory.Resource{
+		ID:       "registry-example",
+		RawType:  "AWS::ECR::Repository",
+		Category: taxonomy.RegistryContainer,
+		Region:   "eu-west-1",
+		Size:     &inventory.Size{StorageGiB: sized(150)},
+	}
+
+	a := assessment.Assessment{
+		Target:         reportTarget,
+		Snapshot:       testutil.PricedSnapshot(),
+		Source:         sourceName,
+		EstimateRegion: testutil.PricedDefaultRegion,
+		Summary:        assessment.Summary{Direct: 1, Total: 1},
+		Verdicts: []assessment.Verdict{{
+			Resource:     resource,
+			Fit:          mapping.Direct,
+			BestOffering: "Example Container Registry",
+			Estimate:     e,
+		}},
+	}
+
+	// hasEstimates reads a.Total, so a total is set even when nothing was
+	// estimated: the report writes the Plan and Monthly estimate columns for it.
+	estimated := 0
+	if e.Estimated {
+		estimated = 1
+	}
+
+	a.Total = &estimate.Total{Monthly: e.Monthly, Estimated: estimated, Resources: 1}
+
+	return a
+}
+
+// TestReportRegistryEstimate pins what a report says about a registry that issue
+// #557 prices by its stored GiB (ADR 0055): the amount of the plan that holds the
+// images, with the plan shown by its name and the GiB it includes (never the
+// vCPUs and memory a registry plan does not have), and, when no plan holds them,
+// "not estimated: no plan large enough" with the largest plan named the same
+// way. A registry without a size is "size unknown", not "not priced", and a
+// plan from an offering tied with the best one names that offering beside the
+// plan (ADR 0055).
+func TestReportRegistryEstimate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		estimate *estimate.Estimate
+		wantPlan string
+		wantCell string
+	}{
+		{
+			name: "a registry priced by the plan that holds its images",
+			estimate: &estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Container Registry",
+				Plan: &estimate.Plan{
+					Name:               "S",
+					IncludedStorageGiB: 200,
+					Priced:             true,
+					Price:              estimate.FromAmount(173010),
+				},
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+			wantPlan: "`S` (200 GiB included)",
+			wantCell: "€17.30",
+		},
+		{
+			// A registry's plans are two tiers of one offering, so the estimate's
+			// plan can be the tier of an offering tied with the best one: the Plan
+			// cell names it beside the plan, as the PDF report's cell does.
+			name: "a registry plan from a tied offering names that offering",
+			estimate: &estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Container Registry Premium",
+				Plan: &estimate.Plan{
+					Name:               "S",
+					IncludedStorageGiB: 200,
+					Priced:             true,
+					Price:              estimate.FromAmount(173010),
+				},
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+			wantPlan: "`S` (200 GiB included), on `Example Container Registry Premium`",
+			wantCell: "€17.30",
+		},
+		{
+			// A registry takes neither a count nor hours, so the amount stands
+			// alone in its cell.
+			name: "a registry priced by the GiB stored",
+			estimate: &estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Container Registry",
+				Monthly:   estimate.Ratio(405, 100),
+				Breakdown: estimate.Breakdown{Storage: estimate.Ratio(405, 100)},
+			},
+			wantCell: "€4.05",
+		},
+		{
+			name: "a size no plan holds",
+			estimate: &estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example Container Registry",
+				Largest: &estimate.Plan{
+					Name:               "L",
+					IncludedStorageGiB: 5120,
+					Priced:             true,
+					Price:              estimate.FromAmount(1861500),
+				},
+			},
+			wantPlan: "no plan large enough (largest: `L`, 5120 GiB included)",
+			wantCell: "not estimated: no plan large enough",
+		},
+		{
+			name: "a registry without a size",
+			estimate: &estimate.Estimate{
+				Region: testutil.PricedDefaultRegion,
+				Reason: estimate.NoSize,
+			},
+			wantCell: "not estimated: size unknown",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			out := render(t, registryAssessment(test.estimate), analysis.ReportMeta{InventoryName: inventoryFileName})
+
+			cells := tableRow(t, out, "`registry-example`")
+
+			// A row whose trailing cells are empty is written without them, so the
+			// row is padded to the eight cells a full one has.
+			for len(cells) < 8 {
+				cells = append(cells, "")
+			}
+
+			if len(cells) != 8 {
+				t.Fatalf("the resource row has %d cells, want 8: %q", len(cells), cells)
+			}
+
+			// The Plan cell comes before the Monthly estimate cell.
+			if got := cells[5]; got != test.wantPlan {
+				t.Errorf("Plan cell = %q, want %q", got, test.wantPlan)
+			}
+
+			if got := cells[6]; got != test.wantCell {
+				t.Errorf("Monthly estimate cell = %q, want %q", got, test.wantCell)
+			}
+		})
+	}
+}

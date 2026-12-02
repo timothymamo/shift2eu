@@ -62,24 +62,47 @@ func renderRegion(a assessment.Assessment) string {
 // renderPlan renders the Plan cell of an estimate: the chosen plan's name and
 // size, or, when no plan is large enough, the largest plan's. It is empty when
 // the estimate names no plan, as for a resource priced by storage or by usage,
-// one with no fit and one whose size is unknown.
-func renderPlan(e *estimate.Estimate) string {
+// one with no fit and one whose size is unknown. When the plan is a tied
+// offering's rather than v's best offering's (ADR 0055), the cell ends with
+// ", on `<offering>`", so the plan is never left beside an offering that does
+// not sell it.
+func renderPlan(v assessment.Verdict) string {
+	e := v.Estimate
+
 	switch {
 	case e == nil:
 		return ""
 	case e.Plan != nil:
-		return codeSpan(e.Plan.Name, true) + " (" + planSize(*e.Plan) + ")"
+		return codeSpan(e.Plan.Name, true) + " (" + planSize(*e.Plan) + ")" + onOffering(v)
 	case e.Reason == estimate.NoPlanLargeEnough && e.Largest != nil:
-		return "no plan large enough (largest: " + codeSpan(e.Largest.Name, true) + ", " + planSize(*e.Largest) + ")"
+		return "no plan large enough (largest: " + codeSpan(e.Largest.Name, true) + ", " +
+			planSize(*e.Largest) + ")" + onOffering(v)
 	default:
 		return ""
 	}
 }
 
+// onOffering returns ", on `<offering>`" when v's estimate is on another
+// offering than v's best one (ADR 0055), and "" otherwise.
+func onOffering(v assessment.Verdict) string {
+	if v.Estimate == nil || v.Estimate.Offering == "" || v.Estimate.Offering == v.BestOffering {
+		return ""
+	}
+
+	return ", on " + codeSpan(v.Estimate.Offering, true)
+}
+
 // planSize renders a plan's vCPUs and memory: "1 vCPU, 2 GiB", or its memory
 // alone, "8 GiB", for a plan whose target gives no vCPU count (VCPUs 0, a plan
-// matched on memory alone, ADR 0046).
+// matched on memory alone, ADR 0046), or the storage it includes,
+// "200 GiB included", for a registry plan (no vCPUs and no memory, ADR 0055).
 func planSize(p estimate.Plan) string {
+	// A registry plan states no vCPUs and no memory: it is matched on the
+	// storage it includes alone (ADR 0055).
+	if p.VCPUs == 0 && p.MemoryMilliGiB == 0 {
+		return strconv.FormatInt(p.IncludedStorageGiB, 10) + " GiB included"
+	}
+
 	if p.VCPUs == 0 {
 		return milliGiB(p.MemoryMilliGiB) + " GiB"
 	}
@@ -102,11 +125,13 @@ func milliGiB(m int64) string {
 	return whole + "." + strings.TrimRight(digits, "0")
 }
 
-// renderEstimate renders the Monthly estimate cell of an estimate: its amount,
-// with the fixed fee it includes when there is one, then what it assumed for a
-// count or hours the resource does not give, or "not estimated: " and the reason
-// in plain words.
-func renderEstimate(e *estimate.Estimate) string {
+// renderEstimate renders the Monthly estimate cell of v's estimate: its
+// amount, with the fixed fee it includes when there is one, then what it
+// assumed for a count the resource does not give, the node count or size the
+// target bills when it differs from the resource's (ADR 0055), what it assumed
+// for hours, or "not estimated: " and the reason in plain words.
+func renderEstimate(v assessment.Verdict) string {
+	e := v.Estimate
 	if e == nil {
 		return ""
 	}
@@ -124,6 +149,10 @@ func renderEstimate(e *estimate.Estimate) string {
 		cell += " (count assumed 1)"
 	}
 
+	if note := billedNote(*e, resourceCount(v)); note != "" {
+		cell += " (" + note + ")"
+	}
+
 	if e.HoursAssumed {
 		cell += " (" + hoursPerMonth + " hours assumed)"
 	}
@@ -133,6 +162,53 @@ func renderEstimate(e *estimate.Estimate) string {
 	}
 
 	return cell
+}
+
+// billedNote says the node count or size the target bills when it differs
+// from the resource's (ADR 0055), or "" when it does not: "billed at 2 nodes:
+// the offering runs exactly 2", "billed at 3 nodes: the offering's minimum",
+// "billed at 2 nodes: the offering's maximum; the resource has 3", or "billed
+// at 250 GiB: the offering's minimum".
+func billedNote(e estimate.Estimate, count int64) string {
+	switch {
+	case e.BilledCount > 0:
+		billed := "billed at " + nodes(e.BilledCount) + ": "
+
+		// A count lowered to the maximum names the resource's own, so the
+		// reader sees the nodes dropped; a count raised to a fixed count says
+		// the offering runs exactly that many.
+		switch {
+		case e.BilledCount < count:
+			return billed + "the offering's maximum; the resource has " + strconv.FormatInt(count, 10)
+		case e.NodeCount.Min == e.NodeCount.Max:
+			return billed + "the offering runs exactly " + strconv.FormatInt(e.NodeCount.Max, 10)
+		default:
+			return billed + "the offering's minimum"
+		}
+	case e.BilledStorageGiB > 0:
+		return "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: the offering's minimum"
+	default:
+		return ""
+	}
+}
+
+// nodes formats n nodes, "1 node" in the singular.
+func nodes(n int64) string {
+	if n == 1 {
+		return "1 node"
+	}
+
+	return strconv.FormatInt(n, 10) + " nodes"
+}
+
+// resourceCount returns the count v's resource gives, or 1 when it gives none,
+// as the estimate assumes (ADR 0025).
+func resourceCount(v assessment.Verdict) int64 {
+	if v.Resource.Size == nil || v.Resource.Size.Count == nil {
+		return 1
+	}
+
+	return int64(*v.Resource.Size.Count)
 }
 
 // renderStorageNotIncluded names in plain words the storage an estimate leaves

@@ -12,7 +12,11 @@
   [0047](0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md): `search.opensearch`
   and `messaging.kafka` are priced by plan with their storage per node × count, not stored once; amended
   2026-12-02 by issue [#818](https://github.com/timothymamo/shift2eu/issues/818): an estimate scoped to a
-  region keeps naming the smallest covering plan when no covering plan has a price there
+  region keeps naming the smallest covering plan when no covering plan has a price there; amended
+  by [0055](0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md): the plan is
+  priced and chosen at the node count its offering bills, a tier that runs the resource's count is
+  preferred, per-GiB storage is priced at least at its offering's minimum, and `registry.container` is
+  priced by stored GiB (`ByStoredGiB`)
 - Date: 2026-11-14
 
 ## Context

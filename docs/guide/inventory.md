@@ -144,14 +144,20 @@ memory cover the resource's (memory alone for `cache.redis`), times the `count`,
 | `storage.block` | no | yes | volumes | GiB |
 | `storage.object` | no | stored GiB | no | GiB |
 | `storage.file` | no | provisioned GiB | no | GiB |
+| `registry.container` | no | stored GiB of images | no | GiB, or the cheapest plan that holds them |
 | `serverless.function` | `memoryGiB` only | no | no | not estimated (priced by usage) |
 | `messaging.queue`, `messaging.topic`, `serverless.container` | no | no | no | not estimated (priced by usage) |
-| `network.loadbalancer`, `registry.container`, `network.dns` | no | no | no | not estimated (not priced) |
+| `network.loadbalancer`, `network.dns` | no | no | no | not estimated (not priced) |
 | `unclassified` | no | no | no | not estimated |
 
 A field a category does not take is an error that names it. A resource without the fields its category
 is priced by shows "not estimated: size unknown", never €0. The programs fill in the sizes the
 read-only calls give (each source's *Sizes* table below) and leave out any they do not, never guessing.
+
+A container registry's size is the GiB of images it stores, as `storageGiB`: the sum of its
+repositories' image sizes, which the programs do not fill in, so add it by hand, in GiB, from the
+storage the source's console shows for the repository or registry ([ADR 0055](../adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)).
+It takes no other size field.
 
 A high-availability database (an RDS Multi-AZ instance, a `REGIONAL` Cloud SQL instance, an Azure
 flexible server with `ZoneRedundant` or `SameZone` high availability) gets no `count`, and its estimate
@@ -623,12 +629,12 @@ An OpenSearch Serverless collection and an MSK Serverless cluster get no size: t
 broker, and are billed by usage (OCUs, partitions and throughput), so the estimate says "not
 estimated: size unknown".
 
-Some target tiers have a minimum billed size or a fixed node count, which the estimate does not apply
-yet: a share smaller than a target's smallest file share, a 1-node cache on a 2-node tier, or a
-1-instance DocumentDB cluster on a 3-node MongoDB set is priced at its own size and `count`, below what
-the target bills, and a 3-node cache on a tier of exactly 2 nodes is priced at 3, above it. Once a target
-serves the category, its `SOURCES.md` names each minimum and fixed node count (PRD #552, milestones 5 to
-7); check the tier the report names before you rely on such an estimate.
+Some target tiers have a minimum billed size or a fixed node count, and the estimate applies them
+([ADR 0055](../adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)): a
+share smaller than a target's smallest file share is priced at that minimum, a 1-node cache on a 2-node
+tier at 2 nodes, and a 3-node cache on a tier of at most 2 nodes at 2; the estimate says so
+([Assess an inventory](assess.md#read-the-estimate)). Each target's `SOURCES.md` names its minimums and
+node counts.
 
 Not filled in: an RDS instance's vCPU and memory (from its `DBInstanceClass`, such as `db.m5.large`), the
 storage of an instance in a DB cluster (Aurora, or an RDS Multi-AZ DB cluster), whose storage belongs to

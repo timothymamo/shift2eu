@@ -29,15 +29,19 @@ const (
 	// ByStorage is a category priced by stored GiB: storage.block,
 	// storage.object and storage.file (its provisioned GiB).
 	ByStorage Method = "storage"
+	// ByStoredGiB is a category priced by the GiB it stores, either per GiB or
+	// by the cheapest plan whose included storage holds it
+	// (catalog.MatchesOnStorage): registry.container, its stored images
+	// (ADR 0055).
+	ByStoredGiB Method = "stored-gib"
 	// ByUsage is a category priced by requests, messages or seconds run, which
 	// this tool does not estimate: serverless.function, serverless.container,
 	// messaging.queue and messaging.topic.
 	ByUsage Method = "usage"
-	// NotPriced is a category that is never priced: network.loadbalancer and
-	// registry.container (ADR 0046), network.dns (PRD #581, ADR 0048: a zone
-	// is billed per zone and per query, which no inventory field records),
-	// taxonomy.Unclassified, and any category
-	// this package does not know.
+	// NotPriced is a category that is never priced: network.loadbalancer
+	// (ADR 0046), network.dns (PRD #581, ADR 0048: a zone is billed per zone
+	// and per query, which no inventory field records), taxonomy.Unclassified,
+	// and any category this package does not know.
 	NotPriced Method = "not-priced"
 )
 
@@ -50,6 +54,8 @@ func PricingOf(c taxonomy.Category) Method {
 		return ByPlan
 	case taxonomy.StorageBlock, taxonomy.StorageObject, taxonomy.StorageFile:
 		return ByStorage
+	case taxonomy.RegistryContainer:
+		return ByStoredGiB
 	case taxonomy.ServerlessFunction, taxonomy.ServerlessContainer,
 		taxonomy.MessagingQueue, taxonomy.MessagingTopic:
 		return ByUsage
@@ -78,7 +84,7 @@ const (
 	// NoSize is the reason for a resource that does not give the size its
 	// category is priced by: vcpus and memoryGiB for ByPlan (both needed),
 	// memoryGiB alone for a category matched on memory alone (cache.redis),
-	// storageGiB for ByStorage. A size or usage that is NaN, infinite or
+	// storageGiB for ByStorage and ByStoredGiB. A size or usage that is NaN, infinite or
 	// negative, which only a resource built without inventory.New can hold, is
 	// no size either.
 	NoSize Reason = "no-size"
@@ -86,7 +92,9 @@ const (
 	// list no plan at all.
 	NoPlan Reason = "no-plan"
 	// NoPlanLargeEnough is the reason for a ByPlan resource whose vCPUs or memory
-	// no plan of the best candidate offerings covers. Estimate.Largest names the
+	// no plan of the best candidate offerings covers, and for a ByStoredGiB
+	// resource whose best candidate offerings all sell plans and none of whose
+	// plans includes its stored GiB (ADR 0055). Estimate.Largest names the
 	// largest plan.
 	NoPlanLargeEnough Reason = "no-plan-large-enough"
 	// NotOffered is the reason for a resource none of whose best candidate
@@ -134,16 +142,22 @@ type Breakdown struct {
 	// Plan is the plan price × count × hoursPerMonth / 730 on an uncapped
 	// offering, and the plan price × count × min(hoursPerMonth, cap) / cap on an
 	// offering whose PlanBillingCapHours is cap (ADR 0029); zero for ByStorage.
-	// The plan is chosen by monthly price, before this scaling (see cheapest).
+	// For ByStoredGiB it is the plan's monthly price, unscaled (ADR 0055).
+	// The count is the billed count: the resource's count clamped to the
+	// offering's catalog.NodeCount (ADR 0055). The plan is chosen by monthly
+	// price × billed count, before the hours scaling (see cheapest).
 	Plan Money
 	// Storage is the storage the estimate prices × the per-GiB price, never
-	// scaled by hours: for compute.vm, compute.baremetal and kubernetes.managed
-	// the GiB above what the plan includes per instance or node, × count; for
+	// scaled by hours: for compute.vm, compute.baremetal, kubernetes.managed,
+	// search.opensearch and messaging.kafka the GiB above what the plan
+	// includes per instance or node, × the billed count; for
 	// database.postgresql, database.mysql and database.mongodb the GiB of the
 	// service's data above what the plan includes, once (not × count: the
 	// snapshots' database storage prices and included storage are for the whole
 	// service); for storage.block the volume's GiB × count; for storage.object
-	// the stored GiB; for storage.file the provisioned GiB.
+	// the stored GiB; for storage.file the provisioned GiB. A volume, bucket or
+	// share below its offering's MinimumStorageGiB is priced at the minimum
+	// (ADR 0055); for registry.container priced per GiB the stored GiB.
 	Storage Money
 	// FixedFee is the offering's fixed fee in the estimate region × hoursPerMonth
 	// / 730, never capped by PlanBillingCapHours, once per resource and never ×
@@ -167,8 +181,9 @@ type Estimate struct {
 	// offering, Largest's offering for NoPlanLargeEnough, the offering whose
 	// storage price was used for ByStorage, and "" otherwise.
 	Offering string
-	// Plan is the chosen plan: set when Estimated for ByPlan, and for NoPrice
-	// and NoStoragePrice on ByPlan; nil otherwise.
+	// Plan is the chosen plan: set when Estimated for ByPlan, and for a
+	// ByStoredGiB resource priced by plan, and for NoPrice and NoStoragePrice on
+	// ByPlan; nil otherwise.
 	Plan *Plan
 	// Largest is the largest plan of the best candidate offerings, set for
 	// NoPlanLargeEnough only.
@@ -197,6 +212,16 @@ type Estimate struct {
 	// estimate region, and which gives no storage size; "" otherwise. It is set
 	// only when Estimated.
 	StorageNotIncluded StorageNotIncluded
+	// BilledCount is the node count the plan was priced at when it differs
+	// from the resource's count (ADR 0055), and 0 otherwise. NodeCount is the
+	// chosen offering's catalog.NodeCount, set with it. Both are set only when
+	// Estimated.
+	BilledCount int64
+	NodeCount   catalog.NodeCount
+	// BilledStorageGiB is the minimum the storage was priced at when the
+	// resource's storageGiB is below its offering's MinimumStorageGiB
+	// (ADR 0055), and 0 otherwise. It is set only when Estimated.
+	BilledStorageGiB int64
 }
 
 // StorageNotIncluded names the storage an estimate by plan leaves out: the
@@ -234,6 +259,8 @@ func For(result mapping.Result, region string) Estimate {
 		return byPlan(r, offerings, region)
 	case ByStorage:
 		return byStorage(r, offerings, region)
+	case ByStoredGiB:
+		return byStoredGiB(r, offerings, region)
 	case ByUsage:
 		return Estimate{Region: region, Reason: UsagePriced}
 	default:
@@ -382,7 +409,9 @@ func byPlan(r inventory.Resource, offerings []catalog.Offering, region string) E
 		return e
 	}
 
-	chosen, ok := m.cheapest(covering, region)
+	nodes := count.Num().Int64()
+
+	chosen, ok := m.cheapest(covering, region, nodes)
 	if !ok {
 		first := covering[0]
 		for _, op := range covering[1:] {
@@ -401,6 +430,11 @@ func byPlan(r inventory.Resource, offerings []catalog.Offering, region string) E
 	e.Offering = chosen.offering.Name
 	e.Plan = planOf(chosen, region)
 
+	// The plan, and storage that is per node, are priced at the node count the
+	// offering bills (ADR 0055).
+	billedNodes := chosen.offering.NodeCount.Billed(nodes)
+	billed := big.NewRat(billedNodes, 1)
+
 	storage := new(big.Rat)
 
 	if stored != nil {
@@ -416,13 +450,13 @@ func byPlan(r inventory.Resource, offerings []catalog.Offering, region string) E
 			storage.Mul(extra, amount(perGiB))
 
 			if !storedOnce(r.Category) {
-				storage.Mul(storage, count)
+				storage.Mul(storage, billed)
 			}
 		}
 	}
 
 	planPrice := e.Plan.Price.rat()
-	planPrice.Mul(planPrice, count)
+	planPrice.Mul(planPrice, billed)
 	planPrice.Mul(planPrice, planShare(hours, chosen.offering.PlanBillingCapHours))
 
 	fee := new(big.Rat)
@@ -436,7 +470,12 @@ func byPlan(r inventory.Resource, offerings []catalog.Offering, region string) E
 	e.CountAssumed = countAssumed
 	e.HoursAssumed = hoursAssumed
 	e.BillingCapHours = chosen.offering.PlanBillingCapHours
-	e.StorageNotIncluded = storageNotIncluded(r.Category, count, stored, chosen, region)
+	e.StorageNotIncluded = storageNotIncluded(r.Category, billed, stored, chosen, region)
+
+	if billedNodes != nodes {
+		e.BilledCount = billedNodes
+		e.NodeCount = chosen.offering.NodeCount
+	}
 
 	return e
 }
@@ -497,7 +536,7 @@ func byStorage(r inventory.Resource, offerings []catalog.Offering, region string
 	}
 
 	var (
-		chosen string
+		chosen catalog.Offering
 		perGiB catalog.Amount
 		found  bool
 	)
@@ -508,8 +547,8 @@ func byStorage(r inventory.Resource, offerings []catalog.Offering, region string
 			continue
 		}
 
-		if !found || a < perGiB || (a == perGiB && o.Name < chosen) {
-			chosen, perGiB, found = o.Name, a, true
+		if !found || a < perGiB || (a == perGiB && o.Name < chosen.Name) {
+			chosen, perGiB, found = o, a, true
 		}
 	}
 
@@ -517,6 +556,13 @@ func byStorage(r inventory.Resource, offerings []catalog.Offering, region string
 		e.Reason = NoPrice
 
 		return e
+	}
+
+	// A volume, share or bucket below the offering's minimum is billed at the
+	// minimum (ADR 0055).
+	if chosen.MinimumStorageGiB > 0 && stored.Cmp(big.NewRat(chosen.MinimumStorageGiB, 1)) < 0 {
+		stored = big.NewRat(chosen.MinimumStorageGiB, 1)
+		e.BilledStorageGiB = chosen.MinimumStorageGiB
 	}
 
 	storage := new(big.Rat).Mul(stored, amount(perGiB))
@@ -527,25 +573,223 @@ func byStorage(r inventory.Resource, offerings []catalog.Offering, region string
 	}
 
 	e.Estimated = true
-	e.Offering = chosen
+	e.Offering = chosen.Name
 	e.Breakdown = Breakdown{Storage: fromRat(storage)}
 	e.Monthly = e.Breakdown.Storage
 
 	return e
 }
 
-// cheapest returns the covering plan priced in region that is cheapest, ties
-// broken by smaller, and false when none is priced there. It compares monthly
-// plan prices, not the hours-scaled Breakdown.Plan: that picks the cheapest
-// estimate only while every covering offering bills the same share, which
-// holds while the offerings of a category in one target share one
-// PlanBillingCapHours (ADR 0029). A target mixing capped and uncapped
-// offerings in one category could get a plan that is dearer at partial hours.
-func (m matcher) cheapest(covering []offeredPlan, region string) (offeredPlan, bool) {
+// byStoredGiB estimates a resource priced by the GiB it stores (ADR 0055): on
+// each best candidate offering, an offering with plans is covered by its plans
+// whose included storage holds the stored GiB, and an offering without plans
+// is always covered, at the stored GiB × its per-GiB price. When every best
+// offering has plans and none covers, the reason is NoPlanLargeEnough with
+// the plan that includes the most storage (then plan name, then offering
+// name). Each covering offering offered in region gives one amount, its
+// cheapest covering plan with a price (ties by less included storage, then
+// plan name) or its per-GiB amount, and the lowest amount wins, ties by
+// offering name. A plan is never scaled by hours or count: a registry takes
+// neither.
+func byStoredGiB(r inventory.Resource, offerings []catalog.Offering, region string) Estimate {
+	e := Estimate{Region: region}
+
+	if r.Size == nil || r.Size.StorageGiB == nil {
+		e.Reason = NoSize
+
+		return e
+	}
+
+	stored, ok := exact(*r.Size.StorageGiB)
+	if !ok {
+		e.Reason = NoSize
+
+		return e
+	}
+
+	type option struct {
+		offering catalog.Offering
+		covering []offeredPlan // nil for an offering priced per GiB
+	}
+
 	var (
-		best      offeredPlan
-		bestPrice catalog.Amount
+		options []option
+		all     []offeredPlan
+	)
+
+	for _, o := range offerings {
+		if len(o.Plans) == 0 {
+			options = append(options, option{offering: o})
+
+			continue
+		}
+
+		var covering []offeredPlan
+
+		for _, p := range o.Plans {
+			op := offeredPlan{offering: o, plan: p}
+			all = append(all, op)
+
+			if big.NewRat(p.IncludedStorageGiB, 1).Cmp(stored) >= 0 {
+				covering = append(covering, op)
+			}
+		}
+
+		if len(covering) > 0 {
+			options = append(options, option{offering: o, covering: covering})
+		}
+	}
+
+	if len(options) == 0 && len(all) > 0 {
+		largest := all[0]
+		for _, op := range all[1:] {
+			if holdsMore(op, largest) {
+				largest = op
+			}
+		}
+
+		e.Reason = NoPlanLargeEnough
+		e.Offering = largest.offering.Name
+		e.Largest = planOf(largest, region)
+
+		return e
+	}
+
+	var offered []option
+
+	for _, opt := range options {
+		if opt.offering.AvailableIn(region) {
+			offered = append(offered, opt)
+		}
+	}
+
+	if len(offered) == 0 {
+		e.Reason = NotOffered
+
+		return e
+	}
+
+	var (
+		best      Estimate
+		bestTotal Money
 		found     bool
+	)
+
+	for _, opt := range offered {
+		candidate, ok := storedGiBAmount(opt.offering, opt.covering, stored, region)
+		if !ok {
+			continue
+		}
+
+		if !found || candidate.Monthly.Cmp(bestTotal) < 0 ||
+			(candidate.Monthly.Cmp(bestTotal) == 0 && candidate.Offering < best.Offering) {
+			best, bestTotal, found = candidate, candidate.Monthly, true
+		}
+	}
+
+	if !found {
+		e.Reason = NoPrice
+
+		return e
+	}
+
+	return best
+}
+
+// storedGiBAmount returns the estimate of stored GiB on offering o in region:
+// its cheapest covering plan with a price there (ties by less included
+// storage, then plan name) when covering is not nil, or stored × its per-GiB
+// price. It returns false when o has no such price in region.
+func storedGiBAmount(o catalog.Offering, covering []offeredPlan, stored *big.Rat, region string) (Estimate, bool) {
+	e := Estimate{Region: region, Offering: o.Name, Estimated: true}
+
+	if covering == nil {
+		perGiB, ok := o.StoragePrice(region)
+		if !ok {
+			return Estimate{}, false
+		}
+
+		e.Breakdown = Breakdown{Storage: fromRat(new(big.Rat).Mul(stored, amount(perGiB)))}
+		e.Monthly = e.Breakdown.Storage
+
+		return e, true
+	}
+
+	var (
+		chosen offeredPlan
+		price  catalog.Amount
+		found  bool
+	)
+
+	for _, op := range covering {
+		a, ok := o.PlanPrice(op.plan.Name, region)
+		if !ok {
+			continue
+		}
+
+		if !found || a < price || (a == price && holdsLess(op, chosen)) {
+			chosen, price, found = op, a, true
+		}
+	}
+
+	if !found {
+		return Estimate{}, false
+	}
+
+	e.Plan = planOf(chosen, region)
+	e.Breakdown = Breakdown{Plan: FromAmount(price)}
+	e.Monthly = e.Breakdown.Plan
+
+	return e, true
+}
+
+// holdsMore reports whether plan a includes more storage than plan b, then
+// comes first by plan name and offering name in byte order.
+func holdsMore(a, b offeredPlan) bool {
+	if a.plan.IncludedStorageGiB != b.plan.IncludedStorageGiB {
+		return a.plan.IncludedStorageGiB > b.plan.IncludedStorageGiB
+	}
+
+	return compareNames(a, b) < 0
+}
+
+// holdsLess reports whether plan a includes less storage than plan b, then
+// comes first by plan name and offering name in byte order.
+func holdsLess(a, b offeredPlan) bool {
+	if a.plan.IncludedStorageGiB != b.plan.IncludedStorageGiB {
+		return a.plan.IncludedStorageGiB < b.plan.IncludedStorageGiB
+	}
+
+	return compareNames(a, b) < 0
+}
+
+// cheapest returns the covering plan priced in region whose bill for nodes
+// nodes is cheapest, ties broken by smaller, and false when none is priced
+// there (ADR 0055, amending ADR 0027). Among the priced plans, only those on an
+// offering that runs nodes (catalog.NodeCount zero or Max at least nodes) are
+// considered when there is any; then each plan's monthly price × the node
+// count its offering bills is compared. When none runs nodes, the offering
+// with the largest Max comes first, then the cheapest bill (billedBefore): the
+// tier that runs the most nodes is the closest to what the target would bill,
+// where the cheapest bill alone would pick the largest under-estimate. On
+// offerings without a node count this
+// is the monthly price × nodes for every plan, so the order is the monthly
+// price's, as before. It compares monthly plan prices, not the hours-scaled
+// Breakdown.Plan: that picks the cheapest estimate only while every covering
+// offering bills the same share, which holds while the offerings of a category
+// in one target share one PlanBillingCapHours (ADR 0029). A target mixing
+// capped and uncapped offerings in one category could get a plan that is
+// dearer at partial hours.
+func (m matcher) cheapest(covering []offeredPlan, region string, nodes int64) (offeredPlan, bool) {
+	type pricedPlan struct {
+		op   offeredPlan
+		bill int64
+		runs bool
+	}
+
+	var (
+		priced  []pricedPlan
+		anyRuns bool
 	)
 
 	for _, op := range covering {
@@ -554,12 +798,47 @@ func (m matcher) cheapest(covering []offeredPlan, region string) (offeredPlan, b
 			continue
 		}
 
-		if !found || a < bestPrice || (a == bestPrice && m.smaller(op, best)) {
-			best, bestPrice, found = op, a, true
+		count := op.offering.NodeCount
+		runs := count.IsZero() || count.Max >= nodes
+		anyRuns = anyRuns || runs
+		// At most MaxAmount × MaxNodeCount: far below the int64 range.
+		priced = append(priced, pricedPlan{op: op, bill: int64(a) * count.Billed(nodes), runs: runs})
+	}
+
+	var (
+		best  pricedPlan
+		found bool
+	)
+
+	for _, p := range priced {
+		if anyRuns && !p.runs {
+			continue
+		}
+
+		if !found || m.billedBefore(p.op, best.op, p.bill, best.bill, anyRuns) {
+			best, found = p, true
 		}
 	}
 
-	return best, found
+	return best.op, found
+}
+
+// billedBefore reports whether plan a, billed aBill on an offering with node
+// count aCount, comes before plan b in cheapest's order. When no priced
+// offering runs the resource's count (runsAny false), the offering that runs
+// the most nodes (the largest Max) comes first, as the closest to what the
+// target would bill (ADR 0055); then, and otherwise, the cheaper bill, then
+// the smaller plan.
+func (m matcher) billedBefore(a, b offeredPlan, aBill, bBill int64, runsAny bool) bool {
+	if !runsAny && a.offering.NodeCount.Max != b.offering.NodeCount.Max {
+		return a.offering.NodeCount.Max > b.offering.NodeCount.Max
+	}
+
+	if aBill != bBill {
+		return aBill < bBill
+	}
+
+	return m.smaller(a, b)
 }
 
 // matcher holds how a resource's category is matched to plans: on vCPUs and

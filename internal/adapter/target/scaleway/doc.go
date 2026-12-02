@@ -9,7 +9,8 @@
 // prices at 730 hours (ADR 0024). The adapter makes no network calls and needs
 // no credentials. SOURCES.md records where each offering, capability, region,
 // plan and price comes from, and the licence of each source. The load
-// balancer and container registry offerings record no plan or price, and
+// balancer offering records no plan or price, the container registry a price
+// per GiB stored and month, published as such (ADR 0055), and
 // Topics and Events and Serverless Containers are usage-priced (PRD 552);
 // the snapshot serves no storage.file, since Scaleway's File Storage mounts
 // over virtiofs, not NFS. The OpenSearch and Kafka offerings (PRD 571) are

@@ -141,6 +141,10 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   client, which every one answered in full (its section below), so no page had to be saved by hand.
   It is global (no region of its own), carries no price, and changed no other offering, capability,
   region or price; no price was read, so `retrievedOn` stays 2026-12-01.
+- **Managed Private Registry priced for issue #557 (ADR 0055).** The registry's plans `S`, `M` and `L`
+  moved from figures quoted for the reader to plans of the snapshot, matched on the storage each
+  includes, from the prices page's figures, which the December 2026 saved copy of the prices page still
+  gives unchanged (*Managed Private Registry*, *Prices*). Nothing else changed, and `retrievedOn` stays.
 
 ## Prices
 
@@ -189,7 +193,10 @@ read on 2026-11-13, or on 2026-11-14 where a section says so (issue #219). "The 
   multiplies the plan price by the resource's count, which for a database is its nodes (ADR 0025). Each
   tier runs a fixed number of nodes, as the page's tables give them: Essential/Discovery 1,
   Business/Production 2 (in the 3-AZ regions too), Enterprise/Advanced 3. The page's "Total price" is the
-  per-node price × that count in every row read. A plan's included storage is the lower bound of the
+  per-node price × that count in every row read. The Valkey and MongoDB offerings record their tier's
+  count as `nodeCount` (ADR 0055; each offering's section), so the estimate multiplies by the resource's
+  count clamped to it; the PostgreSQL and MySQL counts are left for a follow-up (ADR 0055, *Left for a
+  follow-up*). A plan's included storage is the lower bound of the
   page's "Usable storage" range, which is the service's data, not per node. The storage price is the
   page's "Price per GB of additional storage", which is per node ("/hour/node"); the databases pricing
   guide bills it as "100 GB × 30 days × 24 hours × 2 nodes" for a two-node service, since every node
@@ -228,12 +235,15 @@ read on 2026-11-13, or on 2026-11-14 where a section says so (issue #219). "The 
   (the Analytics pricing guide's Kafka example), so Kafka Gen 3 records the lower bound per node; none
   exists for OpenSearch, so its 3-node Gen 3 plans record none. The evidence is in *Left out on purpose*
   (OpenSearch Gen 3 included storage at 3 nodes, "Why Kafka differs").
-- **Not priced.** Load Balancer and Managed Private Registry are sold by size or plan (S, M, L, XL;
-  Small, Medium, Large), which no inventory field records, so their offerings carry no plan, storage
-  price or fixed fee, and an estimate reports them "not priced" (PRD #552, decided question 6). The
-  prices page's figures for them are in their sections, for the reader only. *DNS zone* (PRD #581
-  milestone 5) records none either: `network.dns` is never priced (PRD #581, open question 5), so a
-  zone is not estimated, reason `not-priced`.
+- **Not priced.** Load Balancer is sold by size (S, M, L, XL), which no inventory field records, so
+  its offerings carry no plan, storage price or fixed fee, and an estimate reports them "not priced"
+  (PRD #552, decided question 6). The prices page's figures for them are in their sections, for the
+  reader only. *DNS zone* (PRD #581 milestone 5) records none either: `network.dns` is never priced
+  (PRD #581, open question 5), so a zone is not estimated, reason `not-priced`.
+- **Managed Private Registry.** Sold by plan, Small, Medium and Large, each with a fixed amount of
+  included storage. Since issue #557 (ADR 0055) a registry's size is the GiB of images it stores, so the
+  offering records the three plans by their included storage alone, with no vCPUs and no memory, and an
+  estimate picks the cheapest plan that holds the images (its section).
 - **Managed Kubernetes.** The page prices only the control plane; worker nodes are Public Cloud
   instances "billed at standard price". A Kubernetes plan is therefore a worker node flavour at its
   *Instances* price, with the flavours the Kubernetes regions page offers. The Free plan's control plane
@@ -876,9 +886,10 @@ page), <https://docs.ovhcloud.com/en/guides/public-cloud/databases/faq>, and the
   *Managed MySQL*, no page states that the one-node plan runs in the 3-AZ regions (the capabilities
   page's plan overview has "Multi AZ" columns for the multi-node plans only), so `MIL` and `PAR` are not
   listed; see *Left out on purpose*.
-- **Minimum and fixed node count** (PRD #552, decided question 10; follow-up issue #558): the plan runs
-  exactly 1 node. A cache resource with `count` 2 pointed here is priced at 2 nodes, which this plan does
-  not sell.
+- **Minimum and fixed node count** (PRD #552, decided question 10; issue #558, ADR 0055): the plan runs
+  exactly 1 node ("Discovery: 1 node", Valkey capabilities page), stored as `nodeCount` `1` to `1`. A
+  cache with `count` 2 or more is priced on *Databases for Valkey Multi-node*, which runs it, and here
+  only when no tier does, at 1 node.
 
 - **Prices** (prices page, *Databases*, table "Essential/Discovery Plan - Databases for Valkey", read 2026-11-25). Plans: the Gen 2 Essential flavours, priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 Discovery flavours, in all five 1-AZ regions at one price. vCPU ("vCore") and memory are per node, as the page gives them; the page gives no storage, so no plan includes any. The plan's price is the page's "Price (excl. VAT / hour / node)" × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 1 node: the page's total is the per-node price × 1. No price needed rounding.
 
@@ -918,9 +929,10 @@ primary node and a replica node") in the 1-AZ regions. A tier variant of *Databa
   within a single data center" (deployment modes page). It survives the loss of a node or host, not of
   the zone, so `zone-high-availability` is not claimed.
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: as for *Databases for Valkey*.
-- **Fixed node count** (decided question 10, issue #558): the plan runs exactly 2 nodes. A 1-node cache
-  pointed here is priced at 1 node, half what OVHcloud bills; a 3-node one at 3 nodes, 1.5 times what it
-  bills.
+- **Fixed node count** (decided question 10, issue #558, ADR 0055): the plan runs exactly 2 nodes
+  ("Production: 2 nodes (a primary node and a replica node)", Valkey capabilities page), stored as
+  `nodeCount` `2` to `2`. A 1-node cache priced here is billed at 2 nodes (8 GiB with
+  `node-high-availability`: 2 × 107.748 = 215.50), and a 3-node one at the 2 nodes the tier runs, not 3.
 
 - **Prices** (prices page, *Databases*, table "Business/Production Plan - Databases for Valkey", read 2026-11-25). Plans: the Gen 2 Business flavours, priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 Production flavours, in all five 1-AZ regions at one price. vCPU ("vCore") and memory are per node; no storage is given. The plan's price is the page's price per node × 730 (ADR 0025). The tier runs 2 nodes: the page's total is the per-node price × 2 in every row. No price needed rounding.
 
@@ -968,8 +980,9 @@ regions. A tier variant of *Databases for Valkey* (tier-variant rule). Pages, re
   (FAQ).
 - Regions `MIL`, `PAR`: the regions page ticks Valkey in "3-AZ Paris" and "3-AZ Milan"; the prices page
   prices the Production flavours there (`EU-WEST-PAR`, `EU-SOUTH-MIL`).
-- **Fixed node count** (decided question 10, issue #558): exactly 2 nodes, as for *Databases for Valkey
-  Multi-node*.
+- **Fixed node count** (decided question 10, issue #558, ADR 0055): exactly 2 nodes, as for *Databases
+  for Valkey Multi-node* ("Production: 2 nodes (a primary node and a replica node)", Valkey capabilities
+  page), stored as `nodeCount` `2` to `2`.
 
 - **Prices** (prices page, *Databases*, table "Business/Production Plan - Databases for Valkey", *Locations* filter on Paris or Milan, the same in both, read 2026-11-25). Plans: the Gen 3 Production flavours; the page offers no Business (Gen 2) flavour there. vCPU and memory per node; the plan's price is the page's price per node × 730 (ADR 0025); the tier runs 2 nodes, and the total is the per-node price × 2 in every row. No price needed rounding.
 
@@ -1340,8 +1353,10 @@ page), <https://docs.ovhcloud.com/en/guides/public-cloud/databases/faq>, and the
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: the regions page ticks MongoDB in each, and the MongoDB
   capabilities page says the offer is "available in all Public Cloud 1-AZ and 3-AZ regions"; the 3-AZ
   regions are *Managed MongoDB 3-AZ*'s.
-- **Fixed node count** (decided question 10, issue #558): the plan runs exactly 3 nodes. A 1-instance
-  DocumentDB cluster pointed here is priced at 1 node, a third of what OVHcloud bills.
+- **Fixed node count** (decided question 10, issue #558, ADR 0055): the plan runs exactly 3 nodes
+  ("Production: 3 nodes", MongoDB capabilities page), stored as `nodeCount` `3` to `3`. A 1-instance
+  DocumentDB cluster priced here is billed at 3 nodes (2 vCPU, 8 GiB, 100 GiB: 3 × 81.322 + 60 × 0.657 =
+  283.39). The storage price is already the 3 nodes' (*Storage price*), so it is not multiplied.
 
 - **Prices** (prices page, *Databases*, table "Production Plan - Databases for MongoDB", read 2026-11-25). Plans: the Gen 2 flavours (DB2), priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 flavours (B3), in all five 1-AZ regions at one price. vCPU and memory are per node; the plan's price is the page's "Price (excl. VAT / hour / node)" × 730 (ADR 0025). The tier runs 3 nodes: the page's "Dedicated node(s)" is 3 in every row, and the total is the per-node price × 3. Included storage is the lower bound of the page's "Usable storage" range (TiB × 1024), the service's data. No price needed rounding.
 
@@ -1389,7 +1404,8 @@ Category `database.mongodb`: Public Cloud Databases for MongoDB on the Productio
   (FAQ).
 - Regions `MIL`, `PAR`: the regions page ticks MongoDB in "3-AZ Paris" and "3-AZ Milan"; the prices page
   prices the Production B3 flavours there.
-- **Fixed node count** (decided question 10, issue #558): exactly 3 nodes, as for *Managed MongoDB*.
+- **Fixed node count** (decided question 10, issue #558, ADR 0055): exactly 3 nodes, as for *Managed
+  MongoDB* ("Production: 3 nodes", MongoDB capabilities page), stored as `nodeCount` `3` to `3`.
 
 - **Prices** (prices page, *Databases*, table "Production Plan - Databases for MongoDB", *Locations* filter on Paris or Milan, the same in both, read 2026-11-25). Plans: the Gen 3 flavours; the page offers no Gen 2 flavour there. vCPU and memory per node; price per node × 730 (ADR 0025); 3 nodes; included storage as for *Managed MongoDB*. No price needed rounding.
 
@@ -1426,9 +1442,11 @@ the 1-AZ regions. A tier variant of *Managed MongoDB* (tier-variant rule): it ad
   that "the point in time must be within the last 24 hours". The product page's "PITR with 30-day
   retention" is contradicted by the documentation, which is the source.
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: as for *Managed MongoDB*.
-- **Node count** (decided question 10, issue #558): 3 to 7 nodes ("Advanced: 3 to 7 nodes (including
-  optionally an analytics node)"); the page prices it at 3. A 1-instance cluster pointed here is priced
-  at 1 node, a third of the smallest service OVHcloud bills.
+- **Node count** (decided question 10, issue #558, ADR 0055): 3 to 7 nodes ("Advanced: 3 to 7 nodes
+  (including optionally an analytics node)", MongoDB capabilities page); the page prices it at 3. Stored
+  as `nodeCount` `3` to `7`: a 1- or 2-instance cluster priced here is billed at 3 nodes, a 4- to 7-node
+  one at its count, and one above 7 at 7. The storage price stays the 3 nodes' (*Storage price*), low for
+  a service billed above 3 nodes, as before.
 
 - **Prices** (prices page, *Databases*, table "Advanced Plan - Databases for MongoDB", read 2026-11-25). Plans: the Gen 2 flavours, priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 flavours, in all five 1-AZ regions at one price; Advanced has no 2, 4 or 7 GB flavour and no B3-8. vCPU and memory per node; price per node × 730 (ADR 0025); the page's "Dedicated node(s)" is 3 in every row and the total is the per-node price × 3; included storage is the lower bound of "Usable storage". The Gen 2 prices are far above the Gen 3 ones (`Advanced DB2-60` against `Advanced B3-64`); that is what the page's data says. No price needed rounding.
 
@@ -1471,8 +1489,9 @@ because it adds `point-in-time-restore`. Pages, read 2026-11-25:
   (FAQ).
 - Regions `MIL`, `PAR`: the regions page ticks MongoDB in "3-AZ Paris" and "3-AZ Milan"; the prices page
   prices the Advanced B3 flavours there.
-- **Node count** (decided question 10, issue #558): 3 to 7 nodes, priced at 3, as for *Managed MongoDB
-  Advanced*.
+- **Node count** (decided question 10, issue #558, ADR 0055): 3 to 7 nodes, priced at 3, as for *Managed
+  MongoDB Advanced* ("Advanced: 3 to 7 nodes", MongoDB capabilities page), stored as `nodeCount` `3` to
+  `7`.
 
 - **Prices** (prices page, *Databases*, table "Advanced Plan - Databases for MongoDB", *Locations* filter on Paris or Milan, the same in both, read 2026-11-25). Plans: the Gen 3 flavours; no Gen 2 flavour there. vCPU and memory per node; price per node × 730 (ADR 0025); 3 nodes; included storage as for *Managed MongoDB Advanced*. No price needed rounding.
 
@@ -1988,7 +2007,18 @@ the regions page and the prices page.
   (1-AZ) and EU-WEST-PAR and EU-SOUTH-MIL (3-AZ) among its EU regions. Roubaix, Strasbourg and Warsaw are
   not ticked. The prices page prices the plans in the same four.
 
-- **Not priced** (PRD #552, decided question 6): OVHcloud sells a registry by plan with included storage, which no inventory field records. The offering records no plan and no storage price, and an estimate says "not priced". For the reader only: the prices page, read 2026-11-25, gives Small (200 GiB) at €0.0237, Medium (600 GiB) at €0.0538 and Large (5 TiB) at €0.255 an hour in Gravelines and Frankfurt, and €0.0261, €0.0592 and €0.286 in Paris and Milan. (The product page gives "Storage up to 200 GB" for Medium as well as Small; the prices page's 600 GiB is the figure quoted here.)
+- **Prices** (prices page, *Managed Private Registry*, read 2026-11-25 and again in the December 2026 saved copy, unchanged; issue #557, ADR 0055). OVHcloud sells a registry by plan with included storage, and a registry's size is the GiB of images it stores, so each plan records only its included storage, with no vCPUs and no memory (the page gives neither), and no storage price (no page prices a GiB beyond a plan). The plan's price is the page's hourly price × 730, which the page's own monthly figure equals; Large's "5 TiB" is 5120 GiB. An estimate picks the cheapest plan whose included storage holds the stored GiB; a registry larger than `L` is not estimated, and names `L` (ADR 0055).
+
+| Plan | Included storage | EUR/hour | EUR/month (× 730) | Price regions |
+|---|---|---|---|---|
+| `S` (Small) | 200 GiB | 0.0237 | `17.301` | `GRA`, `LIM` |
+| `S` (Small) | 200 GiB | 0.0261 | `19.053` | `MIL`, `PAR` |
+| `M` (Medium) | 600 GiB | 0.0538 | `39.274` | `GRA`, `LIM` |
+| `M` (Medium) | 600 GiB | 0.0592 | `43.216` | `MIL`, `PAR` |
+| `L` (Large) | 5120 GiB | 0.255 | `186.15` | `GRA`, `LIM` |
+| `L` (Large) | 5120 GiB | 0.286 | `208.78` | `MIL`, `PAR` |
+
+  The page prices Gravelines and Frankfurt (`GRA`, `LIM`) alike, and Paris and Milan (`PAR`, `MIL`) alike. **A conflict between the sources:** the product page gives Medium "Storage up to 200 GB", the same as Small, while the prices page gives Medium 600 GiB; the snapshot follows the prices page, the page that prices the plans.
 
 ### Metal Instances
 
@@ -2412,18 +2442,19 @@ Prices and plans left out (PRD #190 milestone 3, read 2026-11-13):
 
 Prices and plans left out, and minimum sizes (PRD #552 milestone 5, read 2026-11-25):
 
-- **Load Balancer sizes and Managed Private Registry plans:** not priced (decided question 6); their
-  hourly prices are quoted in their sections for the reader, and the snapshot records no plan for them.
+- **Load Balancer sizes:** not priced (decided question 6); their hourly prices are quoted in their
+  section for the reader, and the snapshot records no plan for them. Managed Private Registry's plans
+  were left out the same way until issue #557 (ADR 0055) recorded them (its section).
 - **MongoDB's free Discovery flavour** (`Discovery DB2-FREE`, Gravelines only, 512 MiB): the MongoDB
   capabilities page lists two plans only, Production and Advanced, and the flavour gives "0 vCore" and no
   price, which a plan cannot record.
-- **Fixed node counts and minimum sizes** (decided question 10, followed up by issue #558): Valkey
+- **Fixed node counts and minimum sizes** (decided question 10, issue #558, ADR 0055): Valkey
   Discovery/Essential runs exactly 1 node and Production/Business exactly 2; MongoDB Production exactly 3
-  and Advanced 3 to 7 (priced at 3). An estimate prices a resource at its own `count` (ADR 0025), so a
-  1-node cache on *Databases for Valkey Multi-node* or a 1-instance DocumentDB cluster on *Managed
-  MongoDB* is below what OVHcloud bills, and a 3-node cache on the Multi-node offering above it. No new
-  offering has a minimum billed storage size beyond its plans' included storage; File Storage Service's
-  150 GiB minimum is in its entry above.
+  and Advanced 3 to 7 (priced at 3). The snapshot now records these as each offering's `nodeCount`, and
+  the estimate prices a resource at its `count` clamped to them (each offering's section), so a 1-node
+  cache on *Databases for Valkey Multi-node* or a 1-instance DocumentDB cluster on *Managed MongoDB* is
+  priced at what OVHcloud bills. No new offering has a minimum billed storage size beyond its plans'
+  included storage; File Storage Service's 150 GiB minimum is in its entry above.
 
 Prices and plans left out, and minimum sizes (PRD #571 milestone 5, read 2026-11-27):
 

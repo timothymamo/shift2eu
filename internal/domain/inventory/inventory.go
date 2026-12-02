@@ -97,6 +97,7 @@ var (
 // takes (ErrFieldNotForCategory): compute.vm, compute.baremetal,
 // kubernetes.managed, database.postgresql and database.mysql take every one;
 // storage.block takes storageGiB and count; storage.object takes storageGiB;
+// registry.container takes storageGiB, the GiB of images stored (ADR 0055);
 // serverless.function takes memoryGiB; every other category takes none. Each
 // given number must be in its range (ErrInvalidSize, ErrInvalidUsage): vcpus
 // and memoryGiB more than 0 and at most 1,000,000, storageGiB at least 0 and at

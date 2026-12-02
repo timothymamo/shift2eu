@@ -92,9 +92,9 @@ summary counts the fits and gives each target's estimated total:
 | partial | 3 | 11 | 4 |
 | none | 6 | 2 | 8 |
 | total | 19 | 19 | 19 |
-| `OVHcloud` estimate | €2,486.95 per month for 11 of 19 resources (storage not included in 4 estimates) |  |  |
-| `Scaleway` estimate |  | €2,402.16 per month for 12 of 19 resources (storage not included in 5 estimates) |  |
-| `UpCloud` estimate |  |  | €1,393.48 per month for 10 of 19 resources |
+| `OVHcloud` estimate | €2,143.49 per month for 12 of 19 resources (storage not included in 4 estimates) |  |  |
+| `Scaleway` estimate |  | €2,406.21 per month for 13 of 19 resources (storage not included in 5 estimates) |  |
+| `UpCloud` estimate |  |  | €1,236.33 per month for 10 of 19 resources |
 
 Estimates are list prices on each catalog's retrieval date, excluding VAT and discounts; each target's own section gives its basis.
 ```
@@ -151,8 +151,8 @@ Every total in it estimated something, so `--schema-version 2` writes the same d
     ],
     "hoursBasis": 730,
     "total": {
-      "amount": "2402.16",
-      "estimated": 12,
+      "amount": "2406.21",
+      "estimated": 13,
       "resources": 19,
       "storageNotIncluded": 5
     }
@@ -325,7 +325,7 @@ database belongs to no workload:
 ### `shop`
 
 - Fit: 4 direct, 10 partial, 1 none
-- Monthly estimate: €2,331.74 per month for 10 of 15 resources (storage not included in 5 estimates), list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €2,335.79 per month for 11 of 15 resources (storage not included in 5 estimates), list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `USD` $518.92 for 4 of 15 resources
 - Blockers:
   - `shop.example.com`: not classified
@@ -343,7 +343,7 @@ the source's cost is shown beside it per currency, never converted, with how man
 ```markdown
 ## Cost estimate
 
-- Total: €2,402.16 per month for 12 of 19 resources (storage not included in 5 estimates)
+- Total: €2,406.21 per month for 13 of 19 resources (storage not included in 5 estimates)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `fr-par`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none

@@ -1452,3 +1452,110 @@ func resourceIndexAt(tb testing.TB, document any, path []any, id string) []any {
 
 	return nil
 }
+
+// TestReportComparisonBilledCountAndStorage pins that a comparison writes the two
+// billed keys ADR 0055 adds in its schemaVersion 3 documents: the comparison
+// builds each target's resources and their estimates through its own path, so
+// billedCount and billedStorageGiB are pinned there as the single-target
+// document pins them, each written only when the estimate set it, and the
+// document matches the comparison version 3 schema, which declares both.
+func TestReportComparisonBilledCountAndStorage(t *testing.T) {
+	t.Parallel()
+
+	c := assessment.Compare([]assessment.TargetAssessment{
+		{Key: reportKey, Assessment: billedComparisonAssessment(reportTarget)},
+	})
+
+	got := renderComparisonVersion(t, c, analysis.ReportMeta{InventoryName: inventoryFileName}, jsonreport.Version3)
+	checkDocument(t, got)
+
+	// The version 3 schema declares the keys and allows no other, so this also
+	// pins that a reader of the comparison finds them where the single-target
+	// document writes them.
+	checkDocumentAgainstSchema(t, got, "comparison-v3.schema.json")
+
+	document := decodeJSON(t, got)
+
+	cache := resourceIndexAt(t, document, []any{"targets", 0}, "cache-billed")
+
+	if diff := cmp.Diff(float64(2), valueAt(t, document, extend(cache, "estimate", "billedCount")...)); diff != "" {
+		t.Errorf("the cache estimate's billedCount mismatch (-want +got):\n%s", diff)
+	}
+
+	share := resourceIndexAt(t, document, []any{"targets", 0}, "share-billed")
+
+	if diff := cmp.Diff(float64(250), valueAt(t, document, extend(share, "estimate", "billedStorageGiB")...)); diff != "" {
+		t.Errorf("the share estimate's billedStorageGiB mismatch (-want +got):\n%s", diff)
+	}
+
+	// Each estimate writes its own key and not the other one, as in a
+	// single-target document.
+	cacheKeys := objectKeysAt(t, document, extend(cache, "estimate")...)
+	if !slices.Contains(cacheKeys, "billedCount") || slices.Contains(cacheKeys, "billedStorageGiB") {
+		t.Errorf("the cache estimate keys = %q, want billedCount and no billedStorageGiB", cacheKeys)
+	}
+
+	shareKeys := objectKeysAt(t, document, extend(share, "estimate")...)
+	if !slices.Contains(shareKeys, "billedStorageGiB") || slices.Contains(shareKeys, "billedCount") {
+		t.Errorf("the share estimate keys = %q, want billedStorageGiB and no billedCount", shareKeys)
+	}
+}
+
+// billedComparisonAssessment is a comparison fixture: a cache the target bills at
+// two nodes and a file share it bills at 250 GiB, both estimated, so the
+// comparison's own path writes the two billed keys ADR 0055 adds.
+func billedComparisonAssessment(target string) assessment.Assessment {
+	cache := &estimate.Estimate{
+		Region:    testutil.PricedDefaultRegion,
+		Estimated: true,
+		Offering:  "Example Cache",
+		Plan: &estimate.Plan{
+			Name: "CACHE-8", MemoryMilliGiB: 8000, Priced: true, Price: estimate.FromAmount(100000),
+		},
+		Monthly:      estimate.FromAmount(200000),
+		Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000)},
+		HoursAssumed: true,
+		BilledCount:  2,
+		NodeCount:    catalog.NodeCount{Min: 2, Max: 2},
+	}
+
+	share := &estimate.Estimate{
+		Region:           testutil.PricedDefaultRegion,
+		Estimated:        true,
+		Offering:         "Example File Storage",
+		Monthly:          estimate.FromAmount(250000),
+		Breakdown:        estimate.Breakdown{Storage: estimate.FromAmount(250000)},
+		BilledStorageGiB: 250,
+	}
+
+	return assessment.Assessment{
+		Target:         target,
+		Snapshot:       testutil.PricedSnapshot(),
+		Source:         sourceName,
+		EstimateRegion: testutil.PricedDefaultRegion,
+		Summary:        assessment.Summary{Direct: 2, Total: 2},
+		Verdicts: []assessment.Verdict{
+			{
+				Resource: inventory.Resource{
+					ID: "cache-billed", RawType: "AWS::ElastiCache::ReplicationGroup",
+					Category: taxonomy.CacheRedis, Region: "eu-west-1",
+					Size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example Cache",
+				Estimate:     cache,
+			},
+			{
+				Resource: inventory.Resource{
+					ID: "share-billed", RawType: "AWS::EFS::FileSystem",
+					Category: taxonomy.StorageFile, Region: "eu-west-1",
+					Size: &inventory.Size{StorageGiB: sized(50)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example File Storage",
+				Estimate:     share,
+			},
+		},
+		Total: &estimate.Total{Monthly: estimate.FromAmount(450000), Estimated: 2, Resources: 2},
+	}
+}

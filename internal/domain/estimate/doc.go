@@ -18,11 +18,33 @@
 // ADR 0046): the cheapest plan whose memory covers it, ties broken by less
 // memory, plan name and offering name, its per-node price × count, and no
 // storage. Storage categories (storage.block, storage.object, storage.file)
-// have no plan: their estimate is the stored GiB × the per-GiB price.
+// have no plan: their estimate is the stored GiB × the per-GiB price. A
+// registry.container resource is priced by the GiB of images it stores
+// (ByStoredGiB, "stored-gib", ADR 0055): on an offering without plans, the
+// stored GiB × the per-GiB price; on an offering with plans
+// (catalog.MatchesOnStorage), its cheapest plan whose included storage holds
+// the images, ties by less included storage and plan name, never scaled by
+// hours or count. The lowest amount across the best offerings wins, ties by
+// offering name; when every best offering has plans and none holds the
+// images, the reason is NoPlanLargeEnough with the plan that includes the
+// most storage, and a registry without a size is NoSize.
 // Categories priced by usage are not estimated, as usage-priced; categories
-// never priced (network.loadbalancer, registry.container, network.dns) are not estimated,
+// never priced (network.loadbalancer, network.dns) are not estimated,
 // as NeverPriced ("not-priced"). An estimate on a capped offering records the
 // cap (Estimate.BillingCapHours), so a report can state it.
+//
+// Billed counts and minimum sizes (ADR 0055): on an offering that states the
+// node count it bills (catalog.NodeCount), the plan and per-node storage are
+// priced at the resource's count clamped to the offering's bounds, and the plan
+// is chosen among the tied offerings that run the resource's count (when any
+// covering plan is on one) by its price × that billed count; when none runs it,
+// the offering with the largest maximum comes first, then the cheapest bill. A
+// count above the maximum is priced at the maximum, never a worse fit. On an offering that
+// states a minimum billed size (catalog.Offering.MinimumStorageGiB), storage is
+// priced at the larger of the resource's size and the minimum, per volume for
+// storage.block. The estimate records the billed count (Estimate.BilledCount,
+// Estimate.NodeCount) or size (Estimate.BilledStorageGiB) only when it differs
+// from the resource's, so a report can say so.
 //
 // An estimate by plan says which storage it leaves out
 // (Estimate.StorageNotIncluded, ADR 0032) when the chosen plan includes no

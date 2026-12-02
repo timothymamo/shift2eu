@@ -26,7 +26,8 @@ type Size struct {
 	// 0, at most 1,000,000.
 	MemoryGiB *float64
 	// StorageGiB is the storage in GiB, per instance, node or volume, or the GiB
-	// stored in an object store: at least 0, at most 1,000,000,000.
+	// stored in an object store or a container registry: at least 0, at most
+	// 1,000,000,000.
 	StorageGiB *float64
 	// Count is the number of instances, nodes or volumes: at least 1, at most
 	// 100,000.
@@ -142,9 +143,10 @@ const (
 const sized = fieldVCPUs | fieldMemory | fieldStorage | fieldCount | fieldHours
 
 // allowedFields says which size and usage fields each category takes (ADR
-// 0025, amended by ADR 0046 and ADR 0047). A category that is not listed takes none, as
-// network.loadbalancer, messaging.topic, serverless.container,
-// registry.container and network.dns (PRD #581) do.
+// 0025, amended by ADR 0046, ADR 0047 and ADR 0055). A category that is not
+// listed takes none, as network.loadbalancer, messaging.topic,
+// serverless.container and network.dns (PRD #581) do. registry.container takes
+// storageGiB, the GiB of images stored (ADR 0055).
 var allowedFields = map[taxonomy.Category]int{
 	taxonomy.ComputeVM:          sized,
 	taxonomy.ComputeBareMetal:   sized,
@@ -157,6 +159,7 @@ var allowedFields = map[taxonomy.Category]int{
 	taxonomy.StorageBlock:       fieldStorage | fieldCount,
 	taxonomy.StorageObject:      fieldStorage,
 	taxonomy.StorageFile:        fieldStorage,
+	taxonomy.RegistryContainer:  fieldStorage,
 	taxonomy.ServerlessFunction: fieldMemory,
 	taxonomy.CacheRedis:         fieldMemory | fieldCount | fieldHours,
 }

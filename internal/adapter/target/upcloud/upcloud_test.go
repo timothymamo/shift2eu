@@ -1099,18 +1099,22 @@ func TestBillingCapEstimateThroughEmbeddedCatalog(t *testing.T) {
 	}
 }
 
-// TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog pins the under-estimate
-// PRD #552 milestone 7 accepted as decision D6 (decided question 10, open until
-// issue #558) and wrote up in SOURCES.md under "The tie under-estimate": a
-// cache.redis resource that needs no capability is direct on both Valkey tiers,
-// and estimate.For prices the cheapest plan of every tied candidate. At 4 GiB
-// the multi-node tier's per-node `2x2xCPU-4GB` costs 86.1806 EUR a month, under
-// the 1-node tier's `1x2xCPU-4GB` at 91.25, so a one-node cache is estimated on
-// the multi-node tier, up to 5.6% low. The choice is deliberate -- dropping the
-// 2-node plans that undercut the 1-node ones would hide real UpCloud prices --
-// so this test pins the under-estimate rather than a fix, and changing it needs
-// the maintainer's decision on issue #558.
-func TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
+// TestNodeCountEstimateThroughEmbeddedCatalog pins ADR 0055's node counts on the
+// snapshot the adapter embeds: *Managed Valkey* bills exactly one node and
+// *Managed Valkey Multi-node* bills two to three, so the estimate prices the plan
+// at the resource's count clamped to those bounds, and chooses the tier that runs
+// the resource's count, or, when neither runs it, the tier that runs the most
+// nodes. A one-node 4 GiB cache is the 1-node tier's `1x2xCPU-4GB`
+// at 91.25, which the multi-node tier's per-node 86.1806 can no longer undercut --
+// decision D6 of PRD #552 milestone 7 priced it there, 5.6% low, and ADR 0055
+// answers it -- a three-node one is three times the multi-node per-node
+// price, and a four-node one is billed the multi-node tier's maximum of three,
+// not the one node the 1-node tier would pretend to run. The domain rule and the
+// snapshot data are pinned apart, in
+// internal/domain/estimate and TestCatalogNodeCountsAndMinimumStorage; this joins
+// the two through the real embedded catalog, mapped and estimated the way an
+// assessment does it.
+func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 	t.Parallel()
 
 	cat := catalogOf(t)
@@ -1125,38 +1129,67 @@ func TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 		singleNodePrice = catalog.Amount(912_500)
 	)
 
-	// The tie is broken by price, not by plan name: the 1-node tier's 4 GiB plan,
-	// the tier matching prefers (*Managed Valkey* comes first by name), costs
-	// 91.25 against the multi-node tier's per-node 86.1806. If a refresh flipped
-	// them, the estimate below would move to the 1-node plan and this test would
-	// read as a wrong expectation rather than a changed tie.
+	// The two tiers still tie: the 1-node tier's 4 GiB plan, which the tier
+	// matching prefers (*Managed Valkey* comes first by name), costs 91.25
+	// against the multi-node tier's per-node 86.1806. If a refresh flipped them,
+	// the cases below would read as wrong expectations rather than a changed tie.
 	singleNode := offeringNamed(t, cat, managedValkeyName)
 
 	if got, ok := singleNode.PlanPrice(singleNodePlan, region); !ok || got != singleNodePrice {
-		t.Fatalf("offering %s lists plan %s at %s in zone %s, want %s: the dearer of the two tied 4 GiB candidates (decision D6)",
+		t.Fatalf("offering %s lists plan %s at %s in zone %s, want %s: the dearer of the two tied 4 GiB candidates",
 			text.Quote(singleNode.Name), text.Quote(singleNodePlan), got, text.Quote(region), singleNodePrice)
 	}
 
 	tests := []struct {
-		name       string
-		count      int
-		wantAmount catalog.Amount
+		name            string
+		count           int
+		wantOffering    string
+		wantPlan        string
+		wantPlanPrice   catalog.Amount
+		wantAmount      catalog.Amount
+		wantBilledCount int64
+		wantNodeCount   catalog.NodeCount
 	}{
 		{
-			// Decision D6's own example: one node priced at the per-node price of
-			// the 2-node service, 5.6% below the 1-node plan (86.1806 against
-			// 91.25, which SOURCES.md rounds up to "up to 5.6%").
-			name:       "count 1 takes the multi-node per-node price, not the 1-node plan's 91.25",
-			count:      1,
-			wantAmount: perNodeAmount,
+			// Both tiers run one node, so the base tier's own plan wins: its
+			// 91.25 against the multi-node tier's 2 × 86.1806.
+			name:          "a one-node cache is priced at the 1-node tier",
+			count:         1,
+			wantOffering:  managedValkeyName,
+			wantPlan:      singleNodePlan,
+			wantPlanPrice: singleNodePrice,
+			wantAmount:    singleNodePrice,
 		},
 		{
-			// ADR 0025's rule: the estimate multiplies the per-node price by the
-			// count, so three nodes cost three times it, low by the 1.92%
-			// SOURCES.md records against the 3-node tier's per-node price.
-			name:       "count 3 is three times that per-node price",
-			count:      3,
-			wantAmount: perNodeAmount * 3,
+			// The 1-node tier cannot run two nodes, so only the multi-node tier
+			// is considered, and it bills the two the resource has.
+			name:          "a two-node cache is priced at the multi-node tier",
+			count:         2,
+			wantOffering:  valkeyMultiNodeName,
+			wantPlan:      multiNodePlan,
+			wantPlanPrice: perNodeAmount,
+			wantAmount:    perNodeAmount * 2,
+		},
+		{
+			name:          "a three-node cache is priced at the multi-node tier",
+			count:         3,
+			wantOffering:  valkeyMultiNodeName,
+			wantPlan:      multiNodePlan,
+			wantPlanPrice: perNodeAmount,
+			wantAmount:    perNodeAmount * 3,
+		},
+		{
+			// Neither tier runs four nodes, so the tier that runs the most nodes
+			// wins and bills its maximum of three: 3 × 86.1806 = 258.5418, not the
+			// 1-node tier's 91.25 for a service that runs a third of the nodes.
+			name:            "a count no tier runs is billed at the maximum of the tier that runs the most nodes",
+			count:           4,
+			wantOffering:    valkeyMultiNodeName,
+			wantPlan:        multiNodePlan,
+			wantPlanPrice:   perNodeAmount,
+			wantAmount:      perNodeAmount * 3,
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 3},
 		},
 	}
 
@@ -1164,8 +1197,8 @@ func TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			// A cache needs no capability, so both tiers are direct candidates and
-			// only the price decides (decision D6).
+			// A cache needs no capability, so both tiers are direct candidates
+			// and the node counts decide.
 			r := inventory.Resource{
 				ID:       "cache-example",
 				RawType:  "AWS::ElastiCache::CacheCluster",
@@ -1189,26 +1222,34 @@ func TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 					text.Quote(string(got.Reason)))
 			}
 
-			if got.Offering != valkeyMultiNodeName {
-				t.Errorf("For() Offering = %s, want %s: it holds the cheapest plan of the tied candidates (decision D6)",
-					text.Quote(got.Offering), text.Quote(valkeyMultiNodeName))
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s: the tier that runs the resource's count, chosen by its billed price",
+					text.Quote(got.Offering), text.Quote(tc.wantOffering))
 			}
 
-			if got.Plan == nil || got.Plan.Name != multiNodePlan {
-				t.Fatalf("For() Plan = %v, want %s: the cheapest 4 GiB plan of the tied candidates",
-					got.Plan, text.Quote(multiNodePlan))
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s: the cheapest 4 GiB plan of the chosen tier",
+					got.Plan, text.Quote(tc.wantPlan))
 			}
 
-			if want := estimate.FromAmount(perNodeAmount); !got.Plan.Price.Equal(want) {
-				t.Errorf("For() Plan.Price = %s, want %s a month: the per-node price of the 2-node service",
+			if want := estimate.FromAmount(tc.wantPlanPrice); !got.Plan.Price.Equal(want) {
+				t.Errorf("For() Plan.Price = %s, want %s a month: the plan's price for one node",
 					got.Plan.Price, want)
 			}
 
 			want := estimate.FromAmount(tc.wantAmount)
 
 			if !got.Monthly.Equal(want) {
-				t.Errorf("For() Monthly = %s, want %s: %d node(s) at the multi-node tier's per-node price, not the 1-node plan's",
+				t.Errorf("For() Monthly = %s, want %s: %d node(s) at the chosen tier's plan price",
 					got.Monthly, want, tc.count)
+			}
+
+			if got.BilledCount != tc.wantBilledCount {
+				t.Errorf("For() BilledCount = %d, want %d", got.BilledCount, tc.wantBilledCount)
+			}
+
+			if got.NodeCount != tc.wantNodeCount {
+				t.Errorf("For() NodeCount = %+v, want %+v", got.NodeCount, tc.wantNodeCount)
 			}
 
 			// The plan is the whole estimate: a Valkey plan includes no storage
@@ -1220,10 +1261,164 @@ func TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 	}
 }
 
+// TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
+// Valkey tier bills one service at, and the fewest GiB the two File Storage
+// offerings bill for. UpCloud's SOURCES.md cites each figure, and no other
+// offering of the snapshot states either key, so a refresh that adds one is
+// caught here before it changes an estimate.
+func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]struct {
+		count   catalog.NodeCount
+		minimum int64
+	}{
+		managedValkeyName:   {count: catalog.NodeCount{Min: 1, Max: 1}},
+		valkeyMultiNodeName: {count: catalog.NodeCount{Min: 2, Max: 3}},
+		fileStorageName:     {minimum: 250},
+		fileEncryptedName:   {minimum: 250},
+	}
+
+	offerings := catalogOf(t).Offerings()
+
+	seen := make(map[string]bool, len(want))
+
+	for _, o := range offerings {
+		w, expected := want[o.Name]
+
+		if !expected {
+			if o.NodeCount != (catalog.NodeCount{}) {
+				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other UpCloud offering",
+					text.Quote(o.Name), o.NodeCount)
+			}
+
+			if o.MinimumStorageGiB != 0 {
+				t.Errorf("offering %s has MinimumStorageGiB %d, want 0: ADR 0055 records a minimum for no other UpCloud offering",
+					text.Quote(o.Name), o.MinimumStorageGiB)
+			}
+
+			continue
+		}
+
+		seen[o.Name] = true
+
+		if o.NodeCount != w.count {
+			t.Errorf("offering %s has NodeCount %+v, want %+v", text.Quote(o.Name), o.NodeCount, w.count)
+		}
+
+		if o.MinimumStorageGiB != w.minimum {
+			t.Errorf("offering %s has MinimumStorageGiB %d, want %d",
+				text.Quote(o.Name), o.MinimumStorageGiB, w.minimum)
+		}
+	}
+
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("the catalog has no offering called %s, want one: ADR 0055 records a count or a minimum for it",
+				text.Quote(name))
+		}
+	}
+}
+
+// TestMinimumStorageEstimateThroughEmbeddedCatalog pins ADR 0055's minimum billed
+// size on the snapshot the adapter embeds: UpCloud bills at least 250 GiB of File
+// Storage, so a 50 GiB share is priced at 250 × 0.1521 = 38.03, not at the 7.61
+// its own size gives, and a 300 GiB one at its own size. The domain rule and the
+// snapshot data are pinned apart, in internal/domain/estimate and
+// TestCatalogNodeCountsAndMinimumStorage; this joins the two through the real
+// embedded catalog, mapped and estimated the way an assessment does it.
+func TestMinimumStorageEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	tests := []struct {
+		name          string
+		capacityGiB   float64
+		capabilities  []taxonomy.Capability
+		wantOffering  string
+		wantMonthly   string
+		wantBilledGiB int64
+	}{
+		{
+			name:          "a 50 GiB share is billed the 250 GiB minimum",
+			capacityGiB:   50,
+			wantOffering:  fileStorageName,
+			wantMonthly:   "38.03",
+			wantBilledGiB: 250,
+		},
+		{
+			name:         "a 300 GiB share is billed its own size",
+			capacityGiB:  300,
+			wantOffering: fileStorageName,
+			wantMonthly:  "45.63",
+		},
+		{
+			name:          "an encrypted share is billed the same minimum",
+			capacityGiB:   50,
+			capabilities:  []taxonomy.Capability{taxonomy.EncryptionAtRest},
+			wantOffering:  fileEncryptedName,
+			wantMonthly:   "38.03",
+			wantBilledGiB: 250,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := inventory.Resource{
+				ID:           "share-example",
+				RawType:      "AWS::EFS::FileSystem",
+				Category:     taxonomy.StorageFile,
+				Region:       "eu-west-1",
+				Capabilities: tc.capabilities,
+				Size:         &inventory.Size{StorageGiB: number(tc.capacityGiB)},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate on a File Storage offering",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s: the cheaper per-GiB price, ties by name",
+					text.Quote(got.Offering), text.Quote(tc.wantOffering))
+			}
+
+			if got.Plan != nil {
+				t.Errorf("For() Plan = %v, want none: a share is priced by the GiB", got.Plan)
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if got.BilledStorageGiB != tc.wantBilledGiB {
+				t.Errorf("For() BilledStorageGiB = %d, want %d", got.BilledStorageGiB, tc.wantBilledGiB)
+			}
+
+			// File Storage charges no fixed fee, so the storage is the whole
+			// estimate.
+			if diff := cmp.Diff(estimate.Breakdown{Storage: got.Monthly}, got.Breakdown); diff != "" {
+				t.Errorf("For() Breakdown mismatch, want the storage alone (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog pins what PRD #571
 // milestone 6's two OpenSearch tiers do to an estimate on the embedded snapshot,
-// the way TestValkeyTierTieUnderEstimateThroughEmbeddedCatalog pins decision D6
-// for Valkey. A search cluster that needs no capability is direct on both tiers,
+// the way TestNodeCountEstimateThroughEmbeddedCatalog pins the Valkey node counts
+// for ADR 0055. A search cluster that needs no capability is direct on both tiers,
 // so mapping names *Managed OpenSearch* as the best offering (the tie breaks by
 // name), while estimate.For prices the cheapest covering plan among all the tied
 // candidates. Every Business plan's per-node price is below the Development
@@ -1687,11 +1882,12 @@ func TestCatalogGolden(t *testing.T) {
 
 // dump renders cat as the golden file's lines: a header with where and when the
 // data was taken, then one line per offering, sorted by name, with every list
-// comma-separated and an empty list shown as "-". Under each offering come its
-// plans, one line each with the plan's numbers and prices, then its fixed fees,
-// one line each per cluster with the fee and the regions it applies to, and then
-// its storage prices, so the golden file pins every price the snapshot holds and
-// the region it applies to, the fixed monthly fees included. Plans, fees and
+// comma-separated and an empty list shown as "-", and the node count it bills and
+// the fewest GiB it bills when ADR 0055 gives it either. Under each offering come
+// its plans, one line each with the plan's numbers and prices, then its fixed
+// fees, one line each per cluster with the fee and the regions it applies to, and
+// then its storage prices, so the golden file pins every price the snapshot holds
+// and the region it applies to, the fixed monthly fees included. Plans, fees and
 // prices are already in the domain's order, so the output never depends on map
 // iteration.
 func dump(cat catalog.Catalog) []byte {
@@ -1704,8 +1900,21 @@ func dump(cat catalog.Catalog) []byte {
 	fmt.Fprintf(&b, "retrievedOn: %s\n", snap.RetrievedOn.UTC().Format(time.DateOnly))
 
 	for _, o := range cat.Offerings() {
-		fmt.Fprintf(&b, "%s | %s | %s | %s\n",
+		fmt.Fprintf(&b, "%s | %s | %s | %s",
 			o.Name, join(o.Categories), join(o.Capabilities), join(o.Regions))
+
+		// The two facts ADR 0055 adds to an offering: the node count it bills one
+		// service at and the fewest GiB it bills. Each is written only when the
+		// offering states it, so a change to either shows in the golden file.
+		if !o.NodeCount.IsZero() {
+			fmt.Fprintf(&b, " | nodes: %d-%d", o.NodeCount.Min, o.NodeCount.Max)
+		}
+
+		if o.MinimumStorageGiB != 0 {
+			fmt.Fprintf(&b, " | min storage: %d GiB", o.MinimumStorageGiB)
+		}
+
+		b.WriteString("\n")
 
 		if len(o.Plans) == 0 {
 			b.WriteString("  plans: -\n")
@@ -2509,5 +2718,44 @@ func TestCatalogErrorNamesNoOtherTarget(t *testing.T) {
 		if strings.Contains(err.Error(), other) {
 			t.Errorf("Catalog() error = %q, want no other target's name in it", err.Error())
 		}
+	}
+}
+
+// TestSizedRegistryIsNoFit pins that issue #557 leaves UpCloud as it is: it
+// serves no registry at all, so a registry that gives the GiB of images stored,
+// which ADR 0055 now prices on the targets that sell one, finds no offering and
+// is not estimated for lack of a fit rather than for a size.
+func TestSizedRegistryIsNoFit(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	r := inventory.Resource{
+		ID:       "registry-example",
+		RawType:  "AWS::ECR::Repository",
+		Category: taxonomy.RegistryContainer,
+		Region:   "eu-west-1",
+		Size:     &inventory.Size{StorageGiB: number(150)},
+	}
+
+	inv, err := inventory.New("aws", []inventory.Resource{r})
+	if err != nil {
+		t.Fatalf("inventory.New() returned unexpected error: %v", err)
+	}
+
+	mapped := mapping.Map(inv.Resources()[0], cat)
+	if mapped.Fit != mapping.None {
+		t.Errorf("Map() fit = %q, want %q: no UpCloud offering serves %s",
+			mapped.Fit, mapping.None, text.Quote(string(taxonomy.RegistryContainer)))
+	}
+
+	got := estimate.For(mapped, cat.Snapshot().DefaultRegion)
+
+	if got.Estimated {
+		t.Fatalf("For() estimated %s, want no estimate", got.Monthly)
+	}
+
+	if got.Reason != estimate.NoFit {
+		t.Errorf("For() Reason = %s, want %s", text.Quote(string(got.Reason)), text.Quote(string(estimate.NoFit)))
 	}
 }

@@ -66,6 +66,27 @@ func givenVCPUs(w *jsondoc.Walker) (int64, error) {
 	return n, nil
 }
 
+// givenMemory reads the next value, a plan's memoryGiB, as exactDecimal does,
+// and also refuses 0 in any spelling (0, 0.0) with ErrDecode: a plan whose
+// target gives no memory, a registry plan matched on storage alone, leaves the
+// key out, so "not given" has exactly one spelling (ADR 0055). Whether a plan
+// may lack memory, and a negative memory, are catalog.New's rules.
+func givenMemory(w *jsondoc.Walker) (int64, error) {
+	path, at := w.Path(), w.Position()
+
+	n, err := exactDecimal(w, memoryDigits)
+	if err != nil {
+		return 0, err
+	}
+
+	if n == 0 {
+		return 0, fmt.Errorf("%w: %s is 0, want more than 0, or leave the key out when the target gives no memory, at %s",
+			ErrDecode, text.Quote(path), at)
+	}
+
+	return n, nil
+}
+
 // exactDecimal reads the next value, which must be a JSON number written as an
 // exact decimal, -?(0|[1-9][0-9]*)(\.[0-9]+)?, with at most digits fractional
 // digits, trailing zeros included, and returns it as an integer count of

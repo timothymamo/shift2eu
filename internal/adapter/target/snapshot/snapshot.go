@@ -110,6 +110,8 @@ func Parse(data []byte) (Document, error) {
 			StoragePrices:       o.storagePrices,
 			FixedFees:           o.fixedFees,
 			PlanBillingCapHours: o.planBillingCapHours,
+			NodeCount:           o.nodeCount,
+			MinimumStorageGiB:   o.minimumStorageGiB,
 		}
 	}
 
@@ -129,8 +131,8 @@ func Parse(data []byte) (Document, error) {
 
 // document is a snapshot of schema version 2 as the walk reads it, before its
 // values are checked. Every field but an offering's fixedFees,
-// planBillingCapHours and global is required by the format (ADR 0026, ADR 0029,
-// PRD #581); the walk
+// planBillingCapHours, global, nodeCount and minimumStorageGiB is required by
+// the format (ADR 0026, ADR 0029, PRD #581, ADR 0055); the walk
 // refuses a document that leaves one out or gives any field, the optional ones
 // included, as null.
 type document struct {
@@ -159,10 +161,15 @@ type offering struct {
 	// planBillingCapHours is 0 when the offering has no planBillingCapHours key
 	// (ADR 0029).
 	planBillingCapHours int64
+	// nodeCount is zero when the offering has no nodeCount key (ADR 0055).
+	nodeCount catalog.NodeCount
+	// minimumStorageGiB is 0 when the offering has no minimumStorageGiB key
+	// (ADR 0055); the walk refuses a written 0.
+	minimumStorageGiB int64
 }
 
-// The keys of schema version 2, spelt exactly as ADR 0007, ADR 0024, ADR 0026
-// and ADR 0029 record them, and global (PRD #581).
+// The keys of schema version 2, spelt exactly as ADR 0007, ADR 0024, ADR 0026,
+// ADR 0029 and ADR 0055 record them, and global (PRD #581).
 const (
 	keySchemaVersion       = "schemaVersion"
 	keyTarget              = "target"
@@ -179,6 +186,10 @@ const (
 	keyFixedFees           = "fixedFees"
 	keyPlanBillingCapHours = "planBillingCapHours"
 	keyGlobal              = "global"
+	keyNodeCount           = "nodeCount"
+	keyMinimumStorageGiB   = "minimumStorageGiB"
+	keyMin                 = "min"
+	keyMax                 = "max"
 	keyVCPUs               = "vcpus"
 	keyMemoryGiB           = "memoryGiB"
 	keyStorageGiB          = "storageGiB"
@@ -187,11 +198,13 @@ const (
 	keyCurrency            = "currency"
 )
 
-// documentKeys, offeringKeys, planKeys and priceKeys list the keys of the
-// document object, an offering, a plan and a price, every one of them required
-// but three: an offering's fixedFees (ADR 0026), planBillingCapHours
-// (ADR 0029) and global (PRD #581), the format's only optional keys, recorded
-// exceptions to ADR 0007. A plan's vcpus is optional too (ADR 0046).
+// documentKeys, offeringKeys, nodeCountKeys, planKeys and priceKeys list the
+// keys of the document object, an offering, its node count, a plan and a
+// price, every one of them required but five: an offering's fixedFees
+// (ADR 0026), planBillingCapHours (ADR 0029), global (PRD #581), nodeCount and
+// minimumStorageGiB (ADR 0055), the format's only optional keys, recorded
+// exceptions to ADR 0007. A plan's vcpus (ADR 0046) and memoryGiB (ADR 0055)
+// are optional too.
 // They are never modified.
 var (
 	documentKeys = []jsondoc.Key{
@@ -213,11 +226,17 @@ var (
 		{Name: keyStoragePrices, Required: true},
 		{Name: keyFixedFees, Required: false},
 		{Name: keyPlanBillingCapHours, Required: false},
+		{Name: keyNodeCount, Required: false},
+		{Name: keyMinimumStorageGiB, Required: false},
+	}
+	nodeCountKeys = []jsondoc.Key{
+		{Name: keyMin, Required: true},
+		{Name: keyMax, Required: true},
 	}
 	planKeys = []jsondoc.Key{
 		{Name: keyName, Required: true},
 		{Name: keyVCPUs, Required: false},
-		{Name: keyMemoryGiB, Required: true},
+		{Name: keyMemoryGiB, Required: false},
 		{Name: keyStorageGiB, Required: true},
 		{Name: keyPrices, Required: true},
 	}

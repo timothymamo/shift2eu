@@ -56,8 +56,17 @@
 // flags, both always written, and billingCapHours when the plan's offering caps
 // its billed hours (ADR 0029), and storageNotIncluded when the estimate leaves
 // out storage its plan does not include (ADR 0032), or the reason code when not)
-// and the plan the estimate names, if any. A total carries storageNotIncluded,
-// the count of such estimates, only when it is above 0.
+// and the plan the estimate names, if any. Version 3 only, under ADR 0055, the
+// estimate also carries:
+//   - billedCount, the node count the plan was priced at, when estimated and it
+//     differs from the resource's count;
+//   - billedStorageGiB, the GiB the storage was priced at, when estimated and
+//     the resource's storage is below the fewest GiB its offering bills;
+//   - offering, the offering the estimate is on, whenever the plan the estimate
+//     names is written and that offering is not the bestOffering.
+//
+// A total carries storageNotIncluded, the count of such estimates, only when it
+// is above 0.
 //
 // # Estimates
 //

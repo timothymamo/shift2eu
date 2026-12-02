@@ -113,7 +113,8 @@
       "capabilities": [],
       "regions": ["de-fra1", "dk-cph1", "fi-hel1", "fi-hel2", "nl-ams1", "se-sto1"],
       "plans": [],
-      "storagePrices": [{ "amount": 0.1521, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.1521, "currency": "EUR", "regions": [] }],
+      "minimumStorageGiB": 250
     },
     {
       "name": "File Storage Encrypted",
@@ -121,7 +122,8 @@
       "capabilities": ["encryption-at-rest"],
       "regions": ["de-fra1", "dk-cph1", "fi-hel1", "fi-hel2", "nl-ams1", "se-sto1"],
       "plans": [],
-      "storagePrices": [{ "amount": 0.1521, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.1521, "currency": "EUR", "regions": [] }],
+      "minimumStorageGiB": 250
     },
     {
       "name": "Managed Kubernetes",
@@ -381,7 +383,8 @@
         { "name": "1x8xCPU-56GB", "vcpus": 8, "memoryGiB": 56, "storageGiB": 0, "prices": [{ "amount": 598.1944, "currency": "EUR", "regions": [] }] },
         { "name": "1x16xCPU-112GB", "vcpus": 16, "memoryGiB": 112, "storageGiB": 0, "prices": [{ "amount": 1176.1111, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed Valkey Multi-node",
@@ -397,7 +400,8 @@
         { "name": "2x8xCPU-56GB", "vcpus": 8, "memoryGiB": 56, "storageGiB": 0, "prices": [{ "amount": 593.125, "currency": "EUR", "regions": [] }] },
         { "name": "2x16xCPU-112GB", "vcpus": 16, "memoryGiB": 112, "storageGiB": 0, "prices": [{ "amount": 1176.1111, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 2, "max": 3 }
     }
   ]
 }

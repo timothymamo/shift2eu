@@ -45,7 +45,7 @@
           "relations": [],
           "affectedBy": [],
           "plan": {
-            "name": "Discovery B3-8",
+            "name": "Production B3-8",
             "vcpus": 2,
             "memoryGiB": "8",
             "includedStorageGiB": 0,
@@ -56,6 +56,7 @@
             "amount": "215.50",
             "countAssumed": false,
             "hoursAssumed": false,
+            "offering": "Databases for Valkey Multi-node",
             "breakdown": {
               "plan": "215.50",
               "storage": "0.00",
@@ -116,11 +117,12 @@
           },
           "estimate": {
             "estimated": true,
-            "amount": "179.43",
+            "amount": "503.26",
             "countAssumed": true,
             "hoursAssumed": false,
+            "billedCount": 3,
             "breakdown": {
-              "plan": "161.91",
+              "plan": "485.74",
               "storage": "17.52",
               "fixedFee": "0.00"
             }
@@ -234,7 +236,7 @@
           "affectedBy": [],
           "estimate": {
             "estimated": false,
-            "reason": "not-priced"
+            "reason": "no-size"
           }
         },
         {
@@ -447,7 +449,7 @@
             }
           ],
           "estimate": {
-            "amount": "729.49",
+            "amount": "1053.32",
             "estimated": 4,
             "resources": 12,
             "storageNotIncluded": 1
@@ -470,7 +472,7 @@
         ],
         "hoursBasis": 730,
         "total": {
-          "amount": "729.49",
+          "amount": "1053.32",
           "estimated": 4,
           "resources": 12,
           "storageNotIncluded": 1
@@ -525,11 +527,12 @@
           },
           "estimate": {
             "estimated": true,
-            "amount": "146.49",
+            "amount": "219.73",
             "countAssumed": false,
             "hoursAssumed": false,
+            "billedCount": 3,
             "breakdown": {
-              "plan": "146.49",
+              "plan": "219.73",
               "storage": "0.00",
               "fixedFee": "0.00"
             }
@@ -593,15 +596,15 @@
             "vcpus": 2,
             "memoryGiB": "8",
             "includedStorageGiB": 0,
-            "price": "87.87"
+            "price": "127.82"
           },
           "estimate": {
             "estimated": true,
-            "amount": "97.80",
+            "amount": "137.75",
             "countAssumed": true,
             "hoursAssumed": false,
             "breakdown": {
-              "plan": "87.87",
+              "plan": "127.82",
               "storage": "9.93",
               "fixedFee": "0.00"
             }
@@ -720,7 +723,7 @@
           "affectedBy": [],
           "estimate": {
             "estimated": false,
-            "reason": "not-priced"
+            "reason": "no-size"
           }
         },
         {
@@ -897,7 +900,7 @@
             }
           ],
           "estimate": {
-            "amount": "437.44",
+            "amount": "550.64",
             "estimated": 4,
             "resources": 12,
             "storageNotIncluded": 1
@@ -920,7 +923,7 @@
         ],
         "hoursBasis": 730,
         "total": {
-          "amount": "437.44",
+          "amount": "550.64",
           "estimated": 4,
           "resources": 12,
           "storageNotIncluded": 1
@@ -983,6 +986,7 @@
             "amount": "233.19",
             "countAssumed": false,
             "hoursAssumed": false,
+            "offering": "Managed Valkey Multi-node",
             "breakdown": {
               "plan": "233.19",
               "storage": "0.00",

@@ -66,13 +66,16 @@ type Plan struct {
 	// VCPUs is the number of virtual (or, for bare metal, physical) CPU threads:
 	// at least 1, at most MaxPlanVCPUs. On an offering whose every category is
 	// matched on memory alone (MatchesOnMemory), 0 means the target gives no
-	// count (ADR 0046).
+	// count (ADR 0046). On an offering whose every category is matched on
+	// included storage alone (MatchesOnStorage), it is always 0 (ADR 0055).
 	VCPUs int64
 	// MemoryMilliGiB is the memory in thousandths of a GiB: at least 1, at most
-	// MaxPlanMemoryMilliGiB.
+	// MaxPlanMemoryMilliGiB. On an offering whose every category is matched on
+	// included storage alone (MatchesOnStorage), it is always 0 (ADR 0055).
 	MemoryMilliGiB int64
 	// IncludedStorageGiB is the storage the plan includes, in GiB: at least 0,
-	// at most MaxIncludedStorageGiB.
+	// at most MaxIncludedStorageGiB. On an offering whose every category is
+	// matched on included storage alone (MatchesOnStorage), at least 1.
 	IncludedStorageGiB int64
 	// Prices are the plan's monthly prices, at least one, no two applying to the
 	// same region. In a Catalog they are sorted by their first region, the
@@ -106,6 +109,14 @@ var (
 	// ErrInvalidBillingCap is returned for an offering whose PlanBillingCapHours
 	// is negative or above MaxBillingCapHours.
 	ErrInvalidBillingCap = errors.New("invalid plan billing cap")
+	// ErrInvalidNodeCount is returned for an offering whose NodeCount has a Min
+	// below 1, a Max below Min or above MaxNodeCount, or that serves a category
+	// CountsNodes is false for (ADR 0055).
+	ErrInvalidNodeCount = errors.New("invalid node count")
+	// ErrInvalidMinimumStorage is returned for an offering whose
+	// MinimumStorageGiB is below 0 or above MaxIncludedStorageGiB, or that
+	// serves a category not priced by the GiB (ADR 0055).
+	ErrInvalidMinimumStorage = errors.New("invalid minimum storage")
 )
 
 // regionSet holds an offering's regions, each once, so a price region is
@@ -146,10 +157,60 @@ func allMatchOnMemory(cats []taxonomy.Category) bool {
 	return len(cats) > 0
 }
 
+// storageMatched lists the categories whose resources are matched to a plan on
+// the storage it includes alone (ADR 0055). It is read-only.
+var storageMatched = []taxonomy.Category{taxonomy.RegistryContainer}
+
+// MatchesOnStorage reports whether a resource of category c is matched to a
+// plan on the storage the plan includes alone, the plan stating no vCPUs and no
+// memory (ADR 0055): registry.container, whose cost is driven by the GiB of
+// images stored.
+func MatchesOnStorage(c taxonomy.Category) bool {
+	return slices.Contains(storageMatched, c)
+}
+
+// allMatchOnStorage reports whether every category of cats is matched on
+// included storage alone, so a plan of an offering serving them states no vCPUs
+// and no memory.
+func allMatchOnStorage(cats []taxonomy.Category) bool {
+	for _, c := range cats {
+		if !MatchesOnStorage(c) {
+			return false
+		}
+	}
+
+	return len(cats) > 0
+}
+
+// planShape is what an offering's categories ask of its plans' numbers.
+type planShape int
+
+const (
+	// vcpusAndMemory: at least 1 vCPU and some memory (ADR 0024).
+	vcpusAndMemory planShape = iota
+	// memoryOnly: some memory, vCPUs optional (MatchesOnMemory, ADR 0046).
+	memoryOnly
+	// storageOnly: no vCPUs, no memory, at least 1 GiB included
+	// (MatchesOnStorage, ADR 0055).
+	storageOnly
+)
+
+// planShapeOf returns the plan shape an offering serving cats asks for.
+func planShapeOf(cats []taxonomy.Category) planShape {
+	switch {
+	case allMatchOnStorage(cats):
+		return storageOnly
+	case allMatchOnMemory(cats):
+		return memoryOnly
+	default:
+		return vcpusAndMemory
+	}
+}
+
 // normalisePlans checks the plans of an offering available in regions, in input
-// order, and returns a copy of them sorted by name, nil when empty. A plan's
-// VCPUs may be 0 only when optionalVCPUs is set.
-func normalisePlans(plans []Plan, regions regionSet, optionalVCPUs bool) ([]Plan, error) {
+// order, and returns a copy of them sorted by name, nil when empty. shape says
+// which of a plan's numbers it must give.
+func normalisePlans(plans []Plan, regions regionSet, shape planShape) ([]Plan, error) {
 	seen := make(map[string]struct{}, len(plans))
 	out := make([]Plan, 0, len(plans))
 
@@ -169,7 +230,7 @@ func normalisePlans(plans []Plan, regions regionSet, optionalVCPUs bool) ([]Plan
 
 		seen[key] = struct{}{}
 
-		n, err := normalisePlan(p, regions, optionalVCPUs)
+		n, err := normalisePlan(p, regions, shape)
 		if err != nil {
 			return nil, fmt.Errorf("plan %s: %w", text.Quote(p.Name), err)
 		}
@@ -187,28 +248,15 @@ func normalisePlans(plans []Plan, regions regionSet, optionalVCPUs bool) ([]Plan
 }
 
 // normalisePlan checks the numbers and prices of a plan with a valid name and
-// returns a copy of it with its prices normalised. VCPUs 0 is accepted only
-// when optionalVCPUs is set.
-func normalisePlan(p Plan, regions regionSet, optionalVCPUs bool) (Plan, error) {
-	// A memory-matched plan whose target gives no vCPU count has 0.
-	noVCPUs := p.VCPUs == 0 && optionalVCPUs
-
-	switch {
-	case p.VCPUs < 1 && !noVCPUs:
-		return Plan{}, fmt.Errorf("%w: vcpus %d, want at least 1", ErrInvalidPlan, p.VCPUs)
-	case p.VCPUs > MaxPlanVCPUs:
-		return Plan{}, fmt.Errorf("%w: vcpus %d, want at most %d", ErrInvalidPlan, p.VCPUs, MaxPlanVCPUs)
-	case p.MemoryMilliGiB < 1:
-		return Plan{}, fmt.Errorf("%w: memoryGiB %s, want more than 0",
-			ErrInvalidPlan, decimal(p.MemoryMilliGiB, 1_000, 0))
-	case p.MemoryMilliGiB > MaxPlanMemoryMilliGiB:
-		return Plan{}, fmt.Errorf("%w: memoryGiB %s, want at most %s", ErrInvalidPlan,
-			decimal(p.MemoryMilliGiB, 1_000, 0), decimal(MaxPlanMemoryMilliGiB, 1_000, 0))
-	case p.IncludedStorageGiB < 0:
-		return Plan{}, fmt.Errorf("%w: storageGiB %d, want at least 0", ErrInvalidPlan, p.IncludedStorageGiB)
-	case p.IncludedStorageGiB > MaxIncludedStorageGiB:
-		return Plan{}, fmt.Errorf("%w: storageGiB %d, want at most %d",
-			ErrInvalidPlan, p.IncludedStorageGiB, MaxIncludedStorageGiB)
+// returns a copy of it with its prices normalised. shape says which of its
+// numbers it must give.
+func normalisePlan(p Plan, regions regionSet, shape planShape) (Plan, error) {
+	if shape == storageOnly {
+		if err := checkStoragePlan(p); err != nil {
+			return Plan{}, err
+		}
+	} else if err := checkSizedPlan(p, shape == memoryOnly); err != nil {
+		return Plan{}, err
 	}
 
 	prices, err := normalisePrices("prices", p.Prices, regions)
@@ -223,6 +271,55 @@ func normalisePlan(p Plan, regions regionSet, optionalVCPUs bool) (Plan, error) 
 	p.Prices = prices
 
 	return p, nil
+}
+
+// checkStoragePlan checks the numbers of a plan matched on included storage
+// alone (ADR 0055): no vCPUs, no memory, and from 1 to MaxIncludedStorageGiB
+// GiB included.
+func checkStoragePlan(p Plan) error {
+	switch {
+	case p.VCPUs != 0:
+		return fmt.Errorf("%w: vcpus %d, want none: a plan matched on storage states no vCPUs",
+			ErrInvalidPlan, p.VCPUs)
+	case p.MemoryMilliGiB != 0:
+		return fmt.Errorf("%w: memoryGiB %s, want none: a plan matched on storage states no memory",
+			ErrInvalidPlan, decimal(p.MemoryMilliGiB, 1_000, 0))
+	case p.IncludedStorageGiB < 1:
+		return fmt.Errorf("%w: storageGiB %d, want at least 1: a plan matched on storage includes some",
+			ErrInvalidPlan, p.IncludedStorageGiB)
+	case p.IncludedStorageGiB > MaxIncludedStorageGiB:
+		return fmt.Errorf("%w: storageGiB %d, want at most %d",
+			ErrInvalidPlan, p.IncludedStorageGiB, MaxIncludedStorageGiB)
+	}
+
+	return nil
+}
+
+// checkSizedPlan checks the numbers of a plan matched on vCPUs and memory, or
+// on memory alone when optionalVCPUs is set, so VCPUs 0 is accepted.
+func checkSizedPlan(p Plan, optionalVCPUs bool) error {
+	// A memory-matched plan whose target gives no vCPU count has 0.
+	noVCPUs := p.VCPUs == 0 && optionalVCPUs
+
+	switch {
+	case p.VCPUs < 1 && !noVCPUs:
+		return fmt.Errorf("%w: vcpus %d, want at least 1", ErrInvalidPlan, p.VCPUs)
+	case p.VCPUs > MaxPlanVCPUs:
+		return fmt.Errorf("%w: vcpus %d, want at most %d", ErrInvalidPlan, p.VCPUs, MaxPlanVCPUs)
+	case p.MemoryMilliGiB < 1:
+		return fmt.Errorf("%w: memoryGiB %s, want more than 0",
+			ErrInvalidPlan, decimal(p.MemoryMilliGiB, 1_000, 0))
+	case p.MemoryMilliGiB > MaxPlanMemoryMilliGiB:
+		return fmt.Errorf("%w: memoryGiB %s, want at most %s", ErrInvalidPlan,
+			decimal(p.MemoryMilliGiB, 1_000, 0), decimal(MaxPlanMemoryMilliGiB, 1_000, 0))
+	case p.IncludedStorageGiB < 0:
+		return fmt.Errorf("%w: storageGiB %d, want at least 0", ErrInvalidPlan, p.IncludedStorageGiB)
+	case p.IncludedStorageGiB > MaxIncludedStorageGiB:
+		return fmt.Errorf("%w: storageGiB %d, want at most %d",
+			ErrInvalidPlan, p.IncludedStorageGiB, MaxIncludedStorageGiB)
+	}
+
+	return nil
 }
 
 // normalisePrices checks a list of prices, named list in errors, of an offering

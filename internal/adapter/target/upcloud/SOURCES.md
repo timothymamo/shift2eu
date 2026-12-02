@@ -176,14 +176,16 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   banner. None of the prices used is one of these: the previous (discontinued) server plans and the
   Standard and Archive storage tiers are not in the snapshot, and the re-read above found every price
   used unchanged. That is one more reason the block storage price is MaxIOPS's (*Block Storage*).
-- **Fixed node counts and minimum billed sizes** (PRD #552 decided question 10, issue #558). The estimate
-  prices what the inventory names; where UpCloud bills a fixed number of nodes or a minimum size, the
-  snapshot cannot say so, and the estimate can be low:
+- **Fixed node counts and minimum billed sizes** (PRD #552 decided question 10, issue #558, ADR 0055).
+  The snapshot records the node count Managed Valkey bills (`nodeCount`) and the minimum File Storage
+  bills (`minimumStorageGiB`), and the estimate prices those; the other counts below are left for a
+  follow-up (ADR 0055, *Left for a follow-up*), and the estimate prices what the inventory names:
   - Managed Valkey runs on exactly 1, 2 or 3 nodes (the pricing page's "1 Node", "2 Nodes" and "3 Nodes"
-    tabs, and the configurations page's three tables): *Managed Valkey* is the 1-node tier, *Managed
-    Valkey Multi-node* the 2- and 3-node tier, priced per node on the 2-node basis (its section gives the
-    3-node table). A cache with `count` 1, or none, that lands on the multi-node tier is priced at one
-    node, half of what a 2-node service costs.
+    tabs, and the configurations page's three tables): *Managed Valkey* is the 1-node tier
+    (`nodeCount` `1` to `1`), *Managed Valkey Multi-node* the 2- and 3-node tier (`nodeCount` `2` to
+    `3`), priced per node on the 2-node basis (its section gives the 3-node table). A cache is priced at
+    its count clamped to the tier's bounds, on the tier that runs its count: a 1-node cache on the
+    1-node tier, a 2- or 3-node cache on the multi-node tier.
   - Managed OpenSearch runs on exactly 1, 3, 6, 9, 12 or 15 nodes (the configurations page's tables;
     "available as 3, 6, 9, 12 and 15-node clustered solutions as well as single-node unclustered
     options"): *Managed OpenSearch* is the 1-node tier, *Managed OpenSearch Multi-node* the clustered
@@ -193,8 +195,9 @@ of the page (its tab or table) a price comes from. The sections of the offerings
     below the 1-node plan (*Managed OpenSearch Multi-node*, the tie under-estimate).
   - File Storage bills at least 250 GiB, in steps of 50 GiB ("250 GB | €37.50/mo" and "Scale up by
     50 GiB increments", pricing page; "File Storage instances are available starting from 250 GiB",
-    concepts page). A share below 250 GiB is estimated low by the difference, and one between two steps
-    by at most 49 GiB.
+    concepts page). The snapshot records the minimum on both File Storage offerings
+    (`minimumStorageGiB` `250`), so a share below 250 GiB is priced at 250 GiB; the steps are not
+    modelled, so one between two steps is estimated low by at most 49 GiB.
 
 ## Licences of the sources
 
@@ -499,10 +502,12 @@ variant *File Storage Encrypted*.
   "Resources are charged by the hour. Monthly prices are estimates based on a 30-day month." Stored as
   `0.1521` per GiB a month (0.15 × 730 / 720, *Prices*), in every zone of the offering. The page gives no
   hourly figure; the concepts page names the instance as "The main storage container and billing unit".
-- **Minimum billed size** (decided question 10, *Prices*): 250 GiB, in steps of 50 GiB, up to 25,000 GiB
-  ("File Storage instances are available starting from 250 GiB to a maximum of 25,000 GiB per instance"
-  and "An instance size cannot be shrunk", concepts page; "Scale up by 50 GiB increments", pricing page).
-  A share below 250 GiB is estimated low. 250 × 0.15 = €37.50, the page's own first row.
+- **Minimum billed size** (decided question 10, issue #558, ADR 0055, *Prices*): 250 GiB, in steps of
+  50 GiB, up to 25,000 GiB ("File Storage instances are available starting from 250 GiB to a maximum of
+  25,000 GiB per instance" and "An instance size cannot be shrunk", concepts page; "Scale up by 50 GiB
+  increments", pricing page). Stored as `minimumStorageGiB` `250`: a share below 250 GiB is priced at
+  250 GiB (50 GiB: 250 × 0.1521 = 38.03, not 7.61). 250 × 0.15 = €37.50, the page's own first row. The
+  50 GiB steps are not modelled.
 
 ### File Storage Encrypted
 
@@ -520,7 +525,9 @@ encryption at rest. Pages: <https://upcloud.com/docs/products/file-storage/encry
   of *File Storage*; the encryption page states the option with no location caveat.
 - **Storage price** (saved copy of <https://upcloud.com/pricing/>, read 2026-11-27, *File Storage*):
   `0.1521` per GiB a month, as *File Storage*. Encryption adds nothing: "Encryption at rest is offered
-  free of charge" (encryption page). The minimum billed size of *File Storage* applies.
+  free of charge" (encryption page). The minimum billed size of *File Storage* applies, stored as
+  `minimumStorageGiB` `250` ("File Storage instances are available starting from 250 GiB", concepts
+  page).
 
 ### Managed Kubernetes
 
@@ -1063,7 +1070,8 @@ priced on the 3-node Business plans. Pages:
   14 GiB cluster priced at `count` × `196.0185` is right at 6 nodes and 0.3% to 0.6% high at 9, 12 and 15.
   A 2-, 4- or 5-node cluster is priced at its count, which UpCloud does not sell.
 - **The tie under-estimate** (PRD #571 milestone 6, decision D4, the same class as Valkey's decision
-  D6 of PRD #552 milestone 7, accepted until issue #558). A cluster that needs no capability the
+  D6 of PRD #552 milestone 7). ADR 0055 answers Valkey's with `nodeCount` and leaves OpenSearch's
+  counts to a follow-up issue (*Left for a follow-up*), so this one stands. A cluster that needs no capability the
   tiers differ on is `direct` on both; the best offering is *Managed OpenSearch* (ties by name),
   but the estimate takes the cheapest plan among the tied candidates, and every Business per-node
   price is below the Development plan of the same memory (4 GiB: `94.6296` against `101.3889`;
@@ -1290,7 +1298,10 @@ clustered solutions as well as single-node unclustered options". Two or three no
   D2), with an account limit: "Each account can have up to 5 database services on 1 CPU and 1 GiB plans",
   shared with the MySQL and PostgreSQL Developer plans (configurations page). Leaving it out would price
   every 1 GiB cache at the €50 2 GiB plan.
-- **Fixed node count** (decided question 10, issue #558): exactly 1 node.
+- **Fixed node count** (decided question 10, issue #558, ADR 0055): exactly 1 node (the pricing page's
+  "1 Node" tab; the configurations page's 1-node table), stored as `nodeCount` `1` to `1`. A cache with
+  `count` above 1 is priced on *Managed Valkey Multi-node*, which runs it, and here only when no tier
+  does, at one node.
 - **Plan billing cap:** none; "Database clusters are billed hourly according to the selected
   configuration plan until the instance is deleted" (configurations page), with no cap.
 
@@ -1339,20 +1350,20 @@ nodes. Pages: <https://upcloud.com/docs/products/managed-valkey/high-availabilit
   places (decision D1). Rounding the whole plan first and then halving would give `50.6945` for
   `2x1xCPU-2GB`, against `50.6944`; every other row agrees either way. Included storage is `0`, no
   storage price, 36 hours of backups per plan. There is no 1 GiB 2-node plan.
-- **Fixed node counts** (decided question 10, issue #558): exactly 2 or 3 nodes. The 3-node plans are not
-  in the snapshot (decision D1: their plan names would tie the 2-node ones on memory, and matching takes
-  the cheapest). A 3-node cache priced at `count` 3 × the 2-node per-node price is low by at most 1.92%
-  (4 GiB: 3 × 86.1806 = 258.54 against the 3-node per-node 87.8704 × 3 = 263.61, 1.92% low; 8 GiB 1.43%,
-  14 GiB 1.06%, 56 GiB 0.28%, 2, 28 and 112 GiB 0%). A cache with `count` 1,
-  or none, priced here is priced at one node, half of what UpCloud bills.
-- **The tie under-estimate** (decision D6, accepted under decided question 10 until issue #558, as
-  Scaleway's milestone 6 records). A cache that needs neither `node-high-availability` nor anything else
-  the tiers differ on is `direct` on both tiers; the best offering is *Managed Valkey* (ties by name), but
-  the estimate takes the cheapest plan among all tied candidates, and at 4, 8, 14 and 56 GiB the 2-node
-  per-node price is below the 1-node plan (4 GiB: `86.1806` against `91.25`). So a 1-node cache of 3 to
-  4, 5 to 8, 9 to 14 or 29 to 56 GiB is priced on `2x2xCPU-4GB`, `2x2xCPU-8GB`, `2x2xCPU-14GB` or
-  `2x8xCPU-56GB` respectively, up to 5.6% low. At 2, 28 and 112 GiB the prices are equal and the plan name breaks the tie, `1x...`
-  before `2x...`. Dropping the 2-node plans that undercut the 1-node plan would hide real UpCloud prices.
+- **Fixed node counts** (decided question 10, issue #558, ADR 0055): exactly 2 or 3 nodes (the pricing
+  page's "2 Nodes" and "3 Nodes" tabs; the configurations page's 2- and 3-node tables), stored as
+  `nodeCount` `2` to `3`. A cache with `count` 1, or none, priced here is billed at 2 nodes; one above 3
+  at 3. The 3-node plans are not in the snapshot (decision D1: their plan names would tie the 2-node ones
+  on memory, and matching takes the cheapest). A 3-node cache priced at `count` 3 × the 2-node per-node
+  price is low by at most 1.92% (4 GiB: 3 × 86.1806 = 258.54 against the 3-node per-node 87.8704 × 3 =
+  263.61, 1.92% low; 8 GiB 1.43%, 14 GiB 1.06%, 56 GiB 0.28%, 2, 28 and 112 GiB 0%).
+- **The tie** (decision D6, answered by issue #558 and ADR 0055). A cache that needs neither
+  `node-high-availability` nor anything else the tiers differ on is `direct` on both tiers, and at 4, 8,
+  14 and 56 GiB the 2-node per-node price is below the 1-node plan (4 GiB: `86.1806` against `91.25`).
+  Until ADR 0055 the estimate took the cheapest plan among the tied candidates and priced a 1-node cache
+  up to 5.6% low on the multi-node tier. Now the plan is chosen among the tiers that run the resource's
+  count, by its price × the billed count: a 1-node 4 GiB cache is `1x2xCPU-4GB` at 91.25, and a 2- or
+  3-node one `2x2xCPU-4GB` at 2 or 3 × 86.1806.
 - **Plan billing cap:** none, as for *Managed Valkey*.
 
 | Plan | Nodes | CPU cores (per node) | Memory (per node) | Page price (whole service) | Page ÷ 2 | Stored per node |

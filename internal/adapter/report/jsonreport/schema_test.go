@@ -1068,6 +1068,10 @@ var optionalProperties = []string{
 	// bestOfferingGlobal only when the best offering is global, and globalTies
 	// only when one of its ties is. Both are absent when there is nothing to say.
 	"bestOfferingGlobal", "globalTies",
+	// The count and the size an estimate was billed at (ADR 0055), written only
+	// when the target's offering bills a different node count or size than the
+	// resource has. Both are absent when there is nothing to say.
+	"billedCount", "billedStorageGiB",
 }
 
 // TestSchemaObjectsAreClosed pins that every schema of this package describes
@@ -1170,12 +1174,31 @@ var (
 	}
 
 	// wholeFields hold a whole-number quantity: a JSON integer whose description
-	// states that it is a whole number.
+	// states that it is a whole number, in every schema of quantityRuleSchemas.
 	wholeFields = []string{
 		"/$defs/plan/properties/vcpus",
 		"/$defs/plan/properties/includedStorageGiB",
 		"/$defs/resourceEstimate/properties/billingCapHours",
 		"/$defs/estimateBasis/properties/hoursBasis",
+	}
+
+	// wholeFieldsV3 hold the whole-number quantities only the version 3 schemas
+	// declare: the count and the size an estimate was billed at (ADR 0055). The
+	// frozen version 1 and version 2 files write neither, so the rule cannot
+	// require them there. Every other file, version 3 and any later version, is
+	// held to them, so a new version is checked by default and only an explicit
+	// addition to frozenBeforeV3 leaves it out.
+	wholeFieldsV3 = []string{
+		"/$defs/resourceEstimate/properties/billedCount",      // the nodes the plan was priced at
+		"/$defs/resourceEstimate/properties/billedStorageGiB", // the GiB the storage was priced at
+	}
+
+	// frozenBeforeV3 are the schema files written before version 3, whose bytes are
+	// frozen (TestFrozenSchemaFilesAreUnchanged): the version 3 keys cannot be
+	// required of a file whose bytes may not change.
+	frozenBeforeV3 = []string{
+		"assessment-v1.schema.json", "assessment-v2.schema.json",
+		"comparison-v1.schema.json", "comparison-v2.schema.json",
 	}
 
 	// countAndIdentifierFields hold a count or an identifier, not a quantity: an
@@ -1241,6 +1264,20 @@ func TestSchemaQuantitiesStateTheQuantityRule(t *testing.T) {
 				wantType:   "integer",
 				wantPhrase: wholeNumberPhrase,
 			})
+		}
+
+		// The version 3 files state the count and the size an estimate was billed
+		// at; the frozen version 1 and version 2 files do not (ADR 0055).
+		if !slices.Contains(frozenBeforeV3, schemaFile) {
+			for _, pointer := range wholeFieldsV3 {
+				tests = append(tests, quantityField{
+					name:       label + " " + fieldName(pointer),
+					schemaFile: schemaFile,
+					pointer:    pointer,
+					wantType:   "integer",
+					wantPhrase: wholeNumberPhrase,
+				})
+			}
 		}
 	}
 
@@ -1327,7 +1364,8 @@ func TestSchemaQuantitiesClassifyEveryField(t *testing.T) {
 					case slices.Contains(property.types, "integer"):
 						integers++
 
-						if slices.Contains(wholeFields, where) || slices.Contains(countAndIdentifierFields, where) {
+						if slices.Contains(wholeFields, where) || slices.Contains(wholeFieldsV3, where) ||
+							slices.Contains(countAndIdentifierFields, where) {
 							continue
 						}
 
@@ -1460,6 +1498,117 @@ func TestSchemaV3NamesTheNeverPricedReasonAndTheOptionalVCPUs(t *testing.T) {
 			if !strings.Contains(vcpus.description, "no vCPU count") {
 				t.Errorf("the description of $defs/plan.vcpus in %s is\n%q\nwant it to say that 0 means the "+
 					"target gives no vCPU count", name, vcpus.description)
+			}
+		})
+	}
+}
+
+// TestSchemaV3RegistryPlanMatchesOnStorage pins what ADR 0055 says the version 3
+// schemas tell a reader of a registry plan: $defs/plan's vcpus and memoryGiB
+// descriptions say that 0 is a plan matched on the storage it includes, a
+// registry's plan, which states no vCPUs and no memory. Without it a reader of
+// "vcpus": 0 would take a registry plan for one whose target gives no count.
+func TestSchemaV3RegistryPlanMatchesOnStorage(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"assessment-v3.schema.json", "comparison-v3.schema.json"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := readSchema(t, filepath.Join("schema", name))
+
+			for _, field := range []string{"vcpus", "memoryGiB"} {
+				description := schemaAt(t, s, "/$defs/plan/properties/"+field).description
+
+				if !strings.Contains(strings.ToLower(description), "registry plan") {
+					t.Errorf("the description of $defs/plan.%s in %s is\n%q\nwant it to say that 0 is a registry plan, "+
+						"matched on the storage it includes (ADR 0055)", field, name, description)
+				}
+			}
+		})
+	}
+}
+
+// TestSchemaV3BilledCountAndStorage pins the two optional keys ADR 0055 adds to
+// $defs/resourceEstimate in both version 3 schema files: billedCount and
+// billedStorageGiB, each an integer of at least 1, and neither of them required,
+// because an estimate without a billing rule writes neither. The frozen version 1
+// and version 2 files keep their own bytes (TestFrozenSchemaFilesAreUnchanged).
+func TestSchemaV3BilledCountAndStorage(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"assessment-v3.schema.json", "comparison-v3.schema.json"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := readSchema(t, filepath.Join("schema", name))
+			estimate := schemaAt(t, s, "/$defs/resourceEstimate")
+
+			for _, key := range []string{"billedCount", "billedStorageGiB"} {
+				field := schemaAt(t, s, "/$defs/resourceEstimate/properties/"+key)
+
+				if diff := cmp.Diff([]string{"integer"}, field.types); diff != "" {
+					t.Errorf("$defs/resourceEstimate.%s types mismatch (-want +got):\n%s", key, diff)
+				}
+
+				if field.minimum == nil || *field.minimum != 1 {
+					t.Errorf("$defs/resourceEstimate.%s minimum = %v, want 1: a target bills at least one node and one GiB",
+						key, field.minimum)
+				}
+
+				if slices.Contains(estimate.required, key) {
+					t.Errorf("$defs/resourceEstimate.required lists %s, want the key optional: an estimate without a billing rule writes neither",
+						key)
+				}
+			}
+		})
+	}
+}
+
+// TestSchemaV3EstimateOffering pins the optional offering key ADR 0055 adds to
+// $defs/resourceEstimate in both version 3 schema files: a string, never empty,
+// and not required, because an estimate on the verdict's best offering writes
+// none. Its description says which offering a name stands for, so a consumer
+// reads it as the estimate's and not the best one's, and the frozen version 1 and
+// version 2 files keep their own bytes (TestFrozenSchemaFilesAreUnchanged).
+func TestSchemaV3EstimateOffering(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"assessment-v3.schema.json", "comparison-v3.schema.json"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := readSchema(t, filepath.Join("schema", name))
+			estimate := schemaAt(t, s, "/$defs/resourceEstimate")
+			offering := schemaAt(t, s, "/$defs/resourceEstimate/properties/offering")
+
+			if diff := cmp.Diff([]string{"string"}, offering.types); diff != "" {
+				t.Errorf("$defs/resourceEstimate.offering types mismatch (-want +got):\n%s", diff)
+			}
+
+			// The key is written only when there is a name to write, so a written
+			// one is never empty: the pattern says so, and the validator holds
+			// every document to it.
+			gotPattern := ""
+			if offering.pattern != nil {
+				gotPattern = offering.pattern.String()
+			}
+
+			if diff := cmp.Diff("^.+$", gotPattern); diff != "" {
+				t.Errorf("$defs/resourceEstimate.offering pattern mismatch (-want +got):\n%s", diff)
+			}
+
+			if slices.Contains(estimate.required, "offering") {
+				t.Errorf("$defs/resourceEstimate.required lists offering, want the key optional: an estimate on the " +
+					"best offering writes none")
+			}
+
+			for _, phrase := range []string{"bestOffering", "tied"} {
+				if !strings.Contains(offering.description, phrase) {
+					t.Errorf("the description of $defs/resourceEstimate.offering in %s is\n%q\nwant it to say %q, "+
+						"so a reader knows the key is the estimate's offering and not the best one's", name,
+						offering.description, phrase)
+				}
 			}
 		})
 	}

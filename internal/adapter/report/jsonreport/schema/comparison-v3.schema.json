@@ -401,12 +401,12 @@
         },
         "vcpus": {
           "type": "integer",
-          "description": "The plan's vCPU count, a whole number (a JSON integer); 0 when the target gives no vCPU count, for a plan matched on memory alone (cache.redis).",
+          "description": "The plan's vCPU count, a whole number (a JSON integer); 0 when the target gives no vCPU count, for a plan matched on memory alone (cache.redis), and always for a registry plan (registry.container), matched on the storage it includes alone, which states no vCPUs and no memory.",
           "minimum": 0
         },
         "memoryGiB": {
           "type": "string",
-          "description": "The plan's memory in GiB, an exact decimal string with at most three fractional digits, such as \"0.5\" or \"1.875\": memory can be fractional, so it is never a JSON number.",
+          "description": "The plan's memory in GiB, an exact decimal string with at most three fractional digits, such as \"0.5\" or \"1.875\": memory can be fractional, so it is never a JSON number. \"0\" for a registry plan (registry.container), matched on the storage it includes alone, which states no memory.",
           "pattern": "^[0-9]+(\\.[0-9]{1,3})?$"
         },
         "includedStorageGiB": {
@@ -453,6 +453,21 @@
           "type": "integer",
           "description": "The most hours a month the estimated plan is billed for, a whole number (a JSON integer): its offering caps the billed hours of its plans, so the plan costs price × count × min(hours, billingCapHours) / billingCapHours (ADR 0029); present only when estimated by plan on a capped offering.",
           "minimum": 1
+        },
+        "billedCount": {
+          "type": "integer",
+          "description": "The node count the plan was priced at, a whole number (a JSON integer), when it differs from the resource's count: the offering bills at least or at most a number of nodes, so the resource's count is raised to its minimum or lowered to its maximum (ADR 0055); present only when estimated and the counts differ.",
+          "minimum": 1
+        },
+        "billedStorageGiB": {
+          "type": "integer",
+          "description": "The GiB the storage was priced at, a whole number (a JSON integer), when the resource's storageGiB is below the fewest GiB its offering bills (ADR 0055); present only when estimated and the minimum applies.",
+          "minimum": 1
+        },
+        "offering": {
+          "type": "string",
+          "description": "The offering the estimate is on, when it is not the resource's bestOffering: since ADR 0055 the plan may come from an offering tied with the best one, which sells the plan the estimate names. Present whenever the resource carries the estimate's plan (estimated, no-price, no-storage-price, or the largest plan for no-plan-large-enough) and that plan's offering is not the bestOffering. Absent when the estimate is on the best offering, so a reader takes the best offering as the estimate's. A consumer must accept a name it does not know.",
+          "pattern": "^.+$"
         },
         "storageNotIncluded": {
           "type": "string",

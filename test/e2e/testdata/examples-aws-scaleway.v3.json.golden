@@ -236,8 +236,15 @@
       "relations": [],
       "affectedBy": [],
       "estimate": {
-        "estimated": false,
-        "reason": "not-priced"
+        "estimated": true,
+        "amount": "4.05",
+        "countAssumed": false,
+        "hoursAssumed": false,
+        "breakdown": {
+          "plan": "0.00",
+          "storage": "4.05",
+          "fixedFee": "0.00"
+        }
       }
     },
     {
@@ -798,8 +805,8 @@
         }
       ],
       "estimate": {
-        "amount": "2331.74",
-        "estimated": 10,
+        "amount": "2335.79",
+        "estimated": 11,
         "resources": 15,
         "storageNotIncluded": 5
       },
@@ -849,8 +856,8 @@
     ],
     "hoursBasis": 730,
     "total": {
-      "amount": "2402.16",
-      "estimated": 12,
+      "amount": "2406.21",
+      "estimated": 13,
       "resources": 19,
       "storageNotIncluded": 5
     }

@@ -224,6 +224,21 @@ priced.
   ([ADR 0046](../adr/0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md)). A size no
   plan covers shows "no plan large enough" with the largest plan's size. The size never changes the
   fit.
+- **Container registries.** A `registry.container` resource is priced by the GiB of images it stores
+  (`storageGiB`): stored GiB × the per-GiB price where the target prices a GiB (Scaleway), or the
+  cheapest plan whose included storage holds the images where it sells plans (OVHcloud), shown as
+  "`S` (200 GiB included)". More than the largest plan holds shows "no plan large enough" with that
+  plan, never its price; a registry without `storageGiB` shows "size unknown"
+  ([ADR 0055](../adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)).
+- **Billed counts and minimum sizes.** Some tiers run a fixed number of nodes, or bill a minimum size.
+  The estimate prices what the target bills and says so in the cell: "(billed at 2 nodes: the
+  offering runs exactly 2)", "(billed at 3 nodes: the offering's minimum)", "(billed at 2 nodes: the
+  offering's maximum; the resource has 3)" or "(billed at 250 GiB: the offering's minimum)". Among tied
+  offerings, one that runs the resource's node count is preferred, and when the plan is that tied
+  offering's rather than the best offering's the Plan cell names it: "`Production B3-8` (2 vCPU,
+  8 GiB), on `Databases for Valkey Multi-node`". The version 3 JSON report carries `billedCount`,
+  `billedStorageGiB` and the estimate's `offering`
+  ([ADR 0055](../adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)).
 - **Monthly estimate** = plan price × `count` × `hoursPerMonth` / 730, plus storage above what the plan
   includes × the offering's per-GiB price. That storage is per node, × `count`, for compute
   (`compute.vm`, `compute.baremetal`), Kubernetes nodes (`kubernetes.managed`), search
@@ -258,8 +273,8 @@ priced.
   fee alone never makes an estimate.
 - **Not estimated.** A resource that cannot be priced says "not estimated" and why: `no fit`,
   `usage-priced` (`serverless.function`, `serverless.container`, `messaging.queue`,
-  `messaging.topic`), `not priced` (`network.loadbalancer`, `registry.container`: billed per size or
-  plan, and `network.dns`: billed per zone and per query, none of which an inventory field records;
+  `messaging.topic`), `not priced` (`network.loadbalancer`: billed per size, and `network.dns`: billed
+  per zone and per query, neither of which an inventory field records;
   `not-priced` in the JSON report), `size unknown`, `no plan` (the offering lists none),
   `no plan large enough`, `not offered in <region>` (the offering is not sold in that region), or
   `no price in <region>` / `no storage price in <region>` (the offering is sold there but the snapshot

@@ -450,10 +450,11 @@ func TestCatalogGolden(t *testing.T) {
 
 // dump renders cat as the golden file's lines: a header with where and when the
 // data was taken and the region estimates use, then one block per offering,
-// sorted by name: the offering's line, then one line per plan and one per storage
-// price. Every list is comma-separated and an empty one is shown as "-", the
-// plans and storage prices included. Lines below an offering are indented so the
-// file reads as blocks. Everything comes from slices in the domain's canonical
+// sorted by name: the offering's line, with the node count it bills and the fewest
+// GiB it bills when ADR 0055 gives it either, then one line per plan and one per
+// storage price. Every list is comma-separated and an empty one is shown as "-",
+// the plans and storage prices included. Lines below an offering are indented so
+// the file reads as blocks. Everything comes from slices in the domain's canonical
 // order, so the file is the same on every run.
 func dump(cat catalog.Catalog) []byte {
 	var b strings.Builder
@@ -466,8 +467,21 @@ func dump(cat catalog.Catalog) []byte {
 	fmt.Fprintf(&b, "defaultRegion: %s\n", snapshot.DefaultRegion)
 
 	for _, o := range cat.Offerings() {
-		fmt.Fprintf(&b, "%s | %s | %s | %s\n",
+		fmt.Fprintf(&b, "%s | %s | %s | %s",
 			o.Name, join(o.Categories), join(o.Capabilities), join(o.Regions))
+
+		// The two facts ADR 0055 adds to an offering: the node count it bills one
+		// service at and the fewest GiB it bills. Each is written only when the
+		// offering states it, so a change to either shows in the golden file.
+		if !o.NodeCount.IsZero() {
+			fmt.Fprintf(&b, " | nodes: %d-%d", o.NodeCount.Min, o.NodeCount.Max)
+		}
+
+		if o.MinimumStorageGiB != 0 {
+			fmt.Fprintf(&b, " | min storage: %d GiB", o.MinimumStorageGiB)
+		}
+
+		b.WriteString("\n")
 
 		if len(o.Plans) == 0 {
 			b.WriteString("  plans: -\n")
@@ -2147,12 +2161,12 @@ func TestOpenSearchAndKafkaPlansAndPrices(t *testing.T) {
 }
 
 // TestNotPricedOfferingsCarryNoPrice pins PRD #552's decided question 6 on the
-// embedded snapshot: OVHcloud bills a load balancer by size and a private
-// registry by plan, and neither size is recorded in an inventory, so no method
-// could price them (the categories' reason is "not priced"). A plan in the
-// snapshot format carries a price, so neither offering may list a plan, a
-// per-GiB storage price or a fixed fee: an estimate never reads a missing price
-// as zero.
+// embedded snapshot: OVHcloud bills a load balancer by size, and a size is not
+// recorded in an inventory, so no method could price it (the category's reason is
+// "not priced"). A plan in the snapshot format carries a price, so the offering
+// may list no plan, no per-GiB storage price and no fixed fee: an estimate never
+// reads a missing price as zero. The private registry, which this test pinned
+// beside it until issue #557, is priced by plan now (ADR 0055).
 func TestNotPricedOfferingsCarryNoPrice(t *testing.T) {
 	t.Parallel()
 
@@ -2164,7 +2178,6 @@ func TestNotPricedOfferingsCarryNoPrice(t *testing.T) {
 	}{
 		{offering: "Load Balancer", category: taxonomy.NetworkLoadBalancer},
 		{offering: "Load Balancer 3-AZ", category: taxonomy.NetworkLoadBalancer},
-		{offering: "Managed Private Registry", category: taxonomy.RegistryContainer},
 	}
 
 	for _, tc := range tests {
@@ -2179,7 +2192,7 @@ func TestNotPricedOfferingsCarryNoPrice(t *testing.T) {
 			}
 
 			if len(o.Plans) != 0 {
-				t.Errorf("offering %s lists plans %s, want none: OVHcloud prices a load balancer by size and a registry by plan, none of which an inventory records, so the snapshot records no plan (PRD #552 decided question 6)",
+				t.Errorf("offering %s lists plans %s, want none: OVHcloud prices a load balancer by size, which an inventory records nowhere, so the snapshot records no plan (PRD #552 decided question 6)",
 					text.Quote(o.Name), planNames(o.Plans))
 			}
 
@@ -2462,4 +2475,501 @@ func hasNoStoragePriceMarker(body []string) bool {
 	}
 
 	return false
+}
+
+// TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
+// Valkey and MongoDB tier bills one service at. OVHcloud's SOURCES.md cites each
+// figure, and no other offering of the snapshot states either key (it records no
+// minimum billed size at all), so a refresh that adds one is caught here before
+// it changes an estimate.
+func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]catalog.NodeCount{
+		"Databases for Valkey":                 {Min: 1, Max: 1},
+		"Databases for Valkey Multi-node":      {Min: 2, Max: 2},
+		"Databases for Valkey Multi-node 3-AZ": {Min: 2, Max: 2},
+		"Managed MongoDB":                      {Min: 3, Max: 3},
+		"Managed MongoDB 3-AZ":                 {Min: 3, Max: 3},
+		"Managed MongoDB Advanced":             {Min: 3, Max: 7},
+		"Managed MongoDB Advanced 3-AZ":        {Min: 3, Max: 7},
+	}
+
+	offerings := catalogOf(t).Offerings()
+
+	seen := make(map[string]bool, len(want))
+
+	for _, o := range offerings {
+		count, counted := want[o.Name]
+
+		if !counted {
+			if o.NodeCount != (catalog.NodeCount{}) {
+				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other OVHcloud offering, and its counts beyond these are a follow-up issue",
+					text.Quote(o.Name), o.NodeCount)
+			}
+		} else {
+			seen[o.Name] = true
+
+			if o.NodeCount != count {
+				t.Errorf("offering %s has NodeCount %+v, want %+v", text.Quote(o.Name), o.NodeCount, count)
+			}
+		}
+
+		if o.MinimumStorageGiB != 0 {
+			t.Errorf("offering %s has MinimumStorageGiB %d, want 0: ADR 0055 records no minimum billed size for an OVHcloud offering",
+				text.Quote(o.Name), o.MinimumStorageGiB)
+		}
+	}
+
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("the catalog has no offering called %s, want one: ADR 0055 records a node count for it",
+				text.Quote(name))
+		}
+	}
+}
+
+// TestNodeCountEstimateThroughEmbeddedCatalog pins ADR 0055's node counts on the
+// snapshot the adapter embeds: a Valkey Production service runs exactly two nodes
+// and every MongoDB tier at least three, so a one-node cache or a one-instance
+// cluster is priced at what OVHcloud bills, not at a fraction of it. The domain
+// rule and the snapshot data are pinned apart, in internal/domain/estimate and
+// TestCatalogNodeCountsAndMinimumStorage; this joins the two through the real
+// embedded catalog, mapped and estimated the way an assessment does it.
+func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	tests := []struct {
+		name            string
+		category        taxonomy.Category
+		capabilities    []taxonomy.Capability
+		vcpus           float64
+		memoryGiB       float64
+		storageGiB      *float64
+		count           *int
+		wantOffering    string
+		wantPlan        string
+		wantMonthly     string
+		wantExact       string
+		wantBilledCount int64
+		wantNodeCount   catalog.NodeCount
+		wantPlanPart    string
+		wantStoragePart string
+	}{
+		{
+			// A cache with node-high-availability fits only the multi-node tiers,
+			// and both run exactly two nodes: 2 × 107.748 = 215.496.
+			name:            "a one-node cache with node-high-availability is billed two nodes",
+			category:        taxonomy.CacheRedis,
+			capabilities:    []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			memoryGiB:       8,
+			count:           countInt(1),
+			wantOffering:    "Databases for Valkey Multi-node",
+			wantPlan:        "Production B3-8",
+			wantMonthly:     "215.50",
+			wantExact:       "26937/125",
+			wantBilledCount: 2,
+			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 2},
+			wantPlanPart:    "26937/125",
+			wantStoragePart: "0",
+		},
+		{
+			// A three-node cache cannot be run by the 2-node tier, which bills
+			// its two nodes anyway: the estimate says the target drops a replica.
+			name:            "a three-node cache is billed the two nodes the tier runs",
+			category:        taxonomy.CacheRedis,
+			capabilities:    []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			memoryGiB:       8,
+			count:           countInt(3),
+			wantOffering:    "Databases for Valkey Multi-node",
+			wantPlan:        "Production B3-8",
+			wantMonthly:     "215.50",
+			wantExact:       "26937/125",
+			wantBilledCount: 2,
+			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 2},
+			wantPlanPart:    "26937/125",
+			wantStoragePart: "0",
+		},
+		{
+			// A cache that needs no capability fits the 1-node Discovery tier,
+			// which bills the one node it has: 107.748, as before ADR 0055.
+			name:            "a one-node cache without node-high-availability keeps the 1-node tier",
+			category:        taxonomy.CacheRedis,
+			memoryGiB:       8,
+			count:           countInt(1),
+			wantOffering:    "Databases for Valkey",
+			wantPlan:        "Discovery B3-8",
+			wantMonthly:     "107.75",
+			wantExact:       "26937/250",
+			wantPlanPart:    "26937/250",
+			wantStoragePart: "0",
+		},
+		{
+			// Every MongoDB tier runs at least three nodes: 3 × 81.322 = 243.966
+			// of plan, plus the 60 GiB above the 40 the plan includes, priced once
+			// at 0.657 EUR a GiB = 39.42.
+			name:            "a one-instance MongoDB cluster is billed three nodes",
+			category:        taxonomy.DatabaseMongoDB,
+			vcpus:           2,
+			memoryGiB:       8,
+			storageGiB:      number(100),
+			count:           countInt(1),
+			wantOffering:    "Managed MongoDB",
+			wantPlan:        "Production B3-8",
+			wantMonthly:     "283.39",
+			wantExact:       "141693/500",
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 3},
+			wantPlanPart:    "121983/500",
+			wantStoragePart: "1971/50",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The resource is a source hyperscaler's service: the estimate is
+			// through the target's catalog, so only the category, the size and the
+			// capabilities matter.
+			r := inventory.Resource{
+				ID:           "res-example",
+				RawType:      "AWS::Example::Service",
+				Category:     tc.category,
+				Region:       "eu-west-1",
+				Capabilities: tc.capabilities,
+				Size: &inventory.Size{
+					VCPUs:      maybe(tc.vcpus),
+					MemoryGiB:  number(tc.memoryGiB),
+					StorageGiB: tc.storageGiB,
+					Count:      tc.count,
+				},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote(tc.wantOffering))
+			}
+
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s", got.Plan, text.Quote(tc.wantPlan))
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if want := tc.wantExact; got.Monthly.Exact() != want {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), want)
+			}
+
+			if want := tc.wantPlanPart; got.Breakdown.Plan.Exact() != want {
+				t.Errorf("For() Breakdown.Plan.Exact() = %q, want %q", got.Breakdown.Plan.Exact(), want)
+			}
+
+			if want := tc.wantStoragePart; got.Breakdown.Storage.Exact() != want {
+				t.Errorf("For() Breakdown.Storage.Exact() = %q, want %q", got.Breakdown.Storage.Exact(), want)
+			}
+
+			if !got.Breakdown.FixedFee.IsZero() {
+				t.Errorf("For() Breakdown.FixedFee = %s, want 0: the offering charges no fixed monthly fee",
+					got.Breakdown.FixedFee)
+			}
+
+			if got.BilledCount != tc.wantBilledCount {
+				t.Errorf("For() BilledCount = %d, want %d", got.BilledCount, tc.wantBilledCount)
+			}
+
+			if got.NodeCount != tc.wantNodeCount {
+				t.Errorf("For() NodeCount = %+v, want %+v", got.NodeCount, tc.wantNodeCount)
+			}
+		})
+	}
+}
+
+// TestCatalogRegistryPlans pins what ADR 0055 records for OVHcloud's *Managed
+// Private Registry*: three plans, each the GiB of images it holds and no vCPUs or
+// memory (its price page gives neither), priced at the page's hourly price ×
+// 730 — the page's own monthly figure — in Gravelines and Limburg (GRA, LIM) and,
+// a little dearer, in Milan and Paris (MIL, PAR). The offering records plans or a
+// storage price, never both, since no registry page publishes a price per GiB.
+func TestCatalogRegistryPlans(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	o := offeringNamed(t, cat, "Managed Private Registry")
+
+	plans := []struct {
+		plan     string
+		included int64
+		cheap    catalog.Amount
+		dear     catalog.Amount
+	}{
+		{plan: "S", included: 200, cheap: 173_010, dear: 190_530},
+		{plan: "M", included: 600, cheap: 392_740, dear: 432_160},
+		{plan: "L", included: 5_120, cheap: 1_861_500, dear: 2_087_800},
+	}
+
+	if len(o.Plans) != len(plans) {
+		t.Fatalf("offering %s lists %d plans, want %d: SOURCES.md's S, M and L",
+			text.Quote(o.Name), len(o.Plans), len(plans))
+	}
+
+	for _, tc := range plans {
+		t.Run(tc.plan, func(t *testing.T) {
+			t.Parallel()
+
+			p := planNamed(t, o, tc.plan)
+
+			if p.IncludedStorageGiB != tc.included {
+				t.Errorf("offering %s plan %s included storage = %d GiB, want %d",
+					text.Quote(o.Name), text.Quote(p.Name), p.IncludedStorageGiB, tc.included)
+			}
+
+			// A registry plan states neither: the page gives none, and a figure the
+			// source does not state may not be invented (ADR 0011).
+			if p.VCPUs != 0 || p.MemoryMilliGiB != 0 {
+				t.Errorf("offering %s plan %s records %d vCPUs and %d thousandths of a GiB, want 0 and 0: a registry plan is matched on the storage it includes alone",
+					text.Quote(o.Name), text.Quote(p.Name), p.VCPUs, p.MemoryMilliGiB)
+			}
+
+			for _, region := range []string{"GRA", "LIM"} {
+				got, ok := o.PlanPrice(tc.plan, region)
+				if !ok {
+					t.Fatalf("offering %s lists no price for plan %s in region %s, want %s a month",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), tc.cheap)
+				}
+
+				if got != tc.cheap {
+					t.Errorf("offering %s plan %s price in region %s = %s, want %s: the page's hourly price x 730",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), got, tc.cheap)
+				}
+			}
+
+			for _, region := range []string{"MIL", "PAR"} {
+				got, ok := o.PlanPrice(tc.plan, region)
+				if !ok {
+					t.Fatalf("offering %s lists no price for plan %s in region %s, want %s a month",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), tc.dear)
+				}
+
+				if got != tc.dear {
+					t.Errorf("offering %s plan %s price in region %s = %s, want %s: the page's hourly price x 730",
+						text.Quote(o.Name), text.Quote(tc.plan), text.Quote(region), got, tc.dear)
+				}
+			}
+		})
+	}
+
+	if len(o.StoragePrices) != 0 {
+		t.Errorf("offering %s lists %d storage prices beside its plans, want none: a registry offering records plans or a storage price, never both (ADR 0055)",
+			text.Quote(o.Name), len(o.StoragePrices))
+	}
+}
+
+// TestRegistryEstimateThroughEmbeddedCatalog pins issue #557 on the snapshot the
+// adapter embeds: a registry.container resource is priced from the GiB of images
+// it stores, by the smallest plan of *Managed Private Registry* that holds them,
+// in the price of the region the estimate is for. A size beyond the L plan is not
+// estimated at it, but names it, so the reader sees how far off the images are,
+// and a registry without a size is not estimated for its size (ADR 0055). The
+// domain rule and the snapshot data are pinned apart, in internal/domain/estimate
+// and TestCatalogRegistryPlans; this joins the two through the real embedded
+// catalog, mapped and estimated the way an assessment does it.
+func TestRegistryEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	tests := []struct {
+		name            string
+		storageGiB      *float64
+		region          string
+		wantOffering    string
+		wantPlan        string
+		wantIncludedGiB int64
+		wantMonthly     string
+		wantExact       string
+		wantReason      estimate.Reason
+		wantLargest     string
+		wantLargestGiB  int64
+	}{
+		{
+			// 150 GiB fits the S plan's 200: 0.0237 an hour × 730 = 17.301.
+			name:            "150 GiB in the default region is the S plan",
+			storageGiB:      number(150),
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "S",
+			wantIncludedGiB: 200,
+			wantMonthly:     "17.30",
+			wantExact:       "17301/1000",
+		},
+		{
+			// The same 150 GiB in Paris, where the page lists 0.0261 an hour:
+			// 19.053.
+			name:            "150 GiB in Paris is the S plan at the Paris price",
+			storageGiB:      number(150),
+			region:          "PAR",
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "S",
+			wantIncludedGiB: 200,
+			wantMonthly:     "19.05",
+			wantExact:       "19053/1000",
+		},
+		{
+			// 300 GiB no longer fits 200, so the M plan's 600 holds it: 39.274.
+			name:            "300 GiB is the M plan",
+			storageGiB:      number(300),
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "M",
+			wantIncludedGiB: 600,
+			wantMonthly:     "39.27",
+			wantExact:       "19637/500",
+		},
+		{
+			name:            "1000 GiB is the L plan",
+			storageGiB:      number(1000),
+			wantOffering:    "Managed Private Registry",
+			wantPlan:        "L",
+			wantIncludedGiB: 5_120,
+			wantMonthly:     "186.15",
+			wantExact:       "3723/20",
+		},
+		{
+			// 6000 GiB is beyond the L plan's 5120, and a plan that cannot hold
+			// the images is not what OVHcloud bills for them.
+			name:           "6000 GiB outgrows every plan",
+			storageGiB:     number(6000),
+			wantOffering:   "Managed Private Registry",
+			wantReason:     estimate.NoPlanLargeEnough,
+			wantLargest:    "L",
+			wantLargestGiB: 5_120,
+		},
+		{
+			name:       "a registry with no size is not estimated for its size",
+			wantReason: estimate.NoSize,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			region := tc.region
+			if region == "" {
+				region = cat.Snapshot().DefaultRegion
+			}
+
+			r := inventory.Resource{
+				ID:       "registry-example",
+				RawType:  "AWS::ECR::Repository",
+				Category: taxonomy.RegistryContainer,
+				Region:   "eu-west-1",
+				Size:     &inventory.Size{StorageGiB: tc.storageGiB},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if tc.wantReason != "" {
+				if got.Estimated {
+					t.Fatalf("For() estimated %s, want no estimate: reason %s",
+						got.Monthly, text.Quote(string(tc.wantReason)))
+				}
+
+				if got.Reason != tc.wantReason {
+					t.Fatalf("For() Reason = %s, want %s", text.Quote(string(got.Reason)), text.Quote(string(tc.wantReason)))
+				}
+
+				if got.Offering != tc.wantOffering {
+					t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote(tc.wantOffering))
+				}
+
+				// Largest is set for NoPlanLargeEnough alone: a reason that names no
+				// largest plan, such as a registry without a size, has none.
+				if tc.wantReason == estimate.NoPlanLargeEnough {
+					if got.Largest == nil || got.Largest.Name != tc.wantLargest {
+						t.Fatalf("For() Largest = %v, want %s: the plan that holds the most images", got.Largest, text.Quote(tc.wantLargest))
+					}
+
+					if got.Largest.IncludedStorageGiB != tc.wantLargestGiB {
+						t.Errorf("For() Largest.IncludedStorageGiB = %d, want %d",
+							got.Largest.IncludedStorageGiB, tc.wantLargestGiB)
+					}
+
+					return
+				}
+
+				if got.Largest != nil {
+					t.Errorf("For() Largest = %+v, want nil: only no-plan-large-enough names the plan that holds the most images", got.Largest)
+				}
+
+				return
+			}
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate", text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote(tc.wantOffering))
+			}
+
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s", got.Plan, text.Quote(tc.wantPlan))
+			}
+
+			if got.Plan.IncludedStorageGiB != tc.wantIncludedGiB {
+				t.Errorf("For() Plan.IncludedStorageGiB = %d, want %d", got.Plan.IncludedStorageGiB, tc.wantIncludedGiB)
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if got.Monthly.Exact() != tc.wantExact {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), tc.wantExact)
+			}
+
+			// A registry takes no count and no hours, so no note about either may
+			// appear under its amount.
+			if got.CountAssumed || got.HoursAssumed {
+				t.Errorf("For() CountAssumed and HoursAssumed = %t and %t, want false and false: a registry is billed by what it stores",
+					got.CountAssumed, got.HoursAssumed)
+			}
+		})
+	}
+}
+
+// maybe returns v as a pointer when v is not 0, and nil when it is: an unset
+// inventory number is absent, never 0.
+func maybe(v float64) *float64 {
+	if v == 0 {
+		return nil
+	}
+
+	return number(v)
+}
+
+// countInt returns v as a count pointer.
+func countInt(v int) *int {
+	return &v
 }
