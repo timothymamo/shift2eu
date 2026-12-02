@@ -182,7 +182,12 @@
 // for the guarded audit check, regexp is about 15% of its CPU, and about 90%
 // of that is the two case-insensitive secrets patterns (secretRef and
 // secretsWord), which hold no literal to guard by: guarding the rest would
-// save next to nothing.
+// save next to nothing. The numbers come from a throwaway benchmark, not
+// committed, that calls ReleaseWorkflow and AuditWorkflow on the real
+// release.yml and scheduled-security-audit.yml read from disk, run as
+// go test -race -run '^$' -bench . -benchtime 20x ./test/architecture/internal/check/
+// (about 32 ms and 298 ms a call when retaken on 2026-12-02), and the shares
+// from the same benchmark's -cpuprofile, read with go tool pprof -top.
 //
 // ReleasePleaseWorkflow and ReleasePleaseConfig hold the workflow that
 // proposes the next release, .github/workflows/release-please.yml, and the
