@@ -491,9 +491,9 @@ with an assumed 120 seconds for the rest 588, inside Lima's 600; the provisionin
 are not bounded yet. The provisioning's `apt-get update` runs with `--error-on=any`, so an index it could
 not fetch, such as the security pocket's, fails the step instead of being skipped with a warning. A slow
 but moving mirror never trips the index fetch's timeout, but one that needs more than 180 seconds for the
-packages fails the download's bound: `UBUNTU_MIRROR` is for both. The drop-in stays in
-`/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`, unattended-upgrades),
-not only to the provisioning.
+packages fails the download's bound: `UBUNTU_MIRROR` and `UBUNTU_SECURITY_MIRROR` are for both. The
+drop-in stays in `/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`,
+unattended-upgrades), not only to the provisioning.
 
 The VM fetches Ubuntu's packages from `http://archive.ubuntu.com/ubuntu`, where cloud-init points the
 archive URIs of `/etc/apt/sources.list.d/ubuntu.sources`. When that archive is slow or unreachable from the
@@ -3791,14 +3791,15 @@ boundary against the VM user, who has sudo. The script:
   model catalog and uploads no bug report, while its DeepSeek calls go on as before; a model added after
   the pinned pi release shows up only with a Renovate pi bump. The other agents' keys, the GitHub token
   variables and the telemetry headers are not in pi's environment, so printing it shows only the DeepSeek
-  key and the pane variables. They are not out of the tester's reach: it runs as the same user, so `daemon.env`, the App token file and other processes'
-  `/proc/<pid>/environ` stay readable, guarded only by pi's refusal: its file tools refuse the App token
-  folder `~/.config/shift2eu` (by path and as an ancestor of a `grep` or `find`; a glob may name it) as
-  they refuse the deck's, and its patterns refuse a command naming that folder, the token or identity file
-  (`dev/agents-app-token.sh` stays allowed) or the marker `SHIFT2EU_PI_TESTER`, or starting a command with
-  a cleared or fresh environment (`env -i`, `env -`, `exec -c`, `sudo -i`, `su -l`, `su -`); a program the
-  tester writes and runs can bypass both. Its `gh` and `git push` keep working through the App token file
-  under `HOME` (ADR 0031), not the environment.
+  key and the pane variables. They are not out of the tester's reach: it runs as the same user, so
+  `daemon.env`, the App token file and other processes' `/proc/<pid>/environ` stay readable, guarded
+  only by pi's refusal: its file tools refuse the App token folder `~/.config/shift2eu` (by path
+  and as an ancestor of a `grep` or `find`; a glob may name it) as they refuse the deck's, and its
+  patterns refuse a command naming that folder, the token or identity file (`dev/agents-app-token.sh`
+  stays allowed) or the marker `SHIFT2EU_PI_TESTER`, or starting a command with a cleared or fresh
+  environment (`env -i`, `env -`, `exec -c`, `sudo -i`, `su -l`, `su -`); a program the tester writes
+  and runs can bypass both. Its `gh` and `git push` keep working through the App token file under
+  `HOME` (ADR 0031), not the environment.
 
 The refusal's limits and costs (ADR 0044, the amendment's consequences):
 

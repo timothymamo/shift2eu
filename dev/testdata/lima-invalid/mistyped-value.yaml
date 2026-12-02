@@ -265,10 +265,9 @@ provision:
       # TestAPTBootBudgetWithTheInstallDownload). The 120 s is an assumption, not a bound: the provisioning's
       # later curl downloads (Go, Node, golangci-lint, ...) run `curl -fsSL` with no --max-time and are not
       # bounded yet (a follow-up). A slow but working mirror that needs more than 180 s for the download now
-      # fails the step too (exit 124); the next boot resumes the partial files from
-      # /var/cache/apt/archives/partial. All values
-      # were measured on the Ubuntu release the base names (issue #794). The name holds no period: apt.conf.d
-      # ignores a file whose name has one.
+      # fails the step too (exit 124, or 137 when the kill-after's SIGKILL ended it); the next boot resumes the
+      # partial files from /var/cache/apt/archives/partial. All values were measured on the Ubuntu release the
+      # base names (issue #794). The name holds no period: apt.conf.d ignores a file whose name has one.
       mkdir -p "${root}/etc/apt/apt.conf.d"
       printf '%s\n' '// dev/lima.yaml, issues 498 and 794: a stalled or dead mirror fails well inside the 10-minute boot limit.' \
         'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' 'Acquire::Retries "2";' \
