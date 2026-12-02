@@ -141,7 +141,7 @@ jobs:
           bin="${RUNNER_TEMP}/bin"
           dl="${RUNNER_TEMP}/downloads"
           mkdir -p "${bin}" "${dl}"
-          curl -fsSLo "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
           # puts it right, so a failed run says why: sha256sum's own line names no cause.
           if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | sha256sum --check --strict -; then
@@ -149,38 +149,38 @@ jobs:
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/gitleaks.tar.gz" gitleaks
-          curl -fsSLo "${dl}/osv-scanner" "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/osv-scanner" "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           if ! echo "${OSV_SCANNER_SHA256}  ${dl}/osv-scanner" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::osv-scanner's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           install -m 0755 "${dl}/osv-scanner" "${bin}/osv-scanner"
-          curl -fsSLo "${dl}/zizmor.tar.gz" "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/zizmor.tar.gz" "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           if ! echo "${ZIZMOR_SHA256}  ${dl}/zizmor.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::zizmor's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/zizmor.tar.gz" zizmor
-          curl -fsSLo "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::age's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${dl}" -xzf "${dl}/age.tar.gz" age/age
           install -m 0755 "${dl}/age/age" "${bin}/age"
-          curl -fsSLo "${dl}/scorecard.tar.gz" "https://github.com/ossf/scorecard/releases/download/${SCORECARD_VERSION}/scorecard_${SCORECARD_VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 -o "${dl}/scorecard.tar.gz" "https://github.com/ossf/scorecard/releases/download/${SCORECARD_VERSION}/scorecard_${SCORECARD_VERSION#v}_linux_amd64.tar.gz"
           if ! echo "${SCORECARD_SHA256}  ${dl}/scorecard.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::scorecard's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/scorecard.tar.gz" scorecard
-          curl -fsSLo "${dl}/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 180 -o "${dl}/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
           if ! echo "${COSIGN_SHA256}  ${dl}/cosign" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::cosign's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           install -m 0755 "${dl}/cosign" "${bin}/cosign"
-          curl -fsSLo "${dl}/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
           if ! echo "${TRIVY_SHA256}  ${dl}/trivy.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit checks::trivy's checksum differs from its pin: see runbook step 11"
             exit 1
@@ -1398,21 +1398,21 @@ jobs:
           set -euo pipefail
           dl="${RUNNER_TEMP}/downloads"
           mkdir -p "${dl}"
-          curl -fsSLo "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/bubblewrap.deb" "https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
           # puts it right, so a failed run says why: sha256sum's own line names no cause.
           if ! echo "${BUBBLEWRAP_DEB_SHA256}  ${dl}/bubblewrap.deb" | sha256sum --check --strict -; then
             echo "::error title=Audit model::bubblewrap's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
-          curl -fsSLo "${dl}/socat.deb" "https://archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_${SOCAT_VERSION}_amd64.deb"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/socat.deb" "https://archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_${SOCAT_VERSION}_amd64.deb"
           if ! echo "${SOCAT_DEB_SHA256}  ${dl}/socat.deb" | sha256sum --check --strict -; then
             echo "::error title=Audit model::socat's checksum differs from its pin: see runbook step 11"
             exit 1
           fi
           sudo dpkg -i "${dl}/bubblewrap.deb" "${dl}/socat.deb"
           test -x /usr/bin/bwrap && test -x /usr/bin/socat
-          curl -fsSLo "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit model::age's checksum differs from its pin: see runbook step 11"
             exit 1
@@ -1666,7 +1666,7 @@ jobs:
           bin="${RUNNER_TEMP}/bin"
           dl="${RUNNER_TEMP}/downloads"
           mkdir -p "${bin}" "${dl}"
-          curl -fsSLo "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
           # Each download's checksum check names the tool whose pin it fails and the runbook step that
           # puts it right, so a failed run says why: sha256sum's own line names no cause.
           if ! echo "${GITLEAKS_SHA256}  ${dl}/gitleaks.tar.gz" | sha256sum --check --strict -; then
@@ -1674,7 +1674,7 @@ jobs:
             exit 1
           fi
           tar -C "${bin}" -xzf "${dl}/gitleaks.tar.gz" gitleaks
-          curl -fsSLo "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -o "${dl}/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
           if ! echo "${AGE_SHA256}  ${dl}/age.tar.gz" | sha256sum --check --strict -; then
             echo "::error title=Audit publish::age's checksum differs from its pin: see runbook step 11"
             exit 1

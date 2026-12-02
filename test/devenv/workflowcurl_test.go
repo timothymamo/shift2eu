@@ -1,0 +1,1062 @@
+// Pins the deadlines of the curls the workflows download with, and that their worst cases fit the step and the
+// job that run them (issue #434's rule, extended by issue #795).
+//
+// A curl that waits for a stalled connection, or for a server that stops sending, has no deadline of its own,
+// and --retry repeats a whole attempt: a call's worst case is --max-time alone while it does not retry, and
+// --max-time plus --retry-max-time while it does, because the last attempt may start just before the retry
+// budget runs out and then take a full --max-time, as the budget comments of .github/workflows/vm-tools.yml
+// state theirs. curl's own backoff sleeps between attempts sit outside that sum, so the margin each workflow's
+// timeout leaves absorbs them. --retry-max-time without --retry is no budget at all: curl never retries, and the
+// flag reads as one that is not enabled. A run whose downloads stall past its step's or its job's
+// timeout-minutes is killed there, and what it did is lost.
+//
+// The other deadlines of a step are its GNU timeout commands, which wrap a tool the way --max-time wraps a
+// download: their durations are part of the step's budget too, and of the job's. A step that downloads for 1020
+// seconds and then lets trivy fetch its vulnerability database for 10 minutes needs 1620 seconds of its
+// timeout-minutes, not 1020.
+//
+// The workflows are read as text, through the small part of YAML these checks need - a job under jobs: at two
+// spaces, its keys at four, its step items at six, a step's keys at eight, a run: script's lines deeper still -
+// because the module holds no YAML reader, its tests included, and a check of flags and budgets needs no more.
+// Nothing here runs a shell or a curl, and nothing of it reaches the network.
+package devenv_test
+
+import (
+	"fmt"
+	"math"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const (
+	// ciWorkflow is the workflow whose lint-shell job installs the pinned shellcheck with a curl of its own.
+	ciWorkflow = ".github/workflows/ci.yml"
+	// auditWorkflow is the scheduled security audit (ADR 0040): it downloads its pinned tools, the audit's
+	// sandbox packages and, in its publish job, the two tools it scans with.
+	auditWorkflow = ".github/workflows/scheduled-security-audit.yml"
+	// workflowDir holds the repository's workflows, every one of which these checks read.
+	workflowDir = ".github/workflows"
+	// defaultJobMinutes is the timeout-minutes GitHub gives a job that names none: a budget counted for a job
+	// has to fit that one too.
+	defaultJobMinutes = 360
+	// The indentation of a workflow's own shape: a job's key under jobs:, a job's keys, a step's item, a step's
+	// keys. A run: script's lines are deeper than a step's keys.
+	workflowJobIndent     = 2
+	workflowJobKeyIndent  = 4
+	workflowStepIndent    = 6
+	workflowStepKeyIndent = 8
+	// The two kinds of command a step's and a job's timeout-minutes must have time for.
+	workflowCurlKind    = "curl"
+	workflowTimeoutKind = "timeout command"
+)
+
+// workflowKnownCurlFiles are the workflows that download with curl today (issue #434's rule, extended to the
+// rest of them by issue #795): the "Infra tools" workflow, the "VM tools" workflow, ci.yml's lint-shell job and
+// the scheduled security audit. Every workflow file is read, so one added later is checked without this list
+// naming it; each of these must still hold a curl, so a scan that stopped finding them fails instead of passing
+// over nothing.
+var workflowKnownCurlFiles = []string{tofuWorkflow, vmToolsWorkflow, ciWorkflow, auditWorkflow}
+
+// workflowFiles returns every workflow file of the repository, both .yml and .yaml, sorted: the checks cover a
+// workflow added later without this test naming it (issue #795).
+func workflowFiles(t *testing.T) []string {
+	t.Helper()
+
+	var files []string
+
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		matches, err := filepath.Glob(filepath.Join(moduleRoot, workflowDir, pattern))
+		if err != nil {
+			t.Fatalf("list %s/%s: %v", workflowDir, pattern, err)
+		}
+
+		for _, match := range matches {
+			files = append(files, filepath.Join(workflowDir, filepath.Base(match)))
+		}
+	}
+
+	if len(files) == 0 {
+		t.Fatalf("%s holds no workflow file, so nothing checks the downloads of the CI", workflowDir)
+	}
+
+	slices.Sort(files)
+
+	return files
+}
+
+// workflowShellLoop is a shell loop of a run: script that can run a command more than once: the line it opens
+// on, and that line's text, which is the key its repeat is declared by.
+type workflowShellLoop struct {
+	line int
+	text string
+}
+
+var (
+	// workflowCurlCommand matches curl as a shell command: the word at the start of a command, or after a
+	// separator, an opening bracket, a slash, a backtick or a quote, so /usr/bin/curl, `curl, "curl" and
+	// 'curl' are all found, and a comment (the scan skips comment lines) and a URL are not.
+	workflowCurlCommand = regexp.MustCompile("(^|[\\s;&|(/`\"'])curl[\"']?\\s")
+	// workflowShellLoopOpen opens a shell loop that can run a command more than once: a for, while or until
+	// that writes its do on the same line, which is how every loop of these workflows is written, wherever a
+	// command can start - so a loop that opens mid-line, as "... | while read x; do" does, is found too.
+	workflowShellLoopOpen = regexp.MustCompile(`(^|[\s;&|({])(for|while|until)\s[^;]*;\s*do(\s|$)`)
+	// workflowShellLoopClose closes one.
+	workflowShellLoopClose = regexp.MustCompile(`(^|[\s;&|()])done([^\w]|$)`)
+	// workflowTimeoutCommand starts a GNU timeout command, wherever a command can start: at the start of the
+	// line, after a separator or a pipe, inside $(...) or (cd ... && ...), or in a case branch ("*.zip) timeout").
+	workflowTimeoutCommand = regexp.MustCompile(`(^|[\s;&|()/])timeout\s`)
+	// workflowDuration matches the duration GNU timeout reads: a number of seconds, or one with an s, m, h or d
+	// unit.
+	workflowDuration = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)([smhd]?)$`)
+	// workflowJobKey is a job's key under jobs:, the name GitHub and needs: use.
+	workflowJobKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+// workflowCurlLoop is a shell loop that runs the counted commands of a job more than once: the loop's own line,
+// which the job must still hold, and the passes it makes. The passes of nested loops multiply, and a command in
+// a loop no declaration covers is reported rather than counted once, so a new loop cannot undercount a budget
+// unseen.
+type workflowCurlLoop struct {
+	workflow string
+	job      string
+	line     string
+	repeat   int
+}
+
+// workflowCurlLoops declares the repeats of the loops that hold counted commands - a curl, or a GNU timeout
+// command in a step that runs a curl. A job whose counted command now runs inside a loop no declaration covers
+// fails TestInfraWorkflowCurlBudgetsFitTheirTimeouts rather than being counted once; so does a declaration whose
+// loop the job no longer holds.
+var workflowCurlLoops = []workflowCurlLoop{
+	// The three files of the signed SHA256SUMS, one pass per file.
+	{workflow: tofuWorkflow, job: "verify-tofu-pins", line: `for f in "${sums}" "${sums}.sig" "${sums}.pem"; do`, repeat: 3},
+	// cosign, gh and otelcol-contrib, one pass per architecture.
+	{workflow: vmToolsWorkflow, job: "verify-pins", line: "for arch in amd64 arm64; do", repeat: 2},
+}
+
+// TestInfraWorkflowCurlBudgetsFitTheirTimeouts pins that the worst case of every curl, and the duration of every
+// GNU timeout command, fits the step and the job that run them: a step's own timeout-minutes when it names one,
+// and the job's, GitHub's 360 minutes when it names none. A command inside a shell loop runs once per pass, so
+// it is counted that many times, nested loops multiplied (issue #795: without this, a raised download budget
+// silently overruns the job that owns it, as verify-pins did until PR #792 raised it by hand).
+//
+// The GNU timeout commands are counted in a step only when that step also runs a curl: the budget this issue
+// guards is the downloads', so a step that downloads nothing is outside it, and its loops (the 600 s check
+// loops the scheduled security audit guards with SECONDS) need no declared repeat here - those steps' own
+// timeouts are held by test/architecture's fit for that workflow (issue #795).
+func TestInfraWorkflowCurlBudgetsFitTheirTimeouts(t *testing.T) {
+	t.Parallel()
+
+	for _, workflow := range workflowFiles(t) {
+		t.Run(filepath.Base(workflow), func(t *testing.T) {
+			t.Parallel()
+
+			for _, problem := range workflowCurlBudgetProblems(workflow, readRepoFile(t, workflow), workflowCurlLoops) {
+				t.Error(problem)
+			}
+		})
+	}
+}
+
+// workflowCurlSite is where in a workflow a line sits: the job and the step that hold it, with the
+// timeout-minutes each names, and the shell loops of its run: script the line is inside, the outermost first.
+type workflowCurlSite struct {
+	job         string
+	jobLine     int
+	jobMinutes  int // defaultJobMinutes when the job names none
+	jobTimed    bool
+	step        string // "" for a step that names none, of an action or written as "- run: |"
+	stepLine    int    // 0 until the workflow's first step
+	stepMinutes int
+	stepTimed   bool
+	loops       []workflowShellLoop
+}
+
+// workflowCurlScan is what reading a workflow's shape gives: the site of every line by its number, and the
+// problems of the shape itself, a timeout-minutes these checks cannot read.
+type workflowCurlScan struct {
+	sites    map[int]workflowCurlSite
+	problems []string
+}
+
+// workflowCurlSites reads a workflow's jobs and steps by their indentation and returns the site of every line,
+// by its number. A job's key sits under jobs: at two spaces, its own keys at four, a step's item at six and a
+// step's keys at eight, so a script's lines are deeper than any of them and cannot read as a step or a job; a
+// blank line and a comment change no structure. A step item is a step whether it names a name: or not, so a step
+// written as "- run: |" or "- uses: ..." counts its loops and its timeout-minutes all the same. Only what these
+// checks read is read: a job's and a step's timeout-minutes, the step a line belongs to, and the shell loops it
+// is inside.
+func workflowCurlSites(workflow, text string) workflowCurlScan {
+	scan := workflowCurlScan{sites: make(map[int]workflowCurlSite)}
+
+	var (
+		inJobs  bool
+		inSteps bool
+		site    workflowCurlSite
+	)
+
+	for i, line := range strings.Split(text, "\n") {
+		script := strings.TrimSpace(line)
+		indent := workflowIndentation(line)
+
+		switch {
+		case script == "", strings.HasPrefix(script, "#"):
+			// A blank line and a comment hold nothing of the workflow's shape: the site around them stands.
+
+		case site.stepLine != 0 && indent > workflowStepKeyIndent:
+			// Deeper than a step's keys: a line of its run: script, which is where a curl and a timeout
+			// command sit. The loops are counted here, so the site of a command's own line already holds the
+			// loops that opened above it. A line that closes a loop pops it, then one that opens a loop pushes
+			// it, because a command on the line that opens a loop ("... | while read x; do") is inside it and
+			// a command on the line that closes it is not.
+			if script == "do" {
+				scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: a shell loop writes its do: on a line of its own, which these checks cannot pair with its opener, so they would count one pass of it: write the loop as \"...; do\" (issue #795)", workflow, i+1))
+			}
+
+			for range len(workflowShellLoopClose.FindAllString(script, -1)) {
+				if len(site.loops) > 0 {
+					site.loops = site.loops[:len(site.loops)-1]
+				}
+			}
+
+			for range workflowShellLoopOpen.FindAllString(script, -1) {
+				site.loops = append(site.loops, workflowShellLoop{line: i + 1, text: script})
+			}
+
+		case indent == 0:
+			// The workflow's own keys: jobs: opens the part these checks read, and no other key does.
+			inJobs = script == "jobs:"
+			inSteps = false
+
+		case !inJobs:
+			// Above the jobs: nothing these checks read.
+
+		case indent == workflowJobIndent:
+			if job, ok := strings.CutSuffix(script, ":"); ok && workflowJobKey.MatchString(job) {
+				site = workflowCurlSite{job: job, jobLine: i + 1, jobMinutes: defaultJobMinutes}
+				inSteps = false
+			}
+
+		case site.job == "":
+			// Under jobs:, above the first job: nothing these checks read.
+
+		case indent == workflowJobKeyIndent:
+			key, value, _ := strings.Cut(script, ":")
+
+			switch strings.TrimSpace(key) {
+			case "timeout-minutes":
+				minutes, ok := workflowPositiveInt(value)
+				if !ok {
+					scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: job %s sets timeout-minutes %q, which is no positive whole number of minutes, so nothing counts its budget against it (issue #795)", workflow, i+1, site.job, strings.TrimSpace(value)))
+
+					continue
+				}
+
+				site.jobMinutes, site.jobTimed = minutes, true
+			case "steps":
+				inSteps = true
+			}
+
+		case indent == workflowStepIndent && inSteps:
+			if item, ok := strings.CutPrefix(script, "- "); ok {
+				site.step, site.stepLine = workflowStepName(item), i+1
+				site.stepMinutes, site.stepTimed, site.loops = 0, false, nil
+			}
+
+		case indent == workflowStepKeyIndent && site.stepLine != 0:
+			if key, value, ok := strings.Cut(script, ":"); ok && strings.TrimSpace(key) == "timeout-minutes" {
+				minutes, ok := workflowPositiveInt(value)
+				if !ok {
+					scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: %s sets timeout-minutes %q, which is no positive whole number of minutes, so nothing counts its budget against it (issue #795)", workflow, i+1, workflowStepLabel(site), strings.TrimSpace(value)))
+
+					continue
+				}
+
+				site.stepMinutes, site.stepTimed = minutes, true
+			}
+		}
+
+		stored := site
+		stored.loops = slices.Clone(site.loops)
+		scan.sites[i+1] = stored
+	}
+
+	return scan
+}
+
+// workflowStepName returns a step item's name, which its - name: writes, and "" for a step that names none: an
+// action's step and one written as "- run: |" hold no name of their own.
+func workflowStepName(item string) string {
+	if name, ok := strings.CutPrefix(strings.TrimSpace(item), "name:"); ok {
+		return strings.TrimSpace(name)
+	}
+
+	return ""
+}
+
+// workflowStepLabel names a step for a message: its name when it writes one, and the line that opens it when it
+// does not.
+func workflowStepLabel(site workflowCurlSite) string {
+	if site.step != "" {
+		return fmt.Sprintf("step %q", site.step)
+	}
+
+	return fmt.Sprintf("step at line %d", site.stepLine)
+}
+
+// workflowPositiveInt reads a timeout-minutes value and reports whether it is a positive whole number of
+// minutes.
+func workflowPositiveInt(value string) (int, bool) {
+	minutes, err := strconv.Atoi(strings.TrimSpace(value))
+
+	return minutes, err == nil && minutes > 0
+}
+
+// workflowCurlFlagProblems returns one problem per flag a curl of the workflow lacks, sets wrongly or gives
+// twice, and nothing when each of its curls is sound.
+func workflowCurlFlagProblems(workflow, text string) []string {
+	var problems []string
+
+	for _, call := range workflowCurlLines(text) {
+		problems = append(problems, workflowCurlCallFlagProblems(workflow, call)...)
+	}
+
+	return problems
+}
+
+// workflowCurlFlags are the flags these checks read. curl uses the last occurrence of a flag it is given twice,
+// so a curl that writes one twice is reported: the earlier one reads as a setting that holds, and is dead.
+var workflowCurlFlags = []string{"--proto", "--connect-timeout", "--max-time", "--retry", "--retry-max-time"}
+
+// workflowCurlCallFlagProblems checks one curl's flags: --proto '=https' and --tlsv1.2, so a redirect cannot
+// downgrade a download to http or to an older TLS, and --connect-timeout and --max-time, each a positive number
+// of seconds, so a stalled download ends by curl's own error instead of holding the job until its
+// timeout-minutes (issue #434). --retry is what makes --retry-max-time a budget, so a curl that retries must set
+// it, and a curl that does not retry must not set it: the flag then reads as a retry that is not enabled (issue
+// #795).
+func workflowCurlCallFlagProblems(workflow string, call workflowCurl) []string {
+	var problems []string
+
+	where := fmt.Sprintf("%s:%d", workflow, call.line)
+	args := strings.Fields(call.text)
+
+	for _, flag := range workflowCurlFlags {
+		if values := curlFlagValues(args, flag); len(values) > 1 {
+			problems = append(problems, fmt.Sprintf("%s: curl gives %s %d times, and curl uses the last one, so the earlier one reads as a setting that holds and does not: %s (issue #795)", where, flag, len(values), call.text))
+		}
+	}
+
+	if value, ok := curlFlagValue(args, "--proto"); !ok {
+		problems = append(problems, fmt.Sprintf("%s: curl holds no --proto '=https', so a redirect could downgrade the download to http: %s (issue #795)", where, call.text))
+	} else if strings.Trim(value, `'"`) != "=https" {
+		problems = append(problems, fmt.Sprintf("%s: curl sets --proto %q, want '=https', so a redirect could downgrade the download to http: %s (issue #795)", where, value, call.text))
+	}
+
+	if !slices.Contains(args, "--tlsv1.2") {
+		problems = append(problems, fmt.Sprintf("%s: curl holds no --tlsv1.2, so its download would accept a server that falls back to an older TLS: %s (issue #795)", where, call.text))
+	}
+
+	retrying := false
+
+	if attempts, ok := curlFlagValue(args, "--retry"); ok {
+		if count, err := strconv.Atoi(attempts); err != nil || count <= 0 {
+			problems = append(problems, fmt.Sprintf("%s: curl sets --retry %q, want a positive number of attempts: %s", where, attempts, call.text))
+		} else {
+			retrying = true
+		}
+	}
+
+	switch budget, ok := curlFlagValue(args, "--retry-max-time"); {
+	case !ok && retrying:
+		problems = append(problems, fmt.Sprintf("%s: curl retries with --retry and holds no --retry-max-time, so a download that keeps failing would repeat for as long as the socket allows: %s (issue #795)", where, call.text))
+	case ok && !retrying:
+		problems = append(problems, fmt.Sprintf("%s: curl sets --retry-max-time %q without --retry, where curl never retries, so the flag reads as a retry budget that is not enabled: %s (issue #795)", where, budget, call.text))
+	case ok:
+		if seconds, err := strconv.Atoi(budget); err != nil || seconds <= 0 {
+			problems = append(problems, fmt.Sprintf("%s: curl sets --retry-max-time %q, want a positive number of seconds: %s", where, budget, call.text))
+		}
+	}
+
+	for _, flag := range []string{"--connect-timeout", "--max-time"} {
+		value, ok := curlFlagValue(args, flag)
+		if !ok {
+			problems = append(problems, fmt.Sprintf("%s: curl holds no %s, so a download that stalls would hold the job, and the pull request waiting on it, with no deadline (issue #434): %s", where, flag, call.text))
+
+			continue
+		}
+
+		if seconds, err := strconv.Atoi(value); err != nil || seconds <= 0 {
+			problems = append(problems, fmt.Sprintf("%s: curl sets %s %q, want a positive number of seconds: %s", where, flag, value, call.text))
+		}
+	}
+
+	return problems
+}
+
+// workflowCurlSeconds reads a curl flag's positive number of seconds.
+func workflowCurlSeconds(args []string, flag string) (int, bool) {
+	value, ok := curlFlagValue(args, flag)
+	if !ok {
+		return 0, false
+	}
+
+	seconds, err := strconv.Atoi(value)
+
+	return seconds, err == nil && seconds > 0
+}
+
+// workflowCurlWorstCase returns the longest one call of a curl can run before it gives up on its own: --max-time
+// alone when it does not retry, and --max-time plus --retry-max-time when it does, because the last attempt may
+// start just before the retry budget runs out and then take a full --max-time. curl's backoff sleeps between
+// attempts are outside that sum, and the margin each workflow's timeout leaves absorbs them. --connect-timeout is
+// not added: it bounds one connection attempt, which --max-time bounds as part of the whole transfer.
+func workflowCurlWorstCase(call workflowCurl) (int, bool) {
+	args := strings.Fields(call.text)
+
+	worst, ok := workflowCurlSeconds(args, "--max-time")
+	if !ok {
+		return 0, false
+	}
+
+	attempts, retrying := curlFlagValue(args, "--retry")
+	if !retrying {
+		return worst, true
+	}
+
+	if count, err := strconv.Atoi(attempts); err != nil || count <= 0 {
+		return 0, false
+	}
+
+	retryBudget, ok := workflowCurlSeconds(args, "--retry-max-time")
+	if !ok {
+		return 0, false
+	}
+
+	return worst + retryBudget, true
+}
+
+// workflowBudgetItem is one command of a workflow that a step's and a job's timeout-minutes must have time for:
+// a curl, whose own flags bound it, or a GNU timeout command, whose duration bounds the check it wraps.
+type workflowBudgetItem struct {
+	line    int
+	text    string
+	kind    string
+	seconds int
+	problem string // why its duration cannot be counted, "" when it can
+}
+
+// workflowBudgetItems returns the commands a workflow text's steps must have time for, in the order the file
+// writes them: every curl, and every GNU timeout command. A comment line runs nothing, so no command of it is
+// counted.
+func workflowBudgetItems(text string) []workflowBudgetItem {
+	var items []workflowBudgetItem
+
+	for _, call := range workflowCurlLines(text) {
+		item := workflowBudgetItem{line: call.line, text: call.text, kind: workflowCurlKind}
+
+		seconds, ok := workflowCurlWorstCase(call)
+		if !ok {
+			item.problem = "this curl's --max-time, and its --retry-max-time when it retries, is not a positive number of seconds, so its worst case cannot be counted (issue #795)"
+		}
+
+		item.seconds = seconds
+		items = append(items, item)
+	}
+
+	items = append(items, workflowTimeoutCalls(text)...)
+
+	slices.SortStableFunc(items, func(a, b workflowBudgetItem) int {
+		if a.line != b.line {
+			return a.line - b.line
+		}
+
+		return strings.Compare(a.text, b.text)
+	})
+
+	return items
+}
+
+// workflowTimeoutCalls returns the GNU timeout commands a workflow's run: scripts wrap their tools in, each with
+// the duration it hands timeout: the command's first form at the start of a line, after a separator, a pipe or a
+// bracket, and in a case branch.
+func workflowTimeoutCalls(text string) []workflowBudgetItem {
+	var items []workflowBudgetItem
+
+	for _, command := range workflowCommands(text) {
+		for _, match := range workflowTimeoutCommand.FindAllStringIndex(command.text, -1) {
+			args := strings.Fields(command.text[match[1]:])
+			item := workflowBudgetItem{line: command.line, text: command.text, kind: workflowTimeoutKind}
+
+			seconds, ok := workflowTimeoutSeconds(args)
+			if !ok {
+				item.problem = "this timeout command's duration is no positive number of seconds with a suffix, so its budget cannot be counted (issue #795)"
+			}
+
+			item.seconds = seconds
+			items = append(items, item)
+		}
+	}
+
+	return items
+}
+
+// workflowTimeoutSeconds reads the duration a GNU timeout command is given from its arguments, the tokens after
+// the command's own name: a bare number of seconds, or one with an s, m, h or d unit. -k and --kill-after add
+// their own duration, because timeout may then wait that much longer before it kills the child; -s and --signal
+// are skipped with their signal, as are --preserve-status, --foreground and --verbose, which take no duration.
+func workflowTimeoutSeconds(args []string) (int, bool) {
+	total := 0
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+
+		switch {
+		case arg == "-k" || arg == "--kill-after":
+			if i+1 >= len(args) {
+				return 0, false
+			}
+
+			seconds, ok := workflowDurationSeconds(args[i+1])
+			if !ok {
+				return 0, false
+			}
+
+			total += seconds
+			i++
+		case strings.HasPrefix(arg, "--kill-after="):
+			seconds, ok := workflowDurationSeconds(strings.TrimPrefix(arg, "--kill-after="))
+			if !ok {
+				return 0, false
+			}
+
+			total += seconds
+		case arg == "-s" || arg == "--signal":
+			i++
+		case strings.HasPrefix(arg, "-"):
+			// An option these checks read no duration from: --signal's signal is skipped with it, and
+			// --preserve-status, --foreground and --verbose take none.
+		default:
+			seconds, ok := workflowDurationSeconds(arg)
+			if !ok {
+				return 0, false
+			}
+
+			return total + seconds, true
+		}
+	}
+
+	return 0, false
+}
+
+// workflowDurationSeconds reads a GNU timeout duration as a whole number of seconds, rounding up a fraction of
+// one: 10m is 600, 60 is 60, and 1.5s is 2.
+func workflowDurationSeconds(duration string) (int, bool) {
+	match := workflowDuration.FindStringSubmatch(strings.TrimSpace(duration))
+	if match == nil {
+		return 0, false
+	}
+
+	value, err := strconv.ParseFloat(match[1], 64)
+	if err != nil || value <= 0 {
+		return 0, false
+	}
+
+	multiplier := 1
+
+	switch match[2] {
+	case "m":
+		multiplier = 60
+	case "h":
+		multiplier = 60 * 60
+	case "d":
+		multiplier = 24 * 60 * 60
+	}
+
+	return int(math.Ceil(value * float64(multiplier))), true
+}
+
+// workflowCurlBudgetProblems returns one problem per curl and timeout command whose worst case does not fit the
+// step or the job that runs it, per loop no declared repeat covers, and per declaration whose loop its job no
+// longer holds; nothing when every budget fits. The sums are per step and per job, strictly below the timeout: a
+// step's timeout that fires ends the job and skips every step after it, so a budget that reaches it is a budget
+// that has already failed. A step's sum names its curls' worst cases and its timeout commands' durations
+// separately, so a step that outran its budget says which of the two outran it. A step's GNU timeout commands
+// are counted only when the step also runs a curl, because the budget this guards is the downloads': a step with
+// a timeout command and no curl is counted for nothing, its loops included, so it needs no declared repeat.
+func workflowCurlBudgetProblems(workflow, text string, loops []workflowCurlLoop) []string {
+	var problems []string
+
+	scan := workflowCurlSites(workflow, text)
+	problems = append(problems, scan.problems...)
+
+	lines := strings.Split(text, "\n")
+
+	type stepKey struct {
+		job  string
+		line int
+	}
+
+	// A step's GNU timeout commands are counted only in a step that also runs a curl: the budget the issue
+	// guards is the downloads', and the timeouts of the steps that download nothing are held by
+	// test/architecture's fit for the audit workflow (issue #795). So a step that holds a timeout command and no
+	// curl is outside this check, and so are its loops: a loop needs a declared repeat only when it encloses a
+	// counted command.
+	curlSteps := make(map[stepKey]bool)
+
+	for _, item := range workflowBudgetItems(text) {
+		if item.kind != workflowCurlKind {
+			continue
+		}
+
+		if site, ok := scan.sites[item.line]; ok && site.job != "" {
+			curlSteps[stepKey{job: site.job, line: site.stepLine}] = true
+		}
+	}
+
+	declared := make(map[string]workflowCurlLoop)
+
+	for _, loop := range loops {
+		if loop.workflow != workflow {
+			continue
+		}
+
+		declared[workflowLoopKey(loop.job, loop.line)] = loop
+
+		if !workflowJobHolds(lines, scan.sites, loop.job, loop.line) {
+			problems = append(problems, fmt.Sprintf("%s: job %s no longer holds the loop %q its repeat of %d is declared for in workflowCurlLoops, so the budget would count passes the job does not make: declare the loop the job runs now (issue #795)",
+				workflow, loop.job, loop.line, loop.repeat))
+		}
+	}
+
+	var (
+		stepOrder      []stepKey
+		stepSite       = make(map[stepKey]workflowCurlSite)
+		stepCurlSum    = make(map[stepKey]int)
+		stepTimeoutSum = make(map[stepKey]int)
+		jobOrder       []string
+		jobSite        = make(map[string]workflowCurlSite)
+		jobCurlSum     = make(map[string]int)
+		jobTimeoutSum  = make(map[string]int)
+		undeclared     = make(map[string]bool)
+	)
+
+	for _, item := range workflowBudgetItems(text) {
+		site, ok := scan.sites[item.line]
+		if !ok || site.job == "" {
+			problems = append(problems, fmt.Sprintf("%s:%d: this %s sits outside every job these checks read, so nothing counts its budget: %s (issue #795)",
+				workflow, item.line, item.kind, item.text))
+
+			continue
+		}
+
+		if item.kind == workflowTimeoutKind && !curlSteps[stepKey{job: site.job, line: site.stepLine}] {
+			// No curl of the step this timeout command sits in: nothing of it is counted, so neither its own
+			// duration nor an unreadable one is reported, and no loop it runs in needs a declared repeat.
+			continue
+		}
+
+		passes := 1
+
+		loopless := true
+
+		for _, loop := range site.loops {
+			key := workflowLoopKey(site.job, loop.text)
+
+			repeat, covered := declared[key]
+			if !covered {
+				if !undeclared[key] {
+					undeclared[key] = true
+
+					problems = append(problems, fmt.Sprintf("%s:%d: job %s runs a %s inside the shell loop at line %d (%q) and workflowCurlLoops declares no repeat for that loop, so the budget would count one pass of a loop that makes more: declare the loop's repeat there (issue #795)",
+						workflow, loop.line, site.job, item.kind, loop.line, loop.text))
+				}
+
+				loopless = false
+
+				continue
+			}
+
+			passes *= repeat.repeat
+		}
+
+		if !loopless {
+			continue
+		}
+
+		if item.problem != "" {
+			problems = append(problems, fmt.Sprintf("%s:%d: %s: %s", workflow, item.line, item.problem, item.text))
+
+			continue
+		}
+
+		if _, counted := jobSite[site.job]; !counted {
+			jobOrder = append(jobOrder, site.job)
+			jobSite[site.job] = site
+		}
+
+		if item.kind == workflowCurlKind {
+			jobCurlSum[site.job] += item.seconds * passes
+		} else {
+			jobTimeoutSum[site.job] += item.seconds * passes
+		}
+
+		if site.stepLine == 0 {
+			continue
+		}
+
+		key := stepKey{job: site.job, line: site.stepLine}
+		if _, counted := stepSite[key]; !counted {
+			stepOrder = append(stepOrder, key)
+			stepSite[key] = site
+		}
+
+		if item.kind == workflowCurlKind {
+			stepCurlSum[key] += item.seconds * passes
+		} else {
+			stepTimeoutSum[key] += item.seconds * passes
+		}
+	}
+
+	for _, key := range stepOrder {
+		site := stepSite[key]
+		if !site.stepTimed {
+			continue
+		}
+
+		limit := site.stepMinutes * 60
+
+		if sum := stepCurlSum[key] + stepTimeoutSum[key]; sum >= limit {
+			problems = append(problems, fmt.Sprintf("%s: job %s, %s: its curls' worst cases add up to %d s and its timeout commands to %d s, %d s together (times the passes of the loops they run in), not below its timeout-minutes of %d, %d s: a download or a check that stalls would outlast the step, whose timeout ends the job and skips every step after it (issue #795)",
+				workflow, key.job, workflowStepLabel(site), stepCurlSum[key], stepTimeoutSum[key], sum, site.stepMinutes, limit))
+		}
+	}
+
+	for _, job := range jobOrder {
+		site := jobSite[job]
+		limit := site.jobMinutes * 60
+
+		if sum := jobCurlSum[job] + jobTimeoutSum[job]; sum >= limit {
+			ceiling := "its timeout-minutes"
+			if !site.jobTimed {
+				ceiling = "the timeout-minutes GitHub gives a job that names none"
+			}
+
+			problems = append(problems, fmt.Sprintf("%s: job %s: its curls' worst cases add up to %d s and its timeout commands to %d s, %d s together (times the passes of the loops they run in), not below %s of %d minutes, %d s: a download or a check that stalls would run into the job's timeout and lose what the job did (issue #795)",
+				workflow, job, jobCurlSum[job], jobTimeoutSum[job], sum, ceiling, site.jobMinutes, limit))
+		}
+	}
+
+	return problems
+}
+
+// workflowLoopKey is the key a loop's repeat is declared by: the job that runs it, and the line that opens it.
+func workflowLoopKey(job, line string) string {
+	return job + "\x00" + line
+}
+
+// workflowJobHolds reports whether the job still holds the line a loop's repeat is declared for: a loop edited
+// in the job fails the budget test rather than being counted with a repeat that belongs to another loop.
+func workflowJobHolds(lines []string, sites map[int]workflowCurlSite, job, loopLine string) bool {
+	for i, line := range lines {
+		if site, ok := sites[i+1]; ok && site.job == job && strings.TrimSpace(line) == loopLine {
+			return true
+		}
+	}
+
+	return false
+}
+
+// TestWorkflowCurlChecksBite pins the checks the two tests above run, on workflow texts small enough to see what
+// each case changes: a curl missing one flag, a curl that retries without a budget and one that sets a budget
+// without retrying, a flag given twice, a step or job whose budget its curl or its timeout command overruns, a
+// step that names no name and one whose timeout-minutes is no number, a loop's repeat that turns a budget that
+// fits into one that does not, loops nested and undeclared, a loop that opens mid-line, a timeout command in a
+// step that runs no curl (counted for nothing, so neither its loop nor its duration is reported), a curl written
+// as /usr/bin/curl or inside backticks, and a curl outside every job. Each case must report the fault it is
+// about, and the workflow that holds every flag and fits both of its budgets must report nothing.
+func TestWorkflowCurlChecksBite(t *testing.T) {
+	t.Parallel()
+
+	const (
+		curl  = `curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 100 --retry-max-time 100 -o "${RUNNER_TEMP}/tool" "https://example.com/tool"`
+		loop  = "for arch in amd64 arm64; do"
+		inner = "for format in markdown json pdf; do"
+	)
+
+	declared := []workflowCurlLoop{{workflow: "test.yml", job: "build", line: loop, repeat: 2}}
+
+	tests := []struct {
+		name        string
+		workflow    string
+		loops       []workflowCurlLoop
+		flagCheck   bool
+		budgetCheck bool
+		want        []string
+	}{
+		{
+			name:        "every flag and both budgets fit",
+			workflow:    workflowCurlFixture("10", "5", curl),
+			flagCheck:   true,
+			budgetCheck: true,
+		},
+		{
+			name:      "retry without retry-max-time",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, " --retry-max-time 100", "", 1)),
+			flagCheck: true,
+			want:      []string{"--retry", "no --retry-max-time"},
+		},
+		{
+			name:      "retry-max-time without retry",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, " --retry 3", "", 1)),
+			flagCheck: true,
+			want:      []string{"--retry-max-time", "not enabled"},
+		},
+		{
+			name:      "no proto",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--proto '=https' ", "", 1)),
+			flagCheck: true,
+			want:      []string{"--proto"},
+		},
+		{
+			name:      "proto allows http",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--proto '=https'", "--proto '=http,https'", 1)),
+			flagCheck: true,
+			want:      []string{"want '=https'"},
+		},
+		{
+			name:      "no tlsv1.2",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, " --tlsv1.2", "", 1)),
+			flagCheck: true,
+			want:      []string{"--tlsv1.2"},
+		},
+		{
+			name:      "max-time is not a number of seconds",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--max-time 100", "--max-time soon", 1)),
+			flagCheck: true,
+			want:      []string{"--max-time", "positive number of seconds"},
+		},
+		{
+			name:      "connect-timeout is not a number of seconds",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--connect-timeout 20", "--connect-timeout later", 1)),
+			flagCheck: true,
+			want:      []string{"--connect-timeout", "positive number of seconds"},
+		},
+		{
+			name:      "max-time given twice",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--max-time 100", "--max-time 100 --max-time 40", 1)),
+			flagCheck: true,
+			want:      []string{"--max-time 2 times"},
+		},
+		{
+			name:      "curl written as /usr/bin/curl",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(strings.Replace(curl, " --tlsv1.2", "", 1), "curl ", "/usr/bin/curl ", 1)),
+			flagCheck: true,
+			want:      []string{"--tlsv1.2"},
+		},
+		{
+			name:      "curl written inside backticks",
+			workflow:  workflowCurlFixture("10", "5", "tool=\"`"+strings.Replace(curl, " --tlsv1.2", "", 1)+"`\""),
+			flagCheck: true,
+			want:      []string{"--tlsv1.2"},
+		},
+		{
+			name:        "step budget overrun",
+			workflow:    workflowCurlFixture("10", "3", curl),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "200", "180"},
+		},
+		{
+			name:        "job budget overrun",
+			workflow:    workflowCurlFixture("3", "", curl),
+			budgetCheck: true,
+			want:        []string{"job build", "200", "180"},
+		},
+		{
+			name:        "two curls add up past the step's budget",
+			workflow:    workflowCurlFixture("10", "5", curl, curl),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "400", "300"},
+		},
+		{
+			name:        "timeout command adds to the step's budget",
+			workflow:    workflowCurlFixture("10", "5", curl, `timeout 10m "${RUNNER_TEMP}/tool" image --download-db-only`),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 200 s", "timeout commands to 600 s", "800", "300"},
+		},
+		{
+			name:        "kill-after adds to the timeout's duration",
+			workflow:    workflowCurlFixture("10", "5", curl, "timeout -k 1m 5m sleep 60"),
+			budgetCheck: true,
+			want:        []string{"timeout commands to 360 s", "300"},
+		},
+		{
+			name:        "loop repeat makes the budget overrun",
+			workflow:    workflowCurlFixture("10", "5", loop, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "400", "300"},
+		},
+		{
+			name:        "loop repeat not declared",
+			workflow:    workflowCurlFixture("10", "30", loop, curl, "done"),
+			budgetCheck: true,
+			want:        []string{"declares no repeat", "for arch in amd64 arm64; do"},
+		},
+		{
+			name:        "second loop not declared",
+			workflow:    workflowCurlFixture("10", "30", loop, curl, "done", inner, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{"declares no repeat", "for format in markdown json pdf; do"},
+		},
+		{
+			name:        "nested loop repeats multiply",
+			workflow:    workflowCurlFixture("30", "10", loop, inner, curl, "done", "done"),
+			loops:       append(slices.Clone(declared), workflowCurlLoop{workflow: "test.yml", job: "build", line: inner, repeat: 3}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "1200", "600"},
+		},
+		{
+			name:        "loop that opens mid-line is counted",
+			workflow:    workflowCurlFixture("10", "5", "printf '%s\\n' arch | while read -r name; do", curl, "done"),
+			loops:       []workflowCurlLoop{{workflow: "test.yml", job: "build", line: "printf '%s\\n' arch | while read -r name; do", repeat: 2}},
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "400", "300"},
+		},
+		{
+			name:        "timeout command in a step without a curl is counted for nothing",
+			workflow:    workflowCurlTwoStepFixture(curl, loop, "timeout 10m ./tool check", "done"),
+			budgetCheck: true,
+		},
+		{
+			name:        "declaration whose loop the job no longer holds",
+			workflow:    workflowCurlFixture("10", "5", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{"no longer holds the loop"},
+		},
+		{
+			name:        "step that names no name",
+			workflow:    workflowCurlUnnamedFixture("10", "5", loop, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{"step at line 7", "400", "300"},
+		},
+		{
+			name:        "step timeout-minutes is no number",
+			workflow:    workflowCurlFixture("10", "${{ inputs.t }}", curl),
+			budgetCheck: true,
+			want:        []string{"timeout-minutes", "${{ inputs.t }}"},
+		},
+		{
+			name:        "curl outside every job",
+			workflow:    "name: Test\n\n" + curl + "\n\njobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n    steps:\n      - name: Download the tool\n        run: |\n          echo finished\n",
+			budgetCheck: true,
+			want:        []string{"outside every job"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var problems []string
+
+			if tc.flagCheck {
+				problems = append(problems, workflowCurlFlagProblems("test.yml", tc.workflow)...)
+			}
+
+			if tc.budgetCheck {
+				problems = append(problems, workflowCurlBudgetProblems("test.yml", tc.workflow, tc.loops)...)
+			}
+
+			if len(tc.want) == 0 {
+				for _, problem := range problems {
+					t.Errorf("%s reports on a workflow that holds no fault: %s", tc.name, problem)
+				}
+			}
+
+			for _, want := range tc.want {
+				if !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, want) }) {
+					t.Errorf("%s: no problem it reports holds %q, so the check misses the fault this case is about: %q", tc.name, want, problems)
+				}
+			}
+		})
+	}
+}
+
+// workflowCurlFixture builds a workflow of one job and one step named "Download the tool", for the bite cases:
+// the job's timeout-minutes when jobMinutes is not empty, the step's when stepMinutes is not, and the lines of
+// the step's run: script. The shape is the one the repository's workflows write, so the bite cases drive the
+// same readers the real workflows do.
+func workflowCurlFixture(jobMinutes, stepMinutes string, script ...string) string {
+	var fixture strings.Builder
+
+	fixture.WriteString("jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n")
+
+	if jobMinutes != "" {
+		fmt.Fprintf(&fixture, "    timeout-minutes: %s\n", jobMinutes)
+	}
+
+	fixture.WriteString("    steps:\n      - name: Download the tool\n")
+
+	if stepMinutes != "" {
+		fmt.Fprintf(&fixture, "        timeout-minutes: %s\n", stepMinutes)
+	}
+
+	fixture.WriteString("        run: |\n          set -euo pipefail\n")
+
+	for _, line := range script {
+		fixture.WriteString("          " + line + "\n")
+	}
+
+	return fixture.String()
+}
+
+// workflowCurlTwoStepFixture builds a workflow of one job (10 minutes) and two steps of 5 minutes each: the
+// download step the fixtures above write, running the given script, then a second step named "Run the checks"
+// that holds second. A bite case reads a step that runs no curl, with its own timeouts and loops, through it
+// (issue #795).
+func workflowCurlTwoStepFixture(first string, second ...string) string {
+	var fixture strings.Builder
+
+	fixture.WriteString("jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n")
+	fixture.WriteString("    steps:\n      - name: Download the tool\n        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n          " + first + "\n")
+	fixture.WriteString("      - name: Run the checks\n        timeout-minutes: 5\n        run: |\n          set -euo pipefail\n")
+
+	for _, line := range second {
+		fixture.WriteString("          " + line + "\n")
+	}
+
+	return fixture.String()
+}
+
+// workflowCurlUnnamedFixture builds the same workflow for a step that names no name, written as "- run: |": a
+// step the workflow shape has to count all the same (issue #795).
+func workflowCurlUnnamedFixture(jobMinutes, stepMinutes string, script ...string) string {
+	var fixture strings.Builder
+
+	fixture.WriteString("jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n")
+
+	if jobMinutes != "" {
+		fmt.Fprintf(&fixture, "    timeout-minutes: %s\n", jobMinutes)
+	}
+
+	fixture.WriteString("    steps:\n      - run: |\n")
+
+	if stepMinutes != "" {
+		fmt.Fprintf(&fixture, "        timeout-minutes: %s\n", stepMinutes)
+	}
+
+	fixture.WriteString("          set -euo pipefail\n")
+
+	for _, line := range script {
+		fixture.WriteString("          " + line + "\n")
+	}
+
+	return fixture.String()
+}
