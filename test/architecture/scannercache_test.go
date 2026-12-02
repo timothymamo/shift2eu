@@ -17,13 +17,17 @@ import (
 // golangci-lint, one of its linters): the scan of a resource reads the objects a build put there, so an
 // entry one run leaves is a finding another run misses.
 //
-// The rule is held over every workflow, not over the ones that name a scanner, because the Actions cache
-// is shared by every workflow on a ref: setup-go's cache key names only the runner's OS and go.sum, so an
-// entry any workflow saves is one any scan restores. A detector of the workflows that scan therefore left
-// the route issue #627 closes open from beside the scan, and it read some scans as none at all: a make
-// target that starts depending on lint or vuln, a script, an argument in quotes, a composite action, a
-// local reusable workflow and a make line continued with a backslash all named a scanner it did not see.
-// Every workflow writes the same cache, so every workflow is held.
+// The rule is held over every workflow, not over the ones that name a scanner, for two reasons. The Actions
+// cache is shared by every workflow on a ref, and setup-go's cache key names the runner's OS and
+// architecture, the Go release and go.sum: any workflow's entry is one a scan with its cache on would
+// restore. And a detector of the workflows that scan read some scans as none at all: a make target that
+// starts depending on lint or vuln, a script, an argument in quotes, a composite action, a local reusable
+// workflow and a make line continued with a backslash all named a scanner it did not see.
+//
+// The scanning jobs restore no cache today: ci.yml's lint-target sets cache: false on setup-go and
+// skip-cache: true on golangci-lint-action, and security.yml's govulncheck sets cache: false. Turning the
+// cache off on every step is therefore defence in depth: no entry is saved that a scanning job could restore
+// if its own cache were ever turned on. Every workflow writes the same cache, so every workflow is held.
 //
 // The reader is releasecache_test.go's, whose check states the same rule for the release workflow: goCacheGaps
 // reports every step of the two actions that does not turn its cache off, stepsUsing hands the backstop the
@@ -85,7 +89,7 @@ func TestEveryWorkflowTurnsTheGoCacheOff(t *testing.T) {
 
 			input := cacheOffInputs[gap.action]
 
-			t.Errorf("%s:%d: the %s step of job %s sets no with: %s, so it turns no cache off: a mutable Go build cache must not feed a govulncheck or gosec run (gosec runs inside golangci-lint), and the Actions cache is shared by every workflow on a ref, so an entry any workflow saves is one the scan restores (issue #627, ADR 0040)",
+			t.Errorf("%s:%d: the %s step of job %s sets no with: %s, so it turns no cache off: a mutable Go build cache must not feed a govulncheck or gosec run (gosec runs inside golangci-lint), and the Actions cache is shared by every workflow on a ref, keyed by the runner's OS and architecture, the Go release and go.sum, so an entry saved here is one a scanning job could restore if its own cache were ever turned on: turning the cache off everywhere is defence in depth (issue #627, ADR 0040)",
 				path, gap.line, gap.action, jobLabel(id, name), input.key+": "+input.value)
 		}
 	}
