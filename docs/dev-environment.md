@@ -3142,10 +3142,13 @@ The model job's errors that point here are titled `Audit model`. What each means
   - `the subscription's usage limit`: wait until the limit resets; nothing to rotate;
   - `the CLI could not start`: the sandbox; read the user-namespace note (the paragraph above);
   - `the CLI wrote other non-JSON output`, `a JSON value that is not an element` or `an element whose
-    type is not a string`: the CLI's output changed. `a JSON value that is not an element` also covers
-    an element whose top-level object names a key twice, or names `type` or `message` in another case
-    (`TYPE`, `Message`): the judge refuses those, since Go's JSON decoder would read them
-    case-insensitively and keep the last. Report it as an issue with the line number and the CLI version
+    type is missing or not a string` (no `type` key, or `"type":null`): the CLI's output changed. `a
+    JSON value that is not an element` also covers an element whose top-level object names a key twice,
+    or names `type` or `message` in another case (`TYPE`, `Message`), and a message or a content block
+    that does so with a key the judge reads (`Content` beside `content`, `Type` beside `type`, issue
+    #599): the judge refuses those, since Go's JSON decoder would read them case-insensitively and keep
+    the last. It also covers a tool call whose `input` names a key twice (`dangerouslyDisableSandbox`
+    twice); an `input`'s keys are not case-folded, so a key in another case there is no refusal. Report it as an issue with the line number and the CLI version
     pinned in `.github/claude-code.yaml`; do not change the judge in the workflow. The same holds for
     each `preflight failed: the transcript at line <n> holds ...` refusal:
     - `holds a message of an unknown shape` (an assistant or user element the judge cannot read);
@@ -3184,17 +3187,19 @@ The model job's errors that point here are titled `Audit model`. What each means
   asked for: expected default, reported <X>; see runbook step 10`): the CLI's `system/init` element
   reported another permission mode than the launch's `--permission-mode default`, and the run was
   stopped at that line (ADR 0040, issue #592). The stop is a backstop, not a barrier: a refusal at the
-  first init element comes, in practice, before the model's first turn; any other (`two init lines`, a
-  key named twice or in another case in a later element) may come after the run made calls. `<X>` is one of Claude Code's
+  first init element comes, in practice, before the model's first turn; any other (`two init lines`,
+  `a key named twice or in another case`) may come after the run made calls. `<X>` is one of Claude Code's
   own modes (`dontAsk`, `plan`, `auto`, `acceptEdits`, `bypassPermissions`) or a class: `missing` (no
-  init element before the session's turn or the run's end, or one without `permissionMode`), `not a
-  string`, `another mode` (a string Claude Code does not name, compared case and all) or `two init
-  lines` (a second init element, or `type`, `subtype` or `permissionMode` named twice or in another
-  case). Almost always a Claude Code bump changed how it resolves the mode: read the new version's
+  init element before the session's turn or the run's end, one without `permissionMode`, or a line
+  over 4 MiB before it), `not a string`, `another mode` (a string Claude Code does not name, compared
+  case and all), `two init lines` (two separate init elements, nothing else) or `a key named twice or
+  in another case` (`type`, `subtype` or `permissionMode` named twice or in another case in any
+  element, before, at or after the init element, issue #616). The preflight's
+  verdict names the mode's sentence first and then every probe that did not fail. Almost always a Claude Code bump changed how it resolves the mode: read the new version's
   resolver for `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (ADR 0040's issue #592 amendment says what 2.1.332
   does), report it as an issue with the line and the CLI version pinned in `.github/claude-code.yaml`,
   and do not change the launch or the scrub in the workflow. For a refusal at the first init element,
-  nothing ran in practice, so nothing to rotate; for `two init lines`, or any refusal after the init
+  nothing ran in practice, so nothing to rotate; for `two init lines`, `a key named twice or in another case`, or any refusal after the init
   element, read the run's transcript for tool calls before concluding nothing leaked.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still

@@ -1,6 +1,6 @@
 target: Scaleway
 sourceURL: https://www.scaleway.com/en/pricing/
-retrievedOn: 2026-11-27
+retrievedOn: 2026-12-01
 defaultRegion: fr-par
 Block Storage | storage.block | snapshots | fr-par, it-mil, nl-ams, pl-waw
   plans: -
@@ -37,7 +37,7 @@ Clusters for Apache Kafka Multi-AZ | messaging.kafka | node-high-availability | 
   plan: BROKERNODE-SHARED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 121.91 EUR @ -
   plan: BROKERNODE-SHARED-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 243.09 EUR @ -
   storage price: 0.0993 EUR @ -
-Container Registry | registry.container | - | fr-par, nl-ams, pl-waw
+Container Registry | registry.container | - | fr-par, it-mil, nl-ams, pl-waw
   plans: -
   storage prices: -
 Domains and DNS | network.dns | dns-routing | -
@@ -129,6 +129,11 @@ Managed Database for PostgreSQL and MySQL | database.mysql, database.postgresql 
   plan: DB-PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 319.74 EUR @ -
   plan: DB-PRO2-XS | 4 vcpu | 16 GiB | 0 GiB storage | 160.60 EUR @ -
   plan: DB-PRO2-XXS | 2 vcpu | 8 GiB | 0 GiB storage | 80.30 EUR @ -
+  plan: RDB-DEDICATED3-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 905.054 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 115.486 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 1743.459 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 230.096 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 456.761 EUR @ fr-par, nl-ams
   storage price: 0.0993 EUR @ -
 Managed Database for PostgreSQL and MySQL High Availability | database.mysql, database.postgresql | encryption-at-rest, node-high-availability, read-replicas, snapshots | fr-par, nl-ams, pl-waw
   plan: DB-PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 29.492 EUR @ -
@@ -143,6 +148,11 @@ Managed Database for PostgreSQL and MySQL High Availability | database.mysql, da
   plan: DB-PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 244.5865 EUR @ -
   plan: DB-PRO2-XS | 4 vcpu | 16 GiB | 0 GiB storage | 122.859 EUR @ -
   plan: DB-PRO2-XXS | 2 vcpu | 8 GiB | 0 GiB storage | 61.4295 EUR @ -
+  plan: RDB-DEDICATED3-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 701.457 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 88.403 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 1316.2995 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 176.003 EUR @ fr-par, nl-ams
+  plan: RDB-DEDICATED3-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 351.7505 EUR @ fr-par, nl-ams
   storage price: 0.0993 EUR @ -
 Managed Database for Redis | cache.redis | snapshots | fr-par, nl-ams, pl-waw
   plan: RED1-2XS | 3 vcpu | 4 GiB | 0 GiB storage | 54.75 EUR @ -

@@ -142,7 +142,7 @@ func TestCatalogSnapshotHeader(t *testing.T) {
 
 	// The date the prices were taken, not the date the catalog capabilities were
 	// last refreshed (ADR 0024).
-	wantRetrievedOn := time.Date(2026, time.November, 27, 0, 0, 0, 0, time.UTC)
+	wantRetrievedOn := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 	if !snap.RetrievedOn.Equal(wantRetrievedOn) {
 		t.Errorf("Snapshot().RetrievedOn = %s, want %s",
 			snap.RetrievedOn.Format(time.RFC3339), wantRetrievedOn.Format(time.RFC3339))

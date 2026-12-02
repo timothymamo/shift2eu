@@ -1,6 +1,6 @@
 target: OVHcloud
 sourceURL: https://www.ovhcloud.com/en-ie/public-cloud/prices/
-retrievedOn: 2026-11-27
+retrievedOn: 2026-12-01
 defaultRegion: GRA
 Analytics for Kafka | messaging.kafka | encryption-at-rest, node-high-availability | GRA, LIM, RBX, SBG, WAW
   plan: Business DB1-15 | 4 vcpu | 15 GiB | 640 GiB storage | 443.329 EUR @ GRA, LIM, SBG, WAW

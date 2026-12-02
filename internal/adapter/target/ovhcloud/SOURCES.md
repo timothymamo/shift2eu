@@ -5,9 +5,11 @@ in taxonomy terms. This file records where each fact comes from, so the snapshot
 
 ## How it was compiled
 
-- **Retrieved on:** 2026-11-27, the date the offerings of PRD #571 milestone 5 were read and every
+- **Retrieved on:** 2026-12-01, the date of the monthly catalog check of December 2026, which re-read
+  every plan and storage price, fixed fee and regions-page tick and changed nothing (below). Before it,
+  2026-11-27, the date the offerings of PRD #571 milestone 5 were read and every
   existing plan and storage price and fixed fee was re-checked against the prices page (below). Before
-  it, 2026-11-25, the date the offerings of PRD #552 milestone 5 were read and every existing plan and
+  that, 2026-11-25, the date the offerings of PRD #552 milestone 5 were read and every existing plan and
   storage price, fixed fee and regions-page tick was re-checked against the prices page and the regions
   page (below). The existing plans and prices were first read on 2026-11-13 (PRD #190 milestone 3, ADR
   0024) and 2026-11-14 (issue #219); none changed on 2026-11-25 or 2026-11-27. The snapshot's
@@ -104,8 +106,32 @@ in taxonomy terms. This file records where each fact comes from, so the snapshot
   **Nothing changed:** no existing offering, plan, price, included storage, storage price or fixed fee
   differs from before, and the regions page still listed the same eight EMEA locations. Only the
   regions page's "Analytics with" table was re-read cell by cell (no beta mark); the other products'
-  ticks were not re-read. Because it added new facts, `retrievedOn` in `catalog.json` is this date,
-  2026-11-27.
+  ticks were not re-read. Because it added new facts, `retrievedOn` in `catalog.json` was this date,
+  2026-11-27, until the check of 2026-12-01.
+- **Monthly catalog check on 2026-12-01 (December 2026).** The maintainer saved, on 2026-12-01 from a
+  logged-out browser, the prices page (Ireland edition), the regions page, the Block Storage product
+  page and the Metal Instances product page; they were read as data from a scratch directory outside the
+  repository and never committed. The prices page's price data (its embedded product catalogue,
+  subsidiary `ie`) was read by plan name and product-level region, by the rules under *Prices*. Three
+  documentation pages were read live the same day, with an anonymous client: the Managed Kubernetes
+  regions page (its flavour table and its LUKS regions), the LUKS encryption page and the storage class
+  page. Roadmap issues #54, #954 and #1194 were read for their state. **What was re-read:** every plan of
+  every offering in every region of the offering, 1,160 plan and region prices (the per-node price for
+  databases and Analytics, the Linux price for instances, Metal Instances and Kubernetes nodes, hourly ×
+  730), both ways (a price the snapshot records and the page lacks, and the reverse), with every plan's
+  vCPU and memory and the "Usable storage" lower bounds behind the included storage; every additional
+  storage price (MySQL, PostgreSQL, MongoDB, Kafka, OpenSearch, by tier); the Block Storage Classic,
+  Object Storage Standard (1-AZ and 3-AZ, "First 50 TiB") and Managed Kubernetes control-plane prices;
+  the Load Balancer and Managed Private Registry figures quoted for the reader; and every tick of the
+  regions page's EMEA tables, which list the same eight locations and carry no beta mark. **Nothing
+  changed:** no offering, plan, price, included storage, storage price, fixed fee, region or default
+  region differs, the Kubernetes flavour table still offers B3, C3 and R3 in "DE1 / GRA11 / UK1 /
+  WAW1" only, the LUKS regions are unchanged (no Warsaw; roadmap #954 still open), and File Storage
+  Service is still not confirmed GA (no row on the regions page; roadmap #54 still open, its last comment
+  of 2026-03-05). The Block Storage product page now lists "Encryption: Protect data by encrypting it
+  on the server side with SSE-OMK" among its features, with no class, region or price; the encrypted
+  volumes stay the *Block Storage LUKS* offerings, and no capability changed. `retrievedOn` is this
+  date, 2026-12-01, the date every price was last read (ADR 0007).
 
 ## Prices
 

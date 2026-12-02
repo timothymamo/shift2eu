@@ -164,7 +164,11 @@
 // a Renovate comment and every downloaded one a SHA-256. Two ciphertexts
 // cross, by exact name with a one-day retention. The raw lines also hold the
 // model job free of every check and container, so a document the YAML reader
-// refuses still draws the message that names them.
+// refuses still draws the message that names them. Its patterns are compiled
+// by mustCompile, guarded by the longest literal every match holds
+// (requiredLiteral, read from the parsed pattern), so a line or script that
+// lacks it is passed over without running the regexp: the same answers,
+// several times faster under the race detector (issue #799).
 //
 // ReleasePleaseWorkflow and ReleasePleaseConfig hold the workflow that
 // proposes the next release, .github/workflows/release-please.yml, and the

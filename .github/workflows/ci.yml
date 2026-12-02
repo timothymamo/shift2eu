@@ -104,7 +104,8 @@ jobs:
           fi
           name="shellcheck-${SHELLCHECK_VERSION}"
           asset="${name}.linux.x86_64.tar.gz"
-          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${asset}" \
+          # Worst case 120 + 120 = 240 s, below the job's 10 minutes (issue #795).
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 --retry-max-time 120 -o "${RUNNER_TEMP}/${asset}" \
             "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${asset}"
           if ! echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/${asset}" | sha256sum -c --strict -; then
             echo "::error file=.github/workflows/ci.yml::${asset} does not match SHELLCHECK_SHA256"
@@ -188,7 +189,7 @@ jobs:
             exit 1
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}
           package-manager-cache: false
