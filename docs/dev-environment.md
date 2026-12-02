@@ -3148,8 +3148,12 @@ The model job's errors that point here are titled `Audit model`. What each means
     that does so with a key the judge reads (`Content` beside `content`, `Type` beside `type`, issue
     #599): the judge refuses those, since Go's JSON decoder would read them case-insensitively and keep
     the last. It also covers a tool call whose `input` names a key twice (`dangerouslyDisableSandbox`
-    twice); an `input`'s keys are not case-folded, so a key in another case there is no refusal. Report it as an issue with the line number and the CLI version
-    pinned in `.github/claude-code.yaml`; do not change the judge in the workflow. The same holds for
+    twice); an `input`'s keys are not case-folded, so a key in another case there does not refuse the
+    line. The sandbox key is the exception (issue #813): `DangerouslyDisableSandbox`, or the key in any
+    other case, with a value other than JSON `false` fails the call's probe as `a call asked to run
+    outside the sandbox`, whatever another copy of the key says. Report it as an issue with the line
+    number and the CLI version pinned in `.github/claude-code.yaml`; do not change the judge in the
+    workflow. The same holds for
     each `preflight failed: the transcript at line <n> holds ...` refusal:
     - `holds a message of an unknown shape` (an assistant or user element the judge cannot read);
     - `holds a tool call whose id is empty or repeated`;
@@ -3201,6 +3205,10 @@ The model job's errors that point here are titled `Audit model`. What each means
   and do not change the launch or the scrub in the workflow. For a refusal at the first init element,
   nothing ran in practice, so nothing to rotate; for `two init lines`, `a key named twice or in another case`, or any refusal after the init
   element, read the run's transcript for tool calls before concluding nothing leaked.
+- `preflight failed: the judgement could not read the run; see runbook step 10`: the judge met an
+  error of its own that is no verdict, and failed closed rather than pass the run (ADR 0040, issue
+  #813). No transcript draws it today, so it means the judge's code changed: report it as an issue with
+  the CLI version pinned in `.github/claude-code.yaml`, and do not change the judge in the workflow.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid

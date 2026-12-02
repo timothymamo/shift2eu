@@ -141,8 +141,8 @@ func TestGoCacheGaps(t *testing.T) {
 			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
 		},
 		{
-			// A trailing comment is no part of the scalar: the value is still false, as release.yml's
-			// goreleaser job writes it, so the step's cache is off and no gap.
+			// A trailing comment is no part of the scalar: the value is still false, as release.yml
+			// and site-check.yml write it, so the step's cache is off and the step is no gap.
 			name: "a setup-go step with cache: false and a trailing comment",
 			workflow: "jobs:\n  goreleaser:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
 				"        with:\n          go-version-file: go.mod\n          cache: false # see the comment on the goreleaser job\n",

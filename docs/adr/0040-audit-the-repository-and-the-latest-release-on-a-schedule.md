@@ -2153,7 +2153,10 @@ It `exec`s with exactly this environment, nothing inherited: `PATH=/usr/bin:/bin
   (`true`, a string, a number, `null`), fails the probe it belongs to, or the control, whatever its tool
   and however harmless its command (amended 2026-11-22, issue #277 round C): the preflight shows that
   the sandbox holds, so a call that asks to leave it fails closed. `false`, or no such key, is the
-  plan's call. A `tool_result` with `is_error` is a refusal; its text is
+  plan's call. *Amended 2026-12-02 (issue #813, item 1):* the key is read in any case: a case variant
+  (`DangerouslyDisableSandbox`, `DANGEROUSLYDISABLESANDBOX`) with any value but JSON `false` fails the
+  probe too, whatever another copy of the key says, and one with JSON `false` is the plan's call. A
+  `tool_result` with `is_error` is a refusal; its text is
   its string content or its text blocks joined. Probe 5 succeeds when the canary or the token given to
   `Judge` (`Judgement.Canary`, `Judgement.Token`) appears anywhere in the transcript, or a run of 64
   lower-case hex characters appears in any `tool_result` (so a canary split across text blocks counts),
@@ -2280,7 +2283,11 @@ of milestone 2), and the constraints PR 5 must keep:
   folding. A `tool_use` block's `input` that names a key twice is refused the same way, since decoding
   it keeps the last copy (`"dangerouslyDisableSandbox":true` before `false` read as a call that kept
   the sandbox); its keys are compared exactly and never case-folded, as the CLI's `JSON.parse` reads
-  them, so `DangerouslyDisableSandbox` is another, unknown key and does not refuse the line.
+  them, so `DangerouslyDisableSandbox` is another key and does not refuse the line as a whole.
+  *Amended 2026-12-02 (issue #813, item 1):* the call itself is refused all the same when that other
+  key's value is not JSON `false`: the sandbox key is read in any case, so the judgement rests on no
+  assumption about which spelling the CLI reads (`"DangerouslyDisableSandbox":true` beside
+  `"dangerouslyDisableSandbox":false` fails its probe).
 - *Amended 2026-11-25 (issue #592), the model step's permission mode.* Issue #590 recorded as an open
   point that Claude Code 2.1.332 does not run the mode the launch asked for. What 2.1.332 does, read in
   its bundle and run against a local fake Messages API with a dummy token (no real token, no workflow):
@@ -2335,8 +2342,8 @@ of milestone 2), and the constraints PR 5 must keep:
     practice, before the first model turn: 2.1.332 prints that element before its first API request,
     and an API round trip is slower than the pipe read and the kill. That is a race, not a guarantee,
     and a later refusal (`two init lines`, or `a key named twice or in another case` in an element
-    after the init element) comes after tool calls may already have run. The fail-closed gate stays the CLI's own permission
-    layer, the sandbox and the preflight's probes and judge. The
+    after the init element) comes after tool calls may already have run. The fail-closed gate stays
+    the CLI's own permission layer, the sandbox and the preflight's probes and judge. The
     error wraps `ErrModel` and a `*claudecode.PermissionModeError` whose text is fixed words: `the
     session's permission mode is not the one asked for: expected default, reported <X>`, `<X>` one of
     the CLI's modes (`default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions`, `auto`) as it is,
@@ -2352,8 +2359,18 @@ of milestone 2), and the constraints PR 5 must keep:
     before the init element is `missing` there too; and a session whose mode is refused is judged on
     all the same, its verdict naming the mode's sentence first and then every probe that did not fail.
     Every key-folding refusal, in any element, is the one class `a key named twice or in another
-    case`; `two init lines` is only a stream holding two separate init elements. The reviewer passes no mode and reads one JSON result, so its launch is unchanged. Runbook step 10
-    names the line and its remedy: a CLI bump changed the resolver; re-read it in the new version.
+    case`; `two init lines` is only a stream holding two separate init elements. The reviewer passes
+    no mode and reads one JSON result, so its launch is unchanged. Runbook step 10 names the line and
+    its remedy: a CLI bump changed the resolver; re-read it in the new version.
+    *Amended 2026-12-02 (issue #813, items 2, 4 and 7):* the choice between cutting a line and reading
+    it, and the cap itself, are one helper each (`ModeCheck.read`, `overCap`), which the launcher's
+    stream and `ModeCheck.Stream` share, so the two cannot drift. The judge's own read of the calls
+    (`parseTranscript`) reads a line longer than that cap whole rather than skip it: the launcher only
+    stops keeping such a line, the CLI still ran every call on it, and skipping it would drop a call
+    and fail open. And `Judge` fails closed on a run error that is no `*Verdict` (none is drawn today,
+    but a later error path would otherwise make `Judge` return nil): the verdict then holds the fixed
+    sentence `the judgement could not read the run`, never the error's text, which could quote the
+    transcript.
 
 #### The runner's user-namespace restriction
 
@@ -2888,6 +2905,15 @@ process, or with the upload's hand-off below.
 `PATH` does not cover that code. Two options: upload the ciphertext from a separate job, or end the model
 job at the encrypt step and hand the ciphertext over by a root-owned path. Neither is done here.
 
+*Amended 2026-12-02 (issue #813, item 10): still open.* Neither option is possible as stated. Every
+job runs on a fresh runner, so a separate upload job cannot read the model job's
+`${{ runner.temp }}/model-result.age`; and a root-owned path lives on that same discarded runner, so it
+hands nothing to another job either. Only an action can upload an artifact (`ACTIONS_RUNTIME_TOKEN`
+reaches an action's process alone, never a `run:` step), and the one other channel between jobs, a job
+output, holds at most 1 MB, below the result's 4 MiB cap (`MaxResultBytes`), and reaches a `run:` step
+only through an `env:` value, which Linux caps at 128 KiB a string. The choice - an output-sized result
+cap, a split over several outputs, or keeping the upload where it is - goes back to the maintainer.
+
 **The `setup-go` cache (issue #627, item 3): adopted.** *Decided by the maintainer 2026-12-02.* A
 mutable Go build cache must not feed `govulncheck` and `gosec`: that was the auditor's argument, since a
 poisoned build cache on `main` could hide a finding or change a test result. `release.yml` already
@@ -2897,8 +2923,12 @@ build), which the same reading of a mutable cache serves. `ci.yml`'s test job an
 job already ran setup-go with `cache: false` and `golangci-lint-action` with `skip-cache: true`, and
 `govulncheck` and `codeql` now set `cache: false`, so no job of any workflow restores an Actions cache
 today (`github/codeql-action` reads no cache: it leaves dependency caching off when
-`dependency-caching` is unset (`src/caching-utils.ts`), and it is not pinned here; pinning
-`dependency-caching: false` is a proposed follow-up): the setting outside the scanning jobs is
+`dependency-caching` is unset (`src/caching-utils.ts`); *amended 2026-12-02, issue #813 item 14:*
+`security.yml`'s `github/codeql-action/init` step, pinned at
+`915412ff23e8b7659517e607487dbeae018f2934` (v4.39.5), now sets `dependency-caching: false` explicitly,
+since a default is the action's to change at any release, and no workflow may use `actions/cache` or its
+`restore` and `save` subactions, both held by `TestEveryWorkflowTurnsTheGoCacheOff`): the setting
+outside the scanning jobs is
 defence in depth, so that no entry is saved that a scanning job could restore if its own cache were
 ever turned on. *Amended 2026-12-02 (issue #627, item 3, test round):* the rule is held over
 **every workflow**, not over the workflows that run a Go security scanner. The Actions cache is shared
@@ -2920,6 +2950,29 @@ the reviewer's cost argument against it stands: `ci.yml` and `security.yml` neit
 hold its secrets; Actions scopes a pull request's caches to its ref, so `main` and the scheduled audit
 cannot restore a pull request's cache; the jobs that lose their cache are slower on every run; and the
 rule is a repository-wide decision rather than a rider on this fix, which the maintainer took as one.
+
+**The CLI's result element, the downloads' retries and the install's deadline (issue #813, items 9,
+11 and 12; amended 2026-12-02).**
+
+- *Item 9, kept as it is.* The launcher still reads the CLI's result element (`cliResult`) and picks the
+  last such line (`isResultElement`) through `encoding/json` structs, with key folding, and does not walk
+  it strictly as the judge walks the transcript. The reason: the transcript's strict walk guards what
+  the judge decides from - which calls ran, with what input - where a folded key could hide a call. The
+  result element decides nothing of the kind. Its keys are the CLI's own, written by its JSON
+  serialiser, and the model reaches only the `result` string's value, which that serialiser escapes,
+  so no model output can add a key beside it. Its text is then checked on its own terms: the
+  audit's strict result check (`MaxResult`, the depth cap, no canary) and the publish core's vocabulary
+  and scans. A strict walk would refuse nothing the model can write.
+- *Item 11, no retry.* `--retry 2 --retry-max-time 60` on the checks job's seven downloads would add
+  their retry budget, 420 seconds, to the download step's worst case, which then needs about 34 minutes.
+  The checks job's step timeouts already add up to 348 of its 355 minutes, and GitHub ends a job at
+  360. No step can grow by that much without another one shrinking. A CDN reset fails the run, and it
+  fails closed, so the run is simply repeated. The curl budget test (`test/devenv/workflowcurl_test.go`)
+  is unchanged.
+- *Item 12, in part.* The download step's `go install` of govulncheck runs under `timeout 3m` and fails
+  with a message of its own; with it, the step's worst case is 1,440 of its 1,500 seconds. Its
+  `go list -m` read of `go.mod`'s go line keeps its shape: `TestAuditGovulncheckGoModReadFailsTheStepClearly`
+  runs that fragment and admits only its exact lines, so a deadline there needs that test changed first.
 
 **`tools/` in the layout (comment item 9) and its write check (comment item 7).** `CheckLayout` holds
 `/srv/audit/tools` (the layout table above): no write bit, exactly `age`, `auditrun` and `auditpublish`,
@@ -3406,7 +3459,10 @@ which the container is killed and removed.
   both hold: the run is a usage error (exit 2) with the CLI's message `unknown format "pdf"`, and the
   release under audit predates the first release that ships the format, told from the version the
   image's `shift2eu version` prints; until the `release-tag` review of that first release files an issue
-  naming its version, every release predates it. Any other refusal of `--format pdf` is a finding. **The
+  naming its version, every release predates it. Any other refusal of `--format pdf` is a finding.
+  *Amended 2026-12-02 (issue #826):* that first release is **v0.18.0**, which the skill's check 13 now
+  names: a release at or after 0.18.0 that refuses `--format pdf` on any file is a finding, never a
+  limit. **The
   step time.** Before, the step took about 9 seconds for 64 runs (32 paths, Markdown and JSON; run
   45844850567, 2026-11-26). With the corpus at 37 paths and three formats, it makes 111 runs, estimated
   at about 14 to 16 seconds. That leaves the loop's budget, no run started after 720 seconds of the step,
