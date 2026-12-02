@@ -110,6 +110,18 @@ const piTesterMarkerValue = "1"
 // names, which pi itself never sees.
 const piTesterRoleMarker = "SHIFT2EU_PI_ROLE"
 
+// piTesterOffline is the variable that keeps pi off the network (issue #819): pi 1.7.0 skips every tool download
+// while it is set, and its version check and its catalog refresh with them, which is the defence in depth beside
+// the `fd` package dev/lima.yaml installs. The wrapper sets it itself, as a literal beside the marker, and never
+// copies a pane's value through the allow list: a parent PI_OFFLINE=0 must not be able to weaken it (a deny-list
+// inheritance would hand pi the pane's own value, and the tester and the reviewer need nothing of pi that needs
+// the network).
+const piTesterOffline = "PI_OFFLINE"
+
+// piTesterOfflineValue is the value the wrapper gives piTesterOffline: pi reads whether the variable is set, and
+// the wrapper starts pi offline whatever the parent holds.
+const piTesterOfflineValue = "1"
+
 // piTesterRequireNodeEnv is the variable CI sets where it has installed the pinned Node
 // (test/architecture/pienvdeny_test.go's SHIFT2EU_REQUIRE_NODE): with it, a node this check cannot use is a
 // failure rather than a skip, so no runner silently drops the load cases.
@@ -254,11 +266,13 @@ func resolvePiTesterDir(t *testing.T, dir string) string {
 // environment is an allow list and cannot carry a variable for the fake.
 const fakePiScript = `#!/bin/sh
 # Stands in for pi in the tests of the tester's launch wrapper (issue #662). The marker's value is recorded as it
-# is: it is not a secret, and neither is the role word the wrapper hands the env-printing refusal (issue #784).
+# is: it is not a secret, and neither is the role word the wrapper hands the env-printing refusal (issue #784), nor
+# the value of the offline switch, which names no credential either (issue #819).
 {
 	for a in "$@"; do printf 'arg=%%s\n' "$a"; done
 	printf 'marker=%%s\n' "${%s-}"
 	printf 'role=%%s\n' "${%s-}"
+	printf 'offline=%%s\n' "${%s-}"
 	printf '%s\n'
 	env | cut -d= -f1 | sort
 } > '%s'
@@ -293,6 +307,9 @@ const piRecordMarkerPrefix = "marker="
 // piTesterRoleMarker (issue #784).
 const piRecordRolePrefix = "role="
 
+// piRecordOfflinePrefix opens the line on which the fake pi records the value of piTesterOffline (issue #819).
+const piRecordOfflinePrefix = "offline="
+
 // piFile is one of the two files the env-printing refusal is made of, as a case leaves it: present with content,
 // present as a directory, or not written at all.
 type piFile struct {
@@ -303,12 +320,13 @@ type piFile struct {
 	content   string
 }
 
-// piRecord is what the fake pi saw: its argv, the value of the non-secret marker, the role the wrapper handed it and
-// the names of the variables of its environment.
+// piRecord is what the fake pi saw: its argv, the value of the non-secret marker, the role the wrapper handed it,
+// the value of the offline switch, and the names of the variables of its environment.
 type piRecord struct {
 	argv     []string
 	marker   string
 	role     string
+	offline  string
 	envNames []string
 }
 
@@ -336,6 +354,8 @@ func readPiRecord(t *testing.T, path string) piRecord {
 			record.marker = strings.TrimPrefix(line, piRecordMarkerPrefix)
 		case strings.HasPrefix(line, piRecordRolePrefix):
 			record.role = strings.TrimPrefix(line, piRecordRolePrefix)
+		case strings.HasPrefix(line, piRecordOfflinePrefix):
+			record.offline = strings.TrimPrefix(line, piRecordOfflinePrefix)
 		case strings.HasPrefix(line, "arg="):
 			record.argv = append(record.argv, strings.TrimPrefix(line, "arg="))
 		}
@@ -462,7 +482,7 @@ func piTesterSecrets() []secret {
 func writeFakePi(t *testing.T, binDir, record string) {
 	t.Helper()
 
-	script := fmt.Sprintf(fakePiScript, piTesterMarker, piTesterRoleMarker, piRecordEnvMarker, record)
+	script := fmt.Sprintf(fakePiScript, piTesterMarker, piTesterRoleMarker, piTesterOffline, piRecordEnvMarker, record)
 	writeFileMode(t, filepath.Join(binDir, "pi"), []byte(script), 0o700)
 }
 
@@ -648,6 +668,89 @@ func TestPiTesterHandsPiAnAllowListedEnvironment(t *testing.T) {
 
 	assertNoSecrets(t, "the wrapper's stdout", stdout, secrets)
 	assertNoSecrets(t, "the wrapper's stderr", stderr, secrets)
+}
+
+// TestPiTesterStartsPiOffline pins issue #819's V2 decision: the wrapper sets PI_OFFLINE=1 for pi itself, as a
+// literal beside the marker, so pi skips every tool download, its version check and its catalog refresh - and never
+// copies a pane's value through the allow list, where a parent PI_OFFLINE=0 would weaken it. The tester and the
+// reviewer need nothing of pi that the network provides, so the wrapper's own value is the only one they can get.
+//
+// Each case hands the wrapper a different parent value, since the value that reaches pi is what the decision turns on:
+// pi has to see 1 in all three, and the allow list has to name the variable nowhere, as a name there is a value the
+// parent chooses.
+func TestPiTesterStartsPiOffline(t *testing.T) {
+	t.Parallel()
+
+	if allowed := piTesterAllowedNames(t); slices.Contains(allowed, piTesterOffline) {
+		t.Errorf("%s names %s in its allow list: the wrapper hands pi the value the pane holds for every name of that list, so a parent %s=0 would turn every tool download, the version check and the catalog refresh back on - the wrapper has to set it as a literal beside the marker instead, which no parent value can weaken (issue #819)",
+			piTesterScript, piTesterOffline, piTesterOffline)
+	}
+
+	cases := []struct {
+		name   string
+		set    bool
+		parent string
+	}{
+		{name: "the parent holds PI_OFFLINE unset"},
+		{name: "the parent holds PI_OFFLINE as zero", set: true, parent: "0"},
+		{name: "the parent holds PI_OFFLINE as one", set: true, parent: "1"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			parent := "none"
+			if tc.set {
+				parent = tc.parent
+			}
+
+			root := t.TempDir()
+
+			binDir := filepath.Join(root, "bin")
+			homeDir := filepath.Join(root, "home")
+			record := filepath.Join(root, "pi-record")
+
+			for _, dir := range []string{binDir, homeDir} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatalf("create %s: %v", dir, err)
+				}
+			}
+
+			writePiTesterBin(t, binDir, record)
+			writePiTesterDeck(t, homeDir)
+
+			installed := writePiTesterInstalled(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			project := writePiTesterProject(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			env := piTesterEnv(binDir, homeDir, piTesterBasePath(t))
+			if tc.set {
+				env[piTesterOffline] = tc.parent
+			}
+
+			stdout, stderr, err := runPiTester(t, installed.script, project, piTesterArgs, env)
+			if err != nil {
+				t.Fatalf("the wrapper exited non-zero with the env-printing refusal's two files in place: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+			}
+
+			got := readPiRecord(t, record)
+
+			if !slices.Contains(got.envNames, piTesterOffline) {
+				t.Errorf("pi's environment holds no %s, although the wrapper has to set it: without it pi downloads its tools, checks its version and refreshes its catalog, which is the network use issue #819 closes beside the fd package dev/lima.yaml installs - and the tester needs nothing of pi that the network provides (issue #819)", piTesterOffline)
+			} else if got.offline != piTesterOfflineValue {
+				t.Errorf("pi's environment holds %s=%q, with the wrapper handed %s, want %q: the wrapper sets the value itself, beside the marker, so no value of the pane can turn pi's downloads, its version check or its catalog refresh back on (issue #819)",
+					piTesterOffline, got.offline, parent, piTesterOfflineValue)
+			}
+
+			assertNoSecrets(t, "the wrapper's stdout", stdout, piTesterSecrets())
+			assertNoSecrets(t, "the wrapper's stderr", stderr, piTesterSecrets())
+		})
+	}
 }
 
 // readPiNodeRecord parses what the fake node recorded: the names of the variables of each of its runs, one run per
