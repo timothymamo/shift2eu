@@ -2,9 +2,9 @@
 
 - Inventory file: `inventory.json`
 - Source: `azure`
-- Catalog: `OVHcloud` snapshot from `https://www.ovhcloud.com/en-ie/public-cloud/prices/`, retrieved 2026-11-27
-- Catalog: `Scaleway` snapshot from `https://www.scaleway.com/en/pricing/`, retrieved 2026-11-27
-- Catalog: `UpCloud` snapshot from `https://upcloud.com/pricing/`, retrieved 2026-11-27
+- Catalog: `OVHcloud` snapshot from `https://www.ovhcloud.com/en-ie/public-cloud/prices/`, retrieved 2026-12-01
+- Catalog: `Scaleway` snapshot from `https://www.scaleway.com/en/pricing/`, retrieved 2026-12-01
+- Catalog: `UpCloud` snapshot from `https://upcloud.com/pricing/`, retrieved 2026-12-01
 - Region: `OVHcloud`: `GRA` (the target's default for estimates)
 - Region: `Scaleway`: `fr-par` (the target's default for estimates)
 - Region: `UpCloud`: `de-fra1` (the target's default for estimates)
@@ -100,14 +100,14 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `catalog`
 
 - Fit: 1 direct, 0 partial, 0 none
-- Monthly estimate: €175.49 per month for 1 of 1 resource, list prices on 2026-11-27, excluding VAT and discounts
+- Monthly estimate: €175.49 per month for 1 of 1 resource, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: none in the inventory
 - Blockers: none
 
 #### `shop`
 
 - Fit: 7 direct, 1 partial, 4 none
-- Monthly estimate: €2,302.22 per month for 7 of 12 resources (storage not included in 3 estimates), list prices on 2026-11-27, excluding VAT and discounts
+- Monthly estimate: €2,302.22 per month for 7 of 12 resources (storage not included in 3 estimates), list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `EUR` €379.97 for 3 of 12 resources
 - Blockers:
   - `cdn-shop`: not classified
@@ -118,7 +118,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 ### Cost estimate
 
 - Total: €2,477.71 per month for 8 of 13 resources (storage not included in 3 estimates)
-- Estimate: list prices on 2026-11-27, excluding VAT and discounts; a fixed fee is the offering's listed fee
+- Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `GRA`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none
 - Source cost: `EUR` €379.97 for 3 of 13 resources
@@ -170,14 +170,14 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `catalog`
 
 - Fit: 0 direct, 1 partial, 0 none
-- Monthly estimate: €67.78 per month for 1 of 1 resource, list prices on 2026-11-27, excluding VAT and discounts
+- Monthly estimate: €67.78 per month for 1 of 1 resource, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: none in the inventory
 - Blockers: none
 
 #### `shop`
 
 - Fit: 6 direct, 4 partial, 2 none
-- Monthly estimate: €1,431.11 per month for 7 of 12 resources (storage not included in 3 estimates), list prices on 2026-11-27, excluding VAT and discounts
+- Monthly estimate: €1,431.11 per month for 7 of 12 resources (storage not included in 3 estimates), list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `EUR` €379.97 for 3 of 12 resources
 - Blockers:
   - `cdn-shop`: not classified
@@ -186,7 +186,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 ### Cost estimate
 
 - Total: €1,498.89 per month for 8 of 13 resources (storage not included in 3 estimates)
-- Estimate: list prices on 2026-11-27, excluding VAT and discounts; a fixed fee is the offering's listed fee
+- Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `fr-par`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none
 - Source cost: `EUR` €379.97 for 3 of 13 resources
@@ -240,14 +240,14 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `catalog`
 
 - Fit: 1 direct, 0 partial, 0 none
-- Monthly estimate: €70.77 per month for 1 of 1 resource, list prices on 2026-11-27, excluding VAT and discounts
+- Monthly estimate: €70.77 per month for 1 of 1 resource, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: none in the inventory
 - Blockers: none
 
 #### `shop`
 
 - Fit: 4 direct, 3 partial, 5 none
-- Monthly estimate: €266.05 per month for 6 of 12 resources, list prices on 2026-11-27, excluding VAT and discounts
+- Monthly estimate: €266.05 per month for 6 of 12 resources, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `EUR` €379.97 for 3 of 12 resources
 - Blockers:
   - `cdn-shop`: not classified
@@ -259,7 +259,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 ### Cost estimate
 
 - Total: €336.82 per month for 7 of 13 resources
-- Estimate: list prices on 2026-11-27, excluding VAT and discounts; a fixed fee is the offering's listed fee
+- Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `de-fra1`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none; a plan billed for at most 672 hours a month costs plan price × count × min(hours, 672) / 672
 - Source cost: `EUR` €379.97 for 3 of 13 resources

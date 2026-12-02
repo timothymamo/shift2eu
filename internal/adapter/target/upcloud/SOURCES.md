@@ -5,24 +5,26 @@ records where each fact comes from, so the snapshot can be checked and refreshed
 
 ## How it was compiled
 
-- **Retrieved on:** 2026-11-27, the date every plan and price was last read (ADR 0007, ADR 0024). The
-  plans and prices were first read on 2026-11-13 (PRD #190 milestone 5); on 2026-11-27, for PRD #552
+- **Retrieved on:** 2026-12-01, the date every plan and price was last read (ADR 0007, ADR 0024), by
+  the monthly catalog check of December 2026 (*Prices*, re-read on 2026-12-01), which changed nothing.
+  The plans and prices were first read on 2026-11-13 (PRD #190 milestone 5); on 2026-11-27, for PRD #552
   milestone 7, the maintainer saved the pricing page again, the new offerings' prices were read from it,
   and every existing price was re-read from the same copy (*Prices*, re-read). None changed, so only the
   date moved. For PRD #571 milestone 6 the OpenSearch prices were read from the maintainer's copy of
   the same page, read 2026-11-27, and every existing price was compared with it again: none changed,
-  so `retrievedOn` stays 2026-11-27. The snapshot's `retrievedOn` and `sourceURL` name the prices,
-  the facts most likely to change. The zones and capabilities were read on 2026-11-11, for PRD #77:
-  every documentation page cited below for them was fetched that day with `curl` (8.18.0), as an
-  unauthenticated HTTP GET, and answered HTTP 200. The documentation pages cited for billing rules
-  were fetched the same way on 2026-11-13, and the pages cited for *File Storage*, *File Storage
-  Encrypted*, *Managed Load Balancer*, *Managed Valkey* and *Managed Valkey Multi-node* on 2026-11-27,
-  with one page of the API reference (<https://developers.upcloud.com/1.3/17-managed-loadbalancer/>),
-  all answering HTTP 200. The pages cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node*
-  were fetched the same way on 2026-11-28 (curl 8.18.0), all answering HTTP 200. The DNS page cited
-  for the missing `network.dns` offering (*Left out on purpose*) was fetched the same way, as an
-  unauthenticated HTTP GET, on 2026-11-25 for PRD #581, and answered an automated client. No
-  UpCloud API was called, and no UpCloud account was used.
+  so `retrievedOn` stayed 2026-11-27 until 2026-12-01. The snapshot's `retrievedOn` and `sourceURL`
+  name the prices, the facts most likely to change. The zones and capabilities were read on
+  2026-11-11, for PRD #77: every documentation page cited below for them was fetched that day with
+  `curl` (8.18.0), as an unauthenticated HTTP GET, and answered HTTP 200. The documentation pages
+  cited for billing rules were fetched the same way on 2026-11-13, and the pages cited for *File
+  Storage*, *File Storage Encrypted*, *Managed Load Balancer*, *Managed Valkey* and *Managed Valkey
+  Multi-node* on 2026-11-27, with one page of the API reference
+  (<https://developers.upcloud.com/1.3/17-managed-loadbalancer/>), all answering HTTP 200. The pages
+  cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node* were fetched the same way on
+  2026-11-28 (curl 8.18.0), all answering HTTP 200. The DNS page cited for the missing `network.dns`
+  offering (*Left out on purpose*) was fetched the same way, as an unauthenticated HTTP GET, on
+  2026-11-25 for PRD #581, and answered an automated client. No UpCloud API was called, and no
+  UpCloud account was used.
 - **`sourceURL`** is UpCloud's pricing page, <https://upcloud.com/pricing/>, in its EUR edition (the page's
   currency switch reads "Currently showing prices in Euros"). Every plan and storage price comes from it
   (*Prices*). `upcloud.com` answers automated clients with HTTP 403 outside `/docs/`, so the prices were
@@ -48,7 +50,7 @@ records where each fact comes from, so the snapshot can be checked and refreshed
 ## Prices
 
 Every plan and storage price in `catalog.json` is a monthly list price in EUR, excluding VAT (ADR 0024),
-read on 2026-11-13 and re-read on 2026-11-27 (below). "The pricing page" below is
+read on 2026-11-13 and re-read on 2026-11-27 and 2026-12-01 (below). "The pricing page" below is
 <https://upcloud.com/pricing/>, read from the saved copies described above; each section names the part
 of the page (its tab or table) a price comes from. The sections of the offerings added on 2026-11-27 cite
 "saved copy of <https://upcloud.com/pricing/>, read 2026-11-27".
@@ -61,6 +63,22 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   Object Storage ("€5/mo" per 250 GB). **None changed**, so no existing amount, plan or zone changed and
   `retrievedOn` moved to 2026-11-27 alone. "Prices exclude any applicable local taxes" is still under
   the server tables.
+- **Re-read on 2026-12-01 (the monthly catalog check of December 2026).** The maintainer saved the
+  pricing page again on 2026-12-01 from a logged-out browser; the copy was read as data from a scratch
+  directory outside the repository and never committed. Every plan and price in `catalog.json` was
+  compared with its tables: the 75 Cloud Server plans (Starter, Premium and Cloud Native: cores,
+  memory, included storage, price), the 31 node plans of each Kubernetes offering and both control-plane
+  fees ("€0/mo", "€60/mo"), the 19 Standard and High Memory database plans of each MySQL and PostgreSQL
+  offering with the *High Availability* discount table (second node "-10%", third "-30%") and the
+  database storage ("MaxIOPS – €0.10/GB/mo"), the 8 and 7 Valkey plans ("1 Node" and "2 Nodes"
+  tables), the 2 and 3 OpenSearch plans, Block Storage MaxIOPS ("€0.220/GB/mo" in both columns), File
+  Storage ("€0.15 per GiB", 250 GB minimum), Managed Object Storage ("€5/mo" per 250 GB) and the Load
+  Balancer figures quoted for the reader. Each was recomputed by the rules below. The zones were
+  re-read the same day from the availability pages of every product (`curl`, HTTP 200): Block Storage,
+  Cloud Servers, File Storage, Managed Kubernetes, Managed Load Balancer, Managed MySQL, Managed
+  Object Storage, Managed OpenSearch, Managed PostgreSQL and Managed Valkey. **None changed**: no
+  amount, plan or zone differs, so only `retrievedOn` moved, to 2026-12-01. The capability pages were
+  not read again.
 
 - **VAT.** The pricing page says under every Cloud Server table and under the Kubernetes data plane that
   "Prices exclude any applicable local taxes".
