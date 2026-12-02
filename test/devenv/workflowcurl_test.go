@@ -1024,8 +1024,13 @@ func workflowJobHolds(lines []string, sites map[int]workflowCurlSite, job, loopL
 // curl deeper than a key that is no run:, a loop opener that continues on a backslash after then, after a semicolon
 // or inside backticks, a do: with a command or a comment on its line, a C-style loop, a done inside a string or a
 // trailing comment, a --retry that is no number of attempts and a --retry-max-time that is no number of seconds
-// (issue #814), and a curl outside every job. Each case must report the fault it is about, and the workflow that holds
-// every flag and fits both of its budgets must report nothing.
+// (issue #814), a loop opener after a ${#..} length, an ANSI-C string or a string the previous line opened, a loop
+// inside a bash -c string, a done written as an argument, in a heredoc body or as a case pattern, a timeout command
+// or a curl deeper than a key that is no run: (anchored or not), a run: whose command starts on its key's line with
+// a deeper continuation, a folded run:, a run: written as one YAML-quoted line, a curl in a step's flow mapping, a
+// curl command under a with: key, and a step's timeout-minutes written in quotes (issue #814), and a curl outside
+// every job. Each case must report the fault it is about, and the workflow that holds every flag and fits both of
+// its budgets must report nothing.
 func TestWorkflowCurlChecksBite(t *testing.T) {
 	t.Parallel()
 
@@ -1036,6 +1041,12 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		// inLine is a loop that opens and closes on the line it writes its command on: the command it holds runs
 		// twice, and the lines after it run once (issue #814).
 		inLine = "for a in x y; do " + curl + "; done"
+		// plainCurl is the same curl with no quote in its flags: a workflow may hold it in a value YAML writes in
+		// quotes - a one-line run: or a step's flow mapping - where a double quote inside the value would end the
+		// scalar before its time (issue #814).
+		plainCurl = `curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 100 --retry-max-time 100 -o tool https://example.com/tool`
+		// plainInline is a loop that opens and closes on the line it writes plainCurl on.
+		plainInline = "for a in x y; do " + plainCurl + "; done"
 	)
 
 	declared := []workflowCurlLoop{{workflow: "test.yml", job: "build", line: loop, repeat: 2}}
@@ -1317,11 +1328,12 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		},
 		{
 			// The opener writes its do: on the next line after a backslash: one pass is what the scan can see of
-			// the loop, so it reports it instead (issue #814).
+			// the loop, so it reports it instead (issue #814). The opener's own problem is what has to be reported:
+			// a do: reported as one on a line of its own would satisfy "one pass" without the opener being seen.
 			name:        "loop opener continued after a semicolon",
 			workflow:    workflowCurlFixture("10", "5", "for arch in amd64 arm64; \\", "  do "+curl+"; done"),
 			budgetCheck: true,
-			want:        []string{"one pass"},
+			want:        []string{"a shell loop's opener", "one pass"},
 		},
 		{
 			// A do: with a command on its line cannot be paired with its opener either, so the loop would be
@@ -1340,20 +1352,154 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		},
 		{
 			// A C-style for writes its passes in the opener itself, where the scan reads no "; do" to pair: it
-			// reports the loop rather than count one pass of it (issue #814).
+			// reports the loop rather than count one pass of it (issue #814). The opener's own problem is what has
+			// to be reported: a do: on a line of its own would satisfy "one pass" without the opener being seen.
 			name:        "C-style loop",
 			workflow:    workflowCurlFixture("10", "5", "for ((i=0; i<3; i++)); do", curl, "done"),
 			budgetCheck: true,
-			want:        []string{"one pass"},
+			want:        []string{"a shell loop's opener", "one pass"},
 		},
 		{
 			// A done inside a string closes no loop: the loop still holds the curl, whose two passes overrun the
-			// step's 5 minutes (issue #814).
+			// step's 5 minutes (issue #814). The done is written with a word after it, so a scan that finds it in
+			// the raw line - where no quote masks it - reports the step's 400 s all the same, which is what the
+			// strict command start of issue #814's done reading is for.
 			name:        "done inside a string closes no loop",
-			workflow:    workflowCurlFixture("10", "5", loop, `echo "all done"`, curl, "done"),
+			workflow:    workflowCurlFixture("10", "5", loop, `echo "all done here"`, curl, "done"),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A ${#name[@]} length writes a "#" after a "{", where the masking reads a comment's start: the rest
+			// of the line, the loop included, is dropped, so the loop is never seen and its passes go uncounted. A
+			// loop's opener has to be read off the raw line, and a loop no declaration covers reported, rather
+			// than passed over (issue #814).
+			name:        "loop opener after a parameter expansion length",
+			workflow:    workflowCurlFixture("10", "30", "n=${#arr[@]}; for a in x y; do "+curl+"; done"),
+			budgetCheck: true,
+			want:        []string{"declares no repeat"},
+		},
+		{
+			// A $'..\'..' string hides the loop from the masking the same way, through a quote the shell reads
+			// the backslash in and the scan does not (issue #814).
+			name:        "loop opener after an ANSI-C quoted string",
+			workflow:    workflowCurlFixture("10", "30", `x=$'a\'b'; for a in x y; do `+curl+`; done`),
+			budgetCheck: true,
+			want:        []string{"declares no repeat"},
+		},
+		{
+			// A double-quoted string the previous line opens and this one closes is no string to a line read
+			// alone: the masking swallows the loop this line opens, so its passes go uncounted. The loop's opener
+			// has to be read off the raw line (issue #814).
+			name:        "loop opener after a string opened on the previous line",
+			workflow:    workflowCurlFixture("10", "30", `echo "a \`, `b" ; for a in x y; do`, curl, "done"),
+			budgetCheck: true,
+			want:        []string{"declares no repeat"},
+		},
+		{
+			// A loop inside a bash -c string runs the curl it holds once per pass, and no declaration covers it:
+			// a scan that believes the quotes counts one pass and reports nothing, so the opener is read off the
+			// raw line and the loop it opens reported as one no repeat is declared for (issue #814).
+			name:        "loop inside a bash -c string",
+			workflow:    workflowCurlFixture("10", "30", `bash -c "for a in amd64 arm64; do `+curl+`; done"`),
+			budgetCheck: true,
+			want:        []string{"declares no repeat"},
+		},
+		{
+			// A done after a plain argument closes no loop: "echo done" runs the loop's body, it does not end
+			// the loop, so the loop still holds the curl after it, and its two passes overrun the step's 5 minutes
+			// (issue #814).
+			name:        "done as an argument closes no loop",
+			workflow:    workflowCurlFixture("15", "5", loop, "echo done", curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A heredoc body is data: the done on a line of it closes nothing, so the loop still holds the curl
+			// after the heredoc, and its two passes overrun the step's 5 minutes (issue #814).
+			name:        "done in a heredoc body closes no loop",
+			workflow:    workflowCurlFixture("15", "5", loop, "cat <<EOF", "done", "EOF", curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// Inside case ... esac a "done)" is a pattern, not a loop's close: the loop still holds the curl
+			// after the esac, and its two passes overrun the step's 5 minutes (issue #814).
+			name:        "done as a case pattern closes no loop",
+			workflow:    workflowCurlFixture("15", "5", loop, "case $a in", "done) echo x ;;", "esac", curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A timeout command deeper than a key that is not run: runs in no script these checks know, so they
+			// report it as one they cannot place instead of passing over it (issue #814).
+			name:        "timeout command deeper than a key that is no run",
+			workflow:    workflowCurlStepFixture("10", "5", []string{"working-directory: |"}, []string{"timeout 10m tool"}),
+			budgetCheck: true,
+			want:        []string{"cannot place", "timeout command"},
+		},
+		{
+			// The same under a key whose value an anchor precedes: the anchor is no part of the value, so the
+			// block it opens is the same one (issue #814).
+			name:        "curl deeper than an anchored key that is no run",
+			workflow:    workflowCurlStepFixture("10", "5", []string{"working-directory: &w |"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{"cannot place", "working-directory"},
+		},
+		{
+			// A run: whose command starts on its own line folds the deeper lines into that one shell line, so the
+			// longer --max-time written under it is no second line of the script and cannot be placed or counted
+			// (issue #814).
+			name:        "run command on its key's line with a deeper continuation",
+			workflow:    workflowCurlStepFixture("10", "5", []string{"run: " + curl + " --max-time 10"}, []string{"--max-time 900"}),
+			budgetCheck: true,
+			want:        []string{"cannot place"},
+		},
+		{
+			// A folded run: value joins its deeper lines into one shell line too, so the curl under it is no line
+			// of a script these checks read (issue #814).
+			name:        "run folded with a curl on a deeper line",
+			workflow:    workflowCurlStepFixture("10", "5", []string{"run: >"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{"cannot place"},
+		},
+		{
+			// A run: written as one YAML-quoted line is a script like any other: with its one pair of surrounding
+			// quotes stripped, the loop it writes is the declared one, and its two passes overrun the step's 5
+			// minutes (issue #814).
+			name:        "run as a YAML-quoted one-line script",
+			workflow:    workflowCurlStepFixture("15", "5", []string{`run: "` + plainInline + `"`}, nil),
+			loops:       []workflowCurlLoop{{workflow: "test.yml", job: "build", line: plainInline, repeat: 2}},
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A step written as a flow mapping holds its curl on the step's own line, which is no line of a run:
+			// script: the checks report it as one they cannot place rather than passing over it (issue #814).
+			name:        "curl in a flow-mapping step",
+			workflow:    workflowCurlFlowStepFixture(`{ name: Get, run: "` + plainCurl + `" }`),
+			budgetCheck: true,
+			want:        []string{"cannot place"},
+		},
+		{
+			// A with: input that writes a curl command may be run as shell by the action it is handed to, so a
+			// curl under a with: key is reported rather than skipped (issue #814).
+			name:        "curl command under a with key",
+			workflow:    workflowCurlKeyedFixture("10", "5", "with", []string{"command: " + plainInline}, "echo ok"),
+			budgetCheck: true,
+			want:        []string{"cannot place"},
+		},
+		{
+			// A step's timeout-minutes written in quotes is the same key: the step's 3 minutes are read, and its
+			// curl's 200 s overrun them (issue #814).
+			name:        "quoted timeout-minutes is read",
+			workflow:    workflowCurlStepFixture("10", "", []string{`"timeout-minutes": 3`, "run: |"}, []string{curl}),
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "200", "180"},
 		},
 		{
 			// The same for a done in a trailing comment (issue #814).
@@ -1528,6 +1674,13 @@ func workflowCurlStepFixture(jobMinutes, stepMinutes string, keys, script []stri
 	}
 
 	return fixture.String()
+}
+
+// workflowCurlFlowStepFixture builds a workflow of one job (15 minutes) whose one step is the flow mapping a
+// workflow may write a step as, on one line: "{ name: Get, run: \"curl ...\" }". A curl written there sits on
+// the step's own line, which is no line of a run: script, and the job's budget counts nothing of it (issue #814).
+func workflowCurlFlowStepFixture(step string) string {
+	return "jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - " + step + "\n"
 }
 
 // workflowCurlTwoStepFixture builds a workflow of one job (10 minutes) and two steps of 5 minutes each: the
