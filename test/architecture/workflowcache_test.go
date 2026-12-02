@@ -24,9 +24,10 @@ func usesTheActionsCache(action string) bool {
 const codeqlInitAction = "github/codeql-action/init"
 
 // TestUsesTheActionsCache pins the reader's rule for the cache action, which no workflow on the tree draws
-// today: the action itself, at any ref and in any case, and its restore and save subactions are the one
-// action, and no other repository is. Without it the rule of TestEveryWorkflowTurnsTheGoCacheOff would pass
-// on a reader that recognised no action at all.
+// today: the action itself and its restore and save subactions are the one action, and no other repository
+// is. The ref is already cut and the case folded when the rule sees an action (actionName), so the reader
+// catches `Actions/Cache@<ref>` alike. Without this table the rule of TestEveryWorkflowTurnsTheGoCacheOff
+// would pass on a reader that recognised no action at all.
 func TestUsesTheActionsCache(t *testing.T) {
 	t.Parallel()
 
