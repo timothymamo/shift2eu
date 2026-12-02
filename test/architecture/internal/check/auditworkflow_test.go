@@ -5178,49 +5178,58 @@ func TestAuditWorkflowRefusesEveryToolsDirWriteOutsideTheAllowList(t *testing.T)
 	}
 }
 
-// auditModelUploadBlock is the model job's upload step, whole: its dash through its last input line, as the
-// accepted shape writes it.
-const auditModelUploadBlock = "      - name: Upload the model's ciphertext\n" +
+// auditModelRecordStep is the model job's step before the session that records the digests of the code
+// the upload action runs, and auditModelVerifyStep the step directly before the upload that re-reads them
+// (issue #813, item 10).
+const (
+	auditModelRecordStep = "Record the upload action's digests"
+	auditModelVerifyStep = "Verify the upload action's digests"
+)
+
+// auditModelRecordBlock is the record step, whole: its dash through its last line, as the accepted shape
+// writes it. The step digests the runner's own unpacked copy of the upload action and the node binary that
+// runs it, and installs the manifest root-owned with mode 0444 under /srv/audit, which the session cannot
+// write either.
+const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
+	"        timeout-minutes: 5\n" +
+	"        run: |\n" +
+	"          set -euo pipefail\n" +
+	"          manifest=\"${RUNNER_TEMP}/actions.sha256\"\n" +
+	"          {\n" +
+	"            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
+	"            find /home/runner/actions-runner/externals -path '*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
+	"          } > \"${manifest}\"\n" +
+	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
+	"          rm -f \"${manifest}\"\n"
+
+// auditModelVerifyBlock is the verify step, whole: it runs the root-only PATH's /usr/bin/sha256sum --check
+// --strict against the manifest the record step installed, and names runbook step 10 when a digest
+// differs, so the run fails before the action's code runs at all.
+const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
 	"          PATH: /usr/sbin:/usr/bin:/sbin:/bin\n" +
-	"        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n" +
-	"        with:\n" +
-	"          name: model-result\n" +
-	"          path: ${{ runner.temp }}/model-result.age\n" +
-	"          retention-days: 1\n" +
-	"          if-no-files-found: error\n"
+	"        run: |\n" +
+	"          set -euo pipefail\n" +
+	"          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
+	"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
 
-// auditUploadJob is the job the accepted shape's upload step moves into: it needs the model job, so it runs
-// after the model step and no action runs in the job the model session ran in (issue #813, item 10).
-const auditUploadJob = "  upload:\n" +
-	"    name: Upload\n" +
-	"    needs: model\n" +
-	"    runs-on: ubuntu-24.04\n" +
-	"    timeout-minutes: 10\n" +
-	"    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}\n" +
-	"    environment: security-audit\n" +
-	"    permissions:\n" +
-	"      actions: write\n" +
-	"    steps:\n" +
-	"      - name: Upload the model's ciphertext\n" +
-	"        timeout-minutes: 5\n" +
-	"        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n" +
-	"        with:\n" +
-	"          name: model-result\n" +
-	"          path: ${{ runner.temp }}/model-result.age\n" +
-	"          retention-days: 1\n" +
-	"          if-no-files-found: error\n"
+// auditModelUploadTail is the last lines of the model job's upload step, its inputs: a step pasted after
+// them is a step after the upload, which is the job's last (issue #813, item 10).
+const auditModelUploadTail = "          name: model-result\n          path: ${{ runner.temp }}/model-result.age\n          retention-days: 1\n          if-no-files-found: error\n"
 
-// auditPublishHead is the publish job's head, whose needs: names the job before it.
-const auditPublishHead = "  publish:\n    name: Publish\n    needs: model\n"
-
-// TestAuditWorkflowRefusesAnActionAfterTheModelStep pins issue #813's item 10: the model job runs no action
-// after the model step, so no action's code - unpacked under the runner's _actions/ directory, which the
-// session's writes could have replaced - runs there by PATH lookup, with the run's ACTIONS_RUNTIME_TOKEN.
-// An action step added after the model step is refused, and the upload step the accepted shape carries after
-// it is no step of that job either: it moves into a job of its own that needs the model job, which the check
-// reads as a job like the other three.
+// TestAuditWorkflowRefusesAnActionAfterTheModelStep pins issue #813's item 10 in the shape the maintainer
+// took: the model job keeps one action, the artifact upload, because a job of its own runs on a fresh
+// runner and cannot read this job's $RUNNER_TEMP. That one action's code is what the session's writes could
+// have replaced, and its post: step runs by PATH lookup with the run's ACTIONS_RUNTIME_TOKEN, so the job
+// runs it last, and only after the step that re-reads the digests the step before the session recorded
+// root-owned and read-only under /srv/audit. Each case is one way of losing that: an action step anywhere
+// else in the job, an upload with no verify step before it, a step after the upload, a verify step that is
+// not directly before the upload, a manifest recorded once sudo is gone or outside /srv/audit or not
+// root-owned with mode 0444, and a verify step that is not the root-only PATH's /usr/bin/sha256sum --check
+// --strict.
 func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Parallel()
 
@@ -5233,17 +5242,20 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		return mutate(t, acceptedWorkflow, auditModelResultHead, step+auditModelResultHead)
 	}
 
-	// moved is the accepted workflow with the model job's upload step taken out and placed in a job of its
-	// own that needs the model job, the publish job needing that one. A fixture that no longer holds the
-	// step in the model job is already the shape the rule asks for, and is read as it is. Whatever frame the
-	// job is given, the model job holds no action any more, so no message may be one about its steps: the
-	// closed list would name the step it no longer holds.
-	moved := acceptedWorkflow
-
-	if strings.Contains(acceptedWorkflow, auditModelUploadBlock) {
-		moved = mutate(t, acceptedWorkflow, auditModelUploadBlock, "")
-		moved = mutate(t, moved, auditPublishHead, auditUploadJob+"  publish:\n    name: Publish\n    needs: upload\n")
+	// moved is the accepted workflow with step taken out of its place and put back before head. Each
+	// mutation fails the test when its anchor is missing from the fixture, so a case whose step the fixture
+	// no longer holds is loud rather than silently read as the accepted shape.
+	moved := func(head, step string) string {
+		return mutate(t, mutate(t, acceptedWorkflow, step, ""), head, step+head)
 	}
+
+	t.Run("the accepted shape runs the upload last, after the verify step", func(t *testing.T) {
+		t.Parallel()
+
+		if got := check.AuditWorkflow([]byte(acceptedWorkflow)); len(got) != 0 {
+			t.Fatalf("AuditWorkflow(%s) = %q, want no message: the fixture is the accepted shape, and the model job's one action is the upload, its last step, directly after the step that re-reads the digests the record step installed (issue #813, item 10)", auditWorkflowFixture, got)
+		}
+	})
 
 	t.Run("an action step after the model step is refused", func(t *testing.T) {
 		t.Parallel()
@@ -5254,13 +5266,93 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 			"an action step between the model step and the encrypt step")
 	})
 
-	t.Run("the upload moved into a job of its own is accepted", func(t *testing.T) {
+	t.Run("an upload with no verify step before it is refused", func(t *testing.T) {
 		t.Parallel()
 
-		for _, message := range check.AuditWorkflow([]byte(moved)) {
-			if strings.Contains(message, "jobs: model") {
-				t.Errorf("AuditWorkflow() = %q, want no message about the model job: the job runs no action after the model step, since its upload step moved into the upload job that needs it, so the model job's closed list holds no upload step (issue #813, item 10)", message)
-			}
-		}
+		doc := mutate(t, acceptedWorkflow, auditModelVerifyBlock, "")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{auditModelVerifyStep},
+			"the model job without the step that re-reads the upload action's digests")
+	})
+
+	t.Run("a step after the upload is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, mutate(t, acceptedWorkflow, auditModelVerifyBlock, ""),
+			auditModelUploadTail, auditModelUploadTail+auditModelVerifyBlock)
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{`after "Upload the model's ciphertext"`},
+			"a step after the upload, which is the model job's last")
+	})
+
+	t.Run("a verify step not directly before the upload is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := moved(auditModelResultHead, auditModelVerifyBlock)
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{`after "` + auditModelVerifyStep + `"`},
+			"the verify step before the encrypt step, with the upload two steps further on")
+	})
+
+	t.Run("a manifest step after the sudo removal is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := moved("      - name: Run the audit in Claude Code's sandbox\n", auditModelRecordBlock)
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{`after "Stop Docker and remove the runner user's sudo rule"`},
+			"the record step after the step that removes the runner user's sudo rule, where sudo no longer works")
+	})
+
+	t.Run("a manifest written outside /srv/audit is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow,
+			"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
+			"          sudo install -o root -g root -m 0444 \"${manifest}\" \"${RUNNER_TEMP}/actions.sha256\"\n")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.sha256"},
+			"the manifest installed in the runner user's $RUNNER_TEMP, where the session can rewrite it")
+	})
+
+	t.Run("a manifest not root-owned with mode 0444 is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow,
+			"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n",
+			"          sudo install -o \"$(id -u)\" -g \"$(id -g)\" -m 0644 \"${manifest}\" /srv/audit/actions.sha256\n")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"0444"},
+			"the manifest installed writable by the runner's user, whom the model session runs as")
+	})
+
+	t.Run("a verify step without the root-only PATH is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow,
+			"      - name: "+auditModelVerifyStep+"\n        timeout-minutes: 5\n        env:\n          PATH: /usr/sbin:/usr/bin:/sbin:/bin\n",
+			"      - name: "+auditModelVerifyStep+"\n        timeout-minutes: 5\n")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{auditModelPath},
+			"the verify step with the image's own PATH, whose directories the runner's user can write")
+	})
+
+	t.Run("a verify step whose sha256sum is resolved through PATH is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, "if ! /usr/bin/sha256sum --check", "if ! sha256sum --check")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/sha256sum"},
+			"the verify step's sha256sum by the bare word the shell resolves through PATH")
+	})
+
+	t.Run("a verify step without --strict is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow,
+			"/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256",
+			"/usr/bin/sha256sum --check /srv/audit/actions.sha256")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"--strict"},
+			"the verify step's check without --strict, which passes on a manifest line it cannot read")
 	})
 }

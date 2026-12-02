@@ -1383,6 +1383,23 @@ jobs:
           sudo install -d -o root -g root -m 0755 /srv/audit/checkout
           sudo cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
           sudo chmod -R a-w /srv/audit/checkout
+      # While sudo still works, and before the model session runs: the digests of
+      # the code the upload will run - the runner's own unpacked copy of the
+      # action, under _actions/, and the node binary that runs it - in a
+      # root-owned, read-only file the session cannot rewrite. The step before the
+      # upload re-reads them, so a tree the session changed fails the run before
+      # the action's code runs (issue #813, item 10).
+      - name: Record the upload action's digests
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          manifest="${RUNNER_TEMP}/actions.sha256"
+          {
+            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum
+            find /home/runner/actions-runner/externals -path '*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum
+          } > "${manifest}"
+          sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
+          rm -f "${manifest}"
       # Model-free, while sudo still works and before the sandbox preflight: no Docker daemon, no stale
       # socket file and no sudo rule for the runner's user. Each command records its own failure, so the
       # step can name the cause instead of ending on set -e's own line.
@@ -1444,6 +1461,20 @@ jobs:
         run: |
           set -euo pipefail
           /srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"
+      # The one action the job keeps runs only if its code, and the node that runs
+      # it, are the code and the node the step before the session recorded: a
+      # mismatch in either names runbook step 10 and fails the step (issue #813,
+      # item 10). The root-only PATH keeps the check on /usr/bin's sha256sum.
+      - name: Verify the upload action's digests
+        timeout-minutes: 5
+        env:
+          PATH: /usr/sbin:/usr/bin:/sbin:/bin
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+            echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
+            exit 1
+          fi
       - name: Upload the model's ciphertext
         timeout-minutes: 5
         env:
