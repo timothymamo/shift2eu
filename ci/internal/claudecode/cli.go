@@ -837,7 +837,8 @@ func (s *resultStream) Write(p []byte) (int, error) {
 
 // take adds part of a line, up to the cap.
 func (s *resultStream) take(part []byte) {
-	if room := maxCLIStdout - len(s.line); len(part) > room {
+	if overCap(len(s.line) + len(part)) {
+		room := maxCLIStdout - len(s.line)
 		s.overLine = true
 		part = part[:max(room, 0)]
 	}
@@ -845,19 +846,12 @@ func (s *resultStream) take(part []byte) {
 	s.line = append(s.line, part...)
 }
 
-// endLine reads the line taken so far and starts the next.
+// endLine reads the line taken so far and starts the next. The mode check
+// reads it through ModeCheck.read, as ModeCheck.Stream does, so the launcher
+// and the audit's judgement cut the same lines (issue #813, item 4).
 func (s *resultStream) endLine() {
-	if s.mode != nil {
-		var refused bool
-		if s.overLine {
-			refused = s.mode.Cut()
-		} else {
-			refused = s.mode.Line(s.line)
-		}
-
-		if refused && s.stop != nil {
-			s.stop()
-		}
+	if s.mode != nil && s.mode.read(s.line, s.overLine) && s.stop != nil {
+		s.stop()
 	}
 
 	switch {

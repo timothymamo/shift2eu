@@ -132,12 +132,17 @@ func TestGoCacheGaps(t *testing.T) {
 			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
 		},
 		{
+			// The lint action's input is read for the exact word too: skip-cache: True skips its
+			// cache at the runner, but the check reads only true as the cache off, erring on the
+			// safe side as for setup-go's False.
 			name: "a golangci-lint step with skip-cache: True",
 			workflow: "jobs:\n  lint:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
 				"        with:\n          version: v0.0.0\n          skip-cache: True\n",
 			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
 		},
 		{
+			// A trailing comment is no part of the scalar: the value is still false, as release.yml
+			// and site-check.yml write it, so the step's cache is off and the step is no gap.
 			name: "a setup-go step with cache: false and a trailing comment",
 			workflow: "jobs:\n  goreleaser:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
 				"        with:\n          go-version-file: go.mod\n          cache: false # see the comment on the goreleaser job\n",
@@ -536,14 +541,54 @@ func TestWorkflowMentions(t *testing.T) {
 			steps:    1,
 		},
 		{
-			// A comment that names the action is a mention and no step: the two differ, and the backstop
-			// fails on the difference, its message naming the comment as the cause.
 			name: "a comment naming the action beside one step",
 			workflow: "jobs:\n  test:\n    steps:\n      # actions/setup-go" + pin + " sets Go up, and this step's cache is off\n" +
 				"      - uses: " + goSetupAction + pin + "\n",
 			action: goSetupAction,
 			want:   2,
 			steps:  1,
+		},
+		// The cache action's own rows, which TestActionsCacheSteps holds for the reader: the count sees the
+		// action itself and its restore and save subactions, in any case, and nothing of a repository that
+		// only starts like it. A mention in a comment or in a script's own line is a mention and no step, so
+		// the two differ and the backstop fails on the difference (issue #813, item 14).
+		{
+			name:     "a cache step the reader reads",
+			workflow: "jobs:\n  test:\n    steps:\n      - name: Cache\n        uses: " + cacheAction + pin + "\n",
+			action:   cacheAction,
+			want:     1,
+			steps:    1,
+		},
+		{
+			name:     "a cache subaction",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: " + cacheAction + "/save" + pin + "\n",
+			action:   cacheAction + "/save",
+			want:     1,
+			steps:    1,
+		},
+		{
+			name:     "a cache step in another case",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Cache" + pin + "\n",
+			action:   cacheAction,
+			want:     1,
+			steps:    1,
+		},
+		{
+			name:     "a repository that only starts like the cache's",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: " + cacheAction + "x" + pin + "\n",
+			action:   cacheAction,
+		},
+		{
+			name:     "a comment that names the cache action",
+			workflow: "jobs:\n  test:\n    steps:\n      # " + cacheAction + pin + " is not used here\n      - name: Build\n        run: |\n          go build ./...\n",
+			action:   cacheAction,
+			want:     1,
+		},
+		{
+			name:     "a script line that names the cache action",
+			workflow: "jobs:\n  test:\n    steps:\n      - name: Build\n        run: |\n          grep -rn 'uses: " + cacheAction + "@' .github/workflows || true\n",
+			action:   cacheAction,
+			want:     1,
 		},
 	}
 
@@ -559,6 +604,13 @@ func TestWorkflowMentions(t *testing.T) {
 				t.Errorf("stepsUsing() read %d %s steps, want %d: the backstop compares the two counts, so they differ on this row and the check fails on it\n%q", got, tc.action, tc.steps, tc.workflow)
 			}
 		})
+	}
+
+	// The cache action's restore and save subactions are the same action's code, so a workflow that names one
+	// names the action: the count reads the repository followed by a slash alike, which is what the item 14
+	// backstop compares its own reader's steps against (issue #813, item 14).
+	if got := mentions([]byte("jobs:\n  test:\n    steps:\n      - uses: "+cacheAction+"/restore"+pin+"\n"), cacheAction); got != 1 {
+		t.Errorf("mentions() counted %d %s mentions of a workflow whose one step uses %s/restore, want 1: the backstop compares its count with the steps whose action is the cache action or one of its subactions, so a subaction it does not count makes the check fail on a workflow that uses the action alone", got, cacheAction, cacheAction)
 	}
 }
 
@@ -644,11 +696,15 @@ func stepsUsing(workflow []byte, action string) []workflowStep {
 }
 
 // mentions returns how many times a workflow names the action's repository, case folded as GitHub resolves
-// it and a comment's mention counted too: the count each cache backstop compares the steps its reader
-// recognised against, so that no step written in another case is one the count misses and a mention that
-// is no step fails the check.
+// it and a comment's mention counted too: the repository followed by its ref's @ or by one of its
+// subactions' slash, since actions/cache/restore is the cache action's code and a repository that only
+// starts like it, actions/cachex, names neither. It is the count each cache backstop compares the steps its
+// reader recognised against, so that no step written in another case is one the count misses and a mention
+// that is no step fails the check.
 func mentions(src []byte, action string) int {
-	return strings.Count(strings.ToLower(string(src)), action+"@")
+	text := strings.ToLower(string(src))
+
+	return strings.Count(text, action+"@") + strings.Count(text, action+"/")
 }
 
 // workflowStep is one step of a workflow as the cache check reads it.

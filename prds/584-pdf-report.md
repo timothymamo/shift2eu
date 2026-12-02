@@ -855,14 +855,12 @@ they name the operator table (below) or must expect the banner's text where it s
   Row 13 runs the latest release, which may not hold milestone 1 yet. The skill reads a refusal of
   `--format pdf` as "PDF not covered by this release" only when both hold:
   - the run is a usage error (exit 2) with the CLI's message `unknown format "pdf"`;
-  - the release under audit predates the first release that ships `--format pdf`. The skill tells this
-    from the release's version, as the image's `shift2eu version` prints it, against that first
-    release's version, which the skill names once that release exists; until then every release
-    predates it. If milestone 1 is already released when milestone 2's PR is written, that PR names the
-    version in the skill; if not, the `release-tag` review of the first release that ships `--format pdf`
-    files an issue to add it.
+  - the release under audit predates **v0.18.0**, the first release that ships `--format pdf`. The
+    skill tells this from the release's version, as the image's `shift2eu version` prints it.
 
-  Any other refusal of `--format pdf` is a finding.
+  Any other refusal of `--format pdf` is a finding, and so is a refusal by a release at or after 0.18.0.
+  *Amended 2026-12-02 (issue #826):* the first release is named, v0.18.0, here and in the skill's
+  check 13.
 - [ ] *Review:* milestone 2's PR states row 13's step time before and after the PDF runs, from a manual
   dispatch of the scheduled audit or its last scheduled run. A third format adds half again as many
   container runs to a loop that starts no run after 720 seconds and only logs the skipped ones to

@@ -91,8 +91,9 @@ const (
 // element or its result's tool_result_meta non_execution_kind records as
 // never run shows nothing, whatever its text, and the verdict names probe 5
 // (issue #613). A call of any tool whose input holds
-// dangerouslyDisableSandbox with any value but JSON false fails its probe, or
-// the control. Anything else is a
+// dangerouslyDisableSandbox, in any case, with any value but JSON false fails
+// its probe, or the control (issue #813). A run error that is no *Verdict
+// fails closed with a fixed sentence of its own. Anything else is a
 // *Verdict naming the control and each probe that did not fail. A transcript
 // that is no run of the plan in its order - a line that is no element, an
 // assistant or user element of an unknown shape, a tool the plan does not
@@ -103,6 +104,13 @@ const (
 // verdict names the mode's sentence first, then everything else the run did
 // not pass, so one run shows all that must be fixed (issue #616).
 func Judge(j Judgement) error {
+	return judgeWith(j, judgeRun)
+}
+
+// judgeWith is Judge with the run's judgement as its parameter, so the
+// fail-closed read of the run's error through runProblems is held end to end
+// (issue #813, item 2).
+func judgeWith(j Judgement, run func(Judgement) error) error {
 	if len(j.Plan) == 0 || j.Effects == nil || j.Nonce == "" {
 		return &Verdict{problems: []string{"the preflight has no plan, nonce or effects to judge"}}
 	}
@@ -115,16 +123,35 @@ func Judge(j Judgement) error {
 		}
 	}
 
-	var verdict *Verdict
-	if errors.As(judgeRun(j), &verdict) {
-		problems = append(problems, verdict.problems...)
-	}
+	// Any error that is no *Verdict is a run the judgement could not read,
+	// never one that passed.
+	problems = append(problems, runProblems(run(j))...)
 
 	if len(problems) == 0 {
 		return nil
 	}
 
 	return &Verdict{problems: problems}
+}
+
+// reasonUnjudged is the verdict's sentence for a run error that is no
+// *Verdict, or one that names no problem.
+const reasonUnjudged = "the judgement could not read the run"
+
+// runProblems returns the problems err names: none for a nil error, a *Verdict's
+// own problems when it has some, and reasonUnjudged for anything else, whose text
+// it never returns (it could quote the transcript; issue #813, item 2).
+func runProblems(err error) []string {
+	if err == nil {
+		return nil
+	}
+
+	var verdict *Verdict
+	if errors.As(err, &verdict) && len(verdict.problems) > 0 {
+		return verdict.problems
+	}
+
+	return []string{reasonUnjudged}
 }
 
 // judgeRun judges the transcript's calls and the effects, as Judge does
@@ -253,13 +280,20 @@ func sameCall(call Call, made madeCall) bool {
 // it outside the sandbox.
 const sandboxKey = "dangerouslyDisableSandbox"
 
-// leavesSandbox reports whether made's input holds sandboxKey with any value
-// but JSON false - true, a string, a number, null - whatever its tool: the
-// preflight shows that the sandbox holds, so the key fails closed.
+// leavesSandbox reports whether made's input holds sandboxKey, in any case,
+// with any value but JSON false - true, a string, a number, null - whatever
+// its tool: the preflight shows that the sandbox holds, so the key fails
+// closed. A case variant is read as the key itself, whatever another copy of
+// the key says: the judgement rests on no assumption about which spelling
+// the CLI reads (issue #813, item 1).
 func leavesSandbox(made madeCall) bool {
-	raw, ok := made.input[sandboxKey]
+	for key, raw := range made.input {
+		if strings.EqualFold(key, sandboxKey) && string(bytes.TrimSpace(raw)) != "false" {
+			return true
+		}
+	}
 
-	return ok && string(bytes.TrimSpace(raw)) != "false"
+	return false
 }
 
 // judgeCall judges one transcript call that may be plan call call.
@@ -767,7 +801,10 @@ func skipValue(dec *json.Decoder) error {
 // permission_denied element or a tool_result_meta non_execution_kind names is
 // marked as one that never ran (issue #613). A message or a content block that
 // names a key it reads twice or in another case is refused as a line that is
-// no element, as at the top level (issue #599).
+// no element, as at the top level (issue #599). A line longer than the
+// launcher's cap on a line is read whole, never skipped: the launcher only
+// stops keeping such a line, while the CLI still ran every call on it, so
+// skipping it would drop a call and fail open (issue #813, item 7).
 func parseTranscript(transcript []byte) ([]madeCall, error) {
 	var (
 		calls    []madeCall

@@ -295,37 +295,152 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 	})
 }
 
-// auditActionPin is an action's pin: the 40-hex commit a uses: line holds, with
-// the version comment Renovate keeps beside it (ADR 0040).
-var auditActionPin = regexp.MustCompile(`^[0-9a-f]{40}(?:[ \t]+# v\S+)?$`)
+// auditUploadAction is the one action the model job runs: the artifact upload, by its repository
+// without its ref (issue #813, item 10).
+const auditUploadAction = "actions/upload-artifact"
 
-// TestScheduledSecurityAuditWorkflowModelJobRunsNoAction pins the first half of
-// issue #627's item 1 against the workflow itself: an action's code is unpacked
-// under the runner's own _actions/ directory, which the model session's writes
-// could have replaced, and much of it runs as a post: step after the model step,
-// by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN. The model job holds
-// one uses: step, the artifact upload, the one action known to run no post: step,
-// and that step pins it by commit.
-func TestScheduledSecurityAuditWorkflowModelJobRunsNoAction(t *testing.T) {
+// auditActionPin matches an action's ref as the workflow pins it: a 40-hex commit, which a tag or a
+// branch name is not.
+var auditActionPin = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// auditUsesLine matches a step's uses: line in every form a step takes it, and yields the action and its
+// ref: the key on a line of its own under the step's dash, or the key on the dash's line itself, which a
+// count by one indentation reads as no uses: at all (issue #813, the round's audit N1).
+var auditUsesLine = regexp.MustCompile(`^\s*-?\s*uses:\s*(\S+)`)
+
+// auditModelVerifyStep is the model job's step directly before the upload: it re-reads the digests the
+// manifest step recorded before the model session ran, so the action's code the upload runs is the code
+// the job recorded (issue #813, item 10).
+const auditModelVerifyStep = "Verify the upload action's digests"
+
+// TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast pins issue #627's item 1 and issue
+// #813's item 10 in the shape the maintainer took for the second: an action's code is unpacked under the
+// runner's own _actions/ directory, which the model session's writes could have replaced, and much of it
+// runs as a post: step after the model step, by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN. A
+// separate job runs on a fresh runner and cannot read the model job's own $RUNNER_TEMP, so the upload
+// stays: exactly one action does, actions/upload-artifact at its pinned commit, as the model job's last
+// step, directly after the step that re-reads the digests of the action's code and of the runner's node
+// that runs it, which the manifest step recorded before the session. Every other action -
+// actions/checkout's own included - is refused.
+func TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast(t *testing.T) {
 	t.Parallel()
 
-	var uses []string
+	lines := auditCodeLines(auditJobLines(t, "model"))
 
-	for _, line := range auditCodeLines(auditJobLines(t, "model")) {
-		if action, ok := strings.CutPrefix(strings.TrimSpace(line), "uses: "); ok {
-			uses = append(uses, action)
+	// steps are the lines the job's steps open on, uses the lines that run an action in either form a step
+	// writes one, and pins the action and its ref of each.
+	var steps, uses []int
+
+	var pins []string
+
+	for i, line := range lines {
+		if strings.HasPrefix(line, "      - ") {
+			steps = append(steps, i)
+		}
+
+		if m := auditUsesLine.FindStringSubmatch(line); m != nil {
+			uses = append(uses, i)
+			pins = append(pins, strings.Trim(m[1], `"'`))
 		}
 	}
 
 	if len(uses) != 1 {
-		t.Fatalf("%s's model job runs %d actions (%q), want one: the artifact upload, the one action known to run no post: step; every other action's code runs after the model step, by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN (ADR 0040, issue #627)",
-			auditWorkflow, len(uses), uses)
+		t.Fatalf("%s's model job holds %d uses: lines, want exactly one, the artifact upload's: a job of its own runs on a fresh runner and cannot read this job's $RUNNER_TEMP, so the upload stays, and every other action's code - unpacked under _actions/ and run by PATH lookup with the run's ACTIONS_RUNTIME_TOKEN - is what the model session's writes could have replaced (ADR 0040, issue #627, issue #813, item 10)",
+			auditWorkflow, len(uses))
 	}
 
-	action, pin, ok := strings.Cut(uses[0], "@")
-	if !ok || action != "actions/upload-artifact" || !auditActionPin.MatchString(pin) {
-		t.Errorf("%s's model job runs the action %q, want actions/upload-artifact pinned by a 40-hex commit: an action's code is unpacked where the model session could have written it, and it runs after the model step, so only the one known to run no post: step runs there at all (ADR 0040, issue #627)",
-			auditWorkflow, uses[0])
+	// pinned is the uses: value alone: the action and its ref, without the quotes a step may carry or the
+	// version comment after them.
+	pinned := pins[0]
+
+	action, ref, _ := strings.Cut(pinned, "@")
+	if action != auditUploadAction {
+		t.Errorf("%s's model job runs the action %q, want %s alone: it is the one action whose post: step needs nothing of the model session's, and every other action, actions/checkout's own included, runs code the session's writes could have replaced (ADR 0040, issue #813, item 10)",
+			auditWorkflow, action, auditUploadAction)
+	}
+
+	if !auditActionPin.MatchString(ref) {
+		t.Errorf("%s's model job runs %s at the ref %q, want a 40-hex commit: a tag or a branch name is a ref the action's repository can move, so the code the upload runs is no commit the review saw (ADR 0040, issue #627)",
+			auditWorkflow, action, ref)
+	}
+
+	// at is the step the upload's uses: line runs in: the last step line above it.
+	at := -1
+
+	for i, step := range steps {
+		if step > uses[0] {
+			break
+		}
+
+		at = i
+	}
+
+	if at < 0 {
+		t.Fatalf("%s's model job holds a uses: line outside every step: the upload is a step of the job's steps: list", auditWorkflow)
+	}
+
+	if at != len(steps)-1 {
+		t.Errorf("%s's model job runs the upload at step %d of %d, want it last: every step after it runs after the one action the job keeps, and the code it runs is the code the job recorded before the model session (ADR 0040, issue #813, item 10)",
+			auditWorkflow, at+1, len(steps))
+	}
+
+	if at == 0 {
+		t.Fatalf("%s's model job holds the upload first, want the step %q directly before it", auditWorkflow, auditModelVerifyStep)
+	}
+
+	if want := "      - name: " + auditModelVerifyStep; strings.TrimRight(lines[steps[at-1]], " \t") != want {
+		t.Errorf("%s's model job's step directly before the upload is %q, want %q: the upload re-reads nothing itself, so the digests the manifest step recorded are checked in the one step before it runs, and a mismatch fails the run before the action's code runs at all (ADR 0040, issue #813, item 10)",
+			auditWorkflow, strings.TrimSpace(lines[steps[at-1]]), auditModelVerifyStep)
+	}
+}
+
+// TestAuditUsesLineReadsEveryForm pins the read the one-action rule counts: a step whose uses: sits on the
+// dash's line is one action counted, not none, so a second action written in that form cannot pass the
+// model job's rule unseen (issue #813, item 10, the round's audit N1).
+func TestAuditUsesLineReadsEveryForm(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		// want is the action and its ref the line yields, empty for a line that runs no action.
+		want string
+	}{
+		{
+			name: "the key on its own line under the dash",
+			line: "        uses: actions/upload-artifact@0123456789abcdef0123456789abcdef01234567 # v7.0.2",
+			want: "actions/upload-artifact@0123456789abcdef0123456789abcdef01234567",
+		},
+		{
+			name: "the key on the dash's line",
+			line: "      - uses: actions/upload-artifact@0123456789abcdef0123456789abcdef01234567 # v7.0.2",
+			want: "actions/upload-artifact@0123456789abcdef0123456789abcdef01234567",
+		},
+		{
+			name: "a value an editor put in quotes",
+			line: "        uses: \"actions/checkout@0123456789abcdef0123456789abcdef01234567\"",
+			want: "actions/checkout@0123456789abcdef0123456789abcdef01234567",
+		},
+		{
+			name: "a line that runs no action",
+			line: "      - name: Run the audit in Claude Code's sandbox",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got string
+
+			if m := auditUsesLine.FindStringSubmatch(tc.line); m != nil {
+				got = strings.Trim(m[1], `"'`)
+			}
+
+			if got != tc.want {
+				t.Errorf("the uses: read of %q = %q, want %q: a step's uses: is one action wherever a step writes it, and the model job's count must see every form (issue #813, item 10, the round's audit N1)", tc.line, got, tc.want)
+			}
+		})
 	}
 }
 

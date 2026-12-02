@@ -99,7 +99,10 @@ jobs:
       # as GOTOOLCHAIN=go<version> (issue #687): the workflow names no Go version of its own, and the
       # next step fails the run when the built tool's Go is not go.mod's. It stays in this step: after
       # the module download every Go command runs with GOPROXY=off, and go install pkg@version cannot
-      # (it looks up the module's deprecation through the proxy).
+      # (it looks up the module's deprecation through the proxy). The go install runs under a timeout of
+      # 3 minutes (issue #813, item 12), so a stalled proxy or toolchain fetch fails with a message of its
+      # own; the step's 25 minutes hold its curls' 660 seconds and its timeouts' 780. The curls do not
+      # retry: the job has no minutes left for a retry budget (ADR 0040).
       - name: Download the pinned tools and verify their checksums
         timeout-minutes: 25
         env:
@@ -208,7 +211,10 @@ jobs:
           fi
           # The checked value is handed to the job's later steps, which read go.mod no second time.
           echo "gomod_go=${gomod_go}" >> "${GITHUB_ENV}"
-          GOTOOLCHAIN="go${gomod_go}" GOBIN="${bin}" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          if ! GOTOOLCHAIN="go${gomod_go}" GOBIN="${bin}" timeout 3m go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; then
+            echo "::error title=Audit checks::govulncheck could not be installed within 3 minutes: see runbook step 11"
+            exit 1
+          fi
           # trivy's vulnerability database, downloaded now (row 2), so that row 10 scans offline from it.
           # It moves every few hours and has no pin: trivy checks the OCI manifest's digest as it pulls it.
           # A failed download is recorded, and row 10 is then not run.
@@ -1544,6 +1550,50 @@ jobs:
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/checkout
           cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
           chmod -R a-w /srv/audit/checkout
+      # While sudo still works, and before the model session runs: the digests of the code the upload will
+      # run - the runner's own unpacked copy of the action, under _actions/, and the runner's node binaries,
+      # one of which runs it - and the sorted list of the action's tree, every entry with its type, in
+      # root-owned, read-only files the session cannot rewrite. The step before the upload re-reads them:
+      # a file changed or removed fails its digest, an entry added, removed or retyped fails the list, and
+      # a node_modules directory on the action's path or in node's global folders, which no digest covers,
+      # is refused in both steps (issue #813, item 10, ADR 0040). The runner's install directory is under
+      # /home/runner (its node in externals/ or cached/externals/, by image), so the node search reads
+      # /home/runner to the depth of either layout; a manifest that misses the action's code or a node is
+      # refused, so a path the image moved fails the step instead of leaving the node unchecked. A search
+      # that cannot read a directory ends the step with its own line (the ERR trap, set only around the
+      # searches, writing to the step's own output on fd 3, since the digests' group sends fd 1 to the
+      # manifest), never set -e's bare exit; the short timeout keeps a stalled search from eating the
+      # session's budget.
+      - name: Record the upload action's digests
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          exec 3>&1
+          unreadable() {
+            echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10" >&3
+          }
+          manifest="${RUNNER_TEMP}/actions.sha256"
+          trap unreadable ERR
+          {
+            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum
+            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum
+          } > "${manifest}"
+          trap - ERR
+          sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
+          rm -f "${manifest}"
+          trap unreadable ERR
+          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"
+          trap - ERR
+          sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
+          rm -f "${RUNNER_TEMP}/actions.list"
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+            echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
+            exit 1
+          fi
+          if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then
+            echo "::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10"
+            exit 1
+          fi
       # Model-free, while sudo still works and before the sandbox preflight: no Docker daemon, no stale
       # socket file (stopping docker.socket leaves it on the runner image, issue #574), no sudo rule for the
       # runner's user, and the owners and modes the launcher cannot check itself, /srv, /srv/audit, bin/,
@@ -1618,6 +1668,30 @@ jobs:
           set -euo pipefail
           /srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"
           echo "finished"
+      # The job's one action, its last step, runs only if its code and the runner's node are the ones the
+      # step before the session recorded, its tree lists the same entries, and no node_modules directory is
+      # on its path or in node's global folders: a mismatch names runbook step 10 and fails the step
+      # (issue #813, item 10). The root-only PATH keeps the checks on /usr/bin's sha256sum and cmp.
+      - name: Verify the upload action's digests
+        timeout-minutes: 5
+        env:
+          PATH: /usr/sbin:/usr/bin:/sbin:/bin
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+            echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
+            exit 1
+          fi
+          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify"
+          if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list; then
+            echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
+            exit 1
+          fi
+          rm -f "${RUNNER_TEMP}/actions.list.verify"
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+            echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
+            exit 1
+          fi
       - name: Upload the model's ciphertext
         timeout-minutes: 5
         env:
