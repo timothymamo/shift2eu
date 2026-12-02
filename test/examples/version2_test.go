@@ -55,10 +55,10 @@ const (
 // pricedSize says which size fields the estimate prices a category by (PRD
 // #190): vcpus and memoryGiB for a category priced by plan, memoryGiB alone for
 // cache.redis, matched on memory alone (ADR 0046), storageGiB for one priced by
-// stored GiB. A category that is not in pricedSizes is not priced at all:
-// messaging.queue, messaging.topic, serverless.function and
-// serverless.container are priced by usage, and network.loadbalancer,
-// registry.container and unclassified never are.
+// stored GiB, which registry.container is since ADR 0055. A category that is not
+// in pricedSizes is not priced at all: messaging.queue, messaging.topic,
+// serverless.function and serverless.container are priced by usage, and
+// network.loadbalancer and unclassified never are.
 //
 // They are not the only fields a category may give: docs/adr/0025 lets every
 // compute, Kubernetes and database resource give every size field, so a sample
@@ -87,6 +87,7 @@ var pricedSizes = map[taxonomy.Category]pricedSize{
 	taxonomy.StorageBlock:       {storage: true},
 	taxonomy.StorageObject:      {storage: true},
 	taxonomy.StorageFile:        {storage: true},
+	taxonomy.RegistryContainer:  {storage: true},
 }
 
 // relationVocabulary is the closed vocabulary of a relation's type, in the order

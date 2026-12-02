@@ -84,8 +84,11 @@ type representative struct {
 //   - serverless.function: a function of 1 GiB of memory, the only size field
 //     the category takes;
 //   - messaging.queue, messaging.topic, serverless.container,
-//     network.loadbalancer, registry.container and network.dns: no size: the
-//     categories take no size field, and they are priced by usage or not at all.
+//     network.loadbalancer and network.dns: no size: the load balancer is billed
+//     by usage and a DNS zone is not priced at all. registry.container also
+//     gives none here, on purpose: a registry is priced by the GiB of images it
+//     stores (ADR 0055), so an unsized one is `no-size`, which is what a reader
+//     must add.
 var representatives = map[taxonomy.Category]representative{
 	taxonomy.ComputeVM: {
 		size:  &inventory.Size{VCPUs: number(2), MemoryGiB: number(4), Count: count(1)},
@@ -181,8 +184,9 @@ func TestEstimatePerTargetAndCategory(t *testing.T) {
 	out.WriteString("is no 3-node cluster; a cache is 6 GiB of memory per node, count 2 and `node-high-availability`,\n")
 	out.WriteString("so it is priced on the multi-node tier's per-node price, where that tier serves the cache or ties\n")
 	out.WriteString("with the base offering (Scaleway's Redis Cluster lists no `node-high-availability`: see its\n")
-	out.WriteString("SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer, a\n")
-	out.WriteString("container registry and a DNS zone take no size and are not priced.\n\n")
+	out.WriteString("SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer and a\n")
+	out.WriteString("DNS zone take no size and are not priced, and a container registry is priced by the GiB of images\n")
+	out.WriteString("it stores, so a registry with no size reads `no-size` (ADR 0055).\n\n")
 
 	for _, target := range targets {
 		cat, err := target.catalog().Catalog(t.Context())

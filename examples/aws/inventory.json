@@ -139,6 +139,7 @@
       "category": "registry.container",
       "region": "eu-central-1",
       "capabilities": ["encryption-at-rest"],
+      "size": { "storageGiB": 150 },
       "workload": "shop"
     },
     {
