@@ -214,7 +214,7 @@
 // GoReleaser release.yml runs, building those archives with it and checking
 // each holds exactly its own binary (check.DryRunVerifiesArchives), issue #147.
 //
-// TestEveryWorkflowTurnsTheGoCacheOff (scannercache_test.go) holds every
+// TestEveryWorkflowTurnsTheGoCacheOff (workflowcache_test.go) holds every
 // workflow under .github/workflows to cache: false on every actions/setup-go
 // step and skip-cache: true on every golangci/golangci-lint-action step: a
 // mutable Go build cache must not feed govulncheck or gosec (issue #627, ADR
@@ -222,10 +222,15 @@
 // cache is shared by every workflow on a ref and setup-go's cache key names only
 // the runner's OS and architecture, the Go release and go.sum, and because a
 // detector of scanning workflows misses scans run through scripts, other make
-// targets or composite and reusable workflows. A step-count backstop compares
-// each action's mentions in a workflow with the steps the reader recognised, so
-// a step the reader cannot read fails rather than slips by.
-// TestWorkflowGoCacheGaps pins the reader on fixtures.
+// targets or composite and reusable workflows. The reader folds the case of
+// action names, since GitHub resolves an action's owner and repository
+// case-insensitively, and of input keys, since inputs are case-insensitive: a
+// with key that is a case variant of the input is a gap. A step-count backstop
+// compares each action's mentions in a workflow, case folded and a comment
+// naming the action counted too, with the steps the reader recognised, so a
+// step the reader cannot read fails rather than slips by. TestGoCacheGaps
+// (releasecache_test.go) pins that reader on fixtures, for every workflow and
+// release.yml alike.
 //
 // TestTheProjectIsApacheLicensed holds the project to the Apache License 2.0
 // (issue #493, ADR 0041): the root NOTICE word for word, the root LICENSE
