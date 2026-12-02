@@ -14,7 +14,7 @@
 
 ## Context
 
-PRD #581 ([prds/581-global-services-dns.md](../../prds/581-global-services-dns.md)), the follow-up
+PRD #581 ([prds/done/581-global-services-dns.md](../../prds/done/581-global-services-dns.md)), the follow-up
 PRD #552's decided question 2 asked for, adds public DNS zones. Two things stand in its way:
 
 - **The catalog has no way to say "global".** Every offering lists at least one region
