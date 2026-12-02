@@ -2523,6 +2523,7 @@ type billedSizeCase struct {
 // for the billing cases of ADR 0055, shared by the Markdown report's test and the
 // PDF report's: each reporter words the note in its own code, and both must give
 // the same words, which one file both read keeps from drifting.
+// Update it with -update in one package, then run the other package without it.
 const billedCellWordsFile = "../testdata/billed-cell-words.golden"
 
 // billedCell renders the Monthly estimate cell of c's resource.
@@ -2679,7 +2680,9 @@ func registryAssessment(e *estimate.Estimate) assessment.Assessment {
 // images, with the plan shown by its name and the GiB it includes (never the
 // vCPUs and memory a registry plan does not have), and, when no plan holds them,
 // "not estimated: no plan large enough" with the largest plan named the same
-// way. A registry without a size is "size unknown", not "not priced".
+// way. A registry without a size is "size unknown", not "not priced", and a
+// plan from an offering tied with the best one names that offering beside the
+// plan (ADR 0055).
 func TestReportRegistryEstimate(t *testing.T) {
 	t.Parallel()
 
@@ -2705,6 +2708,27 @@ func TestReportRegistryEstimate(t *testing.T) {
 				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
 			},
 			wantPlan: "`S` (200 GiB included)",
+			wantCell: "€17.30",
+		},
+		{
+			// A registry's plans are two tiers of one offering, so the estimate's
+			// plan can be the tier of an offering tied with the best one: the Plan
+			// cell names it beside the plan, as the PDF report's cell does.
+			name: "a registry plan from a tied offering names that offering",
+			estimate: &estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example Container Registry Premium",
+				Plan: &estimate.Plan{
+					Name:               "S",
+					IncludedStorageGiB: 200,
+					Priced:             true,
+					Price:              estimate.FromAmount(173010),
+				},
+				Monthly:   estimate.FromAmount(173010),
+				Breakdown: estimate.Breakdown{Plan: estimate.FromAmount(173010)},
+			},
+			wantPlan: "`S` (200 GiB included), on `Example Container Registry Premium`",
 			wantCell: "€17.30",
 		},
 		{
