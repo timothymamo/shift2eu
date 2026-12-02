@@ -1364,6 +1364,43 @@ func TestSchemaV3BilledCountAndStorage(t *testing.T) {
 	}
 }
 
+// TestSchemaV3EstimateOffering pins the optional offering key ADR 0055 adds to
+// $defs/resourceEstimate in both version 3 schema files: a string, never empty,
+// and not required, because an estimate on the verdict's best offering writes
+// none. Its description says which offering a name stands for, so a consumer
+// reads it as the estimate's and not the best one's, and the frozen version 1 and
+// version 2 files keep their own bytes (TestFrozenSchemaFilesAreUnchanged).
+func TestSchemaV3EstimateOffering(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"assessment-v3.schema.json", "comparison-v3.schema.json"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := readSchema(t, filepath.Join("schema", name))
+			estimate := schemaAt(t, s, "/$defs/resourceEstimate")
+			offering := schemaAt(t, s, "/$defs/resourceEstimate/properties/offering")
+
+			if diff := cmp.Diff([]string{"string"}, offering.types); diff != "" {
+				t.Errorf("$defs/resourceEstimate.offering types mismatch (-want +got):\n%s", diff)
+			}
+
+			if slices.Contains(estimate.required, "offering") {
+				t.Errorf("$defs/resourceEstimate.required lists offering, want the key optional: an estimate on the " +
+					"best offering writes none")
+			}
+
+			for _, phrase := range []string{"bestOffering", "tied"} {
+				if !strings.Contains(offering.description, phrase) {
+					t.Errorf("the description of $defs/resourceEstimate.offering in %s is\n%q\nwant it to say %q, "+
+						"so a reader knows the key is the estimate's offering and not the best one's", name,
+						offering.description, phrase)
+				}
+			}
+		})
+	}
+}
+
 // TestSchemaV3MarksGlobalOfferings pins the two keys schemaVersion 3 declares
 // beside bestOffering and ties (PRD #581, The region model, Reports):
 // bestOfferingGlobal is a boolean and globalTies an array of strings, each
