@@ -473,15 +473,15 @@ without swap.
 
 Every `apt-get` call of the provisioning runs with a timeout of 15 seconds and 2 retries, from the
 apt drop-in `/etc/apt/apt.conf.d/80shift2eu-timeouts` that the provisioning writes before its first `apt-get`
-call (issues #498 and #794). A mirror that stalls (no data for 15 seconds) or never answers then fails
-provisioning in about 4.5 minutes at worst, measured against apt 3.2, well inside Lima's 10-minute boot
-limit, with apt's own error in `/var/log/cloud-init-output.log` instead of Lima's generic timeout. That
-bound is the index fetch's (`apt-get update`, three files): `apt-get install` pays the same 2 x 15 seconds
-per attempt for each `.deb`, one after another, so a mirror that stalls during the package downloads can
-still outlast the boot limit; a host that never answers fails fast there too, as apt skips its addresses
-after the first time-out. The
-provisioning's `apt-get update` runs with `--error-on=any`, so an index it could not fetch, such as the
-security pocket's, fails the step instead of being skipped with a warning. A slow but moving mirror never
+call (issues #498 and #794). A mirror that stalls (no data for 15 seconds) or never answers during the
+index fetch (`apt-get update`, three files) then fails provisioning in about 4.5 minutes at worst, measured
+against apt 3.2, well inside Lima's 10-minute boot limit, with apt's own error in
+`/var/log/cloud-init-output.log` instead of Lima's generic timeout. The package downloads of
+`apt-get install` are not bounded that way: it pays the same 2 x 15 seconds per attempt for each `.deb`, one
+after another, so a mirror that stalls during them can still outlast the boot limit; a host that never
+answers fails fast there too, as apt skips its addresses after the first time-out. The provisioning's
+`apt-get update` runs with `--error-on=any`, so an index it could not fetch, such as the security pocket's,
+fails the step instead of being skipped with a warning. A slow but moving mirror never
 trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
 `/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`, unattended-upgrades),
 not only to the provisioning.
@@ -3782,8 +3782,10 @@ none of them it downloads the latest fd release from GitHub into `~/.pi/agent/bi
 `/usr/local/bin/fd` to its `/usr/bin/fdfind` (issue #800). After a rebuild, check that a tester or reviewer
 pane's start shows no `fd not found. Downloading...` line and that `~/.pi/agent/bin/fd` does not exist (a
 rebuild starts with a fresh home). pi prefers `~/.pi/agent/bin` over the `PATH`, so a copy it downloaded
-earlier would keep shadowing apt's on a VM that was not rebuilt: a user step of the provisioning removes
-`~/.pi/agent/bin/fd` and `~/.pi/agent/bin/rg` at every boot, so a VM restart (`make vm-up`) clears them.
+earlier would shadow apt's. A user step of the provisioning removes `~/.pi/agent/bin/fd` and
+`~/.pi/agent/bin/rg` at every boot, so a VM created from this template never keeps one. A VM created before
+that step keeps its copy, as Lima copies the template only when it creates the VM: rebuild it
+(`make vm-delete vm-create`) or remove both once by hand (`rm -f ~/.pi/agent/bin/fd ~/.pi/agent/bin/rg`).
 
 ## Containers and image verification
 

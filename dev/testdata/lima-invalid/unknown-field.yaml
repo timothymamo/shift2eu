@@ -3790,8 +3790,9 @@ provision:
       export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/node/bin:/usr/local/nerdctl/bin:$PATH"
       mkdir -p "$HOME/.local/bin"
 
-      # pi checks ~/.pi/agent/bin before the PATH, so an fd or rg it once downloaded there, unpinned, would keep
-      # shadowing apt's fd-find and ripgrep on a VM that is not rebuilt. Removed at every boot (issue #800).
+      # pi checks ~/.pi/agent/bin before the PATH, so an fd or rg it once downloaded there, unpinned, would
+      # shadow apt's fd-find and ripgrep. Removed at every boot of a VM created from this template; a VM created
+      # before this step has no copy of it and keeps its download until rebuilt (issue #800).
       rm -f "${HOME}/.pi/agent/bin/fd" "${HOME}/.pi/agent/bin/rg"
 
       go install "golang.org/x/vuln/cmd/govulncheck@${PARAM_govulncheckVersion}"
