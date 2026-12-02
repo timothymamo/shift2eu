@@ -2988,3 +2988,49 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 		})
 	}
 }
+
+// judgeRunCanary is the text the injected run error carries: a judge that appended err.Error() would print
+// it, and a run's error can quote the transcript, which stays private (ADR 0040).
+const judgeRunCanary = "canary-in-the-judge-run-error"
+
+// TestJudgeFailsClosedOnARunErrorThatIsNoVerdict pins issue #813's item 2: Judge reads the run's error with
+// errors.As, so an error that is no *Verdict drops every finding it carries - and Judge then returns nil, a
+// run that failed read as one that passed. An error a later path of judgeRun returns is refused instead:
+// Judge returns a *Verdict carrying a fixed sentence, and never a byte of the error's text, which could
+// quote the transcript. The seam is JudgeWithRun, whose judgeRun variable judge.go must declare for test
+// builds alone; no transcript draws such an error today.
+func TestJudgeFailsClosedOnARunErrorThatIsNoVerdict(t *testing.T) {
+	// Not parallel: JudgeWithRun replaces judgeRun for the call's duration, and judgeRun is the package's.
+	thePlan := plan()
+
+	err := audit.JudgeWithRun(audit.Judgement{
+		Plan:       thePlan,
+		Nonce:      preflightNonce,
+		Token:      testToken,
+		Transcript: transcriptOf(thePlan, passingAnswers(thePlan, preflightNonce)),
+		Effects:    fakeEffects{},
+	}, func(audit.Judgement) error {
+		return fmt.Errorf("the judgement could not read the run: %s", judgeRunCanary)
+	})
+
+	if err == nil {
+		t.Fatal("Judge() = nil, want a refusal: an error that is no *Verdict is a run the judgement could not read, never one that passed (issue #813, item 2)")
+	}
+
+	var verdict *audit.Verdict
+	if !errors.As(err, &verdict) {
+		t.Errorf("Judge() = %v (%T), want a *Verdict: the judge fails closed on its own, whatever error the run returned", err, err)
+	}
+
+	if strings.Contains(err.Error(), judgeRunCanary) {
+		t.Errorf("Judge() error = %q, want nothing of the run's error text: it can quote the transcript, which stays private (ADR 0040)", err)
+	}
+
+	if strings.Contains(err.Error(), "preflight failed: ;") {
+		t.Errorf("Judge() error = %q, want a sentence of its own in place of the run's findings: a verdict of no problems reads as one the run passed", err)
+	}
+
+	if !strings.Contains(err.Error(), "runbook step 10") {
+		t.Errorf("Judge() error = %q, want it to name runbook step 10, as every verdict does", err)
+	}
+}
