@@ -38,10 +38,12 @@ import (
 //
 //   - <key> is the command path, then `|` and one group per selecting flag, each
 //     group the flag's values joined with `,`, in the order the script passes
-//     them. A value is its last `/`-separated segment, so an ARN or a queue URL
-//     keys by the name it ends in. A call with no selecting flag keys by its
-//     path alone, e.g. `ec2 describe-volumes`; a per-bucket call keys
-//     `s3api get-bucket-versioning|shop-assets-example`.
+//     them. A value is its last `/`-separated segment, so a queue URL keys by
+//     the name it ends in; an ARN carries no `/` in its resource part for some
+//     services and a generated ID for others, so a load balancer ARN keys by its
+//     name and any other ARN by its last `:`-separated segment. A call with no
+//     selecting flag keys by its path alone, e.g. `ec2 describe-volumes`; a
+//     per-bucket call keys `s3api get-bucket-versioning|shop-assets-example`.
 //   - <fixture> is one call's answer, the JSON the CLI prints after its
 //     `--query` and `--output`: a recorded file of the guide's fixtures when the
 //     file is exactly one call's answer, a fixture under
@@ -155,14 +157,36 @@ if [ "${1-}" = "configure" ]; then
   key="$1 $2 $3"
 fi
 
+# key_value prints the part of a selecting flag's value the table keys by: a
+# load balancer's name out of its ARN (arn:...:loadbalancer/app/shop-alb/0123
+# is shop-alb), any other ARN's last colon-separated segment (an SNS topic ARN
+# ends in its name), and any other value's last /-separated segment (so a
+# queue URL keys by the queue's name).
+key_value() {
+  case $2 in
+    arn:*)
+      case $1 in
+        --load-balancer-arn|--resource-arns)
+          name=${2#*:loadbalancer/}
+          name=${name%/*}
+          printf '%s' "${name##*/}"
+          ;;
+        *) printf '%s' "${2##*:}" ;;
+      esac
+      ;;
+    *) printf '%s' "${2##*/}" ;;
+  esac
+}
+
 group=
 prev=
+flag=
 for arg in "$@"; do
   if [ "$prev" = 1 ]; then
     if [ "${arg#--}" != "$arg" ]; then
       prev=0
     else
-      value="${arg##*/}"
+      value=$(key_value "$flag" "$arg")
       group="${group:+$group,}$value"
       continue
     fi
@@ -174,6 +198,7 @@ for arg in "$@"; do
         key="$key|$group"
       fi
       group=
+      flag=$arg
       prev=1
       ;;
   esac
@@ -281,6 +306,20 @@ func requireAWSInventoryScript(t *testing.T) {
 		t.Fatalf("read the AWS inventory script %s: %v: `make inventory-scripts` generates it from docs/guide/inventory.md and docs/guide/inventory/aws.jq",
 			awsInventoryScriptPath, err)
 	}
+}
+
+// awsInventoryScriptAbs returns the script's absolute path: a run's working
+// directory is a temporary one of its own, so the package-relative constant
+// would not resolve there.
+func awsInventoryScriptAbs(t *testing.T) string {
+	t.Helper()
+
+	path, err := filepath.Abs(awsInventoryScriptPath)
+	if err != nil {
+		t.Fatalf("resolve the AWS inventory script %s: %v", awsInventoryScriptPath, err)
+	}
+
+	return path
 }
 
 // TestInventoryScriptAWS runs the AWS script against fake aws CLIs: the PRD
@@ -745,7 +784,7 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 
 	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
 
-	cmd := exec.CommandContext(ctx, "bash", awsInventoryScriptPath)
+	cmd := exec.CommandContext(ctx, "bash", awsInventoryScriptAbs(t))
 	cmd.Dir = dir
 	cmd.Env = append(awsScriptEnv(t, bin, dir, options.env),
 		"SHIFT2EU_FAKE_AWS_HOLD_KEY=ec2 describe-volumes",
@@ -851,10 +890,19 @@ func runAWSScript(t *testing.T, options scriptRunOptions) scriptRun {
 			"SHIFT2EU_FAKE_AWS_SYMLINK_TARGET", filepath.Join(dir, options.symlinkTarget))
 	}
 
+	// A call whose answer the fake prints instead of its fixture, for the build
+	// that cannot run the program: the row that overrides one answer with
+	// something that is not JSON.
+	if options.overrideKey != "" {
+		options.env = withEnv(options.env,
+			"SHIFT2EU_FAKE_AWS_OVERRIDE_KEY", options.overrideKey,
+			"SHIFT2EU_FAKE_AWS_OVERRIDE_STDOUT", options.overrideStdout)
+	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
 	defer cancel()
 
-	args := append([]string{awsInventoryScriptPath}, options.args...)
+	args := append([]string{awsInventoryScriptAbs(t)}, options.args...)
 
 	cmd := exec.CommandContext(ctx, "bash", args...)
 	cmd.Dir = dir

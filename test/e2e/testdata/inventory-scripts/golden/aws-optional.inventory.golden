@@ -92,12 +92,6 @@
       "category": "unclassified"
     },
     {
-      "id": "k8s-shop-ingress",
-      "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
-      "category": "network.loadbalancer",
-      "region": "eu-central-1"
-    },
-    {
       "id": "rslvr-in-0123456789abcdef0",
       "rawType": "AWS::Route53Resolver::ResolverEndpoint",
       "category": "unclassified",
@@ -111,6 +105,15 @@
       "capabilities": [
         "ipv6",
         "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-alerts",
+      "rawType": "AWS::SNS::Topic",
+      "category": "messaging.topic",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest"
       ]
     },
     {
@@ -328,6 +331,12 @@
       }
     },
     {
+      "id": "shop-events",
+      "rawType": "AWS::SNS::Topic",
+      "category": "messaging.topic",
+      "region": "eu-central-1"
+    },
+    {
       "id": "shop-events-connect",
       "rawType": "AWS::KafkaConnect::Connector",
       "category": "unclassified",
@@ -459,6 +468,7 @@
       "category": "network.loadbalancer",
       "region": "eu-central-1",
       "capabilities": [
+        "udp",
         "zone-high-availability"
       ]
     },
@@ -519,7 +529,10 @@
       "id": "shop-quic-nlb",
       "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
       "category": "network.loadbalancer",
-      "region": "eu-central-1"
+      "region": "eu-central-1",
+      "capabilities": [
+        "udp"
+      ]
     },
     {
       "id": "shop-reports-mariadb",
