@@ -267,10 +267,11 @@ var claudeProjectEnvDeny = []string{
 	// and `op inject` print an item's value, and every other subcommand reaches
 	// the vault, so the CLI is refused whole - bare, with an argument, and under
 	// any path, which is what the last rule covers for a binary named elsewhere
-	// on the PATH. Bare needs a rule of its own: `Bash(op *)` matches the command
-	// with an argument, and a `*` that no argument follows is no match in Claude
-	// Code's rules. The words around it are the rules' wildcards, so a command in
-	// a pipeline or after a separator is refused too.
+	// on the PATH. `Bash(op)` spells the bare command for the reader, beside
+	// `Bash(op *)`: the CLI reads the wildcard rule's final ` *` as a space or the
+	// end of the command, so it reaches the bare form as well (issue #777, the
+	// audit's M1). The words around it are the rules' wildcards, so a command in a
+	// pipeline or after a separator is refused too.
 	"Bash(op)",
 	"Bash(op *)",
 	"Bash(*/op *)",
@@ -291,9 +292,9 @@ var claudeProjectEnvDeny = []string{
 	"Bash(*/o''p *)",
 	// The same word with two double quotes, or with one quote around it, is the same word to the shell:
 	// `o""p whoami`, `"op" whoami` and `'op' whoami` each run the CLI, and no rule above reaches one of them,
-	// because each rule names the word's own spelling (issue #746, review round 1). Bare needs a rule of its own,
-	// as `Bash(op)` beside `Bash(op *)` above does: a `*` that no argument follows is no match in Claude Code's
-	// rules.
+	// because each rule names the word's own spelling (issue #746, review round 1). The bare spelling has a rule of
+	// its own, as `Bash(op)` beside `Bash(op *)` above does, and that wildcard rule reaches the bare form too: the
+	// CLI reads a final ` *` as a space or the end of the command (issue #777, the audit's M1).
 	"Bash(o\"\"p)",
 	"Bash(o\"\"p *)",
 	"Bash(\"op\")",
@@ -498,6 +499,10 @@ var claudeProjectAllowedCommands = []string{
 	// the work this denial exists to let happen.
 	"systemctl --user is-enabled dot-agent-deck.service",
 	"systemctl --user list-unit-files",
+	// A word that only holds the verb `preset` as its start (issue #777's comment, point 4): the verb ends at a word
+	// boundary, so a unit named `presets.service` stays a read of the user manager, as `list-timers && ls presets`
+	// above does.
+	"systemctl --user status presets.service",
 	// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
 	// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
 	"busctl --user list",
@@ -623,6 +628,7 @@ var claudeProjectRefusedCommands = []string{
 	`systemctl --user 'daemon-reload'`,
 	`systemctl --user \daemon-reload`,
 	"systemctl --user\tedit other.service",
+	"systemctl --user\tpreset x.service",
 	// The real forms of those verbs, beside the spellings above (issue #770): anchoring the rule on the word
 	// boundary a space makes must leave the verb itself refused - on the system manager as well as the user's, and
 	// behind `sudo` - so a later change that narrows a rule to nothing fails here instead of letting an edit or a
@@ -696,6 +702,84 @@ var claudeProjectRefusedCommands = []string{
 	"systemctl --user preset<x x.service",
 	"systemctl --user preset\\\nx.service",
 	"systemctl --user {{,}edit,} x.service",
+	// The spellings neither agent refuses today (issue #777, ADR 0051): a positional-parameter start, a quote
+	// inside the verb and a brace expansion inside it all leave bash running the verb itself, and no rule names
+	// one of them.
+	"systemctl --user $@edit x.service",
+	"systemctl --user $1edit x.service",
+	"systemctl --user $*mask x.service",
+	"systemctl --user $@daemon-reload",
+	"systemctl --user $1daemon-reload",
+	"systemctl --user $*daemon-reload",
+	"systemctl --user $@enable /tmp/x.service",
+	"systemctl --user $1enable /tmp/x.service",
+	"systemctl --user $*enable /tmp/x.service",
+	"systemctl --user $@set-environment A=b",
+	"systemctl --user $1set-environment A=b",
+	"systemctl --user $*set-environment A=b",
+	"systemctl --user ed''it x.service",
+	`systemctl --user e""dit x.service`,
+	"systemctl --user mas''k x.service",
+	"systemctl --user daemon-rel''oad x.service",
+	"systemctl --user ed{,}it x.service",
+	"systemctl --user ma{,}sk x.service",
+	"systemctl --user en{,}able x.service",
+	// The verbs that end at `)`, `}` and `,` (issue #777's comment, point 4): the space-start `preset` rules stop at
+	// a space, a `{`, a redirect or the end of the command, so these are refused by nothing although bash runs
+	// `systemctl --user preset` in each of them. `systemctl --user status presets.service` stays allowed below, as
+	// the verb has to end at a word boundary.
+	"(systemctl --user preset)",
+	"$(systemctl --user preset)",
+	"{ systemctl --user preset;}",
+	"systemctl --user preset}",
+	"systemctl --user preset,x",
+}
+
+// claudeProjectSystemdParityCommands returns the systemctl deny-parity rows the table above shares with pi's
+// (issue #777, the audit's L4): every spelling pienvdeny_test.go pins for the pi patterns a Claude Code rule has to
+// refuse as well, since a refusal one agent makes and the other misses leaves the same route into the user
+// manager's environment open. The rows are built from that table's verb and spelling lists rather than spelled out,
+// so a verb or a start added there cannot be missing here: the positional-parameter starts and the quote spellings
+// stand in front of every verb, the inside-the-verb spellings for the three the audit names, and `$(:;echo edit)`,
+// nine and twelve continuations before `edit` and the `;`, `|` and `&` ends of `preset` are the pi-only rows of
+// round 1 that this table lacked.
+func claudeProjectSystemdParityCommands() []string {
+	var commands []string
+
+	for _, verb := range piSystemdWriteVerbs {
+		for _, start := range piSystemdVerbParameterStarts {
+			commands = append(commands, "systemctl --user "+start+verb+" x.service")
+		}
+
+		for _, spelling := range piSystemdVerbQuoteSpellings {
+			commands = append(commands, "systemctl --user "+spelling.prefix+verb+spelling.suffix+" x.service")
+		}
+	}
+
+	for _, verb := range []string{"edit", "mask", "enable"} {
+		for _, spelling := range piSystemdVerbInsideSpellings(verb) {
+			commands = append(commands, "systemctl --user "+spelling+" x.service")
+		}
+	}
+
+	commands = append(commands,
+		"systemctl --user $(:;echo edit) x.service",
+		"systemctl --user $(:&echo mask)",
+		"systemctl --user $(:|echo daemon-reload)",
+	)
+
+	for _, continuations := range []int{9, 12} {
+		commands = append(commands, "systemctl --user "+strings.Repeat("\\\n", continuations)+"edit x.service")
+	}
+
+	commands = append(commands,
+		"systemctl --user preset;true",
+		"systemctl --user preset|cat",
+		"systemctl --user preset&&true",
+		"systemctl --user preset&",
+	)
+
+	return commands
 }
 
 // TestProjectClaudeSettingsAllowsTheLegitimateCommands pins the other side of the widenings issue #746 and issue
@@ -703,12 +787,16 @@ var claudeProjectRefusedCommands = []string{
 // widened until it refuses `make stop`, `./scripts/loop.sh` or `systemctl --user list-timers` fails here instead of
 // stopping the agents mid-task.
 //
-// Each rule is read as Claude Code reads it: a `Bash` rule is a whole-command pattern whose `*` matches any run of
-// characters and whose `?` one character, which is the reading the file's own rules are written for (`Bash(env)`
-// for `env` alone, `Bash(env *)` for `env` with an argument, `Bash(*daemon.env*)` for a word anywhere in a command,
-// and `Bash(op)` beside `Bash(op *)` because a `*` no argument follows is no match). The CLI cannot run here, so
-// this pins the rules' text and not the CLI's matcher: a pattern Claude Code reads differently is a hole no test in
-// this repository can see, as pienvdeny_test.go states of pi's own patterns.
+// Each rule is read as Claude Code reads it, through the steps claudeBashRuleMatches models: the CLI trims the
+// content and reads every tab, and every run of two or more spaces or tabs, as one space, in the content and in the
+// command alike (the audit's M1 on issue #777); then the rule's own escapes are removed (`\(`, `\)` and `\\`); then
+// the wildcard matcher reads `\*` as a literal `*` and a backslash before any other character as a literal backslash,
+// and `*` is its only wildcard (`?` is a literal), the star of a final ` *` reading its space as a space or the end
+// of the command. That is the reading the file's own rules are written for (`Bash(env)` for `env` alone,
+// `Bash(env *)` for `env` with an argument or none, `Bash(*daemon.env*)` for a word anywhere in a command, and the
+// tab rules of issue #754 for the word after any separator). The CLI cannot run here, so this pins the rules' text
+// and not the CLI's matcher: a pattern Claude Code reads differently is a hole no test in this repository can see, as
+// pienvdeny_test.go states of pi's own patterns.
 func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 	t.Parallel()
 
@@ -733,14 +821,12 @@ func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 			t.Parallel()
 
 			for _, rule := range rules {
-				glob, ok := strings.CutPrefix(rule, "Bash(")
-				if !ok || !strings.HasSuffix(glob, ")") {
+				content, ok := claudeBashRuleContent(rule)
+				if !ok {
 					continue
 				}
 
-				glob = strings.TrimSuffix(glob, ")")
-
-				if !claudeBashRuleMatches(glob, command) {
+				if !claudeBashRuleMatches(content, command) {
 					continue
 				}
 
@@ -775,19 +861,19 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 
 	slices.Sort(rules)
 
-	for _, command := range claudeProjectRefusedCommands {
+	for _, command := range append(claudeProjectRefusedCommands, claudeProjectSystemdParityCommands()...) {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 
 			matched := false
 
 			for _, rule := range rules {
-				glob, ok := strings.CutPrefix(rule, "Bash(")
-				if !ok || !strings.HasSuffix(glob, ")") {
+				content, ok := claudeBashRuleContent(rule)
+				if !ok {
 					continue
 				}
 
-				if claudeBashRuleMatches(strings.TrimSuffix(glob, ")"), command) {
+				if claudeBashRuleMatches(content, command) {
 					matched = true
 
 					break
@@ -802,21 +888,272 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 	}
 }
 
-// claudeBashRuleMatches reports whether a `Bash` rule's pattern matches the whole command, as Claude Code reads it:
-// `*` matches any run of characters, `?` matches one, and every other character matches itself. A rule the
-// matcher cannot read as a pattern (`Bash([[]])`, say) matches nothing, which is why the table above is written
-// with the commands and not the rules: the file itself is pinned by the tests above and beside this one.
-func claudeBashRuleMatches(glob, command string) bool {
+// TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI pins the matcher the two tables above read the file's rules with
+// (issue #777, the audit's M1): the rules are matched as the installed Claude Code matches them, through the CLI's
+// whitespace normalisation, the rule's own unescaping and then the wildcard matcher's, so a rule the file spells
+// reaches what the CLI refuses and nothing else. A matcher that reads `\\*` as a wildcard star, `?` as a wildcard,
+// a tab as anything but a word separator or a final ` *` as needing its space passes a rule the CLI reads otherwise,
+// which is a hole no other test here can see.
+func TestClaudeBashRuleMatchesReadsTheRuleAsTheCLI(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		content string
+		command string
+		want    bool
+	}{
+		// The file's rule 298, which JSON decoding leaves as this content: the `\*` at its end is a literal star.
+		{
+			name:    "the star a backslash escapes is a literal star after the command's word",
+			content: `*systemctl*\*`,
+			command: `systemctl --user edit a *`,
+			want:    true,
+		},
+		{
+			name:    "the same rule does not read a backslash there, so the inside-the-verb spelling is no match",
+			content: `*systemctl*\*`,
+			command: `systemctl --user ed\it x.service`,
+		},
+		{
+			name:    "the same rule does not read a character that is neither star nor backslash",
+			content: `*systemctl*\*`,
+			command: `systemctl --user edit x.service`,
+		},
+		// `?` is a literal character, not a one-character wildcard: a rule written for the question mark of
+		// `edit?` refuses only that mark.
+		{
+			name:    "a question mark in a rule matches a question mark in the command",
+			content: `*edit?*`,
+			command: `systemctl --user edit? x.service`,
+			want:    true,
+		},
+		{
+			name:    "a question mark in a rule matches no other character",
+			content: `*edit?*`,
+			command: `systemctl --user edit x.service`,
+		},
+		// The rule's own escapes are removed before the matcher reads it: `\(` and `\)` are the parentheses.
+		{
+			name:    "an escaped parenthesis is a parenthesis",
+			content: `*a\(b\)*`,
+			command: `systemctl edit a(b)`,
+			want:    true,
+		},
+		{
+			name:    "an escaped parenthesis is no parenthesis when the command holds none",
+			content: `*a\(b\)*`,
+			command: `systemctl edit a b`,
+		},
+		// The file's `Bash(*systemctl*\\edit*)` rule, which JSON decoding leaves as the content below: its single
+		// backslash stays one, so the rule still reaches the spellings it did before this matcher was corrected.
+		{
+			name:    "a backslash in the content matches one backslash in the command",
+			content: `*systemctl*\edit*`,
+			command: `systemctl --user \edit x.service`,
+			want:    true,
+		},
+		{
+			name:    "a backslash in the content matches no bare verb",
+			content: `*systemctl*\edit*`,
+			command: `systemctl --user edit x.service`,
+		},
+		{
+			name:    "a doubled backslash in the rule is itself one backslash to match",
+			content: `*a\\b*`,
+			command: `x a\b y`,
+			want:    true,
+		},
+		// The rule is a whole-command pattern: a `*` no argument follows reaches nothing.
+		{
+			name:    "a rule with no wildcard matches the command alone",
+			content: `env`,
+			command: `env x`,
+		},
+		{
+			name:    "a rule with a trailing wildcard matches the command and its argument",
+			content: `env *`,
+			command: `env x`,
+			want:    true,
+		},
+		// The space of a final ` *` is a space or the end of the command to the CLI's matcher, so the wildcard
+		// rule reaches the bare command as well - which is why the tab rules of issue #754 refuse the bare verb too
+		// (the audit's M1 on issue #777).
+		{
+			name:    "a rule ending in a space and a wildcard reaches the bare command",
+			content: `env *`,
+			command: `env`,
+			want:    true,
+		},
+		{
+			name:    "the same rule still needs the space before an argument",
+			content: `env *`,
+			command: `envx`,
+		},
+		// The space of a final ` *` is a space or the end of the command only when the rule holds exactly one `*`:
+		// the CLI splits the content on `*` and rewrites the space beside it only where that gives two parts, so a
+		// rule with a star in front of that space reaches no bare command (the audit's L5).
+		{
+			name:    "a rule with two stars needs the space of its final one even at the end of the command",
+			content: `*/op *`,
+			command: `/usr/local/bin/op`,
+		},
+		{
+			name:    "a rule with one star still reaches the bare command",
+			content: `op *`,
+			command: `op`,
+			want:    true,
+		},
+		// The star the count applies to is the wildcard's alone (the audit's A1 on round 4b): the CLI swaps an
+		// escaped `\*` for a placeholder before it splits the content on `*`, so an escaped star does not count and
+		// the single wildcard of `a\* *` still reads its space as space-or-end.
+		{
+			name:    "an escaped star does not count against the one star of a final space and wildcard",
+			content: `a\* *`,
+			command: `a*`,
+			want:    true,
+		},
+		// The CLI reads every tab, and every run of two or more spaces or tabs, as one space, in the rule and in
+		// the command: a tab rule of issue #754 is the same rule as its space-written sibling, and the file's
+		// `Bash(*systemctl*\tpreset*)` reaches a command separated by a space (the audit's M1 on issue #777).
+		{
+			name:    "a tab in the rule is a word separator, whatever separates the command's words",
+			content: "*systemctl*\tpreset*",
+			command: `systemctl --user status presets.service`,
+			want:    true,
+		},
+		{
+			name:    "a tab between the command's words is one space to the rule written with a space",
+			content: `*systemctl* preset*`,
+			command: "systemctl --user\tpreset x.service",
+			want:    true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := claudeBashRuleMatches(tc.content, tc.command); got != tc.want {
+				t.Errorf("claudeBashRuleMatches(%q, %q) = %t, want %t: the rules of %s are read as the installed Claude Code reads them, through the rule's own unescaping and then the wildcard matcher's (issue #777, the audit's M1)",
+					tc.content, tc.command, got, tc.want, claudeProjectSettingsPath)
+			}
+		})
+	}
+}
+
+// claudeBashRuleContent returns the pattern a rule carries, as Claude Code reads it: what lies between the tool
+// name's first unescaped `(` and the rule's final `)`. A rule that is no `Bash` rule, that holds no unescaped `(` or
+// that does not end in `)`, is none, and the tables above skip it.
+func claudeBashRuleContent(rule string) (string, bool) {
+	open := -1
+
+	for i := 0; i < len(rule); i++ {
+		if rule[i] == '(' && (i == 0 || rule[i-1] != '\\') {
+			open = i
+
+			break
+		}
+	}
+
+	if open < 0 || rule[:open] != "Bash" || !strings.HasSuffix(rule, ")") || len(rule) < open+2 {
+		return "", false
+	}
+
+	return rule[open+1 : len(rule)-1], true
+}
+
+// claudeBashRuleMatches reports whether a `Bash` rule's content matches the whole command, as Claude Code reads it.
+// The content and the command are normalised first, then the content goes through two unescape steps before the
+// wildcard matcher sees it (the audit's M1 on issue #777). The normalisation is the CLI's own: the content is
+// trimmed, and every tab and every run of two or more spaces or tabs is one space, in the content and in the command
+// alike, which is why the file's tab rules of issue #754 are the same rules as their space-written siblings. The
+// rule's own escapes are then removed - `\(` is `(`, `\)` is `)`, and `\\` is a single backslash - and the matcher
+// reads `\*` as a literal `*`, `\\` as a literal backslash and a backslash before any other character as a literal
+// backslash. `*` is the only wildcard, so `?` is a literal character and every other character matches itself, and
+// the space of a final ` *` is a space or the end of the command, as the CLI's matcher reads it - but only where the
+// content holds exactly one `*`, since the CLI splits the content on `*` and rewrites that space only when the split
+// gives two parts (the audit's L5). The unescape steps are why round 2's `Bash(*systemctl*\\*)` rule refuses only a
+// literal `*` after `systemctl`, and not a backslash there, which is what the inside-the-verb backslash spellings of
+// the parity table turn on: a rule that is to reach `ed\it` has to spell the backslash, as the `\\<verb>` rules do.
+func claudeBashRuleMatches(content, command string) bool {
+	content = claudeCollapseWhitespace(strings.TrimSpace(content))
+	command = claudeCollapseWhitespace(command)
+
+	// The rule's own escapes come off first: each names the character after it, so a doubled backslash is one.
+	unescaped := make([]byte, 0, len(content))
+
+	for i := 0; i < len(content); i++ {
+		if content[i] == '\\' && i+1 < len(content) &&
+			(content[i+1] == '(' || content[i+1] == ')' || content[i+1] == '\\') {
+			unescaped = append(unescaped, content[i+1])
+
+			i++
+
+			continue
+		}
+
+		unescaped = append(unescaped, content[i])
+	}
+
+	// Then the matcher reads its own escapes: `\*` is a literal star and `\\` a literal backslash, while a backslash
+	// before any other character stays one. Every element is a literal byte, the star wildcard, or the space of a
+	// final ` *`, which the CLI's matcher reads as a space or the end of the command.
+	type element struct {
+		star       bool
+		spaceOrEnd bool
+		value      byte
+	}
+
+	elements := make([]element, 0, len(unescaped))
+
+	for i := 0; i < len(unescaped); i++ {
+		switch {
+		case unescaped[i] == '\\' && i+1 < len(unescaped) && (unescaped[i+1] == '*' || unescaped[i+1] == '\\'):
+			elements = append(elements, element{value: unescaped[i+1]})
+
+			i++
+		case unescaped[i] == '\\':
+			elements = append(elements, element{value: '\\'})
+		case unescaped[i] == '*':
+			elements = append(elements, element{star: true})
+		default:
+			elements = append(elements, element{value: unescaped[i]})
+		}
+	}
+
+	// The space of a final ` *` is a space or the end of the command, and the CLI rewrites it that way only when the
+	// content holds exactly one wildcard: it swaps an escaped `\*` for a placeholder and then splits the content on
+	// `*`, reading the space beside it as space-or-end where that split gives two parts, so an escaped star does not
+	// count (the audit's A1 on round 4b) and a rule with a star in front of the space keeps needing the space (the
+	// audit's L5 on issue #777).
+	stars := 0
+
+	for _, element := range elements {
+		if element.star {
+			stars++
+		}
+	}
+
+	if stars == 1 {
+		if n := len(elements); n >= 2 && elements[n-1].star && !elements[n-2].star && elements[n-2].value == ' ' {
+			elements[n-2].spaceOrEnd = true
+		}
+	}
+
 	pattern, text := 0, 0
 
 	star, mark := -1, 0
 
 	for text < len(command) {
 		switch {
-		case pattern < len(glob) && (glob[pattern] == '?' || glob[pattern] == command[text]):
+		case pattern < len(elements) && !elements[pattern].star && !elements[pattern].spaceOrEnd && elements[pattern].value == command[text]:
 			pattern++
 			text++
-		case pattern < len(glob) && glob[pattern] == '*':
+		case pattern < len(elements) && elements[pattern].spaceOrEnd && command[text] == ' ':
+			pattern++
+			text++
+		case pattern < len(elements) && elements[pattern].star:
 			star = pattern
 			mark = text
 			pattern++
@@ -829,11 +1166,45 @@ func claudeBashRuleMatches(glob, command string) bool {
 		}
 	}
 
-	for pattern < len(glob) && glob[pattern] == '*' {
+	for pattern < len(elements) && (elements[pattern].star || elements[pattern].spaceOrEnd) {
 		pattern++
 	}
 
-	return pattern == len(glob)
+	return pattern == len(elements)
+}
+
+// claudeCollapseWhitespace returns s with every tab and every run of two or more spaces or tabs replaced by one
+// space, as the CLI normalises a rule's content and the command before it matches them (the audit's M1 on issue
+// #777). A single space stays one, which is why a rule of the file's space-written form reaches the tab-separated
+// spelling of the same command.
+func claudeCollapseWhitespace(s string) string {
+	var collapsed strings.Builder
+
+	collapsed.Grow(len(s))
+
+	spaces := 0
+
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' || s[i] == '\t' {
+			spaces++
+
+			continue
+		}
+
+		if spaces > 0 {
+			collapsed.WriteByte(' ')
+
+			spaces = 0
+		}
+
+		collapsed.WriteByte(s[i])
+	}
+
+	if spaces > 0 {
+		collapsed.WriteByte(' ')
+	}
+
+	return collapsed.String()
 }
 
 // projectPermissionRules returns the rule strings of the document's

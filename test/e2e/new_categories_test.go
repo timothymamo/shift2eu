@@ -644,23 +644,8 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 
 	for _, tc := range newCategoryCases() {
 		for _, target := range targets() {
-			var found *comparisonResource
-
-			for i := range doc.Targets {
-				if doc.Targets[i].Key != target.key {
-					continue
-				}
-
-				for j := range doc.Targets[i].Resources {
-					if doc.Targets[i].Resources[j].ID == tc.id {
-						found = &doc.Targets[i].Resources[j]
-
-						break
-					}
-				}
-			}
-
-			if found == nil {
+			found, ok := findTargetResource(doc, target.key, tc.id)
+			if !ok {
 				t.Errorf("%s holds no resource %q", target.key, tc.id)
 
 				continue
@@ -674,7 +659,7 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 				t.Errorf("%s %s fit = %q, want %q", target.key, tc.id, found.Fit, tc.fits[target.key])
 			}
 
-			checkNewCategoryEstimate(t, *found, tc, target.key)
+			checkNewCategoryEstimate(t, found, tc, target.key)
 		}
 
 		if tc.category != "network.dns" {
@@ -682,25 +667,9 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 		}
 
 		for _, offering := range globalDNSOfferings() {
-			var found *comparisonResource
-
-			for i := range doc.Targets {
-				if doc.Targets[i].Key != offering.key {
-					continue
-				}
-
-				for j := range doc.Targets[i].Resources {
-					if doc.Targets[i].Resources[j].ID == tc.id {
-						found = &doc.Targets[i].Resources[j]
-
-						break
-					}
-				}
-			}
-
-			if found == nil {
-				t.Errorf("%s holds no resource %q", offering.key, tc.id)
-
+			// A missing resource is reported by the loop above.
+			found, ok := findTargetResource(doc, offering.key, tc.id)
+			if !ok {
 				continue
 			}
 
@@ -715,6 +684,25 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 			}
 		}
 	}
+}
+
+// findTargetResource returns the resource with id in the entry of the target
+// with key, and whether the document holds it. It is named apart from
+// findResource, which searches an inventory.
+func findTargetResource(doc comparisonDocument, key, id string) (comparisonResource, bool) {
+	for _, entry := range doc.Targets {
+		if entry.Key != key {
+			continue
+		}
+
+		for _, r := range entry.Resources {
+			if r.ID == id {
+				return r, true
+			}
+		}
+	}
+
+	return comparisonResource{}, false
 }
 
 // checkNewCategoryEstimate checks one target's estimate for one resource: a

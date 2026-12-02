@@ -1011,7 +1011,7 @@ func assertAPTDropin(t *testing.T, g *aptGuest, tc aptCase) {
 
 		value, err := strconv.Atoi(match[1])
 		if err != nil || value <= 0 {
-			t.Errorf("%s: the drop-in sets Acquire::%s to %q, want a positive whole number such as 30 seconds for a timeout and 5 for Retries (issue #498):\n%s",
+			t.Errorf("%s: the drop-in sets Acquire::%s to %q, want a positive whole number such as 15 seconds for a timeout and 2 retries (issue #794):\n%s",
 				tc.name, name, match[1], body)
 		}
 	}

@@ -597,9 +597,39 @@ func TestPerRunCollectorUnitPlacementChecksBite(t *testing.T) {
 			want: "$HOME/" + deckCollectorUserUnitDirHome + deckCollectorServiceUnit,
 		},
 		{
+			// A branch that adds a user-owned copy beside the root-owned one (issue #777's comment, point 5): the
+			// /etc write is what the switch enables, and the copy under the VM user's ~/.config/systemd/user is the
+			// VM user's own file, which a branch's edit changes before the VM is provisioned again. A check that stops
+			// at the first /etc write passes this template, so every target that is not the /etc path is a problem.
+			name: "the unit is written under /etc/systemd/user and again into the VM user's own directory",
+			code: slices.Concat(slices.Clone(goodWrite), []string{
+				`install -o root -g root -m 0644 "${tmp}/` + deckCollectorServiceUnit + `" $HOME/` + deckCollectorUserUnitDirHome + deckCollectorServiceUnit + ".new",
+				`mv -f $HOME/` + deckCollectorUserUnitDirHome + deckCollectorServiceUnit + ".new $HOME/" + deckCollectorUserUnitDirHome + deckCollectorServiceUnit,
+			}),
+			want: "$HOME/" + deckCollectorUserUnitDirHome + deckCollectorServiceUnit,
+		},
+		{
 			name: "no line writes the unit at all",
 			code: []string{"true"},
 			want: deckCollectorUserUnitDirEtc + deckCollectorServiceUnit,
+		},
+		// The directories beside /etc/systemd/user a prefix comparison accepts (issue #777, the reviewer's finding 6):
+		// systemd reads no unit from /etc/systemd/userfoo or from /etc/systemd/user.d, so a template that writes the
+		// unit there leaves the switch enabling a file nobody wrote, and a check that compares the target's start with
+		// the directory string passes it.
+		{
+			name: "the unit is written to a directory whose name only starts with /etc/systemd/user",
+			code: slices.Replace(slices.Clone(goodWrite), 3, 5,
+				`install -o root -g root -m 0644 "${tmp}/`+deckCollectorServiceUnit+`" `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+"foo/"+deckCollectorServiceUnit+".new",
+				`mv -f `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+"foo/"+deckCollectorServiceUnit+".new "+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+"foo/"+deckCollectorServiceUnit),
+			want: strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/") + "foo/" + deckCollectorServiceUnit,
+		},
+		{
+			name: "the unit is written into a directory beside /etc/systemd/user",
+			code: slices.Replace(slices.Clone(goodWrite), 3, 5,
+				`install -o root -g root -m 0644 "${tmp}/`+deckCollectorServiceUnit+`" `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+".d/"+deckCollectorServiceUnit+".new",
+				`mv -f `+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+".d/"+deckCollectorServiceUnit+".new "+strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/")+".d/"+deckCollectorServiceUnit),
+			want: strings.TrimSuffix(deckCollectorUserUnitDirEtc, "/") + ".d/" + deckCollectorServiceUnit,
 		},
 	}
 
@@ -629,28 +659,45 @@ func TestPerRunCollectorUnitPlacementChecksBite(t *testing.T) {
 func perRunCollectorUnitPlacementProblems(lines []string) []string {
 	want := deckCollectorUserUnitDirEtc + deckCollectorServiceUnit
 
-	var written []string
+	var (
+		placed bool
+		others []string
+	)
 
+	// Every command that writes a file holding the unit's name is looked at, not only the first good one: a template
+	// that writes the root-owned copy and also a user-owned one under ~/.config/systemd/user must be a finding (issue
+	// #777's comment, point 5). The step's staging file in its temporary directory and the name under
+	// /etc/systemd/user the move replaces are the two shapes the write goes through on its way there.
 	for _, line := range lines {
 		for _, words := range commandWords(line) {
 			target := commandFileTarget(words)
-			if target == want {
-				return nil
+			if !strings.Contains(target, deckCollectorServiceUnit) {
+				continue
 			}
 
-			if strings.Contains(target, deckCollectorServiceUnit) {
-				written = append(written, target)
+			switch {
+			case target == want:
+				placed = true
+			case strings.HasPrefix(target, deckCollectorUserUnitDirEtc), strings.HasPrefix(target, "${tmp}/"):
+			default:
+				others = append(others, target)
 			}
 		}
 	}
 
-	if len(written) == 0 {
-		return []string{fmt.Sprintf("writes no %s anywhere: provisioning is what puts the unit into %s, so a VM created or re-provisioned has it without a hand-written file (PRD #646 M2.1, decision 4, issue #762)",
-			deckCollectorServiceUnit, want)}
+	var problems []string
+
+	if !placed {
+		problems = append(problems, fmt.Sprintf("writes no %s: provisioning is what puts the unit into %s, so a VM created or re-provisioned has it without a hand-written file (PRD #646 M2.1, decision 4, issue #762)",
+			want, deckCollectorUserUnitDirEtc))
 	}
 
-	return []string{fmt.Sprintf("writes the unit to %s, not to %s: the switch enables the root-owned copy in /etc/systemd/user, the one a branch's edit of the template cannot change before the VM is provisioned again, and a unit in the VM user's own directory is the VM user's file (PRD #646 M2.1, decision 4, issue #762)",
-		strings.Join(written, ", "), want)}
+	if len(others) > 0 {
+		problems = append(problems, fmt.Sprintf("writes the unit to %s, beside or instead of %s: the switch enables the root-owned copy in /etc/systemd/user, the one a branch's edit of the template cannot change before the VM is provisioned again, and a unit in the VM user's own directory is the VM user's file (PRD #646 M2.1, decision 4, issue #762)",
+			strings.Join(others, ", "), want))
+	}
+
+	return problems
 }
 
 // TestPerRunCollectorEnvFileWriteChecksBite proves the check on the line that puts the collector's environment file
