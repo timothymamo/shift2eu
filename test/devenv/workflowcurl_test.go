@@ -85,16 +85,12 @@ var (
 	// separator, an opening bracket, a slash, a backtick or a quote, so /usr/bin/curl, `curl, "curl" and
 	// 'curl' are all found, and a comment (the scan skips comment lines) and a URL are not.
 	workflowCurlCommand = regexp.MustCompile("(^|[\\s;&|(/`\"'])curl[\"']?\\s")
-	// workflowShellLoopOpen opens a shell loop that can run a command more than once: a for, while or until
-	// that writes its do on the same line, which is how every loop of these workflows is written, wherever a
-	// command can start - so a loop that opens mid-line, as "... | while read x; do" does, is found too.
-	workflowShellLoopOpen = regexp.MustCompile(`(^|[\s;&|({])(for|while|until)\s[^;]*;\s*do(\s|$)`)
-	// workflowShellLoopClose closes one.
-	workflowShellLoopClose = regexp.MustCompile(`(^|[\s;&|()])done([^\w]|$)`)
-	// workflowShellLoopContinued is a loop's opener that continues on a backslash to the next line before it
-	// writes its "; do", wherever a command can start: workflowShellLoopOpen cannot pair it with its do, so the
-	// scan reports it rather than count one pass of it (issue #814).
-	workflowShellLoopContinued = regexp.MustCompile(`(^|[;&|({])\s*(for|while|until)\s[^;]*\\$`)
+	// workflowShellLoopPaired is a shell loop's opener that the scan pairs with its do: a for, while or until
+	// that writes "; do" on the same line, which is how every loop of these workflows is written. It is matched
+	// from where the opener's word starts, which can be anywhere a command starts, so a loop that opens mid-line,
+	// as "... | while read x; do" does, is paired too. Its second group is the do it pairs. A C-style
+	// "for ((...)); do" writes a ";" inside its opener and is not paired, so it is reported (issue #814).
+	workflowShellLoopPaired = regexp.MustCompile(`^(for|while|until)\s[^;]*;\s*(do)(\s|$)`)
 	// workflowTimeoutCommand starts a GNU timeout command, wherever a command can start: at the start of the
 	// line, after a separator or a pipe, inside $(...) or (cd ... && ...), or in a case branch ("*.zip) timeout").
 	workflowTimeoutCommand = regexp.MustCompile(`(^|[\s;&|()/])timeout\s`)
@@ -184,8 +180,11 @@ type workflowCurlScan struct {
 // A step's keys that open a block of their own - run: |, env:, with: - write that block's lines deeper than the
 // keys, all at the same depth, so the depth alone cannot tell a run: script from the env: or with: beside it: the
 // block a deeper line belongs to is the one the last such key of its step opened, and only run:'s is a script
-// (issue #814). A key with a value on its own line, such as timeout-minutes: 5, opens no block. A run: whose
-// script is written on its own line is a script of that one line.
+// (issue #814). A key with a value on its own line, such as timeout-minutes: 5, opens no block. A run: key, also
+// written in quotes, opens the script block whatever follows it on its line - a block indicator, an anchor, a tag,
+// a comment or a command - and a command written there is the script's first line, continued on the deeper lines
+// under it. A curl or a timeout command on a deeper line under any block key other than run:, env: and with:, or
+// under none, sits where these checks cannot place it, so they report it rather than pass over it.
 func workflowCurlSites(workflow, text string) workflowCurlScan {
 	scan := workflowCurlScan{sites: make(map[int]workflowCurlSite)}
 
@@ -213,21 +212,26 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 		}
 
 		// stepKey reads one of a step's keys, written at a step's key depth or after its item's "- ": a key that
-		// opens a block names the block the step's deeper lines belong to, and a run: with its script on its own
-		// line is a script of that line.
+		// opens a block names the block the step's deeper lines belong to; a run: always opens the script block,
+		// and a command on its own line is the script's first line.
 		stepKey := func(entry string) {
 			key, value, ok := strings.Cut(entry, ":")
 			if !ok {
 				return
 			}
 
-			key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+			key, value = strings.Trim(strings.TrimSpace(key), `"'`), workflowKeyValue(value)
+			opens := value == "" || strings.HasPrefix(value, "|") || strings.HasPrefix(value, ">")
 
 			switch {
-			case value == "" || strings.HasPrefix(value, "|") || strings.HasPrefix(value, ">"):
-				block = key
 			case key == "run":
-				scanScript(value)
+				block = key
+
+				if !opens {
+					scanScript(value)
+				}
+			case opens:
+				block = key
 			}
 		}
 
@@ -238,9 +242,22 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 		case site.stepLine != 0 && indent > workflowStepKeyIndent:
 			// Deeper than a step's keys: a line of the block its last block key opened. Only a run: script's
 			// line is where a curl and a timeout command run; an env: or a with: value runs nothing, and
-			// neither its done nor its timeout is read (issue #814).
-			if block == "run" {
+			// neither its done nor its timeout is read (issue #814). Under any other key, or none, a curl or a
+			// timeout command is reported: the scan cannot tell whether a shell runs it.
+			switch block {
+			case "run":
 				scanScript(trimmed)
+			case "env", "with":
+			default:
+				if workflowCurlCommand.MatchString(trimmed) || workflowTimeoutCommand.MatchString(trimmed) {
+					under := "no key that opens a block"
+					if block != "" {
+						under = "its " + block + ": key"
+					}
+
+					scan.problems = append(scan.problems, fmt.Sprintf("%s:%d: %s writes a curl or a timeout command deeper than %s, which is no run: script, so these checks cannot place it in one and count its budget: write it in the step's run: script (issue #814): %s",
+						workflow, i+1, workflowStepLabel(site), under, trimmed))
+				}
 			}
 
 		case indent == 0:
@@ -318,35 +335,56 @@ func workflowCurlSites(workflow, text string) workflowCurlScan {
 }
 
 // workflowScriptLine reads one line of a run: script: the problems of a loop these checks cannot pair, the loops
-// still open after the line, and the loops a command on the line runs inside. The line's loop opens and closes are walked in the order it writes them (issue
-// #814): a done closes the innermost loop open at that point, so a loop that opens and closes on the line
-// ("for a in x y; do curl ...; done") holds the line's command and no later line's, and a command on a line that
-// closes a loop opened above it ("done") or opens one ("... | while read x; do") is outside the first and inside
-// the second. A command on a line that closes a loop of its own and then writes another command after the done
-// is counted inside that loop all the same: more passes, never fewer.
+// still open after the line, and the loops a command on the line runs inside. It reads the line's code, the line
+// with its quoted text blanked and its trailing comment cut (workflowShellCode), so a done or a for inside a string
+// or a comment is no command. A for, while or until that starts a command and is not paired with its "; do" on the
+// line - continued on a backslash, a C-style for, a do: on the next line - and a command that starts with the
+// word do outside such a pair are reported: the scan would count one pass of the loop (issue #814).
+//
+// The line's loop opens and closes are walked in the order it writes them (issue #814): a done closes the
+// innermost loop open at that point, so a loop that opens and closes on the line ("for a in x y; do curl ...;
+// done") holds the line's command and no later line's, and a command on a line that closes a loop opened above it
+// ("done") or opens one ("... | while read x; do") is outside the first and inside the second. A command on a line
+// that closes a loop of its own and then writes another command after the done is counted inside that loop all
+// the same: more passes, never fewer.
 func workflowScriptLine(workflow string, line int, script string, open []workflowShellLoop) (problems []string, loops, inside []workflowShellLoop) {
-	if script == "do" {
-		problems = append(problems, fmt.Sprintf("%s:%d: a shell loop writes its do: on a line of its own, which these checks cannot pair with its opener, so they would count one pass of it: write the loop as \"...; do\" (issue #795)", workflow, line))
-	}
-
-	if workflowShellLoopContinued.MatchString(script) {
-		problems = append(problems, fmt.Sprintf("%s:%d: a shell loop's opener continues on a backslash to the next line, which these checks cannot pair with its do:, so they would count one pass of it: write the loop's opener on one line (issue #814)", workflow, line))
-	}
+	code := workflowShellCode(script)
 
 	type loopEvent struct {
-		at     int
-		opens  bool
-		closes bool
+		at    int
+		opens bool // a paired opener; a done otherwise
 	}
 
-	var events []loopEvent
+	var (
+		events  []loopEvent
+		pairDos = make(map[int]bool)
+	)
 
-	for _, match := range workflowShellLoopOpen.FindAllStringIndex(script, -1) {
-		events = append(events, loopEvent{at: match[0], opens: true})
+	for _, at := range workflowCommandWords(code, "for", "while", "until") {
+		match := workflowShellLoopPaired.FindStringSubmatchIndex(code[at:])
+		if match == nil {
+			reason := "writes no \"; do\" on its line that these checks can pair it with"
+			if strings.HasSuffix(strings.TrimSpace(code), `\`) {
+				reason = "continues on a backslash to the next line, which these checks cannot pair with its do:"
+			}
+
+			problems = append(problems, fmt.Sprintf("%s:%d: a shell loop's opener %s, so they would count one pass of it: write the loop as \"for ...; do\" on one line (issue #814): %s", workflow, line, reason, script))
+
+			continue
+		}
+
+		pairDos[at+match[4]] = true
+		events = append(events, loopEvent{at: at, opens: true})
 	}
 
-	for _, match := range workflowShellLoopClose.FindAllStringIndex(script, -1) {
-		events = append(events, loopEvent{at: match[0], closes: true})
+	for _, at := range workflowCommandWords(code, "do") {
+		if !pairDos[at] {
+			problems = append(problems, fmt.Sprintf("%s:%d: a shell loop writes its do: on a line of its own, which these checks cannot pair with its opener, so they would count one pass of it: write the loop as \"...; do\" (issue #814): %s", workflow, line, script))
+		}
+	}
+
+	for _, at := range workflowCommandWords(code, "done") {
+		events = append(events, loopEvent{at: at})
 	}
 
 	slices.SortStableFunc(events, func(a, b loopEvent) int { return a.at - b.at })
@@ -359,7 +397,7 @@ func workflowScriptLine(workflow string, line int, script string, open []workflo
 		switch {
 		case event.opens:
 			loops = append(loops, workflowShellLoop{line: line, text: script})
-		case event.closes && len(loops) > 0:
+		case len(loops) > 0:
 			if innermost := loops[len(loops)-1]; innermost.line == line {
 				closedHere = append(closedHere, innermost)
 			}
@@ -369,6 +407,120 @@ func workflowScriptLine(workflow string, line int, script string, open []workflo
 	}
 
 	return problems, loops, append(slices.Clone(loops), closedHere...)
+}
+
+// workflowCommandStart are the characters after which a shell command can start: whitespace, a separator, a pipe,
+// an opening bracket or a backtick. A word after then, do, else, ! or time follows whitespace, so it is found too.
+const workflowCommandStart = " \t;&|({`"
+
+// workflowCommandWords returns where each of the words starts a command in a line's code: at the line's start or
+// after a workflowCommandStart character, followed by the line's end, whitespace, a separator or a bracket. It
+// reads more than a shell would - "echo wait for it" holds a for - which reports a loop that is none rather than
+// pass over one that is.
+func workflowCommandWords(code string, words ...string) []int {
+	var starts []int
+
+	for at := range len(code) {
+		if at > 0 && !strings.ContainsRune(workflowCommandStart, rune(code[at-1])) {
+			continue
+		}
+
+		for _, word := range words {
+			if !strings.HasPrefix(code[at:], word) {
+				continue
+			}
+
+			if end := at + len(word); end == len(code) || strings.ContainsRune(" \t;&|()`", rune(code[end])) {
+				starts = append(starts, at)
+			}
+		}
+	}
+
+	return starts
+}
+
+// workflowShellCode returns a script line's code: the line as long as it is, with the text inside single and
+// double quotes and each character a backslash escapes blanked to "_", and nothing from a comment's "#" on. A
+// backtick or a $( inside double quotes opens code again until it closes. A backslash that ends the line is kept,
+// so a continued line still reads as one. The line is read alone: a string or a substitution that spans lines is
+// read line by line, as the scan's limits in doc.go say.
+func workflowShellCode(line string) string {
+	const (
+		code      = iota // the line's own code, a backtick's or a $( substitution's
+		single           // inside '...'
+		double           // inside "..."
+		backtick         // inside `...`
+		substProc        // inside $(...)
+	)
+
+	var (
+		out   = []byte(line)
+		stack = []int{code}
+		depth []int // the open brackets of each $( substitution
+	)
+
+	for i := 0; i < len(line); i++ {
+		state := stack[len(stack)-1]
+		c := line[i]
+
+		switch {
+		case state == single:
+			if c == '\'' {
+				stack = stack[:len(stack)-1]
+			} else {
+				out[i] = '_'
+			}
+		case c == '\\':
+			if i+1 < len(line) {
+				i++
+				out[i] = '_'
+			}
+		case state == double && c == '"':
+			stack = stack[:len(stack)-1]
+		case c == '`' && state == backtick:
+			stack = stack[:len(stack)-1]
+		case c == '`':
+			stack = append(stack, backtick)
+		case c == '$' && i+1 < len(line) && line[i+1] == '(':
+			stack, depth = append(stack, substProc), append(depth, 0)
+			i++
+		case state == double:
+			out[i] = '_'
+		case c == '\'':
+			stack = append(stack, single)
+		case c == '"':
+			stack = append(stack, double)
+		case c == '#' && (i == 0 || strings.ContainsRune(workflowCommandStart, rune(line[i-1]))):
+			return string(out[:i])
+		case state == substProc && c == '(':
+			depth[len(depth)-1]++
+		case state == substProc && c == ')':
+			if depth[len(depth)-1] == 0 {
+				stack, depth = stack[:len(stack)-1], depth[:len(depth)-1]
+			} else {
+				depth[len(depth)-1]--
+			}
+		}
+	}
+
+	return string(out)
+}
+
+// workflowKeyValue returns a step key's value as the scan reads it: without the anchors (&a) and tags (!!str)
+// written before it, and empty when only a comment follows them.
+func workflowKeyValue(value string) string {
+	value = strings.TrimSpace(value)
+
+	for strings.HasPrefix(value, "&") || strings.HasPrefix(value, "!") {
+		_, value, _ = strings.Cut(value, " ")
+		value = strings.TrimSpace(value)
+	}
+
+	if strings.HasPrefix(value, "#") {
+		return ""
+	}
+
+	return value
 }
 
 // workflowStepName returns a step item's name, which its - name: writes, and "" for a step that names none: an

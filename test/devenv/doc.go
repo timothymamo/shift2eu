@@ -65,8 +65,18 @@
 // tests included. Only a run: block's lines are a script: the scan tells it
 // from an env: or a with: block beside it by the key that opened the block,
 // walks each script line's loop opens and closes in the order it writes them,
-// and reports a loop it cannot pair - a do: on a line of its own, an opener
-// continued on a backslash - rather than count one pass of it (issue #814).
+// and reports a loop it cannot pair - a do: on a line of its own or with a
+// command or a comment after it, an opener continued on a backslash, a
+// C-style for - rather than count one pass of it (issue #814). A run: key,
+// quoted or not, opens the script whatever follows it on its line (a block
+// indicator, an anchor, a tag, a comment or a command). A curl or a timeout
+// command deeper than any other key but env: and with: is reported as one the
+// scan cannot place. The scan's limits, each failing closed where it can: it
+// reads each script line alone, blanking quoted text and cutting a trailing
+// comment, so a string, a $( ) or a heredoc that spans lines is read line by
+// line; it takes a for, while, until, do or done after any whitespace as a
+// command, so a word such as "wait for it" in an unquoted echo is reported as
+// a loop; and it counts only loops written "for ...; do" on one line.
 // Nothing here runs a shell or a curl, and nothing of it reaches the network.
 // TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
