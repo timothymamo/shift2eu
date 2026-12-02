@@ -1952,12 +1952,13 @@ func aptFailureExitsWith(branch, name string) bool {
 
 // TestAPTDownloadWrapperAndFailureBranch pins what the checks of TestLimaProvisioningBoundsTheInstallDownload read from
 // an `apt-get install` line: the words of the download stop at its `||`, the kill-after of the `timeout` in front of
-// them, and the branch after it the message and the status a timed-out download leaves. The rows below spell the form
-// as the template itself now writes it, so they pin the readers against the template's own line rather than against
-// a form it does not hold yet (issue #819 V1 and V2). The branch names both the ubuntuMirror and the
-// ubuntuSecurityMirror params - the grep prints the URIs of the archive's stanza and the security one's - and the
-// sources file itself, never ${PARAM_ubuntuMirror} or ${PARAM_ubuntuSecurityMirror}: only the mirror step may read
-// those params, so the one-script rule of issue #498 keeps them out of the download's message.
+// them, and the branch after it the message and the status a timed-out download leaves. The rows below are fixtures
+// that hold the words the template now writes - both params, the sources file and the captured status - so they pin the
+// readers against a form the template actually holds (issue #819 V1 and V2). The branch names both the ubuntuMirror and
+// the ubuntuSecurityMirror params - the grep prints every `URIs:` line of the file, and those lines do not say which
+// param each mirror came from - and the sources file itself, never ${PARAM_ubuntuMirror} or
+// ${PARAM_ubuntuSecurityMirror}: only the mirror step may read those params, so the one-script rule of issue #498 keeps
+// them out of the download's message.
 func TestAPTDownloadWrapperAndFailureBranch(t *testing.T) {
 	t.Parallel()
 
@@ -2141,7 +2142,7 @@ func TestLimaProvisioningBoundsTheInstallDownload(t *testing.T) {
 		branch := aptDownloadFailureBranch(line)
 
 		if branch == "" {
-			t.Errorf("%s's download, at %s, is followed by no `||` branch, so a download that runs out of its bound ends the step with timeout's status alone: cloud-init-output.log then says neither that it was the download, nor its %d-second bound, nor which mirror the %s and %s params named. Follow it with `|| { rc=$?; echo >&2 \"...the %d-second download bound of issue #819 (exit ${rc})...the %s and %s params' mirrors, $(grep -h '^URIs:' %s | tr '\\n' ' ')...\"; exit \"${rc}\"; }`: name both params, because that grep prints the URIs of both stanzas - the archive's and the security one's - and let the sources file, not ${%s} or ${%s}, say which mirror each holds, because the mirror step is the one script that may read those params - Lima refuses a param no script names, and a second reader would break the one-script rule of issue #498 - so this step has only that file to say which mirror it fetched from (issues #498 and #819 V2)",
+			t.Errorf("%s's download, at %s, is followed by no `||` branch, so a download that runs out of its bound ends the step with timeout's status alone: cloud-init-output.log then says neither that it was the download, nor its %d-second bound, nor which mirror the %s and %s params named. Follow it with `|| { rc=$?; echo >&2 \"...the %d-second download bound of issue #819 (exit ${rc})...the %s and %s params' mirrors, $(grep -h '^URIs:' %s | tr '\\n' ' ')...\"; exit \"${rc}\"; }`: name both params, because that grep prints every `URIs:` line of the file and those lines do not say which param each mirror came from, and let the sources file, not ${%s} or ${%s}, say which mirror each holds, because the mirror step is the one script that may read those params - Lima refuses a param no script names, and a second reader would break the one-script rule of issue #498 - so this step has only that file to say which mirror it fetched from (issues #498 and #819 V2)",
 				limaTemplateRepoPath, place, aptInstallDownloadTimeoutSeconds, ubuntuMirrorParam, ubuntuSecurityMirrorParam,
 				aptInstallDownloadTimeoutSeconds, ubuntuMirrorParam, ubuntuSecurityMirrorParam, ubuntuSourcesPath,
 				ubuntuMirrorEnv, ubuntuSecurityMirrorEnv)
@@ -2159,9 +2160,9 @@ func TestLimaProvisioningBoundsTheInstallDownload(t *testing.T) {
 				limaTemplateRepoPath, place, aptInstallDownloadTimeoutSeconds, branch, aptInstallDownloadTimeoutSeconds)
 		}
 
-		// The grep prints the URIs of both stanzas, the archive's and the security one's, so the message names both
-		// params - a maintainer picks one or the other mirror - and the sources file, this step's only witness of which
-		// mirror it fetched from (the one-script rule of issue #498, reviewer #8).
+		// The grep prints every `URIs:` line of the file, and those lines do not say which param each mirror came from,
+		// so the message names both params - a maintainer picks one or the other mirror - and the sources file, this
+		// step's only witness of which mirror it fetched from (the one-script rule of issue #498, reviewer #8).
 		var missing []string
 
 		for _, name := range []string{ubuntuMirrorParam, ubuntuSecurityMirrorParam, ubuntuSourcesPath} {
@@ -2171,7 +2172,7 @@ func TestLimaProvisioningBoundsTheInstallDownload(t *testing.T) {
 		}
 
 		if len(missing) > 0 {
-			t.Errorf("%s's download failure branch, at %s, names none of %s (`%s`): the maintainer's first question after a timed-out download is which mirror it fetched from, so the branch names both params the maintainer picks the mirrors with - %s and %s, since the grep prints the archive's URIs and the security one's alike - and the sources file, %s, whose URIs are this step's only witness of which mirror it fetched from. It cannot print ${%s} or ${%s} itself: the mirror step is the one script that may read those params (the one-script rule of issue #498) (issues #498 and #819 V2)",
+			t.Errorf("%s's download failure branch, at %s, does not name %s (`%s`): the maintainer's first question after a timed-out download is which mirror it fetched from, so the branch names both params the maintainer picks the mirrors with - %s and %s, since the grep prints every `URIs:` line of the file and none of them says which param its mirror came from - and the sources file, %s, whose URIs are this step's only witness of which mirror it fetched from. It cannot print ${%s} or ${%s} itself: the mirror step is the one script that may read those params (the one-script rule of issue #498) (issues #498 and #819 V2)",
 				limaTemplateRepoPath, place, missing, branch, ubuntuMirrorParam, ubuntuSecurityMirrorParam, ubuntuSourcesPath, ubuntuMirrorEnv, ubuntuSecurityMirrorEnv)
 		}
 
