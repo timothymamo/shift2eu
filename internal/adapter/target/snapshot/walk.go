@@ -303,7 +303,7 @@ func readPlan(w *jsondoc.Walker) (catalog.Plan, error) {
 		case keyVCPUs:
 			p.VCPUs, err = givenVCPUs(w)
 		case keyMemoryGiB:
-			p.MemoryMilliGiB, err = exactDecimal(w, memoryDigits)
+			p.MemoryMilliGiB, err = givenMemory(w)
 		case keyStorageGiB:
 			p.IncludedStorageGiB, err = integer(w)
 		case keyPrices:

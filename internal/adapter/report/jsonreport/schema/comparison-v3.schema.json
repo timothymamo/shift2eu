@@ -401,12 +401,12 @@
         },
         "vcpus": {
           "type": "integer",
-          "description": "The plan's vCPU count, a whole number (a JSON integer); 0 when the target gives no vCPU count, for a plan matched on memory alone (cache.redis).",
+          "description": "The plan's vCPU count, a whole number (a JSON integer); 0 when the target gives no vCPU count, for a plan matched on memory alone (cache.redis), and always for a registry plan (registry.container), matched on the storage it includes alone, which states no vCPUs and no memory.",
           "minimum": 0
         },
         "memoryGiB": {
           "type": "string",
-          "description": "The plan's memory in GiB, an exact decimal string with at most three fractional digits, such as \"0.5\" or \"1.875\": memory can be fractional, so it is never a JSON number.",
+          "description": "The plan's memory in GiB, an exact decimal string with at most three fractional digits, such as \"0.5\" or \"1.875\": memory can be fractional, so it is never a JSON number. \"0\" for a registry plan (registry.container), matched on the storage it includes alone, which states no memory.",
           "pattern": "^[0-9]+(\\.[0-9]{1,3})?$"
         },
         "includedStorageGiB": {

@@ -760,7 +760,9 @@ func normalise(o Offering) (Offering, error) {
 
 	regions := newRegionSet(o.Regions)
 
-	plans, err := normalisePlans(o.Plans, regions, allMatchOnMemory(o.Categories))
+	shape := planShapeOf(o.Categories)
+
+	plans, err := normalisePlans(o.Plans, regions, shape)
 	if err != nil {
 		return Offering{}, err
 	}
@@ -768,6 +770,13 @@ func normalise(o Offering) (Offering, error) {
 	storagePrices, err := normalisePrices("storagePrices", o.StoragePrices, regions)
 	if err != nil {
 		return Offering{}, err
+	}
+
+	// ADR 0024 reads a storage price beside plans as the price of a GiB beyond
+	// the plan; no registry page publishes one, so an offering matched on
+	// storage records plans or a storage price, never both (ADR 0055).
+	if shape == storageOnly && plans != nil && storagePrices != nil {
+		return Offering{}, fmt.Errorf("%w: a registry offering has plans and a storage price", ErrInvalidPlan)
 	}
 
 	fixedFees, err := normaliseFixedFees(o.FixedFees, regions)

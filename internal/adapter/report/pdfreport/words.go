@@ -88,14 +88,26 @@ func milliGiB(m int64) string {
 	return whole + "." + strings.TrimRight(digits, "0")
 }
 
-// planSize renders a plan's vCPUs and memory: "1 vCPU, 2 GiB", or its memory
-// alone for a plan whose target gives no vCPU count.
+// planSize renders a plan's vCPUs and memory: "1 vCPU, 2 GiB", its memory
+// alone for a plan whose target gives no vCPU count, or the storage it
+// includes, "200 GiB included", for a registry plan, matched on storage alone
+// (ADR 0055).
 func planSize(p estimate.Plan) string {
+	if storageOnlyPlan(p) {
+		return strconv.FormatInt(p.IncludedStorageGiB, 10) + " GiB included"
+	}
+
 	if p.VCPUs == 0 {
 		return milliGiB(p.MemoryMilliGiB) + " GiB"
 	}
 
 	return strconv.FormatInt(p.VCPUs, 10) + " vCPU, " + milliGiB(p.MemoryMilliGiB) + " GiB"
+}
+
+// storageOnlyPlan reports whether p states no vCPUs and no memory: a plan
+// matched on the storage it includes alone, a registry's (ADR 0055).
+func storageOnlyPlan(p estimate.Plan) bool {
+	return p.VCPUs == 0 && p.MemoryMilliGiB == 0
 }
 
 // regionSegs returns prefix in Helvetica followed by the region as a value:

@@ -157,7 +157,7 @@ func writeBreakdown(d *document, count *int, e estimate.Estimate) {
 
 	if e.Plan != nil {
 		text := " (" + planSize(*e.Plan)
-		if e.Plan.IncludedStorageGiB > 0 {
+		if e.Plan.IncludedStorageGiB > 0 && !storageOnlyPlan(*e.Plan) {
 			text += ", " + strconv.FormatInt(e.Plan.IncludedStorageGiB, 10) + " GiB storage included"
 		}
 

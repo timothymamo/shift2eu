@@ -13,11 +13,16 @@
 // the global mark. A
 // plan has a name, vcpus, memoryGiB, storageGiB and prices; a price an amount,
 // a currency and regions. Every field is required, at every level, and a list
-// may be empty, with four exceptions. A plan's vcpus (ADR 0046) may be left
+// may be empty, with the exceptions below. A plan's vcpus (ADR 0046) may be left
 // out when the target gives no vCPU count, which reads as VCPUs 0 and which
 // catalog.New accepts only on an offering matched on memory alone (cache.redis);
 // when present it is an integer of at least 1, and 0 is refused, so "not given"
-// has one spelling. An offering's fixedFees (ADR 0026), the
+// has one spelling. A plan's memoryGiB (ADR 0055) may be left out when the
+// target gives no memory, which reads as MemoryMilliGiB 0 and which
+// catalog.New accepts only on an offering matched on included storage alone
+// (catalog.MatchesOnStorage, registry.container); when present, 0 in any
+// spelling is refused, so "not given" has one spelling. An offering's
+// fixedFees (ADR 0026), the
 // fixed monthly fee per instance (one Kubernetes cluster), may be left out,
 // which means no fixed fee; when present it is a non-empty array of prices
 // covering every region of the offering once (on a global offering, one fee
@@ -59,8 +64,8 @@
 // Parse decodes a document through jsondoc, the strict JSON decoder adapters
 // share (ADR 0009), which holds the rules of the first five items below, worded
 // as it words them for the inventory file reader too. This package keeps the
-// format's own decisions: its keys, every one required but a plan's vcpus,
-// fixedFees, planBillingCapHours, global, nodeCount and minimumStorageGiB;
+// format's own decisions: its keys, every one required but a plan's vcpus and
+// memoryGiB, fixedFees, planBillingCapHours, global, nodeCount and minimumStorageGiB;
 // null refused
 // everywhere; the size cap; the schema version it reads, 2; the number
 // grammar; the checks after the walk; and its sentinels. Parse refuses a
