@@ -216,11 +216,12 @@ func TestInventoryScriptsAreBashThreeCompatible(t *testing.T) {
 }
 
 // commandPosition returns a pattern that finds a program run where a shell
-// command starts: at the start of a line, or after the words that open one, so
+// command starts: at the start of a line or after |, &&, || or ;, either
+// followed by the words that open one, so
 // the name in prose or a message is no command. The script's own comments and
 // help text are read too, as the rule is held to the text a visitor reads.
 func commandPosition(program string) string {
-	return `(?m)^[[:space:]]*(if[[:space:]]+!?[[:space:]]*|then[[:space:]]+|else[[:space:]]+|while[[:space:]]+|until[[:space:]]+|do[[:space:]]+|!)?` + program + `([[:space:]]|$)`
+	return `(?m)(^|\||&&|;)[[:space:]]*(if[[:space:]]+!?[[:space:]]*|then[[:space:]]+|else[[:space:]]+|while[[:space:]]+|until[[:space:]]+|do[[:space:]]+|!)?` + program + `([[:space:]]|$)`
 }
 
 // TestCommandPositionSeesAProgramAfterASeparator holds the banned-program scan

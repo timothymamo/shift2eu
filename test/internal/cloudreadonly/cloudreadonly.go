@@ -142,7 +142,8 @@ func Commands(name string) []string {
 // parser that read the path past a flag could be run past one the list has no
 // say over (test/site's read-only scan). The path returned is the longest one
 // the words start with, so `configure get region` is held to its whole path and
-// not to a shorter one a future list could hold.
+// not to a shorter one a future list could hold. A configure path is held
+// exactly: `configure get region aws_secret_access_key` is no read.
 func Allowed(name string, args []string) (string, bool) {
 	path := commandPath(args)
 	longest := ""
@@ -154,6 +155,12 @@ func Allowed(name string, args []string) (string, bool) {
 		}
 
 		if !equalPrefix(path, prefix) {
+			continue
+		}
+
+		// configure reads the CLI's local configuration, which holds credentials:
+		// its path is held exactly, so no extra word (a key's name) rides along.
+		if prefix[0] == "configure" && len(prefix) != len(path) {
 			continue
 		}
 

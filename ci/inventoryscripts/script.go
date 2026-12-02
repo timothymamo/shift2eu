@@ -82,6 +82,11 @@ func collectSteps(heading, cli string, commands []string) ([]step, error) {
 				inventoryguide.File, heading, err, command)
 		}
 
+		if len(statements) == 0 {
+			return nil, fmt.Errorf("the inventory guide %s holds a command under %q with no statement, only comments or blank lines, so it makes no step\n%s",
+				inventoryguide.File, heading, command)
+		}
+
 		optional := len(comment) > 0 && strings.HasPrefix(strings.TrimSpace(comment[0]), optionalMark)
 		first := len(steps)
 
@@ -150,7 +155,8 @@ func commentText(comment []string) string {
 
 // writeStepFunctions writes each step's function: its comment, the guide's own
 // or the name it is reported by, then its statements, verbatim, chained with &&
-// (set -e does not apply inside a function called from if).
+// (run_step's ERR trap ends the step at its own level, and the chain says the
+// same in the text a visitor reads).
 func writeStepFunctions(b *bytes.Buffer, steps []step) {
 	for _, s := range steps {
 		b.WriteString("\n")
@@ -186,8 +192,9 @@ func writeStepFunctions(b *bytes.Buffer, steps []step) {
 }
 
 // writeStepCalls writes the calls of the steps for one region, each as
-// `if ! step_<n>; then ...; fi`, the optional ones only with --with-optional,
-// indented for the region loop they stand in.
+// `run_step step_<n> <name>`, the optional ones only with --with-optional,
+// indented for the region loop they stand in. run_step, the template's, runs
+// the step with pipefail and fail-fast and reports a failure or a warning.
 func writeStepCalls(b *bytes.Buffer, steps []step) {
 	for _, s := range steps {
 		indent := "  "
@@ -198,10 +205,7 @@ func writeStepCalls(b *bytes.Buffer, steps []step) {
 			indent = "    "
 		}
 
-		fmt.Fprintf(b, "%sstep_started %s\n", indent, shellQuote(s.name))
-		fmt.Fprintf(b, "%sif ! %s; then\n", indent, s.function())
-		fmt.Fprintf(b, "%s  step_failed %s\n", indent, shellQuote(s.name))
-		fmt.Fprintf(b, "%sfi\n", indent)
+		fmt.Fprintf(b, "%srun_step %s %s\n", indent, s.function(), shellQuote(s.name))
 
 		if s.optional {
 			b.WriteString("  fi\n")

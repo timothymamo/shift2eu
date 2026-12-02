@@ -23,6 +23,11 @@ const awsBuildInput = "*/*.json"
 // steps a run without --with-optional skips, {{CALLS}} the calls of the steps in
 // each region, {{BUILD}} the guide's Build command with its program and output
 // replaced, and {{PROGRAM}} the embedded aws.jq.
+//
+// The tool check names the CLI through cli="aws" and "$cli", its one use: the
+// read-only scan (test/site) reads every literal aws, comments included, as an
+// invocation, and `command -v aws > /dev/null` is none it accepts. Every call
+// the script makes writes aws literally.
 const awsTemplate = `#!/usr/bin/env bash
 # shift2eu-inventory-aws.sh builds a shift2eu inventory of an AWS account.
 #
@@ -35,9 +40,11 @@ const awsTemplate = `#!/usr/bin/env bash
 # Every command it runs with the aws CLI only lists, describes, gets or
 # queries. It reads no credential: the aws CLI signs in through its own
 # default credential chain. It writes only under --out and in one temporary
-# directory for the program, which it removes on exit. Run it with --help.
+# directory for the program, which it removes on exit, and what it writes is
+# readable by you alone (umask 077). Run it with --help.
 set -eu
 set -o pipefail
+umask 077
 
 script=shift2eu-inventory-aws.sh
 guide=https://github.com/timothymamo/shift2eu/blob/main/docs/guide/inventory.md
@@ -71,8 +78,9 @@ The permissions its commands need, and a minimal policy, are in the guide:
   https://github.com/timothymamo/shift2eu/blob/main/docs/guide/inventory.md#aws-permissions
 
 Exit status: 0 built; 1 built, but a step failed (stderr names it); 2 usage;
-3 a tool is missing; 4 not signed in; 5 the build failed (the raw output is
-then kept).
+3 a tool is missing; 4 the CLI's reads failed (the sign-in, or the regions
+read for --region all); 5 the build or the inventory's write failed (the raw
+output is then kept). What it writes is readable by you alone.
 USAGE
 }
 
@@ -81,8 +89,7 @@ say() {
 }
 
 usage_error() {
-  say "$*"
-  say "run $script --help for its options"
+  say "$*; run $script --help for its options"
   exit 2
 }
 
@@ -95,33 +102,68 @@ dir_is_empty() {
   done
 }
 
-# region_name reports whether its argument is a region's name.
+# region_name reports whether its argument is a region's name: never empty,
+# never an option.
 region_name() {
   case $1 in
-    '' | *[!a-z0-9-]*) return 1 ;;
+    '' | -* | *[!a-z0-9-]*) return 1 ;;
   esac
 }
 
 failed=
-
-step_started() {
-  say "$AWS_REGION: $1"
-}
-
-step_failed() {
-  say "$AWS_REGION: failed: $1"
-  failed="$failed
-  $AWS_REGION: $1"
-}
+warned=
 
 step_skipped() {
   say "skipped without --with-optional: $1"
 }
 
+# step_mark is the line run_step's ERR trap writes to the step's stderr when a
+# command of the step fails, at any depth: a loop's failed call too.
+step_mark='shift2eu-inventory: a command of this step failed'
+
+# run_step runs one collect step, $1, named $2, and reports it. The step runs in
+# a subshell with pipefail, so a failed call at a pipeline's head fails it, and
+# an ERR trap: a command that fails at the step's own level ends the step, so
+# its later commands never run, and one that fails deeper, in a loop the guide
+# writes, is marked and the loop goes on, as the guide says its loops do. The
+# step fails when it ends with a failure or a mark; it warns when it succeeds
+# but writes to stderr, which the guide's commands do when what they collected
+# may be incomplete. Its stderr is shown once it ends.
+run_step() {
+  say "$AWS_REGION: $2"
+  set +e
+  step_err=$({ (
+    set -E -o pipefail
+    step_level=$BASH_SUBSHELL
+    trap 'printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi' ERR
+    "$1"
+  ) 2>&1 1>&3 3>&-; } 3>&1)
+  step_status=$?
+  set -e
+  case $step_err in
+    *"$step_mark"*) step_status=1 ;;
+  esac
+  step_err=${step_err//"$step_mark"$'\n'/}
+  step_err=${step_err//"$step_mark"/}
+  case $step_err in
+    *[![:space:]]*) printf '%s\n' "$step_err" >&2 ;;
+    *) step_err= ;;
+  esac
+  if [ "$step_status" != 0 ]; then
+    say "$AWS_REGION: failed: $2"
+    failed="$failed
+  $AWS_REGION: $2"
+  elif [ -n "$step_err" ]; then
+    say "$AWS_REGION: warned: $2"
+    warned="$warned
+  $AWS_REGION: $2"
+  fi
+}
+
 # The collect steps: the commands of the guide's "Collect from AWS" section,
 # in its order, one function each, run once per region with AWS_REGION and out
-# set. Each is called in an if, so a failed step is reported and the run goes
-# on; set -e does not apply inside it, so its commands are chained with &&.
+# set, each by run_step. A step's commands are chained with &&, so it reads as
+# what it does: a later command runs only after the earlier ones succeeded.
 {{STEPS}}
 # The options.
 out_dir=inventories
@@ -235,14 +277,20 @@ raw_keep=$keep_raw
 created_regions=
 tmp_dir=
 
+# remove_raw removes the raw output this run wrote: <out>/aws/ when the run
+# created it, otherwise only the region directories it created there.
 remove_raw() {
   if [ "$raw_created" = 1 ]; then
     rm -r -- "$raw"
     raw_created=0
+    removed="the raw output in $raw"
   else
+    removed=
     for region in $created_regions; do
       rm -r -- "${raw:?}/${region:?}"
+      removed="$removed $region"
     done
+    removed="the region directories$removed from $raw, which this run did not create and keeps"
   fi
   created_regions=
 }
@@ -271,13 +319,6 @@ if [ ! -d "$raw" ]; then
   fi
   raw_created=1
 fi
-
-# The guide's program, aws.jq, byte for byte.
-tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/shift2eu-inventory.XXXXXX")
-program="$tmp_dir/aws.jq"
-built="$tmp_dir/inventory.json"
-cat > "$program" <<'SHIFT2EU_JQ_PROGRAM'
-{{PROGRAM}}SHIFT2EU_JQ_PROGRAM
 
 # The regions: --region, or the region the CLI is configured with.
 configured_region() {
@@ -339,41 +380,72 @@ if [ "$with_optional" = 0 ]; then
 {{SKIPPED}}fi
 
 say "collecting into $raw, region by region:$regions"
-set +o pipefail
 for region in $regions; do
   export AWS_REGION="$region"
   out="$raw/$region"
   mkdir -- "$out"
   created_regions="$created_regions $region"
 {{CALLS}}done
-set -o pipefail
 
-report_failed() {
+report_steps() {
   if [ -n "$failed" ]; then
     say "these steps failed, and the inventory lacks what they collect (their errors are above):$failed"
   fi
+  if [ -n "$warned" ]; then
+    say "these steps warned, and what they collected may be incomplete (their warnings are above):$warned"
+  fi
 }
 
-# Build.
+# build_failed ends a run whose inventory could not be built or written: the
+# raw output is kept, and an earlier run's inventory is left as it was.
+build_failed() {
+  raw_keep=1
+  report_steps
+  say "$1, so no inventory was written; the raw output is kept in $raw"
+  if [ -f "$inventory" ]; then
+    say "$inventory is an earlier run's inventory, left as it was"
+  fi
+  exit 5
+}
+
+# The guide's program, aws.jq, byte for byte, in a temporary directory made
+# only now, so a failure to make it keeps what the collect wrote.
+if ! tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/shift2eu-inventory.XXXXXX"); then
+  tmp_dir=
+  build_failed "cannot create a temporary directory for the embedded aws.jq (TMPDIR=${TMPDIR:-/tmp})"
+fi
+program="$tmp_dir/aws.jq"
+built="$tmp_dir/inventory.json"
+if ! cat > "$program" <<'SHIFT2EU_JQ_PROGRAM'
+{{PROGRAM}}SHIFT2EU_JQ_PROGRAM
+then
+  build_failed "cannot write the embedded aws.jq to $program"
+fi
+
+# Build into the temporary directory, then write the inventory from there: a
+# failed build leaves an earlier inventory as it was, and the inventory's path
+# is checked again just before the write.
 say "building $inventory with the embedded aws.jq"
 if ! {{BUILD}}; then
-  raw_keep=1
-  report_failed
-  say "the build failed, so no inventory was written; the raw output is kept in $raw"
-  exit 5
+  build_failed "the build failed"
 fi
-cat -- "$built" > "$inventory"
+if [ -L "$inventory" ] || { [ -e "$inventory" ] && [ ! -f "$inventory" ]; }; then
+  build_failed "$inventory exists and is no regular file: move it away"
+fi
+if ! cat -- "$built" > "$inventory"; then
+  build_failed "cannot write $inventory"
+fi
 
 # Clean up.
 if [ "$keep_raw" = 1 ]; then
   say "kept the raw output in $raw (--keep-raw): it holds your provider's own answers, so delete it once you are done"
 else
   remove_raw
-  say "deleted the raw output in $raw"
+  say "deleted $removed"
 fi
 
 # Summary.
-report_failed
+report_steps
 resources=$(jq '.resources | length' "$inventory")
 unclassified=$(jq '[.resources[] | select(.category == "unclassified")] | length' "$inventory")
 printf 'Inventory: %s\n' "$inventory"

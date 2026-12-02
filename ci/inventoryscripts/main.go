@@ -49,6 +49,11 @@ func run(args []string, stderr io.Writer) int {
 	root := flags.String("root", ".", "the module root, holding docs/guide/inventory.md and docs/guide/inventory/<source>.jq")
 
 	if err := flags.Parse(args); err != nil {
+		// -h and --help ask what the program does: no usage error.
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+
 		return 2
 	}
 

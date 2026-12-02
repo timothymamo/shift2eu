@@ -10,11 +10,12 @@ import (
 // into its top-level shell statements: the units a step chains with && (PRD #828
 // decision 3, ADR 0056). It reads only as much shell as the guide writes: quotes,
 // backslash escapes and continuations, ${...} and $(...), subshells, { } groups,
-// the compound commands (if, while, until, for, case) and comments. A statement
-// ends at a line break outside every quote and every nesting, unless the line
-// goes on with a trailing \, | , && or ||. What it cannot read safely (a here
-// document, a backtick substitution, two statements on one line, a comment at a
-// statement's end) it refuses, so a guide change the generator cannot chain fails
+// the compound commands (if, while, until, for, case, with a case's patterns,
+// their ) and ;;) and comments. A statement ends at a line break outside every
+// quote and every nesting, unless the line goes on with a trailing \, | , && or
+// ||. What it cannot read safely (a here document, a backtick substitution, two
+// statements on one line, a command run in the background with a single &, a
+// comment at a statement's end) it refuses, so a guide change the generator cannot chain fails
 // the generation instead of shipping a script that runs something else.
 
 // The shell words that open and close a compound command, read in command
@@ -51,13 +52,46 @@ func (s statement) firstWord() string {
 type splitter struct {
 	inSingle, inDouble bool
 	// nesting counts the open compound commands, { } groups, subshells and
-	// $(...) substitutions.
+	// $(...) substitutions; frames holds them, innermost last.
 	nesting int
+	frames  []frame
 	// commandPosition is whether the next word starts a command.
 	commandPosition bool
 	word            strings.Builder
 	// wordAtCommand is whether the word being read started in command position.
 	wordAtCommand bool
+}
+
+// frame is one open nesting: the word or character that opened it and, for a
+// case, whether its in was read and whether a pattern is being read, where a )
+// ends the pattern instead of a subshell and ;; starts the next one.
+type frame struct {
+	kind             string
+	sawIn, inPattern bool
+}
+
+// open opens a nesting of the given kind.
+func (s *splitter) open(kind string) {
+	s.nesting++
+	s.frames = append(s.frames, frame{kind: kind})
+}
+
+// close closes the innermost nesting.
+func (s *splitter) close() {
+	s.nesting--
+
+	if len(s.frames) > 0 {
+		s.frames = s.frames[:len(s.frames)-1]
+	}
+}
+
+// top returns the innermost open nesting, or nil.
+func (s *splitter) top() *frame {
+	if len(s.frames) == 0 {
+		return nil
+	}
+
+	return &s.frames[len(s.frames)-1]
 }
 
 // splitStatements splits a command's code lines (its leading comment lines
@@ -216,13 +250,25 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 			return i, false, errors.Join(errUnsupported, errors.New("two statements on one line"))
 		}
 
+		// A case item's ;; ends its commands: the next item's pattern follows.
+		if top := s.top(); top != nil && top.kind == "case" && strings.HasPrefix(line[i:], ";;") {
+			top.inPattern = true
+			i++
+		}
+
 		s.commandPosition = true
 	case '|', '&':
 		s.endWord()
 
-		// The & of a redirection (2>&1, >&2) starts no command.
-		if c == '&' && i > 0 && (line[i-1] == '>' || line[i-1] == '<') {
+		// The & of a redirection (2>&1, >&2, &>) starts no command.
+		if c == '&' && (i > 0 && (line[i-1] == '>' || line[i-1] == '<') || strings.HasPrefix(line[i:], "&>")) {
 			break
+		}
+
+		// A single & runs what comes before it in the background: its failure
+		// would reach no step's status.
+		if c == '&' && !strings.HasPrefix(line[i:], "&&") && (i == 0 || line[i-1] != '&') {
+			return i, false, errors.Join(errUnsupported, errors.New("a command run in the background with a single &"))
 		}
 
 		s.commandPosition = true
@@ -236,11 +282,26 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 		s.endWord()
 	case '(':
 		s.endWord()
-		s.nesting++
+
+		// A case pattern's optional opening parenthesis opens nothing.
+		if top := s.top(); top != nil && top.kind == "case" && top.inPattern {
+			break
+		}
+
+		s.open("(")
 		s.commandPosition = true
 	case ')':
 		s.endWord()
-		s.nesting--
+
+		// A case pattern's ) ends the pattern: the item's commands follow.
+		if top := s.top(); top != nil && top.kind == "case" && top.inPattern {
+			top.inPattern = false
+			s.commandPosition = true
+
+			break
+		}
+
+		s.close()
 
 		if s.nesting < 0 {
 			return i, false, errors.Join(errUnsupported, errors.New("a ) with no ( before it"))
@@ -284,7 +345,7 @@ func (s *splitter) dollar(line string, i int) (int, error) {
 		}
 
 		s.word.WriteByte('(')
-		s.nesting++
+		s.open("$(")
 		s.endWord()
 		s.commandPosition = true
 
@@ -322,16 +383,29 @@ func (s *splitter) endWord() {
 	word := s.word.String()
 	s.word.Reset()
 
+	// A case's in starts its first pattern.
+	if top := s.top(); top != nil && top.kind == "case" && !top.sawIn && word == "in" {
+		top.sawIn = true
+		top.inPattern = true
+		s.commandPosition = true
+
+		return
+	}
+
 	if !s.wordAtCommand {
 		return
 	}
 
 	switch {
 	case slices.Contains(compoundOpeners, word), word == "{":
-		s.nesting++
+		s.open(word)
 		s.commandPosition = true
+		// The words up to a case's in are its subject, in no command position.
+		if word == "case" {
+			s.commandPosition = false
+		}
 	case slices.Contains(compoundClosers, word), word == "}":
-		s.nesting--
+		s.close()
 		s.commandPosition = false
 	case slices.Contains(commandStarters, word):
 		s.commandPosition = true
