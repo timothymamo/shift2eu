@@ -16,6 +16,9 @@ in a shell variable.
   date.
 - PR: `gh pr diff <n>` and `gh pr view <n>`
 - Read the PRD or issue it claims to implement.
+- Scratch copies of the tree, or of any file, go in your scratchpad or temporary directory, never inside the
+  worktree (not in `.scratch/` either): `make check` scans the worktree, and a copied tree there fails
+  `TestFixturesAreSanitised` on the branch you are reviewing.
 
 Signal only what you started (CLAUDE.md rule 10): stop a run of your own only through your agent's
 tool or by the pid and start time you noted; never a process found by name, never a group yourself.
