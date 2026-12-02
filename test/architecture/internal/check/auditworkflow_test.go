@@ -5221,6 +5221,13 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 // cached/externals/, and no other root and no other pattern (issue #813, item 10).
 const auditModelNodeLine = "            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n"
 
+// auditModelCoveredBranch is the record step's guard that the manifest it installed names the action's code
+// and the runner's node: a manifest that names neither is the check that silently covers less.
+const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then\n" +
+	"            echo \"::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
 // auditModelUploadTail is the last lines of the model job's upload step, its inputs: a step pasted after
 // them is a step after the upload, which is the job's last (issue #813, item 10).
 const auditModelUploadTail = "          name: model-result\n          path: ${{ runner.temp }}/model-result.age\n          retention-days: 1\n          if-no-files-found: error\n"
@@ -5396,4 +5403,14 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 					"a search of another root, depth or pattern covers files the check never read, or no node at all")
 		})
 	}
+
+	t.Run("a record step without its coverage guard is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelCoveredBranch, "")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.sha256"},
+			"the record step with no guard that the manifest names the action's code and the runner's node, so a "+
+				"manifest that names neither passes as one that names both (issue #813, item 10, the review's S7)")
+	})
 }
