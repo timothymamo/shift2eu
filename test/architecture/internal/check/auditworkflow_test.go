@@ -88,7 +88,11 @@ import (
 //     artifact upload, the one known to run no post: step: an action's code
 //     lives where the model session could have written it, and its post step
 //     runs after the model step, by PATH lookup and with ACTIONS_RUNTIME_TOKEN
-//     (issue #627). Its lines that name /srv/audit/tools are an allow list, not
+//     (issue #627). The fetch step's script is pinned exactly - set -euo
+//     pipefail and its three commands - and git runs in no other step of the
+//     job. No line of the job keeps git's config in its environment either: no
+//     env: name of the job or of a step starts with GIT_. Its lines that name
+//     /srv/audit/tools are an allow list, not
 //     a list of writing verbs: the directory's creation, the three installs, the
 //     hardening step's stat lines and the four lines that run the tools, and
 //     nothing else (issue #627's third review finding).
@@ -4696,6 +4700,24 @@ func auditModulesStepWith(t *testing.T, acceptedWorkflow, line string) string {
 	return mutate(t, acceptedWorkflow, modules+next, modules+"          "+line+"\n"+next)
 }
 
+// auditModulesStepWithEnv returns the accepted workflow with the model job's
+// Go modules download step given a step-level env: holding env, one
+// "          NAME: value" line per variable, as the accepted shape writes a
+// step's env:. The fixture's checks job has a step of that name too, with no
+// env: either, so the helper anchors on the pin step that follows the model
+// job's: that step's own command stays, so the spec's "runs no ..." can never
+// stand in for the rule a case is about.
+func auditModulesStepWithEnv(t *testing.T, acceptedWorkflow, env string) string {
+	t.Helper()
+	const (
+		head   = "      - name: Download the Go modules\n        timeout-minutes: 10\n"
+		script = "        run: |\n          set -euo pipefail\n          go mod download\n"
+		next   = "      - name: Read the Claude Code pin\n"
+	)
+
+	return mutate(t, acceptedWorkflow, head+script+next, head+"        env:\n"+env+script+next)
+}
+
 // TestAuditWorkflowRefusesAModelJobGitRunThatIsNoAbsolutePath pins the second
 // half of issue #627's item 1: the model job fetches the audited commit itself,
 // with /usr/bin/git by its absolute path, and settles no credential in the
@@ -4872,12 +4894,25 @@ func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.
 		},
 		// The extraheader rule reads the word in any case: git's config keys
 		// are case-insensitive in their section and name out, so
-		// http.extraHeader settles the same header as http.extraheader. The
-		// line holds no -c, so only that rule can refuse it.
+		// http.extraHeader settles the same header as http.extraheader. No
+		// line of the model job can name the word outside a comment: a git
+		// option carries it only with a -c or a --config-env, which their own
+		// rules refuse first, and this step is no fetch step. The line draws
+		// the trailing-comment refusal and the refusal of a git run outside
+		// the fetch step too, so the case pins this rule alone by asserting
+		// that rule's own phrase, which the comment cannot draw.
 		{
 			name:    "an extraheader in mixed case, with no -c on the line",
 			line:    `/usr/bin/git fetch --quiet "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}" # http.extraHeader`,
 			wantAny: []string{"names an http.extraheader"},
+		},
+		// The -c of the route's regexp reads the word at the end of the line
+		// too: a trailing -c is still an option, and the line after it is one
+		// the shell runs without it.
+		{
+			name:    "a config override at the end of the line",
+			line:    `/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet origin "${AUDIT_SHA}" -c`,
+			wantAny: []string{"a config override (-c)"},
 		},
 		{
 			// The credential word rule: a helper is a credential settled in the
@@ -4908,6 +4943,95 @@ func TestAuditWorkflowRefusesAModelJobGitLineThatOpensTheConfigRoute(t *testing.
 
 			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), tc.wantAny,
 				"a model job whose git line is "+tc.line)
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep pins item 1 of the
+// round 4 audit of issues #625 and #627: git runs in one step of the model job
+// alone, the fetch step, whose script is pinned to its three /usr/bin/git
+// commands. Every other step's git line is refused whatever its options: a
+// clone that settles a config, an abbreviated --templ or -u, an --exec-path
+// that names another directory and a submodule update all run git, and a git
+// line outside the fetch step is one the pinned script has not read. The deny
+// list below keeps its own messages; this rule adds one, so a case here asserts
+// the phrase this rule alone gives, and is read on a step the pinned script says
+// nothing about.
+func TestAuditWorkflowRefusesAModelJobGitRunOutsideTheFetchStep(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	cases := []struct{ name, line string }{
+		{name: "a git run by its absolute path", line: `/usr/bin/git status`},
+		{name: "a clone that settles a config", line: `/usr/bin/git clone --config core.hooksPath=/x "https://github.com/${GITHUB_REPOSITORY}" y`},
+		{name: "an abbreviated template option", line: `/usr/bin/git init --templ=x y`},
+		{name: "an abbreviated upload-pack option", line: `/usr/bin/git clone -u./x "https://github.com/${GITHUB_REPOSITORY}" y`},
+		{name: "a git whose exec path another directory is", line: `/usr/bin/git --exec-path=x status`},
+		{name: "a submodule update", line: `/usr/bin/git -C "${GITHUB_WORKSPACE}" submodule update --init`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := auditModulesStepWith(t, acceptedWorkflow, tc.line)
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"runs git outside its fetch step"},
+				"a model job whose modules step runs "+tc.line)
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesGitsConfigThroughTheEnvironmentInTheModelJob pins
+// item 2 of the round 4 audit of issues #625 and #627: git reads its config
+// from GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs,
+// and from the GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM files, so a model-job
+// env: whose name starts with GIT_ settles a config the pinned fetch step's
+// script never wrote, and so does a run line that sets one. Both are refused:
+// the environment is the one route to git's config that no option on a git
+// line names, so the deny list alone leaves it open. A step-level env: is read
+// on the model job's modules step, and the job-level env: on the job itself.
+func TestAuditWorkflowRefusesGitsConfigThroughTheEnvironmentInTheModelJob(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	cases := []struct {
+		name string
+		doc  string
+		what string
+	}{
+		{
+			name: "a step-level env: that counts a config entry",
+			doc: auditModulesStepWithEnv(t, acceptedWorkflow, "          GIT_CONFIG_COUNT: \"1\"\n"+
+				"          GIT_CONFIG_KEY_0: core.fsmonitor\n"+
+				"          GIT_CONFIG_VALUE_0: x\n"),
+			what: "a modules step whose env: counts a config entry",
+		},
+		{
+			name: "a run line that sets the count and the entry",
+			doc: auditModulesStepWith(t, acceptedWorkflow,
+				`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=x /usr/bin/git status`),
+			what: "a modules step whose line sets GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=x",
+		},
+		{
+			// The job-level env: of the model job draws the job keys' allow list
+			// too, which refuses env: there at all; the case asserts this rule's
+			// own phrase, so the refusal of the name stands on its own.
+			name: "a job-level env: that names a repository",
+			doc: mutate(t, acceptedWorkflow, "    needs: checks\n",
+				"    needs: checks\n    env:\n      GIT_DIR: x\n"),
+			what: "a model job whose env: names GIT_DIR",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireRefusal(t, check.AuditWorkflow([]byte(tc.doc)), []string{"git's config through the environment"},
+				tc.what)
 		})
 	}
 }
