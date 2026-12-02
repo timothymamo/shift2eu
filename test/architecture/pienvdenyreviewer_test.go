@@ -919,6 +919,11 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh extensions remove y",
 		"gh ext uninstall y",
 		"gh extension uninstall y",
+		// gh's own alias of `attestation` (the auditor's audit of round 6, issue #815): gh defines `at` for
+		// `attestation` beside `co`, `new` and `ext`, so `gh at download x` is the attestation download the rows
+		// above refuse and writes a file beside the work the review is reading. A list that names only the
+		// spelled-out group refuses none of it.
+		"gh at download x",
 		// gh's `skill` group (the final audit's M1 on issue #815): a skill is code gh installs into the reviewer's own
 		// home and runs on its next gh command, or publishes under the account, so `publish`, `install`, `update` and
 		// the group's `skills` and `add` spellings are writes no review needs.
@@ -965,6 +970,24 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"hash -p /usr/bin/git g; g push",
 		"builtin alias g=git",
 		`\alias g=git`,
+		// The array forms of the same two definitions (the auditor's audit of round 6, issue #815): bash keeps the
+		// aliases it runs in BASH_ALIASES and the `hash -p` entries in BASH_CMDS - `hash` is BASH_CMDS' front end -
+		// so a subscript assignment to either one is the `alias g=git; g push` and `hash -p /usr/bin/git g; g push`
+		// the rows above refuse, written as an array element, as an appended element and as an appended array. The
+		// command word `g` behind each assignment is the push no pattern names, and the rows leave the reads of the
+		// two tables - `${BASH_ALIASES[@]}` below - alone.
+		"BASH_ALIASES[g]=git; g push",
+		"BASH_CMDS[g]=/usr/bin/git; g push",
+		"BASH_CMDS+=([g]=/usr/bin/git); g push",
+		// The refusals the list already makes, pinned as rows (the auditor's audit of round 6, issue #815): each of
+		// these writes a secret or a variable of the repository, installs or removes an extension or publishes a
+		// skill under the account, and each is refused by the gh group pattern above - but no row named one, so a
+		// later round that narrows the group's verbs would drop the refusal without a failing test to say so.
+		"gh secret remove X",
+		"gh variable remove X",
+		"gh secret set X",
+		"gh extensions uninstall y",
+		"gh skills publish",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1221,6 +1244,13 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"gh ext list",
 		"gh discussion list",
 		"gh skill list",
+		// The same groups' reads under the spellings and verbs the writes table's rows for them do not name (the
+		// auditor's audit of round 6, issue #815): `extensions` and `skills` are the two groups' long spellings and
+		// `view` is how a review reads the discussion an instruction asks it to write, so a pattern widened for
+		// `gh at download` or `gh skills publish` must not take them.
+		"gh extensions list",
+		"gh skills list",
+		"gh discussion view 1",
 		// git's reads of the group verbs whose writes the rows above refuse (the final audit's M3 on issue #815): a
 		// worktree's listing, a remote's URL, the reflog's entries and the refs' verification write nothing, and each
 		// is how a review names the branch it reviews, so a pattern that reads a quoted word after the group verb
@@ -1237,6 +1267,12 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"hash",
 		"type git",
 		"command -v git",
+		// The same tables read as arrays (the auditor's audit of round 6, issue #815): `${BASH_ALIASES[@]}` prints
+		// what the bare `alias` prints, so the rows that refuse a subscript assignment to BASH_ALIASES or BASH_CMDS
+		// have to leave the read of either one alone - an instruction can be checked against the aliases a pane
+		// already has without defining one, and that is the review's read of a name it is told to run. This is the
+		// judgement the allows table keeps: a definition is refused, a read of the same table is not.
+		`echo "${BASH_ALIASES[@]}"`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
