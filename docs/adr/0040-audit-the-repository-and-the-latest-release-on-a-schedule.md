@@ -1589,6 +1589,8 @@ removes sudo, and never under `$RUNNER_TEMP` or the workspace (both under `/home
 | `/srv/audit/state` | `home/` (the sessions' shared `HOME`, empty before the preflight, with Claude Code's configuration and transcripts), `tmp/` (the CLI's `TMPDIR`), `bin/claude`, `out/` (transcripts and stderr) | none: denied to every tool |
 | `/srv/audit/bin/audit-exec` | the wrapper, built from `ci/auditexec`, owned by root, mode 0555 | Bash runs it, nothing else |
 | `/srv/audit/tools` | the model job's own programs, `age`, `auditrun` and `auditpublish`, exactly these three, each owned by root with mode 0555, in a root-owned directory of mode 0555 (*added 2026-11-26, issue #614's finding M1; in this table and in `CheckLayout` since 2026-12-01, issue #627*): the job runs each by its path here, before and after the model session; `CheckLayout` refuses the directory with a write bit, a missing or fourth entry, or an entry that is no regular file or has a write bit, and the hardening step's `stat` holds the owners | no rule names it; the launcher itself runs from here |
+| `/srv/audit/actions.sha256` | the sha256 manifest of the upload action's unpacked code and of the runner's node binaries (*added 2026-12-02, issue #813, item 10*), `root:root 0444`: written by the record step before the session, read by the verify step directly before the upload | no rule names it and no tool reaches it; the session cannot rewrite it |
+| `/srv/audit/actions.list` | the sorted list of the upload action's tree, every entry with its type (*added 2026-12-02, issue #813, item 10*), `root:root 0444`: written by the record step before the session, compared by the verify step | as `actions.sha256` |
 
 The working directory is `/srv/audit/cwd-preflight` for the preflight's session and
 `/srv/audit/cwd-audit` for the audit's (`/srv/audit/work` until issue #615, then a shared
@@ -2894,7 +2896,11 @@ holds only while no file command from the model step survives: that is the launc
   commands, whose paths are in the runner-owned file-command directory. The steps after the model step
   are the encrypt step (root-owned `age` by its path; the public key; the result's bytes the launcher
   checked) and `actions/upload-artifact`, which holds `ACTIONS_RUNTIME_TOKEN`; no `git` and no checkout
-  token remain.
+  token remain. *Amended 2026-12-02 (issue #813, item 10, review S4):* the steps after it now also hold
+  the upload action's verify step, before the upload, and a file command it writes into `$GITHUB_ENV`
+  after the launcher's after-digest (an `LD_PRELOAD` or a `NODE_OPTIONS` line, say) reaches the processes
+  of those steps, the verify step's `sha256sum` and `cmp` and the upload's node included; the digest
+  check reads the action's files, never the environment its node starts with.
 **Decision:** admit it. It has not been shown possible, it is bounded by `--die-with-parent` and by the
 job's end, and its reach is the two steps above; the remedy that would close it needs `syscall`, which
 is a larger decision than this residual warrants. Revisit it if a CLI version is seen to detach a
@@ -2925,17 +2931,34 @@ two model-free steps check the code it runs:
   `externals/` and the `cached/externals/` layout of the runner's install directory; the path is
   confirmed by the first real run), installed `root:root 0444` at `/srv/audit/actions.sha256`, where the
   session cannot rewrite it. The step refuses a manifest that holds no line of the action's code or no
-  node, so a path the image moved fails the run instead of leaving the node unchecked.
+  node, so a path the image moved fails the run instead of leaving the node unchecked. *Amended
+  2026-12-02 (issue #813, item 10, round 3; the round's audit L1 and review S3):* a digest covers a
+  file's bytes alone, so the step also lists the action's tree, every entry with its type
+  (`find ... -printf '%y %p\n' | LC_ALL=C sort`), installed `root:root 0444` at `/srv/audit/actions.list`,
+  and refuses a `node_modules` directory on the action's path (from its directory up to `/`) or in node's
+  global folders (`/home/runner/.node_modules`, `/home/runner/.node_libraries`), from which node would
+  load code no digest covers (`a node_modules directory is on the upload action's path or in the runner's
+  global folders`). A search that cannot read a directory ends the step with `the upload action's tree
+  could not be read`, never set -e's bare exit, and the step's `timeout-minutes` is 3, so a stalled
+  search cannot spend the session's budget.
 - `Verify the upload action's digests`, directly before the upload, under the root-only `PATH`:
   `/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`; any mismatch or missing file fails the
   step with `the upload action's code is not the code the job recorded before the model session: see
-  runbook step 10`, so a tree the session changed never runs.
+  runbook step 10`. It then lists the tree again and compares it with `/srv/audit/actions.list` through
+  `/usr/bin/cmp -s` (`the upload action's tree is not the tree the job recorded before the model
+  session`), and refuses a `node_modules` directory as the record step does. What is checked: a file
+  changed or removed, by its digest; an entry added, removed or retyped (a directory or a link in a
+  file's place), by the sorted entry list; and no `node_modules` on the action's path or in node's
+  global folders. What is not: the environment the action's node starts with (below), and anything node
+  reads outside those paths that the runner itself does not put there.
 
-`check.AuditWorkflow` holds both steps, their order and their commands, and `test/architecture` holds the
-real workflow to one `uses:` in the model job, the pinned upload, last, after the verify step. The
-residual: a process that outlives the CLI could change a file in the gap between the check and the
-action's start (time of check to time of use); it is the outliving-process residual above, bounded by
-`--die-with-parent` and the VM's discard. Its reach is narrow: `ACTIONS_RUNTIME_TOKEN` is scoped to this
+`check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
+line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned
+upload, last, after the verify step. The residual: a process that outlives the CLI could change a file in
+the gap between the check and the action's start (time of check to time of use), or write a file command
+into `$GITHUB_ENV` after the launcher's after-digest (an `LD_PRELOAD` or a `NODE_OPTIONS` line, say),
+which the runner applies to the verify and the upload steps (review S4); both are the outliving-process
+residual above, admitted, bounded by `--die-with-parent` and the VM's discard. Its reach is narrow: `ACTIONS_RUNTIME_TOKEN` is scoped to this
 run's artifacts and cache, and item 14 keeps every workflow off the Actions cache, so the token's cache
 scope reaches nothing a later run restores.
 
@@ -2952,7 +2975,9 @@ today (`github/codeql-action` reads no cache: it leaves dependency caching off w
 `security.yml`'s `github/codeql-action/init` step, pinned at
 `915412ff23e8b7659517e607487dbeae018f2934` (v4.39.5), now sets `dependency-caching: false` explicitly,
 since a default is the action's to change at any release, and no workflow may use `actions/cache` or its
-`restore` and `save` subactions, both held by `TestEveryWorkflowTurnsTheGoCacheOff`): the setting
+`restore` and `save` subactions, both held by `TestEveryWorkflowTurnsTheGoCacheOff`, whose backstop
+counts the action's mentions with the one `mentions` helper, the `@` and the `/` forms alike, case
+folded, pinned by `TestWorkflowMentions`): the setting
 outside the scanning jobs is
 defence in depth, so that no entry is saved that a scanning job could restore if its own cache were
 ever turned on. *Amended 2026-12-02 (issue #627, item 3, test round):* the rule is held over

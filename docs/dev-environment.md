@@ -3221,7 +3221,28 @@ The model job's errors that point here are titled `Audit model`. What each means
   before the session and the upload, and the upload did not run. The model session ran in between,
   so treat it as a possible escape from the sandbox: keep the run's log, read the step's
   `sha256sum` lines for the files that differ, do not re-run before the cause is known, and rotate per
-  this step (the safe default) if the session could have reached a secret.
+  this step (the safe default) if the session could have reached a secret. What the two steps check: a
+  file changed or removed, by its digest; an entry of the action's tree added, removed or retyped, by
+  the sorted entry list (next entry); and no `node_modules` directory on the action's path or in node's
+  global folders (the entry after it).
+- `the upload action's tree is not the tree the job recorded before the model session: see runbook
+  step 10`: every file still has its digest, but the action's tree under
+  `/home/runner/work/_actions/actions/upload-artifact` gained, lost or retyped an entry (a file added, a
+  directory or a link in a file's place) since the step before the session, and the upload did not run.
+  As the line above: a possible escape from the sandbox; keep the log, do not re-run before the cause is
+  known, and rotate per this step if the session could have reached a secret.
+- `a node_modules directory is on the upload action's path or in the runner's global folders: see
+  runbook step 10`: a `node_modules` directory sits between the action's directory and `/`, or
+  `/home/runner/.node_modules` or `/home/runner/.node_libraries` exists, and node would load code from
+  it that no digest covers. From the step before the session (the record step), the runner image ships
+  one: nothing ran yet, so nothing to rotate; report it, since the check cannot be kept with that image.
+  From the step before the upload (the verify step), the session made it: as the line above.
+- `the upload action's tree could not be read: see runbook step 10`: in the step before the session, a
+  search of the action's tree or of `/home/runner` for the runner's node met a directory it could not
+  read, or `sha256sum` a file it could not read. The runner image changed its permissions under
+  `/home/runner`: the step's log names the path above the line; nothing ran yet, so nothing to rotate.
+  Report it; if the path is no part of the runner's install, narrowing the search is a change to the
+  step and to `check.AuditWorkflow`, through a pull request.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid
@@ -3355,7 +3376,10 @@ grep -n -A3 'GITLEAKS_VERSION:' .github/workflows/scheduled-security-audit.yml
 If the pin matches the release's checksum file, the release asset changed under the same version: a
 supply-chain finding, not a run to repeat; report it and do not raise the pin by hand. If the pin does not
 match, the pin is wrong: fix it through a pull request to `main` (Renovate moves a version and its digest
-in one PR, CLAUDE.md rule 7), then start the new run. The model job's install step checks the Claude
+in one PR, CLAUDE.md rule 7), then start the new run. `govulncheck could not be installed within 3
+minutes: see runbook step 11` (`Audit checks`) is a stalled module proxy or Go toolchain fetch: start the
+new run once, and if it stalls again, check the Go module proxy's and the toolchain download's status
+before a third. The model job's install step checks the Claude
 Code CLI's tarball itself (`.github/scripts/install-claude-code.sh`, shared with the AI reviewer): its own
 error is titled `Claude Code CLI` and names no runbook step, so the workflow adds the line `the Claude
 Code CLI did not install: see runbook step 11` (titled `Audit model`) below it. Read the script's line
