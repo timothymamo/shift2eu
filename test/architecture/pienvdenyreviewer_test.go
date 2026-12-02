@@ -993,6 +993,16 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// the widened `rerere` rule has to keep it, as it keeps `status` and `diff`.
 		`${GOROOT}/bin/go version`,
 		`git rerere remaining`,
+		// The quoted reads the splice rule has to leave alone (the auditor's L1 on its audit of the third round, issue
+		// #815): a pattern for a quote right after a letter, a digit or a `-` inside a word cannot tell an opening
+		// quote from a closing one, and these rows are a review's own reads - a pattern searched for, a quoted path
+		// search, a quoted pathspec in front of a diff, a double-quoted `--format` and a quoted gh api endpoint with a
+		// query string - so a refusal here stops the review the list exists to leave alone.
+		`git grep -n 'a\.b'`,
+		`git grep -n 'x y' -- '*.go'`,
+		`git diff origin/main...HEAD -- 'test/*.go'`,
+		`git log --format="%h %s"`,
+		`gh api 'repos/o/r/pulls/1/comments?per_page=100'`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
