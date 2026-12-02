@@ -5186,10 +5186,52 @@ const (
 	auditModelVerifyStep = "Verify the upload action's digests"
 )
 
+// auditModelNodeLine is the record step's search for the runner's node binaries, as the shipped workflow
+// writes it: the whole of /home/runner to the depth of either layout the runner image uses, externals/ or
+// cached/externals/, and no other root and no other pattern (issue #813, item 10).
+const auditModelNodeLine = "            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n"
+
+// auditModelTreeLine is the record step's list of the upload action's tree, every entry of it - a file, a
+// directory, a link or a device node alike - sorted in the byte order LC_ALL=C pins, and
+// auditModelTreeInstall installs that list root-owned with mode 0444 under /srv/audit, where the session
+// cannot rewrite it. A digest covers a file's bytes and nothing else, so a file the session added, or a
+// directory it put in place of one, is a change only the entry list shows (issue #813, item 10, the round's
+// audit L1 and review S3).
+const (
+	auditModelTreeLine    = "          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list\"\n"
+	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
+)
+
+// auditModelListCompareBranch is the verify step's comparison of a fresh list of the tree with the one the
+// record step installed, through the root-only PATH's /usr/bin/cmp -s, never the bare word the shell
+// resolves through PATH: a tree the session changed or added to fails the step before the action's code runs.
+const auditModelListCompareBranch = "          if ! /usr/bin/cmp -s \"${RUNNER_TEMP}/actions.list.verify\" /srv/audit/actions.list; then\n" +
+	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
+// auditModelNoModulesBranch is the record and the verify step's refusal of a node_modules directory on the
+// upload action's path - from the action's own directory up to /, the last place node looks - or in the
+// runner's global folders, /home/runner/.node_modules and /home/runner/.node_libraries: node loads code out
+// of one, and no digest of the action's own tree covers it (issue #813, item 10, the round's audit L1 and
+// review S3).
+const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then\n" +
+	"            echo \"::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
+// auditModelCoveredBranch is the record step's guard that the manifest it installed names the action's code
+// and the runner's node: a manifest that names neither is the check that silently covers less.
+const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then\n" +
+	"            echo \"::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
 // auditModelRecordBlock is the record step, whole: its dash through its last line, as the accepted shape
-// writes it. The step digests the runner's own unpacked copy of the upload action and the node binary that
-// runs it, and installs the manifest root-owned with mode 0444 under /srv/audit, which the session cannot
-// write either.
+// writes it. The step digests the runner's own unpacked copy of the upload action and the runner's node
+// binaries, lists the tree's every entry, and installs both root-owned with mode 0444 under /srv/audit,
+// which the session cannot write either; it refuses a node_modules directory on the action's path or in the
+// runner's global folders, and a manifest that names neither the action's code nor a node.
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        run: |\n" +
@@ -5197,14 +5239,20 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	"          manifest=\"${RUNNER_TEMP}/actions.sha256\"\n" +
 	"          {\n" +
 	"            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
-	"            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
+	auditModelNodeLine +
 	"          } > \"${manifest}\"\n" +
 	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
-	"          rm -f \"${manifest}\"\n"
+	"          rm -f \"${manifest}\"\n" +
+	auditModelTreeLine +
+	auditModelTreeInstall +
+	"          rm -f \"${RUNNER_TEMP}/actions.list\"\n" +
+	auditModelNoModulesBranch +
+	auditModelCoveredBranch
 
 // auditModelVerifyBlock is the verify step, whole: it runs the root-only PATH's /usr/bin/sha256sum --check
-// --strict against the manifest the record step installed, and names runbook step 10 when a digest
-// differs, so the run fails before the action's code runs at all.
+// --strict against the manifest the record step installed, re-lists the tree and compares the list with the
+// one the record step installed through /usr/bin/cmp, and re-checks the node_modules refusal, each branch
+// naming runbook step 10, so the run fails before the action's code runs at all.
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
@@ -5214,19 +5262,11 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
 	"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
-	"          fi\n"
-
-// auditModelNodeLine is the record step's search for the runner's node binaries, as the shipped workflow
-// writes it: the whole of /home/runner to the depth of either layout the runner image uses, externals/ or
-// cached/externals/, and no other root and no other pattern (issue #813, item 10).
-const auditModelNodeLine = "            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n"
-
-// auditModelCoveredBranch is the record step's guard that the manifest it installed names the action's code
-// and the runner's node: a manifest that names neither is the check that silently covers less.
-const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then\n" +
-	"            echo \"::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10\"\n" +
-	"            exit 1\n" +
-	"          fi\n"
+	"          fi\n" +
+	"          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list.verify\"\n" +
+	auditModelListCompareBranch +
+	"          rm -f \"${RUNNER_TEMP}/actions.list.verify\"\n" +
+	auditModelNoModulesBranch
 
 // auditModelUploadTail is the last lines of the model job's upload step, its inputs: a step pasted after
 // them is a step after the upload, which is the job's last (issue #813, item 10).

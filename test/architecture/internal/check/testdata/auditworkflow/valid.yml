@@ -1386,9 +1386,13 @@ jobs:
       # While sudo still works, and before the model session runs: the digests of
       # the code the upload will run - the runner's own unpacked copy of the
       # action, under _actions/, and the runner's node binaries, one of which runs
-      # it - in a root-owned, read-only file the session cannot rewrite. The step
-      # before the upload re-reads them, so a tree the session changed fails the
-      # run before the action's code runs (issue #813, item 10).
+      # it - and the sorted list of the tree's every entry, a file, a directory, a
+      # link or a device node alike, in root-owned, read-only files the session
+      # cannot rewrite. The step before the upload re-reads both, so a tree the
+      # session changed or added to fails the run before the action's code runs.
+      # A node_modules directory on the action's path, or in the runner's global
+      # folders, is refused here and there: node loads code out of one, and no
+      # digest of the action's own tree covers it (issue #813, item 10).
       - name: Record the upload action's digests
         timeout-minutes: 5
         run: |
@@ -1400,6 +1404,13 @@ jobs:
           } > "${manifest}"
           sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
           rm -f "${manifest}"
+          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"
+          sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
+          rm -f "${RUNNER_TEMP}/actions.list"
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+            echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
+            exit 1
+          fi
           if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10"
             exit 1
@@ -1465,10 +1476,11 @@ jobs:
         run: |
           set -euo pipefail
           /srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"
-      # The one action the job keeps runs only if its code, and the node that runs
-      # it, are the code and the node the step before the session recorded: a
-      # mismatch in either names runbook step 10 and fails the step (issue #813,
-      # item 10). The root-only PATH keeps the check on /usr/bin's sha256sum.
+      # The one action the job keeps runs only if its code, the node that runs it
+      # and the tree's every entry are the ones the step before the session
+      # recorded: a mismatch in any of them names runbook step 10 and fails the
+      # step (issue #813, item 10). The root-only PATH keeps the checks on
+      # /usr/bin's sha256sum and cmp.
       - name: Verify the upload action's digests
         timeout-minutes: 5
         env:
@@ -1477,6 +1489,16 @@ jobs:
           set -euo pipefail
           if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
+            exit 1
+          fi
+          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify"
+          if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list; then
+            echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
+            exit 1
+          fi
+          rm -f "${RUNNER_TEMP}/actions.list.verify"
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+            echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi
       - name: Upload the model's ciphertext
