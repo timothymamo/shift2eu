@@ -14,9 +14,9 @@
         }
       },
       "summary": {
-        "direct": 5,
-        "partial": 1,
-        "none": 6,
+        "direct": 7,
+        "partial": 2,
+        "none": 3,
         "total": 12
       },
       "resources": [
@@ -306,15 +306,15 @@
           "rawType": "AWS::Route53::HostedZone",
           "category": "network.dns",
           "region": "",
-          "fit": "none",
-          "bestOffering": "",
+          "fit": "direct",
+          "bestOffering": "DNS zone",
+          "bestOfferingGlobal": true,
           "ties": [],
           "reasons": [
             {
-              "code": "no-offering",
-              "text": "no offering in the OVHcloud catalog for network.dns",
-              "target": "OVHcloud",
-              "category": "network.dns"
+              "code": "all-capabilities",
+              "text": "DNS zone offers every capability the resource uses",
+              "offering": "DNS zone"
             }
           ],
           "requiredChanges": [],
@@ -322,7 +322,7 @@
           "affectedBy": [],
           "estimate": {
             "estimated": false,
-            "reason": "no-fit"
+            "reason": "not-priced"
           }
         },
         {
@@ -330,23 +330,26 @@
           "rawType": "AWS::Route53::HostedZone",
           "category": "network.dns",
           "region": "",
-          "fit": "none",
-          "bestOffering": "",
+          "fit": "partial",
+          "bestOffering": "DNS zone",
+          "bestOfferingGlobal": true,
           "ties": [],
           "reasons": [
             {
-              "code": "no-offering",
-              "text": "no offering in the OVHcloud catalog for network.dns",
-              "target": "OVHcloud",
-              "category": "network.dns"
+              "code": "missing-capability",
+              "text": "DNS zone does not offer dns-routing",
+              "offering": "DNS zone",
+              "capability": "dns-routing"
             }
           ],
-          "requiredChanges": [],
+          "requiredChanges": [
+            "dns-routing"
+          ],
           "relations": [],
           "affectedBy": [],
           "estimate": {
             "estimated": false,
-            "reason": "no-fit"
+            "reason": "not-priced"
           }
         },
         {
@@ -354,15 +357,15 @@
           "rawType": "AWS::Route53::HostedZone",
           "category": "network.dns",
           "region": "",
-          "fit": "none",
-          "bestOffering": "",
+          "fit": "direct",
+          "bestOffering": "DNS zone",
+          "bestOfferingGlobal": true,
           "ties": [],
           "reasons": [
             {
-              "code": "no-offering",
-              "text": "no offering in the OVHcloud catalog for network.dns",
-              "target": "OVHcloud",
-              "category": "network.dns"
+              "code": "all-capabilities",
+              "text": "DNS zone offers every capability the resource uses",
+              "offering": "DNS zone"
             }
           ],
           "requiredChanges": [],
@@ -370,7 +373,7 @@
           "affectedBy": [],
           "estimate": {
             "estimated": false,
-            "reason": "no-fit"
+            "reason": "not-priced"
           }
         }
       ],
@@ -401,33 +404,6 @@
             "target": "OVHcloud",
             "category": "messaging.topic"
           }
-        },
-        {
-          "resourceId": "zone-public",
-          "reason": {
-            "code": "no-offering",
-            "text": "no offering in the OVHcloud catalog for network.dns",
-            "target": "OVHcloud",
-            "category": "network.dns"
-          }
-        },
-        {
-          "resourceId": "zone-routed",
-          "reason": {
-            "code": "no-offering",
-            "text": "no offering in the OVHcloud catalog for network.dns",
-            "target": "OVHcloud",
-            "category": "network.dns"
-          }
-        },
-        {
-          "resourceId": "zone-signed",
-          "reason": {
-            "code": "no-offering",
-            "text": "no offering in the OVHcloud catalog for network.dns",
-            "target": "OVHcloud",
-            "category": "network.dns"
-          }
         }
       ],
       "workloads": [
@@ -436,9 +412,9 @@
           "noWorkload": true,
           "resources": 12,
           "summary": {
-            "direct": 5,
-            "partial": 1,
-            "none": 6,
+            "direct": 7,
+            "partial": 2,
+            "none": 3,
             "total": 12
           },
           "blockers": [
@@ -467,33 +443,6 @@
                 "text": "no offering in the OVHcloud catalog for messaging.topic",
                 "target": "OVHcloud",
                 "category": "messaging.topic"
-              }
-            },
-            {
-              "resourceId": "zone-public",
-              "reason": {
-                "code": "no-offering",
-                "text": "no offering in the OVHcloud catalog for network.dns",
-                "target": "OVHcloud",
-                "category": "network.dns"
-              }
-            },
-            {
-              "resourceId": "zone-routed",
-              "reason": {
-                "code": "no-offering",
-                "text": "no offering in the OVHcloud catalog for network.dns",
-                "target": "OVHcloud",
-                "category": "network.dns"
-              }
-            },
-            {
-              "resourceId": "zone-signed",
-              "reason": {
-                "code": "no-offering",
-                "text": "no offering in the OVHcloud catalog for network.dns",
-                "target": "OVHcloud",
-                "category": "network.dns"
               }
             }
           ],

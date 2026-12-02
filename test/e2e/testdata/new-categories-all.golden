@@ -15,9 +15,9 @@
 
 | Fit | `OVHcloud` | `Scaleway` | `UpCloud` |
 |---|---|---|---|
-| direct | 5 | 6 | 1 |
-| partial | 1 | 5 | 3 |
-| none | 6 | 1 | 8 |
+| direct | 7 | 6 | 1 |
+| partial | 2 | 5 | 3 |
+| none | 3 | 1 | 8 |
 | total | 12 | 12 | 12 |
 | `OVHcloud` estimate | €729.49 per month for 4 of 12 resources (storage not included in 1 estimate) |  |  |
 | `Scaleway` estimate |  | €437.44 per month for 4 of 12 resources (storage not included in 1 estimate) |  |
@@ -38,9 +38,9 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `registry-images` | `registry.container` | direct | `Managed Private Registry` | not estimated: not priced | direct | `Container Registry` | not estimated: not priced | none |  | not estimated: no fit |
 | `search-catalog` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` | €131.47 (count assumed 1) (data storage not included) | partial | `Cloud Essentials for OpenSearch High Availability` | €72.27 (count assumed 1) (data storage not included) | direct | `Managed OpenSearch Multi-node` | €135.19 (count assumed 1) |
 | `topic-events` | `messaging.topic` | none |  | not estimated: no fit | direct | `Topics and Events` | not estimated: usage-priced | none |  | not estimated: no fit |
-| `zone-public` | `network.dns` | none |  | not estimated: no fit | direct | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
-| `zone-routed` | `network.dns` | none |  | not estimated: no fit | direct | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
-| `zone-signed` | `network.dns` | none |  | not estimated: no fit | partial | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
+| `zone-public` | `network.dns` | direct | `DNS zone` (global) | not estimated: not priced | direct | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
+| `zone-routed` | `network.dns` | partial | `DNS zone` (global) | not estimated: not priced | direct | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
+| `zone-signed` | `network.dns` | direct | `DNS zone` (global) | not estimated: not priced | partial | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
 
 `(global)` means not bound to a region you choose, including the one `--region` names: the provider serves the offering from its own locations, which may be outside the EU and which the target's `SOURCES.md` names, or records as not stated.
 
@@ -54,9 +54,9 @@ None.
 
 | Fit | Resources |
 |---|---|
-| direct | 5 |
-| partial | 1 |
-| none | 6 |
+| direct | 7 |
+| partial | 2 |
+| none | 3 |
 | total | 12 |
 
 ### Resources
@@ -72,22 +72,20 @@ None.
 | `registry-images` | `AWS::ECR::Repository` | `registry.container` | direct | `Managed Private Registry` |  | not estimated: not priced | `Managed Private Registry` offers every capability the resource uses |
 | `search-catalog` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` (tie: `Analytics for OpenSearch Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €131.47 (count assumed 1) (data storage not included) | `Analytics for OpenSearch Multi-node` offers every capability the resource uses |
 | `topic-events` | `AWS::SNS::Topic` | `messaging.topic` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `messaging.topic` |
-| `zone-public` | `AWS::Route53::HostedZone` | `network.dns` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `network.dns` |
-| `zone-routed` | `AWS::Route53::HostedZone` | `network.dns` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `network.dns` |
-| `zone-signed` | `AWS::Route53::HostedZone` | `network.dns` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `network.dns` |
+| `zone-public` | `AWS::Route53::HostedZone` | `network.dns` | direct | `DNS zone` (global) |  | not estimated: not priced | `DNS zone` offers every capability the resource uses |
+| `zone-routed` | `AWS::Route53::HostedZone` | `network.dns` | partial | `DNS zone` (global) |  | not estimated: not priced | `DNS zone` does not offer `dns-routing` |
+| `zone-signed` | `AWS::Route53::HostedZone` | `network.dns` | direct | `DNS zone` (global) |  | not estimated: not priced | `DNS zone` offers every capability the resource uses |
 
 ### Required changes
 
 - `cache-shop`: `sharding` (not offered by `Databases for Valkey`)
+- `zone-routed`: `dns-routing` (not offered by `DNS zone` (global))
 
 ### Blockers
 
 - `containers-shop`: no offering in the `OVHcloud` catalog for `serverless.container`
 - `files-shared`: no offering in the `OVHcloud` catalog for `storage.file`
 - `topic-events`: no offering in the `OVHcloud` catalog for `messaging.topic`
-- `zone-public`: no offering in the `OVHcloud` catalog for `network.dns`
-- `zone-routed`: no offering in the `OVHcloud` catalog for `network.dns`
-- `zone-signed`: no offering in the `OVHcloud` catalog for `network.dns`
 
 ### Cost estimate
 

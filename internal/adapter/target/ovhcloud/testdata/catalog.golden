@@ -56,6 +56,9 @@ Block Storage LUKS | storage.block | encryption-at-rest, snapshots | GRA, LIM, R
 Block Storage LUKS Zonal | storage.block | encryption-at-rest | MIL, PAR
   plans: -
   storage prices: -
+DNS zone | network.dns | dnssec | -
+  plans: -
+  storage prices: -
 Databases for Valkey | cache.redis | encryption-at-rest, snapshots | GRA, LIM, RBX, SBG, WAW
   plan: Discovery B3-16 | 4 vcpu | 16 GiB | 0 GiB storage | 240.754 EUR @ -
   plan: Discovery B3-32 | 8 vcpu | 32 GiB | 0 GiB storage | 481.508 EUR @ -
