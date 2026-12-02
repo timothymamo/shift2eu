@@ -26,11 +26,13 @@ import (
 // best offering: the two-node tier of the best offering, which sells the plan.
 const tiedOffering = "Example Cache Multi-node"
 
-// offeringAssessment is an assessment with four verdicts whose plans the test
+// offeringAssessment is an assessment with six verdicts whose plans the test
 // can place on the best offering, on a tied one, or on none (ADR 0055): an
-// estimated cache priced by plan, a cache no plan is large enough for, and two
-// estimated caches whose estimate is on the best offering, one naming it and one
-// leaving it empty, which write no key.
+// estimated cache priced by plan and one whose offering the target publishes no
+// price for, both on a tied offering, a cache no plan is large enough for, and
+// two estimated caches whose estimate is on the best offering, one naming it and
+// one leaving it empty, plus a no-price cache on the best offering. Only the
+// estimates on another offering than the best one write the key.
 func offeringAssessment() assessment.Assessment {
 	plan := func() *estimate.Plan {
 		return &estimate.Plan{
@@ -54,6 +56,19 @@ func offeringAssessment() assessment.Assessment {
 		}
 	}
 
+	// noPrice is the estimate of a cache whose target sells the plan but publishes
+	// no price for it in the estimate region: its reason is NoPrice, and it names
+	// the plan and the offering all the same, so the document writes the plan and
+	// must say whose it is.
+	noPrice := func(offering string) *estimate.Estimate {
+		return &estimate.Estimate{
+			Region:   testutil.PricedDefaultRegion,
+			Reason:   estimate.NoPrice,
+			Offering: offering,
+			Plan:     &estimate.Plan{Name: "CACHE-8", VCPUs: 2, MemoryMilliGiB: 8000},
+		}
+	}
+
 	resource := func(id string) inventory.Resource {
 		return inventory.Resource{
 			ID: id, RawType: "AWS::ElastiCache::ReplicationGroup",
@@ -67,7 +82,7 @@ func offeringAssessment() assessment.Assessment {
 		Snapshot:       testutil.PricedSnapshot(),
 		Source:         sourceName,
 		EstimateRegion: testutil.PricedDefaultRegion,
-		Summary:        assessment.Summary{Direct: 4, Total: 4},
+		Summary:        assessment.Summary{Direct: 6, Total: 6},
 		Verdicts: []assessment.Verdict{
 			{
 				Resource:     resource("plan-from-tie"),
@@ -103,18 +118,34 @@ func offeringAssessment() assessment.Assessment {
 					},
 				},
 			},
+			{
+				// A plan the target sells but publishes no price for in the estimate
+				// region: the document writes the plan, so it must say which offering
+				// it comes from, as the estimated case does.
+				Resource:     resource("no-price-from-tie"),
+				Fit:          mapping.Direct,
+				BestOffering: "Example Cache",
+				Estimate:     noPrice(tiedOffering),
+			},
+			{
+				Resource:     resource("no-price-from-best"),
+				Fit:          mapping.Direct,
+				BestOffering: "Example Cache",
+				Estimate:     noPrice("Example Cache"),
+			},
 		},
-		Total: &estimate.Total{Monthly: estimate.FromAmount(600000), Estimated: 3, Resources: 4},
+		Total: &estimate.Total{Monthly: estimate.FromAmount(600000), Estimated: 3, Resources: 6},
 	}
 }
 
 // TestReportEstimateOffering pins the optional offering key ADR 0055 adds to an
 // estimate in schemaVersion 3: the offering the estimate is on, written only when
-// it differs from the verdict's best offering, for an estimated resource and for
-// one whose largest plan no plan is large enough for. A plan the best offering
-// sells, or an estimate that names no offering at all, writes no key, so a
-// reader of an unchanged document finds what it always did, and version 2, which
-// predates the key, writes none of it.
+// it differs from the verdict's best offering, whenever the estimate names a plan
+// — an estimated resource, one whose largest plan no plan is large enough for,
+// and one the target publishes no price for (reason NoPrice). A plan the best
+// offering sells, or an estimate that names no offering at all, writes no key, so
+// a reader of an unchanged document finds what it always did, and version 2,
+// which predates the key, writes none of it.
 func TestReportEstimateOffering(t *testing.T) {
 	t.Parallel()
 
@@ -135,7 +166,7 @@ func TestReportEstimateOffering(t *testing.T) {
 			t.Errorf("schemaVersion mismatch (-want +got):\n%s", diff)
 		}
 
-		for _, id := range []string{"plan-from-tie", "largest-from-tie"} {
+		for _, id := range []string{"plan-from-tie", "no-price-from-tie", "largest-from-tie"} {
 			t.Run(id, func(t *testing.T) {
 				t.Parallel()
 
@@ -157,7 +188,7 @@ func TestReportEstimateOffering(t *testing.T) {
 
 		document := decodeJSON(t, got)
 
-		for _, id := range []string{"plan-from-best", "plan-with-no-offering"} {
+		for _, id := range []string{"plan-from-best", "plan-with-no-offering", "no-price-from-best"} {
 			t.Run(id, func(t *testing.T) {
 				t.Parallel()
 
@@ -184,7 +215,7 @@ func TestReportEstimateOffering(t *testing.T) {
 			t.Errorf("schemaVersion mismatch (-want +got):\n%s", diff)
 		}
 
-		for _, id := range []string{"plan-from-tie", "largest-from-tie"} {
+		for _, id := range []string{"plan-from-tie", "no-price-from-tie", "largest-from-tie"} {
 			keys := objectKeysAt(t, document, extend(resourceIndex(t, document, id), "estimate")...)
 
 			if slices.Contains(keys, "offering") {
@@ -228,5 +259,20 @@ func TestReportComparisonEstimateOffering(t *testing.T) {
 	if slices.Contains(keys, "offering") {
 		t.Errorf("the best offering's estimate keys = %q, want no offering: the key is written only when the "+
 			"estimate is on another offering than the best one", keys)
+	}
+
+	// A plan the target publishes no price for is written all the same, so its
+	// offering is named here too.
+	unpriced := resourceIndexAt(t, document, []any{"targets", 0}, "no-price-from-tie")
+
+	if diff := cmp.Diff(tiedOffering, valueAt(t, document, extend(unpriced, "estimate", "offering")...)); diff != "" {
+		t.Errorf("the no-price estimate's offering mismatch (-want +got):\n%s", diff)
+	}
+
+	unpricedBest := resourceIndexAt(t, document, []any{"targets", 0}, "no-price-from-best")
+
+	if keys := objectKeysAt(t, document, extend(unpricedBest, "estimate")...); slices.Contains(keys, "offering") {
+		t.Errorf("the best offering's no-price estimate keys = %q, want no offering: the key is written only "+
+			"when the estimate is on another offering than the best one", keys)
 	}
 }

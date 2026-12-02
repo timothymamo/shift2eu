@@ -109,6 +109,19 @@ func TestPlanCellNamesTheEstimatesOffering(t *testing.T) {
 			want: "no plan large enough (largest: `CACHE-L`, 4 vCPU, 16 GiB), on `Example Cache Multi-node`",
 		},
 		{
+			// A plan the target sells but publishes no price for in the estimate
+			// region is named all the same (reason NoPrice): the reader still
+			// sees which offering the plan is from.
+			name: "a no-price estimate on a tied offering names that offering",
+			best: "Example Cache",
+			e: &estimate.Estimate{
+				Reason:   estimate.NoPrice,
+				Offering: "Example Cache Multi-node",
+				Plan:     &estimate.Plan{Name: "CACHE-8", VCPUs: 2, MemoryMilliGiB: 8000},
+			},
+			want: "`CACHE-8` (2 vCPU, 8 GiB), on `Example Cache Multi-node`",
+		},
+		{
 			name: "a largest plan from the best offering is not qualified",
 			best: "Example Cache",
 			e: &estimate.Estimate{

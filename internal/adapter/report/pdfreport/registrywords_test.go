@@ -88,6 +88,19 @@ func TestRegistryPlanCellWords(t *testing.T) {
 			want: "S (200 GiB included), on Example Container Registry Premium",
 		},
 		{
+			// A registry plan the target sells but publishes no price for in the
+			// estimate region is named all the same (reason NoPrice): the reader
+			// still sees which offering the plan is from.
+			name: "a no-price estimate on a tied offering names that offering",
+			best: "Example Container Registry",
+			e: &estimate.Estimate{
+				Reason:   estimate.NoPrice,
+				Offering: "Example Container Registry Premium",
+				Plan:     &estimate.Plan{Name: "S", IncludedStorageGiB: 200},
+			},
+			want: "S (200 GiB included), on Example Container Registry Premium",
+		},
+		{
 			// A hand-built verdict often leaves the estimate's offering empty,
 			// and an empty offering means the plan is the best offering's: the
 			// cell says nothing rather than name an offering it does not know.

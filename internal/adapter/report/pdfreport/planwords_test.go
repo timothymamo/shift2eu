@@ -78,6 +78,19 @@ func TestPlanCellNamesTheEstimatesOffering(t *testing.T) {
 			},
 			want: "CACHE-8 (2 vCPU, 8 GiB), on Example Cache Multi-node",
 		},
+		{
+			// A plan the target sells but publishes no price for in the estimate
+			// region is named all the same (reason NoPrice): the reader still
+			// sees which offering the plan is from.
+			name: "a no-price estimate on a tied offering names that offering",
+			best: "Example Cache",
+			e: &estimate.Estimate{
+				Reason:   estimate.NoPrice,
+				Offering: "Example Cache Multi-node",
+				Plan:     &estimate.Plan{Name: "CACHE-8", VCPUs: 2, MemoryMilliGiB: 8000},
+			},
+			want: "CACHE-8 (2 vCPU, 8 GiB), on Example Cache Multi-node",
+		},
 	}
 
 	for _, test := range tests {
