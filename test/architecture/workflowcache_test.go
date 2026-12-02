@@ -2,9 +2,12 @@ package architecture_test
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // cacheAction is actions/cache's repository and the reader's name for it: any step that uses it, at any ref
@@ -17,6 +20,34 @@ const cacheAction = "actions/cache"
 // just the same.
 func usesTheActionsCache(action string) bool {
 	return action == cacheAction || strings.HasPrefix(action, cacheAction+"/")
+}
+
+// actionsCacheSteps returns, in the order they run, the steps of the workflow that use the cache action:
+// the steps the item 14 rule refuses, and the steps the backstop below counts against the workflow's text.
+func actionsCacheSteps(workflow []byte) []workflowStep {
+	var steps []workflowStep
+
+	for _, step := range workflowSteps(workflow) {
+		if usesTheActionsCache(step.action) {
+			steps = append(steps, step)
+		}
+	}
+
+	return steps
+}
+
+// cacheActionMention matches the cache action's repository as a workflow's text names it: the repository
+// followed by its ref's @ or by one of its subactions' slash. A repository that only starts like the
+// cache's, actions/cachex, is no mention of it.
+var cacheActionMention = regexp.MustCompile(cacheAction + `(?:/|@)`)
+
+// cacheActionMentions returns how many times the workflow's text names the cache action, in any case and
+// at any ref: a step the reader recognises, and every spelling it cannot follow - a quoted key, an anchor
+// or an alias, a mention in a comment or in a script's own line - alike. It is the count the backstop
+// compares the steps the reader found against, so a step written in a shape the reader misses fails the
+// check loudly rather than passing unread.
+func cacheActionMentions(workflow []byte) int {
+	return len(cacheActionMention.FindAllString(strings.ToLower(string(workflow)), -1))
 }
 
 // codeqlInitAction is GitHub's CodeQL initialisation action, the one step whose dependency-caching input
@@ -50,6 +81,109 @@ func TestUsesTheActionsCache(t *testing.T) {
 
 			if got := usesTheActionsCache(tc.action); got != tc.want {
 				t.Errorf("usesTheActionsCache(%q) = %t, want %t: a uses: repository without its ref, in the lower case the reader folds it to, is the cache action exactly or one of its subactions", tc.action, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestActionsCacheSteps pins the same rule over whole workflows, in each shape a step is written in: a
+// step of no action, the cache action itself, its restore and save subactions, an action whose name only
+// starts like the cache's, and the action written in another case, which the reader folds as GitHub
+// resolves it. A step the reader misses is a step no cache rule sees, so the table is what the reader is
+// held to; a spelling it cannot follow at all is the backstop's, which counts the workflow's mentions.
+func TestActionsCacheSteps(t *testing.T) {
+	t.Parallel()
+
+	// steps opens a job's steps: list, and step joins lines to one step's block.
+	steps := "jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-24.04\n    steps:\n"
+	step := func(lines ...string) string { return steps + strings.Join(lines, "\n") + "\n" }
+
+	const pin = "@0123456789abcdef0123456789abcdef01234567"
+
+	cases := []struct {
+		name     string
+		workflow string
+		// want are the actions the reader reports, in the order the steps run, empty for none.
+		want []string
+		// mentions is how often the workflow's text names the cache action, at any ref and in any case:
+		// the count the backstop compares the reader's steps against. It is larger than len(want) exactly
+		// when the workflow names the action in a spelling the reader cannot follow, which the backstop
+		// fails.
+		mentions int
+	}{
+		{
+			name:     "a step of no action",
+			workflow: step("      - name: Build\n        run: |\n          set -euo pipefail\n          go build ./..."),
+		},
+		{
+			name:     "the cache action",
+			workflow: step("      - name: Cache\n        uses: " + cacheAction + pin),
+			want:     []string{"actions/cache"},
+			mentions: 1,
+		},
+		{
+			name:     "the restore subaction",
+			workflow: step("      - name: Restore\n        uses: " + cacheAction + "/restore" + pin),
+			want:     []string{"actions/cache/restore"},
+			mentions: 1,
+		},
+		{
+			name:     "the save subaction",
+			workflow: step("      - name: Save\n        uses: " + cacheAction + "/save" + pin),
+			want:     []string{"actions/cache/save"},
+			mentions: 1,
+		},
+		{
+			name:     "the cache action in another case",
+			workflow: step("      - name: Cache\n        uses: Actions/Cache" + pin),
+			want:     []string{"actions/cache"},
+			mentions: 1,
+		},
+		{
+			name:     "an action whose name only starts like the cache's",
+			workflow: step("      - name: Cache\n        uses: " + cacheAction + "x" + pin),
+		},
+		{
+			name: "the cache action beside the steps that keep the Go cache off",
+			workflow: step(
+				"      - name: Build\n        run: |\n          set -euo pipefail\n          go build ./...",
+				"      - name: Cache\n        uses: "+cacheAction+pin+
+					"\n        with:\n          path: ~/go/pkg/mod\n          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}",
+				"      - name: Set up Go\n        uses: actions/setup-go"+pin+"\n        with:\n          cache: false",
+			),
+			want:     []string{"actions/cache"},
+			mentions: 1,
+		},
+		{
+			name:     "a comment that names the cache action",
+			workflow: step("      - name: Build\n        # " + cacheAction + pin + " is not used here\n        run: |\n          set -euo pipefail\n          go build ./..."),
+			mentions: 1,
+		},
+		{
+			name:     "a script line that names the cache action",
+			workflow: step("      - name: Build\n        run: |\n          set -euo pipefail\n          grep -rn 'uses: " + cacheAction + "@' .github/workflows || true"),
+			mentions: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got []string
+
+			for _, s := range actionsCacheSteps([]byte(tc.workflow)) {
+				got = append(got, s.action)
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("actionsCacheSteps() = %v, want %v (-want +got):\n%s\nan action the reader misses is a step no cache rule sees, and one it reads that is no step of the cache is a step the rule refuses on a workflow that keeps its cache off", got, tc.want, diff)
+			}
+
+			// The backstop reads the workflow's text, so a mention in a comment or in a script's own line
+			// counts where the reader finds no step: that difference is what fails such a workflow loudly.
+			if mentions := cacheActionMentions([]byte(tc.workflow)); mentions != tc.mentions {
+				t.Errorf("cacheActionMentions() = %d, want %d: the backstop counts every mention of the action in the workflow's text, so a spelling the reader cannot follow is no mention it misses", mentions, tc.mentions)
 			}
 		})
 	}
@@ -121,11 +255,18 @@ func TestEveryWorkflowTurnsTheGoCacheOff(t *testing.T) {
 		// and save subactions are the same action's code. A step that saves or restores an entry is the one
 		// spelling of the cache the two rules below do not read: setup-go and golangci-lint-action must turn
 		// their own cache off, and no rule says a workflow may not go around them.
-		for _, step := range workflowSteps(src) {
-			if !usesTheActionsCache(step.action) {
-				continue
-			}
+		cacheSteps := actionsCacheSteps(src)
 
+		// The backstop: every mention of the action's repository is one the reader must have read as a
+		// step. A spelling it cannot follow - a key in quotes, an anchor or an alias, a line of a script -
+		// names no step it reports, so a workflow that names the action at all fails here rather than
+		// passing unread.
+		if named := cacheActionMentions(src); named != len(cacheSteps) {
+			t.Errorf("%s names %s %d times, but the reader recognised %d steps of it, want the same number: a spelling the reader cannot follow is a step no cache rule sees, so reword the mention or write the step as one (issue #813, item 14, ADR 0040)",
+				path, cacheAction, named, len(cacheSteps))
+		}
+
+		for _, step := range cacheSteps {
 			t.Errorf("%s:%d: the step uses %s, want no step of any workflow to use the Actions cache: setup-go and golangci-lint-action must turn their own cache off, and a step that saves or restores an entry beside them is the entry a scanning job would restore, so a mutable Go build cache would feed govulncheck or gosec after all (issue #627, issue #813 item 14, ADR 0040)",
 				path, step.line, step.action)
 		}
