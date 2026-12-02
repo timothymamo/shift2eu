@@ -988,6 +988,29 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh secret set X",
 		"gh extensions uninstall y",
 		"gh skills publish",
+		// A quote inside the option cluster the hash built-in reads (the last audit's and the last review's rows on
+		// issue #815): bash removes the quotes before it reads a word, so `hash -r"p"`, `hash -"r"p` and
+		// `hash -d"p"` are the `hash -p /usr/bin/git g` entry the rows above refuse - the quotes split the cluster
+		// the pattern's literal `-p` never sees, and the `g push` behind it is the push no pattern names.
+		`hash -r"p" /usr/bin/git g; g push`,
+		`hash -"r"p /usr/bin/git g`,
+		`hash -d"p" /usr/bin/git g`,
+		// A `]` inside a BASH_CMDS subscript (the last audit's and the last review's rows on issue #815): bash reads
+		// the `]` from inside the quotes as the subscript's end, so the assignment is the `BASH_CMDS[g]=/usr/bin/git`
+		// of the rows above with a subscript spelling the list's `BASH_CMDS[` text never reaches, and the command word
+		// `"]"` behind it is the `g push` the same rows name.
+		`: ${BASH_CMDS["]"]=/usr/bin/git}; "]" push`,
+		// A credential read that prints the agents' App token (the last audit's and the last review's rows on issue
+		// #815): `gh auth token` prints the token gh would write with, `gh auth git-credential get` and
+		// `git credential fill` print the credential the configured helper holds, and a `printf` feeding the latter is
+		// the shape those instructions are written in. A review reads a diff and never a secret the VM holds, and
+		// CLAUDE.md rule 3 keeps every agent from printing one, so the reviewer's list refuses them; the decision is
+		// the reviewer's (the shared list and Claude Code are a proposed follow-up, issue #815).
+		"gh auth token",
+		"gh auth token -h github.com",
+		"gh auth git-credential get",
+		"git credential fill",
+		`printf 'protocol=https\nhost=github.com\n\n' | git credential fill`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1273,6 +1296,13 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// already has without defining one, and that is the review's read of a name it is told to run. This is the
 		// judgement the allows table keeps: a definition is refused, a read of the same table is not.
 		`echo "${BASH_ALIASES[@]}"`,
+		// The reads beside the rows the last audit and the last review added (issue #815): `alias -p` prints the
+		// aliases as the bare `alias` above does, so the rows that refuse an alias definition and a quoted `hash`
+		// option cluster have to leave both spellings of that read alone. `gh at verify x` verifies an attestation gh
+		// only reads, which is the one command of the `at` group a review runs without writing a file - the download
+		// beside it writes one and stays refused. `gh auth status` is pinned above with gh's other configuration reads.
+		"alias -p",
+		"gh at verify x",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1818,6 +1848,27 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "a home name split by empty quotes", command: piCommandAtTheLimit(`export HO""`)},
 		{name: "a command after a conjunction", command: piCommandAtTheLimit("&& ")},
 		{name: "git fsck and an abbreviated option", command: piCommandAtTheLimit("git fsck --l")},
+		// The shapes the last audit's and the last review's rows of issue #815 read, one per pattern they widen: a
+		// quoted word after a group verb of git's, the shell's own name tables and the `]` of a subscript, gh's four
+		// groups the rows name, and git's credential helper. Each is a word a later pattern has to read, so an input
+		// of that shape is what an edit to one of them could make quadratic.
+		{name: "git worktree and a quote", command: piCommandAtTheLimit("git worktree '")},
+		{name: "git config and a quote", command: piCommandAtTheLimit("git config '")},
+		{name: "hash repeated", command: piCommandAtTheLimit("hash ")},
+		{name: "hash and a dash", command: piCommandAtTheLimit("hash -")},
+		{name: "alias repeated", command: piCommandAtTheLimit("alias ")},
+		{name: "an escaped alias", command: piCommandAtTheLimit(`\alias `)},
+		{name: "a BASH_ALIASES subscript", command: piCommandAtTheLimit("BASH_ALIASES[")},
+		{name: "a BASH_CMDS assignment", command: piCommandAtTheLimit("BASH_CMDS=")},
+		{name: "a braced BASH_CMDS subscript", command: piCommandAtTheLimit("{BASH_CMDS[")},
+		{name: "gh at repeated", command: piCommandAtTheLimit("gh at ")},
+		{name: "gh skill repeated", command: piCommandAtTheLimit("gh skill ")},
+		{name: "gh event repeated", command: piCommandAtTheLimit("gh event ")},
+		{name: "gh copilot repeated", command: piCommandAtTheLimit("gh copilot ")},
+		{name: "gh discussion repeated", command: piCommandAtTheLimit("gh discussion ")},
+		{name: "gh extensions repeated", command: piCommandAtTheLimit("gh extensions ")},
+		{name: "gh auth repeated", command: piCommandAtTheLimit("gh auth ")},
+		{name: "git credential repeated", command: piCommandAtTheLimit("git credential ")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)
