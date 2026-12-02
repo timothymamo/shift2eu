@@ -1111,6 +1111,78 @@ decision on every form rounds 4 and 5 left open (G4). The patterns are in `.pi/d
 copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
 `pienvdenyreviewer_test.go` and `claudesettings_test.go`.
 
+### Open forms (current state)
+
+Issue #830 asked for one view of what is still open; this table is it, built from every round's bullets, from
+the Decision's Consequences to issue #815's ninth round. The per-round history below and in the amendments
+above stays as it was written; where a later round closed a form an earlier one listed, the form is not in
+the table. Lists: *shared* is `patterns`, which pi applies to both roles; *reviewer* is `reviewerPatterns`,
+which pi applies to the reviewer beside the shared list; *Claude Code* is the deny rules of
+`.claude/settings.json`. Rounds are named by their heading: *Decision* (the Consequences), *R2* to *R5b* (the
+amendments of issues #777, #784 and #785), *#815* (this amendment's G bullets) and *#815 A2*, *A3*, *final*,
+*5* to *9* (its auditor's second and third rounds, its final audit, and its fifth to ninth rounds).
+
+**Still open** (allowed by the lists named; a later round needs a row for each):
+
+| Form | Lists | Why it stays open | Recorded |
+|---|---|---|---|
+| A program the agent writes and runs: a script, a Go test that logs `os.Environ()`, `enable -f` with a shared object, a `-c core.pager=<file>` and the other git settings that name a program (`core.fsmonitor`, `core.sshCommand`), the variables that name one (`GIT_PAGER`, `PAGER`, `GH_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_EXEC_PATH`, `PATH`, `BROWSER`, `GIT_SSH_COMMAND`), `XDG_DATA_HOME=` naming gh's extensions, `gh extension exec` | shared, reviewer, Claude Code | The lists read the command, not what the program does; the VM is the boundary (ADR 0003) | Decision, R2 to R5, #815, #815 6 |
+| A tool other than bash and the named file tools (pi's `powershell`, `codemode`, an MCP tool) | shared, reviewer | The hook checks only those tools; none other is active, and enabling one reopens this decision | Decision |
+| Printers and wrappers the shared list does not name: `find -exec env` (and `-execdir`), `script -q -c env /dev/null`, BSD `ps -e e`, `deno eval`, `bun -e`, `readonly -p`, `local -p`, a wrapper whose command follows a positional argument or a combined option (`su x -c env`, `flock /tmp/l -c env`, `script -qc env /dev/null`), and the shell named by a variable (`$SHELL -c env`, which the reviewer's command-position pattern refuses since #815) | shared, Claude Code | Each needs a pattern of its own; known at the decision and not added since | Decision |
+| A no-break space inside a word | shared | JavaScript's `\s` reads it as a space, bash does not | Decision |
+| The deck's directory reached from its parent (`cd ~/.config && cat dot-agent-deck/x`) or through a symlink to an ancestor | shared, reviewer | The file tools and patterns read the path as written, not as resolved | Decision |
+| A command word split by quotes (`e''nv`) | shared, Claude Code | A splice inside a word is read only for the reviewer's git, gh and make words (#815 A3) | Decision |
+| A prefix past a bound: more than six wrappers, redirects, assignments or keywords before a printer, more than four options on one wrapper (`"/usr/bin/sudo" -u x -g y -E -H -n env`), more than eight options or assignments after `env` | shared | Every repeat is bounded to keep the patterns linear | Decision, #815 9 |
+| A quoted wrapper not first in the run (`sudo "/bin/bash" -c env`, `timeout 5 "/bin/bash" -c env`, `"/usr/bin/timeout" 5 "/bin/bash" -c env`), a quote inside the path only (`/usr/bin/"bash" -c env`), a quoted `flock` or `chroot`, a quoted wrapper after `find -exec`, and one whose blank or slashes are escaped (`"/bin/bash"\ -c env`, `\/bin\/bash -c env`) | shared | The quoted wrapper is read once, first: reading it anywhere took seconds at 32 KB | #815 9 |
+| A command word built by a brace expansion or written with ANSI-C or locale quoting (`{env,}`, `{printenv,}`, `$'en'v`, `$'\x65nv'`, `$'op' read x`, `$"op" read x`) | Claude Code | Whether Claude Code's parser expands them cannot be checked offline, and the glob that would catch them refuses every brace block and quoted command word | R4, #815 |
+| A redirect in front of the command word (`2>&1 env`) | Claude Code | Its rules are prefix rules on the command it parses, which cannot be checked offline; pi refuses it | Decision |
+| An option between `git` and `credential fill` (`git -c x credential fill`) | Claude Code | `*git credential fill*` is a prefix glob; pi refuses it | Decision |
+| The credential reads with an option before `auth` (`gh --hostname x auth token`), and for Claude Code the quoted command word too (`"gh" auth token`) | shared, Claude Code | A proposed follow-up; the reviewer's list refuses them (#815 7), and #815 9 closed the quoted word for the shared list | #815 7, #815 9 |
+| The reviewer's quoted-path spellings of the commands the other lists refuse (`"/usr/bin/git"` and the like) | shared, Claude Code | No further round, by the maintainer's stopping rule of 2026-12-02 | #815 9 |
+| A credential file read by a plain reader (`cat ~/.config/gh/hosts.yml`) | shared, reviewer, Claude Code | Neither list is a general credential guard; CLAUDE.md rule 3 is the rule | #815 7, #815 8 |
+| Plain shell writes: a redirect, `sed -i`, `cp` | reviewer | A pattern cannot tell a path inside the worktree from the scratchpad; `reviewerReason` leaves them to the prompt | R5, #815 |
+| A command assembled from a variable's value: `printf '%s' "$c" \| sh`, `a=it; g${a} push`, an alias whose `=` is built (`e==; alias g${e}git`, `alias g$'\075'git`), `hash -$'p' …` | reviewer | The pieces are words no pattern can join; a command named in the text is refused however it is run | #815, #815 6, #815 7 |
+| `git fetch` (objects into `.git`, the remote-tracking refs), and `git fetch --prune` and `git remote update --prune` | reviewer | A review needs the branch; only a fetch into a named ref (`<src>:<dst>`) is refused | R4, #815 |
+| gh api's quoted `\|` behind more than eight quoted strings or escapes, or with the write more than 512 characters after a quoted string followed by more than 120 unquoted characters | reviewer | The bound every scanner keeps, so its cost stays linear | #815 5, #815 6 |
+| A quoted `\|` in front of the writes git's `[^\n;&\|]` scanners read: `git fetch --x='a\|b' origin a:b`, `git log --format='%h\|%s' --output=/tmp/x`, and before hash-object's `-w`, archive's `-o` and fsck's `--l…` | reviewer | Reading quoted strings there needs the brace scanner's shape in each pattern | #815 5, #815 6 |
+| A quoted option word after the other git verbs: `git hash-object '-w' f`, `git archive '-o' x HEAD`, `git fsck '--lost-found'` | reviewer | Each writes into `.git` or a file, as a redirect would | #815 5, #815 6 |
+| Other builtins that set a variable by a spliced name: `mapfile`, `readarray`, `getopts`, `let`, `declare -n r=HO""ME; r=/tmp`, `eval HO""ME=/tmp` | reviewer | Rated low by the final audit; the prompt's rule | #815 5, #815 6 |
+| A splice behind more than eight quoted strings or escapes, behind a quoted string of more than 120 characters, or more than 120 characters after the last quoted string | reviewer | The splice pattern's bounds, kept for linear cost | #815 A3 |
+| A `hash` cluster with more than sixteen letters, quotes or backslashes before its `p` | reviewer | The bound keeps the scanner linear | #815 7 |
+| A `BASH_CMDS` or `BASH_ALIASES` subscript over 512 characters inside `${…}` | reviewer | The lazy subscript stops at 512 to keep the scanner linear | #815 8 |
+
+**Accepted false refusals** (refused although they write nothing a list guards; each is written another way to
+pass, most often with the grep tool or by writing the word out):
+
+| Form | Lists | Why it is accepted | Recorded |
+|---|---|---|---|
+| `declare -x FOO=bar`; a quoted argument that starts with, or holds after a separator, a printer word (`git commit -m "env"`, `git commit -m "x; env"`); a command that names `daemon.env`, `process.env`, `os.environ`, `ENVIRON` or a `/proc/...` path; the bare words `environ` and `ENV`; `$ENV`; `jq` followed by a word `env`; `make` with a quoted value holding `-p`; `credential fill` or `gh auth git-credential` in an argument | shared | A quote is a separator to the patterns, which is what refuses `bash -c 'env'` | Decision |
+| A `systemctl` command with 512 characters after the word before the next `;`, `&` or `\|`, or 100 after a redirect | shared | The bound that made the patterns linear | R3 |
+| A `sudo` command with 512 characters after the word on its line, 512 characters after `/etc/shift2eu`, and a segment whose `otelcol.env`, ` print-config`, ` credential fill` or `jq`-style ` env` stands 512 characters or more into it (a line, for `find`'s `-exec op`) | shared | The same bound | R3b |
+| A brace expansion, an ANSI-C quote or a locale quote in a command word (`{a,b}x`, `x$'\t'y` as a command) | shared | The built word is what hides a printer's name | #815 |
+| Text that mentions a gh token command with a quoted word (`grep -n '"gh" auth token' docs`, `echo "gh" auth status -ta`) | shared | The gh-token pattern reads quotes after its `gh` word | #815 9 |
+| A `gh auth status` word that opens with one `-` and holds a `t` among its letters | shared, reviewer | pflag reads a cluster's `t` as the token flag | #815 8, #815 9 |
+| `git tag` and `git stash` in every form (`git tag -l`, `git stash list`, `git-tag -l`) | reviewer | `git log --decorate` and `git describe` read the tags; a review needs neither | R2, R5, #815 |
+| `git config --get-regexp <name> <regex>`, `git config get <name>`, a value beginning `-e`, `--un`, `--rem`, `--ren` or `--ed` after `git config`, and a quoted word of letters and dashes right after a git group verb (`git config -f 'file' --list`, `git bundle 'verify' f`) | reviewer | Each has the shape of a write the list refuses | R2, R4, #815, #815 6 |
+| `git branch <name>` as a read, a short option or listing option followed by a pattern (`git branch -a 'fix/*'`, `git branch --merged main 'fix/*'`), and a listing with more than eight options | reviewer | The pattern reads as a new branch's name | R2, R4, R5, #815 |
+| A refused command's text in a search or a quoted string: `git log --grep "git tag"`, `grep -n "git push" <file>`, `grep -rn "git push" docs`, `cat "notes/git push.txt"`, `echo "notes/git push"`, `echo "gh" 'x'`, a mention of the credential reads | reviewer | The space before the word starts a match, quoted or not | R2, R3, #815, #815 7, #815 8, #815 9 |
+| `git checkout <ref> -- <path>`, `git notes show\|list`, `git submodule status`, a `git fetch` of a URL with a port or an SSH `host:path` URL | reviewer | Each shares its verb or its `:` with a write | R3 |
+| A `git`, `gh` or `make` command with 512 characters in one segment, and a `git-`, `gh-` or `make-` word with 512 after it (`cat gh-pages-<512 characters>`) | reviewer | The bound that made the patterns linear | R3, R5 |
+| A `git` or `gh` command with more than eight options before a verb | reviewer | No group repeat reads past eight | R3b |
+| Text that names `git -c alias.<x>`, `git --config-env=alias.<x>`, `git fetch <a>:<b>`, `GIT_CONFIG_PARAMETERS=`, `GIT_CONFIG_COUNT=` or `GIT_CONFIG_KEY_<n>=` anywhere; `gh repo clone` | reviewer | They follow any git word or stand alone | R4 |
+| Reads that a refused verb holds: `git bisect log` and `view`, `git maintenance --help` and `reference`, `git send-pack --dry-run`, `git replay --ref-action=print`, `git subtree split` without `--rejoin`, their dashed forms | reviewer | The verb is refused whole | R5, #815 |
+| A quoted or escaped word, or quoted option value, before git's or gh's verb (`git -C "$W" log`, `git -c 'x=y' log`, `gh pr -R "o/r" view 1`); a quoted option or value starting with `-` after `gh api`; a word `--output` after `git log`, `show` or `diff` (`git log -- --output`); `git format-patch --stdout`; `gh release download`; `gh codespace list`; a `git`, `gh` or `make` command continued on a second line; a parameter expansion as the command word (`$EDITOR x`, `"$GO" test`) | reviewer | Bash removes quotes and joins lines before it reads the words | #815 |
+| `git merge-tree --trivial-merge`, `git clone`, `git init`, `gh attestation download` wherever they write, and every `HOME=` and `XDG_CONFIG_HOME=` | reviewer | A write outside the worktree reads the same; a home elsewhere defines an alias | #815 A2 |
+| A quote, backslash or `$` right after a letter, a digit or a `-` outside a quoted string on a `git` or `gh` segment (`git log -S'x'`, `git log -S"x"`, `git log --grep=a\.b`); a quoted third word of a gh group (`gh pr view "1"`); a quote, backslash, brace or `$` after a `make` word (`make test GOFLAGS='-run x'`, `grep -n "make check" Makefile`); a bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name, as text too | reviewer | Bash removes them before it reads the word, so a splice is read as the verb | #815 A3 |
+| A `$` that opens a word on a `git` or `gh` segment (`git -C $W log`, `gh pr view $N`, `git diff $(git merge-base origin/main HEAD)`), a parameter in a double-quoted value, a `$` after a space in a single-quoted value; two backtick substitutions after a `git` or `gh` word; a brace expansion after the verb that is text, a double-quoted string holding a backslash before one, a quoted brace behind more than eight quoted strings; a splice before the `=` of an `export`, `readonly`, `declare`, `typeset`, `local` or `env` word (`local 'A=b'`); any `--l…` after `git fsck` | reviewer | The pattern does not tell a path or a number from a verb | #815 final |
+| A name word of `printf -v` holding a quote, a backslash, a brace, a backtick or a `$` (`printf -v "$name" x`), any later word of `read` holding one (`read x "$y"`, `echo read 'x'`), and a gh api line with a quoted string followed by more than 120 unquoted characters and a write flag within 512 | reviewer | The name is spliced the same way; the bound keeps gh api's scanner linear | #815 5 |
+| Any `alias` word followed by an `=` on its line, any `hash` with an option holding `p` on its line (text included), and a bare mention of `BASH_ALIASES` or `BASH_CMDS` (`declare -p BASH_ALIASES`, `grep BASH_CMDS f`) | reviewer | They read the definitions bash runs, through quotes | #815 6 |
+| A line that names `BASH_CMDS[` or `BASH_ALIASES[` with an `=` up to 512 characters later (`echo "${BASH_CMDS[@]}"; x=1`) | reviewer | The lazy subscript reads up to 512 characters | #815 7 |
+
+The one form this table leaves out on purpose is not a form: the shared gh-token pattern's cost, quadratic in
+`gh auth status ` repeated and capped far below the bound at 32 KB (#815 9). Issue #830 also pinned the tab
+forms of G3 below; see the amendment after this one.
+
 - **The documented false refusals are rows now** (G1). `git tag -l`, `git send-pack --dry-run`,
   `git replay --ref-action=print`, `git branch -a 'fix/*'`, `git branch -l 'fix/*'` and
   `git branch --merged main 'fix/*'` are refused rows of the reviewer's table, so a later round that narrows
@@ -1685,3 +1757,33 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
   shapes the new patterns read: `{ ` 41 ms, `{a` 25 ms, `e{` 25 ms, `git -C x ` 25 ms, `{a,` 14 ms, `$'x`
   13 ms, `git log x ` 13 ms, `git archive x ` 10 ms, `git hash-object x ` 8 ms, `git config x ` 6 ms,
   `gh pr -R x ` 5 ms. The slowest is about a twentieth of the 1000 ms bound. No group repeat exceeds eight.
+
+## Amendment (2026-12-02, issues #819 and #830): pi starts offline, and Claude Code's tab handling is pinned
+
+- **The wrapper starts pi offline** (issue #819, V2). `dev/pi-tester.sh` (and its copy in `dev/lima.yaml`)
+  sets `PI_OFFLINE=1` beside `SHIFT2EU_PI_TESTER=1` and `SHIFT2EU_PI_ROLE`, as a literal for every command it
+  runs under `env -i`, never through the allow list, so a pane's `PI_OFFLINE=0` cannot weaken it
+  (`TestPiTesterStartsPiOffline`). With it, pi 1.7.0 skips its tool downloads (`fd` and `rg` into
+  `~/.pi/agent/bin`, defence in depth beside the `fd-find` and `ripgrep` packages `dev/lima.yaml` installs
+  from apt, issue #800), its version check against pi's site, the model catalog refresh, its package update
+  checks and the bug-report upload. The roles need none of them: `deepseek-flash` is in pi's bundled catalog,
+  pi bumps come through Renovate, `fd` and `rg` come from apt, and the refusal, the deck's extension and the
+  skills load by path under `--no-extensions`. pi's DeepSeek API calls are unaffected. The cost: a model
+  DeepSeek adds after the pinned pi release is seen only after a Renovate pi bump. The setting narrows pi's
+  own network use; it is no egress control, which stays the VM's (ADR 0003).
+- **Claude Code reads a tab as a space** (issue #830, item 1; the AI reviewer's point on PR #827). Issue #815's
+  G3 removed the thirteen tab rules of `.claude/settings.json`; that holds only if Claude Code's Bash matcher
+  treats a tab between words as a space. It does, read from the pinned CLI 2.1.334 (`.github/claude-code.yaml`):
+  its function `bcn` is `e.replace(/[ \t]{2,}|\t/g," ")`, every tab and every run of two or more blanks to one
+  space; `Nee`'s fourth argument turns that normalisation on; the Bash tool's matcher `Ywe` calls
+  `Nee(e,n,!1,!0)`; and the rule filter's prefix and wildcard branches apply it to the rule and to the command
+  alike. ADR 0051's round-3b amendment found the same in 2.1.333. Claude Code's documentation
+  (https://code.claude.com/docs/en/permissions) and its changelog say nothing about tabs, so this rests on
+  reading the pinned CLI and is re-checked at each pin bump. An exact rule (one with no `*`) is not
+  normalised, but none of the removed rules was exact, and no exact deny rule holds whitespace; an exact allow
+  rule's tab form only prompts, the safe direction. `TestProjectClaudeSettingsRefusesTheRemovedTabForms` in
+  `test/architecture/claudesettings_test.go` pins, row by row, the space rule that refuses each removed tab
+  form, so a narrowed rule or a release that reads a tab differently fails there.
+- **One table of the open forms** (issue #830, item 2). *Open forms (current state)*, at the top of issue
+  #815's amendment, gathers every form still open and every accepted false refusal from the rounds above; the
+  rounds stay as written. A round that closes or opens a form updates the table with it.
