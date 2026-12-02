@@ -1104,6 +1104,14 @@ func TestNewRejectsVersion2FieldsPerCategory(t *testing.T) {
 			wantPath: "resources[1].size.count",
 		},
 		{
+			// The GiB stored is the one field a registry takes (ADR 0055), and it
+			// stays the only one: a count beside it is refused like a count alone.
+			name: "count on registry.container with its stored GiB",
+			resources: second(sized("aa-registry", taxonomy.RegistryContainer,
+				inventory.Size{StorageGiB: ptr(150.0), Count: ptr(1)}, nil)),
+			wantPath: "resources[1].size.count",
+		},
+		{
 			// A registry is sized by the GiB it stores and nothing else (ADR 0055).
 			name: "vcpus on registry.container",
 			resources: second(sized("aa-registry", taxonomy.RegistryContainer,
