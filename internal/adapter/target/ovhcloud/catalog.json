@@ -128,7 +128,8 @@
         { "name": "Discovery B3-16", "vcpus": 4, "memoryGiB": 16, "storageGiB": 0, "prices": [{ "amount": 240.754, "currency": "EUR", "regions": [] }] },
         { "name": "Discovery B3-32", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 481.508, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Databases for Valkey Multi-node",
@@ -149,7 +150,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1925.667, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 0, "prices": [{ "amount": 3851.261, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 2, "max": 2 }
     },
     {
       "name": "Databases for Valkey Multi-node 3-AZ",
@@ -164,7 +166,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 2047.285, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 0, "prices": [{ "amount": 4094.424, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 2, "max": 2 }
     },
     {
       "name": "Instances",
@@ -312,7 +315,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 640, "prices": [{ "amount": 1265.674, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 1280, "prices": [{ "amount": 2531.275, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.657, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.657, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Managed MongoDB 3-AZ",
@@ -327,7 +331,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 640, "prices": [{ "amount": 1340.134, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 1280, "prices": [{ "amount": 2680.195, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.657, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.657, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Managed MongoDB Advanced",
@@ -345,7 +350,8 @@
         { "name": "Advanced B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 640, "prices": [{ "amount": 1271.222, "currency": "EUR", "regions": [] }] },
         { "name": "Advanced B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 1280, "prices": [{ "amount": 2542.371, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 7 }
     },
     {
       "name": "Managed MongoDB Advanced 3-AZ",
@@ -359,7 +365,8 @@
         { "name": "Advanced B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 640, "prices": [{ "amount": 1350.281, "currency": "EUR", "regions": [] }] },
         { "name": "Advanced B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 1280, "prices": [{ "amount": 2700.489, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 7 }
     },
     {
       "name": "Managed MySQL",

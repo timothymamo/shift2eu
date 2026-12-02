@@ -272,7 +272,8 @@
         { "name": "RED1-L", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 400.04, "currency": "EUR", "regions": [] }] },
         { "name": "RED1-XL", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 800.08, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed Database for Redis Cluster",
@@ -288,7 +289,8 @@
         { "name": "RED1-L", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 293.46, "currency": "EUR", "regions": [] }] },
         { "name": "RED1-XL", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 586.92, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 3, "max": 6 }
     },
     {
       "name": "Managed MongoDB",
@@ -309,7 +311,8 @@
         { "name": "MGDB-POP2-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1610.745, "currency": "EUR", "regions": [] }] },
         { "name": "MGDB-POP2-64C-256G", "vcpus": 64, "memoryGiB": 256, "storageGiB": 0, "prices": [{ "amount": 3187.545, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed MongoDB Replica Set",
@@ -330,7 +333,8 @@
         { "name": "MGDB-POP2-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1465.475, "currency": "EUR", "regions": [] }] },
         { "name": "MGDB-POP2-64C-256G", "vcpus": 64, "memoryGiB": 256, "storageGiB": 0, "prices": [{ "amount": 2915.255, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Object Storage",
