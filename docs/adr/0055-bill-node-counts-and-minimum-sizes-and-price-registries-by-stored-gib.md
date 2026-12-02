@@ -317,8 +317,8 @@ offering *Databases for Valkey* and the plan `Production B3-8` of the tied *Data
 Multi-node*. A plan cell that named only the plan would leave it beside an offering that does not sell
 it, so when `Estimate.Offering` differs from `Verdict.BestOffering` the Markdown Plan cell ends with
 ", on" and the offering as a code span, as in "`Production B3-8` (2 vCPU, 8 GiB), on `Databases for
-Valkey Multi-node`", for a chosen plan and for the "no plan large enough (largest: …)" cell alike,
-and the PDF report's Plan cell ends with the same words, the offering set as a value. A plan on the
+Valkey Multi-node`", for any plan the cell names, including one the target publishes no price for,
+and for the largest plan of the "no plan large enough (largest: …)" cell, and the PDF report's Plan cell ends with the same words, the offering set as a value. A plan on the
 best offering leaves the cell as it was. The HTML report's Plan cell shows the plan's name alone
 since issue #373, without its size or any other detail, and gets no suffix either: its Best offering
 and Plan columns stay one value each, and the PDF, the site's download, carries the full cell.

@@ -18,15 +18,15 @@
 //     the ID, raw type, category, fit, best offering, then, with estimates on,
 //     the plan (name and size, or "no plan large enough" and the largest plan,
 //     then ", on `<offering>`" when the estimate is on an offering other than
-//     the best one, ADR 0055) and the monthly estimate (the amount, any fixed fee it includes, then
-//     "(count assumed 1)" when the resource gives no count, the node count or
-//     size the target bills when it differs from the resource's (ADR 0055:
-//     "(billed at 2 nodes: the offering runs exactly 2)", "(billed at 3 nodes:
-//     the offering's minimum)", "(billed at 2 nodes: the offering's maximum;
-//     the resource has 3)", "(billed at 250 GiB: the offering's minimum)"),
-//     "(730 hours assumed)" when it gives no hours, then "(boot volume not included)" or "(data storage
-//     not included)" when the estimate leaves out storage its plan does not
-//     include (ADR 0032), or "not estimated: " and the reason in plain words,
+//     the best one, ADR 0055) and the monthly estimate (the amount, any fixed
+//     fee it includes, then "(count assumed 1)" when the resource gives no
+//     count, the node count or size the target bills when it differs from the
+//     resource's (ADR 0055: "(billed at 2 nodes: the offering runs exactly
+//     2)", "(billed at 3 nodes: the offering's minimum)", "(billed at 2 nodes:
+//     the offering's maximum; the resource has 3)", "(billed at 250 GiB: the
+//     offering's minimum)"), "(730 hours assumed)" when it gives no hours,
+//     then "(boot volume not included)" or "(data storage not included)" when
+//     the estimate leaves out storage its plan does not include (ADR 0032), or "not estimated: " and the reason in plain words,
 //     the region named for an offering not offered there, "not offered in
 //     `<region>`", and for a missing price or storage price), then, when some
 //     resource has a relation, its relations, and last the reasons. The best
