@@ -12,8 +12,8 @@
   by its price × the node count the target bills, and a tier that runs the resource's nodes is preferred.
   Amends [0046](0046-add-seven-taxonomy-categories-and-match-cache-plans-on-memory.md) and
   [0025](0025-json-inventory-file-format-v2.md): `registry.container` takes `storageGiB` and is priced
-  by it, no longer `not-priced`. Adds two optional keys to the version 3 JSON report under
-  [0018](0018-version-the-json-report-format-for-the-cli-and-the-api.md)'s rule for an optional key
+  by it, no longer `not-priced`. Adds three optional keys to the version 3 JSON report under
+  [0018](0018-version-the-json-report-format-for-the-cli-and-the-api.md)'s rule for an optional key.
 - Date: 2026-12-02
 
 ## Context
@@ -201,7 +201,8 @@ Step 2 decides a count no tier runs: a 4-node UpCloud Valkey cache of 4 GiB find
   with `ErrDecode` (`... is 0, want at least 1 (leave the key out for no minimum)`), as a `0` cap is
   (ADR 0029); a negative value or one above the cap is read and refused by `catalog.New`.
 - **Domain**: `Offering.MinimumStorageGiB int64`, 0 meaning none. It is allowed only on an offering whose
-  every category is `storage.block`, `storage.object` or `storage.file` (`catalog.PricedPerGiB(c)`):
+  every category is `storage.block`, `storage.object` or `storage.file` (the unexported `pricedByGiB(c)` in
+  `internal/domain/catalog`):
   otherwise, and for a value below 0 or above the cap, `catalog.ErrInvalidMinimumStorage`
   (`errors.New("invalid minimum storage")`), naming the offering and `minimumStorageGiB`.
 - **Estimate** (`ByStorage`): the billed GiB is `max(storageGiB, minimum)`, per volume for
@@ -309,9 +310,24 @@ wording either. A registry plan is shown by its name and
 included storage, `S (200 GiB included)`; the JSON report writes it with `"vcpus": 0` and
 `"memoryGiB": "0"`, which the v3 schema already allows.
 
-**JSON report**, `schemaVersion` 3: `$defs/resourceEstimate` gains two optional keys under ADR 0018's
+**The estimate's offering.** Since the plan is chosen among the tied best offerings, the plan an
+estimate names (or the largest plan, for `no-plan-large-enough`) may be a tied offering's rather than
+the verdict's best offering's: OVHcloud's 8 GiB cache with `node-high-availability` has the best
+offering *Databases for Valkey* and the plan `Production B3-8` of the tied *Databases for Valkey
+Multi-node*. A plan cell that named only the plan would leave it beside an offering that does not sell
+it, so when `Estimate.Offering` differs from `Verdict.BestOffering` the Markdown Plan cell ends with
+", on" and the offering as a code span, as in "`Production B3-8` (2 vCPU, 8 GiB), on `Databases for
+Valkey Multi-node`", for a chosen plan and for the "no plan large enough (largest: …)" cell alike, and the PDF report's
+Plan cell ends with the same words, the offering set as a value. A plan on the best offering leaves
+the cell as it was. The HTML report's Plan cell shows the plan's name alone since issue #373, without
+its size or any other detail, and gets no suffix either: its Best offering and Plan columns stay one
+value each, and the PDF, the site's download, carries the full cell.
+
+**JSON report**, `schemaVersion` 3: `$defs/resourceEstimate` gains three optional keys under ADR 0018's
 rule, as ADR 0048 added its keys: `billedCount` (integer, minimum 1) and `billedStorageGiB` (integer,
-minimum 1), each present only when the estimate sets it. `assessment-v3.schema.json` and
+minimum 1), each present only when the estimate sets it, and `offering` (a non-empty string), the
+offering the estimate is on, present only when it differs from the resource's `bestOffering`, for an
+estimated resource and for one no plan is large enough for. `assessment-v3.schema.json` and
 `comparison-v3.schema.json` declare them, describe `ByStoredGiB` registries in `$defs/plan`'s `vcpus` and
 `memoryGiB` descriptions ("0 for a registry plan matched on storage alone"), and their reason list drops
 nothing (`not-priced` stays for load balancers and DNS). Version 2 writes neither key; the frozen v1 and
@@ -412,6 +428,10 @@ the snapshot: its catalog has no `storage.file` offering yet, so `minimumStorage
 - The Markdown and PDF reports show the billed wording in their Monthly estimate cells, in the same
   words and place; the JSON report's v3 writes `billedCount` and `billedStorageGiB`; the HTML report
   shows the amount alone, as since issue #373.
+- A plan from a tied offering is named with its offering: the Markdown and PDF Plan cells end with
+  ", on" and the offering when the estimate's offering is not the best one, and the JSON report's v3
+  writes the estimate's optional `offering` key then (never in v2); the HTML Plan cell keeps the plan's
+  name alone. Goldens change only in those cells and keys.
 - OVHcloud's MongoDB storage prices are for the tier's 3 nodes (`SOURCES.md`); an Advanced service
   billed above 3 nodes keeps that storage price, low for its extra nodes, as before.
 - A source registry is still `partial` on both targets (no `encryption-at-rest`); its estimate is shown
