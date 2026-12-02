@@ -512,11 +512,11 @@ func TestProjectClaudeSettingsDenyNoTabDuplicate(t *testing.T) {
 // reviewer's point on PR #827): that change removed the thirteen tab rules of the systemd user manager's verbs,
 // which is safe only if the space-written rule left in the file refuses the tab form as well. Claude Code's Bash
 // matcher normalises every tab, and every run of two or more spaces or tabs, to one space - in the rule and in the
-// command alike, for a wildcard and a prefix rule (claudeCollapseWhitespace) - so each removed rule's tab command is
-// the command its space-written sibling refuses. A row here is one such pair: the tab form a tab rule used to spell,
-// and the exact rule of the file that has to refuse it now. The rows pass as the file stands; they exist so that a
-// later narrowing of one of those rules, or a Claude Code release that reads a tab differently, fails here instead of
-// letting the form through unseen.
+// command alike - for the wildcard rules every row below is (claudeCollapseWhitespace; the CLI's prefix branch was
+// not read, so no row relies on it) - so each removed rule's tab command is the command its space-written sibling
+// refuses. A row here is one such pair: the tab form a tab rule used to spell, and the exact rule of the file that
+// has to refuse it now. The rows pass as the file stands; they exist so that a later narrowing of one of those rules,
+// or a Claude Code release that reads a tab differently, fails here instead of letting the form through unseen.
 func TestProjectClaudeSettingsRefusesTheRemovedTabForms(t *testing.T) {
 	t.Parallel()
 
