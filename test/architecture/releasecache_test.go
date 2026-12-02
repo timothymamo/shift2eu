@@ -30,7 +30,8 @@ func TestReleaseWorkflowDisablesTheGoCache(t *testing.T) {
 	// sets Go up in every job that tests, builds the site's programs, lints or releases. The count is
 	// quote-insensitive, so a uses: value an editor put in quotes names a step just the same, and every
 	// setup-go step the file names must be a step the reader hands the check.
-	named := strings.Count(string(src), "actions/setup-go@")
+	named := mentions(src, goSetupAction)
+
 	if named < 5 {
 		t.Fatalf("%s names actions/setup-go@ %d times, want at least 5: the release tests, lints, builds and releases in jobs of its own and sets Go up in each", workflow, named)
 	}
@@ -41,10 +42,10 @@ func TestReleaseWorkflowDisablesTheGoCache(t *testing.T) {
 	// workflow today, so its count is 0 and a step of it added later is one the reader must hand the
 	// check from the day it lands.
 	for _, action := range slices.Sorted(maps.Keys(cacheOffInputs)) {
-		named := strings.Count(string(src), action+"@")
+		named := mentions(src, action)
 
 		if read := len(stepsUsing(src, action)); read != named {
-			t.Errorf("%s names %s@ %d times, but the reader recognised %d steps of it, want the same number: a step the reader does not recognise is a step no cache check reads", workflow, action, named, read)
+			t.Errorf("%s names %s@ %d times, but the reader recognised %d steps of it, want the same number: a step the reader does not recognise is a step no cache check reads, and a mention is not a step, since a comment that names the action counts as a mention too, so reword it", workflow, action, named, read)
 		}
 	}
 
@@ -61,12 +62,20 @@ func TestReleaseWorkflowDisablesTheGoCache(t *testing.T) {
 // key outside the step's with:, or by nothing at all. The step is the same step in the block style, in the
 // flow style, and with its uses: key quoted, which GitHub reads as one mapping. Neither is another
 // action's step, or a step whose run: block happens to hold a line that looks like one.
+//
+// The one action is read in any case: GitHub resolves an action's owner and repository case-insensitively,
+// so Actions/Setup-Go is the action setup-go is and a step of it with its cache on is a gap. The inputs are
+// read that way too, since the runner folds an input's name to INPUT_<NAME> in the upper case: a with: key
+// that names the cache-off input in another case, beside the exact one or alone, is a gap, the check
+// failing closed rather than reading a cache that is on as off. The input's value is read for the exact
+// word instead: setup-go reads it through @actions/core's getBooleanInput, which accepts False and FALSE as
+// false too, so a step that writes one of those is a gap here, the check erring on the safe side.
 func TestGoCacheGaps(t *testing.T) {
 	t.Parallel()
 
 	const (
 		// pin is the action's repository pin alone, for the uses: value an editor quoted: the release
-		// the action is then sits after the closing quote.
+		// is then a trailing comment after the closing quote.
 		pin = "@0123456789abcdef0123456789abcdef01234567"
 		// pinned is the form every action in the workflow has: a repository, a commit and the release
 		// it is, as a trailing comment.
@@ -99,6 +108,34 @@ func TestGoCacheGaps(t *testing.T) {
 			name: "a setup-go step with cache: false",
 			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
 				"        with:\n          go-version-file: go.mod\n          cache: false\n",
+		},
+		{
+			// A quoted value is the same scalar: the reader unquotes it, and setup-go's getBooleanInput
+			// reads a quoted false as false too, so the step's cache is off.
+			name: "a setup-go step with cache: 'false'",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: 'false'\n",
+		},
+		{
+			name: "a setup-go step with cache: \"false\"",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: \"false\"\n",
+		},
+		{
+			// The value is read for the exact word, so a step that writes the word in another case has
+			// its cache off at the runner but is a gap here: setup-go reads the value through
+			// @actions/core's getBooleanInput, which accepts False and FALSE as false too, so the
+			// check errs on the safe side rather than read a cache that is on as off.
+			name: "a setup-go step with cache: False",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: False\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+		},
+		{
+			name: "a golangci-lint step with skip-cache: True",
+			workflow: "jobs:\n  lint:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n          skip-cache: True\n",
+			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
 		},
 		{
 			name: "a setup-go step with cache: false and a trailing comment",
@@ -223,6 +260,63 @@ func TestGoCacheGaps(t *testing.T) {
 				{line: 4, action: "actions/setup-go"},
 				{line: 7, action: "golangci/golangci-lint-action"},
 			},
+		},
+		{
+			// The shape ci.yml has: the job that lints and the job that tests, each with its own step, and
+			// both are reported in the order they run when neither turns its cache off.
+			name: "both actions in one workflow, neither cache off",
+			workflow: "jobs:\n  lint-target:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n" +
+				"  test:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n",
+			want: []goCacheGap{
+				{line: 4, action: "actions/setup-go"},
+				{line: 9, action: "golangci/golangci-lint-action"},
+			},
+		},
+		{
+			name: "both actions in one workflow, both caches off",
+			workflow: "jobs:\n  lint-target:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: false\n" +
+				"  test:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n          skip-cache: true\n",
+		},
+		{
+			// GitHub resolves an action's owner and repository case-insensitively: Actions/Setup-Go is the
+			// same action as actions/setup-go, and a step of it with its cache on is the step this check
+			// exists for, whichever case the workflow was written in.
+			name: "an Actions/Setup-Go step without cache",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Setup-Go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+		},
+		{
+			name: "an Actions/Setup-Go step with cache: false",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Setup-Go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: false\n",
+		},
+		{
+			name: "a Golangci/Golangci-Lint-Action step without skip-cache",
+			workflow: "jobs:\n  lint:\n    steps:\n      - uses: Golangci/Golangci-Lint-Action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n",
+			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
+		},
+		{
+			// Action inputs are case-insensitive: the runner reads cache: and CACHE: as the same input.
+			// A step that turns the cache off and names the input again in another case has a cache the
+			// check cannot read as off, so it is a gap.
+			name: "a setup-go step with cache: false and CACHE: true beside it",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: false\n          CACHE: true\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+		},
+		{
+			// A cache-off input written in another case alone, with no exact cache: line, is not the word
+			// the check reads: the step fails closed and is reported.
+			name: "a setup-go step with Cache: false only",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          Cache: false\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
 		},
 		{
 			// A run: block is a script, not a mapping: a line of it that reads like a step with a Go setup
@@ -364,6 +458,20 @@ func TestWorkflowStepsUsing(t *testing.T) {
 			want:   2,
 		},
 		{
+			// GitHub resolves an action's owner and repository case-insensitively, so a step written in
+			// another case is a step of the action asked for: one the count misses is one gap check short.
+			name:     "a setup-go step whose uses is in another case",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Setup-Go" + pin + "\n",
+			action:   goSetupAction,
+			want:     1,
+		},
+		{
+			name:     "a lint step whose uses is in another case",
+			workflow: "jobs:\n  lint:\n    steps:\n      - uses: Golangci/Golangci-Lint-Action" + pin + "\n",
+			action:   lint,
+			want:     1,
+		},
+		{
 			name:     "another action in the flow style, when setup-go is asked for",
 			workflow: "jobs:\n  test:\n    steps:\n      - {uses: actions/checkout" + pin + "}\n",
 			action:   goSetupAction,
@@ -377,6 +485,78 @@ func TestWorkflowStepsUsing(t *testing.T) {
 
 			if got := len(stepsUsing([]byte(tc.workflow), tc.action)); got != tc.want {
 				t.Errorf("stepsUsing() read %d %s steps, want %d:\n%q", got, tc.action, tc.want, tc.workflow)
+			}
+		})
+	}
+}
+
+// TestWorkflowMentions pins the count both cache backstops compare the steps their reader recognised
+// against: how many times a workflow names an action's repository, case folded as GitHub resolves it, a
+// comment's mention included. A step the count sees and the reader does not is a step no cache check
+// reads, so the check fails on the difference rather than passing on it, and a mention that is no step
+// counts too: a comment naming the action makes the two differ, which fails the backstop and asks for the
+// comment's wording, the second cause its message names.
+func TestWorkflowMentions(t *testing.T) {
+	t.Parallel()
+
+	const (
+		// pin is an action's pin alone: a trailing comment, which the block form carries, would end a flow
+		// mapping at the # and leave the step unclosed.
+		pin = "@0123456789abcdef0123456789abcdef01234567"
+		// lint is the lint action, the second of the two the cache guard knows.
+		lint = "golangci/golangci-lint-action"
+	)
+
+	tests := []struct {
+		name     string
+		workflow string
+		action   string
+		// want is the number of the workflow's mentions of the action, case folded and the comment's
+		// included.
+		want int
+		// steps is the number of steps of the action the same reader recognised: the backstop compares the
+		// two, so a row on which they differ is a row on which the check fails.
+		steps int
+	}{
+		{
+			// GitHub resolves an action's owner and repository case-insensitively, so a workflow that
+			// spells setup-go's name in another case names the action; a count that only knows the exact
+			// spelling misses a step the reader did recognise.
+			name:     "a setup-go step in another case",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: Actions/Setup-Go" + pin + "\n",
+			action:   goSetupAction,
+			want:     1,
+			steps:    1,
+		},
+		{
+			name:     "a lint step in another case",
+			workflow: "jobs:\n  lint:\n    steps:\n      - uses: Golangci/Golangci-Lint-Action" + pin + "\n",
+			action:   lint,
+			want:     1,
+			steps:    1,
+		},
+		{
+			// A comment that names the action is a mention and no step: the two differ, and the backstop
+			// fails on the difference, its message naming the comment as the cause.
+			name: "a comment naming the action beside one step",
+			workflow: "jobs:\n  test:\n    steps:\n      # actions/setup-go" + pin + " sets Go up, and this step's cache is off\n" +
+				"      - uses: " + goSetupAction + pin + "\n",
+			action: goSetupAction,
+			want:   2,
+			steps:  1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := mentions([]byte(tc.workflow), tc.action); got != tc.want {
+				t.Errorf("mentions() counted %d %s mentions, want %d:\n%q", got, tc.action, tc.want, tc.workflow)
+			}
+
+			if got := len(stepsUsing([]byte(tc.workflow), tc.action)); got != tc.steps {
+				t.Errorf("stepsUsing() read %d %s steps, want %d: the backstop compares the two counts, so they differ on this row and the check fails on it\n%q", got, tc.action, tc.steps, tc.workflow)
 			}
 		})
 	}
@@ -411,7 +591,9 @@ type goCacheGap struct {
 // actions and do not set that action's cache-off input to its value directly under the step's with:. A
 // value other than the one that turns the cache off, the other action's input, a key under env: or
 // nested deeper, and a missing with: alike leave the step in the result: only one word per action turns
-// its cache off.
+// its cache off. So does a key that spells the input in another case: the runner folds an input's name to
+// INPUT_<NAME> in the upper case, so cache: and CACHE: are one input and the value the action read is not
+// the one the exact key shows, and the step fails closed.
 func goCacheGaps(workflow []byte) []goCacheGap {
 	var gaps []goCacheGap
 
@@ -421,7 +603,9 @@ func goCacheGaps(workflow []byte) []goCacheGap {
 			continue
 		}
 
-		if value, set := s.with[input.key]; !set || value != input.value {
+		value, set := s.with[input.key]
+
+		if !set || value != input.value || namesInputInAnotherCase(s.with, input.key) {
 			gaps = append(gaps, goCacheGap{line: s.line, action: s.action})
 		}
 	}
@@ -429,9 +613,24 @@ func goCacheGaps(workflow []byte) []goCacheGap {
 	return gaps
 }
 
+// namesInputInAnotherCase reports whether with holds a key that spells key in another case: the runner
+// reads cache: and CACHE: as the one input INPUT_CACHE, so the value the step's cache-off input ended up
+// with is not the one the exact key shows, whichever of the two the runner took.
+func namesInputInAnotherCase(with map[string]string, key string) bool {
+	for k := range with {
+		if k != key && strings.EqualFold(k, key) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // stepsUsing returns, in document order, every step of the workflow whose action, the repository it
-// uses without its pin, equals action, whatever its inputs: the steps of that action the cache check
-// reads, counted against the workflow's text.
+// uses without its pin and in the lower case, equals action, whatever its inputs: the steps of that
+// action the cache check reads, counted against the workflow's text. GitHub resolves an action's owner
+// and repository case-insensitively, and workflowSteps folds the case, so a step written in another case
+// is a step of the action asked for and not a step the count misses.
 func stepsUsing(workflow []byte, action string) []workflowStep {
 	var steps []workflowStep
 
@@ -444,11 +643,20 @@ func stepsUsing(workflow []byte, action string) []workflowStep {
 	return steps
 }
 
+// mentions returns how many times a workflow names the action's repository, case folded as GitHub resolves
+// it and a comment's mention counted too: the count each cache backstop compares the steps its reader
+// recognised against, so that no step written in another case is one the count misses and a mention that
+// is no step fails the check.
+func mentions(src []byte, action string) int {
+	return strings.Count(strings.ToLower(string(src)), action+"@")
+}
+
 // workflowStep is one step of a workflow as the cache check reads it.
 type workflowStep struct {
 	// line is the line the step's dash is on, counted from 1.
 	line int
-	// action is the repository of the action the step uses, without its pin, empty for none.
+	// action is the repository of the action the step uses, without its pin and in the lower case, empty
+	// for none.
 	action string
 	// with holds the step's inputs, the keys directly under its with:, their values unquoted.
 	with map[string]string
@@ -709,9 +917,11 @@ func unquoteScalar(scalar string) string {
 	return scalar
 }
 
-// actionName returns the repository a uses: value names, its @ pin removed.
+// actionName returns the repository a uses: value names, its @ pin removed, in the lower case: GitHub
+// resolves an action's owner and repository case-insensitively, so Actions/Setup-Go and
+// actions/setup-go name the one action and are held alike by every check that reads a step's action.
 func actionName(uses string) string {
 	name, _, _ := strings.Cut(uses, "@")
 
-	return name
+	return strings.ToLower(name)
 }

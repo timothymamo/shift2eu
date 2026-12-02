@@ -17,7 +17,8 @@
 #           root-owned, each through a file of a unique name in its folder and a move), restarts otelcol while
 #           the key file is there and checks it still runs after SHIFT2EU_OTELCOL_WAIT seconds, and last
 #           disables (off) or enables (on) go-build-cache-size.timer with --now. Without the key file telemetry
-#           is off: otelcol stays stopped, and the setting applies when the telemetry switch starts it. A
+#           is off: otelcol stays stopped, on leaves the timer as it is (issue #777), and the setting applies
+#           when the telemetry switch starts it, timer included. A
 #           configuration validate refuses changes nothing - no setting, no configuration, no timer, no
 #           restart - and says so; a later step that fails says what did apply and exits 1.
 #
@@ -247,8 +248,13 @@ else
   collector="no key file, so otelcol stays stopped and the setting applies when telemetry is turned on"
 fi
 
-# The timer is the last step: when it fails, the setting, the configuration and otelcol are already applied.
-if ! systemctl --user "${timer_verb}" --now go-build-cache-size.timer; then
+# The timer is the last step: when it fails, the setting, the configuration and otelcol are already applied. on
+# enables it only while the key file is there (issue #777): without it telemetry is off and no Collector runs, so
+# the timer would post to nothing; the telemetry switch enables it when the key file returns and the setting is on.
+# off disables it whatever the key file.
+if [ "${want}" = on ] && [ ! -f "${key_file}" ]; then
+  timer_done="go-build-cache-size.timer left as it is until telemetry is on"
+elif ! systemctl --user "${timer_verb}" --now go-build-cache-size.timer; then
   echo "machine-metrics: go-build-cache-size.timer did not ${timer_verb} (systemctl --user status go-build-cache-size.timer shows why)" >&2
   echo "machine-metrics: applied: the setting ${want} and the Collector's configuration (${pipeline}), ${collector}; not applied: the timer; run make vm-machine-metrics MACHINE_METRICS=${want} again" >&2
   exit 1

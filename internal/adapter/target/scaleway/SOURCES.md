@@ -379,8 +379,10 @@ and their storage per GiB and node (ADR 0047).
   2026-12-01 marked POP2 unavailable in every Milan zone; *Instances*). The managed-database node types
   (`DB-*`, `RDB-*`, `RED1-*` and `MGDB-*`) have no range row in the CSV: its product row governs them, and
   their offerings list no `it-mil` (*Managed Database for PostgreSQL and MySQL*: the CSV marks it
-  available in Milan, but SDK `api/rdb/v1` declares no it-mil; *Managed MongoDB*: the CSV writes
-  "Coming soon" in Milan, the page "Available soon", which the regions rule does not count). So their
+  available in Milan, but SDK `api/rdb/v1` declares no it-mil; *Managed Database for Redis*: the page
+  marks it "Not available" in `it-mil-2` and `it-mil-3` and "Available soon" in `it-mil-1`; *Managed
+  MongoDB*: the CSV writes "Coming soon" in Milan, the page "Available soon"; the regions rule does
+  not count a "soon"). So their
   prices keep an empty `regions` list, every region of their offering, and no database node is priced
   in Milan.
   No recorded plan price, storage price or fixed fee differs between regions, only between zones: of Paris
@@ -548,9 +550,11 @@ Poland).
 none (PRD #190, ADR 0024). Chosen provisionally in milestone 2, it was **confirmed in milestone 4**, when the
 prices were added, because it hosts the most offerings: all 10 of the snapshot. Since PRD #552 milestone 6
 it hosts all 18, since PRD #571 milestone 7 all 22 and since issue #704 all 23 (the two OpenSearch and the
-three Kafka offerings are in Paris alone). `nl-ams` hosts 16 (not the two MongoDB offerings), `pl-waw` 14 (no Queues, Topics and
-Events or MongoDB) and `it-mil` 6 (Block Storage, Instances, Kubernetes Kapsule, Kubernetes Kapsule
-Dedicated, since issue #211, Object Storage and, since milestone 6, Serverless Containers).
+three Kafka offerings are in Paris alone). Of the snapshot's 24 offerings, it hosts those 23: the 24th,
+*Domains and DNS* (PRD #581 milestone 6), is global and lists no region. `nl-ams` hosts 16 (not the two
+MongoDB offerings), `pl-waw` 14 (no Queues, Topics and Events or MongoDB) and `it-mil` 7 (Block Storage, Instances, Kubernetes Kapsule, Kubernetes Kapsule
+Dedicated, since issue #211, Object Storage, since milestone 6, Serverless Containers and, since the
+catalog check of 2026-12-01, Container Registry).
 `fr-par` and `nl-ams` tie on prices for every offering both host: each plan and storage price they share
 applies in both at the same amount (*Prices*). `fr-par` was kept over `nl-ams` because it was already the
 default and is the first of the declared codes, kept in code order; since milestone 6 it is also the only

@@ -36,8 +36,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # cache: false, as the cache key names only the runner OS and go.sum: an entry would save a cache
-      # shared with the Test job that lacks the -race build output Test restores it for.
+      # cache: false, as on every setup-go step of every workflow (issue #627, ADR 0040): setup-go's cache key
+      # names only the runner's OS and architecture, the Go release and go.sum, so no entry is saved here
+      # that a job could restore if its own cache were ever turned on.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -90,7 +91,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # cache: false, as lint-target's: an entry saved here would be the one the Test job restores.
+      # cache: false, as lint-target's: no entry is saved here that a job could restore if its own cache
+      # were ever turned on (key: runner OS and architecture, Go release, go.sum; issue #627, ADR 0040).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -104,7 +106,8 @@ jobs:
           fi
           name="shellcheck-${SHELLCHECK_VERSION}"
           asset="${name}.linux.x86_64.tar.gz"
-          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${asset}" \
+          # Worst case 120 + 120 = 240 s, below the job's 10 minutes (issue #795).
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 120 --retry-max-time 120 -o "${RUNNER_TEMP}/${asset}" \
             "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${asset}"
           if ! echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/${asset}" | sha256sum -c --strict -; then
             echo "::error file=.github/workflows/ci.yml::${asset} does not match SHELLCHECK_SHA256"
@@ -160,9 +163,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # cache: false, as on every setup-go step of every workflow (issue #627, ADR 0040): setup-go's cache key
+      # names only the runner's OS and architecture, the Go release and go.sum, and the Actions cache is
+      # shared by every workflow on a ref. lint-target's gosec restores no cache today; this is defence in
+      # depth: no entry is saved here that a scanning job could restore if its own cache were ever turned on,
+      # and a mutable Go build cache must not feed a security scanner.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: go.mod is tidy
         run: |
           go mod tidy -diff
@@ -188,7 +197,7 @@ jobs:
             exit 1
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}
           package-manager-cache: false
@@ -254,7 +263,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # cache: false, as lint-target's: an entry saved here would be the one the Test job restores.
+      # cache: false, as lint-target's: no entry is saved here that a job could restore if its own cache
+      # were ever turned on (key: runner OS and architecture, Go release, go.sum; issue #627, ADR 0040).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

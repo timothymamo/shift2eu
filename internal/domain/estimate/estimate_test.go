@@ -1404,6 +1404,33 @@ func TestFor(t *testing.T) {
 				Plan:     unpricedPlan("X-L", 4, 8000, 80),
 			},
 		},
+		{
+			// An estimate scoped to a region keeps naming the smallest covering
+			// plan when no covering plan has a price there, so the reader sees which
+			// size would fit (ADR 0027, amended 2026-12-02, issue #818): the plan
+			// first in the order fewer vCPUs, less memory, plan name, never the
+			// first listed and never left out, as for a Scaleway it-mil assessment
+			// that names POP2 plans priced elsewhere only (issue #806).
+			name:     "no-price: the smallest of several unpriced covering plans stays named",
+			resource: computeResource(&inventory.Size{VCPUs: f(2), MemoryGiB: f(4)}, nil),
+			offerings: []catalog.Offering{{
+				Name:       "Example Virtual Machines",
+				Categories: []taxonomy.Category{taxonomy.ComputeVM},
+				Regions:    []string{testutil.PricedDefaultRegion, testutil.ReportSecondRegion},
+				Plans: []catalog.Plan{
+					plan("EX-L", 4, 8000, 80, 400000, testutil.ReportSecondRegion),
+					plan("EX-MB", 2, 8000, 40, 300000, testutil.ReportSecondRegion),
+					plan("EX-M", 2, 4000, 40, 250000, testutil.ReportSecondRegion),
+				},
+			}},
+			region: testutil.PricedDefaultRegion,
+			want: estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPrice,
+				Offering: "Example Virtual Machines",
+				Plan:     unpricedPlan("EX-M", 2, 4000, 40),
+			},
+		},
 
 		// A resource built without inventory.New can carry a number the validation
 		// would have refused. A size or usage that is not a positive finite number

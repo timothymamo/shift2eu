@@ -18,9 +18,9 @@ package e2e_test
 // region and no size, because a zone is served from the provider's own name
 // servers and no inventory field sizes it.
 //
-// OVHcloud has no network.dns offering yet: PRD #581 milestone 5 will add one,
-// and its PR then changes these fits rows and regenerates the goldens. UpCloud
-// has none either (its SOURCES.md records the omission under *Left out on
+// OVHcloud's DNS zone is global and lists dnssec alone (PRD #581 milestone 5),
+// so a public and a signed zone are direct there and a routed one is partial;
+// UpCloud has none (its SOURCES.md records the omission under *Left out on
 // purpose*), so its DNS rows are fit none. A target that serves none of a
 // category is none too, which is what UpCloud's rows for messaging.topic,
 // serverless.container, registry.container, database.mongodb and messaging.kafka
@@ -55,9 +55,6 @@ const (
 	// table of fits, one row per resource and a column per target. It is one
 	// heading level below the single-target table of fits.
 	comparisonResourcesHeading = "### Resources"
-	// globalOfferingCell is how the comparison marks a global best offering:
-	// the offering's name in a code span, then the mark (ADR 0048).
-	globalOfferingCell = "`Domains and DNS` (global)"
 	// noFitReason is the estimate reason a target that serves no offering of a
 	// resource's category records: fits none, so nothing could be priced.
 	noFitReason = "no-fit"
@@ -79,6 +76,32 @@ func newCategories() []string {
 		"messaging.kafka",
 		"network.dns",
 	}
+}
+
+// globalDNSOffering is one target's network.dns offering that is global: the
+// offering's name, and the --target key of the target that serves it.
+type globalDNSOffering struct {
+	key      string
+	offering string
+}
+
+// globalDNSOfferings returns the targets that serve network.dns from a global
+// offering, in the order targets() compares them in: OVHcloud's DNS zone and
+// Scaleway's Domains and DNS are served from the provider's own name servers
+// and read by no region the user picks, so the comparison marks both (ADR
+// 0048). UpCloud hosts no zone, and a target whose DNS offering is not global
+// has no row here.
+func globalDNSOfferings() []globalDNSOffering {
+	return []globalDNSOffering{
+		{key: ovhcloudKey, offering: "DNS zone"},
+		{key: scalewayKey, offering: "Domains and DNS"},
+	}
+}
+
+// globalOfferingCell is how the comparison marks a global best offering: the
+// offering's name in a code span, then the mark (ADR 0048).
+func globalOfferingCell(offering string) string {
+	return "`" + offering + "` (global)"
 }
 
 // newCategoryCase is one resource of the fixture, the category it holds and the
@@ -178,31 +201,34 @@ func newCategoryCases() []newCategoryCase {
 			fits:     fits("none", "direct", "none"),
 		},
 		{
-			// A public zone with no capability: Scaleway's Domains and DNS is
-			// direct, and it is global, so the comparison marks it. OVHcloud has no
-			// network.dns offering yet (PRD #581 milestone 5 adds one, and its PR
-			// then changes these rows and regenerates the goldens) and UpCloud has
-			// none either (its SOURCES.md, *Left out on purpose*), so those are
-			// none.
+			// A public zone with no capability: OVHcloud's DNS zone and Scaleway's
+			// Domains and DNS are direct, and both are global, so the comparison
+			// marks each; UpCloud hosts no zone (its SOURCES.md, *Left out on
+			// purpose*), so it is none.
 			id:       "zone-public",
 			category: "network.dns",
-			fits:     fits("none", "direct", "none"),
+			fits:     fits("direct", "direct", "none"),
 		},
 		{
 			// A zone that routes its answers: Scaleway's weighted, Geo IP,
 			// health-check and view records list dns-routing, so it is still
-			// direct.
+			// direct there, and OVHcloud's one product that routes answers, the
+			// Global Load Balancer, is in alpha and the snapshot records only
+			// generally available products (SOURCES.md, *DNS zone*), so it is
+			// partial there.
 			id:       "zone-routed",
 			category: "network.dns",
-			fits:     fits("none", "direct", "none"),
+			fits:     fits("partial", "direct", "none"),
 		},
 		{
-			// A signed zone: Scaleway's DNSSEC page covers internal domains
-			// alone, so signing an external zone is not stated and the offering
-			// claims no dnssec, which makes it partial.
+			// A signed zone: OVHcloud's DNSSEC guide signs a zone for a domain
+			// registered elsewhere, so it is direct there, and Scaleway's DNSSEC
+			// page covers internal domains alone, so signing an external zone is
+			// not stated and the offering claims no dnssec, which makes it
+			// partial there.
 			id:       "zone-signed",
 			category: "network.dns",
-			fits:     fits("none", "partial", "none"),
+			fits:     fits("direct", "partial", "none"),
 		},
 	}
 }
@@ -383,10 +409,11 @@ func checkNewCategoriesFixture(t *testing.T) {
 }
 
 // checkNewCategoryFits checks the comparison's Resources table: every fixture
-// resource has a row with its category and each target's fit, and Scaleway's
-// three zones carry the global mark, because its Domains and DNS offering is
-// served from Scaleway's own name servers and not from a region the user picks
-// (ADR 0048).
+// resource has a row with its category and each target's fit, and each zone's
+// best offering on every target whose DNS offering is global carries the mark,
+// because OVHcloud's DNS zone and Scaleway's Domains and DNS are served from
+// the provider's own name servers and not from a region the user picks (ADR
+// 0048).
 func checkNewCategoryFits(t *testing.T, report string) {
 	t.Helper()
 
@@ -445,20 +472,110 @@ func checkNewCategoryFits(t *testing.T, report string) {
 			continue
 		}
 
-		// The Scaleway column, looked up by key: the zones are the only rows
-		// whose best offering carries the global mark.
-		scalewayIndex := slices.IndexFunc(targets(), func(target targetCase) bool {
-			return target.key == scalewayKey
-		})
-		if scalewayIndex < 0 {
-			t.Fatalf("the targets hold no %q: the zones' best offering is the global one of Scaleway", scalewayKey)
-		}
+		// Each target whose DNS offering is global, looked up by key, marks the
+		// zones' best offering (ADR 0048).
+		for _, offering := range globalDNSOfferings() {
+			index := slices.IndexFunc(targets(), func(target targetCase) bool {
+				return target.key == offering.key
+			})
+			if index < 0 {
+				t.Fatalf("the targets hold no %q, which serves the zones from the global offering %q",
+					offering.key, offering.offering)
+			}
 
-		column := "`" + targets()[scalewayIndex].name + "` best offering"
-		if got := row[columns[column]]; got != globalOfferingCell {
-			t.Errorf("%s best offering on %s = %q, want %q: a zone is served from the provider's own name servers (ADR 0048)",
-				tc.id, scalewayKey, got, globalOfferingCell)
+			column := "`" + targets()[index].name + "` best offering"
+			if _, ok := columns[column]; !ok {
+				t.Fatalf("the comparison's Resources table has no %q column: %v", column, columns)
+			}
+
+			if got, want := row[columns[column]], globalOfferingCell(offering.offering); got != want {
+				t.Errorf("%s best offering on %s = %q, want %q: a zone is served from the provider's own name servers (ADR 0048)",
+					tc.id, offering.key, got, want)
+			}
 		}
+	}
+}
+
+// TestAssessNewCategoriesRegion pins --region on the binary against OVHcloud's
+// global network.dns offering (PRD #581, ADR 0048): the built binary assesses
+// the fixture in a declared region it names, and each zone's best offering is
+// the global DNS zone with the mark, in whatever region the run chose, because
+// the offering is bound to no region the user picks. The zones' fits stay
+// direct / partial / direct, and no zone's reasons say it is not offered in the
+// chosen region.
+func TestAssessNewCategoriesRegion(t *testing.T) {
+	t.Parallel()
+
+	inventory := filepath.Join("testdata", newCategoriesInventory)
+
+	var (
+		ovhcloudDNS globalDNSOffering
+		found       bool
+	)
+
+	for _, offering := range globalDNSOfferings() {
+		if offering.key == ovhcloudKey {
+			ovhcloudDNS, found = offering, true
+
+			break
+		}
+	}
+
+	if !found {
+		t.Fatalf("the global DNS offerings hold no %q: the zones' best offering is its global one",
+			ovhcloudKey)
+	}
+
+	for _, region := range []string{"GRA", "WAW"} {
+		t.Run(region, func(t *testing.T) {
+			t.Parallel()
+
+			got := assess(t, ovhcloudKey, inventory, "--region", ovhcloudKey+"="+region)
+			if got.code != 0 {
+				t.Fatalf("exit code = %d, want 0; stderr = %q", got.code, got.stderr)
+			}
+
+			if got.stderr != "" {
+				t.Errorf("stderr = %q, want empty", got.stderr)
+			}
+
+			if want := "- Region: `" + region + "` (chosen with `--region`)"; !strings.Contains(got.stdout, want) {
+				t.Errorf("the report does not name the chosen region %q:\n%s", region, got.stdout)
+			}
+
+			rows := make(map[string]resourceRow)
+
+			for _, row := range resourceRows(t, got.stdout) {
+				rows[row.id] = row
+			}
+
+			for _, tc := range newCategoryCases() {
+				if tc.category != "network.dns" {
+					continue
+				}
+
+				row, ok := rows[tc.id]
+				if !ok {
+					t.Errorf("the report holds no row for %q in %s", tc.id, region)
+
+					continue
+				}
+
+				if want := tc.fits[ovhcloudKey]; row.fit != want {
+					t.Errorf("%s fit in %s = %q, want %q", tc.id, region, row.fit, want)
+				}
+
+				if want := globalOfferingCell(ovhcloudDNS.offering); row.offering != want {
+					t.Errorf("%s best offering in %s = %q, want %q: a zone is served from the provider's own name servers, not from the region the run chose (ADR 0048)",
+						tc.id, region, row.offering, want)
+				}
+
+				if strings.Contains(row.reason, "not offered in") {
+					t.Errorf("%s reasons in %s = %q, want no %q: the global offering is offered in every region the target lists",
+						tc.id, region, row.reason, "not offered in")
+				}
+			}
+		})
 	}
 }
 
@@ -493,7 +610,8 @@ type comparisonDocument struct {
 // checkNewCategoryDocument checks the JSON comparison document: it is a version
 // 3 comparison of the fixture, it holds one entry per target in the order the
 // CLI compares them in, every resource with its category and each target's fit,
-// Scaleway's zones with "bestOfferingGlobal": true (ADR 0048), and the estimate
+// each zone's best offering on every target whose DNS offering is global with
+// "bestOfferingGlobal": true (ADR 0048), and the estimate
 // each category takes: an amount for a priced category on a target that serves
 // it, and the never-priced or usage-priced reason for the others.
 func checkNewCategoryDocument(t *testing.T, document string) {
@@ -529,23 +647,8 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 
 	for _, tc := range newCategoryCases() {
 		for _, target := range targets() {
-			var found *comparisonResource
-
-			for i := range doc.Targets {
-				if doc.Targets[i].Key != target.key {
-					continue
-				}
-
-				for j := range doc.Targets[i].Resources {
-					if doc.Targets[i].Resources[j].ID == tc.id {
-						found = &doc.Targets[i].Resources[j]
-
-						break
-					}
-				}
-			}
-
-			if found == nil {
+			found, ok := findTargetResource(doc, target.key, tc.id)
+			if !ok {
 				t.Errorf("%s holds no resource %q", target.key, tc.id)
 
 				continue
@@ -559,34 +662,50 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 				t.Errorf("%s %s fit = %q, want %q", target.key, tc.id, found.Fit, tc.fits[target.key])
 			}
 
-			checkNewCategoryEstimate(t, *found, tc, target.key)
+			checkNewCategoryEstimate(t, found, tc, target.key)
 		}
 
 		if tc.category != "network.dns" {
 			continue
 		}
 
-		for _, entry := range doc.Targets {
-			if entry.Key != scalewayKey {
+		for _, offering := range globalDNSOfferings() {
+			// A missing resource is reported by the loop above.
+			found, ok := findTargetResource(doc, offering.key, tc.id)
+			if !ok {
 				continue
 			}
 
-			for _, r := range entry.Resources {
-				if r.ID != tc.id {
-					continue
-				}
+			if found.BestOffering != offering.offering {
+				t.Errorf("%s %s bestOffering = %q, want %q",
+					offering.key, tc.id, found.BestOffering, offering.offering)
+			}
 
-				if r.BestOffering != "Domains and DNS" {
-					t.Errorf("%s %s bestOffering = %q, want %q", scalewayKey, tc.id, r.BestOffering, "Domains and DNS")
-				}
-
-				if !r.BestOfferingGlobal {
-					t.Errorf("%s %s does not hold bestOfferingGlobal: true, want the mark of a global offering (ADR 0048)",
-						scalewayKey, tc.id)
-				}
+			if !found.BestOfferingGlobal {
+				t.Errorf("%s %s does not hold bestOfferingGlobal: true, want the mark of a global offering (ADR 0048)",
+					offering.key, tc.id)
 			}
 		}
 	}
+}
+
+// findTargetResource returns the resource with id in the entry of the target
+// with key, and whether the document holds it. It is named apart from
+// findResource, which searches an inventory.
+func findTargetResource(doc comparisonDocument, key, id string) (comparisonResource, bool) {
+	for _, entry := range doc.Targets {
+		if entry.Key != key {
+			continue
+		}
+
+		for _, r := range entry.Resources {
+			if r.ID == id {
+				return r, true
+			}
+		}
+	}
+
+	return comparisonResource{}, false
 }
 
 // checkNewCategoryEstimate checks one target's estimate for one resource: a

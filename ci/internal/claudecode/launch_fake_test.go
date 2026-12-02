@@ -239,12 +239,15 @@ cat "$rec/canned-tail"
 
 // release opens the fake CLI's gate for writing and leaves the release in it, so
 // the fake CLI's open of the gate succeeds, and it writes its marker and prints
-// its tail. The gate stays open, and the release in it, until the run ends: a
-// FIFO opened for reading waits while no writer holds it, so a gate the test
-// closed before the fake opens it would block the fake forever.
+// its tail. What releases the fake is the writer end the test holds open, not
+// the bytes written: a FIFO opened for reading waits while no writer holds it,
+// so the gate stays open until the run ends, and a gate the test closed before
+// the fake opens it would block the fake forever (issue #616).
 func (r claudeRecording) release(t *testing.T) {
 	t.Helper()
 
+	// O_RDWR on a FIFO is undefined by POSIX but defined on Linux and macOS:
+	// the open never waits for a reader, so the test does not block here.
 	gate, err := os.OpenFile(filepath.Join(r.dir, gateName), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatalf("open the fake CLI's gate: %v", err)
@@ -550,8 +553,10 @@ const runGuard = 20 * time.Second
 // Expected is the mode the config asked for and whose Reported is one of the
 // CLI's known modes as it is, or the class of a report that names none: missing
 // (no init element before the first assistant element or the end, or one without
-// permissionMode), not a string, another mode, two init lines. The error never
-// quotes the element.
+// permissionMode), not a string, another mode, two init lines (two separate init
+// elements), a key named twice or in another case (type, subtype or
+// permissionMode, in any element: issues #599, #616). The error never quotes the
+// element.
 func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 	t.Parallel()
 
@@ -573,6 +578,13 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 	bareInit := func(body string) string {
 		return `{"type":"system","subtype":"init",` + body + `,"cwd":"` + initCanary + `"}` + "\n"
 	}
+
+	// keyFolding is the class of a report that names one of the keys the check
+	// reads - type, subtype and permissionMode - twice or in another case, in
+	// any element: before the init element, in it itself, and after it (issues
+	// #599, #616). Two separate init elements are `two init lines`, and nothing
+	// else is.
+	const keyFolding = "a key named twice or in another case"
 
 	cases := []struct {
 		name string
@@ -676,13 +688,57 @@ func TestAskRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T) {
 		{
 			name:         "the init element names permissionMode twice",
 			head:         bareInit(`"permissionMode":"default","permissionMode":"dontAsk"`),
-			wantReported: "two init lines",
+			wantReported: keyFolding,
 			wantStopped:  true,
 		},
 		{
 			name:         "the init element spells permissionMode in another case",
 			head:         bareInit(`"PermissionMode":"default"`),
-			wantReported: "two init lines",
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			// Issue #616: a key named twice or in another case is one class, in
+			// any element, and `two init lines` names two separate init elements
+			// only.
+			name:         "an element after the init element names type twice",
+			head:         initElement(`"default"`) + `{"type":"assistant","type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			name:         "an element after the init element spells type in another case",
+			head:         initElement(`"default"`) + `{"Type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			name:         "a system element before the init element names type twice",
+			head:         `{"type":"system","type":"system","subtype":"ui_invalidate"}` + "\n" + initElement(`"default"`),
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			// subtype is the third key the check reads, so a report that names
+			// it twice is refused like the other two (issues #599, #616).
+			name:         "the init element names subtype twice",
+			head:         `{"type":"system","subtype":"init","subtype":"status","permissionMode":"default","cwd":"` + initCanary + `"}` + "\n" + assistant,
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			// A folding write could turn a system element that is no init one
+			// into one: read as such, its bypassPermissions would be the
+			// session's report and the real init element after it a second one.
+			name:         "a system element before the init element spells subtype in another case",
+			head:         `{"type":"system","subtype":"status","Subtype":"init","permissionMode":"bypassPermissions","cwd":"` + initCanary + `"}` + "\n" + initElement(`"default"`),
+			wantReported: keyFolding,
+			wantStopped:  true,
+		},
+		{
+			name:         "an element after the init element spells permissionMode in another case",
+			head:         initElement(`"default"`) + `{"type":"assistant","message":{"content":[]},"PermissionMode":"default"}` + "\n",
+			wantReported: keyFolding,
 			wantStopped:  true,
 		},
 		{

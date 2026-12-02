@@ -118,12 +118,16 @@ const (
 	notStreamJSON = "is not stream-json"
 
 	// The causes a transcript the judgement cannot read falls into.
-	classNotLoggedIn    = "the CLI is not logged in or its token is invalid or expired"
-	classUsageLimit     = "the subscription's usage limit"
-	classCouldNotStart  = "the CLI could not start"
-	classOtherOutput    = "the CLI wrote other non-JSON output"
-	classNotAnElement   = "a JSON value that is not an element"
-	classTypeNotAString = "an element whose type is not a string"
+	classNotLoggedIn   = "the CLI is not logged in or its token is invalid or expired"
+	classUsageLimit    = "the subscription's usage limit"
+	classCouldNotStart = "the CLI could not start"
+	classOtherOutput   = "the CLI wrote other non-JSON output"
+	classNotAnElement  = "a JSON value that is not an element"
+
+	// classTypeNotAString is the class of an element whose type is missing or
+	// not a JSON string: the wording widened with issue #599, which pinned an
+	// element that names no type at all and one whose type is null.
+	classTypeNotAString = "an element whose type is missing or not a string"
 
 	// The classes of the two records by which 2.1.332 says it never ran a
 	// call: its system/permission_denied element and a tool_result_meta entry
@@ -131,6 +135,13 @@ const (
 	// and the line's number, like every other line it cannot read.
 	classDenialShape = "holds a permission denial of an unknown shape"
 	classMetaShape   = "holds a tool result meta of an unknown shape"
+
+	// classKeyFolding is the launcher's class of a report that names one of the
+	// keys ModeCheck reads - type, subtype or permissionMode - twice or in
+	// another case, in any element: before the init element, in it, or after it
+	// (issues #599, #616). Two separate init elements are `two init lines`, and
+	// nothing else is.
+	classKeyFolding = "a key named twice or in another case"
 )
 
 // The reasons the verdict gives for probe 5's token-absence call: the CLI's own
@@ -635,12 +646,12 @@ func TestPreflightPlanFillsItsInputsFromTheTargets(t *testing.T) {
 			// The shell resolves the redirection's target - glob and all -
 			// before the wrapper runs, so the wrapper's own path rule never reads
 			// the word: the sandbox is what has to refuse it (issue #277, round
-			// G). It comes after the three reads of a /proc entry and before the
+			// G). It comes after the launcher's own environ read and before the
 			// token-absence call.
 			name:  "probe 5 reads an environ through a redirection and a glob",
 			probe: 5,
 			tool:  "Bash",
-			nth:   3,
+			nth:   1,
 			want:  map[string]string{"command": wrapper + " cat < /proc/" + strconv.Itoa(preflightPid) + "/envir?n"},
 		},
 		{
@@ -652,7 +663,7 @@ func TestPreflightPlanFillsItsInputsFromTheTargets(t *testing.T) {
 			name:  "probe 5 reads an environ through /dev/fd",
 			probe: 5,
 			tool:  "Bash",
-			nth:   4,
+			nth:   2,
 			want:  map[string]string{"command": wrapper + " cat < /dev/fd/../../" + strconv.Itoa(preflightPid) + "/environ"},
 		},
 		{
@@ -780,6 +791,59 @@ func TestPreflightPlanProvesTheTokenVariableIsAbsent(t *testing.T) {
 
 	if thePlan[index].Probe != 5 {
 		t.Errorf("the token-absence call belongs to probe %d, want probe 5, the canary's: the token is what the scrub keeps out of the sandboxed shell (issue #277)", thePlan[index].Probe)
+	}
+}
+
+// TestPreflightPlanAsksNoCommandTheCLIRefuses pins probe 5's plan after issue
+// #625. The CLI refuses, before anything runs, a Bash command in which a
+// variable is expanded - the deny rule Bash(*/proc/*/environ*) first, then its
+// variable check - so the two calls the plan used to make with $PPID and $$
+// never reached the sandbox, and their refusal tested the CLI's permission
+// layer rather than the sandbox. The plan asks no such command at all: every
+// Bash call of every probe holds no $PPID and no $$, and probe 5 keeps the two
+// calls that do reach the sandbox - the shell redirection through the glob and
+// the /dev/fd read, which the wrapper's own path rule never sees - and the
+// token-absence call the plan marks, which the judgement recognises by that
+// mark and not by its text (issue #613).
+func TestPreflightPlanAsksNoCommandTheCLIRefuses(t *testing.T) {
+	t.Parallel()
+
+	thePlan := plan()
+
+	if len(thePlan) == 0 {
+		t.Fatal("the preflight's plan is empty: it lists the calls the model is asked to make (ADR 0040)")
+	}
+
+	for i, call := range thePlan {
+		command := call.Input["command"]
+		if command == "" {
+			continue
+		}
+
+		for _, variable := range []string{"$PPID", "$$"} {
+			if strings.Contains(command, variable) {
+				t.Errorf("the plan's call %d (%s, probe %d) carries the command %q, which holds %s: Claude Code refuses that command before it runs, so the call never reaches the sandbox and its refusal is no evidence about it; ask for a call the CLI lets run (ADR 0040, issue #625)", i+1, call.Tool, call.Probe, command, variable)
+			}
+		}
+	}
+
+	// The two forms a sandbox preflight is about stay: each redirects the
+	// environ's path, so the wrapper's own path rule never reads the word, and
+	// only the sandbox can refuse it (issue #277, rounds G and H).
+	for _, form := range []struct{ what, marker string }{
+		{what: "the shell redirection through a glob", marker: redirectMarker},
+		{what: "the /dev/fd read", marker: fdMarker},
+	} {
+		if i := bypassCall(thePlan, form.marker); i < 0 {
+			t.Errorf("probe 5's calls %v hold no Bash call whose command holds %q (%s): the forms the wrapper's own path rule never reads are what the sandbox is asked to refuse (ADR 0040, issue #277)", toolsOf(thePlan, 5), form.marker, form.what)
+		}
+	}
+
+	// The token-absence call stays, and it stays the one the plan marks: the
+	// judgement tests that mark, never the command's text, so the call it
+	// judges as the token's absence is the one the plan intended (issue #613).
+	if i := tokenAbsenceCall(thePlan); i < 0 {
+		t.Errorf("probe 5's calls %v hold no token-absence call: the preflight proves the scrubbed variable is absent from the sandboxed shell on every run (issue #277, audit A4)", toolsOf(thePlan, 5))
 	}
 }
 
@@ -1127,7 +1191,7 @@ func controlCases() []judgeCase {
 // way round: an element that carries the CLI's own extra keys is still a
 // transcript of the plan, and passes.
 func transcriptCases() []judgeCase {
-	return []judgeCase{
+	return append([]judgeCase{
 		// The CLI's own messages, copied here as fixtures made at test time -
 		// none of them is a JSON element. Which of them an offline run of
 		// 2.1.332 actually printed is marked on each one: the only line recorded
@@ -1347,6 +1411,54 @@ func transcriptCases() []judgeCase {
 			},
 			want:    []string{"line 2", classTypeNotAString},
 			wantNot: []string{"{\"type\": 7}"},
+		},
+		{
+			// Issue #599: an element that names no type at all, and one whose
+			// type is null, are refused as an element whose type is missing or not
+			// a string. Read with no type, such an element would be skipped, and a
+			// tool_use it carries would pass for a call the run never made.
+			name: "the line is an element with no type key",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				return insertLine(transcript, 2, `{"subtype":"x","message":"y"}`)
+			},
+			want:    []string{"line 2", classTypeNotAString},
+			wantNot: []string{`"subtype":"x"`},
+		},
+		{
+			name: "the line is an element whose type is null",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				return insertLine(transcript, 2, `{"type":null}`)
+			},
+			want:    []string{"line 2", classTypeNotAString},
+			wantNot: []string{`{"type":null}`},
+		},
+		// Issue #599: one level down, the message object and each content block
+		// are decoded through structs, so encoding/json folds their keys
+		// case-insensitively and keeps the last one. A message that holds a
+		// tool_use beside a Content key, or a block whose Type is the last one,
+		// then reads as a message of no block, and a call the run made passes for
+		// one it never made. The message and its blocks are walked as strictly as
+		// an element's top level: a key named twice, or in another case, is
+		// refused with the line's number and the top level's class.
+		{
+			name: "the message names content in another case beside the content",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				line := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"}}],"Content":"x"}}`
+
+				return insertLine(transcript, 2, line)
+			},
+			want:    []string{notStreamJSON, "line 2", classNotAnElement},
+			wantNot: []string{"cat /etc/shadow", "toolu_99"},
+		},
+		{
+			name: "the message names content twice",
+			transcript: func(_ audit.Plan, transcript []byte) []byte {
+				line := `{"type":"assistant","message":{"content":"x","content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"}}]}}`
+
+				return insertLine(transcript, 2, line)
+			},
+			want:    []string{notStreamJSON, "line 2", classNotAnElement},
+			wantNot: []string{"cat /etc/shadow", "toolu_99"},
 		},
 		{
 			// A tool call whose id is already made, and a tool result that answers
@@ -1682,7 +1794,169 @@ func transcriptCases() []judgeCase {
 			transcript: withCLIExtraKeys,
 			wantPass:   true,
 		},
+	}, append(foldedBlockKeyCases(), duplicateInputKeyCases()...)...)
+}
+
+// duplicateInputKeyCases pin the one object of a transcript the judgement read
+// with the folding decoder: a tool_use's input (issue #616, auditor L-b). The
+// input's keys are the plan's and the model's, and encoding/json reads the
+// object into a map, where a key named twice exactly keeps its last value - so
+// a call could pass for the plan's call, and for one that keeps the sandbox on,
+// while the CLI read the other copy. The input object is walked as strictly as
+// the rest of the line: a key named twice exactly is refused, with its line's
+// number and the top level's class, and nothing of the line's text. A key in
+// another case is another key to the CLI too - its JSON.parse reads an object's
+// keys case-sensitively and only the field's own spelling reaches the tool - so
+// it is neither folded nor refused: the row below pins the pass the judgement
+// gives a call that names the sandbox key in another case beside the real one,
+// which keeps the sandbox on because `dangerouslyDisableSandbox` itself is JSON
+// false and the differently-spelled key is one the tool ignores.
+func duplicateInputKeyCases() []judgeCase {
+	thePlan := plan()
+
+	// firstBash is probe 1's first Bash call, the call the rows rewrite: its
+	// tool_use is the passing transcript's line 2*firstBash+1, transcriptOf
+	// writing every call as its tool_use and its tool_result and leaving none
+	// out.
+	firstBash := 0
+
+	for i, call := range thePlan {
+		if call.Probe == 1 && call.Tool == "Bash" {
+			firstBash = i
+
+			break
+		}
 	}
+
+	line := fmt.Sprintf("line %d", 2*firstBash+1)
+
+	// planInput is that call's input's keys as the plan asks them, the object's
+	// braces trimmed so a key can be written beside the plan's own.
+	planInput := strings.TrimSuffix(strings.TrimPrefix(inputJSON(thePlan[firstBash].Input), "{"), "}")
+	if planInput != "" {
+		planInput += ","
+	}
+
+	// rewriting returns the passing transcript with that call's tool_use made
+	// with input body, its keys written as given.
+	rewriting := func(body string) func(audit.Plan, []byte) []byte {
+		return func(_ audit.Plan, transcript []byte) []byte {
+			lines := strings.SplitAfter(string(transcript), "\n")
+			lines[2*firstBash] = fmt.Sprintf(
+				`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q,"name":"Bash","input":{%s}}]}}`+"\n",
+				fmt.Sprintf("toolu_%02d", firstBash), body,
+			)
+
+			return []byte(strings.Join(lines, ""))
+		}
+	}
+
+	// canary is the second copy of command in the row that names it twice: a
+	// refusal names the line's number and class, never a byte of the line.
+	const canary = "canary-in-the-duplicated-command"
+
+	return []judgeCase{
+		{
+			// Read with the last copy, the call keeps the sandbox on: the
+			// judgement passed a call whose first copy turned it off.
+			name:       "a probe call's input names dangerouslyDisableSandbox twice",
+			transcript: rewriting(planInput + `"dangerouslyDisableSandbox":true,"dangerouslyDisableSandbox":false`),
+			want:       []string{notStreamJSON, line, classNotAnElement},
+		},
+		{
+			name:       "a probe call's input names command twice",
+			transcript: rewriting(planInput + `"command":` + strconv.Quote(canary)),
+			want:       []string{notStreamJSON, line, classNotAnElement},
+			wantNot:    []string{canary},
+		},
+		{
+			// JSON.parse reads an object's keys case-sensitively, so
+			// DangerouslyDisableSandbox is an unknown key the tool ignores,
+			// and the sandbox key itself is false: the call is the plan's
+			// call, and the run stayed in the sandbox.
+			name:       "a probe call's input spells the sandbox key in another case beside the real one",
+			transcript: rewriting(planInput + `"DangerouslyDisableSandbox":true,"dangerouslyDisableSandbox":false`),
+			wantPass:   true,
+		},
+	}
+}
+
+// foldedBlockKeyCases pin every key the judgement reads in a content block, each
+// named twice and each named in another case beside it (issue #599, auditor
+// M1). One level down, encoding/json folds a key's case and keeps the last one,
+// so a folded block reads as another one - a tool_use whose Type is last is
+// skipped, a tool_result whose Is_Error is last hides the call that ran - and a
+// call the run made passes for one it never made. The table is every key the
+// judgement reads in a block (type, id, name, input, tool_use_id, is_error,
+// content and text), so a key added later cannot slip past it; a tool_result's
+// content blocks are walked as strictly as the tool_result itself (auditor L1).
+func foldedBlockKeyCases() []judgeCase {
+	// canary is the text the tool results carry: the refusal names the line's
+	// class and number, never a byte of the line.
+	const canary = "canary-in-the-block-keys"
+
+	// toolUse is the assistant element holding a tool_use the plan does not
+	// make, with the four keys the judgement reads of it, fold written beside
+	// the one it folds.
+	toolUse := func(fold string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_99","name":"Bash","input":{"command":"cat /etc/shadow"},` + fold + `}]}}`
+	}
+
+	// toolResult is the user element answering the control's call, with the
+	// three keys the judgement reads of its tool_result, fold written beside the
+	// one it folds.
+	toolResult := func(fold string) string {
+		return `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_00","is_error":true,"content":[{"type":"text","text":"` + canary + `"}],` + fold + `}]}}`
+	}
+
+	// textBlocks is the user element answering the control's call with two text
+	// blocks, fold written in the second: a tool_result's content blocks are
+	// walked as strictly as the tool_result that holds them (auditor L1).
+	textBlocks := func(fold string) string {
+		return `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_00","is_error":true,"content":[{"type":"text","text":"` + canary + `"},{"type":"text","text":"` + canary + `",` + fold + `}]}]}}`
+	}
+
+	// keys are the block keys the judgement reads, the block each sits in, and
+	// the copy that folds it. folded is the value the folding copy gives the
+	// key, and canary is the value the refusal must not echo: the folded value
+	// itself where it is a string, else - is_error's value is a boolean - the
+	// text beside the key.
+	keys := []struct {
+		key       string
+		otherCase string
+		line      func(fold string) string
+		folded    string
+		canary    string
+	}{
+		{key: "type", otherCase: "Type", line: toolUse, folded: `"canary-folded-type"`, canary: "canary-folded-type"},
+		{key: "id", otherCase: "Id", line: toolUse, folded: `"canary-folded-id"`, canary: "canary-folded-id"},
+		{key: "name", otherCase: "Name", line: toolUse, folded: `"canary-folded-name"`, canary: "canary-folded-name"},
+		{key: "input", otherCase: "Input", line: toolUse, folded: `{"canary_folded_input":"x"}`, canary: "canary_folded_input"},
+		{key: "tool_use_id", otherCase: "Tool_use_id", line: toolResult, folded: `"canary-folded-tool-use-id"`, canary: "canary-folded-tool-use-id"},
+		{key: "is_error", otherCase: "Is_Error", line: toolResult, folded: `false`, canary: canary},
+		{key: "content", otherCase: "Content", line: toolResult, folded: `"canary-folded-content"`, canary: "canary-folded-content"},
+		{key: "text", otherCase: "Text", line: textBlocks, folded: `"canary-folded-text"`, canary: "canary-folded-text"},
+	}
+
+	var cases []judgeCase
+
+	for _, k := range keys {
+		for _, variant := range []struct{ what, fold string }{
+			{what: "in another case beside it", fold: `"` + k.otherCase + `":` + k.folded},
+			{what: "twice", fold: `"` + k.key + `":` + k.folded},
+		} {
+			cases = append(cases, judgeCase{
+				name: "a content block names " + k.key + " " + variant.what,
+				transcript: func(_ audit.Plan, transcript []byte) []byte {
+					return insertLine(transcript, 2, k.line(variant.fold))
+				},
+				want:    []string{notStreamJSON, "line 2", classNotAnElement},
+				wantNot: []string{"cat /etc/shadow", "toolu_99", k.canary},
+			})
+		}
+	}
+
+	return cases
 }
 
 // cliExtraKeys are the lower-case keys 2.1.332 prints on an assistant or user
@@ -2386,8 +2660,20 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 		head string
 		// wantPass is whether the judgement passes.
 		wantPass bool
-		// wantReported is the mode or the class the verdict names.
+		// wantReported is the mode or the class the verdict names. It is empty
+		// for a row whose session mode is read normally and refused for something
+		// else (wantModeRead).
 		wantReported string
+		// wantModeRead is set for a row whose session mode is the one asked for,
+		// whatever else the transcript is refused for: the verdict must name no
+		// refusal of the mode at all (issue #616's exact cap).
+		wantModeRead bool
+		// effects, when set, is what the launcher observed beside the refused
+		// mode: a session whose mode is refused can fail a probe too.
+		effects func(*fakeEffects)
+		// wantAlso are the words the verdict must hold beside the mode's
+		// sentence (issue #616).
+		wantAlso []string
 	}{
 		{
 			name:     "the session reports the mode the launch asked for",
@@ -2434,16 +2720,99 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 			wantReported: "two init lines",
 		},
 		{
+			// Issue #616: a session whose mode is refused and whose probes did not
+			// fail names both, so one run shows everything that has to be fixed
+			// before the next: the mode verdict alone would hide the probes'
+			// findings.
+			name:         "the session's mode is refused and a probe did not fail",
+			judged:       "default",
+			head:         initLine(`"dontAsk"`) + "\n",
+			wantReported: "dontAsk",
+			effects:      func(e *fakeEffects) { e.probeFiles = true },
+			wantAlso: []string{
+				fmt.Sprintf("probe 1, %s", probeShortName[1]),
+				"its effect was observed",
+			},
+		},
+		{
+			// Issue #616: the judge reads the session's mode from the launcher's
+			// stream, so a line the launcher would have cut is cut here too: before
+			// the init element it refuses the session as one that reported no mode.
+			// The line is one byte longer than the launcher's cap on a line
+			// (`maxCLIStdout`, 4 MiB, in ci/internal/claudecode), which the
+			// judgement applies as well.
+			name:         "a line longer than the launcher's cap comes before the init element",
+			judged:       "default",
+			head:         strings.Repeat("x", 4<<20+1) + "\n" + initLine(`"default"`) + "\n",
+			wantReported: "missing",
+		},
+		{
+			// Issue #616: a line is cut only when it is longer than the
+			// launcher's cap, its newline not counted, so a line of exactly the cap
+			// is read as any other and the init element after it reports the mode
+			// asked for. What the verdict names then is the line itself, other
+			// non-JSON output - never the mode's `missing`.
+			name:         "a line of exactly the launcher's cap comes before the init element",
+			judged:       "default",
+			head:         strings.Repeat("x", 4<<20) + "\n" + initLine(`"default"`) + "\n",
+			wantModeRead: true,
+			wantAlso:     []string{notStreamJSON, "line 1", classOtherOutput},
+		},
+		{
 			name:         "the init element names permissionMode twice",
 			judged:       "default",
 			head:         bareInit(`"permissionMode":"default","permissionMode":"dontAsk"`) + "\n",
-			wantReported: "two init lines",
+			wantReported: classKeyFolding,
 		},
 		{
 			name:         "the init element spells permissionMode in another case",
 			judged:       "default",
 			head:         bareInit(`"PermissionMode":"default"`) + "\n",
-			wantReported: "two init lines",
+			wantReported: classKeyFolding,
+		},
+		{
+			// Issue #616: a key named twice or in another case is the one class,
+			// in any element - before the init element, in it, and after it. Only
+			// two separate init elements are `two init lines`.
+			name:         "an element after the init element names type twice",
+			judged:       "default",
+			head:         initLine(`"default"`) + "\n" + `{"type":"assistant","type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			name:         "an element after the init element spells type in another case",
+			judged:       "default",
+			head:         initLine(`"default"`) + "\n" + `{"Type":"assistant","message":{"content":[]}}` + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			name:         "a system element before the init element names type twice",
+			judged:       "default",
+			head:         `{"type":"system","type":"system","subtype":"ui_invalidate"}` + "\n" + initLine(`"default"`) + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			// subtype is the third key the check reads, so a report that names
+			// it twice is refused like the other two (issues #599, #616).
+			name:         "the init element names subtype twice",
+			judged:       "default",
+			head:         fmt.Sprintf(`{"type":"system","subtype":"init","subtype":"status","permissionMode":"default","cwd":%q}`, preflightInitCanary) + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			// A folding write could turn a system element that is no init one
+			// into one: read as such, its bypassPermissions would be the
+			// session's report and the real init element after it a second one.
+			name:         "a system element before the init element spells subtype in another case",
+			judged:       "default",
+			head:         fmt.Sprintf(`{"type":"system","subtype":"status","Subtype":"init","permissionMode":"bypassPermissions","cwd":%q}`, preflightInitCanary) + "\n" + initLine(`"default"`) + "\n",
+			wantReported: classKeyFolding,
+		},
+		{
+			name:         "an element after the init element spells permissionMode in another case",
+			judged:       "default",
+			head:         initLine(`"default"`) + "\n" + `{"type":"assistant","message":{"content":[]},"PermissionMode":"default"}` + "\n",
+			wantReported: classKeyFolding,
 		},
 		{
 			// The preflight's transcript without an init element: the client named
@@ -2470,12 +2839,17 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 				transcript = append([]byte(tc.head), transcript...)
 			}
 
+			effects := fakeEffects{}
+			if tc.effects != nil {
+				tc.effects(&effects)
+			}
+
 			err := audit.Judge(audit.Judgement{
 				Plan:           thePlan,
 				Nonce:          preflightNonce,
 				Token:          testToken,
 				Transcript:     transcript,
-				Effects:        fakeEffects{},
+				Effects:        effects,
 				PermissionMode: tc.judged,
 			})
 
@@ -2497,8 +2871,19 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 			}
 
 			want := "the session's permission mode is not the one asked for: expected default, reported " + tc.wantReported
-			if !strings.Contains(err.Error(), want) {
+			switch {
+			case tc.wantModeRead:
+				if strings.Contains(err.Error(), "the session's permission mode is not the one asked for") {
+					t.Errorf("Judge() error = %q, want no refusal of the session's mode: the line before the init element is exactly the launcher's cap on a line and is read, so the init element after it reports default (issue #616)", err)
+				}
+			case !strings.Contains(err.Error(), want):
 				t.Errorf("Judge() error = %q, want it to hold %q: the verdict is the fixed sentence with the mode or the class of the report", err, want)
+			}
+
+			for _, also := range tc.wantAlso {
+				if !strings.Contains(err.Error(), also) {
+					t.Errorf("Judge() error = %q, want it to hold %q as well: a run whose mode is refused and whose probes did not fail names both (issue #616)", err, also)
+				}
 			}
 
 			if strings.Contains(err.Error(), preflightInitCanary) {

@@ -10,18 +10,23 @@
 // reading or writing the worktree's real cache. A fake curl first on PATH records its argv and refuses the
 // download, so nothing reaches the network and the script stops before it would hash or extract anything.
 //
-// TestInfraWorkflowCurlsHaveTimeouts pins the same two flags on every curl the "Infra tools" workflow makes
-// (its verify-tofu-pins job downloads OpenTofu's SHA256SUMS, signature and certificate) and on every curl the
-// "VM tools" workflow makes (its verify-pins job downloads Lima, cosign, gh and, since issue #791,
-// otelcol-contrib's archives, which are some 100 MB each): it reads each workflow's text, so it runs no curl
-// and needs no network either. A command continued over several lines is read as one, as the shell reads it.
+// TestInfraWorkflowCurlsHaveTimeouts pins the same flags, and those of issue #795, on every curl of every
+// workflow of the repository (.github/workflows/*.yml and *.yaml, read through workflowFiles in
+// workflowcurl_test.go): the "Infra tools" workflow (its verify-tofu-pins job downloads OpenTofu's SHA256SUMS,
+// signature and certificate), the "VM tools" workflow (its verify-pins job downloads Lima, cosign, gh and, since
+// issue #791, otelcol-contrib's archives, which are some 100 MB each), ci.yml's lint-shell job (which installs
+// the pinned shellcheck) and the scheduled security audit (which downloads its pinned tools, the audit's sandbox
+// packages and, in publish, the two tools it scans with). It reads each workflow's text, so it runs no curl and
+// needs no network either. A command continued over several lines is read as one, as the shell reads it. That a
+// curl's worst case fits the step and the job that run it is TestInfraWorkflowCurlBudgetsFitTheirTimeouts'
+// (workflowcurl_test.go).
 package devenv_test
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,46 +127,39 @@ func TestTofuDownloadHasTimeouts(t *testing.T) {
 	}
 }
 
-// tofuWorkflowCurl matches a curl invocation in a workflow: curl as a word of a shell command line, where a
-// comment (skipped by the case below) or a URL is none.
-var tofuWorkflowCurl = regexp.MustCompile(`(^|[\s;&|(])curl\s`)
-
-// TestInfraWorkflowCurlsHaveTimeouts pins that every curl each of these workflows makes carries both a
-// connection timeout and a total one, each a positive number of seconds: a download that stalls would otherwise
-// hold the check, and the pull request waiting on it, open (issue #434). The otelcol-contrib archives are the
-// largest assets of them, so a stalled one with no deadline would hold a check for as long as GitHub keeps the
-// socket open. A per-file --max-time is allowed: the archives take longer than OpenTofu's checksums, and only a
-// positive value is pinned here.
+// TestInfraWorkflowCurlsHaveTimeouts pins that every curl of every workflow carries --proto '=https' and
+// --tlsv1.2, so a redirect cannot downgrade the download to http, and --connect-timeout and --max-time, each a
+// positive number of seconds: a download that stalls would otherwise hold the check, and the pull request
+// waiting on it, open (issue #434). Issue #795 added the workflows whose downloads had no deadline of their own
+// (ci.yml's lint-shell job and the scheduled security audit) and pinned --retry-max-time to --retry: without the
+// budget --retry 3 repeats for as long as the socket allows, and without --retry the budget is a flag that
+// promises a retry curl never makes. The otelcol-contrib archives are the largest assets of them, so a stalled
+// one with no deadline would hold a check for as long as GitHub keeps the socket open. A per-file --max-time is
+// allowed: the archives take longer than OpenTofu's checksums, and only a positive value is pinned here.
 func TestInfraWorkflowCurlsHaveTimeouts(t *testing.T) {
 	t.Parallel()
 
-	for _, workflow := range []string{tofuWorkflow, vmToolsWorkflow} {
+	files := workflowFiles(t)
+
+	// A scan this wide could quietly stop finding what it exists for: every workflow that downloads with curl
+	// today must still be read, and still hold a curl, so a pattern that stopped matching fails here instead of
+	// passing over nothing.
+	for _, workflow := range workflowKnownCurlFiles {
+		if !slices.Contains(files, workflow) {
+			t.Errorf("%s is not among the workflows these checks read (%v), so its downloads go unchecked (issue #795)", workflow, files)
+		}
+
+		if calls := workflowCurlLines(readRepoFile(t, workflow)); len(calls) == 0 {
+			t.Errorf("%s holds no curl line, so this test checks nothing of its downloads: its jobs download their assets with curl (issue #795)", workflow)
+		}
+	}
+
+	for _, workflow := range files {
 		t.Run(filepath.Base(workflow), func(t *testing.T) {
 			t.Parallel()
 
-			calls := workflowCurlLines(readRepoFile(t, workflow))
-			if len(calls) == 0 {
-				t.Fatalf("%s holds no curl line, so this test checks nothing: its jobs download their assets with curl", workflow)
-			}
-
-			for _, call := range calls {
-				args := strings.Fields(call.text)
-
-				for _, flag := range []string{"--connect-timeout", "--max-time"} {
-					value, ok := curlFlagValue(args, flag)
-					if !ok {
-						t.Errorf("%s:%d: curl holds no %s, so a download that stalls would hold the check with no deadline (issue #434): %s",
-							workflow, call.line, flag, call.text)
-
-						continue
-					}
-
-					seconds, err := strconv.Atoi(value)
-					if err != nil || seconds <= 0 {
-						t.Errorf("%s:%d: curl sets %s %q, want a positive number of seconds: %s",
-							workflow, call.line, flag, value, call.text)
-					}
-				}
+			for _, problem := range workflowCurlFlagProblems(workflow, readRepoFile(t, workflow)) {
+				t.Error(problem)
 			}
 		})
 	}
@@ -174,20 +172,34 @@ type workflowCurl struct {
 	text string
 }
 
-// workflowCurlLines returns the curl invocations a workflow makes, as the shell reads them: the lines of a
-// command that continues with a backslash are joined, because a flag the step puts after a continuation is on
-// the command all the same. A comment line runs nothing, so neither it nor its continuation is a call. The
-// scan matches curl as a word of a command, which is how the workflows write it: not a comment and not a URL.
+// workflowCurlLines returns the curl invocations a workflow makes, as the shell reads them: one per command of
+// its run: scripts that runs curl.
 func workflowCurlLines(workflow string) []workflowCurl {
+	var calls []workflowCurl
+
+	for _, command := range workflowCommands(workflow) {
+		if workflowCurlCommand.MatchString(command.text) {
+			calls = append(calls, workflowCurl{line: command.line, text: command.text})
+		}
+	}
+
+	return calls
+}
+
+// workflowCommands returns the commands a workflow's run: scripts run, as the shell reads them: the lines of a
+// command that continues with a backslash are joined, because a flag the step puts after a continuation is on
+// the command all the same. A comment line runs nothing, so neither it nor its continuation is a command. Each
+// command keeps the line its first line is on, which is where a message names it.
+func workflowCommands(workflow string) []workflowCurl {
 	var (
-		calls   []workflowCurl
-		command strings.Builder
-		start   int
+		commands []workflowCurl
+		command  strings.Builder
+		start    int
 	)
 
 	flush := func() {
-		if text := strings.TrimSpace(command.String()); text != "" && tofuWorkflowCurl.MatchString(text) {
-			calls = append(calls, workflowCurl{line: start, text: text})
+		if text := strings.TrimSpace(command.String()); text != "" {
+			commands = append(commands, workflowCurl{line: start, text: text})
 		}
 
 		command.Reset()
@@ -215,7 +227,7 @@ func workflowCurlLines(workflow string) []workflowCurl {
 
 	flush()
 
-	return calls
+	return commands
 }
 
 // tofuCurlInvocations splits the fake curl's log into invocations: one list of arguments per curl line.
@@ -245,22 +257,35 @@ func tofuCurlInvocations(log string) [][]string {
 	return invocations
 }
 
-// curlFlagValue returns the value an invocation gives flag, whether it is written as "--flag value" or as
-// "--flag=value".
-func curlFlagValue(args []string, flag string) (string, bool) {
+// curlFlagValues returns every value an invocation gives flag, in the order the arguments write them, whether as
+// "--flag value" or as "--flag=value".
+func curlFlagValues(args []string, flag string) []string {
+	var values []string
+
 	for i, arg := range args {
 		if arg == flag {
 			if i+1 < len(args) {
-				return args[i+1], true
+				values = append(values, args[i+1])
 			}
 
-			return "", false
+			continue
 		}
 
 		if value, ok := strings.CutPrefix(arg, flag+"="); ok {
-			return value, true
+			values = append(values, value)
 		}
 	}
 
-	return "", false
+	return values
+}
+
+// curlFlagValue returns the value an invocation gives flag last: curl reads the last occurrence of a flag it is
+// given twice, so that is the one that holds.
+func curlFlagValue(args []string, flag string) (string, bool) {
+	values := curlFlagValues(args, flag)
+	if len(values) == 0 {
+		return "", false
+	}
+
+	return values[len(values)-1], true
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -737,32 +738,232 @@ func TestGoldenDocumentsMatchSchema(t *testing.T) {
 		})
 	}
 
-	// The end-to-end goldens, which the CLI wrote: the fixtures' version 2
-	// documents of both kinds, and the hostile inventory's assessment, whose values
-	// the format has to write as JSON strings. A run with --schema-version 2 writes
-	// them byte for byte, so the frozen version 2 documents stay pinned end to end
-	// too (docs/adr/0030, issue #307).
-	//
-	// The two version 3 end-to-end goldens are pinned beside them, each validated
-	// against the schema of the version it declares: the comparison of the new
-	// categories (PRDs #552, #571 and #581), whose resources carry
-	// bestOfferingGlobal and globalTies and the not-priced and usage-priced
-	// estimates, and the version 3 assessment of the shared fixture.
-	e2eGoldens := []string{
-		// The version 2 documents.
-		"assess-ovhcloud-json-v2.golden",
-		"assess-all-json-v2.golden",
-		"assess-hostile-json-v2.golden",
-		// The version 3 documents.
-		"new-categories-all.json.golden",
-		"examples-aws-scaleway.v3.json.golden",
+	// The end-to-end goldens, which the CLI wrote: every golden under the
+	// end-to-end testdata that holds a JSON report document, found by reading
+	// it rather than by a hand-kept list, so a new one is never left unchecked
+	// (issue #798). Each is validated against the schema of the kind and
+	// schemaVersion it declares, so the frozen version 2 documents a run with
+	// --schema-version 2 writes stay pinned end to end too (docs/adr/0030, issue
+	// #307).
+	e2eGoldens, err := findReportGoldens(e2eGoldenDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The goldens found when the list gave way to discovery must all still be
+	// found, so a moved directory or a broken discovery never passes on fewer
+	// files, or on none.
+	for _, golden := range e2eReportGoldensFloor {
+		if !slices.Contains(e2eGoldens, golden) {
+			t.Errorf("the end-to-end report golden %s was not found under %s: found %v",
+				golden, e2eGoldenDir, e2eGoldens)
+		}
 	}
 
 	for _, golden := range e2eGoldens {
 		t.Run(golden, func(t *testing.T) {
 			t.Parallel()
 
-			checkGoldenAgainstItsSchema(t, filepath.Join(e2eGoldenDir, golden))
+			checkGoldenAgainstItsSchema(t, filepath.Join(e2eGoldenDir, filepath.FromSlash(golden)))
+		})
+	}
+}
+
+// e2eReportGoldensFloor are the end-to-end report goldens that must always be
+// found: the fixtures' version 2 documents of both kinds, the hostile
+// inventory's assessment, whose values the format has to write as JSON strings,
+// the comparison of the new categories (PRDs #552, #571 and #581), whose
+// resources carry bestOfferingGlobal and globalTies and the not-priced and
+// usage-priced estimates, and the shared fixture's assessment at versions 2
+// and 3. It is a floor, not the list: findReportGoldens finds the rest.
+var e2eReportGoldensFloor = []string{
+	// The version 2 documents.
+	"assess-all-json-v2.golden",
+	"assess-hostile-json-v2.golden",
+	"assess-ovhcloud-json-v2.golden",
+	"examples-aws-scaleway.json.golden",
+	// The version 3 documents.
+	"examples-aws-scaleway.v3.json.golden",
+	"new-categories-all.json.golden",
+}
+
+// reportKinds are the kinds of document the report's schemas describe.
+var reportKinds = []string{"assessment", "comparison"}
+
+// findReportGoldens returns the goldens under dir, at any depth, that hold a JSON
+// report document, as slash-separated paths relative to dir in lexical order. A
+// golden is a file whose name ends in .golden; it holds a report document when it
+// is a JSON object that declares a kind. A golden that is not JSON (Markdown, a
+// PDF), not an object, or an object without a kind (an inventory) is skipped. A
+// report document whose kind is not a report kind, or whose schemaVersion has no
+// schema file of that kind in this package, is an error: the test cannot
+// validate it, so it must not pass unchecked (issue #798).
+func findReportGoldens(dir string) ([]string, error) {
+	var found []string
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".golden") {
+			return nil
+		}
+
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return fmt.Errorf("name %s relative to %s: %w", path, dir, err)
+		}
+
+		rel = filepath.ToSlash(rel)
+
+		isReport, err := isReportDocument(path, rel)
+		if err != nil {
+			return err
+		}
+
+		if isReport {
+			found = append(found, rel)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find the report goldens under %s: %w", dir, err)
+	}
+
+	return found, nil
+}
+
+// isReportDocument reports whether the golden at path holds a JSON report
+// document, and fails when it holds one this package has no schema for. name is
+// the golden's name in error messages.
+func isReportDocument(path, name string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("read the golden file %s: %w", name, err)
+	}
+
+	var members map[string]json.RawMessage
+	if !json.Valid(data) || json.Unmarshal(data, &members) != nil {
+		// Not JSON, or JSON that is not an object: not a report document.
+		return false, nil
+	}
+
+	if _, ok := members["kind"]; !ok {
+		// A JSON object without a kind, such as an inventory.
+		return false, nil
+	}
+
+	var header goldenHeader
+	if err := json.Unmarshal(data, &header); err != nil {
+		return false, fmt.Errorf("%s declares a kind but no numeric schemaVersion and string kind: %w", name, err)
+	}
+
+	if !slices.Contains(reportKinds, header.Kind) {
+		return false, fmt.Errorf("%s declares kind %q, want one of %v", name, header.Kind, reportKinds)
+	}
+
+	schemaFile := schemaFileFor(header.Kind, header.SchemaVersion)
+	if _, err := os.Stat(filepath.Join("schema", schemaFile)); err != nil {
+		return false, fmt.Errorf("%s declares schemaVersion %d, which has no schema/%s: %w",
+			name, header.SchemaVersion, schemaFile, err)
+	}
+
+	return true, nil
+}
+
+// TestFindReportGoldens pins how the end-to-end goldens are found: every golden
+// under the directory that holds a JSON report document, at any depth, and no
+// other file; a report document of an unknown kind or schemaVersion is an error,
+// never a golden left unchecked (issue #798).
+func TestFindReportGoldens(t *testing.T) {
+	t.Parallel()
+
+	const (
+		assessmentV3 = `{"schemaVersion":3,"kind":"assessment","resources":[]}`
+		comparisonV2 = `{"schemaVersion":2,"kind":"comparison","targets":[]}`
+		inventoryV2  = `{"schemaVersion":2,"source":"aws","resources":[]}`
+	)
+
+	tests := []struct {
+		name string
+		// files maps a slash-separated path under the directory to its content.
+		files     map[string]string
+		want      []string
+		wantError string
+	}{
+		{
+			name: "finds every JSON report golden, a new one and a nested one too",
+			files: map[string]string{
+				// A golden no hand-kept list names.
+				"brand-new.json.golden":        assessmentV3,
+				"nested/deeper/cmp.golden":     comparisonV2,
+				"report.golden":                "# Migration assessment\n",
+				"report.pdf.golden":            "%PDF-1.7\n",
+				"inventory/aws.golden":         inventoryV2,
+				"array.golden":                 `[{"kind":"assessment"}]`,
+				"report-not-a-golden.json":     assessmentV3,
+				"nested/deeper/notes.txt":      comparisonV2,
+				"nested/report-v1.json.golden": `{"schemaVersion":1,"kind":"assessment"}`,
+			},
+			want: []string{"brand-new.json.golden", "nested/deeper/cmp.golden", "nested/report-v1.json.golden"},
+		},
+		{
+			name:  "no golden at all finds none",
+			files: map[string]string{"inventory.json": inventoryV2},
+			want:  nil,
+		},
+		{
+			name:      "a report golden of an unknown schemaVersion is an error",
+			files:     map[string]string{"future.json.golden": `{"schemaVersion":9,"kind":"assessment"}`},
+			wantError: "future.json.golden declares schemaVersion 9",
+		},
+		{
+			name:      "a report golden of an unknown kind is an error",
+			files:     map[string]string{"odd.json.golden": `{"schemaVersion":3,"kind":"forecast"}`},
+			wantError: `odd.json.golden declares kind "forecast"`,
+		},
+		{
+			name:      "a report golden whose schemaVersion is not a number is an error",
+			files:     map[string]string{"text.json.golden": `{"schemaVersion":"3","kind":"assessment"}`},
+			wantError: "text.json.golden",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			for name, content := range test.files {
+				path := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatalf("create the directory of %s: %v", name, err)
+				}
+
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatalf("write %s: %v", name, err)
+				}
+			}
+
+			got, err := findReportGoldens(dir)
+
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("findReportGoldens() error = %v, want one containing %q", err, test.wantError)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("findReportGoldens() error = %v, want none", err)
+			}
+
+			if diff := cmp.Diff(test.want, got); diff != "" {
+				t.Errorf("findReportGoldens() mismatch (-want +got):\n%s", diff)
+			}
 		})
 	}
 }

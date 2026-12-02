@@ -27,10 +27,21 @@
 // with [lock-hashes], equal and reordered ones pass, and a missing argument or
 // file is a usage error. TestTofuDownloadHasTimeouts (tofudownload_test.go,
 // issue #434) runs dev/tofu.sh in a temporary tree with a fake curl first on
-// PATH and requires --connect-timeout and --max-time on every download, and
-// TestInfraWorkflowCurlsHaveTimeouts requires both on every curl of the "Infra
-// tools" and "VM tools" workflows. Both read and write temporary files only:
-// no tofu, no network. TestVMToolsWorkflowChecksTheOtelcolPins and
+// PATH and requires --connect-timeout and --max-time on every download; it
+// writes temporary files only: no tofu, no network.
+// TestInfraWorkflowCurlsHaveTimeouts (workflowcurl_test.go, issue #795) globs
+// every workflow under .github/workflows and requires --proto '=https',
+// --tlsv1.2, a positive --connect-timeout and --max-time on each curl, no flag
+// given twice, and --retry-max-time exactly when the curl retries (--retry):
+// without --retry the budget is inert and would only mislead.
+// TestInfraWorkflowCurlBudgetsFitTheirTimeouts adds up each curl's worst case,
+// --max-time alone, plus --retry-max-time when it retries, times the passes of
+// each shell loop it runs in (declared in the test per loop line, nested
+// loops multiplied, an undeclared loop reported); in a step that runs a curl, the step's GNU timeout commands
+// count too. Each step's and each job's sum must stay strictly below its
+// timeout-minutes (GitHub's 360 for a job that names none). The workflow tests
+// read the workflows' text and write nothing: no network.
+// TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
 // read the "VM tools" workflow's verify-pins job and pin that it downloads each
 // otelcol-contrib archive of the pinned release (never its .sha256 file),
@@ -56,7 +67,16 @@
 // one URI or several on a URIs line, the security stanzas it leaves alone
 // unless the security mirror is set, the country mirrors it leaves alone, each
 // set mirror that finds no URI of its own as a failure, the default mirrors as
-// no change, and a second run.
+// no change, and a second run. For issue #794 they also pin the drop-in's
+// budget - its timeout and retries keep a stalled or dead mirror's index fetch
+// inside Lima's boot limit, as measured against apt 3.2 - and that the
+// provisioning's apt-get update carries --error-on=any.
+//
+// The fd tests (limafd_test.go, issue #800) pin that the system step's apt
+// package list installs fd-find and that a system step links /usr/local/bin/fd
+// to /usr/bin/fdfind after that install, and that a user step force-removes
+// pi's own ~/.pi/agent/bin/fd and rg at every boot, so pi finds apt's binaries
+// on the PATH and never downloads or keeps its own.
 //
 // TestLimaProbeNeverRunsTheGHWrapper (limaprobe_test.go, issue #479) reads the
 // template's readiness probe and pins that no command of it runs the gh

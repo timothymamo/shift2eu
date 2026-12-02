@@ -16,6 +16,13 @@
 //     alone must still not take the security updates with it. It is read as PARAM_ubuntuSecurityMirror by the same
 //     step, and make vm-up passes it to limactl from UBUNTU_SECURITY_MIRROR, validated as UBUNTU_MIRROR is. With
 //     both params at their defaults neither URI moves.
+//   - the drop-in's values are the ones issue #794 measured on Ubuntu 26.04's apt 3.2 - the release Lima's floating
+//     `_images/ubuntu-lts` base (dev/lima.yaml:14) gave at that measurement, so a bump of that base means measuring
+//     them again - a 15-second transfer time-out for http and https and 2 retries. `apt-get update`'s index fetch is
+//     then bounded by about 4.5 minutes in the worst case, inside half of Lima's 600-second boot limit; the
+//     install's .deb downloads are not bounded by these values, which is a follow-up, and the step's `apt-get
+//     update` carries `--error-on=any`, so an index it could not fetch fails the step with apt's own error instead
+//     of leaving the VM up without, say, the security index.
 //
 // The rewrite's behaviour is pinned by running the step in limaaptstep_test.go, which needs the step to prefix the
 // files it writes with SHIFT2EU_APT_ROOT, as the swap step of issue #294 does with SHIFT2EU_SWAP_ROOT: this file
@@ -28,6 +35,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -64,6 +72,39 @@ const (
 	// a name of this project's own (dev/lima.yaml's sysctl drop-in is 99-shift2eu-swap.conf, which sysctl orders
 	// by prefix; apt has no such convention, so this is the whole name).
 	aptTimeoutsDropin = "/etc/apt/apt.conf.d/80shift2eu-timeouts"
+	// aptTimeoutSeconds is the transfer time-out the drop-in sets for http and https alike, in seconds (issue
+	// #794): apt's time-out is an inactivity one, so a mirror that keeps moving never trips it however long a
+	// transfer takes, and 15 seconds is what keeps a host that stops - or never answers - inside aptBudgetSeconds.
+	aptTimeoutSeconds = 15
+	// aptRetries is the retry count the drop-in sets (issue #794): the back-off B below is a sum of min(2^i, 30)
+	// seconds over the retries, so 2 retries cost 3 seconds and issue #498's 5 cost 31.
+	aptRetries = 2
+	// aptBudgetSeconds is what a failed mirror's index fetch - the `apt-get update` of issue #794, not the install's
+	// .deb downloads - may cost provisioning before the VM is expected to be up: half of Lima's 600-second boot limit
+	// (issue #794), leaving the other half for everything else that boot does. Past it, make vm-create fails with
+	// Lima's generic probe timeout and nothing says which mirror failed or why.
+	aptBudgetSeconds = 300
+	// aptTimeoutFloorSeconds is the shortest transfer time-out the drop-in may set (issue #794): a slow but moving
+	// mirror never trips an inactivity time-out by itself, so a time-out this short breaks one on a stall that
+	// would have recovered, and the budget is not to be met by lowering it.
+	aptTimeoutFloorSeconds = 10
+	// aptDeadHostAddresses is how many addresses the measured dead host resolved to (issue #794): apt dials them
+	// 250 ms apart and waits the time-out once, so every address beyond the first costs another 250 ms.
+	aptDeadHostAddresses = 11
+	// aptArchiveIndexFiles is how many index files the archive host carries in `apt-get update` (issue #794): the
+	// release, -updates and -backports InRelease files, which a stalled host pays one after another.
+	aptArchiveIndexFiles = 3
+	// aptSecurityIndexFiles is how many index files the security host carries in `apt-get update` (issue #794).
+	aptSecurityIndexFiles = 1
+	// aptUpdateErrorOnAny is the flag that makes `apt-get update` fail when any index does (issue #794): without
+	// it apt exits 0 on an index it could not fetch, with one W: line and nothing else.
+	aptUpdateErrorOnAny = "--error-on=any"
+	// aptDialSpacing is how far apart apt dials the addresses of one host before it waits the time-out, as
+	// measured against apt 3.2 (issue #794).
+	aptDialSpacing = 250 * time.Millisecond
+	// aptRetryBackoffCap is the wait apt's retry back-off stops growing at: retry i waits min(2^i, 30) seconds
+	// (issue #794, measured against apt 3.2), so the exponential part ends after the fifth retry.
+	aptRetryBackoffCap = 30 * time.Second
 )
 
 // aptAcquireOptions are the options the drop-in must set: a transfer timeout for each protocol apt fetches over,
@@ -198,6 +239,40 @@ func aptGetCalls(scripts []provisionScript) []provisionLine {
 	}
 
 	return calls
+}
+
+// aptGetUpdates returns every `apt-get update` command of the provisioning, in the order Lima runs them, with the
+// line it is on: the calls whose subcommand is update, whatever flags follow it or precede it. A call that
+// installs or removes a package is none, and neither is one whose words this reader cannot see.
+func aptGetUpdates(scripts []provisionScript) []provisionLine {
+	var updates []provisionLine
+
+	for _, call := range aptGetCalls(scripts) {
+		if aptGetSubcommand(aptGetCall(call.text)) == "update" {
+			updates = append(updates, call)
+		}
+	}
+
+	return updates
+}
+
+// aptGetSubcommand returns the subcommand of an apt-get command - the first word after apt-get that is no option
+// and no redirection, so `apt-get -y update` is an update too - and the empty string for a command whose words this
+// reader cannot see.
+func aptGetSubcommand(words []string) string {
+	if len(words) < 2 {
+		return ""
+	}
+
+	for _, word := range words[1:] {
+		if strings.HasPrefix(word, "-") || strings.ContainsAny(word, "<>") {
+			continue
+		}
+
+		return word
+	}
+
+	return ""
 }
 
 // firstLine returns the place of the first line of the provisioning, in the order Lima runs them, whose text
@@ -525,10 +600,10 @@ func TestLimaProvisioningRunsAPTWithTimeoutsAndRetries(t *testing.T) {
 			t.Fatalf("%s never names %s, so there is no drop-in whose options this pins (issue #498)", limaTemplateRepoPath, aptTimeoutsDropin)
 		}
 
-		text := scripts[dropinStep].text()
+		statement := aptDropinStatementOrFail(t, scripts[dropinStep].text())
 
 		for _, name := range aptAcquireOptions {
-			match := aptAcquireOption(name).FindStringSubmatch(text)
+			match := aptAcquireOption(name).FindStringSubmatch(statement)
 			if match == nil {
 				t.Errorf("%s's drop-in %s names no Acquire::%s: apt then waits on a mirror that trickles or stops for ever, and provisioning hangs until Lima's probe times out (issue #498)",
 					limaTemplateRepoPath, aptTimeoutsDropin, name)
@@ -538,7 +613,7 @@ func TestLimaProvisioningRunsAPTWithTimeoutsAndRetries(t *testing.T) {
 
 			value, err := strconv.Atoi(match[1])
 			if err != nil || value <= 0 {
-				t.Errorf("%s's drop-in %s sets Acquire::%s to %q, want a positive whole number such as 30 seconds for a timeout and 5 for Retries (issue #498)",
+				t.Errorf("%s's drop-in %s sets Acquire::%s to %q, want a positive whole number such as 15 seconds and 2 retries (issue #794)",
 					limaTemplateRepoPath, aptTimeoutsDropin, name, match[1])
 			}
 		}
@@ -580,6 +655,751 @@ func TestLimaProvisioningWritesTheAPTTimeoutsBeforeAnyAPTGet(t *testing.T) {
 			t.Errorf("%s's %s, at %s, comes before the drop-in of %s, at %s: that apt-get call runs with apt's own timeouts, which are none, so a mirror that trickles or stops blocks provisioning until Lima gives up (issue #498)",
 				limaTemplateRepoPath, strings.Join(aptGetCall(call.text), " "), describePlace(scripts, call), aptTimeoutsDropin, describePlace(scripts, dropin))
 		}
+	}
+}
+
+// aptTimeouts is the drop-in's three values: the transfer time-out of each protocol, in seconds, and the retry
+// count. The budget below is computed from what the template sets, never from a number copied into this file.
+type aptTimeouts struct {
+	http    int // Acquire::http::Timeout, in seconds
+	https   int // Acquire::https::Timeout, in seconds
+	retries int // Acquire::Retries: the fetches after the first, so a file is fetched at most retries+1 times
+}
+
+// timeout is the transfer time-out the budget uses: the longer of the two, so a drop-in that sets them differently
+// is judged by the worse one. The template sets both to the same value, which the test below pins.
+func (a aptTimeouts) timeout() int {
+	return max(a.http, a.https)
+}
+
+// retryBackoff is B of the budget: retry i, counting from 0, waits min(2^i, 30) seconds, so B is the sum of those
+// waits - 3 seconds at 2 retries and issue #498's 31 at 5 (issue #794, measured against apt 3.2).
+func (a aptTimeouts) retryBackoff() time.Duration {
+	var backoff time.Duration
+
+	for i := range a.retries {
+		wait := aptRetryBackoffCap
+		if i < 5 {
+			wait = time.Duration(1<<i) * time.Second
+		}
+
+		backoff += wait
+	}
+
+	return backoff
+}
+
+// attemptTimeout is the time-out and the retry back-off together: what every failure below pays once.
+func (a aptTimeouts) attemptTimeout() time.Duration {
+	return time.Duration(a.timeout())*time.Second + a.retryBackoff()
+}
+
+// deadHost is D of the budget: a host that never answers. apt dials all of its addresses aptDialSpacing apart and
+// then waits the time-out once; the addresses that have timed out are skipped for the rest of the apt-get process,
+// so D does not depend on how many files the host carries (issue #794, measured against apt 3.2).
+func (a aptTimeouts) deadHost(addresses int) time.Duration {
+	return aptDialSpacing*time.Duration(addresses-1) + a.attemptTimeout()
+}
+
+// stalledHost is S of the budget: a host that accepts the connection and then sends nothing. Every attempt costs
+// two time-outs - apt drops the stalled connection and reconnects once inside an attempt - and every file of that
+// host pays every attempt, because one host's files are fetched one after another (issue #794, measured against
+// apt 3.2).
+func (a aptTimeouts) stalledHost(files int) time.Duration {
+	return time.Duration(files*(a.retries+1)*2*a.timeout())*time.Second + a.retryBackoff()
+}
+
+// aptHostFailure is one way a mirror fails apt and what it costs the provisioning, for the worst-case comparison
+// and for a failure message.
+type aptHostFailure struct {
+	name string
+	cost time.Duration
+}
+
+// aptFailures returns the three failures measured for issue #794, in the order the budget's comment names them.
+func aptFailures(a aptTimeouts) []aptHostFailure {
+	return []aptHostFailure{
+		{name: "a dead host over " + strconv.Itoa(aptDeadHostAddresses) + " addresses", cost: a.deadHost(aptDeadHostAddresses)},
+		{name: "a stalled archive host with " + strconv.Itoa(aptArchiveIndexFiles) + " index files", cost: a.stalledHost(aptArchiveIndexFiles)},
+		{name: "a stalled security host with " + strconv.Itoa(aptSecurityIndexFiles) + " index file", cost: a.stalledHost(aptSecurityIndexFiles)},
+	}
+}
+
+// aptWorstCase is the most expensive of a drop-in's failures: the wall clock a mirror that fails costs before
+// apt-get gives up on it, and what aptBudgetSeconds is compared to.
+func aptWorstCase(a aptTimeouts) aptHostFailure {
+	failures := aptFailures(a)
+	worst := failures[0]
+
+	for _, failure := range failures[1:] {
+		if failure.cost > worst.cost {
+			worst = failure
+		}
+	}
+
+	return worst
+}
+
+// describeFailures renders every failure with its cost, for a failure message.
+func describeFailures(a aptTimeouts) string {
+	var parts []string
+
+	for _, failure := range aptFailures(a) {
+		parts = append(parts, failure.name+" = "+aptSeconds(failure.cost)+" s")
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+// aptSeconds renders a duration as seconds with the fewest digits that are exact: a whole number of seconds loses its
+// trailing fraction (273), and the quarter seconds a dead host's dialling adds keep theirs (20.5, 2.75).
+func aptSeconds(d time.Duration) string {
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
+}
+
+// aptDropinStatement returns the statement that writes the drop-in, with its comments dropped: the line whose
+// redirect names aptTimeoutsDropin, back through the continuation lines above it that end in a backslash, which is
+// the printf that writes the file. A step's other lines - and every comment, such as one that spells an option with
+// a value of its own - are no part of it, so they can never pass for the values the step sets, which is what the
+// budget below is computed from (issue #794).
+func aptDropinStatement(text string) string {
+	lines := strings.Split(text, "\n")
+
+	writing := -1
+
+	for i, line := range lines {
+		code := shellCode(line)
+		if strings.Contains(code, aptTimeoutsDropin) && strings.Contains(code, ">") {
+			writing = i
+
+			break
+		}
+	}
+
+	if writing < 0 {
+		return ""
+	}
+
+	start := writing
+
+	for start > 0 && strings.HasSuffix(strings.TrimSpace(shellCode(lines[start-1])), "\\") {
+		start--
+	}
+
+	var statement []string
+
+	for _, line := range lines[start : writing+1] {
+		if code := shellCode(line); strings.TrimSpace(code) != "" {
+			statement = append(statement, code)
+		}
+	}
+
+	return strings.Join(statement, "\n")
+}
+
+// aptDropinStatementOrFail returns the statement that writes the drop-in, and fails the test on the empty one
+// instead: aptDropinStatement follows the line whose redirect names the file back through its continuation lines, so a
+// printf whose redirect or name moved onto another line leaves nothing to read (issue #794). One helper keeps the
+// message the same where a test reads the statement directly and where aptDropinValues reads it for its three values.
+func aptDropinStatementOrFail(t *testing.T, text string) string {
+	t.Helper()
+
+	statement := aptDropinStatement(text)
+	if statement == "" {
+		t.Fatalf("%s's drop-in %s has no statement this test can read: aptDropinStatement follows the line whose redirect names the file back through its continuation lines, so a printf whose redirect or name moved onto another line leaves nothing to read (issue #794)",
+			limaTemplateRepoPath, aptTimeoutsDropin)
+	}
+
+	return statement
+}
+
+// shellCode returns one line of a script without the shell's comment on it.
+func shellCode(line string) string {
+	if hash := shellCommentStart(line); hash >= 0 {
+		return line[:hash]
+	}
+
+	return line
+}
+
+// aptDropinValues reads the drop-in's three values from the statement that writes it. It reports an option the step
+// does not set, or sets to something that is no positive whole number - the budget below cannot be computed from it -
+// and returns false. A step whose statement the reader cannot follow at all - aptDropinStatement finds no printf to
+// read - fails the test once, on that, rather than once per option (issue #794).
+func aptDropinValues(t *testing.T, text string) (aptTimeouts, bool) {
+	t.Helper()
+
+	statement := aptDropinStatementOrFail(t, text)
+
+	var (
+		values aptTimeouts
+		ok     = true
+	)
+
+	for _, option := range []struct {
+		name  string
+		value *int
+	}{
+		{name: "http::Timeout", value: &values.http},
+		{name: "https::Timeout", value: &values.https},
+		{name: "Retries", value: &values.retries},
+	} {
+		match := aptAcquireOption(option.name).FindStringSubmatch(statement)
+		if match == nil {
+			t.Errorf("%s's drop-in %s names no Acquire::%s, so the budget of issue #794 cannot be computed and apt has no transfer time-out or retry count to fail a mirror with (issue #498)",
+				limaTemplateRepoPath, aptTimeoutsDropin, option.name)
+			ok = false
+
+			continue
+		}
+
+		value, err := strconv.Atoi(match[1])
+		if err != nil || value <= 0 {
+			t.Errorf("%s's drop-in %s sets Acquire::%s to %q, want a positive whole number (issue #794)",
+				limaTemplateRepoPath, aptTimeoutsDropin, option.name, match[1])
+			ok = false
+
+			continue
+		}
+
+		*option.value = value
+	}
+
+	return values, ok
+}
+
+// TestAPTDropinStatement pins what the budget's reader takes for the drop-in's values: the printf that writes the
+// file and its continuation lines, and none of the step's comments - a comment that spells an option with a value of
+// its own must never be read as the value the step sets (issue #794).
+func TestAPTDropinStatement(t *testing.T) {
+	t.Parallel()
+
+	step := strings.Join([]string{
+		`set -eux -o pipefail`,
+		`# Measured against apt 3.2: Acquire::http::Timeout "30"; is what issue #498 shipped, and 5 retries.`,
+		`root="${SHIFT2EU_APT_ROOT:-}"`,
+		`mkdir -p "${root}/etc/apt/apt.conf.d"`,
+		`printf '%s\n' 'Acquire::http::Timeout "15";'` + ` \`,
+		`  'Acquire::https::Timeout "15";' 'Acquire::Retries "2";'` + ` \`,
+		`  >"${root}` + aptTimeoutsDropin + `"`,
+		`# A later comment that spells a fourth option: Acquire::ftp::Timeout "99";`,
+	}, "\n")
+
+	want := strings.Join([]string{
+		`printf '%s\n' 'Acquire::http::Timeout "15";'` + ` \`,
+		`  'Acquire::https::Timeout "15";' 'Acquire::Retries "2";'` + ` \`,
+		`  >"${root}` + aptTimeoutsDropin + `"`,
+	}, "\n")
+
+	if got := aptDropinStatement(step); got != want {
+		t.Errorf("aptDropinStatement(step) =\n%s\nwant only the printf that writes the drop-in and its continuation lines, comments dropped:\n%s", got, want)
+	}
+
+	if got := aptDropinStatement("set -e\n# nothing writes " + aptTimeoutsDropin + " here\n"); got != "" {
+		t.Errorf("aptDropinStatement(step) = %q, want %q: a comment that names the drop-in writes no file, so the budget's reader must find nothing to read in that step (issue #794)", got, "")
+	}
+}
+
+// TestAPTMirrorFailureBudget pins the arithmetic the boot-budget test judges the template by, so a formula taken
+// from a wrong reading of apt is visible here rather than in a template that passes for the wrong reason: the three
+// failures, the worst of them, and whether that worst fits aptBudgetSeconds.
+//
+// apt 3.2, from its source and in offline container runs:
+//
+//   - Timeout is an inactivity time-out: it applies to the connect and to every gap between bytes of a transfer, so
+//     a mirror that keeps trickling never trips it while no single gap reaches it.
+//   - A host that never answers costs D = 0.25 s*(n-1) + T + B: apt dials all n addresses 250 ms apart, waits the
+//     time-out T, and the addresses that timed out are skipped for the rest of the apt-get process, so D does not
+//     grow with the number of files.
+//   - A host that accepts the connection and sends nothing costs S = k*(R+1)*2*T + B, k being the index files the
+//     host carries: an attempt costs two time-outs, every file pays every attempt, and one host's files are fetched
+//     one after another. In `apt-get update` the archive host carries three InRelease files (release, -updates,
+//     -backports) and the security host one; the hosts run in parallel, so the worse of them is what a boot pays.
+//   - B is the retry back-off: retry i, counting from 0, waits min(2^i, 30) seconds, so B = 1 + 2 = 3 s at 2 retries
+//     and 1 + 2 + 4 + 8 + 16 = 31 s at issue #498's 5.
+//
+// The rows are the values issue #498 shipped, the ones issue #794 chose, and the ones a later change may be tempted
+// by: the stalled archive host alone must fit the budget, and a time-out of 20 seconds or more cannot. Every number
+// here comes from apt 3.2 on Ubuntu 26.04, the release Lima's floating `_images/ubuntu-lts` base (dev/lima.yaml:14)
+// gave when issue #794 measured it: a bump of that base means measuring these formulas against the apt it brings.
+func TestAPTMirrorFailureBudget(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		values       aptTimeouts
+		wantDead     string // D, a host that never answers, in seconds
+		wantArchive  string // S of a stalled archive host, its three index files, in seconds
+		wantSecurity string // S of a stalled security host, its one index file, in seconds
+		wantWithin   bool   // whether the worst of the three fits aptBudgetSeconds
+	}{
+		{
+			name:         "the-values-of-issue-498",
+			values:       aptTimeouts{http: 30, https: 30, retries: 5},
+			wantDead:     "63.5",
+			wantArchive:  "1111",
+			wantSecurity: "391",
+			wantWithin:   false,
+		},
+		{
+			name:         "the-values-of-issue-794",
+			values:       aptTimeouts{http: 15, https: 15, retries: 2},
+			wantDead:     "20.5",
+			wantArchive:  "273",
+			wantSecurity: "93",
+			wantWithin:   true,
+		},
+		{
+			name:         "a-longer-time-out-than-the-budget-allows",
+			values:       aptTimeouts{http: 20, https: 20, retries: 2},
+			wantDead:     "25.5",
+			wantArchive:  "363",
+			wantSecurity: "123",
+			wantWithin:   false,
+		},
+		{
+			name:         "the-shortest-time-out-the-floor-allows",
+			values:       aptTimeouts{http: 10, https: 10, retries: 2},
+			wantDead:     "15.5",
+			wantArchive:  "183",
+			wantSecurity: "63",
+			wantWithin:   true,
+		},
+		{
+			name:         "the-longer-of-the-two-time-outs-is-the-one-that-counts",
+			values:       aptTimeouts{http: 15, https: 30, retries: 2},
+			wantDead:     "35.5",
+			wantArchive:  "543",
+			wantSecurity: "183",
+			wantWithin:   false,
+		},
+		{
+			name:         "one-retry",
+			values:       aptTimeouts{http: 15, https: 15, retries: 1},
+			wantDead:     "18.5",
+			wantArchive:  "181",
+			wantSecurity: "61",
+			wantWithin:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			failures := aptFailures(tc.values)
+
+			got := []string{aptSeconds(failures[0].cost), aptSeconds(failures[1].cost), aptSeconds(failures[2].cost)}
+			want := []string{tc.wantDead, tc.wantArchive, tc.wantSecurity}
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("the failures of %d-second time-outs and %d retries cost, in seconds, as -want +got:\n%s\nEach one is a formula from apt 3.2's own behaviour (issue #794): a row that changes means the budget the template is judged by changed with it",
+					tc.values.timeout(), tc.values.retries, diff)
+			}
+
+			worst := aptWorstCase(tc.values)
+
+			if within := worst.cost <= aptBudgetSeconds*time.Second; within != tc.wantWithin {
+				t.Errorf("the worst failure of %d-second time-outs and %d retries is %s, at %s s, which fits %d s: %t, want %t (issue #794)",
+					tc.values.timeout(), tc.values.retries, worst.name, aptSeconds(worst.cost), aptBudgetSeconds, within, tc.wantWithin)
+			}
+		})
+	}
+}
+
+// TestLimaProvisioningRunsAPTWithinTheBootBudget pins the values issue #794 chose for the drop-in of issue #498, and
+// the budget they keep. Issue #498's drop-in made a stalled mirror fail instead of hanging for ever, but at 30
+// seconds and 5 retries that failure itself can cost more than the whole boot has: Lima gives the VM 600 seconds,
+// and the stalled archive host the drop-in exists for costs 3 * 6 * 2 * 30 + 31 = 1111 s there, so the VM never
+// comes up and the maintainer sees the generic probe timeout again.
+//
+// The three failures of a mirror, as apt 3.2 on Ubuntu 26.04 behaves (TestAPTMirrorFailureBudget holds the formulas
+// and their measurements), are a dead host over 11 addresses, a stalled archive host with three index files and a
+// stalled security host with one: 63.5 s, 1111 s and 391 s at issue #498's values, and 20.5 s, 273 s and 93 s at the
+// values this test pins. The worst of them is what a failing `apt-get update` costs - the step's install, whose .deb
+// downloads these values do not bound, is a follow-up - and it must fit half of the 600 seconds, the other half being
+// what the rest of provisioning needs; the time-out must stay at 10 seconds or more, because a slow but moving mirror
+// never trips an inactivity time-out by itself and a shorter one breaks it on a stall that would have recovered.
+func TestLimaProvisioningRunsAPTWithinTheBootBudget(t *testing.T) {
+	t.Parallel()
+
+	scripts := provisionScripts(t, readRepoFile(t, limaTemplateRepoPath))
+
+	dropin, ok := firstLine(scripts, aptTimeoutsDropin)
+	if !ok {
+		t.Fatalf("%s never names %s, so this test has no drop-in to judge: the time-outs of issue #498, whose values issue #794 measured, are what keep a failed mirror inside Lima's 600-second boot limit",
+			limaTemplateRepoPath, aptTimeoutsDropin)
+	}
+
+	values, valuesOK := aptDropinValues(t, scripts[dropin.step].text())
+
+	t.Run("the-drop-in-sets-the-measured-values", func(t *testing.T) {
+		t.Parallel()
+
+		if !valuesOK {
+			t.Fatalf("%s's drop-in %s sets no values this test can judge, which the parent reported (issue #794)", limaTemplateRepoPath, aptTimeoutsDropin)
+		}
+
+		if values.http != aptTimeoutSeconds || values.https != aptTimeoutSeconds || values.retries != aptRetries {
+			t.Errorf("%s's drop-in %s sets http %d s, https %d s and %d retries, want %d s, %d s and %d: the budget below is computed from these values, so a different one is measured and argued here first (issue #794)",
+				limaTemplateRepoPath, aptTimeoutsDropin, values.http, values.https, values.retries,
+				aptTimeoutSeconds, aptTimeoutSeconds, aptRetries)
+		}
+	})
+
+	t.Run("the-worst-failure-fits-the-boot-budget", func(t *testing.T) {
+		t.Parallel()
+
+		if !valuesOK {
+			t.Fatalf("%s's drop-in %s sets no values this test can judge, which the parent reported (issue #794)", limaTemplateRepoPath, aptTimeoutsDropin)
+		}
+
+		if timeout := values.timeout(); timeout < aptTimeoutFloorSeconds {
+			t.Errorf("%s's drop-in %s sets a %d-second transfer time-out, want at least %d: a slower but moving mirror never trips an inactivity time-out by itself, so a time-out this short breaks one on a stall it would have survived, and the budget is not to be met by lowering it (issue #794)",
+				limaTemplateRepoPath, aptTimeoutsDropin, timeout, aptTimeoutFloorSeconds)
+		}
+
+		worst := aptWorstCase(values)
+
+		if worst.cost > aptBudgetSeconds*time.Second {
+			t.Errorf("%s's drop-in %s leaves a failed mirror costing up to %s s (%s) at %d-second time-outs and %d retries, want at most %d s: Lima gives the VM 600 seconds to boot, and past half of them a failed mirror fails make vm-create with the generic probe timeout of issue #498, saying neither which mirror failed nor why. The failures are: %s",
+				limaTemplateRepoPath, aptTimeoutsDropin, aptSeconds(worst.cost), worst.name, values.timeout(), values.retries, aptBudgetSeconds, describeFailures(values))
+		}
+	})
+}
+
+// TestLimaProvisioningUpdateFailsOnAnyIndexError pins the other half of issue #794: `apt-get update` exits 0 when an
+// index it could not fetch is only one W: line, so the step went on and the VM came up without that index - the
+// security suite's, say - which then fails much later and somewhere else, in an install that has nothing to do with
+// the mirror. apt 3.2's `--error-on=any` makes the update exit 100 with apt's own E: lines, so a mirror that does not
+// answer fails the boot at the call that needed it, with the reason in /var/log/cloud-init-output.log. The flag is
+// worth nothing if the step throws the update's status away again - a `||` or `&&` list, a pipe, a background `&`,
+// an `if`/`while`/`until`/`elif`/`!`, a `set +e` on the same line or before it, or no errexit at all - which is the
+// other half of this test.
+func TestLimaProvisioningUpdateFailsOnAnyIndexError(t *testing.T) {
+	t.Parallel()
+
+	scripts := provisionScripts(t, readRepoFile(t, limaTemplateRepoPath))
+
+	updates := aptGetUpdates(scripts)
+	if len(updates) == 0 {
+		t.Fatalf("%s's provisioning runs no `apt-get update`, so this test pins nothing (issue #794)", limaTemplateRepoPath)
+	}
+
+	for _, update := range updates {
+		if !slices.Contains(aptGetCall(update.text), aptUpdateErrorOnAny) {
+			t.Errorf("%s's `%s`, at %s, carries no %s: apt then exits 0 when an index fails to download, with one W: line and nothing else, so provisioning goes on and the VM comes up without that index, failing much later and elsewhere; with %s apt exits 100 with its own E: lines and the boot fails at the call that needed the mirror (issue #794)",
+				limaTemplateRepoPath, strings.Join(aptGetCall(update.text), " "), describePlace(scripts, update), aptUpdateErrorOnAny, aptUpdateErrorOnAny)
+
+			continue
+		}
+
+		if discard := aptUpdateDiscardsFailure(update.text); discard != "" {
+			t.Errorf("%s's `%s`, at %s, carries %s and then %s: apt's status is then no part of the step's, so the W: lines of a failed index pass as a boot that worked and the VM comes up without that index anyway (issue #794)",
+				limaTemplateRepoPath, strings.Join(aptGetCall(update.text), " "), describePlace(scripts, update), aptUpdateErrorOnAny, discard)
+		}
+
+		if on, change := errexitAt(scripts[update.step].script, update.line); !on {
+			reason := "no line of the step switches the shell's errexit on"
+			if change != nil {
+				reason = "its last `" + strings.Join(change, " ") + "` switches errexit off"
+			}
+
+			t.Errorf("%s's `apt-get update`, at %s, runs with errexit off in its step (%s): the shell then carries on past the update's failure whatever its status, so %s fails nothing and the VM comes up without an index the mirror did not serve (issue #794)",
+				limaTemplateRepoPath, describePlace(scripts, update), reason, aptUpdateErrorOnAny)
+		}
+	}
+}
+
+// aptSwallowsFailure matches a `|| true` or `|| :` that turns the status of the command before it into success, which
+// is how a step keeps going after a call it does not want to fail the boot.
+var aptSwallowsFailure = regexp.MustCompile(`\|\|[ \t]*(?:true|:)(?:[ \t]*(?:$|[;&|)]))`)
+
+// aptUpdateDiscardsFailure returns what on an `apt-get update` line makes the update's status no part of the step's -
+// so that `--error-on=any` fails nothing - and the empty string for a line whose failure the step takes. Beyond the
+// `|| true` and `|| :` that aptSwallowsFailure reads, it names the other spellings that throw the status away: a `||`
+// of any kind (`|| /bin/true`, `|| exit 0`, `|| report`), an `&&` list (bash carries on past a failed command that is
+// no list's last), a pipe `|` (the pipeline's status is its last command's unless the step sets `pipefail`, which this
+// reader does not assume it does, so a pipe is reported either way), a single `&` that backgrounds the update (its
+// status is nobody's), a leading `if`, `elif`, `while` or `until` that turns the update into a condition, a `!` that
+// negates it, and a `set +e` - or any other `set` flag carrying the e - on the update's own line (issue #794).
+//
+// The operator checks are whole-line on purpose, so a line such as `apt-get update --error-on=any || { echo failed
+// >&2; exit 1; }` keeps the failure and is reported all the same: the safe direction, as the test on the template
+// then fails with the operator it found rather than passing a line whose status is nobody's.
+func aptUpdateDiscardsFailure(text string) string {
+	code := strings.TrimSpace(withoutComments(text))
+
+	if swallow := aptSwallowsFailure.FindString(code); swallow != "" {
+		return "`" + swallow + "`"
+	}
+
+	for _, operator := range []string{"||", "&&"} {
+		if at := strings.Index(code, operator); at >= 0 {
+			return "`" + strings.TrimSpace(code[at:]) + "`"
+		}
+	}
+
+	for _, operator := range []byte{'|', '&'} {
+		if at := aptLoneOperatorAt(code, operator); at >= 0 {
+			return "`" + strings.TrimSpace(code[at:]) + "`"
+		}
+	}
+
+	if words := strings.Fields(code); len(words) > 0 && (slices.Contains(aptConditionWords, words[0]) || strings.HasPrefix(words[0], "!")) {
+		return "`" + words[0] + "`"
+	}
+
+	for _, words := range commandWords(code) {
+		if liftsErrexit(words) {
+			return "`" + strings.Join(words, " ") + "`"
+		}
+	}
+
+	return ""
+}
+
+// aptConditionWords are the shell's words that turn the command after them into a condition, whose failure the shell
+// carries on past under errexit: `if` and `elif` test it, `while` and `until` loop on it.
+var aptConditionWords = []string{"if", "elif", "while", "until"}
+
+// aptLoneOperatorAt returns where operator first appears in code as an operator of its own, or -1 when it does not:
+// one with no other operator beside it, so that the `|` of `||` and the `&` of `&&` are none of its own. A redirection
+// that carries the character is no operator either, as it only moves a descriptor rather than the status: `2>&1`, `>&2`
+// and `&>log` for the `&`, whose `>` is on either side, `0<&1` and `<&-` for the `&` after a `<`, and bash's
+// noclobber override `>|` for the `|` after a `>`.
+func aptLoneOperatorAt(code string, operator byte) int {
+	for i := 0; i < len(code); i++ {
+		if code[i] != operator {
+			continue
+		}
+
+		if (i > 0 && code[i-1] == operator) || (i+1 < len(code) && code[i+1] == operator) {
+			continue
+		}
+
+		if i > 0 {
+			switch {
+			case operator == '|' && code[i-1] == '>':
+				continue
+			case operator == '&' && (code[i-1] == '>' || code[i-1] == '<'):
+				continue
+			}
+		}
+
+		if operator == '&' && i+1 < len(code) && code[i+1] == '>' {
+			continue
+		}
+
+		return i
+	}
+
+	return -1
+}
+
+// liftsErrexit says whether a simple command switches the shell's fail-fast off, which makes the status of every
+// later command irrelevant to the step: `set +e`, its long spelling `set +o errexit`, or a combined flag that carries
+// the e (`set +eux`, `set +eu -o pipefail`). It reads the flags by the same rule setsErrexit does, so a step that
+// lifts errexit with combined flags is no step that keeps it - and its long spelling, like setsErrexit's, names the
+// option directly after its flag, so `set -o errexit +o pipefail` lifts nothing (issue #794).
+func liftsErrexit(words []string) bool {
+	if len(words) < 2 || words[0] != "set" {
+		return false
+	}
+
+	for _, word := range words[1:] {
+		if strings.HasPrefix(word, "+") && strings.Contains(strings.TrimPrefix(word, "+"), "e") {
+			return true
+		}
+	}
+
+	return setNamesOption(words, "+o", "errexit")
+}
+
+// setsErrexit says whether a simple command switches the shell's fail-fast on: a `set` with -e in its flags (`-e`,
+// `-eu`, `-eux`), or its long spelling `set -o errexit`. It is the other half of liftsErrexit, so a step that lifts
+// errexit and raises it again reads as the state its last `set` leaves (issue #794).
+func setsErrexit(words []string) bool {
+	if len(words) < 2 || words[0] != "set" {
+		return false
+	}
+
+	for _, word := range words[1:] {
+		if strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") && strings.Contains(strings.TrimPrefix(word, "-"), "e") {
+			return true
+		}
+	}
+
+	return setNamesOption(words, "-o", "errexit")
+}
+
+// setNamesOption says whether a `set` command carries the long spelling of a flag, `flag` with its option directly
+// after it (`+o errexit`, `-o errexit`). The neighbour is what counts: `set -o errexit +o pipefail` sets errexit and
+// lifts nothing, so a rule that found the two words anywhere in the line would read it the wrong way round.
+func setNamesOption(words []string, flag, name string) bool {
+	for i := 1; i+1 < len(words); i++ {
+		if words[i] == flag && words[i+1] == name {
+			return true
+		}
+	}
+
+	return false
+}
+
+// errexitAt returns whether the shell's fail-fast is on when a step reaches the line at index line of its script, and
+// the `set` command of an earlier line that left it that way, or nil when no earlier line touches it. The last switch
+// before the line is the one that counts: a step that lifts errexit and raises it again still fails the line. A line
+// at or after the one under test never counts, as the shell reaches it later (issue #794).
+func errexitAt(script []string, line int) (on bool, change []string) {
+	for _, text := range script[:line] {
+		for _, words := range commandWords(text) {
+			switch {
+			case liftsErrexit(words):
+				on, change = false, words
+			case setsErrexit(words):
+				on, change = true, words
+			}
+		}
+	}
+
+	return on, change
+}
+
+// TestAPTSwallowsFailure pins the two readers the update's check uses, so a `|| true`, a `|| exit 0`, an `if` or a
+// `set +e` that makes the `--error-on=any` of issue #794 pointless is seen, and a line that does none of them is not
+// reported: the `|| true` pattern alone, and the whole line's spellings on top of it (issue #794).
+func TestAPTSwallowsFailure(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		line        string
+		want        bool // whether aptSwallowsFailure reads the `|| true`/`|| :` of the line
+		wantDiscard bool // whether aptUpdateDiscardsFailure reports the line, which catches every spelling
+	}{
+		{name: "a-bare-update", line: "apt-get update --error-on=any"},
+		{name: "an-or-true", line: "apt-get update --error-on=any || true", want: true, wantDiscard: true},
+		{name: "an-or-colon", line: "apt-get update --error-on=any || :", want: true, wantDiscard: true},
+		{name: "an-or-true-before-another-command", line: "apt-get update --error-on=any || true; echo done", want: true, wantDiscard: true},
+		{name: "an-or-false", line: "apt-get update --error-on=any || false", wantDiscard: true},
+		{name: "a-word-that-only-starts-with-true", line: "apt-get update --error-on=any || truecall", wantDiscard: true},
+		{name: "an-or-an-absolute-true", line: "apt-get update --error-on=any || /bin/true", wantDiscard: true},
+		{name: "an-or-exit-zero", line: "apt-get update --error-on=any || exit 0", wantDiscard: true},
+		{name: "a-set-plus-e-on-the-same-line", line: "set +e; apt-get update --error-on=any", wantDiscard: true},
+		{name: "a-set-plus-o-errexit-on-the-same-line", line: "set +o errexit; apt-get update --error-on=any", wantDiscard: true},
+		{name: "a-negation", line: "! apt-get update --error-on=any", wantDiscard: true},
+		{name: "an-if-with-a-negation", line: "if ! apt-get update --error-on=any; then exit 0; fi", wantDiscard: true},
+		{name: "an-if", line: "if apt-get update --error-on=any; then echo ok; fi", wantDiscard: true},
+		{name: "an-elif-condition", line: "elif apt-get update --error-on=any; then echo ok; fi", wantDiscard: true},
+		{name: "a-while-loop", line: "while apt-get update --error-on=any; do sleep 1; done", wantDiscard: true},
+		{name: "an-until-loop", line: "until apt-get update --error-on=any; do sleep 1; done", wantDiscard: true},
+		{name: "a-command-after-it", line: "apt-get update --error-on=any; echo done"},
+		{name: "an-and-list", line: "apt-get update --error-on=any && echo ok", wantDiscard: true},
+		{name: "an-and-list-that-installs", line: "apt-get update --error-on=any && apt-get install -y curl", wantDiscard: true},
+		{name: "a-pipe", line: "apt-get update --error-on=any | tee /var/log/apt-update.log", wantDiscard: true},
+		{name: "a-pipe-after-a-redirect", line: "apt-get update --error-on=any 2>&1 | tail -n 5", wantDiscard: true},
+		{name: "a-backgrounded-update", line: "apt-get update --error-on=any &", wantDiscard: true},
+		{name: "a-redirect-then-a-background", line: "apt-get update --error-on=any 2>&1 &", wantDiscard: true},
+		{name: "a-backgrounded-update-and-another-command", line: "apt-get update --error-on=any & echo started", wantDiscard: true},
+		{name: "a-redirect-alone", line: "apt-get update --error-on=any 2>&1"},
+		{name: "a-redirect-onto-a-file", line: "apt-get update --error-on=any &>/var/log/apt-update.log"},
+		{name: "a-noclobber-redirect", line: "apt-get update --error-on=any >| /var/log/apt-update.log"},
+		{name: "a-descriptor-move-from-stdin", line: "apt-get update --error-on=any 3<&1"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := aptSwallowsFailure.MatchString(tc.line); got != tc.want {
+				t.Errorf("aptSwallowsFailure matches %q: %t, want %t: the check on `apt-get update --error-on=any` reads the line with this rule (issue #794)", tc.line, got, tc.want)
+			}
+
+			if got := aptUpdateDiscardsFailure(tc.line); (got != "") != tc.wantDiscard {
+				t.Errorf("aptUpdateDiscardsFailure(%q) = %q, want it to report the line: %t: the check on `apt-get update --error-on=any` must see every spelling that throws the update's status away, not only the `|| true` of aptSwallowsFailure (issue #794)",
+					tc.line, got, tc.wantDiscard)
+			}
+		})
+	}
+}
+
+// TestLiftsErrexit pins what the update's check takes for a `set` line: the two spellings that switch the shell's
+// fail-fast off, the ones that switch it on, and none of the lines that do neither (issue #794).
+func TestLiftsErrexit(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		words []string
+		want  bool // whether the line lifts errexit
+		sets  bool // whether the line raises it
+	}{
+		{name: "set-plus-e", words: []string{"set", "+e"}, want: true},
+		{name: "set-plus-eux", words: []string{"set", "+eux"}, want: true},
+		{name: "set-plus-o-errexit", words: []string{"set", "+o", "errexit"}, want: true},
+		{name: "set-plus-o-errexit-then-minus-o-pipefail", words: []string{"set", "+o", "errexit", "-o", "pipefail"}, want: true},
+		{name: "set-minus-o-errexit-then-plus-o-pipefail", words: []string{"set", "-o", "errexit", "+o", "pipefail"}, sets: true},
+		{name: "the-scripts-own-set", words: []string{"set", "-eux", "-o", "pipefail"}, sets: true},
+		{name: "set-minus-e", words: []string{"set", "-e"}, sets: true},
+		{name: "set-minus-u-only", words: []string{"set", "-u"}},
+		{name: "set-minus-o-errexit", words: []string{"set", "-o", "errexit"}, sets: true},
+		{name: "set-minus-o-pipefail", words: []string{"set", "-o", "pipefail"}},
+		{name: "set-plus-o-pipefail", words: []string{"set", "+o", "pipefail"}},
+		{name: "set-plus-a", words: []string{"set", "+a"}},
+		{name: "set-alone", words: []string{"set"}},
+		{name: "another-command", words: []string{"apt-get", "update", "--error-on=any"}},
+		{name: "no-command", words: nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := liftsErrexit(tc.words); got != tc.want {
+				t.Errorf("liftsErrexit(%q) = %t, want %t: the check on a step that runs `apt-get update` reads its earlier lines with this rule (issue #794)", tc.words, got, tc.want)
+			}
+
+			if got := setsErrexit(tc.words); got != tc.sets {
+				t.Errorf("setsErrexit(%q) = %t, want %t: a step whose errexit is off at the update fails nothing, so the check that it is on reads the step's `set` lines with this rule (issue #794)", tc.words, got, tc.sets)
+			}
+		})
+	}
+}
+
+// TestErrexitAt pins the state the update's check reads for the shell's fail-fast at the update's line: the template's
+// `set -eux -o pipefail` leaves it on, a step that never sets it has it off, and a `set +e` after the `set -e` switches
+// it off again - a `set -e` after the update no longer counts (issue #794).
+func TestErrexitAt(t *testing.T) {
+	t.Parallel()
+
+	update := "apt-get update --error-on=any"
+
+	cases := []struct {
+		name    string
+		script  []string // the step's lines, the update's last
+		want    bool     // whether errexit is on when the shell reaches the update
+		wantSet string   // the set command that left it so, space-separated, empty when no line touches it
+	}{
+		{name: "the-templates-set", script: []string{"set -eux -o pipefail", update}, want: true, wantSet: "set -eux -o pipefail"},
+		{name: "the-long-spelling", script: []string{"set -o errexit", update}, want: true, wantSet: "set -o errexit"},
+		{name: "no-set-at-all", script: []string{"export DEBIAN_FRONTEND=noninteractive", update}},
+		{name: "a-lift-before-the-update", script: []string{"set -e", "set +e", update}, wantSet: "set +e"},
+		{name: "a-lift-of-combined-flags", script: []string{"set -eux -o pipefail", "set +eux", update}, wantSet: "set +eux"},
+		{name: "a-lift-then-a-raise", script: []string{"set +e", "set -e", update}, want: true, wantSet: "set -e"},
+		{name: "a-set-then-another-flag", script: []string{"set -o errexit +o pipefail", update}, want: true, wantSet: "set -o errexit +o pipefail"},
+		{name: "a-set-after-the-update-does-not-count", script: []string{update, "set -e"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			on, change := errexitAt(tc.script, len(tc.script)-1)
+			if got := strings.Join(change, " "); on != tc.want || got != tc.wantSet {
+				t.Errorf("errexitAt(%q, %d) = %t, %q, want %t, %q: the check on `apt-get update --error-on=any` requires errexit on at the update's line, so a step that never sets it - or lifts it before the update - is what this rule must report (issue #794)",
+					tc.script, len(tc.script)-1, on, got, tc.want, tc.wantSet)
+			}
+		})
 	}
 }
 
@@ -705,13 +1525,7 @@ func TestLimaProvisioningRewritesTheMirrorBeforeTheFirstAPTGetUpdate(t *testing.
 			limaTemplateRepoPath, ubuntuMirrorEnv)
 	}
 
-	var updates []provisionLine
-
-	for _, call := range aptGetCalls(scripts) {
-		if len(call.text) > 0 && strings.Contains(strings.Join(aptGetCall(call.text), " "), "apt-get update") {
-			updates = append(updates, call)
-		}
-	}
+	updates := aptGetUpdates(scripts)
 
 	if len(updates) == 0 {
 		t.Fatalf("%s's provisioning has no `apt-get update`, so this ordering pins nothing (issue #498)", limaTemplateRepoPath)

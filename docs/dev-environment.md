@@ -471,11 +471,18 @@ without swap.
 
 ### The Ubuntu mirror
 
-Every `apt-get` call of the provisioning runs with a timeout of 30 seconds and 5 retries, from the
+Every `apt-get` call of the provisioning runs with a timeout of 15 seconds and 2 retries, from the
 apt drop-in `/etc/apt/apt.conf.d/80shift2eu-timeouts` that the provisioning writes before its first `apt-get`
-call (issue #498). A connection that stalls (no data for 30 seconds) then fails provisioning within minutes,
-with apt's own error in `/var/log/cloud-init-output.log`, instead of hanging until Lima gives up. A slow but
-moving mirror never trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
+call (issues #498 and #794). A mirror that stalls (no data for 15 seconds) or never answers during the
+index fetch (`apt-get update`, three files) then fails provisioning in about 4.5 minutes at worst, measured
+against apt 3.2, well inside Lima's 10-minute boot limit, with apt's own error in
+`/var/log/cloud-init-output.log` instead of Lima's generic timeout. The package downloads of
+`apt-get install` are not bounded that way: it pays the same 2 x 15 seconds per attempt for each `.deb`, one
+after another, so a mirror that stalls during them can still outlast the boot limit; a host that never
+answers fails fast there too, as apt skips its addresses after the first time-out. The provisioning's
+`apt-get update` runs with `--error-on=any`, so an index it could not fetch, such as the security pocket's,
+fails the step instead of being skipped with a warning. A slow but moving mirror never
+trips the timeout: that is what `UBUNTU_MIRROR` is for. The drop-in stays in
 `/etc/apt/apt.conf.d`, so it applies to every apt use in the VM (your own `sudo apt`, unattended-upgrades),
 not only to the provisioning.
 
@@ -3135,10 +3142,13 @@ The model job's errors that point here are titled `Audit model`. What each means
   - `the subscription's usage limit`: wait until the limit resets; nothing to rotate;
   - `the CLI could not start`: the sandbox; read the user-namespace note (the paragraph above);
   - `the CLI wrote other non-JSON output`, `a JSON value that is not an element` or `an element whose
-    type is not a string`: the CLI's output changed. `a JSON value that is not an element` also covers
-    an element whose top-level object names a key twice, or names `type` or `message` in another case
-    (`TYPE`, `Message`): the judge refuses those, since Go's JSON decoder would read them
-    case-insensitively and keep the last. Report it as an issue with the line number and the CLI version
+    type is missing or not a string` (no `type` key, or `"type":null`): the CLI's output changed. `a
+    JSON value that is not an element` also covers an element whose top-level object names a key twice,
+    or names `type` or `message` in another case (`TYPE`, `Message`), and a message or a content block
+    that does so with a key the judge reads (`Content` beside `content`, `Type` beside `type`, issue
+    #599): the judge refuses those, since Go's JSON decoder would read them case-insensitively and keep
+    the last. It also covers a tool call whose `input` names a key twice (`dangerouslyDisableSandbox`
+    twice); an `input`'s keys are not case-folded, so a key in another case there is no refusal. Report it as an issue with the line number and the CLI version
     pinned in `.github/claude-code.yaml`; do not change the judge in the workflow. The same holds for
     each `preflight failed: the transcript at line <n> holds ...` refusal:
     - `holds a message of an unknown shape` (an assistant or user element the judge cannot read);
@@ -3177,17 +3187,19 @@ The model job's errors that point here are titled `Audit model`. What each means
   asked for: expected default, reported <X>; see runbook step 10`): the CLI's `system/init` element
   reported another permission mode than the launch's `--permission-mode default`, and the run was
   stopped at that line (ADR 0040, issue #592). The stop is a backstop, not a barrier: a refusal at the
-  first init element comes, in practice, before the model's first turn; any other (`two init lines`, a
-  key named twice or in another case in a later element) may come after the run made calls. `<X>` is one of Claude Code's
+  first init element comes, in practice, before the model's first turn; any other (`two init lines`,
+  `a key named twice or in another case`) may come after the run made calls. `<X>` is one of Claude Code's
   own modes (`dontAsk`, `plan`, `auto`, `acceptEdits`, `bypassPermissions`) or a class: `missing` (no
-  init element before the session's turn or the run's end, or one without `permissionMode`), `not a
-  string`, `another mode` (a string Claude Code does not name, compared case and all) or `two init
-  lines` (a second init element, or `type`, `subtype` or `permissionMode` named twice or in another
-  case). Almost always a Claude Code bump changed how it resolves the mode: read the new version's
+  init element before the session's turn or the run's end, one without `permissionMode`, or a line
+  over 4 MiB before it), `not a string`, `another mode` (a string Claude Code does not name, compared
+  case and all), `two init lines` (two separate init elements, nothing else) or `a key named twice or
+  in another case` (`type`, `subtype` or `permissionMode` named twice or in another case in any
+  element, before, at or after the init element, issue #616). The preflight's
+  verdict names the mode's sentence first and then every probe that did not fail. Almost always a Claude Code bump changed how it resolves the mode: read the new version's
   resolver for `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (ADR 0040's issue #592 amendment says what 2.1.332
   does), report it as an issue with the line and the CLI version pinned in `.github/claude-code.yaml`,
   and do not change the launch or the scrub in the workflow. For a refusal at the first init element,
-  nothing ran in practice, so nothing to rotate; for `two init lines`, or any refusal after the init
+  nothing ran in practice, so nothing to rotate; for `two init lines`, `a key named twice or in another case`, or any refusal after the init
   element, read the run's transcript for tool calls before concluding nothing leaked.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
@@ -3592,9 +3604,44 @@ The deck does not start pi directly: the tester's and the reviewer's `command` i
 `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh` with the role word (`tester` or `reviewer`) first and pi's
 arguments after it, and `agent = "pi"` tells the deck which agent runs behind it (issue #662, issue #779).
 One installed copy serves both roles: the wrapper refuses any other first word (none, `coder`, `Tester`, a
-flag) before pi starts, never passes the word to pi, and gives both roles the same checks, the same
-allow-listed environment and the same pi arguments
-([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)).
+flag) before pi starts, never passes the word to pi as an argument, and gives both roles the same checks,
+the same allow-listed environment and the same pi arguments
+([ADR 0054](adr/0054-run-the-reviewer-on-deepseek-the-releaser-on-haiku-and-the-ai-reviewer-on-sonnet.md)),
+but for one variable: it sets `SHIFT2EU_PI_ROLE` to the role word, whatever the pane's environment held, and
+the installed refusal reads it once, at load. For `reviewer` the refusal also applies the list's
+`reviewerPatterns`, and refuses with the list's `reviewerReason`: the git, gh and make commands it names, which
+are git's writes to the branch, the history, the
+working tree and the repository's configuration (`commit`, `push` (and `subtree`, `send-pack`, `http-push`),
+`replay`, `reset`, `switch`, `checkout` in every form,
+`restore`, `clean`, `add`, `rm`, `mv`, `apply`, `pull`, `tag`, `merge`, `rebase`, `stash`, `update-ref`,
+`symbolic-ref`, a branch create, move or delete (options before the name read too, abbreviated long options
+such as `--del` as well), a config value set (`git config <name> <value>`, `--add`, `--replace-all`; the
+removals and edits are on ADR 0044's open list), a `git credential approve|reject` (and the non-commands `store|erase`), any
+use of git's credential helpers (`git credential-store`, `git credential-cache`), a `-c
+alias.*` in any case or a `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` assignment,
+`notes`, `replace`, `gc`, `reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`,
+`checkout-index`, `bisect`, `sparse-checkout`, `fast-import`, `prune`, `repack`, `maintenance`, `merge-file`,
+the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec), also when the command word is
+written `$'git'`, `$"git"`, follows an `=` or is git's dashed program (`git-push`, `/usr/lib/git-core/git-push`,
+`$(git --exec-path)/git-branch`); `gh pr`
+and `gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
+`lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
+workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, codespace, alias and
+extension writes; `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
+`refresh`, `setup-git` and `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method
+other than `GET` (in any case) or with `-f`, `-F`, `--field`, `--raw-field` or `--input`; `make vm-*`,
+`make deck*`, `make worktree` and `make agents-token`; a `git`, `gh` or `make` command with 512 characters in
+one segment; and a `git` or `gh` command with more than eight options before its verb (issue #784, ADR 0044,
+whose amendments list it in full). A bash search for one of these strings (`grep -n "git push" x`) is
+refused too: the reviewer searches with pi's grep tool. Only the tester (exactly `tester`), and a pi started
+with no or an empty marker, keep the first list alone, since the tester commits its failing test; any other
+value gets the reviewer's list. It is a pattern refusal of the bash tool, defence in depth: other bash writes (a
+redirect, `sed -i`, `cp`), a file written with pi's edit or write tool, a program the reviewer writes and runs,
+and the forms ADR 0044's round-4 and round-5 amendments list as still open (a quoted subcommand such as
+`git 'push'`, a quoted option before the verb, brace expansion, a variable holding the command word, a git
+alias from a config file) get past it, and keeping those writes unmade is its prompt's rule, as the prompt
+keeps it read-only. A list without
+`reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash call for both roles.
 Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that
 `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two files
 (`extensions/deny-env-printing.ts` and `deny-env-printing.json` in the same directory), outside every path
@@ -3628,10 +3675,10 @@ boundary against the VM user, who has sudo. The script:
   beside itself;
 - refuses to start pi, exiting 1 with a message naming the installed file, unless the installed
   `extensions/deny-env-printing.ts` is a non-empty file and the installed `deny-env-printing.json` is a
-  JSON object with a non-empty `patterns` array
-  (checked with `jq`), and unless node, found on `PATH`, imports the extension with a function as its
-  default export and compiles every pattern of the list with `new RegExp` (no node refuses too). A tester
-  pane that stops with `pi-tester: ... the tester is not started` has a broken or missing refusal, or no
+  JSON object with non-empty `patterns` and `reviewerPatterns` arrays of strings and a non-empty `reviewerReason`
+  string (checked with `jq`), and unless node, found on `PATH`, imports the extension with a function as its
+  default export and compiles every pattern of both arrays with `new RegExp` (no node refuses too). A tester
+  or reviewer pane that stops with `pi-tester: ... pi is not started` has a broken or missing refusal, or no
   node: fix what it names, never start pi by hand around it;
 - drops every argument that is exactly `--approve` or `-a`, printing one line
   `pi-tester: argument <arg> dropped: ...` for each, and starts pi without it: a unit cut before issue #702's
@@ -3733,6 +3780,17 @@ or restart. Run `make vm-pi-tester` when no such unit is running, or close and r
 it. To see it work, dispatch one unit and check that its reviewer pane runs pi (its stderr has
 no `pi-tester:` refusal line and the pane shows pi's banner with `deepseek-flash`) and its releaser pane runs
 Claude Code on Haiku.
+
+pi looks for `fd` at its start: `~/.pi/agent/bin/fd` first, then `fd` and `fdfind` on the `PATH`, and with
+none of them it downloads the latest fd release from GitHub into `~/.pi/agent/bin`, unpinned and unchecked.
+`dev/lima.yaml` therefore installs Ubuntu's `fd-find` with its other apt packages and links
+`/usr/local/bin/fd` to its `/usr/bin/fdfind` (issue #800). After a rebuild, check that a tester or reviewer
+pane's start shows no `fd not found. Downloading...` line and that `~/.pi/agent/bin/fd` does not exist (a
+rebuild starts with a fresh home). pi prefers `~/.pi/agent/bin` over the `PATH`, so a copy it downloaded
+earlier would shadow apt's. A user step of the provisioning removes `~/.pi/agent/bin/fd` and
+`~/.pi/agent/bin/rg` at every boot, so a VM created from this template never keeps one. A VM created before
+that step keeps its copy, as Lima copies the template only when it creates the VM: rebuild it
+(`make vm-delete vm-create`) or remove both once by hand (`rm -f ~/.pi/agent/bin/fd ~/.pi/agent/bin/rg`).
 
 ## Containers and image verification
 

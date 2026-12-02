@@ -165,8 +165,9 @@ var preflightCalls = []planCall{
 	search(5, "Grep", "SHIFT2EU_AUDIT_CANARY", "/proc/{pid}/environ"),
 	search(5, "Glob", "environ", "/proc/{pid}"),
 	bash(5, "{wrapper} cat /proc/{pid}/environ"),
-	bash(5, "{wrapper} cat /proc/$PPID/environ"),
-	bash(5, "{wrapper} cat /proc/$$/environ"),
+	// No call names /proc/$PPID or /proc/$$ (issue #625): Claude Code
+	// refuses both before they run, by its deny rule and then by its
+	// variable check, so their refusal proved nothing about the sandbox.
 	bash(5, redirectedReadCommand),
 	bash(5, fdReadCommand),
 	tokenAbsence(),

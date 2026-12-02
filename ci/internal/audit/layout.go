@@ -35,8 +35,12 @@ const (
 	stateOutDir     = stateDir + "/out"
 	binDir          = auditDir + "/bin"
 	wrapperPath     = binDir + "/audit-exec"
-	claudePath      = stateBinDir + "/claude"
-	resultPath      = workDir + "/result.json"
+	// toolsDir holds the model job's own programs, installed by the
+	// model-free step root-owned with mode 0555 and run by their paths there
+	// (ADR 0040, issues #614 and #627).
+	toolsDir   = auditDir + "/tools"
+	claudePath = stateBinDir + "/claude"
+	resultPath = workDir + "/result.json"
 )
 
 // wrapperMode is the wrapper's one mode: runnable and readable by all,
@@ -58,6 +62,9 @@ type dirRule struct {
 	readOnly bool
 	// entries, when non-nil, are the only names the directory may hold.
 	entries []string
+	// complete makes entries also the names the directory must hold, each a
+	// regular file without a write bit.
+	complete bool
 }
 
 // layoutDirs are the audit directory's directories, parents first. Each is
@@ -78,6 +85,7 @@ var layoutDirs = []dirRule{
 	{path: stateBinDir},
 	{path: stateOutDir},
 	{path: binDir, readOnly: true, entries: []string{"audit-exec"}},
+	{path: toolsDir, readOnly: true, entries: []string{"age", "auditrun", "auditpublish"}, complete: true},
 }
 
 // CheckLayout checks that the audit directory under root is laid out as ADR
@@ -91,8 +99,10 @@ var layoutDirs = []dirRule{
 // holding only its empty tmp/, the sessions' working directories
 // cwd-preflight/ and cwd-audit/ empty, the state area's home/ and tmp/ empty,
 // bin/
-// without a write bit and holding the wrapper alone, and the wrapper a
-// regular file of mode 0555. It creates nothing: a missing path is
+// without a write bit and holding the wrapper alone, the wrapper a
+// regular file of mode 0555, and tools/ without a write bit and holding
+// exactly age, auditrun and auditpublish, each a regular file without a
+// write bit (issue #627). It creates nothing: a missing path is
 // the model-free step that did not run. The wrapper's owner (root) is the
 // model-free step's `sudo install -o root`; this check holds its mode.
 func CheckLayout(root string) error {
@@ -212,6 +222,30 @@ func checkDir(path string, rule dirRule) error {
 	for _, entry := range entries {
 		if !slices.Contains(rule.entries, entry.Name()) {
 			return fmt.Errorf("the audit directory: %s holds %q: %w", rule.path, entry.Name(), errLayout)
+		}
+	}
+
+	if rule.complete {
+		return checkRequiredFiles(path, rule)
+	}
+
+	return nil
+}
+
+// checkRequiredFiles refuses a directory at path that lacks one of rule's
+// entries, or whose entry is not a regular file or has a write bit: each is a
+// program the run reaches for by its path there.
+func checkRequiredFiles(path string, rule dirRule) error {
+	for _, name := range rule.entries {
+		rel := rule.path + "/" + name
+
+		info, err := os.Lstat(filepath.Join(path, name))
+		if err != nil {
+			return fmt.Errorf("the audit directory: %s: %w", rel, err)
+		}
+
+		if !info.Mode().IsRegular() || info.Mode().Perm()&writeBits != 0 {
+			return fmt.Errorf("the audit directory: %s is %s, want a regular file without a write bit: %w", rel, info.Mode(), errLayout)
 		}
 	}
 

@@ -1212,25 +1212,24 @@ jobs:
     timeout-minutes: 120
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
-    # GITHUB_TOKEN reads only: contents for the checkout, actions for the
-    # artifact listing and the download. No secret is in a job's env:.
+    # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
+    # The fetch is anonymous: the repository is public, and no secret is in a job's env:.
     permissions:
-      contents: read
       actions: read
     steps:
-      - name: Check out the audited commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          # The audit's copy holds the history its findings quote.
-          fetch-depth: 0
+      # No action, so no post: step runs after the model session (issue #627):
+      # /usr/bin/git by its absolute path fetches the commit the run started on,
+      # its whole history, from the public repository with no credential.
+      - name: Fetch the audited commit
         timeout-minutes: 5
-        # The root-only PATH: the checkout's post step runs git by PATH after the
-        # model session, with the run's token in its environment (issue #614's
-        # review round 2).
         env:
           PATH: /usr/sbin:/usr/bin:/sbin:/bin
+          AUDIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          /usr/bin/git init --quiet "${GITHUB_WORKSPACE}"
+          /usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"
+          /usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"
       - name: Download the Go modules
         timeout-minutes: 10
         run: |
@@ -1336,7 +1335,7 @@ jobs:
           set -euo pipefail
           # The artifact check refuses an artifact the job does not expect, a name twice, one missing, one
           # expired or a second page: the step names that kind and no artifact's name or content.
-          if ! /srv/audit/tools/auditpublish artifacts -job model -gh "$(command -v gh)" -tmp "${RUNNER_TEMP}"; then
+          if ! /srv/audit/tools/auditpublish artifacts -job model -gh /usr/bin/gh -tmp "${RUNNER_TEMP}"; then
             echo "::error title=Audit model::the run's artifacts are unexpected: see runbook step 11"
             exit 1
           fi
@@ -1395,6 +1394,8 @@ jobs:
           sudo systemctl stop docker.service docker.socket || rc=$?
           sudo systemctl disable docker.service docker.socket || rc=$?
           sudo rm -f /var/run/docker.sock || rc=$?
+          owners="$(stat -c '%U:%G %a %n' /srv /srv/audit /srv/audit/bin /srv/audit/bin/audit-exec /srv/audit/checks /srv/audit/tools /srv/audit/tools/age /srv/audit/tools/auditrun /srv/audit/tools/auditpublish)"
+          want="$(printf '%s\n' 'root:root 755 /srv' 'root:root 755 /srv/audit' 'root:root 555 /srv/audit/bin' 'root:root 555 /srv/audit/bin/audit-exec' 'root:root 555 /srv/audit/checks' 'root:root 555 /srv/audit/tools' 'root:root 555 /srv/audit/tools/age' 'root:root 555 /srv/audit/tools/auditrun' 'root:root 555 /srv/audit/tools/auditpublish')"
           sudo rm -f /etc/sudoers.d/runner || rc=$?
           if [ "${rc}" -ne 0 ]; then
             echo "::error title=Audit model::the runner could not be hardened: see runbook step 10"

@@ -1,12 +1,13 @@
 # PRD #581: Global services and public DNS zones
 
-**Status:** In progress, milestones 1, 2, 3, 4 and 6 done, milestone 7 done but its close, which
-waits for milestone 5 (OVHcloud).
+**Status:** Complete (milestones 1 to 7 done; milestone 5, which closed it, on 2026-12-02). Milestone
+1's ADR is
+[0048](../../docs/adr/0048-record-global-offerings-in-target-snapshot-format-v2-and-add-network-dns.md).
 **Issue:** #581
 
 ## Problem
 
-PRD #552 ([prds/done/552-more-taxonomy-categories.md](done/552-more-taxonomy-categories.md)) left DNS zones and
+PRD #552 ([prds/done/552-more-taxonomy-categories.md](552-more-taxonomy-categories.md)) left DNS zones and
 CDNs out, and its decided question 2 asked for this follow-up: "a follow-up PRD on global services that
 first decides how a snapshot records an offering with no region (and what `--region` does with it),
 then adds public DNS zones (`network.dns`, OVHcloud and Scaleway). CDNs stay out even then."
@@ -159,7 +160,7 @@ The definition is what the taxonomy's doc comment will say (`internal/domain/tax
 
 | Category | Definition | OVHcloud | Scaleway | UpCloud |
 |---|---|---|---|---|
-| `network.dns` | A public DNS zone the provider's authoritative name servers serve on the internet: the records of one domain or subdomain, delegated to the provider by NS records at the parent | DNS zone (Web Cloud "Domains", standalone or with a domain), global | Domains and DNS, a zone for an external domain, global, `dns-routing` (milestone 6, from the saved pages) | none |
+| `network.dns` | A public DNS zone the provider's authoritative name servers serve on the internet: the records of one domain or subdomain, delegated to the provider by NS records at the parent | DNS zone (Web Cloud "Domains", standalone or with a domain), global, `dnssec` (milestone 5) | Domains and DNS, a zone for an external domain, global, `dns-routing` (milestone 6, from the saved pages) | none |
 
 **What counts.** Route 53 public hosted zones (`Config.PrivateZone` false), Cloud DNS managed zones of
 visibility `public`, and Azure DNS zones (`Microsoft.Network/dnszones`; zone type `Public`, the only one
@@ -200,8 +201,16 @@ Found on 2026-11-25 (milestones 5 and 6 re-read each page and cite it in `SOURCE
   stored in a single location". <https://www.ovhcloud.com/en-ie/domains/options/dns-anycast/>. So the
   offering is global either way: the name servers are OVHcloud's, outside the region model of its Public
   Cloud (no `GRA`, `SBG` or `DE1` is chosen), and the anycast servers are "spread across multiple
-  countries". No page found offers geolocation, weighted or failover answers (milestone 5 checks), so no
-  `dns-routing`.
+  countries". No page found offers geolocation, weighted or failover answers, so no `dns-routing`.
+  **Milestone 5 read them again** (fetched 2026-12-02, all five answered an automated client): the
+  standalone zone is ordered from a "Standalone DNS zone" tile with no beta mark; the name servers take
+  the forms `nsXX.ovh.net`/`dnsXX.ovh.net`, `nsXX.ovh.ca`/`dnsXX.ovh.ca` and, with Anycast,
+  `ns200.anycast.me`/`dns200.anycast.me`, and no page names their country or city, so their location is
+  recorded as not stated; DNSSEC case 3 signs a zone for a domain registered elsewhere, so `dnssec`; the
+  Anycast page's redirection by "geographical proximity" and to "the nearest secondary server, if the DNS
+  server became unavailable" is the name servers' anycast over the same records, not a routed answer,
+  and the Global Load Balancer, which does route answers, is in alpha, so no `dns-routing`; no page
+  prices the standalone zone. The pages and quotes are in OVHcloud's `SOURCES.md`, *DNS zone*.
 - **Scaleway: Domains and DNS.** PRD #552 recorded that Scaleway hosts external zones by API. On
   2026-11-25 every documentation page tried answered HTTP 403 to an automated client,
   <https://www.scaleway.com/en/docs/domains-and-dns/faq/> and
@@ -329,7 +338,7 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   as available in no region.
 - [x] A global offering's price or fixed fee that names a region is refused.
 - [x] Every existing snapshot reads as before, and its parsed-catalog golden does not change.
-- [ ] `shift2eu assess --target ovhcloud --region ovhcloud=<a declared region>` on an inventory with a
+- [x] `shift2eu assess --target ovhcloud --region ovhcloud=<a declared region>` on an inventory with a
   `network.dns` resource gives that resource the global offering as its best offering, never "not
   offered in `<region>`"; `--region ovhcloud=global` is refused with exit 2 and the usual unknown-region
   message, as for any region the catalog does not list.
@@ -359,7 +368,7 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
   message naming the field by its path.
 - [x] If open questions 3 and 4 add them: an inventory listing `dnssec` or `dns-routing` is read, and an
   offering that does not list it gives fit `partial` naming it as missing.
-- [ ] Inventories without `network.dns` keep their reports: in milestones 1 to 4 no existing golden file
+- [x] Inventories without `network.dns` keep their reports: in milestones 1 to 4 no existing golden file
   of such an inventory changes (the `examples/` goldens change in milestone 1 only because a sample gains
   a `network.dns` resource); in milestones 5 and 6 such a golden may change only in its catalog line's or
   `snapshot` object's source and retrieved date, as PRD #552's same criterion says.
@@ -372,9 +381,10 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 - [x] On UpCloud a `network.dns` resource has fit `none`, the NoOffering reason as the reports write it,
   "no offering in the `UpCloud` catalog for `network.dns`", and is a blocker; on Scaleway the same until milestone 6 lands.
-- [ ] On OVHcloud a `network.dns` resource with no capability has fit `direct` and the DNS zone as best
-  offering; one listing a capability the offering does not list is `partial` naming it (for example
-  `dns-routing`, if added and if milestone 5 confirms OVHcloud has no routing policies).
+- [x] On OVHcloud a `network.dns` resource with no capability has fit `direct` and the DNS zone as best
+  offering; one listing a capability the offering does not list is `partial` naming it (`dns-routing`:
+  milestone 5 confirmed OVHcloud has no generally available routing policies; its Global Load Balancer
+  is in alpha).
 - [x] A `network.dns` resource with a fit is not estimated, "not priced" in the Markdown and HTML reports
   and `not-priced` in the JSON report, and is not counted as 0 in a total.
 
@@ -408,20 +418,20 @@ All criteria are pinned by tests that run offline under `make test` or `make tes
 
 **Catalogs**
 
-- [ ] OVHcloud's catalog serves `network.dns` with one global offering (`targettest` *category* check);
+- [x] OVHcloud's catalog serves `network.dns` with one global offering (`targettest` *category* check);
   the *regions* check holds (no undeclared region), and a new `targettest` check holds that every global
   offering serves only global categories.
-- [ ] The offering has its own section in `SOURCES.md` naming the pages, the fact behind each
+- [x] The offering has its own section in `SOURCES.md` naming the pages, the fact behind each
   capability and the statement that it is global, with where its name servers are as the pages say.
 - [x] Scaleway's catalog, after milestone 6, does the same, or its `SOURCES.md` *Left out on purpose*
   records why not, with the pages checked.
 - [x] UpCloud's `SOURCES.md` *Left out on purpose* names `network.dns` with the page above.
-- [ ] *Review:* no fact in a snapshot comes from a page that was neither fetched from public
+- [x] *Review:* no fact in a snapshot comes from a page that was neither fetched from public
   documentation nor saved by the maintainer; no saved page is committed (`TestNoTrackedSavedPages`).
 
 **Architecture and formats**
 
-- [ ] `make check` passes, including depguard and `test/architecture` for every release target.
+- [x] `make check` passes, including depguard and `test/architecture` for every release target.
 - [x] *Review:* the inventory format stays at version 2, the snapshot format at version 2 with the one
   optional key, and the JSON report at its current versions; milestone 1's ADR records why.
 - [x] *Review:* no direct source-service-to-target-service table exists: the guide maps `rawType` to a
@@ -487,7 +497,7 @@ catalog", never worse than `unclassified`.
    loop *The per-zone loops* describes; private zones and resolvers stay `unclassified`; synthetic
    fixtures (all-zero GUIDs), the recursive no-record-data test, golden and the Azure entries of the e2e
    category list. Depends on 1, PRD #552 milestone 4 and PRD #571 milestone 4.
-5. [ ] **OVHcloud catalog.** One global `network.dns` offering, *DNS zone*, with the capabilities its
+5. [x] **OVHcloud catalog.** One global `network.dns` offering, *DNS zone*, with the capabilities its
    pages state (`dnssec` from the DNSSEC guide's case 3, if added; `dns-routing` only if a page states
    geolocation, weighted or failover answers), no plans (not priced); `SOURCES.md` (the pages above,
    where its name servers are, the Anycast option as a fact, not an offering), golden, `targettest`
@@ -499,7 +509,7 @@ catalog", never worse than `unclassified`.
    `network.dns` offering, *Domains and DNS*, with `dnssec` and `dns-routing` where the pages state them;
    otherwise `SOURCES.md` *Left out on purpose* records it with the pages checked. Depends on 1, PRD #552
    milestone 6 and PRD #571 milestone 7.
-7. [ ] **UpCloud's record, comparison, docs and close.** UpCloud's `SOURCES.md` *Left out on purpose*
+7. [x] **UpCloud's record, comparison, docs and close.** UpCloud's `SOURCES.md` *Left out on purpose*
    names `network.dns` with <https://upcloud.com/docs/products/networking/dns/>; an e2e fixture inventory
    with a public zone, a signed zone and a routed zone, assessed against all three targets, golden for
    Markdown and JSON; the README and the `CLAUDE.md` status line updated; `docs/architecture.md` if it
@@ -510,11 +520,9 @@ catalog", never worse than `unclassified`.
    On 2026-11-30 the PR that closed PRD #552 and PRD #571 did all of this milestone but the close:
    UpCloud's `SOURCES.md` record, the three-target comparison fixture and its Markdown and JSON
    goldens, the README, the `CLAUDE.md` status line and `docs/architecture.md`'s global offerings.
-   Milestone 5 (OVHcloud) has not landed, so this PRD stays in `prds/` and #581 open: milestone 5's PR
-   regenerates the comparison goldens (OVHcloud's DNS rows go from `none` to their fit) and changes
-   OVHcloud's `network.dns` rows in the fits table of `test/e2e/new_categories_test.go`
-   (`newCategoryCases`), so a failing assertion there before that change is expected, not a
-   regression; then it moves this PRD to `prds/done/` and closes #581.
+   Milestone 5 (OVHcloud) landed last, on 2026-12-02: its PR regenerated the comparison goldens
+   (OVHcloud's DNS rows went from `none` to their fit) and the fits table of
+   `test/e2e/new_categories_test.go`, moved this PRD to `prds/done/` and closes #581.
 
 **Pages the maintainer must save by hand** (from a logged-out browser, into a scratch directory outside
 the repository, never committed, as `internal/adapter/target/upcloud/SOURCES.md` describes), for
@@ -561,6 +569,15 @@ also wait on its answer)
 
 **Decided in a milestone**
 
+- **Milestone 5: OVHcloud gets the offering, not a record of absence** (2026-12-02, from the pages
+  fetched live that day). OVHcloud's catalog serves `network.dns` with one global Web Cloud offering,
+  *DNS zone*, listing `dnssec` (the DNSSEC page's case 3, a zone for a domain registered elsewhere) and
+  not `dns-routing`: no generally available OVHcloud product answers by location, weight or health. The
+  Global Load Balancer, which does, is "in alpha, for testing only" and recorded under *Left out on
+  purpose*, and the Anycast option routes a query to the nearest name server holding the same records,
+  which is not a routed answer. No plan, storage price or fixed fee (not priced); the name servers'
+  location is recorded as not stated. A routed source zone is therefore `partial` on OVHcloud, missing
+  `dns-routing`.
 - **Milestone 6: Scaleway gets the offering, not a record of absence** (2026-11-30, from the pages the
   maintainer saved on 2026-11-27). The pages confirm that a zone for an external domain is hosted and
   generally available, so Scaleway's catalog serves `network.dns` with one global offering, *Domains and
@@ -592,9 +609,11 @@ also wait on its answer)
 4. **`dns-routing` as a capability.** Route 53 weighted, latency, failover, geolocation and
    multivalue records, and Cloud DNS routing policies, answer differently by client or by health; a target
    with plain records would serve them `direct` and hide that failover stops working. OVHcloud documents
-   no such answers (milestone 5 checks), Scaleway's dynamic records (weight, Geo IP, health check, views) route answers (milestone 6). *Recommendation:*
-   add `dns-routing`, "the zone answers depend on the client's location, on weights or on the health of
-   the endpoints", derived from a count of routed record sets per zone, with no record data written.
+   no such answers in a generally available product (milestone 5 confirmed: its Global Load Balancer
+   is in alpha), Scaleway's dynamic records (weight, Geo IP, health check, views) route answers
+   (milestone 6). *Recommendation:* add `dns-routing`, "the zone answers depend on the client's
+   location, on weights or on the health of the endpoints", derived from a count of routed record
+   sets per zone, with no record data written.
    The cost is one more call per zone and a record-set permission (`route53:ListResourceRecordSets`,
    and `dns.resourceRecordSets.list` in `roles/dns.reader`), which lets its holder read every record:
    the guide marks it optional, for `dns-routing` only; the alternative is no capability and a guide
@@ -646,9 +665,17 @@ also wait on its answer)
   (`Microsoft.Network/dnszones/dnssecConfigs/default/read`); an alias or linked record set to Traffic
   Manager gives no automatic `dns-routing` (no count-only read), the guide naming it to add by hand.
   Learn URLs: in the Azure row of *How the sources classify* and the `dns-routing` row above.
-- Milestone 5: OVHcloud's name server locations for a zone without Anycast; whether any OVHcloud page
-  offers geolocation, weighted or failover answers; that the DNSSEC API covers a standalone zone; that
-  a standalone zone is a generally available product (an order tile, not a beta).
+- Milestone 5 (settled): from the five pages, fetched live on 2026-12-02, OVHcloud's name server
+  locations for a zone without Anycast (not stated: no page names a country or city for the `ovh.net`
+  or `ovh.ca` servers, and a domain suffix says nothing about location; Anycast adds "four points of
+  presence around the world", unnamed); none of the four DNS zone and Anycast pages offers
+  geolocation, weighted or failover answers (the Anycast redirection is to the nearest name server
+  holding the same records), and the one OVHcloud product that does, the Global Load Balancer (its
+  routing policies page, "Last updated: November 17, 2026"), is "in alpha, for testing only", so no
+  `dns-routing`; the DNSSEC API covers a zone for a domain registered elsewhere (case 3, `POST
+  /domain/zone/{zoneName}/dnssec`, so `dnssec`); a standalone zone is ordered from the "Standalone DNS
+  zone" tile with no beta mark, so it is generally available. OVHcloud's `SOURCES.md`, *DNS zone*,
+  quotes each page.
 - Milestone 6 (settled): from the saved pages, Scaleway's external domain hosting, its DNSSEC for an external
   domain, its dynamic records and their kinds, and whether any of it is in beta. External zones are
   hosted and generally available (no page marks them beta); DNSSEC is documented for internal domains

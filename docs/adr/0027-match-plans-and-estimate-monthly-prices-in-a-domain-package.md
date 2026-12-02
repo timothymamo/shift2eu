@@ -11,6 +11,8 @@
   memory alone, and a never-priced category with a fit gets the reason `not-priced`; amended by
   [0047](0047-add-search-opensearch-and-messaging-kafka-and-price-their-storage-per-node.md): `search.opensearch`
   and `messaging.kafka` are priced by plan with their storage per node × count, not stored once; amended
+  2026-12-02 by issue [#818](https://github.com/timothymamo/shift2eu/issues/818): an estimate scoped to a
+  region keeps naming the smallest covering plan when no covering plan has a price there; amended
   by [0055](0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md): the plan is
   priced and chosen at the node count its offering bills, a tier that runs the resource's count is
   preferred, per-GiB storage is priced at least at its offering's minimum, and `registry.container` is
@@ -167,6 +169,25 @@ chosen plan's offering.
 - A `ByStorage` resource is priced on the best candidate offering whose storage price in the region
   is lowest, ties by offering name, and is "not estimated: no price" when none has one.
 
+*Amended (2026-12-02, issue [#818](https://github.com/timothymamo/shift2eu/issues/818)), decided by the
+maintainer:*
+
+- **An unpriced covering plan stays named.** When covering plans exist on a best candidate offering
+  offered in the estimate region, but none of them has a price there, the estimate keeps naming the
+  smallest of them (the order above: fewer vCPUs, less memory, plan name, offering name; for
+  `cache.redis`, less memory first, ADR 0046), with `Priced` false and the reason `no-price`, which the
+  reports render "not estimated: no price in `<region>`". This holds with `--region` as without it.
+- **Why.** The plan tells the reader which size would fit the resource, which is worth knowing even
+  where the snapshot gives that size no price: the reader can look the plan up, or choose another
+  region. The reason says plainly that it is not priced there, so the name is never read as an offer.
+- **The case that raised it.** A Scaleway assessment scoped to `it-mil` names POP2, PLAY2 and PRO2 plans
+  as "not estimated: no price in `it-mil`"; after issue
+  [#806](https://github.com/timothymamo/shift2eu/issues/806) POP2 has no price in Milan at all, so the
+  report names a plan the snapshot does not price there. That is this rule working as decided, not a
+  defect.
+- Nothing else changes: when any covering plan has a price in the region, the cheapest priced one is
+  chosen, as before, and no report, golden or catalog changes.
+
 ### The reasons a resource is not estimated
 
 `estimate.Reason`, checked in this order, the first that applies winning:
@@ -234,6 +255,11 @@ no total. Sizes never reach the mapping, so the fits are those of the same inven
 - **The plan from every candidate with the best fit.** Proposed while planning the milestone. Refused for
   partial fits: it could put a resource on an offering that lacks more of its capabilities than the
   verdict's best, only because it is cheaper.
+- **Naming only a plan priced in the region** (issue #818, declined 2026-12-02). When no covering plan
+  has a price in the estimate region, name no plan and report "no priced plan in `<region>`". It
+  would never show a plan the snapshot does not price there, but it hides which size would fit, and
+  it moves the estimate goldens of the Markdown, JSON, PDF and HTML reports for no gain in accuracy:
+  the resource is not estimated either way.
 - **Cheapest by the whole estimate (plan plus storage).** Arguably closer to a bill, but not the
   PRD's rule, and it couples plan choice to storage prices.
 - **Database storage × count.** What the inventory's per-node vCPU and memory would suggest, but the

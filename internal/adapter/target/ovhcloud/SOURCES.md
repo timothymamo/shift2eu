@@ -1,7 +1,8 @@
 # OVHcloud catalog snapshot: sources
 
 `catalog.json` is a hand-compiled, dated snapshot of what OVHcloud **Public Cloud** offers in its EU regions,
-in taxonomy terms. This file records where each fact comes from, so the snapshot can be checked and refreshed.
+in taxonomy terms, and of one global Web Cloud offering, *DNS zone* (PRD #581 milestone 5). This file
+records where each fact comes from, so the snapshot can be checked and refreshed.
 
 ## How it was compiled
 
@@ -134,6 +135,12 @@ in taxonomy terms. This file records where each fact comes from, so the snapshot
   volume (*Block Storage*, SSE-OMK): the encrypted volumes stay the *Block Storage LUKS* offerings, and
   no capability changed. `retrievedOn` is this
   date, 2026-12-01, the date every price was last read (ADR 0007).
+- **One global offering added on 2026-12-02 for PRD #581 milestone 5.** *DNS zone*, for the category
+  `network.dns`, from four documentation pages (the Global Load Balancer routing-policies page for
+  `dns-routing` only) and the Anycast DNS product page, each fetched live that day with an anonymous
+  client, which every one answered in full (its section below), so no page had to be saved by hand.
+  It is global (no region of its own), carries no price, and changed no other offering, capability,
+  region or price; no price was read, so `retrievedOn` stays 2026-12-01.
 - **Managed Private Registry priced for issue #557 (ADR 0055).** The registry's plans `S`, `M` and `L`
   moved from figures quoted for the reader to plans of the snapshot, matched on the storage each
   includes, from the prices page's figures, which the December 2026 saved copy of the prices page still
@@ -231,7 +238,8 @@ read on 2026-11-13, or on 2026-11-14 where a section says so (issue #219). "The 
 - **Not priced.** Load Balancer is sold by size (S, M, L, XL), which no inventory field records, so
   its offerings carry no plan, storage price or fixed fee, and an estimate reports them "not priced"
   (PRD #552, decided question 6). The prices page's figures for them are in their sections, for the
-  reader only.
+  reader only. *DNS zone* (PRD #581 milestone 5) records none either: `network.dns` is never priced
+  (PRD #581, open question 5), so a zone is not estimated, reason `not-priced`.
 - **Managed Private Registry.** Sold by plan, Small, Medium and Large, each with a fixed amount of
   included storage. Since issue #557 (ADR 0055) a registry's size is the GiB of images it stores, so the
   offering records the three plans by their included storage alone, with no vCPUs and no memory, and an
@@ -271,12 +279,16 @@ read on 2026-11-13, or on 2026-11-14 where a section says so (issue #219). "The 
 
 - **Scope:** OVHcloud Public Cloud only (PRD #11). Bare Metal dedicated servers, Hosted Private Cloud, Web
   Cloud, Local Zones and the SecNumCloud platform are out of scope. So `compute.baremetal` is served by the
-  Public Cloud's Metal Instances only.
+  Public Cloud's Metal Instances only. **One exception:** `network.dns` (PRD #581), which OVHcloud sells
+  only in Web Cloud ("Web Cloud > Domains & DNS"): its one offering, *DNS zone*, is a global offering and
+  takes no Public Cloud region.
 - **Regions:** one code per location, the code the regions page prints under each location (PRD #11,
   *one region name per location*). Only locations in EU member states are declared. Products name their
   regions differently; *Declared EU regions* below records which product-level names each code covers.
   An offering lists a region when the regions page ticks the product there, unless a product page narrows
-  it, which is noted.
+  it, which is noted. A **global** offering (PRD #581, ADR 0048, a category the taxonomy marks global,
+  today `network.dns` alone) lists no region: it is not served from a region the user chooses, and is
+  available in every declared region (*DNS zone*).
 - **1-AZ and 3-AZ regions:** Paris and Milan are 3-AZ regions (three availability zones); the others are
   1-AZ regions. OVHcloud sets a product's deployment mode by the region: Object Storage, Managed Kubernetes
   and Public Cloud Databases deployed in Paris or Milan are 3-AZ deployments, and so is a Load Balancer
@@ -403,6 +415,11 @@ in `RBX`), so `GRA` stays the default for the same reason as before.
 *Analytics for OpenSearch Multi-node 3-AZ* and *Analytics for Kafka 3-AZ*). Both `GRA` and `LIM` price
 every plan of the new offerings (the Gen 2 OpenSearch and Kafka flavours are priced in both, not in
 `RBX`), so `GRA` stays the default.
+
+**Unchanged on 2026-12-02 (PRD #581 milestone 5)** with the one new offering, of 36 in all: *DNS zone*
+is global, hosted in none of the regions and available in all of them (ADR 0048), so every count above
+gains one: `GRA` and `LIM` 22 each, `SBG` 21, `RBX` and `WAW` 20, and `PAR` and `MIL` 17 each. The order
+does not change, and *DNS zone* carries no price, so `GRA` stays the default.
 
 The choice says nothing about which region is cheapest or best. Prices are the same in every 1-AZ region
 where a plan is offered; the 3-AZ regions charge more for databases (*Prices*).
@@ -979,6 +996,94 @@ regions. A tier variant of *Databases for Valkey* (tier-variant rule). Pages, re
 | `Production B3-256` | 64 | 256 GB per node × 2 nodes | 5.6088 | 11.2176 | `4094.424` | all |
 
 - **No storage price:** as for *Databases for Valkey*.
+
+### DNS zone
+
+Category `network.dns` (PRD #581 milestone 5). A **global** offering (PRD #581, the region model,
+option A, ADR 0048): `"global": true` with no region of its own. A Web Cloud product, the one exception
+to the Public Cloud scope (*Rules applied*). Pages, each fetched live on 2026-12-02 with an anonymous
+client and read in full, the site navigation around each article included (each documentation page is
+over 1.3 MiB of HTML), as data from a scratch directory outside the repository and never committed:
+
+- <https://docs.ovhcloud.com/en/guides/web-cloud/domains/dns-zone-create> ("Creating an OVHcloud DNS
+  zone for a domain name", "Last updated: November 18, 2026");
+- <https://docs.ovhcloud.com/en/guides/web-cloud/domains/dns-zone-general-information> ("Last updated:
+  November 18, 2026");
+- <https://docs.ovhcloud.com/en/guides/web-cloud/domains/dns-dnssec> ("Last updated: November 18,
+  2026");
+- <https://www.ovhcloud.com/en-ie/domains/options/dns-anycast/> (the Anycast DNS option, Ireland
+  edition);
+- <https://docs.ovhcloud.com/en/guides/network/global-load-balancer/global-load-balancer-routing-policies>
+  (Global Load Balancer routing policies, "Last updated: November 17, 2026"; listed in the site
+  navigation of the three documentation pages above), for `dns-routing` only.
+
+- **Category fit: a hosted zone for a domain registered anywhere.** The create page orders a zone on its
+  own: "In the Standalone DNS zone tile, click Order", then "enter in the Domain name field the domain
+  name (for example: domain.tld) for which you want to create an OVHcloud DNS zone". The zone is
+  activated by delegating the domain to OVHcloud's name servers: "You can activate/deactivate a DNS zone
+  by declaring the DNS servers of your domain name", at "The registrar registered your domain name", and
+  "you can only have one active DNS zone for your domain name". For a domain whose active zone is with
+  another provider, the page has the user ask that provider "to replace the NS-type DNS records". The
+  general information page lists the record types in four groups: "Pointer records (A, AAAA, CNAME,
+  DNAME, NS)", "Text records (TXT)", "Email records (MX, SPF, DKIM, DMARC)" and "Extended records (CAA,
+  HTTPS, LOC, NAPTR, RP, SRV, SSHFP, SVCB, TLSA)".
+  Registering a domain with OVHcloud is domain registration, which `network.dns` does not cover.
+- **General availability:** the create page orders the zone from a console tile, with no beta or
+  preview mark; the word "Beta" appears on the pages only in the site navigation, on other products
+  (Object Storage Private Endpoint, a HA-NAS private network). So it is read as generally available.
+- `dnssec`. The DNSSEC page's case 3, "Your domain name is not registered with OVHcloud and uses OVHcloud
+  DNS servers", the case this category covers: "you will need to retrieve the DNSSEC activation settings
+  ("Key Tag" / "Flag" / "Algorithm" / "Public key (encoded in base64)") from the OVHcloud side", by
+  calling "POST /domain/zone/{zoneName}/dnssec" with the zone name; OVHcloud then sends "an email from
+  OVHcloud to the contact email address of your OVHcloud DNS zone" holding "the 4 parameters [...]
+  required to activate DNSSEC with your domain name registrar", and the user gives them to the registrar
+  ("contact your domain name registrar with the 4 settings to enable the DNSSEC option for them"). So
+  OVHcloud signs the zone and publishes the keys the parent's DS record points at, the taxonomy's
+  definition. (Cases 1 and 2 are domains registered with OVHcloud.)
+- **Global, and where it is served:** a zone is served from OVHcloud's own name servers, which the create
+  page names in three forms: "nsXX.ovh.net and dnsXX.ovh.net or, nsXXX.ovh.net and dnsXXX.ovh.net",
+  "nsXX.ovh.ca and dnsXX.ovh.ca or, nsXXX.ovh.ca and dnsXXX.ovh.ca", and "ns200.anycast.me and
+  dns200.anycast.me (if you have subscribed to the DNS anycast option)". No page offers a region, a
+  Public Cloud location (`GRA`, `SBG`, `DE1`, ...) or any other location for a zone: the user picks
+  none. So the offering lists no region and is available in every declared region (a `--region`
+  assessment still reaches it).
+- **Location of the name servers: not stated.** No page checked names the country or city of the
+  `ovh.net`, `ovh.ca` or `anycast.me` name servers; a domain suffix says nothing about where a server
+  is, so `.ca` is not read as Canada nor `.net` as the EU. The Anycast page says that without the option
+  "Your DNS records are usually stored in a single location: i.e. the DNS server's physical location",
+  without naming it, and that the option duplicates them "in four points of presence around the world",
+  "with our DNS servers spread across multiple countries", without naming those either. Treat the
+  location as unknown, not as EU.
+- **The Anycast DNS option: a fact, not an offering.** The create page offers it while ordering a zone
+  ("Tick the DNS Anycast option (paid) if needed"), and the Anycast page prices it at "€1.09 ex.
+  VAT/year/Domain". It changes where the zone's name servers answer from, not what the zone offers, so
+  it is not an offering of its own, adds no capability, and is not priced (below).
+- **No `dns-routing`: the one product that offers it is in alpha.** OVHcloud's Global Load Balancer
+  answers by the client's location, by weight and by the health of the endpoints (the taxonomy's
+  `dns-routing`): "Global Load Balancer answers DNS queries for your zone, and chooses each answer
+  according to the record's routing policy and the health of your servers"; "Geolocation answers by
+  where the query comes from"; "Weighted shares the visitors between the entries by weight"; "Failover
+  sends everyone to the primary, and switches to the secondary when the primary's health check finds it
+  unavailable". But the same page warns: "Global Load Balancer is in alpha, for testing only: do not use
+  it for production workloads. Screens and behaviour may change before general availability." The
+  snapshot records only generally available products and features (as it leaves out Serverless and File
+  Storage Service, *Left out on purpose*), so `dns-routing` is left out (*Left out on purpose*), as of
+  2026-12-02: not because nothing offers it, but because what does is in alpha. The DNS zone itself
+  answers with plain records, of the types above; none of the four DNS zone and Anycast pages mentions
+  geolocation, weighted or failover answers outside its site navigation (whose "geolocate a website"
+  and "failover IP" entries are Web Hosting and Bare Metal guides, and whose Global Load Balancer
+  entries are the alpha product above). The Anycast page's redirection is the name servers' anycast: a
+  query goes "to the secondary DNS server that is physically closest", "The redirection depends on
+  its geographical proximity to the request", and "Their request would also be redirected to the
+  nearest secondary server, if the DNS server became unavailable". Every server holds the same
+  duplicated records ("duplicates your DNS records across the OVHcloud global network"), so the answer
+  is the same wherever the query lands: that is availability of the name servers, not a routed
+  answer. A source zone that lists `dns-routing` is `partial` on OVHcloud, missing it.
+- **Not priced:** no plan, storage price or fixed fee. The pages read give no price for the standalone
+  zone itself (the create page's order summary "shows the content and total of your order", with no
+  amount), and the Anycast option's €1.09 a year is an option, not recorded. `network.dns` is never
+  priced anyway (PRD #581, open question 5), so a resource of the category is not estimated, reason
+  `not-priced`.
 
 ### Instances
 
@@ -2222,7 +2327,18 @@ Active Archive, and Cold Archive in Paris only). Pages: <https://www.ovhcloud.co
   and Kafka MirrorMaker (no matching taxonomy category); Gateway and the other network services but the
   Load Balancer (no matching category); Local Zones (PRD #11). MongoDB, Valkey, Load Balancer and Managed
   Private Registry are offerings since PRD #552 milestone 5, OpenSearch and Kafka since PRD #571
-  milestone 5.
+  milestone 5, and the Web Cloud DNS zone since PRD #581 milestone 5.
+- **Global Load Balancer: DNS geolocation, weighted and failover answers, in alpha** (PRD #581
+  milestone 5). The one OVHcloud product that routes DNS answers (the taxonomy's `dns-routing`) is "in
+  alpha, for testing only: do not use it for production workloads" on 2026-12-02 (*DNS zone*, No
+  `dns-routing`), so it is no offering and *DNS zone* does not list `dns-routing`. Re-check its status
+  at each catalog check; once it is generally available, weigh it for `dns-routing` again.
+- **DNS zone `dns-routing`, and the Anycast DNS option** (PRD #581 milestone 5): none of the DNS zone
+  and Anycast pages offers geolocation, weighted or failover answers (only the alpha Global Load
+  Balancer above does); the Anycast option sends a query to the nearest name server
+  holding the same records, which is not a routed answer, and is an option of the zone, not an offering
+  (*DNS zone*). Domain registration, private zones and resolvers are not `network.dns` (PRD #581) and
+  are not recorded.
 - **OpenSearch and Kafka Enterprise/Advanced: no offering** (PRD #571 milestone 5, decision D1,
   under the tier-variant rule). OpenSearch's Advanced (Gen 3) and Enterprise (Gen 2) plans run 6 nodes,
   keep daily backups 30 days and carry a higher SLA (99.95% Single AZ, 99.99% Multi AZ); Kafka's run 6

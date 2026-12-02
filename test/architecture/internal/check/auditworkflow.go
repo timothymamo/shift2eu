@@ -75,6 +75,10 @@ type auditStep struct {
 	refuses []auditCommand
 	// order are commands of runs its script must hold in this order.
 	order []auditCommand
+	// script, when not nil, is the step's whole script, line by line: any
+	// other line, a comment included, is refused (issue #627, round 2's audit
+	// and review), so no spelling a deny list misses settles anything in it.
+	script []string
 	// check is the coverage ID of a step that reads the release's files or
 	// its image (rows 7, 8, 9, 11 and 13, review round D of PR 5c): every
 	// command of auditBounded it runs is under a timeout and records its
@@ -124,20 +128,20 @@ type auditRead struct {
 // the value in a message.
 type auditEnvMatch struct {
 	key  string
-	re   *regexp.Regexp
+	re   *guardedRegexp
 	want string
 }
 
 // auditCommand is a command a step's script must hold: re matches it, want
 // names it in a message.
 type auditCommand struct {
-	re   *regexp.Regexp
+	re   *guardedRegexp
 	want string
 }
 
 // command returns an auditCommand that matches pattern.
 func command(pattern, want string) auditCommand {
-	return auditCommand{re: regexp.MustCompile(pattern), want: want}
+	return auditCommand{re: mustCompile(pattern), want: want}
 }
 
 // auditJob is one job of the workflow, as the check holds it.
@@ -158,7 +162,15 @@ type auditJob struct {
 	// timeout of its own with its exit recorded, in every step but the ones
 	// that download and verify the tools (round F of PR 5c).
 	boundsTools bool
+	// gitStep, when not "", is the one step of the job that runs git (issue
+	// #627, round 3's audit and review): no line of another step runs it, and
+	// no env: name of the job or of any of its steps starts with GIT_, the
+	// variables git reads a config, a directory or a program from.
+	gitStep string
 }
+
+// auditFetchStep is the model job's one git step, whose script is pinned.
+const auditFetchStep = "Fetch the audited commit"
 
 // secretValue is the expression that reads the secret name.
 func secretValue(name string) string { return "${{ secrets." + name + " }}" }
@@ -177,7 +189,18 @@ var (
 	// modelIdentity is the model job's decrypt: age by its path in the
 	// root-owned /srv/audit/tools, as its encrypt step runs it (finding M1 of
 	// issue #614's review).
-	modelIdentity   = command(`(?:^|[|\s])/srv/audit/tools/age --decrypt --identity - `, `/srv/audit/tools/age --decrypt --identity - (the private key on stdin, the age installed root-owned in /srv/audit/tools)`)
+	modelIdentity = command(`(?:^|[|\s])/srv/audit/tools/age --decrypt --identity - `, `/srv/audit/tools/age --decrypt --identity - (the private key on stdin, the age installed root-owned in /srv/audit/tools)`)
+	// The model job's fetch of the audited commit (issue #627): /usr/bin/git
+	// by its absolute path, the workspace made a repository, the commit the
+	// run started on fetched with its whole history from the public
+	// repository with no credential, and checked out detached.
+	modelGitInit = command(`(?m)^[ \t]*/usr/bin/git init --quiet "\$\{GITHUB_WORKSPACE\}"$`,
+		`/usr/bin/git init --quiet "${GITHUB_WORKSPACE}", on a line of its own`)
+	modelGitFetch = command(`(?m)^[ \t]*/usr/bin/git -C "\$\{GITHUB_WORKSPACE\}" fetch --quiet --no-tags "https://github\.com/\$\{GITHUB_REPOSITORY\}" "\$\{AUDIT_SHA\}"$`,
+		`/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}", the whole history with no credential, on a line of its own`)
+	modelGitCheckout = command(`(?m)^[ \t]*/usr/bin/git -C "\$\{GITHUB_WORKSPACE\}" checkout --quiet --detach "\$\{AUDIT_SHA\}"$`,
+		`/usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}", on a line of its own`)
+
 	artifactsModel  = command(`auditpublish"? artifacts -job model `, "auditpublish artifacts -job model")
 	artifactsPublic = command(`auditpublish"? artifacts -job publish `, "auditpublish artifacts -job publish")
 
@@ -455,7 +478,7 @@ var (
 	anyTmpfs = command(`--tmpfs`, "--tmpfs, a writable path in a container that needs none: row 14's is the workflow's one tmpfs")
 
 	// goImageDigest is row 14's Go image pin: a tag and its @sha256: digest.
-	goImageDigest = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]*@sha256:[0-9a-f]{64}$`)
+	goImageDigest = mustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]*@sha256:[0-9a-f]{64}$`)
 )
 
 // Review round I of PR 5c: the reviewer's and the auditor's findings, each a
@@ -901,15 +924,34 @@ var auditJobs = []auditJob{
 		},
 	},
 	{
-		key:              "model",
-		name:             "Model",
-		needs:            "checks",
-		permissions:      []string{"contents", "actions"},
+		key:   "model",
+		name:  "Model",
+		needs: "checks",
+		// actions alone (issue #627): the fetch is anonymous, so the token
+		// reads only the run's artifact listing and the checks' download.
+		permissions:      []string{"actions"},
 		downloadsModules: "Download the Go modules",
+		gitStep:          auditFetchStep,
 		steps: []auditStep{
-			// Its post step runs git after the model session, with the run's
-			// token in its environment.
-			{name: "Check out the audited commit", uses: auditCheckout, env: []auditRead{auditRootPath}},
+			// No action (issue #627): /usr/bin/git fetches the commit the run
+			// started on, with no credential, so no post: step runs after the
+			// model session.
+			{
+				name:     auditFetchStep,
+				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
+				envNames: []string{"PATH", "AUDIT_SHA"},
+				runs:     []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
+				order:    []auditCommand{modelGitInit, modelGitFetch, modelGitCheckout},
+				// The script exactly (issue #627, round 2's audit and review):
+				// a shell line that writes .git/config or .git/hooks names no
+				// git, and a git option no deny list names yet would pass one.
+				script: []string{
+					"set -euo pipefail",
+					`/usr/bin/git init --quiet "${GITHUB_WORKSPACE}"`,
+					`/usr/bin/git -C "${GITHUB_WORKSPACE}" fetch --quiet --no-tags "https://github.com/${GITHUB_REPOSITORY}" "${AUDIT_SHA}"`,
+					`/usr/bin/git -C "${GITHUB_WORKSPACE}" checkout --quiet --detach "${AUDIT_SHA}"`,
+				},
+			},
 			{name: "Download the Go modules", runs: []auditCommand{modDownload}},
 			// The step that reads the Claude Code pin file into its outputs, for
 			// the install step's env: (test/lint, issue #277 round J).
@@ -1075,21 +1117,21 @@ var auditReadWhere = map[string]string{ //nolint:gosec // the names of secrets a
 
 // auditCredentialRef matches a credential or variable an expression reads: a
 // secret or variable by name, the job's token, a step's token output.
-var auditCredentialRef = regexp.MustCompile(`(?i)\b(?:(secrets|vars)\s*\.\s*([A-Za-z0-9_-]+)|(github\s*\.\s*token)\b|steps\s*\.\s*([A-Za-z0-9_-]+)\s*\.\s*outputs\s*\.\s*token\b)`)
+var auditCredentialRef = mustCompile(`(?i)\b(?:(secrets|vars)\s*\.\s*([A-Za-z0-9_-]+)|(github\s*\.\s*token)\b|steps\s*\.\s*([A-Za-z0-9_-]+)\s*\.\s*outputs\s*\.\s*token\b)`)
 
 // auditInherit matches secrets: inherit, which hands a job every secret.
-var auditInherit = regexp.MustCompile(`\bsecrets\s*:\s*inherit\b`)
+var auditInherit = mustCompile(`\bsecrets\s*:\s*inherit\b`)
 
 // auditTrace matches a shell told to print its commands, and so the values
 // they expand.
-var auditTrace = regexp.MustCompile(`(?:^|[\s;&|])(?:set\s+(?:-[A-Za-z]*x[A-Za-z]*|-o\s+xtrace)|bash\s+-[A-Za-z]*x)`)
+var auditTrace = mustCompile(`(?:^|[\s;&|])(?:set\s+(?:-[A-Za-z]*x[A-Za-z]*|-o\s+xtrace)|bash\s+-[A-Za-z]*x)`)
 
 // auditModelTools are the programs the model job never runs: every check is
 // the checks job's, and no container runs beside the model.
-var auditModelTools = regexp.MustCompile("(?:^|[\\s;&|(`\"'/])(docker|podman|gitleaks|govulncheck|osv-scanner|zizmor|actionlint|cosign|trivy|scorecard)(?:$|[\\s;&|)`\"'])")
+var auditModelTools = mustCompile("(?:^|[\\s;&|(`\"'/])(docker|podman|gitleaks|govulncheck|osv-scanner|zizmor|actionlint|cosign|trivy|scorecard)(?:$|[\\s;&|)`\"'])")
 
 // auditGoCommand matches a Go command: the word go and an argument.
-var auditGoCommand = regexp.MustCompile(`(?:^|[\s;&|(])go\s+\S`)
+var auditGoCommand = mustCompile(`(?:^|[\s;&|(])go\s+\S`)
 
 // auditTrailingComment matches a # at the start of a word, which the shell
 // reads as a comment to the end of the line: on a code line it can hide a
@@ -1100,26 +1142,26 @@ var auditGoCommand = regexp.MustCompile(`(?:^|[\s;&|(])go\s+\S`)
 // (review round 5). A # inside a word (${digest#sha256:},
 // ${GITLEAKS_VERSION#v}) is code; one after whitespace or an operator
 // character inside quotes is refused too, which fails closed.
-var auditTrailingComment = regexp.MustCompile(`(?:^|[\s;&|()<>` + "`" + `])#`)
+var auditTrailingComment = mustCompile(`(?:^|[\s;&|()<>` + "`" + `])#`)
 
 // auditTempPath matches a path under /tmp or /run, which the sandbox's Bash
 // can read: the deny list does not name them.
-var auditTempPath = regexp.MustCompile(`(?:^|[\s"'=<>:|(])(/tmp|/run)(?:/|$|[\s"';)])`)
+var auditTempPath = mustCompile(`(?:^|[\s"'=<>:|(])(/tmp|/run)(?:/|$|[\s"';)])`)
 
 // auditVersionLine matches a tool's version pin in an env: block.
-var auditVersionLine = regexp.MustCompile(`^(\s+)([A-Z0-9_]+)_VERSION:\s*(\S.*)$`)
+var auditVersionLine = mustCompile(`^(\s+)([A-Z0-9_]+)_VERSION:\s*(\S.*)$`)
 
 // auditRenovate matches the Renovate comment above a pin.
-var auditRenovate = regexp.MustCompile(`^\s*# renovate: datasource=(\S+) depName=(\S+)(?: digestVersion=(\S+))?`)
+var auditRenovate = mustCompile(`^\s*# renovate: datasource=(\S+) depName=(\S+)(?: digestVersion=(\S+))?`)
 
 // auditDigestLine matches a SHA-256 pin, and captures its tool's name.
-var auditDigestLine = regexp.MustCompile(`^\s+([A-Z0-9_]+?)(?:_DEB)?_SHA256:\s*(.*)$`)
+var auditDigestLine = mustCompile(`^\s+([A-Z0-9_]+?)(?:_DEB)?_SHA256:\s*(.*)$`)
 
 // auditDigestValue is a SHA-256 pin's value: 64 lower-case hex, quoted.
-var auditDigestValue = regexp.MustCompile(`^"[0-9a-f]{64}"$`)
+var auditDigestValue = mustCompile(`^"[0-9a-f]{64}"$`)
 
 // auditPin matches an action pinned to a commit with a version comment.
-var auditPin = regexp.MustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([0-9a-f]{40})(?:\s+#\s*(v\S+))?$`)
+var auditPin = mustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([0-9a-f]{40})(?:\s+#\s*(v\S+))?$`)
 
 // AuditWorkflow returns a message for every way src, the scheduled security
 // audit's workflow, departs from the shape PRD #175 milestone 2 and ADR 0040
@@ -1202,6 +1244,7 @@ type auditReader struct {
 // container is given (containerRules).
 func (a *auditReader) lineRules() {
 	model := a.jobLines("model")
+	fetch := a.stepLines("model", auditFetchStep)
 	inDocker := false
 
 	for i, line := range a.r.raw {
@@ -1227,7 +1270,7 @@ func (a *auditReader) lineRules() {
 				a.r.fail("line %d: the model job runs %s (%q): it runs no check, no container and no release code, which are the checks job's (ADR 0040)", num, m[1], trimmed)
 			}
 
-			a.modelToolRules(num, line, trimmed)
+			a.modelToolRules(num, line, trimmed, fetch[num])
 
 			// The model job runs no container at all; its own rule refuses one.
 			inDocker = false
@@ -1243,7 +1286,8 @@ func (a *auditReader) lineRules() {
 // tools live in, beside /srv/audit/bin (finding M1 of issue #614's review, ADR
 // 0040): ${RUNNER_TEMP} and its bin/ are the runner's user's, so a write past
 // the sandbox during the model session could replace a tool there, or plant a
-// git that actions/checkout's post step runs by PATH with its token.
+// program a later step resolves by PATH (actions/checkout's post step ran git
+// that way until issue #627 removed the action from the model job).
 const auditToolsDir = "/srv/audit/tools"
 
 // auditToolsInstalled are the programs the model job installs into
@@ -1272,7 +1316,28 @@ var auditToolsDirLines = []string{
 	auditToolInstallPrefix + auditToolSources["auditpublish"] + " " + auditToolsDir + "/auditpublish",
 }
 
-// auditModelPath is the root-only PATH the model job's checkout step and every
+// auditToolsDirUses are the model job's other lines that may name
+// auditToolsDir, each naming it once (the third review finding of issue
+// #627): the four runs of its tools by their pinned forms, and the hardening
+// step's stat of the owners and modes and the list it compares them with.
+// Every other line that names the directory is refused, whatever its verb:
+// an allow list, not a list of the commands that write.
+var auditToolsDirUses = []*guardedRegexp{
+	mustCompile(`^if ! /srv/audit/tools/auditpublish artifacts -job model [^;&|<>` + "`" + `]*; then$`),
+	mustCompile(`^printf '%s\\n' "\$\{AUDIT_MODEL_PRIVATE_KEY\}" \| /srv/audit/tools/age --decrypt --identity - [^;&|<>` + "`" + `]*$`),
+	mustCompile(`^if ! /srv/audit/tools/auditrun -claude-tarball [^;&|<>` + "`" + `]*; then$`),
+	mustCompile(`^/srv/audit/tools/age --encrypt --recipient "\$\{AUDIT_PUBLISH_PUBLIC_KEY\}" --output "\$\{RUNNER_TEMP\}/model-result\.age" "\$\{RUNNER_TEMP\}/result\.json"$`),
+}
+
+// auditToolsDirStat are the hardening step's two lines that name
+// auditToolsDir and its tools more than once: the stat of their owners and
+// modes, and the list of what they must be.
+var auditToolsDirStat = []*guardedRegexp{
+	mustCompile(`^owners="\$\(stat -c '%U:%G %a %n'(?: /[a-z/-]+)+\)"$`),
+	mustCompile(`^want="\$\(printf '%s\\n'(?: 'root:root [0-7]{3} /[a-z/-]+')+\)"$`),
+}
+
+// auditModelPath is the root-only PATH the model job's fetch step and every
 // step after its model step carry: the hosted image's own PATH holds
 // directories the runner's user can write (round 2 of issue #614's review).
 const auditModelPath = "/usr/sbin:/usr/bin:/sbin:/bin"
@@ -1280,15 +1345,25 @@ const auditModelPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 // auditRootPath is that PATH as a step-level env: entry.
 var auditRootPath = auditRead{key: "PATH", value: auditModelPath}
 
-// auditWriteWords are the commands that write a path they are given.
-var auditWriteWords = []string{"cp", "mv", "ln", "chmod", "chown", "rm", "tee", "install"}
+// auditGit is the one git the model job runs, by its absolute path (issue
+// #627): no PATH lookup resolves it, so no file the model session could have
+// planted stands in for it.
+const auditGit = "/usr/bin/git"
 
-// auditToolsRedirect matches a redirect into auditToolsDir.
-var auditToolsRedirect = regexp.MustCompile(`>>?\s*["']?` + regexp.QuoteMeta(auditToolsDir) + `(?:/|["'\s]|$)`)
+// auditModelUpload is the one action the model job runs: actions/upload-artifact
+// runs no post: step (issue #627).
+const auditModelUpload = auditUpload
+
+// auditUsesLine matches a uses: line, a step's first key or not.
+var auditUsesLine = mustCompile(`^(?:-\s+)?uses:\s*(\S+)`)
+
+// auditGitCredential are the words a model-job git line must not hold: the
+// header a clone settles in .git/config, a credential helper, and a token.
+var auditGitCredential = []string{"extraheader", "credential", "token", "TOKEN"}
 
 // auditBuildLine matches a whole go build line of the model job: an output
 // under ${RUNNER_TEMP} and one package of ci/, nothing run.
-var auditBuildLine = regexp.MustCompile(`^(?:[A-Z]+=[^\s;&|<>()$` + "`" + `]+ )*go build -trimpath -o "\$\{RUNNER_TEMP\}/[a-z-]+" \./ci/[a-z]+$`)
+var auditBuildLine = mustCompile(`^(?:[A-Z]+=[^\s;&|<>()$` + "`" + `]+ )*go build -trimpath -o "\$\{RUNNER_TEMP\}/[a-z-]+" \./ci/[a-z]+$`)
 
 // shellWords splits a line on whitespace, quotes and the shell's command and
 // assignment punctuation, so a tool after ;, &, |, a subshell's (, a redirect,
@@ -1308,7 +1383,7 @@ func toolInstall(tool string) auditCommand {
 
 // auditInstallLine matches an install of a file, plain or under sudo, never
 // install -d, which makes a directory.
-var auditInstallLine = regexp.MustCompile(`^(?:sudo\s+)?install\s`)
+var auditInstallLine = mustCompile(`^(?:sudo\s+)?install\s`)
 
 // modelToolRules holds one code line of the model job to its tools' rules
 // (finding M1 of issue #614's review, ADR 0040): no $GITHUB_PATH entry in any
@@ -1320,14 +1395,24 @@ var auditInstallLine = regexp.MustCompile(`^(?:sudo\s+)?install\s`)
 // punctuation (shellWords), so a tool after a ;, in a $(...), between
 // backticks or as an assignment's value is a word like any other. Only the
 // directory's creation and the three installs write into /srv/audit/tools.
-func (a *auditReader) modelToolRules(num int, line, trimmed string) {
+// inFetch is a line of the fetch step, the one step that may run git.
+func (a *auditReader) modelToolRules(num int, line, trimmed string, inFetch bool) {
 	if strings.Contains(line, "GITHUB_PATH") {
-		a.r.fail("line %d: the model job names $GITHUB_PATH (%q): want no PATH entry at all, every tool run by its path in %s, so no later step, actions/checkout's post step included, resolves a program the model session could plant (ADR 0040, issue #614)", num, trimmed, auditToolsDir)
+		a.r.fail("line %d: the model job names $GITHUB_PATH (%q): want no PATH entry at all, every tool run by its path in %s, so no later step, the upload's included, resolves a program the model session could plant (ADR 0040, issue #614)", num, trimmed, auditToolsDir)
+	}
+
+	// GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, and
+	// GIT_CONFIG_PARAMETERS, settle a config with no option on a git line, as
+	// a prefix, an export or a $GITHUB_ENV entry alike (round 3's audit).
+	if strings.Contains(line, "GIT_CONFIG") {
+		a.r.fail("line %d: the model job names GIT_CONFIG (%q): want no git's config through the environment, which settles a config, hook or program for a git run whose line names none (ADR 0040, issue #627)", num, trimmed)
 	}
 
 	words := shellWords(line)
 
-	a.toolsDirWrites(num, trimmed, words)
+	a.toolsDirLine(num, trimmed)
+	a.modelAction(num, trimmed)
+	a.modelGit(num, trimmed, words, inFetch)
 
 	if auditInstallLine.MatchString(trimmed) && !strings.Contains(trimmed, " -d ") {
 		a.toolInstallLine(num, trimmed)
@@ -1355,27 +1440,144 @@ func (a *auditReader) modelToolRules(num int, line, trimmed string) {
 	}
 }
 
-// toolsDirWrites refuses a line of the model job that writes into
-// auditToolsDir, by a command that writes the path it is given or by a
-// redirect, unless it is the directory's creation or one of the three
-// installs (round 2 of issue #614's review).
-func (a *auditReader) toolsDirWrites(num int, trimmed string, words []string) {
+// toolsDirLine refuses a line of the model job that names auditToolsDir unless
+// it is the directory's creation, one of the three installs, one of the four
+// pinned runs of its tools (each naming the directory once) or one of the
+// hardening step's two stat lines (round 2 of issue #614's review; the third
+// review finding of issue #627). It is an allow list: a write by tar -C,
+// unzip -d, dd of=, rsync, sed -i, truncate, sh -c or a cd there is refused
+// like a cp, without a list of the verbs that write.
+func (a *auditReader) toolsDirLine(num int, trimmed string) {
 	if !strings.Contains(trimmed, auditToolsDir) || slices.Contains(auditToolsDirLines, trimmed) {
 		return
 	}
 
-	writes := auditToolsRedirect.MatchString(trimmed)
+	// A pinned run's arguments are words and ${NAME} expansions: a $( would
+	// run a command, which could write a path built in pieces (the third
+	// finding of issue #627's round 1 audit).
+	if strings.Count(trimmed, auditToolsDir) == 1 && !strings.Contains(trimmed, "$(") && slices.ContainsFunc(auditToolsDirUses, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
+		return
+	}
+
+	if slices.ContainsFunc(auditToolsDirStat, func(re *guardedRegexp) bool { return re.MatchString(trimmed) }) {
+		return
+	}
+
+	a.r.fail("line %d: the model job writes into %s, or may, on a line that is none of the allowed ones that name it (%q): want only its creation and the three installs %s, the four pinned runs of its tools and the hardening step's stat of their owners and modes, so no later edit puts a program there the model session could reach (ADR 0040, issues #614 and #627)",
+		num, auditToolsDir, trimmed, strings.Join(auditToolsDirLines, "; "))
+}
+
+// modelAction refuses a uses: line of the model job that runs any action but
+// actions/upload-artifact (issue #627, item 1): an action's code is unpacked
+// under the runner's own _actions/ directory, which a write past the sandbox
+// could have changed, and a post: step runs it after the model step with the
+// job's ACTIONS_RUNTIME_TOKEN; actions/checkout's post step also ran git by
+// PATH lookup in a repository whose config the session could reach.
+func (a *auditReader) modelAction(num int, trimmed string) {
+	m := auditUsesLine.FindStringSubmatch(trimmed)
+	if m == nil {
+		return
+	}
+
+	action, _, _ := strings.Cut(m[1], "@")
+	if action == auditModelUpload {
+		return
+	}
+
+	a.r.fail("line %d: the model job runs the action %s (%q): want only %s, the one action that runs no post: step; every other action's post step runs after the model step with the job's ACTIONS_RUNTIME_TOKEN, from code the model session could have reached, so the job fetches the audited commit with %s itself (ADR 0040, issue #627)",
+		num, action, trimmed, auditModelUpload, auditGit)
+}
+
+// modelGit refuses a line of the model job that runs git by any word but its
+// absolute path /usr/bin/git, and a git line, or any line, that settles a
+// credential: an http.extraheader, a credential helper or a token (issue
+// #627, item 1). The repository is public, so the fetch needs none, and none
+// is left in .git/config for a git the session could have replaced to read.
+// A /usr/bin/git line also holds no config override, config subcommand or
+// upload-pack program, and no URL with userinfo, which the fetch would write
+// into .git/FETCH_HEAD (round 1's audit and review of issue #627). Outside
+// the fetch step (inFetch false) a line runs git by no word at all (round 3's
+// audit and review): the fetch step's pinned script holds every git line the
+// job needs, so a clone --config, an abbreviated --templ= or --upload=, an
+// -u./x, an --exec-path or a submodule no deny list names is refused too.
+func (a *auditReader) modelGit(num int, trimmed string, words []string, inFetch bool) {
+	runsGit := false
+	anyGit := false
 
 	for _, word := range words {
-		if slices.Contains(auditWriteWords, word) {
-			writes = true
+		switch {
+		case word == auditGit:
+			runsGit = true
+			anyGit = true
+		case word == "git" || strings.HasSuffix(word, "/git"):
+			anyGit = true
+
+			a.r.fail("line %d: the model job runs git as %q (%q): want %s, its absolute path, which no PATH lookup and no directory the runner's user can write stands in for (ADR 0040, issue #627)", num, word, trimmed, auditGit)
 		}
 	}
 
-	if writes {
-		a.r.fail("line %d: the model job writes into %s (%q): want only its creation and the three installs %s, so no file the model session could reach stands in for a tool (ADR 0040, issue #614)", num, auditToolsDir, trimmed, strings.Join(auditToolsDirLines, "; "))
+	if anyGit && !inFetch {
+		a.r.fail("line %d: the model job runs git outside its fetch step (%q): want git only in the step %q, whose script is pinned, so no option, variable or later edit settles a config, hook or program in the repository the audit copies (ADR 0040, issue #627)", num, trimmed, auditFetchStep)
+	}
+
+	// git's config keys are case-insensitive in their section and name, so
+	// http.extraHeader settles the same header as http.extraheader.
+	if strings.Contains(strings.ToLower(trimmed), "extraheader") {
+		a.r.fail("line %d: the model job names an http.extraheader (%q): want no credential settled in the repository the job fetches; the repository is public (ADR 0040, issue #627)", num, trimmed)
+
+		return
+	}
+
+	if !runsGit {
+		return
+	}
+
+	for _, word := range auditGitCredential {
+		if strings.Contains(trimmed, word) {
+			a.r.fail("line %d: the model job runs %s with %q in its line (%q): want no credential, since the repository is public and nothing may be left in .git/config (ADR 0040, issue #627)", num, auditGit, word, trimmed)
+
+			return
+		}
+	}
+
+	for _, route := range auditGitConfigRoutes {
+		if route.re.MatchString(trimmed) {
+			a.r.fail("line %d: the model job runs %s with %s (%q): want only the pinned init, fetch and checkout, so no option settles a config, hook or program in the repository the audit copies, where a later git or the session would run it (ADR 0040, issue #627)", num, auditGit, route.what, trimmed)
+		}
+	}
+
+	// The next line would be read as one without git, so its options would
+	// pass every rule above (round 2's audit of issue #627).
+	if strings.HasSuffix(trimmed, `\`) {
+		a.r.fail("line %d: the model job runs %s with a line continuation (%q): want each git command on a line of its own, since the line a \\ continues names no git and no rule here reads its options (ADR 0040, issue #627)", num, auditGit, trimmed)
+	}
+
+	if auditURLUserinfo.MatchString(trimmed) {
+		a.r.fail("line %d: the model job runs %s with a URL that carries userinfo (%q): want no credential in a URL either, since the fetch writes it into .git/FETCH_HEAD, which the copy step carries into the audit's checkout; the repository is public (ADR 0040, issue #627)", num, auditGit, trimmed)
 	}
 }
+
+// auditGitConfigRoutes are the options a model-job git line must not hold:
+// each settles, or names, a config, hook or program git runs (the second
+// finding of issue #627's round 1 audit, and its round 2 audit and review:
+// -c as a word in any spacing, --config-env and an init --template, whose
+// directory's config and hooks git copies into .git). On git fetch -u is
+// --update-head-ok, not the upload-pack: the refusal stays for the clone or
+// ls-remote a later edit could add.
+var auditGitConfigRoutes = []struct {
+	re   *guardedRegexp
+	what string
+}{
+	{mustCompile(`\s-c(?:\s|["']|$)`), "a config override (-c)"},
+	{mustCompile(`--config-env`), "a config read from an environment variable (--config-env)"},
+	{mustCompile(`--template`), "a template directory (--template)"},
+	{mustCompile(` config `), "the config subcommand"},
+	{mustCompile(`--upload-pack`), "an upload-pack program (--upload-pack)"},
+	{mustCompile(` -u `), "the upload-pack short form (-u, as git clone and git ls-remote take it; on git fetch it is --update-head-ok)"},
+}
+
+// auditURLUserinfo matches a URL with userinfo: an @ in its authority.
+var auditURLUserinfo = mustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s"']*@`)
 
 // toolInstallLine refuses an installation of one of the model job's tools in
 // any form but the root-owned one into auditToolsDir.
@@ -1402,7 +1604,7 @@ func (a *auditReader) toolInstallLine(num int, trimmed string) {
 }
 
 // auditDockerWord matches a docker command on a line.
-var auditDockerWord = regexp.MustCompile("(?:^|[\\s;&|(`\"'])docker\\s")
+var auditDockerWord = mustCompile("(?:^|[\\s;&|(`\"'])docker\\s")
 
 // auditDockerRefused are the docker subcommands the workflow never runs, read
 // after docker's global flags and its container or image management word
@@ -1421,11 +1623,11 @@ var auditDockerGlobalValue = []string{"--config", "-c", "--context", "-H", "--ho
 // unconfined security profile, an environment file, a cgroup namespace,
 // another network (container:<id> included), a sysctl or another user.
 var (
-	auditSecurityOpt = regexp.MustCompile(`(?:^|\s)--security-opt[ =]"?([^\s"]*)`)
-	auditNetworkOpt  = regexp.MustCompile(`(?:^|\s)--(?:network|net)[ =]"?([^\s"]*)`)
-	auditUserOpt     = regexp.MustCompile(`(?:^|\s)--user[ =]"?([^\s"]*)`)
-	auditShortUser   = regexp.MustCompile(`(?:^|\s)-u[ ]+"?([^\s"]*)`)
-	auditFlagRefused = regexp.MustCompile(`(?:^|\s)(--env-file|--cgroupns|--sysctl)(?:[ =]|$)`)
+	auditSecurityOpt = mustCompile(`(?:^|\s)--security-opt[ =]"?([^\s"]*)`)
+	auditNetworkOpt  = mustCompile(`(?:^|\s)--(?:network|net)[ =]"?([^\s"]*)`)
+	auditUserOpt     = mustCompile(`(?:^|\s)--user[ =]"?([^\s"]*)`)
+	auditShortUser   = mustCompile(`(?:^|\s)-u[ ]+"?([^\s"]*)`)
+	auditFlagRefused = mustCompile(`(?:^|\s)(--env-file|--cgroupns|--sysctl)(?:[ =]|$)`)
 )
 
 // auditContainerRisk matches what no container of the workflow is given, on
@@ -1433,9 +1635,9 @@ var (
 // a device. auditShortVolume is -v, read on a docker command's lines alone,
 // where it is a volume and not some other program's flag.
 var (
-	auditContainerRisk = regexp.MustCompile(`(?:^|[\s;&|("'])(--volume|--volumes-from|--mount|--privileged|--(?:network|net|pid|ipc|userns|uts)[ =]host|--cap-add|--device)(?:$|[\s=;&|)"'])`)
-	auditShortVolume   = regexp.MustCompile(`(?:^|\s)(-v)(?:$|\s)`)
-	auditTmpfsValue    = regexp.MustCompile(`(?:^|\s)--tmpfs[ =](\S+)`)
+	auditContainerRisk = mustCompile(`(?:^|[\s;&|("'])(--volume|--volumes-from|--mount|--privileged|--(?:network|net|pid|ipc|userns|uts)[ =]host|--cap-add|--device)(?:$|[\s=;&|)"'])`)
+	auditShortVolume   = mustCompile(`(?:^|\s)(-v)(?:$|\s)`)
+	auditTmpfsValue    = mustCompile(`(?:^|\s)--tmpfs[ =](\S+)`)
 )
 
 // containerRules refuses, on a line outside the model job, what no container
@@ -1490,7 +1692,7 @@ func (a *auditReader) containerRules(num int, line string, inDocker bool) bool {
 // user and not some other program's flag.
 func (a *auditReader) containerOptions(num int, line, trimmed string, docker bool) {
 	only := []struct {
-		re          *regexp.Regexp
+		re          *guardedRegexp
 		flag, value string
 	}{
 		{auditSecurityOpt, "--security-opt", "no-new-privileges"},
@@ -1500,7 +1702,7 @@ func (a *auditReader) containerOptions(num int, line, trimmed string, docker boo
 
 	if docker {
 		only = append(only, struct {
-			re          *regexp.Regexp
+			re          *guardedRegexp
 			flag, value string
 		}{auditShortUser, "-u", "65534:65534"})
 	}
@@ -1557,13 +1759,13 @@ func dockerRefusedCommands(line string) []string {
 
 // auditCreateAssign matches a variable assigned the ID of a container a
 // docker create makes, with or without a timeout, and what follows create.
-var auditCreateAssign = regexp.MustCompile(`(?:^|[\s;&|])([A-Za-z_][A-Za-z0-9_]*)="\$\((?:timeout \S+ )?docker (?:container )?create( [^\n]*)?`)
+var auditCreateAssign = mustCompile(`(?:^|[\s;&|])([A-Za-z_][A-Za-z0-9_]*)="\$\((?:timeout \S+ )?docker (?:container )?create( [^\n]*)?`)
 
 // auditStart matches a docker start and its arguments.
-var auditStart = regexp.MustCompile("(?:^|[\\s;&|(`\"'])docker (?:container )?start( [^\\n]*)?")
+var auditStart = mustCompile("(?:^|[\\s;&|(`\"'])docker (?:container )?start( [^\\n]*)?")
 
 // auditStartVar matches a variable a docker start names.
-var auditStartVar = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+var auditStartVar = mustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
 
 // containerStarts holds every docker start outside the model job to a
 // container that a docker create made with the four flags (review round D of
@@ -1662,6 +1864,68 @@ func (a *auditReader) jobLines(key string) map[int]bool {
 		for i := s.start; i < s.end; i++ {
 			lines[i+1] = true
 		}
+	}
+
+	return lines
+}
+
+// stepLines returns the line numbers of the job key's step named name, bounded
+// by the parsed step list (round 4's audit of issues #625 and #627): the entry
+// of jobs.<key>.steps whose name: key, in any position among its keys, is
+// name, from its dash line to the last line of its block. A "- name:" line
+// inside another step's run: literal block is that step's line, not an entry
+// of the list, so it opens no step. It fails closed: when the document, the
+// job's steps or the entry cannot be read, or when no entry or more than one
+// bears name, it returns no line, and a rule that admits only that step's
+// lines refuses them all.
+func (a *auditReader) stepLines(key, name string) map[int]bool {
+	lines := map[int]bool{}
+
+	all, err := yamlread.SplitLines([]byte(strings.Join(a.r.raw, "\n")))
+	if err != nil {
+		return lines
+	}
+
+	block, err := yamlread.Walk(all, "jobs", key, "steps")
+	if err != nil {
+		return lines
+	}
+
+	items, err := yamlread.Sequence(block)
+	if err != nil {
+		return lines
+	}
+
+	var found []yamlread.Item
+
+	for _, it := range items {
+		entries, err := yamlread.Mapping(it.Lines)
+		if err != nil {
+			continue
+		}
+
+		for _, e := range entries {
+			if e.Key != "name" {
+				continue
+			}
+
+			if value, err := yamlread.Single(e); err == nil && value == name {
+				found = append(found, it)
+			}
+		}
+	}
+
+	if len(found) != 1 {
+		return lines
+	}
+
+	last := found[0].Num
+	for _, l := range found[0].Lines {
+		last = max(last, l.Num)
+	}
+
+	for num := found[0].Num; num <= last; num++ {
+		lines[num] = true
 	}
 
 	return lines
@@ -1808,6 +2072,12 @@ func (a *auditReader) job(e yamlread.Entry, spec auditJob) {
 		return
 	}
 
+	// The keys' allow list refuses a job-level env: already; its names are
+	// still read, so a GIT_ one draws its own message too.
+	if v, ok := keys["env"]; ok && spec.gitStep != "" {
+		a.gitEnv(v, path)
+	}
+
 	if v, ok := keys["name"]; ok {
 		a.exact(v, path+": name", spec.name, "")
 	}
@@ -1843,6 +2113,22 @@ func (a *auditReader) job(e yamlread.Entry, spec auditJob) {
 
 		if t, ok := keys["timeout-minutes"]; ok && spec.stepsWithinJob {
 			a.stepsWithin(t, path, steps)
+		}
+	}
+}
+
+// gitEnv refuses every name of an env: that starts with GIT_ (issue #627,
+// round 3's audit and review): GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_n and
+// GIT_CONFIG_VALUE_n settles a config for a git run with no option on its
+// line, and GIT_DIR, GIT_EXEC_PATH and GIT_TEMPLATE_DIR name a repository, a
+// program or a template the same way.
+func (a *auditReader) gitEnv(e yamlread.Entry, path string) {
+	for _, l := range a.r.block(e, path+": env") {
+		name, _, _ := strings.Cut(l.Text, ":")
+		name = strings.Trim(strings.TrimSpace(name), `"'`)
+
+		if strings.HasPrefix(name, "GIT_") {
+			a.r.fail("line %d: %s sets %s in its env:, want no GIT_ variable in the model job, since git's config through the environment settles a config, hook or program for a git run whose line names none (ADR 0040, issue #627)", l.Num, path, name)
 		}
 	}
 }
@@ -1993,6 +2279,10 @@ func (a *auditReader) steps(e yamlread.Entry, path string, spec auditJob) []audi
 		}
 
 		a.step(s, fmt.Sprintf("%s: step %q (line %d)", path, s.name, s.num), want, downloaded)
+
+		if e, ok := s.keys["env"]; ok && spec.gitStep != "" {
+			a.gitEnv(e, fmt.Sprintf("%s: step %q (line %d)", path, s.name, s.num))
+		}
 
 		// A script the reader cannot follow was reported by step already.
 		if run, ok := s.keys["run"]; ok {
@@ -2487,6 +2777,10 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 		return
 	}
 
+	if want.script != nil {
+		a.pinnedScript(e.Num+1, path, lines, want.script)
+	}
+
 	// A comment line is no command: a guard commented out is a guard
 	// missing, and a commented copy stands in for no command in order.
 	code := withoutComments(lines)
@@ -2531,14 +2825,32 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 	}
 }
 
+// pinnedScript refuses every line of a step's script that is not the line its
+// pinned script holds at the same place, first is the script's first line's
+// number. A line the script lacks is left to runs, which names the command.
+func (a *auditReader) pinnedScript(first int, path string, lines, script []string) {
+	for i, line := range lines {
+		if i < len(script) && line == script[i] {
+			continue
+		}
+
+		// The YAML reader's final newline leaves one empty last line.
+		if i == len(lines)-1 && line == "" {
+			continue
+		}
+
+		a.r.fail("line %d: %s holds a line its pinned script does not (%q): want exactly %q, so no line a deny list cannot read, such as a shell write to .git/config or .git/hooks, settles anything in the repository the audit copies (ADR 0040, issue #627)", first+i, path, strings.TrimSpace(line), script)
+	}
+}
+
 // toolOutcome returns the pattern of a tool run's outcome, from the line after
 // its command to its fi (review round I of PR 5c, L3): its exit recorded, then
 // rc 124 as the check timed out, in not-run.txt and with its limits line, and
 // any other non-zero exit as the check's tool-failed, each on a line of its own.
-func toolOutcome(check string) *regexp.Regexp {
+func toolOutcome(check string) *guardedRegexp {
 	q := regexp.QuoteMeta(check)
 
-	return regexp.MustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
+	return mustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
 		`[ \t]*if \[ "\$\{rc\}" -eq 124 \]; then\n` +
 		`[ \t]+echo "` + q + ` timed-out" >> "\$\{results\}/not-run\.txt"\n` +
 		`[ \t]+echo "` + q + `[^"\n]*" >> "\$\{results\}/limits\.txt"\n` +
@@ -2607,7 +2919,7 @@ func (a *auditReader) releaseBlocks(code, path, check string) {
 
 	els, fi := ifBlock(lines, i)
 
-	limits := regexp.MustCompile(`^[ \t]+echo "` + regexp.QuoteMeta(check) + `: [^"\n]+" >> "\$\{results\}/limits\.txt"$`)
+	limits := mustCompile(`^[ \t]+echo "` + regexp.QuoteMeta(check) + `: [^"\n]+" >> "\$\{results\}/limits\.txt"$`)
 
 	// Since review round K (B1) the else is a limits line alone: the release's
 	// file checks may have run, so an unresolved digest is a part of the check
@@ -2622,20 +2934,20 @@ func (a *auditReader) releaseBlocks(code, path, check string) {
 // auditNotRunLine matches a line that writes to not-run.txt; auditNotRunRecord
 // one in the shape the checks job writes: echo "<check id> <why id>", whole.
 var (
-	auditNotRunLine   = regexp.MustCompile(`>>? "\$\{results\}/not-run\.txt"`)
-	auditNotRunRecord = regexp.MustCompile(`^[ \t]*echo "([a-z0-9-]+) ([^"\s]+)" >> "\$\{results\}/not-run\.txt"$`)
+	auditNotRunLine   = mustCompile(`>>? "\$\{results\}/not-run\.txt"`)
+	auditNotRunRecord = mustCompile(`^[ \t]*echo "([a-z0-9-]+) ([^"\s]+)" >> "\$\{results\}/not-run\.txt"$`)
 	// auditPartExit is a part's exit recorded, the line ran_any=1 follows;
 	// auditCreateExit is a container's create recorded, which no ran_any=1
 	// follows (review round L of PR 5c, K2): a run whose create failed never
 	// started.
-	auditPartExit   = regexp.MustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.exit"$`)
-	auditCreateExit = regexp.MustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.create\.exit"$`)
+	auditPartExit   = mustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.exit"$`)
+	auditCreateExit = mustCompile(`^[ \t]*echo "\$\{rc\}" > "[^"\n]+\.create\.exit"$`)
 	// auditStepEndMessage is a message that may stand between a step-level
 	// not-run record and the exit 0 that ends the step (review round M of PR
 	// 5c, M1): a line of the check's limits or an ::error annotation, never a
 	// finding or any other file; endsStep refuses one with a command
 	// substitution.
-	auditStepEndMessage = regexp.MustCompile(`^[ \t]*echo "(?:::error [^"\n]*"|[^"\n]*" >> "\$\{results\}/limits\.txt")$`)
+	auditStepEndMessage = mustCompile(`^[ \t]*echo "(?:::error [^"\n]*"|[^"\n]*" >> "\$\{results\}/limits\.txt")$`)
 )
 
 // The lines of a failure before any part ran (review round M of PR 5c, M1):
@@ -2693,9 +3005,9 @@ func (a *auditReader) whyIDs(code, path string) {
 // line that names why as a shell word (round M, M2), auditWhyID the one shape
 // such a line may take.
 var (
-	auditWhyDefault = regexp.MustCompile(`^\$\{why:-([^}]*)\}$`)
-	auditWhyWord    = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])why(?:[^A-Za-z0-9_]|$)`)
-	auditWhyID      = regexp.MustCompile(`^[ \t]*why=([a-z0-9-]+)$`)
+	auditWhyDefault = mustCompile(`^\$\{why:-([^}]*)\}$`)
+	auditWhyWord    = mustCompile(`(?:^|[^A-Za-z0-9_])why(?:[^A-Za-z0-9_]|$)`)
+	auditWhyID      = mustCompile(`^[ \t]*why=([a-z0-9-]+)$`)
 )
 
 // whyVariable holds a not-run.txt line whose why is ${why:-<default>} to why
@@ -2755,7 +3067,7 @@ func (a *auditReader) whyVariable(code, path, check, def string) {
 func (a *auditReader) partRecords(code, path, check string) {
 	lines := strings.Split(code, "\n")
 
-	if lineMatching(lines, regexp.MustCompile(`^[ \t]*ran_any=0$`)) < 0 {
+	if lineMatching(lines, mustCompile(`^[ \t]*ran_any=0$`)) < 0 {
 		a.r.fail(`%s sets no ran_any=0, on a line of its own, before its first part: %s has several parts, and is recorded as a check that did not run only when none of them ran, `+
 			`which ran_any counts (PRD #175 milestone 2, ADR 0040)`, path, check)
 
@@ -2968,7 +3280,7 @@ func inRCBranch(lines []string, i int) bool {
 
 // lineMatching returns the index of the first of lines re matches, -1 for
 // none.
-func lineMatching(lines []string, re *regexp.Regexp) int {
+func lineMatching(lines []string, re *guardedRegexp) int {
 	for i, l := range lines {
 		if re.MatchString(l) {
 			return i
@@ -3006,7 +3318,7 @@ func ifBlock(lines []string, i int) (els, fi int) {
 // auditVerification matches the first line of one of row 7's verifications,
 // under its timeout: the checksum check, gh attestation verify, cosign verify
 // and cosign verify-attestation.
-var auditVerification = regexp.MustCompile(`^[ \t]*(?:\(cd "\$\{rel\}" && )?timeout \S+ (sha256sum --check|gh attestation verify|cosign verify-attestation|cosign verify)\s`)
+var auditVerification = mustCompile(`^[ \t]*(?:\(cd "\$\{rel\}" && )?timeout \S+ (sha256sum --check|gh attestation verify|cosign verify-attestation|cosign verify)\s`)
 
 // auditVerificationKinds are row 7's five verifications, each by its first
 // line: every one of them must be there, each with its outcome branch.
@@ -3057,10 +3369,10 @@ func findingCondition(tool string) (cond, why string) {
 // other failure as a limits line, each on a line of its own. A verification is
 // one part of the check, so neither a timeout nor a failure of it is the whole
 // check that did not run (B1).
-func verificationOutcome(check, cond string) *regexp.Regexp {
+func verificationOutcome(check, cond string) *guardedRegexp {
 	q := regexp.QuoteMeta(check)
 
-	return regexp.MustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
+	return mustCompile(`\A[ \t]*echo "\$\{rc\}" > "\$\{out\}/[^"\n]+\.exit"\n` +
 		`[ \t]*ran_any=1\n` +
 		`[ \t]*if \[ "\$\{rc\}" -eq 124 \]; then\n` +
 		`[ \t]+echo "` + q + `: [^"\n]+" >> "\$\{results\}/limits\.txt"\n` +
@@ -3115,17 +3427,17 @@ func (a *auditReader) verifications(code, path, check string) {
 
 // auditStepTimeout matches one timeout <duration> of a script: whole
 // minutes (m), seconds (s) or a bare number of seconds.
-var auditStepTimeout = regexp.MustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*([0-9]+)([sm]?)(?:\s|$)`)
+var auditStepTimeout = mustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*([0-9]+)([sm]?)(?:\s|$)`)
 
 // auditLoopStart and auditLoopEnd are a while, until or for loop's first and
 // last lines; a loop may be the last command of a pipeline.
 var (
-	auditLoopStart = regexp.MustCompile(`^[ \t]*(?:[^\n]*\|[ \t]*)?(?:while|until|for)\s.*(?:;|\s)do$`)
-	auditLoopEnd   = regexp.MustCompile(`^[ \t]*done(?:\s|;|$)`)
+	auditLoopStart = mustCompile(`^[ \t]*(?:[^\n]*\|[ \t]*)?(?:while|until|for)\s.*(?:;|\s)do$`)
+	auditLoopEnd   = mustCompile(`^[ \t]*done(?:\s|;|$)`)
 	// auditLiteralLoop is a for loop over a list of literal words, which
 	// expands to nothing the release or the API holds: its words are how many
 	// times it runs.
-	auditLiteralLoop = regexp.MustCompile("^[ \\t]*for [A-Za-z_][A-Za-z0-9_]* in ([^;$*?\\[\\](){}\"'`\\\\]+); do$")
+	auditLiteralLoop = mustCompile("^[ \\t]*for [A-Za-z_][A-Za-z0-9_]* in ([^;$*?\\[\\](){}\"'`\\\\]+); do$")
 )
 
 // auditCaseStart and auditCaseEnd are a case statement's first and last
@@ -3133,11 +3445,11 @@ var (
 // shell function's first line, its name in the group (review round J of PR
 // 5c).
 var (
-	auditCaseStart     = regexp.MustCompile(`^[ \t]*case\s.*\sin$`)
-	auditCaseEnd       = regexp.MustCompile(`^[ \t]*esac(?:\s|;|$)`)
-	auditCaseArmEnd    = regexp.MustCompile(`;;[ \t]*$`)
-	auditFunctionStart = regexp.MustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{$`)
-	auditLocalLine     = regexp.MustCompile(`^[ \t]*local\s`)
+	auditCaseStart     = mustCompile(`^[ \t]*case\s.*\sin$`)
+	auditCaseEnd       = mustCompile(`^[ \t]*esac(?:\s|;|$)`)
+	auditCaseArmEnd    = mustCompile(`;;[ \t]*$`)
+	auditFunctionStart = mustCompile(`^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{$`)
+	auditLocalLine     = mustCompile(`^[ \t]*local\s`)
 )
 
 // scriptTimeouts returns the seconds the timeouts of lines add up to, and each
@@ -3476,11 +3788,11 @@ func (a *auditReader) fit(code, path string, minutes int) {
 // fit must follow or refuse; a timeout word may follow a quote (round L, K4 and
 // the auditor's L1), so one inside a quoted sh -c string is seen, and refused.
 var (
-	auditTimeoutWord     = regexp.MustCompile(`(?:^|[\s;&|('"])timeout(?:[ \t]|$)`)
-	auditTimeoutSpelling = regexp.MustCompile(`^ [0-9]+[sm]? \S`)
-	auditLoopWord        = regexp.MustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s`)
-	auditOneLineLoop     = regexp.MustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s.*;\s*do\s+\S`)
-	auditPerArgument     = regexp.MustCompile(`(?:^|[\s;&|(])(?:xargs|find\s[^\n]*-exec(?:dir)?)\s(?:[^\n]*[\s;&|('"])?timeout(?:\s|$)`)
+	auditTimeoutWord     = mustCompile(`(?:^|[\s;&|('"])timeout(?:[ \t]|$)`)
+	auditTimeoutSpelling = mustCompile(`^ [0-9]+[sm]? \S`)
+	auditLoopWord        = mustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s`)
+	auditOneLineLoop     = mustCompile(`(?:^|[\s;&|(])(?:for|while|until)\s.*;\s*do\s+\S`)
+	auditPerArgument     = mustCompile(`(?:^|[\s;&|(])(?:xargs|find\s[^\n]*-exec(?:dir)?)\s(?:[^\n]*[\s;&|('"])?timeout(?:\s|$)`)
 )
 
 // fitShapes refuses, in a step fit holds, what its sum cannot follow (review
@@ -3575,7 +3887,7 @@ func firstWords(s string, n int) []string {
 // auditBounded matches the commands that read the release's files or its
 // image (review round D of PR 5c, A1): each one runs under a timeout of its
 // own and records its exit with || rc=$?.
-var auditBounded = regexp.MustCompile(`(?:^|[\s;&|(])(sha256sum|tar|unzip|docker (?:export|create|cp|commit|image inspect|save)|cosign|gh attestation verify)(?:\s|$)`)
+var auditBounded = mustCompile(`(?:^|[\s;&|(])(sha256sum|tar|unzip|docker (?:export|create|cp|commit|image inspect|save)|cosign|gh attestation verify)(?:\s|$)`)
 
 // bounded holds a step that reads the release or its image (want.check) to
 // what nothing the release holds can make it skip: every command of
@@ -3602,11 +3914,11 @@ func (a *auditReader) bounded(code, path, check string) {
 	// Row 7's download records its why in a variable the step's end writes
 	// (review round L of PR 5c, K1): why=<why> on a line of its own, with the
 	// end's echo "<check> ${why:-<id>}" record, is that why recorded too.
-	whyRecord := regexp.MustCompile(`(?m)^[ \t]*echo "` + regexp.QuoteMeta(check) + ` \$\{why:-[a-z0-9-]+\}" >> "\$\{results\}/not-run\.txt"$`)
+	whyRecord := mustCompile(`(?m)^[ \t]*echo "` + regexp.QuoteMeta(check) + ` \$\{why:-[a-z0-9-]+\}" >> "\$\{results\}/not-run\.txt"$`)
 
 	for _, why := range []string{"tool-failed", "timed-out"} {
 		record := `echo "` + check + ` ` + why + `" >> "${results}/not-run.txt"`
-		set := regexp.MustCompile(`(?m)^[ \t]*why=` + regexp.QuoteMeta(why) + `$`)
+		set := mustCompile(`(?m)^[ \t]*why=` + regexp.QuoteMeta(why) + `$`)
 
 		if !strings.Contains(code, record) && (!set.MatchString(code) || !whyRecord.MatchString(code)) {
 			a.r.fail("%s records no %s %s (%s, or why=%s with the step's end record echo \"%s ${why:-<why id>}\" >> \"${results}/not-run.txt\"): "+
@@ -3619,19 +3931,19 @@ func (a *auditReader) bounded(code, path, check string) {
 // word; auditGoToolRun matches one the go command runs (go run <path>/<tool>,
 // go tool <tool>), by the tool's last path element (round F of PR 5c).
 var (
-	auditToolRun   = regexp.MustCompile(`(?:^|[\s;&|(])(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign|gh attestation verify|go test)(?:\s|$)`)
-	auditGoToolRun = regexp.MustCompile(`(?:^|[\s;&|(])go\s+(?:-C\s+\S+\s+)?(?:run|tool)\s+(?:-\S+\s+)*(?:\S*/)?(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign)(?:\s|$)`)
+	auditToolRun   = mustCompile(`(?:^|[\s;&|(])(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign|gh attestation verify|go test)(?:\s|$)`)
+	auditGoToolRun = mustCompile(`(?:^|[\s;&|(])go\s+(?:-C\s+\S+\s+)?(?:run|tool)\s+(?:-\S+\s+)*(?:\S*/)?(govulncheck|osv-scanner|gitleaks|zizmor|actionlint|scorecard|trivy|cosign)(?:\s|$)`)
 	// auditToolTimeout is the timeout a tool run is under: whole minutes or
 	// seconds.
-	auditToolTimeout = regexp.MustCompile(`(?:^|[\s;&|(])timeout [0-9]+[ms] `)
+	auditToolTimeout = mustCompile(`(?:^|[\s;&|(])timeout [0-9]+[ms] `)
 	// auditMessageLine is a line that only echoes a quoted text, to the log or
 	// to a quoted file: a tool it names is no run of it.
-	auditMessageLine = regexp.MustCompile(`^[ \t]*echo "[^"\n]*"(?: >>? "[^"\n]*")?$`)
+	auditMessageLine = mustCompile(`^[ \t]*echo "[^"\n]*"(?: >>? "[^"\n]*")?$`)
 	// auditContainerTest is the go test a container's sh -c runs (row 14), and
 	// auditBoundedStart the docker start that bounds it: timeout and rc=$? are
 	// that line's, not the container's script's.
-	auditContainerTest = regexp.MustCompile(`docker create [^\n]*\ssh -c '[^'\n]*$`)
-	auditBoundedStart  = regexp.MustCompile(`(?m)^[ \t]*timeout [0-9]+[ms] docker start [^\n]* \|\| rc=\$\?$`)
+	auditContainerTest = mustCompile(`docker create [^\n]*\ssh -c '[^'\n]*$`)
+	auditBoundedStart  = mustCompile(`(?m)^[ \t]*timeout [0-9]+[ms] docker start [^\n]* \|\| rc=\$\?$`)
 )
 
 // toolRuns holds every tool run of a checks step to a timeout of its own and
@@ -3649,7 +3961,7 @@ func (a *auditReader) toolRuns(code, path string) {
 
 		seen := map[int]bool{}
 
-		for _, re := range []*regexp.Regexp{auditGoToolRun, auditToolRun} {
+		for _, re := range []*guardedRegexp{auditGoToolRun, auditToolRun} {
 			for _, m := range re.FindAllStringSubmatchIndex(line, -1) {
 				if seen[m[2]] {
 					continue
@@ -3690,7 +4002,7 @@ func (a *auditReader) toolRun(code, path, line, tool string, pos int) {
 
 // auditDockerTimeout is the timeout right before a docker command: whole
 // minutes, seconds or a bare number of seconds.
-var auditDockerTimeout = regexp.MustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*[0-9]+[sm]? $`)
+var auditDockerTimeout = mustCompile(`(?:^|[\s;&|(])timeout (?:-\S+ )*[0-9]+[sm]? $`)
 
 // dockerRuns holds every docker command of a checks step to a timeout of its
 // own and its exit handled (review round I of PR 5c, L1): timeout <N> right
@@ -3774,7 +4086,7 @@ func logicalLines(code string) []string {
 
 // auditBudget matches a loop's budget: the seconds since the step began,
 // against a number.
-var auditBudget = regexp.MustCompile(`(?m)^[ \t]*if \[ "\$\{SECONDS\}" -ge ([0-9]+) \]; then$`)
+var auditBudget = mustCompile(`(?m)^[ \t]*if \[ "\$\{SECONDS\}" -ge ([0-9]+) \]; then$`)
 
 // budget holds a step's loop to a budget below the step's own timeout
 // (review round D of PR 5c, A3): the loop, not the step's timeout, ends it,
@@ -3799,7 +4111,7 @@ func (a *auditReader) budget(code, path, check string, minutes int) {
 
 // auditChecksumGuard matches one download's checksum guard, whole: the pin
 // compared by sha256sum under an if !, then its refusalBranch.
-var auditChecksumGuard = regexp.MustCompile(`(?m)^[ \t]*if ! echo "\$\{[A-Z0-9_]+_SHA256\}  \$\{[A-Za-z_]+\}/[A-Za-z0-9._-]+" \| sha256sum --check --strict -` + refusalBranch)
+var auditChecksumGuard = mustCompile(`(?m)^[ \t]*if ! echo "\$\{[A-Z0-9_]+_SHA256\}  \$\{[A-Za-z_]+\}/[A-Za-z0-9._-]+" \| sha256sum --check --strict -` + refusalBranch)
 
 // checksumGuards holds every checksum check of a download step to a guard
 // (round C of PR 5c, PRD #175 "A failed run is visible"): bare, the step
@@ -3906,7 +4218,7 @@ func (a *auditReader) pins() {
 }
 
 // auditPinCopy matches a version or SHA-256 pin of any env: block.
-var auditPinCopy = regexp.MustCompile(`^\s+([A-Z0-9_]+_(?:VERSION|SHA256)):\s*(\S.*)$`)
+var auditPinCopy = mustCompile(`^\s+([A-Z0-9_]+_(?:VERSION|SHA256)):\s*(\S.*)$`)
 
 // pinCopies holds every copy of a version or SHA-256 pin to the first one's
 // value: Renovate moves every copy together, so copies that differ are a hand
