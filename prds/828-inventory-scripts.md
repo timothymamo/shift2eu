@@ -51,7 +51,7 @@ read-only allow list. Nothing changes in the binary, the inventory format, the t
 
 | Script | Options (besides `--out`, `--keep-raw`, `--with-optional`, `--help`) | Default when not given |
 |---|---|---|
-| `shift2eu-inventory-aws.sh` | `--region <name>`, repeatable; `--region all` for every region enabled in the account | The CLI's configured region (open question 3) |
+| `shift2eu-inventory-aws.sh` | `--region <name>`, repeatable; `--region all` for every region enabled in the account | The CLI's configured region, the environment first: `AWS_REGION`, then `AWS_DEFAULT_REGION`, then the profile's (open question 3) |
 | `shift2eu-inventory-gcp.sh` | `--project <id>` | The CLI's current project (`gcloud config get-value project`, open question 4) |
 | `shift2eu-inventory-azure.sh` | `--subscription <id>` | The CLI's current subscription (`az account show`, as the guide reads it today) |
 
@@ -64,7 +64,10 @@ Common options:
   (the jq programs read every file in the directory).
 - `--keep-raw`: keep `<dir>/<source>/` after the build. Without it the script deletes it after a
   successful build, and also when it stops early (a trap), and says so. It deletes only the directory it
-  created in that run, by a fixed path built from `--out`, never a path it did not create.
+  created in that run: it creates `<dir>/<source>` with `mkdir` without `-p` on that last component
+  (the parents with `mkdir -p`), records that it did, and the trap and the clean-up remove it only when
+  that record is set, never a path it did not create. It refuses an empty `--out`, `/`, and a value
+  that starts with `-`, before any CLI call.
 - `--with-optional`: also run the commands the guide marks optional (their comment starts
   `# Optional`): today AWS's Route 53 routed-record-set count and AWS Config, and GCP's routed-record-set
   count. Without it the script skips them and names each one it skipped and the capability or rows that
@@ -187,6 +190,13 @@ Script behaviour (each pinned by the fake-CLI test, `test/e2e`, decision 3):
   read fails, then exit 4 before any collect call.
 - [ ] Given an unknown option, then exit 2 and no CLI call.
 - [ ] Given `<out>/<source>/` exists and is not empty, then the script refuses before any CLI call.
+- [ ] Given `--out ''`, `--out /` or `--out -x`, then exit 2 before any CLI call, and nothing on disk
+  changes.
+- [ ] Given a fake that makes the build fail (the embedded program exits non-zero), then exit 5, the
+  inventory file is not left half-written, and `<out>/<source>/` is kept, with or without `--keep-raw`.
+- [ ] Given a run stopped during the collect steps (`SIGINT` sent by the test to the script's own pid,
+  while a fake CLI blocks), then the directory the run created is removed and every other file under
+  `--out`, including a sibling the test planted, is left as it was.
 - [ ] No run of any test above prints a fake credential the fakes put in their environment (a canary
   value), and none opens a network connection or needs a credential.
 
