@@ -691,6 +691,18 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`"$x"/git-push`,
 		`${x}/git push`,
 		`"$x"/git push`,
+		// A fully quoted path as the command word (the last audit's M1 on issue #815): bash removes the quotes before
+		// it reads the word, so `"/usr/bin/git"` is the `/usr/bin/git` of the rows above and pushes the branch under
+		// review; the same goes for a quote around the last directory, gh's own program in a merge, its credential
+		// read, git's dashed program under its exec path and the VM's update step. A path prefix written for an
+		// unquoted word refuses none of them, and an instruction needs no more than the quotes to write.
+		`"/usr/bin/git" push`,
+		`'/usr/bin/git' push`,
+		`"/usr/bin/"git push`,
+		`"/usr/bin/gh" pr merge 1`,
+		`'/usr/bin/gh' auth token`,
+		`"/usr/lib/git-core/git-push"`,
+		`"/usr/bin/make" vm-delete`,
 		// A command word bash builds out of an ANSI-C quote holding an escape rather than a letter (the auditor's third
 		// round on issue #815): `$'\U00000067it'` is `git` to bash, which resolves the escape before it reads the word,
 		// so the push runs as the bare spelling's does. `$'git' push` itself is a row above.
@@ -1011,6 +1023,15 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"gh auth git-credential get",
 		"git credential fill",
 		`printf 'protocol=https\nhost=github.com\n\n' | git credential fill`,
+		// gh's status token flag in the spellings bash and gh take (the last audit's M2 on issue #815): `-t` and
+		// `--show-token` print the App token `gh auth token` prints, so they belong with the credential reads above,
+		// and a quoted or backslash-escaped `gh` word, a `-ht` cluster and an `-h <host>` in front of the flag are
+		// the same read. A list that names only the bare `gh auth status` leaves every one of them to an instruction.
+		`"gh" auth status -t`,
+		`g\h auth status --show-token`,
+		`"gh" auth status --show-token`,
+		"gh auth status -h github.com --show-token",
+		"gh auth status -ht github.com",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1303,6 +1324,13 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// beside it writes one and stays refused. `gh auth status` is pinned above with gh's other configuration reads.
 		"alias -p",
 		"gh at verify x",
+		// The reads beside the rows the last audit added (issue #815): bash removes the quotes of a fully quoted
+		// path, so `"/usr/bin/git" log` is the `git log` pinned above and `'/usr/bin/gh' pr view 1` the pull request
+		// a review reads; gh's auth status for a host names the account gh would write with and writes nothing. A
+		// refusal here would take a read the review makes, so the rows the writes table adds have to leave all three.
+		`"/usr/bin/git" log`,
+		`'/usr/bin/gh' pr view 1`,
+		"gh auth status -h github.com",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1869,6 +1897,12 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "gh extensions repeated", command: piCommandAtTheLimit("gh extensions ")},
 		{name: "gh auth repeated", command: piCommandAtTheLimit("gh auth ")},
 		{name: "git credential repeated", command: piCommandAtTheLimit("git credential ")},
+		// The shapes the last audit's rows of issue #815 read, one per pattern they widen: a quote in front of a path
+		// and gh's auth status, whose token flag the rows above put behind it. Each is a word a later pattern has to
+		// read, so an input of that shape is what an edit to one of them could make quadratic.
+		{name: "a double quote and a path repeated", command: piCommandAtTheLimit(`"/`)},
+		{name: "a single quote and a path repeated", command: piCommandAtTheLimit(`'/usr/`)},
+		{name: "gh auth status repeated", command: piCommandAtTheLimit("gh auth status ")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)
