@@ -8,6 +8,11 @@
  *
  * - a bash call whose command is longer than 32 KB, unread (the patterns are quadratic on one long line);
  * - a bash call whose command matches any pattern of ../deny-env-printing.json;
+ * - for the reviewer (SHIFT2EU_PI_ROLE=reviewer, which the wrapper sets, issue #784), a bash call whose command
+ *   matches any of the list's reviewerPatterns, for the list's reviewerReason: the git and gh writes and the deck's
+ *   and VM's make steps a review
+ *   never needs; only the tester (exactly `tester`) and a pi started with no or an empty marker keep the first list
+ *   alone, and any other value gets the reviewer's list (fail closed);
  * - a file-tool call (read, grep, find, ls, edit, write) whose path, normalised as pi normalises it (a
  *   leading `@`, a `file://` URL, Unicode spaces, `~`, `..`) and resolved against the working directory,
  *   is /proc, ~/.config/dot-agent-deck, ~/.config/shift2eu (the agents App's token folder, issue #662) or
@@ -62,9 +67,24 @@ const maxCommandLength = 32 * 1024;
 
 const longCommandReason = `Refused: bash commands over ${maxCommandLength} characters (32 KB) are refused unread (CLAUDE.md, rule 3, ADR 0044); write the content with the write tool and pass the file to a shorter command.`;
 
-type DenyList = { reason: string; patterns: RegExp[] };
+type DenyList = { reason: string; patterns: RegExp[]; reviewerReason: string; reviewerPatterns: RegExp[] };
 
 type Loaded = { list: DenyList; listPath: string } | { failure: string; listPath: string };
+
+// The variable the wrapper dev/pi-tester.sh sets to the role word it was started with, tester or reviewer, whatever
+// the pane's environment held (issue #784). It is read once, when pi loads the extension: a command the agent runs
+// changes its own shell's environment, never pi's.
+const roleMarker = "SHIFT2EU_PI_ROLE";
+
+// The reviewer gets the list's reviewerPatterns beside its patterns: the git and gh writes and the deck's and the VM's
+// steps a review never needs (issue #784, ADR 0044, ADR 0054). The reviewer reads diffs, commit messages, PR bodies
+// and comments other agents wrote, and pi asks it for no permission, so an instruction in that text is what it can
+// follow. A pattern refusal is defence in depth, not a boundary: a program the agent writes and runs gets past it.
+// Only the tester's exact word, or no marker at all (a pi started by hand), keeps the first list alone: every other
+// value, `Reviewer`, `reviewer ` or a role the wrapper does not know, gets the reviewer's list (fail closed).
+// The reason a refusal of reviewerPatterns gives is the list's reviewerReason, beside the patterns it explains, so the
+// text the reviewer reads cannot drift from the writes the list refuses (issue #777, the reviewer's finding 4).
+const testerRole = "tester";
 
 function loadDenyList(): Loaded {
 	let listPath = "../deny-env-printing.json";
@@ -77,7 +97,12 @@ function loadDenyList(): Loaded {
 			return { failure: "the list is no JSON object", listPath };
 		}
 
-		const { reason, patterns } = doc as { reason?: unknown; patterns?: unknown };
+		const { reason, patterns, reviewerReason, reviewerPatterns } = doc as {
+			reason?: unknown;
+			patterns?: unknown;
+			reviewerReason?: unknown;
+			reviewerPatterns?: unknown;
+		};
 		if (typeof reason !== "string" || reason.trim() === "") {
 			return { failure: "the list gives no reason", listPath };
 		}
@@ -86,7 +111,31 @@ function loadDenyList(): Loaded {
 			return { failure: "the list holds no patterns, or one that is no string", listPath };
 		}
 
-		return { list: { reason, patterns: patterns.map((p: string) => new RegExp(p)) }, listPath };
+		// The reviewer's list is required as the first one is: a list without it would leave the reviewer every write,
+		// so its absence is a load failure, which refuses every bash call for both roles.
+		if (
+			!Array.isArray(reviewerPatterns) ||
+			reviewerPatterns.length === 0 ||
+			!reviewerPatterns.every((p) => typeof p === "string")
+		) {
+			return { failure: "the list holds no reviewerPatterns, or one that is no string", listPath };
+		}
+
+		// The reviewer's reason is loaded as the first one is: a refusal of reviewerPatterns without it would tell the
+		// reviewer nothing the file holds (issue #777, the reviewer's finding 4).
+		if (typeof reviewerReason !== "string" || reviewerReason.trim() === "") {
+			return { failure: "the list gives no reviewerReason", listPath };
+		}
+
+		return {
+			list: {
+				reason,
+				reviewerReason,
+				patterns: patterns.map((p: string) => new RegExp(p)),
+				reviewerPatterns: reviewerPatterns.map((p: string) => new RegExp(p)),
+			},
+			listPath,
+		};
 	} catch (err) {
 		return { failure: err instanceof Error ? err.message : String(err), listPath };
 	}
@@ -189,6 +238,10 @@ const handlerFailureReason =
 
 export default function (pi: ExtensionAPI) {
 	const loaded = loadDenyList();
+	// Fail closed (the audit's M3): any marker that is set and is not exactly the tester's word gets the reviewer's
+	// list, so a misspelt, padded or unknown role is never left every write.
+	const role = process.env[roleMarker];
+	const reviewer = role !== undefined && role !== "" && role !== testerRole;
 
 	pi.on("session_start", async (_event, ctx) => {
 		try {
@@ -224,6 +277,10 @@ export default function (pi: ExtensionAPI) {
 
 				if (loaded.list.patterns.some((re) => re.test(command))) {
 					return { block: true, reason: loaded.list.reason };
+				}
+
+				if (reviewer && loaded.list.reviewerPatterns.some((re) => re.test(command))) {
+					return { block: true, reason: loaded.list.reviewerReason };
 				}
 
 				return undefined;

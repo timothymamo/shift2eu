@@ -639,11 +639,17 @@ func otelcolGoBuildCacheBlock(t *testing.T) string {
 					continue
 				}
 
+				// The block ends at the first closing line after its opening (issue #777's comment, point 7): a later
+				// line of the same text belongs to no block these rows break.
 				for end := start; end < len(lines); end++ {
 					if strings.TrimSpace(lines[end]) == closes {
 						block = lines[start : end+1]
+
+						break
 					}
 				}
+
+				break
 			}
 		}
 

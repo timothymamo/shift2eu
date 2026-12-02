@@ -31,8 +31,9 @@ const vmPiTesterDoneLine = "vm-pi-tester: done"
 
 // vmPiTesterInstalledLine is the line the printed script prints before the done line, naming the directory it
 // installed into; the make recipe requires it as it requires the done line (issue #692, round 3), since done alone
-// says the run finished, not that it installed into that /usr/local path.
-const vmPiTesterInstalledLine = "vm-pi-tester: installed the tester's wrapper and env-printing refusal in " + piTesterInstallParent + "/pi-tester"
+// says the run finished, not that it installed into that /usr/local path. It names the pi wrapper, not the tester's:
+// both pi roles run it, and the make recipe greps it word for word (issue #785).
+const vmPiTesterInstalledLine = "vm-pi-tester: installed the pi wrapper and env-printing refusal in " + piTesterInstallParent + "/pi-tester"
 
 // piTesterRootHook is the variable the printed script has to honour, a prefix for the /usr/local/lib/shift2eu/pi-tester
 // it installs to (empty by default): a production hook these tests require, since without it the printed script can
@@ -283,7 +284,7 @@ func TestVMPiTesterScriptInstallsUnderTheRootHook(t *testing.T) {
 			vmPiTesterGenerator, last, vmPiTesterDoneLine, lines)
 	}
 
-	wantInstalledLine := "vm-pi-tester: installed the tester's wrapper and env-printing refusal in " + filepath.Join(root, filepath.FromSlash(piTesterInstallDir))
+	wantInstalledLine := "vm-pi-tester: installed the pi wrapper and env-printing refusal in " + filepath.Join(root, filepath.FromSlash(piTesterInstallDir))
 
 	switch installed := slices.Index(lines, wantInstalledLine); {
 	case installed < 0:

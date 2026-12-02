@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"strconv"
@@ -49,12 +50,82 @@ const (
 type piEnvDenyList struct {
 	Reason   string   `json:"reason"`
 	Patterns []string `json:"patterns"`
+	// ReviewerPatterns are the patterns the extension refuses for the reviewer role alone (issue #784): a
+	// reviewer reads diffs, commit messages, PR bodies and comments other agents wrote, and pi asks it for no
+	// permission, so the writes it never needs - git's and gh's - are refused beside the env-printing commands
+	// while the tester keeps today's list (the tester commits).
+	ReviewerPatterns []string `json:"reviewerPatterns"`
+	// ReviewerReason is what a refusal the reviewer's list makes tells the agent, beside the Reason above: it is
+	// the list's text, not the extension's, so an agent that reads it learns which writes its role may not make
+	// from the same file the patterns come from (issue #777, the reviewer's finding 4).
+	ReviewerReason string `json:"reviewerReason"`
+}
+
+// piSystemdWriteVerbs are the fourteen verbs of the user manager the list refuses (issue #754, issue #770, ADR
+// 0051). Each one has to be refused when a quote or a backslash stands right after a word character, which leaves
+// bash running the verb itself (issue #777).
+var piSystemdWriteVerbs = []string{
+	"set-environment",
+	"unset-environment",
+	"import-environment",
+	"edit",
+	"daemon-reload",
+	"daemon-reexec",
+	"link",
+	"enable",
+	"reenable",
+	"add-wants",
+	"add-requires",
+	"preset",
+	"preset-all",
+	"mask",
+}
+
+// piSystemdVerbQuoteSpellings are the spells a quote or a backslash right after a word character puts in front of
+// a verb without a space (issue #777): `"$x"edit`, `$x"edit"`, `$x'edit'` and `$x\edit` each run the verb itself,
+// since the shell removes the quotes and the backslash before it splits the words into a command.
+var piSystemdVerbQuoteSpellings = []struct{ prefix, suffix string }{
+	{prefix: `"$x"`},
+	{prefix: `$x"`, suffix: `"`},
+	{prefix: `$x'`, suffix: `'`},
+	{prefix: `$x\`},
+}
+
+// piSystemdVerbParameterStarts are the positional-parameter starts neither agent refuses today (issue #777):
+// `$@edit`, `$1edit` and `$*mask` are the verb itself to the shell, and no pattern or rule names them. Any digit
+// expands to empty as `$1` does, and the braces and quotes the shell removes before it splits the words are the same
+// start: `${1}edit`, `${@}edit` and `"$@"edit` run the verb as plainly as the bare forms (the audit's L4).
+var piSystemdVerbParameterStarts = []string{`$@`, `$*`, `$1`, `$2`, `$9`, `${1}`, `${@}`, `"$@"`}
+
+// piSystemdVerbInsideSpellings returns the spellings that put a quote, a substitution or a brace expansion inside the
+// verb itself (issue #777, the audit's L4): bash removes them before it splits the words, so a backslash, an expansion
+// such as ${x}, a command substitution, a backtick substitution, a $'...' pair, two double quotes or a brace expansion
+// between the verb's letters all leave the verb running whole - `ed` then a backslash then `it`, `ed${x}it` and
+// `e"d"it` among them - and the same holds for `mask` and `enable`.
+func piSystemdVerbInsideSpellings(verb string) []string {
+	if len(verb) < 3 {
+		return nil
+	}
+
+	head, tail := verb[:2], verb[2:]
+
+	return []string{
+		head + `\` + tail,
+		head + `${x}` + tail,
+		head + `$(:)` + tail,
+		head + "`:`" + tail,
+		head + `$''` + tail,
+		verb[:1] + `"` + verb[1:2] + `"` + verb[2:],
+		verb[:1] + `{` + verb[1:2] + `,}` + verb[2:],
+		`{` + verb[:1] + `,}` + verb[1:],
+	}
 }
 
 // TestPiEnvDenyListIsARefusalDocument pins the pattern list as a document: it
 // decodes, it holds no key the extension does not read (a misspelt `pattern`
-// would leave the extension with no pattern at all), it gives a reason and at
-// least one pattern, and every pattern is a regular expression Go compiles.
+// would leave the extension with no pattern at all), it gives a reason, a reason
+// for the reviewer's list and at least one pattern, and every pattern is a regular
+// expression Go compiles.
 func TestPiEnvDenyListIsARefusalDocument(t *testing.T) {
 	t.Parallel()
 
@@ -77,15 +148,44 @@ func TestPiEnvDenyListIsARefusalDocument(t *testing.T) {
 		t.Errorf("%s: reason is empty, so a refused agent is told nothing about why (issue #540)", piEnvDenyListPath)
 	}
 
+	// The reviewer's list has a reason of its own (issue #777, the reviewer's finding 4): a refusal it makes tells
+	// the reviewer which writes its role may not make, and the text belongs to the list beside the patterns, since
+	// the same file is what a later change edits.
+	if strings.TrimSpace(list.ReviewerReason) == "" {
+		t.Errorf("%s: reviewerReason is empty or missing, so a refusal the reviewer's list makes tells the agent nothing about the writes its role leaves alone (issue #784, issue #777)", piEnvDenyListPath)
+	}
+
 	if len(list.Patterns) == 0 {
 		t.Fatalf("%s: patterns is empty, so the extension refuses no command at all (issue #540)", piEnvDenyListPath)
 	}
 
-	for i, pattern := range list.Patterns {
-		if _, err := regexp.Compile(pattern); err != nil {
-			t.Errorf("%s: patterns[%d] = %q is no regular expression: %v", piEnvDenyListPath, i, pattern, err)
+	for _, entry := range piEnvDenyEntries(list) {
+		if _, err := regexp.Compile(entry.pattern); err != nil {
+			t.Errorf("%s: %s = %q is no regular expression: %v", piEnvDenyListPath, entry.name, entry.pattern, err)
 		}
 	}
+}
+
+// piEnvDenyEntry is one pattern of the list, named by the key and index it has there.
+type piEnvDenyEntry struct {
+	name    string
+	pattern string
+}
+
+// piEnvDenyEntries returns every pattern the extension compiles, the reviewer's list's among them (issue #784): a
+// check on the syntax or the cost of the patterns holds for both lists, since the extension runs both in Node.
+func piEnvDenyEntries(list piEnvDenyList) []piEnvDenyEntry {
+	entries := make([]piEnvDenyEntry, 0, len(list.Patterns)+len(list.ReviewerPatterns))
+
+	for i, pattern := range list.Patterns {
+		entries = append(entries, piEnvDenyEntry{name: fmt.Sprintf("patterns[%d]", i), pattern: pattern})
+	}
+
+	for i, pattern := range list.ReviewerPatterns {
+		entries = append(entries, piEnvDenyEntry{name: fmt.Sprintf("reviewerPatterns[%d]", i), pattern: pattern})
+	}
+
+	return entries
 }
 
 // TestPiEnvDenyListPatternsUseTheNarrowestSyntax keeps every pattern to the
@@ -118,10 +218,10 @@ func TestPiEnvDenyListPatternsUseTheNarrowestSyntax(t *testing.T) {
 		{name: "a POSIX character class, which JavaScript does not have", construct: "[[:"},
 	}
 
-	for i, pattern := range list.Patterns {
+	for _, entry := range piEnvDenyEntries(list) {
 		for _, bad := range forbidden {
-			if strings.Contains(pattern, bad.construct) {
-				t.Errorf("%s: patterns[%d] = %q holds %s (%q): pi matches with JavaScript's regular expressions, which read that construct differently from Go's RE2 or not at all, so the pattern refuses nothing while the tables below still pass (issue #540)", piEnvDenyListPath, i, pattern, bad.name, bad.construct)
+			if strings.Contains(entry.pattern, bad.construct) {
+				t.Errorf("%s: %s = %q holds %s (%q): pi matches with JavaScript's regular expressions, which read that construct differently from Go's RE2 or not at all, so the pattern refuses nothing while the tables below still pass (issue #540)", piEnvDenyListPath, entry.name, entry.pattern, bad.name, bad.construct)
 			}
 		}
 	}
@@ -153,9 +253,9 @@ func TestPiEnvDenyListPatternsCannotBacktrackWithoutBound(t *testing.T) {
 	// command's length times the bound, which a long but legal command survives.
 	const maxGroupRepeat = 8
 
-	for i, pattern := range list.Patterns {
-		if bad := piUnboundedGroupRepeats(pattern, maxGroupRepeat); len(bad) > 0 {
-			t.Errorf("%s: patterns[%d] repeats a group without a bound (%s): pi matches with JavaScript's backtracking engine, where an unbounded repeat around a group with an optional part (the shared command prefix's `-\\S*( \\S*)?`) costs exponential time on a command that almost matches, so a long legal command stalls pi instead of running; write each group repeat with a bound of at most %d, `){0,%d}` (issue #540)", piEnvDenyListPath, i, piQuotedFragments(bad), maxGroupRepeat, maxGroupRepeat)
+	for _, entry := range piEnvDenyEntries(list) {
+		if bad := piUnboundedGroupRepeats(entry.pattern, maxGroupRepeat); len(bad) > 0 {
+			t.Errorf("%s: %s repeats a group without a bound (%s): pi matches with JavaScript's backtracking engine, where an unbounded repeat around a group with an optional part (the shared command prefix's `-\\S*( \\S*)?`) costs exponential time on a command that almost matches, so a long legal command stalls pi instead of running; write each group repeat with a bound of at most %d, `){0,%d}` (issue #540)", piEnvDenyListPath, entry.name, piQuotedFragments(bad), maxGroupRepeat, maxGroupRepeat)
 		}
 	}
 }
@@ -1151,6 +1251,67 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"systemctl --user ${x:=link} /tmp/x.service",
 		`systemctl --user ${e}preset-all`,
 		"systemctl --user preset\\\n x.service",
+		// The starts Claude Code's rules have and pi's patterns lacked (issue #777, ADR 0051's open gaps, point 1):
+		// a `$(` whose body holds a separator, a verb after more than eight separators, and a quote or a backslash
+		// right after a word character. Each one leaves bash running `systemctl --user <verb>`, so a pattern that
+		// misses one leaves a route into the user manager's environment open, which is a way to run code beside the
+		// notifier's key file (issue #754).
+		"systemctl --user $(:;echo edit) x.service",
+		"systemctl --user $(:&echo mask)",
+		"systemctl --user $(:|echo daemon-reload)",
+		// The spellings neither agent refuses today (issue #777, ADR 0051): the positional parameters, a quote
+		// inside the verb and a brace expansion inside it are the verb itself to the shell.
+		"systemctl --user ed''it x.service",
+		`systemctl --user e""dit x.service`,
+		"systemctl --user mas''k x.service",
+		"systemctl --user daemon-rel''oad x.service",
+		"systemctl --user ed{,}it x.service",
+		"systemctl --user ma{,}sk x.service",
+		"systemctl --user en{,}able x.service",
+		// The verbs that end at `)`, `}` and `,` (issue #777's comment, point 4): the space-start `preset` rules stop
+		// at a space, a `{`, a redirect or the end of the command, so `(systemctl --user preset)` and its siblings were
+		// refused by nothing, while `presets` and any other longer word must stay allowed below.
+		"(systemctl --user preset)",
+		"$(systemctl --user preset)",
+		"{ systemctl --user preset;}",
+		"systemctl --user preset}",
+		"systemctl --user preset,x",
+		// The verbs that end at a `;`, a `|` and an `&` (the audit's L4): the space-start `preset` rules end at the
+		// characters ADR 0051 lists, and these four are the ends a later narrowing of that list would drop while
+		// `systemctl --user preset` runs all the same.
+		"systemctl --user preset;true",
+		"systemctl --user preset|cat",
+		"systemctl --user preset&&true",
+		"systemctl --user preset&",
+	}
+
+	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
+	// every verb the list refuses (issue #777): Claude Code's rules name each of the quote spellings, and pi's
+	// patterns have to reach them wherever the verb is, and a verb's own start is the same write for every verb and
+	// not only for the five the round 1 table spelled out (the audit's L4).
+	for _, verb := range piSystemdWriteVerbs {
+		for _, spelling := range piSystemdVerbQuoteSpellings {
+			cases = append(cases, "systemctl --user "+spelling.prefix+verb+spelling.suffix+" x.service")
+		}
+
+		for _, start := range piSystemdVerbParameterStarts {
+			cases = append(cases, "systemctl --user "+start+verb+" x.service")
+		}
+	}
+
+	// A quote, a substitution or a brace expansion inside the verb (issue #777, the audit's L4): each one is
+	// removed before the shell splits the words, so the verb runs whole.
+	for _, verb := range []string{"edit", "mask", "enable"} {
+		for _, spelling := range piSystemdVerbInsideSpellings(verb) {
+			cases = append(cases, "systemctl --user "+spelling+" x.service")
+		}
+	}
+
+	// A verb after more than eight separators (issue #777): the prefix patterns bound a group repeat at eight, so
+	// nine and twelve backslash-newline continuations put `edit` beyond what they reach, and bash runs it all the
+	// same - a backslash and a newline after it are removed before the words are split.
+	for _, continuations := range []int{9, 12} {
+		cases = append(cases, "systemctl --user "+strings.Repeat("\\\n", continuations)+"edit x.service")
 	}
 
 	for _, command := range cases {
@@ -1348,6 +1509,10 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// `*unit-files*` would stop the work this refusal exists to let happen.
 		"systemctl --user is-enabled dot-agent-deck.service",
 		"systemctl --user list-unit-files",
+		// A word that only holds the verb `preset` as its start (issue #777's comment, point 4): the verb ends at a
+		// word boundary, so a unit named `presets.service` stays a read of the user manager, as `list-timers && ls
+		// presets` above does.
+		"systemctl --user status presets.service",
 		// The D-Bus tool's own listing: it names what is on the bus and changes nothing, so the refusal of the
 		// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
 		"busctl --user list",
