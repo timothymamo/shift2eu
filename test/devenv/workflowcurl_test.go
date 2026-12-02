@@ -2121,6 +2121,20 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
 		},
 		{
+			// The same pattern without its parentheses: bash 5.3.9 reads the ")" after the esac as the
+			// substitution's close and the << after it as the arithmetic's shift, so it accepts this script and
+			// runs the loop's body twice, with no heredoc warning (issues #835, #814). The scan counts that ")"
+			// against the $() its bracket depth holds open, so the ")" after the esac closes nothing, no ))
+			// follows, and the (( reads as two subshells: the << b is a heredoc whose body holds the curl and
+			// the done below it up to the "b" line, both curls count as the loop's, and the step's 800 s stands
+			// where the row wants the loop's 400 s and the curl after it 200 s.
+			name:        "unparenthesised case pattern inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("15", "5", loop, "(( $(case $x in a) echo 1;; esac) << b ))", curl, "done", "b", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
 			// A << inside a $( ... ) inside arithmetic opens a real heredoc, whose body is data: the done written
 			// there closes no loop, so the loop holds the curl before it twice and the one after it once, 600 s
 			// over the step's 300 (issues #835, #814). The shape is the one bash reads: the arithmetic's )) sits on
