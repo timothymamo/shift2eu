@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "target": "Scaleway",
   "sourceURL": "https://www.scaleway.com/en/pricing/",
-  "retrievedOn": "2026-11-27",
+  "retrievedOn": "2026-12-01",
   "regions": ["fr-par", "it-mil", "nl-ams", "pl-waw"],
   "defaultRegion": "fr-par",
   "offerings": [
@@ -85,7 +85,7 @@
       "name": "Container Registry",
       "categories": ["registry.container"],
       "capabilities": [],
-      "regions": ["fr-par", "nl-ams", "pl-waw"],
+      "regions": ["fr-par", "it-mil", "nl-ams", "pl-waw"],
       "plans": [],
       "storagePrices": []
     },
@@ -223,7 +223,12 @@
         { "name": "DB-POP2-4C-16G", "vcpus": 4, "memoryGiB": 16, "storageGiB": 0, "prices": [{ "amount": 209.218, "currency": "EUR", "regions": [] }] },
         { "name": "DB-POP2-8C-32G", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 414.932, "currency": "EUR", "regions": [] }] },
         { "name": "DB-POP2-16C-64G", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 822.637, "currency": "EUR", "regions": [] }] },
-        { "name": "DB-POP2-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1584.976, "currency": "EUR", "regions": [] }] }
+        { "name": "DB-POP2-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1584.976, "currency": "EUR", "regions": [] }] },
+        { "name": "RDB-DEDICATED3-2C-8G", "vcpus": 2, "memoryGiB": 8, "storageGiB": 0, "prices": [{ "amount": 115.486, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-4C-16G", "vcpus": 4, "memoryGiB": 16, "storageGiB": 0, "prices": [{ "amount": 230.096, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-8C-32G", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 456.761, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-16C-64G", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 905.054, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1743.459, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] }
       ],
       "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }]
     },
@@ -244,7 +249,12 @@
         { "name": "DB-POP2-4C-16G", "vcpus": 4, "memoryGiB": 16, "storageGiB": 0, "prices": [{ "amount": 160.0525, "currency": "EUR", "regions": [] }] },
         { "name": "DB-POP2-8C-32G", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 319.4845, "currency": "EUR", "regions": [] }] },
         { "name": "DB-POP2-16C-64G", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 637.5455, "currency": "EUR", "regions": [] }] },
-        { "name": "DB-POP2-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1196.6525, "currency": "EUR", "regions": [] }] }
+        { "name": "DB-POP2-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1196.6525, "currency": "EUR", "regions": [] }] },
+        { "name": "RDB-DEDICATED3-2C-8G", "vcpus": 2, "memoryGiB": 8, "storageGiB": 0, "prices": [{ "amount": 88.403, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-4C-16G", "vcpus": 4, "memoryGiB": 16, "storageGiB": 0, "prices": [{ "amount": 176.003, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-8C-32G", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 351.7505, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-16C-64G", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 701.457, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] },
+        { "name": "RDB-DEDICATED3-32C-128G", "vcpus": 32, "memoryGiB": 128, "storageGiB": 0, "prices": [{ "amount": 1316.2995, "currency": "EUR", "regions": ["fr-par", "nl-ams"] }] }
       ],
       "storagePrices": [{ "amount": 0.0993, "currency": "EUR", "regions": [] }]
     },

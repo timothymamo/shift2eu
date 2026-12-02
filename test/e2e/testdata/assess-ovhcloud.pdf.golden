@@ -375,7 +375,7 @@ BT
 1 0 0 1 470 719 Tm
 (, retrieved ) Tj
 1 0 0 1 50 707 Tm
-(2026-11-27) Tj
+(2026-12-01) Tj
 1 0 0 1 50 695 Tm
 (Region: ) Tj
 /F3 9 Tf
@@ -1035,7 +1035,7 @@ BT
 1 0 0 1 50 598 Tm
 (\225) Tj
 1 0 0 1 60 598 Tm
-(Estimate: list prices on 2026-11-27, excluding VAT and discounts; a fixed fee is the offering's listed fee) Tj
+(Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee) Tj
 1 0 0 1 50 586 Tm
 (\225) Tj
 1 0 0 1 60 586 Tm
@@ -2955,7 +2955,7 @@ BT
 1 0 0 1 480 366 Tm
 (, retrieved ) Tj
 1 0 0 1 60 354 Tm
-(2026-11-27, default region for estimates ) Tj
+(2026-12-01, default region for estimates ) Tj
 /F3 9 Tf
 1 0 0 1 223 354 Tm
 (GRA) Tj

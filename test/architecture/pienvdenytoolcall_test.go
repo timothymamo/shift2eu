@@ -582,8 +582,10 @@ func piToolCallNode(t *testing.T) string {
 // as a file that node reads, so that no path, pattern or glob of a case is part of a
 // program's text, and node's environment is built here: the home directory the
 // extension resolves `~` against, a PATH of its own rather than the machine's, and a
-// temporary directory of the test's own (CLAUDE.md rule 3).
-func piRunToolCalls(t *testing.T, nodePath, extensionPath, cwd, home string, calls []piToolCall) []piToolCallDecision {
+// temporary directory of the test's own (CLAUDE.md rule 3). Every name of env is added
+// to that environment as it is written, which is how a case hands pi the role marker
+// the wrapper sets and nothing else (dev/pi-tester.sh, issue #784).
+func piRunToolCalls(t *testing.T, nodePath, extensionPath, cwd, home string, calls []piToolCall, env ...string) []piToolCallDecision {
 	t.Helper()
 
 	doc, err := json.Marshal(struct {
@@ -605,11 +607,11 @@ func piRunToolCalls(t *testing.T, nodePath, extensionPath, cwd, home string, cal
 
 	cmd := exec.CommandContext(ctx, nodePath, "--input-type=module", "-e", piToolCallScript, extensionPath, callsPath)
 	cmd.Dir = cwd
-	cmd.Env = []string{
+	cmd.Env = append([]string{
 		"HOME=" + home,
 		"PATH=" + filepath.Dir(nodePath) + ":/usr/bin:/bin",
 		"TMPDIR=" + t.TempDir(),
-	}
+	}, env...)
 
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {

@@ -343,7 +343,8 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
   `otelcol-contrib validate` refuses it, saying the previous state keeps running; the telemetry switch validates
   its render beside the live file before it moves it into place and restarts; and the machine-metrics switch
   restarts `otelcol` only while the key file is there, so with telemetry off its setting waits for the next
-  telemetry switch run. After its restart the machine-metrics switch waits `SHIFT2EU_OTELCOL_WAIT` seconds and
+  telemetry switch run; `on` likewise enables the timer only while the key file is there, and `off` disables
+  it whatever the key file (issue #777). After its restart the machine-metrics switch waits `SHIFT2EU_OTELCOL_WAIT` seconds and
   asks `systemctl is-active`, as the telemetry switch does, and fails naming the journal. It records the
   setting before the live configuration and touches the timer last, so a failure part-way leaves the setting
   saying what the maintainer asked for, every later writer converges on it, and the run says what did apply.
@@ -382,3 +383,39 @@ batch limits cap the rate, and milestone 5's usage trigger is what catches it.
 - Milestones 2 to 6 (the per-run collector, host metrics, the Mac, the queries and the trigger, CI timings)
   build on this Collector; milestone 3's `hostmetrics` receiver and milestone 4's lifted port forward each
   change a rule the tests now pin.
+
+## Amendment (2026-12-01, issue #777): the switch's key-file guard is structural
+
+The telemetry switch only tests that the key file exists, and `TestTelemetrySwitchNeverReadsTheKeyFile` holds
+it to that (issues #755 and #771). Its check listed the uses a line may make of the file and followed the
+variables the path was assigned to, line by line; issue #777 showed seven shapes it missed: `set -a` before a
+later assignment, `command export`, `builtin declare -n`, a glob over the folder (`otelcol.e*`), an `eval`
+through an indirection (`n=key_file`), and a path joined across two lines (`a=/etc/shift2eu/otelcol`, then
+`"$a.env"`).
+
+- **Decision: a structural rule, not a parser.** A line names the key file when one of its words holds the
+  path, a part of it after `/etc/` cut short by a glob, an expansion, a quote or the word's end,
+  `SHIFT2EU_OTELCOL_ENV`, an indirect expansion `${!`, or the name of a variable the path was assigned to,
+  expanded or bare. Such a line is allowed in exactly the two shapes the switch has: the whole line one
+  assignment of the path to a lowercase name (`key_file="${SHIFT2EU_OTELCOL_ENV:-/etc/shift2eu/otelcol.env}"`
+  or the bare path), and simple commands that are exactly `[ -f <file> ]` or `test -f <file>`, after `if`,
+  `elif`, `while`, `until` or `!`, with nothing but a redirection to the null device or a descriptor after
+  them, on a line that defines no function. Anything else that names the file is refused, whatever it does:
+  a copy of the variable under a new name, an export, a nameref, a glob, an `eval`'s indirection. The rule
+  never asks what a command does with the name, so a new shell feature that hands a name on is refused
+  without a row of its own; a parser would have to model every such feature to follow a name.
+- **Only `-f`.** The check used to allow `-r`, `-s` and `-e` while its comment, message and this ADR named
+  `-f` alone; the switch tests with `-f` only, so the check now allows `-f` alone.
+- **What stays open:** a name built at run time from pieces none of which names the file (`n=key_; eval
+  "cat \"\$${n}file\""`), and the folder reached through a path that never spells `/etc/` (`cd /; cd etc`).
+  The check reads the switch's text, which is reviewed; it is a second layer beside the VM user's lack of
+  read access to the key file, which is the boundary.
+- **The machine-metrics switch's timer** (issue #777 point 3): `on` enables `go-build-cache-size.timer` only
+  while the key file is there; without it no Collector runs, so the timer stays as it is and the telemetry
+  switch enables it when telemetry is turned on. `off` disables it whatever the key file.
+- **allexport, in any spelling** (round 2, the audit's L5). A `set` that turns allexport on names no path,
+  yet it exports the one assignment the rule allows. In a script that assigns the path, a line whose `set`
+  (bare, quoted or escaped, after `builtin` or `command`) carries a one-dash flag word holding `a` (`set -a`,
+  `set -ea`) or `-o allexport` (also after a flag word ending in `o`) is refused, wherever it stands; the
+  switch runs `set -eu` alone. A `set +a`, `set -- -a` and a script that never assigns the path are not
+  refused.

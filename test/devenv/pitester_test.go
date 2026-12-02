@@ -104,6 +104,12 @@ const piTesterMarker = "SHIFT2EU_PI_TESTER"
 // skip the keys, and the wrapper sets this one, so the two halves of the guard agree on one spelling.
 const piTesterMarkerValue = "1"
 
+// piTesterRoleMarker is the variable the wrapper sets for the role it starts (issue #784): the installed
+// env-printing refusal reads it and applies its reviewerPatterns for the reviewer alone, so the tester keeps the
+// writes a review never needs and the reviewer gets neither. It carries the role word the wrapper's first argument
+// names, which pi itself never sees.
+const piTesterRoleMarker = "SHIFT2EU_PI_ROLE"
+
 // piTesterRequireNodeEnv is the variable CI sets where it has installed the pinned Node
 // (test/architecture/pienvdeny_test.go's SHIFT2EU_REQUIRE_NODE): with it, a node this check cannot use is a
 // failure rather than a skip, so no runner silently drops the load cases.
@@ -242,16 +248,17 @@ func resolvePiTesterDir(t *testing.T, dir string) string {
 	return resolved
 }
 
-// fakePiScript is the stand-in for pi: it records its argv, the value of the non-secret marker and the names of
-// the variables of its environment - never a value of a credential, which these tests invent anyway (CLAUDE.md
-// rule 3) - and exits 0. The record's path is written into it, because the wrapper's environment is an allow
-// list and cannot carry a variable for the fake.
+// fakePiScript is the stand-in for pi: it records its argv, the value of the non-secret marker, the role the wrapper
+// handed it and the names of the variables of its environment - never a value of a credential, which these tests
+// invent anyway (CLAUDE.md rule 3) - and exits 0. The record's path is written into it, because the wrapper's
+// environment is an allow list and cannot carry a variable for the fake.
 const fakePiScript = `#!/bin/sh
 # Stands in for pi in the tests of the tester's launch wrapper (issue #662). The marker's value is recorded as it
-# is: it is not a secret.
+# is: it is not a secret, and neither is the role word the wrapper hands the env-printing refusal (issue #784).
 {
 	for a in "$@"; do printf 'arg=%%s\n' "$a"; done
 	printf 'marker=%%s\n' "${%s-}"
+	printf 'role=%%s\n' "${%s-}"
 	printf '%s\n'
 	env | cut -d= -f1 | sort
 } > '%s'
@@ -282,6 +289,10 @@ const piRecordEnvMarker = "env-names:"
 // piRecordMarkerPrefix opens the line on which the fake pi records the value of the non-secret marker.
 const piRecordMarkerPrefix = "marker="
 
+// piRecordRolePrefix opens the line on which the fake pi records the role the wrapper handed it through
+// piTesterRoleMarker (issue #784).
+const piRecordRolePrefix = "role="
+
 // piFile is one of the two files the env-printing refusal is made of, as a case leaves it: present with content,
 // present as a directory, or not written at all.
 type piFile struct {
@@ -292,11 +303,12 @@ type piFile struct {
 	content   string
 }
 
-// piRecord is what the fake pi saw: its argv, the value of the non-secret marker and the names of the variables
-// of its environment.
+// piRecord is what the fake pi saw: its argv, the value of the non-secret marker, the role the wrapper handed it and
+// the names of the variables of its environment.
 type piRecord struct {
 	argv     []string
 	marker   string
+	role     string
 	envNames []string
 }
 
@@ -322,6 +334,8 @@ func readPiRecord(t *testing.T, path string) piRecord {
 			record.envNames = append(record.envNames, line)
 		case strings.HasPrefix(line, piRecordMarkerPrefix):
 			record.marker = strings.TrimPrefix(line, piRecordMarkerPrefix)
+		case strings.HasPrefix(line, piRecordRolePrefix):
+			record.role = strings.TrimPrefix(line, piRecordRolePrefix)
 		case strings.HasPrefix(line, "arg="):
 			record.argv = append(record.argv, strings.TrimPrefix(line, "arg="))
 		}
@@ -448,7 +462,7 @@ func piTesterSecrets() []secret {
 func writeFakePi(t *testing.T, binDir, record string) {
 	t.Helper()
 
-	script := fmt.Sprintf(fakePiScript, piTesterMarker, piRecordEnvMarker, record)
+	script := fmt.Sprintf(fakePiScript, piTesterMarker, piTesterRoleMarker, piRecordEnvMarker, record)
 	writeFileMode(t, filepath.Join(binDir, "pi"), []byte(script), 0o700)
 }
 
@@ -947,6 +961,23 @@ func TestPiTesterRefusesToStartPiWithoutTheDenyExtension(t *testing.T) {
 		// the shape a misspelt `pattern` leaves: both must stop the tester, as a list that cannot be read does.
 		{name: "the list's patterns are empty", ext: extension, list: piFile{present: true, content: `{"patterns": []}`}, refuses: true, wantFile: "deny-env-printing.json"},
 		{name: "the list is an object without patterns", ext: extension, list: piFile{present: true, content: `{}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		// The reviewer's list is the second half of the refusal (issue #784, the reviewer's finding 1): the wrapper
+		// hands pi the role it was started with, and the extension refuses the reviewer's writes from
+		// reviewerPatterns alone, so a list without that list - empty, of no string, or with one pattern node cannot
+		// compile - leaves the reviewer every git and gh write the role exists to refuse. The extension itself
+		// refuses every bash call for a list it cannot load, so the hole is not the reviewer's list alone: only a
+		// throw while the extension loads - which pi logs before it runs without the extension - would fail open,
+		// and the wrapper is what names the broken file and stops pi before that (ADR 0044). Every row below keeps
+		// the list's other entries valid, so the one it breaks is the one the refusal is for (issue #777, the
+		// audit's L3); the reason belongs to the same load, since a reviewer's refusal has to say why in the list's
+		// words. The last row keeps its list without the reason on purpose: whether a pattern compiles is node's to
+		// say, and the fake node of this case's PATH answers for every list it is given, so that refusal is pinned by
+		// the extension's and the load's own tests rather than here (ADR 0044).
+		{name: "the list holds patterns but no reviewerPatterns", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerReason": "x"}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "the list's reviewerPatterns are empty", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerReason": "x", "reviewerPatterns": []}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "an entry of the list's reviewerPatterns is no string", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerReason": "x", "reviewerPatterns": [7]}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "the list holds reviewerPatterns but no reviewerReason", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerPatterns": ["git push"]}`}, refuses: true, wantFile: "deny-env-printing.json"},
+		{name: "a pattern of the list's reviewerPatterns is no regular expression", ext: extension, list: piFile{present: true, content: `{"reason": "x", "patterns": ["git"], "reviewerPatterns": ["("]}`}, refuses: true, wantFile: "deny-env-printing.json"},
 		// jq is the only tool the check of the list needs, and without it the list is checked by nothing.
 		{name: "jq is not on PATH", ext: extension, list: list, refuses: true, wantFile: "deny-env-printing.json", noJq: true},
 	}
@@ -1538,7 +1569,7 @@ func TestPiTesterStartsPiWithoutProjectTrustOrADiscoveredExtension(t *testing.T)
 
 // piTesterDroppedArgumentNotice is the line the wrapper prints for each `--approve` or `-a` it drops: refusing them
 // would stop a tester of a unit cut before issue #702's merge, whose .dot-agent-deck.toml still passes `--approve`.
-const piTesterDroppedArgumentNotice = "pi-tester: argument %s dropped: the tester's pi never trusts the project, because a trusted .pi/settings.json can run commands the env-printing refusal does not see (shellCommandPrefix, packages, npmCommand) (issue #702)"
+const piTesterDroppedArgumentNotice = "pi-tester: argument %s dropped: pi never trusts the project, because a trusted .pi/settings.json can run commands the env-printing refusal does not see (shellCommandPrefix, packages, npmCommand) (issue #702)"
 
 // TestPiTesterDropsTheApproveArguments pins what the wrapper does with the argument a unit cut before issue #702
 // still passes: `--approve` and `-a` are dropped, each with one line on stderr, and pi starts without them, since
@@ -2006,7 +2037,7 @@ func TestPiTesterDropsAPinnedFlagGivenAsTheOtherOnesValue(t *testing.T) {
 func TestPiTesterRefusesANonAbsoluteHome(t *testing.T) {
 	t.Parallel()
 
-	const refusal = "pi-tester: HOME is not an absolute path, so the deck's pi extension cannot be found: the tester is not started (issue #702)"
+	const refusal = "pi-tester: HOME is not an absolute path, so the deck's pi extension cannot be found: pi is not started (issue #702)"
 
 	cases := []struct {
 		name string
@@ -2086,13 +2117,13 @@ func TestPiTesterRefusesANonAbsoluteHome(t *testing.T) {
 // piTesterDeckRefusal is the one line the wrapper prints when the deck's pi extension is not where the deck writes
 // it (issue #702).
 func piTesterDeckRefusal(deck, why string) string {
-	return fmt.Sprintf("pi-tester: the deck's pi extension %s %s: the tester is not started, because without it the pane gets no task and its work-done is not delivered; run dot-agent-deck orchestrator setup, then restart the pane (issue #702)", deck, why)
+	return fmt.Sprintf("pi-tester: the deck's pi extension %s %s: pi is not started, because without it the pane gets no task and its work-done is not delivered; run dot-agent-deck orchestrator setup, then restart the pane (issue #702)", deck, why)
 }
 
 // piTesterAgentRefusal is the one line the wrapper prints when pi's agent directory could be the unit folder's
 // (issue #702).
 func piTesterAgentRefusal(agent, why string) string {
-	return fmt.Sprintf("pi-tester: pi's agent directory %s %s: the tester is not started, because pi trusts the settings and extensions it finds there (issue #702)", agent, why)
+	return fmt.Sprintf("pi-tester: pi's agent directory %s %s: pi is not started, because pi trusts the settings and extensions it finds there (issue #702)", agent, why)
 }
 
 // TestPiTesterRefusesADeckExtensionItCannotUse pins the check the deck's extension needs (issue #702): without it the
@@ -3069,6 +3100,264 @@ func TestPiTesterRefusesAnUnknownRole(t *testing.T) {
 
 			assertNoSecrets(t, "the wrapper's stdout", stdout, piTesterSecrets())
 			assertNoSecrets(t, "the wrapper's stderr", stderr, piTesterSecrets())
+		})
+	}
+}
+
+// TestPiTesterHandsPiItsRole pins the marker the installed env-printing refusal reads (issue #784): the wrapper
+// knows the role it was started with, and hands it to pi as piTesterRoleMarker, so the extension can refuse the
+// reviewer's git and gh writes while the tester keeps them. The wrapper sets the marker itself, whatever the pane's
+// own environment holds, as it sets SHIFT2EU_PI_TESTER: a value a branch's command exported changes nothing.
+func TestPiTesterHandsPiItsRole(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		role string
+		// parent is the value the wrapper's own environment holds under piTesterRoleMarker; empty leaves it out, as
+		// the VM's login shell does.
+		parent string
+	}{
+		{name: "the tester", role: deckTesterRole},
+		{name: "the reviewer", role: deckReviewerRole},
+		{name: "the tester, with another value in the wrapper's environment", role: deckTesterRole, parent: "coder"},
+		{name: "the reviewer, with another value in the wrapper's environment", role: deckReviewerRole, parent: "coder"},
+		// The dangerous direction (issue #784, the audit's N2): the marker the pane's environment holds is the
+		// tester's, and a wrapper that left it in place would take the reviewer's refusal off the reviewer that
+		// started after it.
+		{name: "the reviewer, with the tester's value in the wrapper's environment", role: deckReviewerRole, parent: deckTesterRole},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+
+			binDir := filepath.Join(root, "bin")
+			homeDir := filepath.Join(root, "home")
+			record := filepath.Join(root, "pi-record")
+
+			for _, dir := range []string{binDir, homeDir} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatalf("create %s: %v", dir, err)
+				}
+			}
+
+			writePiTesterBin(t, binDir, record)
+			writePiTesterDeck(t, homeDir)
+
+			installed := writePiTesterInstalled(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			project := writePiTesterProject(t, root,
+				piFile{present: true, content: readRepoFile(t, denyExtensionFile)},
+				piFile{present: true, content: readRepoFile(t, denyListFile)})
+
+			env := piTesterEnv(binDir, homeDir, piTesterBasePath(t))
+
+			if tc.parent != "" {
+				env[piTesterRoleMarker] = tc.parent
+			}
+
+			stdout, stderr, err := runPiTesterAs(t, installed.script, tc.role, project, piTesterArgs, env)
+			if err != nil {
+				t.Fatalf("the wrapper exited non-zero as the %s role with the env-printing refusal's two installed files in place: %v\nstdout: %s\nstderr: %s", tc.role, err, stdout, stderr)
+			}
+
+			got := readPiRecord(t, record)
+
+			if !slices.Contains(got.envNames, piTesterRoleMarker) {
+				t.Errorf("pi's environment holds no %s as the %s role started, although the wrapper knows the role it was given: the installed extension refuses the reviewer's git and gh writes by that marker, so without it a reviewer follows a plain instruction in a diff or a comment and writes the branch it reviews (issue #784, CLAUDE.md rule 3)",
+					piTesterRoleMarker, tc.role)
+			}
+
+			if got.role != tc.role {
+				t.Errorf("pi's environment holds %s=%q as the %s role started, want %q: the extension applies the reviewer's list for %q alone, and a marker the wrapper copied from the pane's environment, or one it spelled once, puts the reviewer's refusal on the tester or takes it off the reviewer (issue #784)",
+					piTesterRoleMarker, got.role, tc.role, tc.role, deckReviewerRole)
+			}
+
+			assertNoSecrets(t, "the wrapper's stdout", stdout, piTesterSecrets())
+			assertNoSecrets(t, "the wrapper's stderr", stderr, piTesterSecrets())
+		})
+	}
+}
+
+// piTesterMessagePrefixes are the prefixes of every line the wrapper and the installer print for a maintainer: a
+// line holding one of them is a message, and the scan below reads those and nothing else, since the scripts'
+// comments name the tester throughout (issue #785).
+var piTesterMessagePrefixes = []string{"pi-tester: ", "vm-pi-tester: "}
+
+// piTesterMessages reads the messages of one script's text, and reports each one that names the tester alone: the
+// scan reads the code lines and not the comments - a comment that explains the tester is no message - and the lines
+// a backslash continues are joined, since the shell removes the backslash and the newline before it runs the command
+// (the audit's N1): the wrapper prints a long message by continuing it on the next physical line, so a prefix on one
+// line and its text on the next are one message, and a scan that read one physical line at a time would read the
+// prefix and miss the text. It returns the number of messages it read, so a run that read none is no pass, and one
+// problem per message that names the tester alone.
+func piTesterMessages(text string) (int, []string) {
+	var (
+		messages int
+		problems []string
+	)
+
+	for _, line := range piTesterMessageLines(text) {
+		if !slices.ContainsFunc(piTesterMessagePrefixes, func(prefix string) bool { return strings.Contains(line.text, prefix) }) {
+			continue
+		}
+
+		messages++
+
+		if strings.Contains(strings.ToLower(line.text), "the tester") {
+			problems = append(problems, fmt.Sprintf("line %d prints %q, which names the tester alone: the wrapper starts the tester and the reviewer, and a reviewer pane that stops reads a line about a role it is not, so a message names pi - \"pi is not started\" - or the role it was given (issue #785)",
+				line.number, strings.TrimSpace(line.text)))
+		}
+	}
+
+	return messages, problems
+}
+
+// piTesterMessageLine is one line of a script as the shell runs it: its text with the backslash-newline continuations
+// joined, and the physical line it starts on, for a failure message.
+type piTesterMessageLine struct {
+	number int
+	text   string
+}
+
+// piTesterMessageLines returns the lines of one script's text as the shell runs them, a whole-line comment left
+// out: a backslash at the end of a physical line continues it on the next, and the shell removes both before it runs
+// anything (issue #785, the audit's N1).
+func piTesterMessageLines(text string) []piTesterMessageLine {
+	physical := strings.Split(text, "\n")
+
+	lines := make([]piTesterMessageLine, 0, len(physical))
+
+	var (
+		pending strings.Builder
+		number  int
+	)
+
+	for i, line := range physical {
+		if number == 0 {
+			number = i + 1
+		}
+
+		if pending.Len() == 0 && strings.HasPrefix(strings.TrimSpace(line), "#") {
+			number = 0
+
+			continue
+		}
+
+		if strings.HasSuffix(line, "\\") && i+1 < len(physical) {
+			pending.WriteString(strings.TrimSuffix(line, "\\"))
+
+			continue
+		}
+
+		pending.WriteString(line)
+		lines = append(lines, piTesterMessageLine{number: number, text: pending.String()})
+
+		pending.Reset()
+
+		number = 0
+	}
+
+	if pending.Len() > 0 {
+		lines = append(lines, piTesterMessageLine{number: number, text: pending.String()})
+	}
+
+	return lines
+}
+
+// TestPiTesterMessagesNameNoRoleAlone pins issue #785: one wrapper starts both pi roles, so no message it or its
+// installer prints names the tester alone. A reviewer pane that fails otherwise reports "the tester is not started",
+// which sends the maintainer to the wrong pane and the wrong role. The scan reads the code lines of both scripts,
+// not their comments: a comment that explains the tester is no message.
+func TestPiTesterMessagesNameNoRoleAlone(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct{ name, path string }{
+		{name: "the launch wrapper", path: piTesterScript},
+		{name: "the installer make vm-pi-tester runs", path: vmPiTesterGenerator},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			messages, problems := piTesterMessages(readRepoFile(t, tc.path))
+
+			for _, problem := range problems {
+				t.Errorf("%s's %s", tc.path, problem)
+			}
+
+			if messages == 0 {
+				t.Errorf("%s holds no line holding one of %v, so this scan read no message of it and pins nothing (issue #785)",
+					tc.path, piTesterMessagePrefixes)
+			}
+		})
+	}
+}
+
+// TestPiTesterMessageScanJoinsContinuations pins the scan's reading of a message the audit's N1 found it missing
+// (issue #785): the wrapper prints a long message by continuing it on the next physical line, so the prefix and the
+// text the backslash splits are one message, and a scan that read one physical line at a time would read the prefix,
+// find no text to judge and pass a message that names the tester alone.
+func TestPiTesterMessageScanJoinsContinuations(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		text string
+		// messages is the number of messages the scan has to read.
+		messages int
+		// problems is the number it has to report.
+		problems int
+	}{
+		{
+			name:     "a message on one line that names the tester alone",
+			text:     "printf 'pi-tester: the tester is not started\\n'\n",
+			messages: 1,
+			problems: 1,
+		},
+		{
+			// The bite: the prefix ends the first physical line, the text that names the tester alone opens the
+			// second, and the shell prints them as the one message the prefix starts.
+			name:     "a message whose prefix and text a continuation splits, naming the tester alone",
+			text:     "printf 'pi-tester: \\\nthe tester is not started\\n'\n",
+			messages: 1,
+			problems: 1,
+		},
+		{
+			name:     "a message whose prefix and text a continuation splits, naming pi",
+			text:     "printf 'pi-tester: \\\npi is not started\\n'\n",
+			messages: 1,
+			problems: 0,
+		},
+		{
+			name:     "a comment that names the tester alone",
+			text:     "# pi-tester: the tester is not started\n",
+			messages: 0,
+			problems: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			messages, problems := piTesterMessages(tc.text)
+
+			if messages != tc.messages {
+				t.Errorf("piTesterMessages read %d messages in %q, want %d (%v): a scan that reads no message, or reads one twice, pins nothing about what a script prints (issue #785)",
+					messages, tc.text, tc.messages, problems)
+			}
+
+			if len(problems) != tc.problems {
+				t.Errorf("piTesterMessages reported %d problems in %q, want %d (%v): a message the backslash splits is one message, so a text that names the tester alone on the second physical line has to be reported (issue #785, the audit's N1)",
+					len(problems), tc.text, tc.problems, problems)
+			}
 		})
 	}
 }

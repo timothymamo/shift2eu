@@ -25,9 +25,9 @@ with the base offering (Scaleway's Redis Cluster lists no `node-high-availabilit
 SOURCES.md, *Estimate effect*), and its capability is shown after its size; a load balancer, a
 container registry and a DNS zone take no size and are not priced.
 
-- `OVHcloud`: prices retrieved 2026-11-27 from `https://www.ovhcloud.com/en-ie/public-cloud/prices/`, estimated in `GRA` (its default region)
-- `Scaleway`: prices retrieved 2026-11-27 from `https://www.scaleway.com/en/pricing/`, estimated in `fr-par` (its default region)
-- `UpCloud`: prices retrieved 2026-11-27 from `https://upcloud.com/pricing/`, estimated in `de-fra1` (its default region)
+- `OVHcloud`: prices retrieved 2026-12-01 from `https://www.ovhcloud.com/en-ie/public-cloud/prices/`, estimated in `GRA` (its default region)
+- `Scaleway`: prices retrieved 2026-12-01 from `https://www.scaleway.com/en/pricing/`, estimated in `fr-par` (its default region)
+- `UpCloud`: prices retrieved 2026-12-01 from `https://upcloud.com/pricing/`, estimated in `de-fra1` (its default region)
 
 | Target | Category | Size | Offering | Plan | Monthly estimate | Reason |
 |---|---|---|---|---|---|---|

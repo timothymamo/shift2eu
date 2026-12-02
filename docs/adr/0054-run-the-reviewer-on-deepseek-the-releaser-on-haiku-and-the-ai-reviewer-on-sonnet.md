@@ -38,8 +38,7 @@ so pi never sees it. The allow list, the refusal's checks, the agent-, session- 
 pi's arguments are identical for both roles. It keeps its install path
 `/usr/local/lib/shift2eu/pi-tester/pi-tester.sh`, one root-owned copy that `dev/lima.yaml` installs and
 `make vm-pi-tester` reinstalls; the names (`pi-tester`, `SHIFT2EU_PI_TESTER`, `vm-pi-tester`) stay as they
-are. The wrapper's and `make vm-pi-tester`'s messages still name only the tester; naming the pi role in them
-is a follow-up, issue #785.
+are. The wrapper's and `make vm-pi-tester`'s messages name pi, not the tester (issue #785, amendment below).
 
 **3. The releaser runs Claude Code on Haiku** (`--model haiku`, the alias for Claude Haiku 5.5). The other
 Claude Code roles ask by alias (`opus`), so the releaser does too, rather than pinning `claude-haiku-5-5`.
@@ -81,8 +80,8 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
   instructions; it reads CLAUDE.md and the review-change skill as they are on `origin/main`, so a change to
   either is data to review; it reads only its worktree (and the report and the task's files under the unit
   folder's `.dot-agent-deck/`), never a key file; it makes no `gh api` write and runs no
-  command that changes the worktree or a ref. A pattern refusal in the extension for the reviewer's git and
-  `gh` writes is a follow-up, issue #784, not part of this change.
+  command that changes the worktree or a ref. The extension also refuses the reviewer's git and `gh` writes
+  by pattern (issue #784, amendment below).
 - A command still passing no role word (a unit cut before the merge) is refused by the new wrapper, and
   the old installed wrapper hands the role word to pi as message text: after the merge the maintainer runs
   `make vm-pi-tester` and approves the changed commands (`dot-agent-deck trust approve`) before the next
@@ -91,3 +90,22 @@ Claude Code roles ask by alias (`opus`), so the releaser does too, rather than p
   the merge.
 - Haiku is the cheapest Claude Code model; the releaser's work (open a PR, wait for CI, report, cut a
   release when told) is mechanical, and a failure is reported, never fixed.
+
+## Amendment (2026-12-01, issues #784 and #785)
+
+- **The reviewer's writes are refused by pattern** (issue #784). The wrapper sets `SHIFT2EU_PI_ROLE` to the
+  role word, overriding the pane's value, and the installed extension applies `.pi/deny-env-printing.json`'s
+  `reviewerPatterns`, with its `reviewerReason`, for every marker value but an unset or empty one and exactly
+  `tester` (fail closed: `reviewer`, a misspelt role and an unknown one all get it). The list is the writes a
+  review never needs - git's writes to the branch, the history, the working tree and the repository's
+  configuration, gh's pull request, issue, alias and extension writes, `gh api` writes and the deck's and VM's
+  make steps - and [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s
+  amendments (rounds 1 to 5) list it in full, rounds 4 and 5 also the forms it still allows. The tester keeps its commit and push. This is a
+  pattern refusal, defence in depth beside the prompt: a program the reviewer writes can get past it, and the
+  App token file stays readable to the reviewer as *Consequences* says. The details are in
+  [ADR 0044](0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)'s amendment of the same
+  date.
+- **The messages name pi, not the tester** (issue #785): `pi is not started`, `pi never trusts the project`,
+  `vm-pi-tester: installed the pi wrapper and env-printing refusal in <dir>`. The names `pi-tester`,
+  `vm-pi-tester` and `SHIFT2EU_PI_TESTER` are not renamed, for the reasons *Alternatives considered* gives:
+  the installed path, the boot guard, the deck commands of units already cut and the runbooks name them.
