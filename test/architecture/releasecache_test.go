@@ -122,6 +122,22 @@ func TestGoCacheGaps(t *testing.T) {
 				"        with:\n          go-version-file: go.mod\n          cache: \"false\"\n",
 		},
 		{
+			// The value is read for the exact word, so a step that writes the word in another case has
+			// its cache off at the runner but is a gap here: setup-go reads the value through
+			// @actions/core's getBooleanInput, which accepts False and FALSE as false too, so the
+			// check errs on the safe side rather than read a cache that is on as off.
+			name: "a setup-go step with cache: False",
+			workflow: "jobs:\n  test:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
+				"        with:\n          go-version-file: go.mod\n          cache: False\n",
+			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
+		},
+		{
+			name: "a golangci-lint step with skip-cache: True",
+			workflow: "jobs:\n  lint:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
+				"        with:\n          version: v0.0.0\n          skip-cache: True\n",
+			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
+		},
+		{
 			name: "a setup-go step with cache: false and a trailing comment",
 			workflow: "jobs:\n  goreleaser:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
 				"        with:\n          go-version-file: go.mod\n          cache: false # see the comment on the goreleaser job\n",
@@ -629,8 +645,8 @@ func stepsUsing(workflow []byte, action string) []workflowStep {
 
 // mentions returns how many times a workflow names the action's repository, case folded as GitHub resolves
 // it and a comment's mention counted too: the count each cache backstop compares the steps its reader
-// recognised against, so that a step in another case is no step the count misses and a mention that is no
-// step fails the check.
+// recognised against, so that no step written in another case is one the count misses and a mention that
+// is no step fails the check.
 func mentions(src []byte, action string) int {
 	return strings.Count(strings.ToLower(string(src)), action+"@")
 }
