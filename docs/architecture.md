@@ -114,7 +114,8 @@ Arrows are imports. They point inwards only:
 - **The site** (PRD #297 milestone 2, ADR 0036) is outside the Go layers. `site/` holds its pages, its
   stylesheet and its one page script, which loads the module and is the only JavaScript of the site's own.
   `ci/sitebuild`, the program `make site` runs (and the release, from milestone 3), is CI tooling held
-  by the strict rule `site-builder` to named standard packages and, as its one exception, the three
+  by the strict rule `site-builder` to named standard packages, the guide library
+  `ci/internal/inventoryguide` (below) and, as its one exception, the three
   embedded-snapshot targets (`ovhcloud`, `scaleway`, `upcloud`), `internal/domain/catalog` and
   `internal/version`. It constructs the three targets to write their snapshot dates and regions, and the
   version, into the pages: the one place outside `cmd/` that constructs adapters, which is why
@@ -225,6 +226,18 @@ Arrows are imports. They point inwards only:
   `ci/sitecheck/internal/livecheck` fetches through an injected dialer, clock and sleep, reads no file
   and builds the `gh` commands of milestone 4 as argv without running them (`site-check-library`, no `os`
   or `syscall`); the forbidigo group `site-check-env` refuses every read of the environment in both.
+- **`ci/inventoryscripts`** generates the per-source inventory scripts,
+  `docs/guide/inventory/shift2eu-inventory-<source>.sh`, from the bash blocks of `docs/guide/inventory.md`
+  and the source's jq program, embedded (PRD #828,
+  [ADR 0056](adr/0056-generate-per-source-inventory-scripts-from-the-inventory-guide.md)); `make
+  inventory-scripts` runs it, and the scripts are committed with a currency test. It splits the guide
+  through **`ci/internal/inventoryguide`**, the library `ci/sitebuild` shares, so the site's inventory page
+  and the scripts read the same commands. The generator is held to named standard packages and the
+  library (`inventory-scripts-main`, no `os/exec` or `net`); the library to `fmt` and `strings`, reading
+  no file (`inventory-guide-library`, no `os` or `syscall`), and only `ci/sitebuild` and
+  `ci/inventoryscripts` import it (`inventory-guide-importers`); the forbidigo group
+  `inventory-scripts-env` refuses every read of the environment in both. Neither constructs an adapter
+  or runs a process.
 - **`cmd/shift2eu`** is the CLI's composition root, the only place besides `cmd/shift2eu-web` that
   constructs adapters and injects them (and `ci/sitebuild`, which constructs the three targets only to
   read their catalogs). Its imports are a strict allow list (`composition-root`, issue #101): the

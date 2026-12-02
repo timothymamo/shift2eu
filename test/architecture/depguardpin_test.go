@@ -1416,12 +1416,73 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"slices$",
 			"strings$",
 			"time$",
+			"github.com/timothymamo/shift2eu/ci/internal/inventoryguide$",
 			"github.com/timothymamo/shift2eu/internal/adapter/target/ovhcloud$",
 			"github.com/timothymamo/shift2eu/internal/adapter/target/scaleway$",
 			"github.com/timothymamo/shift2eu/internal/adapter/target/upcloud$",
 			"github.com/timothymamo/shift2eu/internal/domain/catalog$",
 			"github.com/timothymamo/shift2eu/internal/version$",
 		},
+	},
+	{
+		// The inventory scripts' generator (PRD #828, ADR 0056): a main
+		// package no root can import, held to the standard packages it imports
+		// and the guide library, each exact. os reads the guide and the jq
+		// programs and writes the scripts; it runs no program and opens no
+		// connection, and the forbidigo group inventory-scripts-env refuses
+		// every read of the environment.
+		Name:     "inventory-scripts-main",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/inventoryscripts/**",
+			"!$test",
+		},
+		Allow: []string{
+			"bytes$",
+			"errors$",
+			"flag$",
+			"fmt$",
+			"io$",
+			"io/fs$",
+			"os$",
+			"path/filepath$",
+			"slices$",
+			"strings$",
+			"github.com/timothymamo/shift2eu/ci/internal/inventoryguide$",
+		},
+		Deny: []string{"os/exec", "net"},
+	},
+	{
+		// The inventory guide's library (PRD #828 decision 3): it splits the
+		// guide's bytes its callers hand it, reading no file and no environment
+		// variable and starting no process. Named standard packages only,
+		// without os, os/exec, syscall or unsafe, and no package of the module.
+		Name:     "inventory-guide-library",
+		ListMode: "strict",
+		Files: []string{
+			"**/ci/internal/inventoryguide/**",
+			"!$test",
+		},
+		Allow: []string{
+			"fmt$",
+			"strings$",
+		},
+		Deny: []string{"os", "syscall"},
+	},
+	{
+		// Who may import the inventory guide's library (PRD #828 decision 3):
+		// the site's builder, the inventory scripts' generator and the
+		// library's own tests.
+		Name:     "inventory-guide-importers",
+		ListMode: "lax",
+		Files: []string{
+			"$all",
+			"!**/ci/internal/inventoryguide/**",
+			"!**/ci/sitebuild/**",
+			"!**/ci/inventoryscripts/**",
+		},
+		Allow: nil,
+		Deny:  []string{"github.com/timothymamo/shift2eu/ci/internal/inventoryguide"},
 	},
 	{
 		// The live site check's entry point (PRD #297 milestone 3, issue

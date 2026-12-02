@@ -1,6 +1,6 @@
 # PRD #828: Inventory scripts per hyperscaler
 
-**Status:** Draft
+**Status:** In progress: milestone 1 under way (generator, AWS script, its tests, ADR 0056)
 **Issue:** #828
 
 ## Problem
@@ -190,6 +190,8 @@ Script behaviour (each pinned by the fake-CLI test, `test/e2e`, decision 3):
   subscription names that one, and none reads the CLI's current one.
 - [ ] Given a fake CLI that fails one collect command, then the script goes on, builds the inventory,
   names the failed step on stderr and exits 1 (decision 9).
+- [ ] Given a fake CLI that fails the first command of a multi-command collect step, then the step's
+  later commands do not run, the step is named on stderr as failed, and the script exits 1.
 - [ ] Given no `jq`, or no CLI, on `PATH`, then exit 3 before any CLI call; given a fake whose sign-in
   read fails, then exit 4 before any collect call.
 - [ ] Given an unknown option, then exit 2 and no CLI call.
@@ -201,6 +203,9 @@ Script behaviour (each pinned by the fake-CLI test, `test/e2e`, decision 3):
   included. Given a run whose raw output directory holds a symbolic link to a file outside `--out` (a
   fake that writes one), then the clean-up removes the link and leaves its target as it was. Each is a
   row of the fake-CLI test.
+- [ ] Given a `--out` whose `mkdir` fails (its parent is a regular file), then exit 2 before any CLI call
+  and nothing is removed; a `--out` whose parent is a symbolic link to a directory is accepted (macOS
+  `/tmp` is one).
 - [ ] Given a fake that makes the build fail (the embedded program exits non-zero), then exit 5, the
   inventory file is not left half-written, and `<out>/<source>/` is kept, with or without `--keep-raw`.
 - [ ] Given a run stopped during the collect steps (`SIGINT` sent by the test to the script's own pid,
@@ -297,7 +302,10 @@ Each milestone ships as one PR, in this order.
      `.goreleaser.yaml` change (`docs/**/*`), and puts them under `dev/shellcheck.sh`, which lints every
      tracked `.sh` file. `ci/sitebuild` copies the committed files into the bundle; it does not generate.
    - **How the guide's blocks become a script.** Each collect command becomes one function, `step_<n>`,
-     with its comment as the step's name, called as `if ! step_<n>; then <record the failure>; fi`. A
+     with its comment as the step's name, called as `if ! step_<n>; then <record the failure>; fi`.
+     Within a step, its commands are chained with `&&`: `set -e` does not apply inside a function
+     called from `if`, so without the chain a step's later commands would run after an earlier one
+     failed (ADR 0056). A
      command whose comment starts `# Optional` runs only with `--with-optional`. The first command of
      each *Collect from ...* section, which sets the guide's variables (`AWS_REGION` and `out`; `project`
      and `out`; `subscription` and `out`), is replaced by the script's option handling: the generator

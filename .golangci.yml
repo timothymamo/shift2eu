@@ -1957,11 +1957,76 @@ linters:
             - slices$
             - strings$
             - time$
+            - github.com/timothymamo/shift2eu/ci/internal/inventoryguide$
             - github.com/timothymamo/shift2eu/internal/adapter/target/ovhcloud$
             - github.com/timothymamo/shift2eu/internal/adapter/target/scaleway$
             - github.com/timothymamo/shift2eu/internal/adapter/target/upcloud$
             - github.com/timothymamo/shift2eu/internal/domain/catalog$
             - github.com/timothymamo/shift2eu/internal/version$
+        # The inventory scripts' generator (PRD #828 decision 3, ADR 0056) is
+        # no part of the product: a main package, which Go refuses to import,
+        # run by make inventory-scripts and its currency test. It is held to
+        # the standard packages it imports, each ending in $, and to the guide
+        # library it shares with ci/sitebuild. os reads the guide and the jq
+        # programs under -root and writes the scripts; it runs no program
+        # (os/exec) and opens no connection (net), and the forbidigo group
+        # inventory-scripts-env refuses every read of the environment.
+        inventory-scripts-main:
+          list-mode: strict
+          files:
+            - "**/ci/inventoryscripts/**"
+            - "!$test"
+          allow:
+            - bytes$
+            - errors$
+            - flag$
+            - fmt$
+            - io$
+            - io/fs$
+            - os$
+            - path/filepath$
+            - slices$
+            - strings$
+            - github.com/timothymamo/shift2eu/ci/internal/inventoryguide$
+          deny:
+            - pkg: os/exec
+              desc: "the inventory scripts' generator runs no program; it reads the guide and writes the scripts (PRD #828)"
+            - pkg: net
+              desc: "the inventory scripts' generator opens no connection (PRD #828)"
+        # The inventory guide's library (PRD #828 decision 3, ADR 0056): it
+        # splits the guide's bytes, which its callers read and hand it, into
+        # each source's commands. Under ci/internal, so Go's internal rule
+        # keeps cmd/ and internal/ from it. It reads no file and no
+        # environment variable and starts no process: named standard packages
+        # only, without os, os/exec, syscall or unsafe, and no package of the
+        # module.
+        inventory-guide-library:
+          list-mode: strict
+          files:
+            - "**/ci/internal/inventoryguide/**"
+            - "!$test"
+          allow:
+            - fmt$
+            - strings$
+          deny:
+            - pkg: os
+              desc: "the inventory guide's library reads no file and no environment variable; its callers hand it the guide (PRD #828)"
+            - pkg: syscall
+              desc: "the inventory guide's library makes no system call of its own (PRD #828)"
+        # Who may import the inventory guide's library (PRD #828 decision 3):
+        # the site's builder, the inventory scripts' generator and the
+        # library's own tests. Go's internal rule lets any package under ci/
+        # import it; this rule names the ones that may.
+        inventory-guide-importers:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/ci/internal/inventoryguide/**"
+            - "!**/ci/sitebuild/**"
+            - "!**/ci/inventoryscripts/**"
+          deny:
+            - pkg: github.com/timothymamo/shift2eu/ci/internal/inventoryguide
+              desc: "only ci/sitebuild and ci/inventoryscripts read the inventory guide through its library (PRD #828)"
         # The live site check (PRD #297 milestone 3, issue #346) is no part of
         # the product: ci/sitecheck is a main package, which Go refuses to
         # import, run by the release's check and milestone 4's scheduled
@@ -2837,6 +2902,18 @@ linters:
         - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
           pkg: '^os$'
           msg: 'site-builder-env: the site builder reads no environment variable, locates no home, config, cache or temp directory and starts no process through os; it runs the go command with os/exec in the environment it was given (CLAUDE.md rule 3)'
+        # Group inventory-scripts-env (PRD #828, ADR 0056): the inventory
+        # scripts' generator and the guide library it reads through read no
+        # environment variable, start no process and locate no home, config,
+        # cache or temp directory: the generator reads the guide and the jq
+        # programs under -root and writes the scripts there (CLAUDE.md rule
+        # 3). depguard keeps os/exec, net and syscall out of them
+        # (inventory-scripts-main, inventory-guide-library). Scope: every file
+        # under ci/inventoryscripts/ and ci/internal/inventoryguide/, _test.go
+        # files included; its exclusion rule drops it everywhere else.
+        - pattern: '^os\.(?:Getenv|LookupEnv|ExpandEnv|Environ|StartProcess|UserHomeDir|UserConfigDir|UserCacheDir|TempDir)$'
+          pkg: '^os$'
+          msg: 'inventory-scripts-env: the inventory scripts generator and its guide library read no environment variable, locate no home, config, cache or temp directory and start no process; they read the guide and the jq programs and write the scripts (CLAUDE.md rule 3)'
         # Group claude-code-pin-env (issue #276): the Claude Code pin check
         # reads no environment variable, starts no process and locates no home,
         # config, cache or temp directory: it reads the workflow it is told to
@@ -3188,6 +3265,13 @@ linters:
         linters:
           - forbidigo
         text: 'because "site-builder-env: [^"]*"$'
+      # inventory-scripts-env: the group holds for every file under
+      # ci/inventoryscripts/ and ci/internal/inventoryguide/, _test.go files
+      # included, and nowhere else.
+      - path-except: ^ci/(?:inventoryscripts|internal/inventoryguide)/
+        linters:
+          - forbidigo
+        text: 'because "inventory-scripts-env: [^"]*"$'
       # claude-code-pin-env: the group holds for every file under
       # ci/claudecodepin/, _test.go files included, and nowhere else.
       - path-except: ^ci/claudecodepin/

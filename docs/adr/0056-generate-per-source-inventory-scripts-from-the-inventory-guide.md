@@ -1,0 +1,121 @@
+# 0056. Generate per-source inventory scripts from the inventory guide
+
+- Status: Accepted
+- Date: 2026-12-02
+
+## Context
+
+To assess a source, a platform engineer first builds an inventory. The only path today is the inventory
+guide, `docs/guide/inventory.md`, and its copy on the site's inventory page: for AWS about 30 commands
+per region, for GCP about 25 and for Azure about 15, copied one by one into a shell in the right order,
+then `jq -n -f docs/guide/inventory/<source>.jq ...` from a clone or a downloaded program, then
+`rm -r inventories/<source>`. Every step is a place to go wrong (a command skipped, a region forgotten,
+a variable unset in the shell the next command runs in, the jq program missing), and a first assessment
+that takes half an hour of copying loses most visitors before they see a report.
+
+The commands are correct and tested: the read-only scan of the guide (issue #716) and the programs'
+fixtures (issue #178). The guide is their one source of truth: `ci/sitebuild` reads the page's commands
+from its bash blocks (issue #373), so the page carries no copy of them. Live discovery in Go
+(`shift2eu discover`, the source adapters `internal/adapter/source/{aws,azure,gcp}`) would remove the
+step altogether, and is not planned. PRD #828
+([prds/828-inventory-scripts.md](../../prds/828-inventory-scripts.md)) asks for one script per source
+that runs exactly the guide's commands with today's trust model; its decisions 1 to 3 and 8 are the
+maintainer's, 2026-12-02, and this record holds them.
+
+## Decision
+
+Ship one bash script per source, `docs/guide/inventory/shift2eu-inventory-<source>.sh`, generated from
+the guide's bash blocks with the source's jq program embedded, committed beside the programs and held to
+them by a currency test.
+
+### Shell scripts, not a Go binary (PRD #828 decision 1)
+
+A visitor can read a script before running it, which keeps the page's promise, that every command only
+lists, describes, gets or queries, checkable by the visitor. The trust model is today's: the visitor's
+own `aws`, `gcloud` or `az`, signed in through the CLI's default chain, and `jq`, so credentials never
+touch this project's code (CLAUDE.md rule 3). The scripts run bash 3.2 (macOS's `/bin/bash`) and later,
+with BSD or GNU tools.
+
+### The jq program is embedded (decision 2)
+
+Each script is one file to download, verify and run, with no clone and no second download. The
+generator embeds the program byte for byte as a quoted heredoc (`<<'SHIFT2EU_JQ_PROGRAM'`), which the
+script writes to a file in a `mktemp -d` directory it removes on exit, and runs `jq -n -f` on it as the
+guide does: no quoting of the program's single quotes, and no difference from the committed `.jq` file.
+The generator refuses a program holding the delimiter line.
+
+### Generated from the guide's blocks, committed with a currency test (decision 3)
+
+- **The generator** is a CI program of its own, `ci/inventoryscripts`, run by `make inventory-scripts`,
+  standard library only, held by the depguard rule `inventory-scripts-main` and the forbidigo group
+  `inventory-scripts-env`. It is not part of `ci/sitebuild`: the scripts are needed in the repository and
+  the release archive, not only in the site's bundle, and `ci/sitebuild` constructs adapters, which a
+  script generator has no reason to reach.
+- **The guide reading** (the heading and fence rules, the section's bash blocks, the split into
+  commands) moves from `ci/sitebuild`'s package main to a library both import,
+  `ci/internal/inventoryguide`, so the page and the scripts split the guide the same way. It reads no
+  file: its callers hand it the guide's bytes (`inventory-guide-library`), and only `ci/sitebuild` and
+  `ci/inventoryscripts` import it (`inventory-guide-importers`).
+- **Committed, with a currency test.** The scripts are committed under `docs/guide/inventory/`, so a
+  visitor can read them on GitHub at a release tag, the release archive ships them with no
+  `.goreleaser.yaml` change (`docs/**/*`), and `dev/shellcheck.sh` lints them as every tracked `.sh`
+  file. A test fails when a committed script is not what the generator writes from the current guide and
+  programs, naming `make inventory-scripts`. `ci/sitebuild` copies the committed files; it does not
+  generate.
+- **How the blocks become a script.** Each collect command becomes one function, `step_<n>`, named by
+  its comment, and is called as `if ! step_<n>; then <record the failure>; fi`, so a failed command is
+  reported and the run goes on (PRD #828 decision 9). Because `set -e` is ignored inside a function
+  called from `if`, the commands of one step are chained with `&&` in the generated function: a step's
+  later commands never run after an earlier one failed, and the step is then reported as failed. A
+  command whose comment starts `# Optional` runs only with `--with-optional`. The first command of each
+  *Collect from ...* section, which sets the guide's variables, is replaced by the script's option
+  handling; the generator holds that command's exact text and fails when the guide's changes, so a new
+  variable cannot slip through unset. The *Build* command keeps its shape, with its `-f` path and its
+  output path replaced by the embedded program's and `--out`'s.
+- **`--out` and the clean-up.** The script creates `<out>/<source>` with `mkdir` without `-p` on that last
+  component and removes only a directory it created in that run. A `--out` whose `mkdir` fails (its
+  parent is a regular file, say) exits 2 before any CLI call and removes nothing. A `--out` that is
+  itself a symbolic link is refused, but a symbolic link among the *parents* of `--out` is allowed:
+  macOS's `/tmp` is one.
+
+### The read-only test runs each script against fake CLIs (decision 8)
+
+The test lives in `test/e2e`, as the jq programs' test does, since it needs `bash` and `jq` and runs
+each script whole. Fake `aws`, `gcloud` and `az` are small scripts the test writes to a temporary
+`PATH` directory: each records its argv, answers from a table of command path to a sanitised response
+under `test/e2e/testdata/inventory-scripts/`, and fails on any call missing from the table. The allow
+list is the read-only scan's (`cloudCLIs`), so one list holds both checks, mirroring forbidigo's
+`cloud-read-only` rule and `docs/architecture.md`'s Cloud read-only rule. The static scan in `test/site`
+reads the scripts too, so a write is caught twice: in the text, and when it runs.
+
+## Alternatives considered
+
+- **A Go binary that calls the cloud APIs itself.** That is the live source adapters, a `discover`
+  command: it would remove the CLIs and the guide's commands, but it is a different product with its
+  own credential handling, and the maintainer does not plan it.
+- **A Go binary that shells out to the CLIs.** It has the costs of both (a binary to build, sign and
+  trust; the CLIs and their sign-in still needed) and the gains of neither: the visitor cannot read it,
+  and it calls no API itself. Rejected.
+- **The jq program as a second download, or quoted into a `jq` argument.** A second file to fetch and
+  verify, or a program whose single quotes must be escaped and so differs from the committed one.
+- **Scripts written by hand.** They would drift from the guide and the page; generating them keeps the
+  guide the one source of truth.
+- **Generating in `ci/sitebuild`.** The site's builder constructs adapters and writes only the bundle;
+  the scripts belong in the repository and the release archive too.
+- **Generating at build time, uncommitted.** Nothing to read on GitHub at a tag, a `.goreleaser.yaml`
+  hook to write them, and no shellcheck of the files a visitor runs.
+- **Relying on `set -e` inside each step.** `set -e` is ignored in a function called from `if`, so a
+  step's later commands would run after an earlier one failed; the `&&` chain makes the failure explicit.
+
+## Consequences
+
+- One script per source to download and run, reading only what the guide reads, plus the few reads the
+  scripts add (the sign-in check, `aws ec2 describe-regions` for `--region all`, local configuration
+  reads); the guide's minimal AWS policy gains `ec2:DescribeRegions`.
+- A change to the guide or a jq program is followed by `make inventory-scripts` in the same commit, or the
+  currency test fails. A change that breaks the shapes the generator holds (a setup command, the *Build*
+  command, a program holding the heredoc delimiter) fails the generator, naming the heading or program.
+- Two CI packages more, each with its named rules (`inventory-scripts-main`, `inventory-guide-library`,
+  `inventory-guide-importers`, `inventory-scripts-env`), pinned by `test/architecture` and `test/lint`.
+- CI runs the scripts on Linux only; each milestone records one manual run under macOS `/bin/bash` 3.2
+  (PRD #828 decision 14).
