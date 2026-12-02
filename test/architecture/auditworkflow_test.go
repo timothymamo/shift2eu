@@ -295,23 +295,92 @@ func TestScheduledSecurityAuditWorkflowRunsTheModelToolsFromTheRootOwnedDirector
 	})
 }
 
-// TestScheduledSecurityAuditWorkflowModelJobRunsNoAction pins issue #627's item 1 and issue #813's item 10
-// against the workflow itself: an action's code is unpacked under the runner's own _actions/ directory, which
-// the model session's writes could have replaced, and much of it runs as a post: step after the model step,
-// by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN. The model job therefore runs no action at all: its
-// upload step, the one action it held, moved out of the job, so nothing of an action's runs after the model
-// step.
-func TestScheduledSecurityAuditWorkflowModelJobRunsNoAction(t *testing.T) {
+// auditUploadAction is the one action the model job runs: the artifact upload, by its repository
+// without its ref (issue #813, item 10).
+const auditUploadAction = "actions/upload-artifact"
+
+// auditActionPin matches an action's ref as the workflow pins it: a 40-hex commit, which a tag or a
+// branch name is not.
+var auditActionPin = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// auditModelVerifyStep is the model job's step directly before the upload: it re-reads the digests the
+// manifest step recorded before the model session ran, so the action's code the upload runs is the code
+// the job recorded (issue #813, item 10).
+const auditModelVerifyStep = "Verify the upload action's digests"
+
+// TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast pins issue #627's item 1 and issue
+// #813's item 10 in the shape the maintainer took for the second: an action's code is unpacked under the
+// runner's own _actions/ directory, which the model session's writes could have replaced, and much of it
+// runs as a post: step after the model step, by PATH lookup and with the run's ACTIONS_RUNTIME_TOKEN. A
+// separate job runs on a fresh runner and cannot read the model job's own $RUNNER_TEMP, so the upload
+// stays: exactly one action does, actions/upload-artifact at its pinned commit, as the model job's last
+// step, directly after the step that re-reads the digests of the action's code and of the runner's node
+// that runs it, which the manifest step recorded before the session. Every other action -
+// actions/checkout's own included - is refused.
+func TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast(t *testing.T) {
 	t.Parallel()
 
-	for _, line := range auditCodeLines(auditJobLines(t, "model")) {
-		action, ok := strings.CutPrefix(strings.TrimSpace(line), "uses: ")
-		if !ok {
-			continue
+	lines := auditCodeLines(auditJobLines(t, "model"))
+
+	// steps are the lines the job's steps open on, uses the lines under them that run an action.
+	var steps, uses []int
+
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "      - "):
+			steps = append(steps, i)
+		case strings.HasPrefix(line, "        uses: "):
+			uses = append(uses, i)
+		}
+	}
+
+	if len(uses) != 1 {
+		t.Fatalf("%s's model job holds %d uses: lines, want exactly one, the artifact upload's: a job of its own runs on a fresh runner and cannot read this job's $RUNNER_TEMP, so the upload stays, and every other action's code - unpacked under _actions/ and run by PATH lookup with the run's ACTIONS_RUNTIME_TOKEN - is what the model session's writes could have replaced (ADR 0040, issue #627, issue #813, item 10)",
+			auditWorkflow, len(uses))
+	}
+
+	// pinned is the uses: value's first word: the action and its ref, without a
+	// version comment after them.
+	pinned := strings.Trim(strings.Fields(strings.TrimPrefix(strings.TrimSpace(lines[uses[0]]), "uses: "))[0], `"'`)
+
+	action, ref, _ := strings.Cut(pinned, "@")
+	if action != auditUploadAction {
+		t.Errorf("%s's model job runs the action %q, want %s alone: it is the one action whose post: step needs nothing of the model session's, and every other action, actions/checkout's own included, runs code the session's writes could have replaced (ADR 0040, issue #813, item 10)",
+			auditWorkflow, action, auditUploadAction)
+	}
+
+	if !auditActionPin.MatchString(ref) {
+		t.Errorf("%s's model job runs %s at the ref %q, want a 40-hex commit: a tag or a branch name is a ref the action's repository can move, so the code the upload runs is no commit the review saw (ADR 0040, issue #627)",
+			auditWorkflow, action, ref)
+	}
+
+	// at is the step the upload's uses: line runs in: the last step line above it.
+	at := -1
+
+	for i, step := range steps {
+		if step > uses[0] {
+			break
 		}
 
-		t.Errorf("%s's model job runs the action %q, want no action at all: an action's code is unpacked under the runner's _actions/ directory, which the model session's writes could have replaced, and it runs there by PATH lookup with the run's ACTIONS_RUNTIME_TOKEN, so the action the job held - the artifact upload - moved into a job of its own that needs the model job (ADR 0040, issue #627, issue #813 item 10)",
-			auditWorkflow, action)
+		at = i
+	}
+
+	if at < 0 {
+		t.Fatalf("%s's model job holds a uses: line outside every step: the upload is a step of the job's steps: list", auditWorkflow)
+	}
+
+	if at != len(steps)-1 {
+		t.Errorf("%s's model job runs the upload at step %d of %d, want it last: every step after it runs after the one action the job keeps, and the code it runs is the code the job recorded before the model session (ADR 0040, issue #813, item 10)",
+			auditWorkflow, at+1, len(steps))
+	}
+
+	if at == 0 {
+		t.Fatalf("%s's model job holds the upload first, want the step %q directly before it", auditWorkflow, auditModelVerifyStep)
+	}
+
+	if want := "      - name: " + auditModelVerifyStep; strings.TrimRight(lines[steps[at-1]], " \t") != want {
+		t.Errorf("%s's model job's step directly before the upload is %q, want %q: the upload re-reads nothing itself, so the digests the manifest step recorded are checked in the one step before it runs, and a mismatch fails the run before the action's code runs at all (ADR 0040, issue #813, item 10)",
+			auditWorkflow, strings.TrimSpace(lines[steps[at-1]]), auditModelVerifyStep)
 	}
 }
 
