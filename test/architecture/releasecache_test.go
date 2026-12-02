@@ -29,8 +29,11 @@ func TestReleaseWorkflowDisablesTheGoCache(t *testing.T) {
 	// A check over the steps its reader never recognises would pass and hold nothing: today the workflow
 	// sets Go up in every job that tests, builds the site's programs, lints or releases. The count is
 	// quote-insensitive, so a uses: value an editor put in quotes names a step just the same, and every
-	// setup-go step the file names must be a step the reader hands the check.
-	named := strings.Count(string(src), "actions/setup-go@")
+	// setup-go step the file names must be a step the reader hands the check. It folds the case, as the
+	// reader does: GitHub resolves an action's owner and repository case-insensitively.
+	lowered := strings.ToLower(string(src))
+
+	named := strings.Count(lowered, "actions/setup-go@")
 	if named < 5 {
 		t.Fatalf("%s names actions/setup-go@ %d times, want at least 5: the release tests, lints, builds and releases in jobs of its own and sets Go up in each", workflow, named)
 	}
@@ -41,10 +44,10 @@ func TestReleaseWorkflowDisablesTheGoCache(t *testing.T) {
 	// workflow today, so its count is 0 and a step of it added later is one the reader must hand the
 	// check from the day it lands.
 	for _, action := range slices.Sorted(maps.Keys(cacheOffInputs)) {
-		named := strings.Count(string(src), action+"@")
+		named := strings.Count(lowered, action+"@")
 
 		if read := len(stepsUsing(src, action)); read != named {
-			t.Errorf("%s names %s@ %d times, but the reader recognised %d steps of it, want the same number: a step the reader does not recognise is a step no cache check reads", workflow, action, named, read)
+			t.Errorf("%s names %s@ %d times, but the reader recognised %d steps of it, want the same number: a step the reader does not recognise is a step no cache check reads, and a mention is not a step, since a comment that names the action counts as a mention too, so reword it", workflow, action, named, read)
 		}
 	}
 
@@ -61,6 +64,12 @@ func TestReleaseWorkflowDisablesTheGoCache(t *testing.T) {
 // key outside the step's with:, or by nothing at all. The step is the same step in the block style, in the
 // flow style, and with its uses: key quoted, which GitHub reads as one mapping. Neither is another
 // action's step, or a step whose run: block happens to hold a line that looks like one.
+//
+// The one action is read in any case: GitHub resolves an action's owner and repository case-insensitively,
+// so Actions/Setup-Go is the action setup-go is and a step of it with its cache on is a gap. The inputs are
+// read that way too, since the runner folds an input's name to INPUT_<NAME> in the upper case: a with: key
+// that names the cache-off input in another case, beside the exact one or alone, is a gap, the check
+// failing closed rather than reading a cache that is on as off.
 func TestGoCacheGaps(t *testing.T) {
 	t.Parallel()
 
@@ -482,7 +491,9 @@ type goCacheGap struct {
 // actions and do not set that action's cache-off input to its value directly under the step's with:. A
 // value other than the one that turns the cache off, the other action's input, a key under env: or
 // nested deeper, and a missing with: alike leave the step in the result: only one word per action turns
-// its cache off.
+// its cache off. So does a key that spells the input in another case: the runner folds an input's name to
+// INPUT_<NAME> in the upper case, so cache: and CACHE: are one input and the value the action read is not
+// the one the exact key shows, and the step fails closed.
 func goCacheGaps(workflow []byte) []goCacheGap {
 	var gaps []goCacheGap
 
@@ -492,7 +503,9 @@ func goCacheGaps(workflow []byte) []goCacheGap {
 			continue
 		}
 
-		if value, set := s.with[input.key]; !set || value != input.value {
+		value, set := s.with[input.key]
+
+		if !set || value != input.value || namesInputInAnotherCase(s.with, input.key) {
 			gaps = append(gaps, goCacheGap{line: s.line, action: s.action})
 		}
 	}
@@ -500,9 +513,24 @@ func goCacheGaps(workflow []byte) []goCacheGap {
 	return gaps
 }
 
+// namesInputInAnotherCase reports whether with holds a key that spells key in another case: the runner
+// reads cache: and CACHE: as the one input INPUT_CACHE, so the value the step's cache-off input ended up
+// with is not the one the exact key shows, whichever of the two the runner took.
+func namesInputInAnotherCase(with map[string]string, key string) bool {
+	for k := range with {
+		if k != key && strings.EqualFold(k, key) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // stepsUsing returns, in document order, every step of the workflow whose action, the repository it
-// uses without its pin, equals action, whatever its inputs: the steps of that action the cache check
-// reads, counted against the workflow's text.
+// uses without its pin and in the lower case, equals action, whatever its inputs: the steps of that
+// action the cache check reads, counted against the workflow's text. GitHub resolves an action's owner
+// and repository case-insensitively, and workflowSteps folds the case, so a step written in another case
+// is a step of the action asked for and not a step the count misses.
 func stepsUsing(workflow []byte, action string) []workflowStep {
 	var steps []workflowStep
 
@@ -519,7 +547,8 @@ func stepsUsing(workflow []byte, action string) []workflowStep {
 type workflowStep struct {
 	// line is the line the step's dash is on, counted from 1.
 	line int
-	// action is the repository of the action the step uses, without its pin, empty for none.
+	// action is the repository of the action the step uses, without its pin and in the lower case, empty
+	// for none.
 	action string
 	// with holds the step's inputs, the keys directly under its with:, their values unquoted.
 	with map[string]string
@@ -780,9 +809,11 @@ func unquoteScalar(scalar string) string {
 	return scalar
 }
 
-// actionName returns the repository a uses: value names, its @ pin removed.
+// actionName returns the repository a uses: value names, its @ pin removed, in the lower case: GitHub
+// resolves an action's owner and repository case-insensitively, so Actions/Setup-Go and
+// actions/setup-go name the one action and are held alike by every check that reads a step's action.
 func actionName(uses string) string {
 	name, _, _ := strings.Cut(uses, "@")
 
-	return name
+	return strings.ToLower(name)
 }
