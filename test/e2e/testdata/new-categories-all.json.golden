@@ -181,11 +181,12 @@
           },
           "estimate": {
             "estimated": true,
-            "amount": "203.09",
+            "amount": "609.26",
             "countAssumed": true,
             "hoursAssumed": false,
+            "billedCount": 3,
             "breakdown": {
-              "plan": "203.09",
+              "plan": "609.26",
               "storage": "0.00",
               "fixedFee": "0.00"
             }
@@ -268,12 +269,13 @@
           },
           "estimate": {
             "estimated": true,
-            "amount": "131.47",
+            "amount": "394.42",
             "countAssumed": true,
             "hoursAssumed": false,
+            "billedCount": 3,
             "storageNotIncluded": "data-storage",
             "breakdown": {
-              "plan": "131.47",
+              "plan": "394.42",
               "storage": "0.00",
               "fixedFee": "0.00"
             }
@@ -449,7 +451,7 @@
             }
           ],
           "estimate": {
-            "amount": "1053.32",
+            "amount": "1722.44",
             "estimated": 4,
             "resources": 12,
             "storageNotIncluded": 1
@@ -472,7 +474,7 @@
         ],
         "hoursBasis": 730,
         "total": {
-          "amount": "1053.32",
+          "amount": "1722.44",
           "estimated": 4,
           "resources": 12,
           "storageNotIncluded": 1
@@ -1180,11 +1182,12 @@
           },
           "estimate": {
             "estimated": true,
-            "amount": "135.19",
+            "amount": "405.56",
             "countAssumed": true,
             "hoursAssumed": false,
+            "billedCount": 3,
             "breakdown": {
-              "plan": "135.19",
+              "plan": "405.56",
               "storage": "0.00",
               "fixedFee": "0.00"
             }
@@ -1447,7 +1450,7 @@
             }
           ],
           "estimate": {
-            "amount": "444.43",
+            "amount": "714.80",
             "estimated": 3,
             "resources": 12
           },
@@ -1469,7 +1472,7 @@
         ],
         "hoursBasis": 730,
         "total": {
-          "amount": "444.43",
+          "amount": "714.80",
           "estimated": 3,
           "resources": 12
         }

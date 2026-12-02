@@ -19,9 +19,9 @@
 | partial | 2 | 5 | 3 |
 | none | 3 | 1 | 8 |
 | total | 12 | 12 | 12 |
-| `OVHcloud` estimate | €1,053.32 per month for 4 of 12 resources (storage not included in 1 estimate) |  |  |
+| `OVHcloud` estimate | €1,722.44 per month for 4 of 12 resources (storage not included in 1 estimate) |  |  |
 | `Scaleway` estimate |  | €550.64 per month for 4 of 12 resources (storage not included in 1 estimate) |  |
-| `UpCloud` estimate |  |  | €444.43 per month for 3 of 12 resources |
+| `UpCloud` estimate |  |  | €714.80 per month for 3 of 12 resources |
 
 Estimates are list prices on each catalog's retrieval date, excluding VAT and discounts; each target's own section gives its basis.
 
@@ -33,10 +33,10 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `containers-shop` | `serverless.container` | none |  | not estimated: no fit | direct | `Serverless Containers` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `db-docs` | `database.mongodb` | direct | `Managed MongoDB Advanced` | €503.26 (count assumed 1) (billed at 3 nodes: the offering's minimum) | partial | `Managed MongoDB` | €137.75 (count assumed 1) | none |  | not estimated: no fit |
 | `files-shared` | `storage.file` | none |  | not estimated: no fit | none |  | not estimated: no fit | partial | `File Storage` | €76.05 |
-| `kafka-events` | `messaging.kafka` | direct | `Analytics for Kafka` | €203.09 (count assumed 1) | partial | `Clusters for Apache Kafka` | €120.89 (count assumed 1) | none |  | not estimated: no fit |
+| `kafka-events` | `messaging.kafka` | direct | `Analytics for Kafka` | €609.26 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) | partial | `Clusters for Apache Kafka` | €120.89 (count assumed 1) | none |  | not estimated: no fit |
 | `lb-edge` | `network.loadbalancer` | direct | `Load Balancer` | not estimated: not priced | partial | `Load Balancer` | not estimated: not priced | partial | `Managed Load Balancer` | not estimated: not priced |
 | `registry-images` | `registry.container` | direct | `Managed Private Registry` | not estimated: size unknown | direct | `Container Registry` | not estimated: size unknown | none |  | not estimated: no fit |
-| `search-catalog` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` | €131.47 (count assumed 1) (data storage not included) | partial | `Cloud Essentials for OpenSearch High Availability` | €72.27 (count assumed 1) (data storage not included) | direct | `Managed OpenSearch Multi-node` | €135.19 (count assumed 1) |
+| `search-catalog` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` | €394.42 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) (data storage not included) | partial | `Cloud Essentials for OpenSearch High Availability` | €72.27 (count assumed 1) (data storage not included) | direct | `Managed OpenSearch Multi-node` | €405.56 (count assumed 1) (billed at 3 nodes: the offering's minimum) |
 | `topic-events` | `messaging.topic` | none |  | not estimated: no fit | direct | `Topics and Events` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `zone-public` | `network.dns` | direct | `DNS zone` (global) | not estimated: not priced | direct | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
 | `zone-routed` | `network.dns` | partial | `DNS zone` (global) | not estimated: not priced | direct | `Domains and DNS` (global) | not estimated: not priced | none |  | not estimated: no fit |
@@ -67,10 +67,10 @@ None.
 | `containers-shop` | `AWS::AppRunner::Service` | `serverless.container` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `serverless.container` |
 | `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | direct | `Managed MongoDB Advanced` (tie: `Managed MongoDB Advanced 3-AZ`) | `Advanced B3-16` (4 vCPU, 16 GiB) | €503.26 (count assumed 1) (billed at 3 nodes: the offering's minimum) | `Managed MongoDB Advanced` offers every capability the resource uses |
 | `files-shared` | `AWS::EFS::FileSystem` | `storage.file` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `storage.file` |
-| `kafka-events` | `AWS::MSK::Cluster` | `messaging.kafka` | direct | `Analytics for Kafka` (tie: `Analytics for Kafka 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €203.09 (count assumed 1) | `Analytics for Kafka` offers every capability the resource uses |
+| `kafka-events` | `AWS::MSK::Cluster` | `messaging.kafka` | direct | `Analytics for Kafka` (tie: `Analytics for Kafka 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €609.26 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) | `Analytics for Kafka` offers every capability the resource uses |
 | `lb-edge` | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `network.loadbalancer` | direct | `Load Balancer` (tie: `Load Balancer 3-AZ`) |  | not estimated: not priced | `Load Balancer` offers every capability the resource uses |
 | `registry-images` | `AWS::ECR::Repository` | `registry.container` | direct | `Managed Private Registry` |  | not estimated: size unknown | `Managed Private Registry` offers every capability the resource uses |
-| `search-catalog` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` (tie: `Analytics for OpenSearch Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €131.47 (count assumed 1) (data storage not included) | `Analytics for OpenSearch Multi-node` offers every capability the resource uses |
+| `search-catalog` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` (tie: `Analytics for OpenSearch Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €394.42 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) (data storage not included) | `Analytics for OpenSearch Multi-node` offers every capability the resource uses |
 | `topic-events` | `AWS::SNS::Topic` | `messaging.topic` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `messaging.topic` |
 | `zone-public` | `AWS::Route53::HostedZone` | `network.dns` | direct | `DNS zone` (global) |  | not estimated: not priced | `DNS zone` offers every capability the resource uses |
 | `zone-routed` | `AWS::Route53::HostedZone` | `network.dns` | partial | `DNS zone` (global) |  | not estimated: not priced | `DNS zone` does not offer `dns-routing` |
@@ -89,7 +89,7 @@ None.
 
 ### Cost estimate
 
-- Total: €1,053.32 per month for 4 of 12 resources (storage not included in 1 estimate)
+- Total: €1,722.44 per month for 4 of 12 resources (storage not included in 1 estimate)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `GRA`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none
@@ -165,7 +165,7 @@ None.
 | `kafka-events` | `AWS::MSK::Cluster` | `messaging.kafka` | none |  |  | not estimated: no fit | no offering in the `UpCloud` catalog for `messaging.kafka` |
 | `lb-edge` | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `network.loadbalancer` | partial | `Managed Load Balancer` (tie: `Managed Load Balancer Production`) |  | not estimated: not priced | `Managed Load Balancer` does not offer `udp` |
 | `registry-images` | `AWS::ECR::Repository` | `registry.container` | none |  |  | not estimated: no fit | no offering in the `UpCloud` catalog for `registry.container` |
-| `search-catalog` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Managed OpenSearch Multi-node` | `3x2xCPU-8GB-240GB` (2 vCPU, 8 GiB) | €135.19 (count assumed 1) | `Managed OpenSearch Multi-node` offers every capability the resource uses |
+| `search-catalog` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Managed OpenSearch Multi-node` | `3x2xCPU-8GB-240GB` (2 vCPU, 8 GiB) | €405.56 (count assumed 1) (billed at 3 nodes: the offering's minimum) | `Managed OpenSearch Multi-node` offers every capability the resource uses |
 | `topic-events` | `AWS::SNS::Topic` | `messaging.topic` | none |  |  | not estimated: no fit | no offering in the `UpCloud` catalog for `messaging.topic` |
 | `zone-public` | `AWS::Route53::HostedZone` | `network.dns` | none |  |  | not estimated: no fit | no offering in the `UpCloud` catalog for `network.dns` |
 | `zone-routed` | `AWS::Route53::HostedZone` | `network.dns` | none |  |  | not estimated: no fit | no offering in the `UpCloud` catalog for `network.dns` |
@@ -190,7 +190,7 @@ None.
 
 ### Cost estimate
 
-- Total: €444.43 per month for 3 of 12 resources
+- Total: €714.80 per month for 3 of 12 resources
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `de-fra1`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none

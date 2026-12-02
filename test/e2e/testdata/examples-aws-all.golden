@@ -19,9 +19,9 @@
 | partial | 3 | 11 | 4 |
 | none | 6 | 2 | 8 |
 | total | 19 | 19 | 19 |
-| `OVHcloud` estimate | €2,143.49 per month for 12 of 19 resources (storage not included in 4 estimates) |  |  |
+| `OVHcloud` estimate | €2,657.26 per month for 12 of 19 resources (storage not included in 4 estimates) |  |  |
 | `Scaleway` estimate |  | €2,406.21 per month for 13 of 19 resources (storage not included in 5 estimates) |  |
-| `UpCloud` estimate |  |  | €1,236.33 per month for 10 of 19 resources |
+| `UpCloud` estimate |  |  | €1,351.91 per month for 10 of 19 resources |
 
 Estimates are list prices on each catalog's retrieval date, excluding VAT and discounts; each target's own section gives its basis.
 
@@ -32,10 +32,10 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `shop-assets` | `storage.object` | direct | `Object Storage` | €1.78 | direct | `Object Storage` | €4.03 | direct | `Managed Object Storage` | €5.08 |
 | `shop-catalog-docs` | `database.mongodb` | direct | `Managed MongoDB Advanced` | €485.74 (730 hours assumed) | partial | `Managed MongoDB Replica Set` | €524.58 (730 hours assumed) (data storage not included) | none |  | not estimated: no fit |
 | `shop-cdn` | `unclassified` | none |  | not estimated: no fit | none |  | not estimated: no fit | none |  | not estimated: no fit |
-| `shop-db` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced` | €236.81 (count assumed 1) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL High Availability` | €81.29 (count assumed 1) (730 hours assumed) | direct | `Managed PostgreSQL Multi-node` | €98.35 (count assumed 1) (730 hours assumed) |
+| `shop-db` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced` | €587.80 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL High Availability` | €81.29 (count assumed 1) (730 hours assumed) | direct | `Managed PostgreSQL Multi-node` | €156.14 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |
 | `shop-eks` | `kubernetes.managed` | direct | `Managed Kubernetes Service` | €224.04 (730 hours assumed) (boot volume not included) | direct | `Kubernetes Kapsule` | €245.72 (730 hours assumed) (boot volume not included) | partial | `Managed Kubernetes` | €84.00 (730 hours assumed) |
 | `shop-images` | `registry.container` | partial | `Managed Private Registry` | €17.30 | partial | `Container Registry` | €4.05 | none |  | not estimated: no fit |
-| `shop-legacy-mysql` | `database.mysql` | direct | `Managed MySQL Multi-node` | €162.79 (count assumed 1) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL High Availability` | €66.39 (count assumed 1) (730 hours assumed) | direct | `Managed MySQL Multi-node` | €67.93 (count assumed 1) (730 hours assumed) |
+| `shop-legacy-mysql` | `database.mysql` | direct | `Managed MySQL Multi-node` | €325.58 (count assumed 1) (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL High Availability` | €66.39 (count assumed 1) (730 hours assumed) | direct | `Managed MySQL Multi-node` | €125.72 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |
 | `shop-log-search` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` | €482.02 (730 hours assumed) | partial | `Cloud Essentials for OpenSearch High Availability` | €240.64 (730 hours assumed) | direct | `Managed OpenSearch Multi-node` | €405.56 (730 hours assumed) |
 | `shop-order-events` | `messaging.topic` | none |  | not estimated: no fit | partial | `Topics and Events` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `shop-orders` | `messaging.queue` | none |  | not estimated: no fit | partial | `Queues` | not estimated: usage-priced | none |  | not estimated: no fit |
@@ -78,10 +78,10 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `shop-assets` | `AWS::S3::Bucket` | `storage.object` | direct | `Object Storage` (tie: `Object Storage 3-AZ`) |  | €1.78 |  | `Object Storage` offers every capability the resource uses |
 | `shop-catalog-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | direct | `Managed MongoDB Advanced` (tie: `Managed MongoDB Advanced 3-AZ`) | `Advanced B3-16` (4 vCPU, 16 GiB) | €485.74 (730 hours assumed) |  | `Managed MongoDB Advanced` offers every capability the resource uses |
 | `shop-cdn` | `AWS::CloudFront::Distribution` | `unclassified` | none |  |  | not estimated: no fit | depends-on `shop-assets` | not classified |
-| `shop-db` | `AWS::RDS::DBInstance` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced` (tie: `Managed PostgreSQL Multi-node Advanced 3-AZ`) | `Advanced B3-8` (2 vCPU, 8 GiB) | €236.81 (count assumed 1) (730 hours assumed) |  | `Managed PostgreSQL Multi-node Advanced` offers every capability the resource uses |
+| `shop-db` | `AWS::RDS::DBInstance` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced` (tie: `Managed PostgreSQL Multi-node Advanced 3-AZ`) | `Advanced B3-8` (2 vCPU, 8 GiB) | €587.80 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) (730 hours assumed) |  | `Managed PostgreSQL Multi-node Advanced` offers every capability the resource uses |
 | `shop-eks` | `AWS::EKS::Cluster` | `kubernetes.managed` | direct | `Managed Kubernetes Service` (tie: `Managed Kubernetes Service 3-AZ`) | `b3-16` (4 vCPU, 16 GiB) | €224.04 (730 hours assumed) (boot volume not included) | depends-on `shop-db` | `Managed Kubernetes Service` offers every capability the resource uses |
 | `shop-images` | `AWS::ECR::Repository` | `registry.container` | partial | `Managed Private Registry` | `S` (200 GiB included) | €17.30 |  | `Managed Private Registry` does not offer `encryption-at-rest` |
-| `shop-legacy-mysql` | `AWS::RDS::DBInstance` | `database.mysql` | direct | `Managed MySQL Multi-node` (tie: `Managed MySQL Multi-node 3-AZ`, `Managed MySQL Multi-node Advanced`, `Managed MySQL Multi-node Advanced 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €162.79 (count assumed 1) (730 hours assumed) |  | `Managed MySQL Multi-node` offers every capability the resource uses |
+| `shop-legacy-mysql` | `AWS::RDS::DBInstance` | `database.mysql` | direct | `Managed MySQL Multi-node` (tie: `Managed MySQL Multi-node 3-AZ`, `Managed MySQL Multi-node Advanced`, `Managed MySQL Multi-node Advanced 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €325.58 (count assumed 1) (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed) |  | `Managed MySQL Multi-node` offers every capability the resource uses |
 | `shop-log-search` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Analytics for OpenSearch Multi-node` (tie: `Analytics for OpenSearch Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €482.02 (730 hours assumed) |  | `Analytics for OpenSearch Multi-node` offers every capability the resource uses |
 | `shop-order-events` | `AWS::SNS::Topic` | `messaging.topic` | none |  |  | not estimated: no fit | depends-on `shop-orders` | no offering in the `OVHcloud` catalog for `messaging.topic` |
 | `shop-orders` | `AWS::SQS::Queue` | `messaging.queue` | none |  |  | not estimated: no fit |  | no offering in the `OVHcloud` catalog for `messaging.queue` |
@@ -126,7 +126,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `shop`
 
 - Fit: 8 direct, 3 partial, 4 none
-- Monthly estimate: €1,978.92 per month for 10 of 15 resources (storage not included in 4 estimates), list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €2,329.91 per month for 10 of 15 resources (storage not included in 4 estimates), list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `USD` $518.92 for 4 of 15 resources
 - Blockers:
   - `shop-order-events`: no offering in the `OVHcloud` catalog for `messaging.topic`
@@ -137,13 +137,13 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### No workload
 
 - Fit: 1 direct, 0 partial, 0 none
-- Monthly estimate: €162.79 per month for 1 of 1 resource, list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €325.58 per month for 1 of 1 resource, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: none in the inventory
 - Blockers: none
 
 ### Cost estimate
 
-- Total: €2,143.49 per month for 12 of 19 resources (storage not included in 4 estimates)
+- Total: €2,657.26 per month for 12 of 19 resources (storage not included in 4 estimates)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `GRA`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none
@@ -254,10 +254,10 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `shop-assets` | `AWS::S3::Bucket` | `storage.object` | direct | `Managed Object Storage` |  | €5.08 |  | `Managed Object Storage` offers every capability the resource uses |
 | `shop-catalog-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | none |  |  | not estimated: no fit |  | no offering in the `UpCloud` catalog for `database.mongodb` |
 | `shop-cdn` | `AWS::CloudFront::Distribution` | `unclassified` | none |  |  | not estimated: no fit | depends-on `shop-assets` | not classified |
-| `shop-db` | `AWS::RDS::DBInstance` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node` | `rdb.standard.2CPU-8GB` (2 vCPU, 8 GiB) | €98.35 (count assumed 1) (730 hours assumed) |  | `Managed PostgreSQL Multi-node` offers every capability the resource uses |
+| `shop-db` | `AWS::RDS::DBInstance` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node` | `rdb.standard.2CPU-8GB` (2 vCPU, 8 GiB) | €156.14 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |  | `Managed PostgreSQL Multi-node` offers every capability the resource uses |
 | `shop-eks` | `AWS::EKS::Cluster` | `kubernetes.managed` | partial | `Managed Kubernetes` (tie: `Managed Kubernetes Production`) | `STARTER-4xCPU-16GB` (4 vCPU, 16 GiB) | €84.00 (730 hours assumed) | depends-on `shop-db` | `Managed Kubernetes` does not offer `autoscaling` |
 | `shop-images` | `AWS::ECR::Repository` | `registry.container` | none |  |  | not estimated: no fit |  | no offering in the `UpCloud` catalog for `registry.container` |
-| `shop-legacy-mysql` | `AWS::RDS::DBInstance` | `database.mysql` | direct | `Managed MySQL Multi-node` | `rdb.standard.2CPU-8GB` (2 vCPU, 8 GiB) | €67.93 (count assumed 1) (730 hours assumed) |  | `Managed MySQL Multi-node` offers every capability the resource uses |
+| `shop-legacy-mysql` | `AWS::RDS::DBInstance` | `database.mysql` | direct | `Managed MySQL Multi-node` | `rdb.standard.2CPU-8GB` (2 vCPU, 8 GiB) | €125.72 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |  | `Managed MySQL Multi-node` offers every capability the resource uses |
 | `shop-log-search` | `AWS::OpenSearchService::Domain` | `search.opensearch` | direct | `Managed OpenSearch Multi-node` | `3x2xCPU-8GB-240GB` (2 vCPU, 8 GiB) | €405.56 (730 hours assumed) |  | `Managed OpenSearch Multi-node` offers every capability the resource uses |
 | `shop-order-events` | `AWS::SNS::Topic` | `messaging.topic` | none |  |  | not estimated: no fit | depends-on `shop-orders` | no offering in the `UpCloud` catalog for `messaging.topic` |
 | `shop-orders` | `AWS::SQS::Queue` | `messaging.queue` | none |  |  | not estimated: no fit |  | no offering in the `UpCloud` catalog for `messaging.queue` |
@@ -305,7 +305,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `shop`
 
 - Fit: 5 direct, 4 partial, 6 none
-- Monthly estimate: €1,163.32 per month for 8 of 15 resources, list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €1,221.11 per month for 8 of 15 resources, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `USD` $518.92 for 4 of 15 resources
 - Blockers:
   - `shop-catalog-docs`: no offering in the `UpCloud` catalog for `database.mongodb`
@@ -318,13 +318,13 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### No workload
 
 - Fit: 1 direct, 0 partial, 0 none
-- Monthly estimate: €67.93 per month for 1 of 1 resource, list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €125.72 per month for 1 of 1 resource, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: none in the inventory
 - Blockers: none
 
 ### Cost estimate
 
-- Total: €1,236.33 per month for 10 of 19 resources
+- Total: €1,351.91 per month for 10 of 19 resources
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `de-fra1`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none; a plan billed for at most 672 hours a month costs plan price × count × min(hours, 672) / 672

@@ -19,9 +19,9 @@
 | partial | 2 | 4 | 4 |
 | none | 6 | 2 | 7 |
 | total | 16 | 16 | 16 |
-| `OVHcloud` estimate | €1,583.46 per month for 8 of 16 resources (storage not included in 3 estimates) |  |  |
+| `OVHcloud` estimate | €1,934.44 per month for 8 of 16 resources (storage not included in 3 estimates) |  |  |
 | `Scaleway` estimate |  | €966.76 per month for 9 of 16 resources (storage not included in 3 estimates) |  |
-| `UpCloud` estimate |  |  | €876.78 per month for 9 of 16 resources |
+| `UpCloud` estimate |  |  | €1,025.81 per month for 9 of 16 resources |
 
 Estimates are list prices on each catalog's retrieval date, excluding VAT and discounts; each target's own section gives its basis.
 
@@ -30,11 +30,11 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | ID | Category | `OVHcloud` fit | `OVHcloud` best offering | `OVHcloud` monthly estimate | `Scaleway` fit | `Scaleway` best offering | `Scaleway` monthly estimate | `UpCloud` fit | `UpCloud` best offering | `UpCloud` monthly estimate |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `shop-assets` | `storage.object` | direct | `Object Storage` | €3.55 | direct | `Object Storage` | €8.05 | direct | `Managed Object Storage` | €10.15 |
-| `shop-catalog-mysql` | `database.mysql` | direct | `Managed MySQL Multi-node Advanced` | €175.49 (count assumed 1) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL` | €71.36 (count assumed 1) (730 hours assumed) | direct | `Managed MySQL Multi-node` | €78.07 (count assumed 1) (730 hours assumed) |
+| `shop-catalog-mysql` | `database.mysql` | direct | `Managed MySQL Multi-node Advanced` | €526.48 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL` | €71.36 (count assumed 1) (730 hours assumed) | direct | `Managed MySQL Multi-node` | €135.86 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |
 | `shop-cdn-backend` | `unclassified` | none |  | not estimated: no fit | none |  | not estimated: no fit | none |  | not estimated: no fit |
 | `shop-checkout` | `serverless.container` | none |  | not estimated: no fit | direct | `Serverless Containers` | not estimated: usage-priced | none |  | not estimated: no fit |
-| `shop-db` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced 3-AZ` | not estimated: not offered in `GRA` | partial | `Managed Database for PostgreSQL and MySQL` | €172.51 (count assumed 1) (730 hours assumed) | partial | `Managed PostgreSQL Multi-node` | €236.25 (count assumed 1) (730 hours assumed) |
-| `shop-db-replica` | `database.postgresql` | direct | `Managed PostgreSQL` | €338.94 (count assumed 1) (730 hours assumed) | direct | `Managed Database for PostgreSQL and MySQL` | €172.51 (count assumed 1) (730 hours assumed) | direct | `Managed PostgreSQL` | €236.25 (count assumed 1) (730 hours assumed) |
+| `shop-db` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced 3-AZ` | not estimated: not offered in `GRA` | partial | `Managed Database for PostgreSQL and MySQL` | €172.51 (count assumed 1) (730 hours assumed) | partial | `Managed PostgreSQL Multi-node` | €371.09 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |
+| `shop-db-replica` | `database.postgresql` | direct | `Managed PostgreSQL` | €338.94 (count assumed 1) (730 hours assumed) | direct | `Managed Database for PostgreSQL and MySQL` | €172.51 (count assumed 1) (730 hours assumed) | direct | `Managed PostgreSQL` | €192.64 (count assumed 1) (730 hours assumed) |
 | `shop-gke` | `kubernetes.managed` | direct | `Managed Kubernetes Service` | €224.04 (730 hours assumed) (boot volume not included) | direct | `Kubernetes Kapsule` | €245.72 (730 hours assumed) (boot volume not included) | partial | `Managed Kubernetes` | €84.00 (730 hours assumed) |
 | `shop-orders` | `messaging.queue` | none |  | not estimated: no fit | direct | `Queues` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `shop-orders-dlq` | `messaging.queue` | none |  | not estimated: no fit | direct | `Queues` | not estimated: usage-priced | none |  | not estimated: no fit |
@@ -71,7 +71,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | ID | Raw type | Category | Fit | Best offering | Plan | Monthly estimate | Relations | Reasons |
 |---|---|---|---|---|---|---|---|---|
 | `shop-assets` | `storage.googleapis.com/Bucket` | `storage.object` | direct | `Object Storage` (tie: `Object Storage 3-AZ`) |  | €3.55 |  | `Object Storage` offers every capability the resource uses |
-| `shop-catalog-mysql` | `sqladmin.googleapis.com/Instance` | `database.mysql` | direct | `Managed MySQL Multi-node Advanced` (tie: `Managed MySQL Multi-node Advanced 3-AZ`) | `Advanced B3-8` (2 vCPU, 8 GiB) | €175.49 (count assumed 1) (730 hours assumed) |  | `Managed MySQL Multi-node Advanced` offers every capability the resource uses |
+| `shop-catalog-mysql` | `sqladmin.googleapis.com/Instance` | `database.mysql` | direct | `Managed MySQL Multi-node Advanced` (tie: `Managed MySQL Multi-node Advanced 3-AZ`) | `Advanced B3-8` (2 vCPU, 8 GiB) | €526.48 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) (730 hours assumed) |  | `Managed MySQL Multi-node Advanced` offers every capability the resource uses |
 | `shop-cdn-backend` | `compute.googleapis.com/BackendBucket` | `unclassified` | none |  |  | not estimated: no fit | depends-on `shop-assets` | not classified |
 | `shop-checkout` | `run.googleapis.com/Service` | `serverless.container` | none |  |  | not estimated: no fit | depends-on `shop-orders` | no offering in the `OVHcloud` catalog for `serverless.container` |
 | `shop-db` | `sqladmin.googleapis.com/Instance` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced 3-AZ` |  | not estimated: not offered in `GRA` |  | `Managed PostgreSQL Multi-node Advanced 3-AZ` offers every capability the resource uses |
@@ -108,7 +108,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `catalog`
 
 - Fit: 2 direct, 0 partial, 0 none
-- Monthly estimate: €900.49 per month for 2 of 2 resources, list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €1,251.48 per month for 2 of 2 resources, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: none in the inventory
 - Blockers: none
 
@@ -127,7 +127,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 
 ### Cost estimate
 
-- Total: €1,583.46 per month for 8 of 16 resources (storage not included in 3 estimates)
+- Total: €1,934.44 per month for 8 of 16 resources (storage not included in 3 estimates)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `GRA`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none
@@ -219,11 +219,11 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | ID | Raw type | Category | Fit | Best offering | Plan | Monthly estimate | Relations | Reasons |
 |---|---|---|---|---|---|---|---|---|
 | `shop-assets` | `storage.googleapis.com/Bucket` | `storage.object` | direct | `Managed Object Storage` |  | €10.15 |  | `Managed Object Storage` offers every capability the resource uses |
-| `shop-catalog-mysql` | `sqladmin.googleapis.com/Instance` | `database.mysql` | direct | `Managed MySQL Multi-node` | `rdb.standard.2CPU-8GB` (2 vCPU, 8 GiB) | €78.07 (count assumed 1) (730 hours assumed) |  | `Managed MySQL Multi-node` offers every capability the resource uses |
+| `shop-catalog-mysql` | `sqladmin.googleapis.com/Instance` | `database.mysql` | direct | `Managed MySQL Multi-node` | `rdb.standard.2CPU-8GB` (2 vCPU, 8 GiB) | €135.86 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |  | `Managed MySQL Multi-node` offers every capability the resource uses |
 | `shop-cdn-backend` | `compute.googleapis.com/BackendBucket` | `unclassified` | none |  |  | not estimated: no fit | depends-on `shop-assets` | not classified |
 | `shop-checkout` | `run.googleapis.com/Service` | `serverless.container` | none |  |  | not estimated: no fit | depends-on `shop-orders` | no offering in the `UpCloud` catalog for `serverless.container` |
-| `shop-db` | `sqladmin.googleapis.com/Instance` | `database.postgresql` | partial | `Managed PostgreSQL Multi-node` | `rdb.standard.4CPU-16GB` (4 vCPU, 16 GiB) | €236.25 (count assumed 1) (730 hours assumed) |  | `Managed PostgreSQL Multi-node` does not offer `zone-high-availability` |
-| `shop-db-replica` | `sqladmin.googleapis.com/Instance` | `database.postgresql` | direct | `Managed PostgreSQL` (tie: `Managed PostgreSQL Multi-node`) | `rdb.standard.4CPU-16GB` (4 vCPU, 16 GiB), on `Managed PostgreSQL Multi-node` | €236.25 (count assumed 1) (730 hours assumed) | replica-of `shop-db` | `Managed PostgreSQL` offers every capability the resource uses |
+| `shop-db` | `sqladmin.googleapis.com/Instance` | `database.postgresql` | partial | `Managed PostgreSQL Multi-node` | `rdb.standard.4CPU-16GB` (4 vCPU, 16 GiB) | €371.09 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |  | `Managed PostgreSQL Multi-node` does not offer `zone-high-availability` |
+| `shop-db-replica` | `sqladmin.googleapis.com/Instance` | `database.postgresql` | direct | `Managed PostgreSQL` (tie: `Managed PostgreSQL Multi-node`) | `rdb.standard.4CPU-16GB` (4 vCPU, 16 GiB) | €192.64 (count assumed 1) (730 hours assumed) | replica-of `shop-db` | `Managed PostgreSQL` offers every capability the resource uses |
 | `shop-gke` | `container.googleapis.com/Cluster` | `kubernetes.managed` | partial | `Managed Kubernetes` (tie: `Managed Kubernetes Production`) | `STARTER-4xCPU-16GB` (4 vCPU, 16 GiB) | €84.00 (730 hours assumed) | depends-on `shop-catalog-mysql`, depends-on `shop-db` | `Managed Kubernetes` does not offer `autoscaling` |
 | `shop-orders` | `pubsub.googleapis.com/Subscription` | `messaging.queue` | none |  |  | not estimated: no fit |  | no offering in the `UpCloud` catalog for `messaging.queue` |
 | `shop-orders-dlq` | `pubsub.googleapis.com/Topic` | `messaging.queue` | none |  |  | not estimated: no fit | dead-letter-queue-of `shop-orders` | no offering in the `UpCloud` catalog for `messaging.queue` |
@@ -259,7 +259,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `catalog`
 
 - Fit: 1 direct, 0 partial, 1 none
-- Monthly estimate: €78.07 per month for 1 of 2 resources, list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €135.86 per month for 1 of 2 resources, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: none in the inventory
 - Blockers:
   - `shop-search-bms`: no offering in the `UpCloud` catalog for `compute.baremetal`
@@ -267,7 +267,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 #### `shop`
 
 - Fit: 4 direct, 4 partial, 6 none
-- Monthly estimate: €798.70 per month for 8 of 14 resources, list prices on 2026-12-01, excluding VAT and discounts
+- Monthly estimate: €889.95 per month for 8 of 14 resources, list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `USD` $477.31 for 3 of 14 resources
 - Blockers:
   - `shop-cdn-backend`: not classified
@@ -279,7 +279,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 
 ### Cost estimate
 
-- Total: €876.78 per month for 9 of 16 resources
+- Total: €1,025.81 per month for 9 of 16 resources
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `de-fra1`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none; a plan billed for at most 672 hours a month costs plan price × count × min(hours, 672) / 672

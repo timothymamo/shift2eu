@@ -2478,10 +2478,10 @@ func hasNoStoragePriceMarker(body []string) bool {
 }
 
 // TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
-// Valkey and MongoDB tier bills one service at. OVHcloud's SOURCES.md cites each
-// figure, and no other offering of the snapshot states either key (it records no
-// minimum billed size at all), so a refresh that adds one is caught here before
-// it changes an estimate.
+// Valkey, MongoDB, MySQL, PostgreSQL, OpenSearch and Kafka tier bills one service
+// at. OVHcloud's SOURCES.md cites each figure, and no other offering of the
+// snapshot states either key (it records no minimum billed size at all), so a
+// refresh that adds one is caught here before it changes an estimate.
 func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 	t.Parallel()
 
@@ -2493,6 +2493,23 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 		"Managed MongoDB 3-AZ":                 {Min: 3, Max: 3},
 		"Managed MongoDB Advanced":             {Min: 3, Max: 7},
 		"Managed MongoDB Advanced 3-AZ":        {Min: 3, Max: 7},
+		// Issue #817: the prices page's "Dedicated node(s)" column, and its data's
+		// total ÷ per-node price, give the tier 1, 2 or 3 nodes (SOURCES.md).
+		"Managed MySQL":                               {Min: 1, Max: 1},
+		"Managed PostgreSQL":                          {Min: 1, Max: 1},
+		"Managed MySQL Multi-node":                    {Min: 2, Max: 2},
+		"Managed MySQL Multi-node 3-AZ":               {Min: 2, Max: 2},
+		"Managed PostgreSQL Multi-node":               {Min: 2, Max: 2},
+		"Managed PostgreSQL Multi-node 3-AZ":          {Min: 2, Max: 2},
+		"Managed MySQL Multi-node Advanced":           {Min: 3, Max: 3},
+		"Managed MySQL Multi-node Advanced 3-AZ":      {Min: 3, Max: 3},
+		"Managed PostgreSQL Multi-node Advanced":      {Min: 3, Max: 3},
+		"Managed PostgreSQL Multi-node Advanced 3-AZ": {Min: 3, Max: 3},
+		"Analytics for OpenSearch":                    {Min: 1, Max: 1},
+		"Analytics for OpenSearch Multi-node":         {Min: 3, Max: 3},
+		"Analytics for OpenSearch Multi-node 3-AZ":    {Min: 3, Max: 3},
+		"Analytics for Kafka":                         {Min: 3, Max: 3},
+		"Analytics for Kafka 3-AZ":                    {Min: 3, Max: 3},
 	}
 
 	offerings := catalogOf(t).Offerings()
@@ -2504,7 +2521,7 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 
 		if !counted {
 			if o.NodeCount != (catalog.NodeCount{}) {
-				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other OVHcloud offering, and its counts beyond these are a follow-up issue",
+				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other OVHcloud offering",
 					text.Quote(o.Name), o.NodeCount)
 			}
 		} else {
@@ -2532,7 +2549,9 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 // TestNodeCountEstimateThroughEmbeddedCatalog pins ADR 0055's node counts on the
 // snapshot the adapter embeds: a Valkey Production service runs exactly two nodes
 // and every MongoDB tier at least three, so a one-node cache or a one-instance
-// cluster is priced at what OVHcloud bills, not at a fraction of it. The domain
+// cluster is priced at what OVHcloud bills, not at a fraction of it. Issue #817
+// records the same for the MySQL, PostgreSQL, OpenSearch and Kafka tiers: their
+// 1, 2 and 3 nodes decide the plan price of a service that runs fewer. The domain
 // rule and the snapshot data are pinned apart, in internal/domain/estimate and
 // TestCatalogNodeCountsAndMinimumStorage; this joins the two through the real
 // embedded catalog, mapped and estimated the way an assessment does it.
@@ -2625,6 +2644,47 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 3},
 			wantPlanPart:    "121983/500",
 			wantStoragePart: "1971/50",
+		},
+		{
+			// The Advanced tier runs exactly three nodes (issue #817), so a
+			// one-node PostgreSQL cluster that needs read replicas is billed its
+			// three: 3 × 175.492 = 526.476 of plan, plus the 40 GiB above the 160
+			// the plan includes at 1.533 = 61.32.
+			name:            "a one-node PostgreSQL cluster with read replicas is billed three nodes",
+			category:        taxonomy.DatabasePostgreSQL,
+			capabilities:    []taxonomy.Capability{taxonomy.ReadReplicas},
+			vcpus:           2,
+			memoryGiB:       8,
+			storageGiB:      number(200),
+			count:           countInt(1),
+			wantOffering:    "Managed PostgreSQL Multi-node Advanced",
+			wantPlan:        "Advanced B3-8",
+			wantMonthly:     "587.80",
+			wantExact:       "146949/250",
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 3},
+			wantPlanPart:    "131619/250",
+			wantStoragePart: "1533/25",
+		},
+		{
+			// A replicated MySQL cluster fits the Production tier, which runs
+			// exactly two nodes: 2 × 162.79 = 325.58 of plan, as the tier's own
+			// "Dedicated node(s)" column says (issue #817).
+			name:            "a one-node MySQL cluster with node-high-availability is billed two nodes",
+			category:        taxonomy.DatabaseMySQL,
+			capabilities:    []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			vcpus:           2,
+			memoryGiB:       8,
+			storageGiB:      number(160),
+			count:           countInt(1),
+			wantOffering:    "Managed MySQL Multi-node",
+			wantPlan:        "Production B3-8",
+			wantMonthly:     "325.58",
+			wantExact:       "16279/50",
+			wantBilledCount: 2,
+			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 2},
+			wantPlanPart:    "16279/50",
+			wantStoragePart: "0",
 		},
 	}
 

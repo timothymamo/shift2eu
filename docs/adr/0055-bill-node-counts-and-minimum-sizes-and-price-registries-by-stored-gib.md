@@ -258,6 +258,8 @@ A registry plan states only its included storage:
    then offering name). **Not priced at the largest plan**: a plan that cannot hold the images is not
    what the target bills for them, and `Largest` tells the reader how far off the resource is.
 4. `not-offered`: no covering offering is offered in the estimate region (ADR 0027, amended).
+   A per-GiB offering sold only outside the estimate region prices nothing there, so too-small plans
+   beside it keep `no-plan-large-enough` rather than falling through to `not-offered` (issue #817).
 5. Each offering's amount in the region: the cheapest covering plan with a price (ties by less
    included storage, then plan name), or `storageGiB × per-GiB`. `no-price` when no offering has one.
 6. The lowest amount wins, ties by offering name. `Estimate.Plan` names the plan for a plan-priced
@@ -372,6 +374,16 @@ minimum storage needs a plan key, which the same issue may add under this ADR's 
 
 OVHcloud File Storage's 150 GiB minimum (its `SOURCES.md`) is left for when the offering is added to
 the snapshot: its catalog has no `storage.file` offering yet, so `minimumStorageGiB` `150` applies then.
+
+**Done in issue #817 (2026-12-02),** from the pages saved for the December 2026 catalog check: every
+count above is stored as `nodeCount` with this ADR's key and rule, except the OVHcloud OpenSearch and
+Kafka Enterprise/Advanced counts (6), which have no offering in the snapshot. Item 7's reason is
+decided as step 4 of *The estimate* now says (too-small plans beside a per-GiB offering sold only
+outside the estimate region keep `no-plan-large-enough`), and item 8's `runsAny` invariant is a comment
+in `cheapest`. Still open, each noted in its `SOURCES.md`: UpCloud's per-plan database minimum (no
+saved page states it, and the plan key it needs would amend this ADR), OVHcloud File Storage (general
+availability still not confirmed, and no saved page states the minimum), billing steps (still not
+modelled), and UpCloud's DNS page's HTTP status, to record at its next fetch (item 6).
 
 ## Alternatives considered
 

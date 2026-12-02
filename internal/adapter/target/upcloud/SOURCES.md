@@ -23,8 +23,11 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node* were fetched the same way on
   2026-11-28 (curl 8.18.0), all answering HTTP 200. The DNS page cited for the missing `network.dns`
   offering (*Left out on purpose*) was fetched the same way, as an unauthenticated HTTP GET, on
-  2026-11-25 for PRD #581, and answered an automated client. No UpCloud API was called, and no
-  UpCloud account was used.
+  2026-11-25 for PRD #581, and its content was read; the response's HTTP status was not recorded. The
+  December 2026 catalog check (2026-12-01) did not re-read it: the maintainer saved only the pricing
+  page, which lists no DNS product or price, consistent with the DNS page's "We do not currently offer
+  a user-configurable authoritative DNS service". The status is to be recorded at the next fetch of the
+  page (issue #817, item 6). No UpCloud API was called, and no UpCloud account was used.
 - **`sourceURL`** is UpCloud's pricing page, <https://upcloud.com/pricing/>, in its EUR edition (the page's
   currency switch reads "Currently showing prices in Euros"). Every plan and storage price comes from it
   (*Prices*). `upcloud.com` answers automated clients with HTTP 403 outside `/docs/`, so the prices were
@@ -79,6 +82,12 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   Object Storage, Managed OpenSearch, Managed PostgreSQL and Managed Valkey. **None changed**: no
   amount, plan or zone differs, so only `retrievedOn` moved, to 2026-12-01. The capability pages were
   not read again.
+- **Node counts recorded for issue #817 (ADR 0055).** From the same saved pricing page of 2026-12-01,
+  nothing fetched: the MySQL and PostgreSQL tiers (1 node; 2 or 3) and the OpenSearch tiers (1 node; 3
+  to 15) now store `nodeCount` (*Prices*, each section). The same page leaves three questions open,
+  noted where they belong: the per-plan database storage minimum (*Managed MySQL*), the 50 GiB steps
+  (*Prices*) and the DNS page's HTTP status (above). No plan, price, zone or capability changed, and
+  `retrievedOn` stays.
 
 - **VAT.** The pricing page says under every Cloud Server table and under the Kubernetes data plane that
   "Prices exclude any applicable local taxes".
@@ -178,8 +187,12 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   used unchanged. That is one more reason the block storage price is MaxIOPS's (*Block Storage*).
 - **Fixed node counts and minimum billed sizes** (PRD #552 decided question 10, issue #558, ADR 0055).
   The snapshot records the node count Managed Valkey bills (`nodeCount`) and the minimum File Storage
-  bills (`minimumStorageGiB`), and the estimate prices those; the other counts below are left for a
-  follow-up (ADR 0055, *Left for a follow-up*), and the estimate prices what the inventory names:
+  bills (`minimumStorageGiB`), and since issue #817 the node counts of the MySQL, PostgreSQL and
+  OpenSearch tiers (the pricing page's saved copy, re-read 2026-12-01; each offering's section); the
+  estimate prices a resource at its count clamped to the chosen tier's bounds:
+  - Managed MySQL and Managed PostgreSQL run on 1 to 3 nodes ("available with 1 to 3 database nodes"):
+    the base offerings are the 1-node tier (`nodeCount` `1` to `1`), the *Multi-node* ones the 2- and
+    3-node tier (`nodeCount` `2` to `3`), priced per node on the 2-node basis.
   - Managed Valkey runs on exactly 1, 2 or 3 nodes (the pricing page's "1 Node", "2 Nodes" and "3 Nodes"
     tabs, and the configurations page's three tables): *Managed Valkey* is the 1-node tier
     (`nodeCount` `1` to `1`), *Managed Valkey Multi-node* the 2- and 3-node tier (`nodeCount` `2` to
@@ -189,15 +202,20 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   - Managed OpenSearch runs on exactly 1, 3, 6, 9, 12 or 15 nodes (the configurations page's tables;
     "available as 3, 6, 9, 12 and 15-node clustered solutions as well as single-node unclustered
     options"): *Managed OpenSearch* is the 1-node tier, *Managed OpenSearch Multi-node* the clustered
-    tier, priced per node on the 3-node basis (its section gives the 6- to 15-node plans). A cluster
-    with `count` 2, 4 or 5 is priced at that count, below or above what UpCloud sells, and a cluster
-    with `count` 1, or none, that lands on the multi-node tier is priced at one node of it, about 11%
-    below the 1-node plan (*Managed OpenSearch Multi-node*, the tie under-estimate).
+    tier, priced per node on the 3-node basis (its section gives the 6- to 15-node plans):
+    `nodeCount` `1` to `1` and `3` to `15`. A cluster of `count` 1, or none, is priced on the 1-node
+    plan (which closes the tie under-estimate, *Managed OpenSearch Multi-node*), one of 2 on the
+    clustered tier at 3 nodes, and one of 4 or 5 at that count, which UpCloud does not sell (no step
+    rule, ADR 0055).
   - File Storage bills at least 250 GiB, in steps of 50 GiB ("250 GB | €37.50/mo" and "Scale up by
     50 GiB increments", pricing page; "File Storage instances are available starting from 250 GiB",
     concepts page). The snapshot records the minimum on both File Storage offerings
     (`minimumStorageGiB` `250`), so a share below 250 GiB is priced at 250 GiB; the steps are not
-    modelled, so one between two steps is estimated low by at most 49 GiB.
+    modelled, so one between two steps is estimated low by at most 49 GiB. **Re-checked on 2026-12-01
+    for issue #817 (item 4):** the saved pricing page states the 50 GiB steps for File Storage only
+    ("From 250 GiB to 25 TiB", "Scale up by 50 GiB increments"); Managed Object Storage scales by
+    250 GB ("+ 250 GB for each upscale"), Block Storage "in 1 GB increments", and the databases state
+    no step. No snapshot field holds a billing step (ADR 0055 models none), so the steps stay a note.
 
 ## Licences of the sources
 
@@ -791,12 +809,28 @@ cluster of two or three nodes is the variant *Managed MySQL Multi-node*.
   The prices are the page's 30-day monthly figures converted to a 730-hour month, × 730 / 720 and
   rounded half up to 4 decimal places (*Prices*): €60/mo is stored as `60.8333`. The Developer plans are left out (*Left out
   on purpose*).
+- **Fixed node count** (issue #817, ADR 0055): exactly 1 node. This offering is the single-node tier;
+  the pricing page (the maintainer's saved copy, re-read 2026-12-01) says "Standard and High Memory plan
+  Managed Databases for MySQL and PostgreSQL are available with 1 to 3 database nodes", and prices the
+  second and third node in its *High Availability* table ("Plan / Second Node / Third Node", Standard
+  and High Memory "-10%" and "-30%"), which the multi-node tier holds. Stored as `nodeCount` `1` to `1`:
+  a 2- or 3-node service is priced on the multi-node tier when it is a candidate (ADR 0055), and a
+  1-node one here, at the single-node price.
 - **Storage price**: the page's *Storage* table gives the "Additional Storage" price of the Standard and
   High Memory plans as "MaxIOPS – €0.10/GB/mo", stored as `0.1014` per GiB a month (0.10 × 730 / 720,
   *Prices*), in every zone. On one
   node it is the price of a GiB of the service's data. Each plan has a minimum storage size (10, 80 or
   500 GiB, configurations page), which is billed whatever the data size; an estimate whose size is below
   that minimum is low by the difference.
+  **The per-plan minimum is not recorded** (issue #817, item 2b, checked 2026-12-01): no page the
+  maintainer saved for the December 2026 check states it. The pricing page gives ranges per tier only
+  (the Standard and High Memory cards' "Storage 10 GB – 7 TB"; "storage ranging from 10 GB up to 7 TiB
+  for MySQL and 15 TiB for PostgreSQL plans"), and its "from 10 GB", "from 80 GB", "from 500 GB" and
+  "from 3 TB" are the column heads of the *Backups* table (extended backup prices by storage size), not
+  plan minimums. The configurations page that gave 10, 80 or 500 GiB was not saved, so the figures
+  wait for a re-read. The snapshot cannot hold them yet either: `minimumStorageGiB` is one value per
+  offering and is refused on a database offering (ADR 0055), so a per-plan minimum needs a plan key,
+  an amendment to ADR 0055.
 
 | Plan | Family | CPU cores | Memory | Page price | Stored |
 |---|---|---|---|---|---|
@@ -879,6 +913,12 @@ nodes, which the documentation calls a multi-node plan. Pages:
   "Multi-node" covers 2 and 3 nodes. A 3-node service really averages (1 + 0.90 + 0.70) / 3 ≈ 0.8667 of
   the single-node price per node, so pricing it at 0.95 estimates it about 9.6% high (0.95 / 0.8667).
   That is chosen on purpose: an overestimate is preferred to an underestimate.
+- **Node counts** (issue #817, ADR 0055): 2 or 3 nodes. The pricing page (saved copy, re-read
+  2026-12-01): "available with 1 to 3 database nodes", the Standard and High Memory cards' "Nodes 1 –
+  3" (the Developer card: "Nodes 1"), and the *High Availability* table's second and third node; the
+  single node is the base offering's. Stored as `nodeCount` `2` to `3`: a 1-node service that needs
+  `node-high-availability` or `read-replicas` is billed at 2 nodes here, and a 4-node one at 3. The
+  plan price stays the 2-node average (above), about 9.6% high at 3 nodes.
 - **Storage price**: `0.2028` per GiB a month in every zone, 2 × the stored single-node amount `0.1014`
   of *Managed MySQL* (the page's "MaxIOPS – €0.10/GB/mo" × 730 / 720, *Prices*), per GiB of the
   service's data, on the same 2-node basis as the plan prices above, and not discounted. The
@@ -1011,7 +1051,11 @@ as 3, 6, 9, 12 and 15-node clustered solutions as well as single-node unclustere
   table, for the PostgreSQL and MySQL plans. A price not stated for OpenSearch is not assumed, so
   `storagePrices` is empty and a cluster needing more storage per node than its plan includes is "not
   estimated: no storage price".
-- **Fixed node count** (decided question 10 of PRD #552, issue #558): exactly 1 node.
+- **Fixed node count** (decided question 10 of PRD #552, issue #558; stored for issue #817, ADR 0055):
+  exactly 1 node. The pricing page (saved copy, re-read 2026-12-01), *Development* card: "Single node
+  databases", "Nodes 1", rows `1|4 GB|2|1|80 GB|€100/mo` and `1|8 GB|2|1|160 GB|€150/mo`. Stored as
+  `nodeCount` `1` to `1`: a cluster of `count` 1, or none, is priced here, on the plan UpCloud sells
+  it on, and a 3-node one on *Managed OpenSearch Multi-node*.
 - **Plan billing cap:** none; "Database clusters are billed hourly according to the selected
   configuration plan until the instance is deleted" (configurations page), with no cap, and "Resources
   are charged by the hour. Monthly prices are estimates based on a 30-day month" (pricing page, under the
@@ -1068,17 +1112,22 @@ priced on the 3-node Business plans. Pages:
   the 14 GiB flavour, the catalog has no node-count field a resource could choose them by, and their
   per-node price differs from `3x2xCPU-14GB-420GB`'s by at most 0.6% (table below). A 6- to 15-node
   14 GiB cluster priced at `count` × `196.0185` is right at 6 nodes and 0.3% to 0.6% high at 9, 12 and 15.
-  A 2-, 4- or 5-node cluster is priced at its count, which UpCloud does not sell.
-- **The tie under-estimate** (PRD #571 milestone 6, decision D4, the same class as Valkey's decision
-  D6 of PRD #552 milestone 7). ADR 0055 answers Valkey's with `nodeCount` and leaves OpenSearch's
-  counts to a follow-up issue (*Left for a follow-up*), so this one stands. A cluster that needs no capability the
-  tiers differ on is `direct` on both; the best offering is *Managed OpenSearch* (ties by name),
-  but the estimate takes the cheapest plan among the tied candidates, and every Business per-node
-  price is below the Development plan of the same memory (4 GiB: `94.6296` against `101.3889`;
-  8 GiB: `135.1852` against `152.0833`). So a cluster of `count` 1, or none, is priced on the
-  multi-node tier at one node, 6.7% (4 GiB) or 11.1% (8 GiB) below the 1-node plan UpCloud would
-  sell it. Pinned by `TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog`.
-  Dropping the Business plans would hide real UpCloud prices.
+  **Stored as `nodeCount` `3` to `15`** (issue #817, ADR 0055; the pricing page's saved copy, re-read
+  2026-12-01: the *Business* card's "Nodes 3 – 15", its rows at 3, 6, 9, 12 and 15 nodes, from
+  `3|4 GB|2|3|120 GB|€280/mo` to `15|14 GB|2|3|2100 GB|€2890/mo`, and the *Premium* card the same
+  counts). A 1- or 2-node cluster priced here is billed at 3 nodes, and one above 15 at 15. The counts
+  between, 4, 5, 7 and so on, are not modelled (ADR 0055 has no step rule): a 4-node cluster is priced
+  at 4 nodes, which UpCloud does not sell.
+- **The tie under-estimate, closed by issue #817** (PRD #571 milestone 6, decision D4, the same class
+  as Valkey's decision D6 of PRD #552 milestone 7). A cluster that needs no capability the tiers differ
+  on is `direct` on both; the best offering is *Managed OpenSearch* (ties by name), and every Business
+  per-node price is below the Development plan of the same memory (4 GiB: `94.6296` against
+  `101.3889`; 8 GiB: `135.1852` against `152.0833`). Until the node counts, the estimate took the
+  cheapest plan among the tied candidates at any count, so a cluster of `count` 1, or none, was priced
+  on the multi-node tier at one node, 6.7% (4 GiB) or 11.1% (8 GiB) below the 1-node plan UpCloud would
+  sell it. With `nodeCount` on both tiers it is priced on the 1-node plan, and a 3-node cluster on the
+  Business plan at 3 nodes (`TestOpenSearchTierEstimateThroughEmbeddedCatalog`). The Business plans
+  stay: dropping them would hide real UpCloud prices.
 - **Plan billing cap:** none, as for *Managed OpenSearch*.
 
 | Plan | Nodes | Cores (per node) | Memory (per node) | Storage (total) | Included per node | Page price (whole service) | Page ÷ 3 | Stored per node |
@@ -1136,12 +1185,28 @@ cluster of two or three nodes is the variant *Managed PostgreSQL Multi-node*.
   The prices are the page's 30-day monthly figures converted to a 730-hour month, × 730 / 720 and
   rounded half up to 4 decimal places (*Prices*): €60/mo is stored as `60.8333`. The Developer plans are left out (*Left out
   on purpose*).
+- **Fixed node count** (issue #817, ADR 0055): exactly 1 node. This offering is the single-node tier;
+  the pricing page (the maintainer's saved copy, re-read 2026-12-01) says "Standard and High Memory plan
+  Managed Databases for MySQL and PostgreSQL are available with 1 to 3 database nodes", and prices the
+  second and third node in its *High Availability* table ("Plan / Second Node / Third Node", Standard
+  and High Memory "-10%" and "-30%"), which the multi-node tier holds. Stored as `nodeCount` `1` to `1`:
+  a 2- or 3-node service is priced on the multi-node tier when it is a candidate (ADR 0055), and a
+  1-node one here, at the single-node price.
 - **Storage price**: the page's *Storage* table gives the "Additional Storage" price of the Standard and
   High Memory plans as "MaxIOPS – €0.10/GB/mo", stored as `0.1014` per GiB a month (0.10 × 730 / 720,
   *Prices*), in every zone. On one
   node it is the price of a GiB of the service's data. Each plan has a minimum storage size (10, 80 or
   500 GiB, configurations page), which is billed whatever the data size; an estimate whose size is below
   that minimum is low by the difference.
+  **The per-plan minimum is not recorded** (issue #817, item 2b, checked 2026-12-01): no page the
+  maintainer saved for the December 2026 check states it. The pricing page gives ranges per tier only
+  (the Standard and High Memory cards' "Storage 10 GB – 7 TB"; "storage ranging from 10 GB up to 7 TiB
+  for MySQL and 15 TiB for PostgreSQL plans"), and its "from 10 GB", "from 80 GB", "from 500 GB" and
+  "from 3 TB" are the column heads of the *Backups* table (extended backup prices by storage size), not
+  plan minimums. The configurations page that gave 10, 80 or 500 GiB was not saved, so the figures
+  wait for a re-read. The snapshot cannot hold them yet either: `minimumStorageGiB` is one value per
+  offering and is refused on a database offering (ADR 0055), so a per-plan minimum needs a plan key,
+  an amendment to ADR 0055.
 
 | Plan | Family | CPU cores | Memory | Page price | Stored |
 |---|---|---|---|---|---|
@@ -1226,6 +1291,12 @@ or three nodes, which the documentation calls a multi-node plan. Pages:
   "Multi-node" covers 2 and 3 nodes. A 3-node service really averages (1 + 0.90 + 0.70) / 3 ≈ 0.8667 of
   the single-node price per node, so pricing it at 0.95 estimates it about 9.6% high (0.95 / 0.8667).
   That is chosen on purpose: an overestimate is preferred to an underestimate.
+- **Node counts** (issue #817, ADR 0055): 2 or 3 nodes. The pricing page (saved copy, re-read
+  2026-12-01): "available with 1 to 3 database nodes", the Standard and High Memory cards' "Nodes 1 –
+  3" (the Developer card: "Nodes 1"), and the *High Availability* table's second and third node; the
+  single node is the base offering's. Stored as `nodeCount` `2` to `3`: a 1-node service that needs
+  `node-high-availability` or `read-replicas` is billed at 2 nodes here, and a 4-node one at 3. The
+  plan price stays the 2-node average (above), about 9.6% high at 3 nodes.
 - **Storage price**: `0.2028` per GiB a month in every zone, 2 × the stored single-node amount `0.1014`
   of *Managed PostgreSQL* (the page's "MaxIOPS – €0.10/GB/mo" × 730 / 720, *Prices*), per GiB of the
   service's data, on the same 2-node basis as the plan prices above, and not discounted. The
