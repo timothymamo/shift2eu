@@ -776,8 +776,11 @@ func workflowJobHolds(lines []string, sites map[int]workflowCurlSite, job, loopL
 // step that names no name and one whose timeout-minutes is no number, a loop's repeat that turns a budget that
 // fits into one that does not, loops nested and undeclared, a loop that opens mid-line, a timeout command in a
 // step that runs no curl (counted for nothing, so neither its loop nor its duration is reported), a curl written
-// as /usr/bin/curl or inside backticks, and a curl outside every job. Each case must report the fault it is
-// about, and the workflow that holds every flag and fits both of its budgets must report nothing.
+// as /usr/bin/curl or inside backticks, a loop that opens and closes on one line, a loop whose opener continues on
+// a backslash, a step whose env: or with: block sits beside its run: script, a loop that writes its do: on a line of
+// its own, a --retry that is no number of attempts and a --retry-max-time that is no number of seconds (issue
+// #814), and a curl outside every job. Each case must report the fault it is about, and the workflow that holds
+// every flag and fits both of its budgets must report nothing.
 func TestWorkflowCurlChecksBite(t *testing.T) {
 	t.Parallel()
 
@@ -785,6 +788,9 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		curl  = `curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 20 --max-time 100 --retry-max-time 100 -o "${RUNNER_TEMP}/tool" "https://example.com/tool"`
 		loop  = "for arch in amd64 arm64; do"
 		inner = "for format in markdown json pdf; do"
+		// inLine is a loop that opens and closes on the line it writes its command on: the command it holds runs
+		// twice, and the lines after it run once (issue #814).
+		inLine = "for a in x y; do " + curl + "; done"
 	)
 
 	declared := []workflowCurlLoop{{workflow: "test.yml", job: "build", line: loop, repeat: 2}}
@@ -928,6 +934,60 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "400", "300"},
 		},
 		{
+			// The loop opens and closes on its own line: its curl runs twice, and the curl written after it runs
+			// once, so the step's curls are 600 s, not the 800 s a repeat that leaks past the line's done: gives
+			// it (issue #814).
+			name:        "loop that opens and closes on one line leaks no repeat",
+			workflow:    workflowCurlFixture("15", "5", inLine, curl),
+			loops:       []workflowCurlLoop{{workflow: "test.yml", job: "build", line: inLine, repeat: 2}},
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// A loop whose opener continues on a backslash writes no "; do" on the line it opens on, so nothing
+			// pairs it: the check must report it rather than count the loop once (issue #814).
+			name:        "loop opener continued with a backslash",
+			workflow:    workflowCurlFixture("10", "5", "for arch in amd64 \\", "  arm64; do", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"backslash", "one pass"},
+		},
+		{
+			// A step's env: and with: blocks write their values deeper than the step's keys, as a run: script's
+			// lines do: only the run: block is a script, so neither block changes what the step's budget counts,
+			// and this step is the same as the one without its env: block, which reports nothing (issue #814).
+			name:        "env block beside the run script is no script line",
+			workflow:    workflowCurlKeyedFixture("10", "10", "env", []string{"NOTE: done", "TIMEOUT: timeout 10m"}, loop, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+		},
+		{
+			// The same for a with: block, which sits beside a run: script at the same depth (issue #814).
+			name:        "with block beside the run script is no script line",
+			workflow:    workflowCurlKeyedFixture("10", "10", "with", []string{"NOTE: done", "TIMEOUT: timeout 10m"}, loop, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+		},
+		{
+			// The do: of a loop on a line of its own cannot be paired with its opener, so the loop would be
+			// counted once: the check reports it instead (issue #814).
+			name:        "do on a line of its own",
+			workflow:    workflowCurlFixture("10", "5", "for arch in amd64 arm64", "do", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"do: on a line of its own", "one pass"},
+		},
+		{
+			name:      "retry is not a number of attempts",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--retry 3", "--retry lots", 1)),
+			flagCheck: true,
+			want:      []string{`--retry "lots"`, "positive number of attempts"},
+		},
+		{
+			name:      "retry-max-time is not a number of seconds",
+			workflow:  workflowCurlFixture("10", "5", strings.Replace(curl, "--retry-max-time 100", "--retry-max-time soon", 1)),
+			flagCheck: true,
+			want:      []string{`--retry-max-time "soon"`, "positive number of seconds"},
+		},
+		{
 			name:        "timeout command in a step without a curl is counted for nothing",
 			workflow:    workflowCurlTwoStepFixture(curl, loop, "timeout 10m ./tool check", "done"),
 			budgetCheck: true,
@@ -1006,6 +1066,40 @@ func workflowCurlFixture(jobMinutes, stepMinutes string, script ...string) strin
 
 	if stepMinutes != "" {
 		fmt.Fprintf(&fixture, "        timeout-minutes: %s\n", stepMinutes)
+	}
+
+	fixture.WriteString("        run: |\n          set -euo pipefail\n")
+
+	for _, line := range script {
+		fixture.WriteString("          " + line + "\n")
+	}
+
+	return fixture.String()
+}
+
+// workflowCurlKeyedFixture builds the workflow of workflowCurlFixture with a block of a step's own keys beside
+// the step's run: script - an env: or a with:, whose values sit deeper than the step's keys, as both blocks write
+// them - between the step's timeout-minutes and its run: script. Those values read as a run: script's lines to a
+// scan that knows only the indentation, which is the gap issue #814 closes: only the run: block is a script.
+func workflowCurlKeyedFixture(jobMinutes, stepMinutes, key string, values []string, script ...string) string {
+	var fixture strings.Builder
+
+	fixture.WriteString("jobs:\n  build:\n    name: Build\n    runs-on: ubuntu-latest\n")
+
+	if jobMinutes != "" {
+		fmt.Fprintf(&fixture, "    timeout-minutes: %s\n", jobMinutes)
+	}
+
+	fixture.WriteString("    steps:\n      - name: Download the tool\n")
+
+	if stepMinutes != "" {
+		fmt.Fprintf(&fixture, "        timeout-minutes: %s\n", stepMinutes)
+	}
+
+	fmt.Fprintf(&fixture, "        %s:\n", key)
+
+	for _, value := range values {
+		fixture.WriteString("          " + value + "\n")
 	}
 
 	fixture.WriteString("        run: |\n          set -euo pipefail\n")
