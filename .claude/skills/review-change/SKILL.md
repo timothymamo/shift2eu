@@ -8,17 +8,19 @@ description: Review a change in shift2eu for correctness, architecture, test qua
 ## Get the change
 
 Work in the worktree named in the task: run every non-git command from it (`cd <path> && ...`). Run git
-as `git -C <path> ...`, never `cd <path> && git ...`. Write the worktree path out in full; do not store it
-in a shell variable.
+as `git -C <path> ...`, never `cd <path> && git ...`. Write the worktree path out in full and unquoted
+(`git -C <path>`, not `git -C "<path>"`): a quoted word before git's verb is refused for the reviewer. Do not
+store the path in a shell variable.
 
 - Branch: `git -C <path> fetch origin`, then `git -C <path> diff origin/main...HEAD` and
   `git -C <path> log --oneline origin/main..HEAD`. The local `main` in the repository root can be out of
   date.
 - PR: `gh pr diff <n>` and `gh pr view <n>`
 - Read the PRD or issue it claims to implement.
-- Scratch copies of the tree, or of any file, go in your scratchpad or temporary directory, never inside the
-  worktree (not in `.scratch/` either): `make check` scans the worktree, and a copied tree there fails
-  `TestFixturesAreSanitised` on the branch you are reviewing.
+- Copies of the repository's tree, or of a file taken from it, go in your scratchpad or temporary directory,
+  never inside the worktree (its `.scratch/` included): `make check` reads the worktree on disk, so it scans
+  a copy there as part of the branch you are reviewing. The report you write is not such a copy: it goes
+  where the work-done instructions say.
 
 Signal only what you started (CLAUDE.md rule 10): stop a run of your own only through your agent's
 tool or by the pid and start time you noted; never a process found by name, never a group yourself.
