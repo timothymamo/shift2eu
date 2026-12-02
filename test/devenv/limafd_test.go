@@ -15,8 +15,10 @@
 // `fd` they type, and it points at nothing when the package is missing, so both are required.
 //
 // A binary pi has already downloaded is a second copy apt cannot reach: pi checks ~/.pi/agent/bin before the PATH,
-// so on a VM that is not rebuilt the leftover keeps shadowing apt's fd-find and ripgrep for ever. A user-mode
-// provisioning step that removes both at every boot is the other half of the fix, and the last test here pins it
+// so a leftover keeps shadowing apt's fd-find and ripgrep for ever. A user-mode provisioning step that removes both
+// is the other half of the fix, and the last test here pins it: Lima runs that step at every boot of a VM created
+// from this template, so no such VM keeps a copy, while a VM created before the step keeps its own until it is
+// rebuilt or the files are removed by hand - Lima copies the template only when it creates the instance
 // (issue #800).
 //
 // This file reads dev/lima.yaml only: what a step does with the files it writes is limaaptstep_test.go's.
@@ -42,7 +44,8 @@ const (
 	// the symlink there is what pi's first name, fd, resolves to, and what humans type (issue #800).
 	fdLinkPath = "/usr/local/bin/fd"
 	// piAgentBinDir is where pi 1.7.0 keeps the binaries it downloaded itself, and which it checks before the PATH:
-	// a copy left there once wins over apt's for ever, on every VM that is not rebuilt (issue #800).
+	// a copy left there once wins over apt's for ever, until a step removes it - the template's user step does, at
+	// every boot of a VM created from it (issue #800).
 	piAgentBinDir = ".pi/agent/bin/"
 )
 
@@ -250,6 +253,7 @@ func TestRemoveCalls(t *testing.T) {
 		name      string
 		script    []string // the lines of a user-mode provision script
 		wantFiles []string // the files it removes under pi's agent directory, as ~/.pi/agent/bin/<name>
+		wantCalls int      // the number of `rm` calls the line holds, so a row whose files are none is no free pass
 		wantForce bool     // whether every call it finds carries -f
 		wantRec   bool     // whether every call it finds carries -r
 	}{
@@ -257,39 +261,46 @@ func TestRemoveCalls(t *testing.T) {
 			name:      "one-call-two-files",
 			script:    []string{`rm -f "${HOME}/.pi/agent/bin/fd" "${HOME}/.pi/agent/bin/rg"`},
 			wantFiles: []string{"~/.pi/agent/bin/fd", "~/.pi/agent/bin/rg"},
+			wantCalls: 1,
 			wantForce: true,
 		},
 		{
 			name:      "two-calls",
 			script:    []string{`rm -f $HOME/.pi/agent/bin/fd`, `rm -f ~/.pi/agent/bin/rg`},
 			wantFiles: []string{"~/.pi/agent/bin/fd", "~/.pi/agent/bin/rg"},
+			wantCalls: 2,
 			wantForce: true,
 		},
 		{
 			name:      "a-redirection-after-the-operands",
 			script:    []string{`rm -f ~/.pi/agent/bin/fd 2>/dev/null`},
 			wantFiles: []string{"~/.pi/agent/bin/fd"},
+			wantCalls: 1,
 			wantForce: true,
 		},
 		{
 			name:      "no-force",
 			script:    []string{`rm ~/.pi/agent/bin/fd`},
 			wantFiles: []string{"~/.pi/agent/bin/fd"},
+			wantCalls: 1,
 		},
 		{
 			name:      "a-recursive-call",
 			script:    []string{`rm -rf ~/.pi/agent/bin`},
+			wantCalls: 1,
 			wantForce: true,
 			wantRec:   true,
 		},
 		{
 			name:      "another-variable",
 			script:    []string{`rm -f "${PI_BIN}/fd"`},
+			wantCalls: 1,
 			wantForce: true,
 		},
 		{
 			name:      "a-glob",
 			script:    []string{`rm -f ${HOME}/.pi/agent/bin/*`},
+			wantCalls: 1,
 			wantForce: true,
 		},
 		{
@@ -308,6 +319,11 @@ func TestRemoveCalls(t *testing.T) {
 			}
 
 			calls := removeCalls(provisionScripts(t, template))
+
+			if len(calls) != tc.wantCalls {
+				t.Fatalf("removeCalls(%s) reads %d `rm` calls, want %d: the flags and files this test pins are read off the calls it finds, so one it misses is a row that passes without looking at what the line does (issue #800)",
+					strings.Join(tc.script, "; "), len(calls), tc.wantCalls)
+			}
 
 			var got []string
 
@@ -429,7 +445,7 @@ func TestLimaTemplateInstallsFdFromAPT(t *testing.T) {
 				found = append(found, "the provisioning runs no `ln -s` at all")
 			}
 
-			t.Fatalf("%s's provisioning never runs `ln -s %s %s`: Ubuntu's %s package installs its binary as %s and puts no fd on the PATH, so a pi that looks for fd alone - every later one, and 1.7.0 too, whose first candidate name is fd - finds none there and may download its own unpinned copy into ~/.pi/agent/bin/ (issue #800). The provisioning's symlinks are:\n  %s",
+			t.Fatalf("%s's provisioning never runs `ln -s %s %s`: Ubuntu's %s package installs its binary as %s and puts no fd on the PATH, so a pi that looks for a binary named fd alone - 1.7.0 is not one today, but fd is its first candidate name, and a later pi may drop fdfind - finds none there and may download its own unpinned copy into ~/.pi/agent/bin/ (issue #800). The provisioning's symlinks are:\n  %s",
 				limaTemplateRepoPath, fdPackageBinary, fdLinkPath, fdPackage, fdPackageBinary, strings.Join(found, "\n  "))
 		}
 
@@ -502,8 +518,10 @@ func TestPiAgentBinPath(t *testing.T) {
 
 // TestLimaTemplateRemovesPisDownloadedBinaries pins issue #800's second half in dev/lima.yaml: pi 1.7.0 checks
 // ~/.pi/agent/bin before the PATH, so a binary it once downloaded unpinned keeps shadowing apt's fd-find and
-// ripgrep on every VM that is not rebuilt - the template's later fd-find and the symlink change nothing for it. A
-// user-mode provisioning step force-removes both at every boot, which Lima runs again on each start.
+// ripgrep - the template's later fd-find and the symlink change nothing for it. A user-mode provisioning step
+// force-removes both, and Lima runs that step at every boot of a VM created from this template, so no such VM keeps
+// a copy. A VM created before the step keeps its own until it is rebuilt (make vm-delete vm-create) or the files are
+// removed by hand, because Lima copies the template into the instance only when it creates it.
 func TestLimaTemplateRemovesPisDownloadedBinaries(t *testing.T) {
 	t.Parallel()
 
@@ -543,7 +561,7 @@ func TestLimaTemplateRemovesPisDownloadedBinaries(t *testing.T) {
 			found = strings.Join(nearMisses, "\n  ")
 		}
 
-		t.Errorf("%s removes no %s in a user-mode provision step that runs `rm -f`: pi checks ~/.pi/agent/bin before the PATH, so a binary it once downloaded unpinned there keeps winning over apt's fd-find and ripgrep on every VM that is not rebuilt, however the package list changes (issue #800). The calls that come close are:\n  %s",
+		t.Errorf("%s removes no %s in a user-mode provision step that runs `rm -f`: pi checks ~/.pi/agent/bin before the PATH, so a binary it once downloaded unpinned there keeps winning over apt's fd-find and ripgrep at every later boot of a VM created from this template, however the package list changes (issue #800). The calls that come close are:\n  %s",
 			limaTemplateRepoPath, want, found)
 	}
 }

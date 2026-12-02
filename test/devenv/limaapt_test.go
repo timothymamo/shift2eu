@@ -600,10 +600,10 @@ func TestLimaProvisioningRunsAPTWithTimeoutsAndRetries(t *testing.T) {
 			t.Fatalf("%s never names %s, so there is no drop-in whose options this pins (issue #498)", limaTemplateRepoPath, aptTimeoutsDropin)
 		}
 
-		text := scripts[dropinStep].text()
+		statement := aptDropinStatement(scripts[dropinStep].text())
 
 		for _, name := range aptAcquireOptions {
-			match := aptAcquireOption(name).FindStringSubmatch(text)
+			match := aptAcquireOption(name).FindStringSubmatch(statement)
 			if match == nil {
 				t.Errorf("%s's drop-in %s names no Acquire::%s: apt then waits on a mirror that trickles or stops for ever, and provisioning hangs until Lima's probe times out (issue #498)",
 					limaTemplateRepoPath, aptTimeoutsDropin, name)
@@ -1056,8 +1056,8 @@ func TestLimaProvisioningRunsAPTWithinTheBootBudget(t *testing.T) {
 // security suite's, say - which then fails much later and somewhere else, in an install that has nothing to do with
 // the mirror. apt 3.2's `--error-on=any` makes the update exit 100 with apt's own E: lines, so a mirror that does not
 // answer fails the boot at the call that needed it, with the reason in /var/log/cloud-init-output.log. The flag is
-// worth nothing if the same line - or a `set +e` before it in that step - throws the status away again, which is the
-// other half of this test.
+// worth nothing if the step throws the update's status away again - a `||` of any kind, an `if`/`!`, a `set +e` on
+// the same line or before it, or no errexit at all - which is the other half of this test.
 func TestLimaProvisioningUpdateFailsOnAnyIndexError(t *testing.T) {
 	t.Parallel()
 
@@ -1076,20 +1076,19 @@ func TestLimaProvisioningUpdateFailsOnAnyIndexError(t *testing.T) {
 			continue
 		}
 
-		if swallow := aptSwallowsFailure.FindString(withoutComments(update.text)); swallow != "" {
-			t.Errorf("%s's `%s`, at %s, carries %s and then %q: apt's status is then success whatever the mirror did, so the W: lines of a failed index pass as a boot that worked and the VM comes up without that index anyway (issue #794)",
-				limaTemplateRepoPath, strings.Join(aptGetCall(update.text), " "), describePlace(scripts, update), aptUpdateErrorOnAny, swallow)
+		if discard := aptUpdateDiscardsFailure(update.text); discard != "" {
+			t.Errorf("%s's `%s`, at %s, carries %s and then %s: apt's status is then no part of the step's, so the W: lines of a failed index pass as a boot that worked and the VM comes up without that index anyway (issue #794)",
+				limaTemplateRepoPath, strings.Join(aptGetCall(update.text), " "), describePlace(scripts, update), aptUpdateErrorOnAny, discard)
 		}
 
-		for _, line := range scripts[update.step].script[:update.line] {
-			for _, words := range commandWords(line) {
-				if !liftsErrexit(words) {
-					continue
-				}
-
-				t.Errorf("%s's `apt-get update`, at %s, runs in a step whose earlier line runs `%s`: the shell then carries on past the update's failure whatever its status, so %s fails nothing and the VM comes up without an index the mirror did not serve (issue #794)",
-					limaTemplateRepoPath, describePlace(scripts, update), strings.Join(words, " "), aptUpdateErrorOnAny)
+		if on, change := errexitAt(scripts[update.step].script, update.line); !on {
+			reason := "no line of the step switches the shell's errexit on"
+			if change != nil {
+				reason = "its last `" + strings.Join(change, " ") + "` switches errexit off"
 			}
+
+			t.Errorf("%s's `apt-get update`, at %s, runs with errexit off in its step (%s): the shell then carries on past the update's failure whatever its status, so %s fails nothing and the VM comes up without an index the mirror did not serve (issue #794)",
+				limaTemplateRepoPath, describePlace(scripts, update), reason, aptUpdateErrorOnAny)
 		}
 	}
 }
@@ -1097,6 +1096,35 @@ func TestLimaProvisioningUpdateFailsOnAnyIndexError(t *testing.T) {
 // aptSwallowsFailure matches a `|| true` or `|| :` that turns the status of the command before it into success, which
 // is how a step keeps going after a call it does not want to fail the boot.
 var aptSwallowsFailure = regexp.MustCompile(`\|\|[ \t]*(?:true|:)(?:[ \t]*(?:$|[;&|)]))`)
+
+// aptUpdateDiscardsFailure returns what on an `apt-get update` line makes the update's status no part of the step's -
+// so that `--error-on=any` fails nothing - and the empty string for a line whose failure the step takes. Beyond the
+// `|| true` and `|| :` that aptSwallowsFailure reads, it names the other spellings that throw the status away: a `||`
+// of any kind (`|| /bin/true`, `|| exit 0`, `|| report`), an `if` or a `!` that turns the update into a condition, and
+// a `set +e` on the update's own line (issue #794).
+func aptUpdateDiscardsFailure(text string) string {
+	code := strings.TrimSpace(withoutComments(text))
+
+	if swallow := aptSwallowsFailure.FindString(code); swallow != "" {
+		return "`" + swallow + "`"
+	}
+
+	if at := strings.Index(code, "||"); at >= 0 {
+		return "`" + strings.TrimSpace(code[at:]) + "`"
+	}
+
+	if words := strings.Fields(code); len(words) > 0 && (words[0] == "if" || strings.HasPrefix(words[0], "!")) {
+		return "`" + words[0] + "`"
+	}
+
+	for _, words := range commandWords(code) {
+		if liftsErrexit(words) {
+			return "`" + strings.Join(words, " ") + "`"
+		}
+	}
+
+	return ""
+}
 
 // liftsErrexit says whether a simple command switches the shell's fail-fast off, which makes the status of every
 // later command irrelevant to the step: `set +e`, or its long spelling `set +o errexit`.
@@ -1112,22 +1140,69 @@ func liftsErrexit(words []string) bool {
 	return len(words) > 2 && words[1] == "+o" && slices.Contains(words[2:], "errexit")
 }
 
-// TestAPTSwallowsFailure pins the two readers the update's check uses, so a `|| true` or a `set +e` that makes the
-// `--error-on=any` of issue #794 pointless is seen, and a line that does neither is not reported.
+// setsErrexit says whether a simple command switches the shell's fail-fast on: a `set` with -e in its flags (`-e`,
+// `-eu`, `-eux`), or its long spelling `set -o errexit`. It is the other half of liftsErrexit, so a step that lifts
+// errexit and raises it again reads as the state its last `set` leaves (issue #794).
+func setsErrexit(words []string) bool {
+	if len(words) < 2 || words[0] != "set" {
+		return false
+	}
+
+	for _, word := range words[1:] {
+		if strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") && strings.Contains(strings.TrimPrefix(word, "-"), "e") {
+			return true
+		}
+	}
+
+	return slices.Contains(words[1:], "-o") && slices.Contains(words[1:], "errexit")
+}
+
+// errexitAt returns whether the shell's fail-fast is on when a step reaches the line at index line of its script, and
+// the `set` command of an earlier line that left it that way, or nil when no earlier line touches it. The last switch
+// before the line is the one that counts: a step that lifts errexit and raises it again still fails the line. A line
+// at or after the one under test never counts, as the shell reaches it later (issue #794).
+func errexitAt(script []string, line int) (on bool, change []string) {
+	for _, text := range script[:line] {
+		for _, words := range commandWords(text) {
+			switch {
+			case liftsErrexit(words):
+				on, change = false, words
+			case setsErrexit(words):
+				on, change = true, words
+			}
+		}
+	}
+
+	return on, change
+}
+
+// TestAPTSwallowsFailure pins the two readers the update's check uses, so a `|| true`, a `|| exit 0`, an `if` or a
+// `set +e` that makes the `--error-on=any` of issue #794 pointless is seen, and a line that does none of them is not
+// reported: the `|| true` pattern alone, and the whole line's spellings on top of it (issue #794).
 func TestAPTSwallowsFailure(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name string
-		line string
-		want bool
+		name        string
+		line        string
+		want        bool // whether aptSwallowsFailure reads the `|| true`/`|| :` of the line
+		wantDiscard bool // whether aptUpdateDiscardsFailure reports the line, which catches every spelling
 	}{
 		{name: "a-bare-update", line: "apt-get update --error-on=any"},
-		{name: "an-or-true", line: "apt-get update --error-on=any || true", want: true},
-		{name: "an-or-colon", line: "apt-get update --error-on=any || :", want: true},
-		{name: "an-or-true-before-another-command", line: "apt-get update --error-on=any || true; echo done", want: true},
-		{name: "an-or-and", line: "apt-get update --error-on=any || false"},
-		{name: "a-word-that-only-starts-with-true", line: "apt-get update --error-on=any || truecall"},
+		{name: "an-or-true", line: "apt-get update --error-on=any || true", want: true, wantDiscard: true},
+		{name: "an-or-colon", line: "apt-get update --error-on=any || :", want: true, wantDiscard: true},
+		{name: "an-or-true-before-another-command", line: "apt-get update --error-on=any || true; echo done", want: true, wantDiscard: true},
+		{name: "an-or-false", line: "apt-get update --error-on=any || false", wantDiscard: true},
+		{name: "a-word-that-only-starts-with-true", line: "apt-get update --error-on=any || truecall", wantDiscard: true},
+		{name: "an-or-an-absolute-true", line: "apt-get update --error-on=any || /bin/true", wantDiscard: true},
+		{name: "an-or-exit-zero", line: "apt-get update --error-on=any || exit 0", wantDiscard: true},
+		{name: "a-set-plus-e-on-the-same-line", line: "set +e; apt-get update --error-on=any", wantDiscard: true},
+		{name: "a-set-plus-o-errexit-on-the-same-line", line: "set +o errexit; apt-get update --error-on=any", wantDiscard: true},
+		{name: "a-negation", line: "! apt-get update --error-on=any", wantDiscard: true},
+		{name: "an-if-with-a-negation", line: "if ! apt-get update --error-on=any; then exit 0; fi", wantDiscard: true},
+		{name: "an-if", line: "if apt-get update --error-on=any; then echo ok; fi", wantDiscard: true},
+		{name: "a-command-after-it", line: "apt-get update --error-on=any; echo done"},
+		{name: "an-and-list", line: "apt-get update --error-on=any && echo ok"},
 	}
 
 	for _, tc := range cases {
@@ -1137,24 +1212,33 @@ func TestAPTSwallowsFailure(t *testing.T) {
 			if got := aptSwallowsFailure.MatchString(tc.line); got != tc.want {
 				t.Errorf("aptSwallowsFailure matches %q: %t, want %t: the check on `apt-get update --error-on=any` reads the line with this rule (issue #794)", tc.line, got, tc.want)
 			}
+
+			if got := aptUpdateDiscardsFailure(tc.line); (got != "") != tc.wantDiscard {
+				t.Errorf("aptUpdateDiscardsFailure(%q) = %q, want it to report the line: %t: the check on `apt-get update --error-on=any` must see every spelling that throws the update's status away, not only the `|| true` of aptSwallowsFailure (issue #794)",
+					tc.line, got, tc.wantDiscard)
+			}
 		})
 	}
 }
 
-// TestLiftsErrexit pins what the update's check takes for a `set +e` before it: the two spellings that switch the
-// shell's fail-fast off, and none of the ones that switch it on (issue #794).
+// TestLiftsErrexit pins what the update's check takes for a `set` line: the two spellings that switch the shell's
+// fail-fast off, the ones that switch it on, and none of the lines that do neither (issue #794).
 func TestLiftsErrexit(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
 		name  string
 		words []string
-		want  bool
+		want  bool // whether the line lifts errexit
+		sets  bool // whether the line raises it
 	}{
 		{name: "set-plus-e", words: []string{"set", "+e"}, want: true},
 		{name: "set-plus-o-errexit", words: []string{"set", "+o", "errexit"}, want: true},
-		{name: "the-scripts-own-set", words: []string{"set", "-eux", "-o", "pipefail"}},
-		{name: "set-minus-e", words: []string{"set", "-e"}},
+		{name: "the-scripts-own-set", words: []string{"set", "-eux", "-o", "pipefail"}, sets: true},
+		{name: "set-minus-e", words: []string{"set", "-e"}, sets: true},
+		{name: "set-minus-u-only", words: []string{"set", "-u"}},
+		{name: "set-minus-o-errexit", words: []string{"set", "-o", "errexit"}, sets: true},
+		{name: "set-minus-o-pipefail", words: []string{"set", "-o", "pipefail"}},
 		{name: "set-alone", words: []string{"set"}},
 		{name: "another-command", words: []string{"apt-get", "update", "--error-on=any"}},
 		{name: "no-command", words: nil},
@@ -1166,6 +1250,45 @@ func TestLiftsErrexit(t *testing.T) {
 
 			if got := liftsErrexit(tc.words); got != tc.want {
 				t.Errorf("liftsErrexit(%q) = %t, want %t: the check on a step that runs `apt-get update` reads its earlier lines with this rule (issue #794)", tc.words, got, tc.want)
+			}
+
+			if got := setsErrexit(tc.words); got != tc.sets {
+				t.Errorf("setsErrexit(%q) = %t, want %t: a step whose errexit is off at the update fails nothing, so the check that it is on reads the step's `set` lines with this rule (issue #794)", tc.words, got, tc.sets)
+			}
+		})
+	}
+}
+
+// TestErrexitAt pins the state the update's check reads for the shell's fail-fast at the update's line: the template's
+// `set -eux -o pipefail` leaves it on, a step that never sets it has it off, and a `set +e` after the `set -e` switches
+// it off again - a `set -e` after the update no longer counts (issue #794).
+func TestErrexitAt(t *testing.T) {
+	t.Parallel()
+
+	update := "apt-get update --error-on=any"
+
+	cases := []struct {
+		name    string
+		script  []string // the step's lines, the update's last
+		want    bool     // whether errexit is on when the shell reaches the update
+		wantSet string   // the set command that left it so, space-separated, empty when no line touches it
+	}{
+		{name: "the-templates-set", script: []string{"set -eux -o pipefail", update}, want: true, wantSet: "set -eux -o pipefail"},
+		{name: "the-long-spelling", script: []string{"set -o errexit", update}, want: true, wantSet: "set -o errexit"},
+		{name: "no-set-at-all", script: []string{"export DEBIAN_FRONTEND=noninteractive", update}},
+		{name: "a-lift-before-the-update", script: []string{"set -e", "set +e", update}, wantSet: "set +e"},
+		{name: "a-lift-then-a-raise", script: []string{"set +e", "set -e", update}, want: true, wantSet: "set -e"},
+		{name: "a-set-after-the-update-does-not-count", script: []string{update, "set -e"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			on, change := errexitAt(tc.script, len(tc.script)-1)
+			if got := strings.Join(change, " "); on != tc.want || got != tc.wantSet {
+				t.Errorf("errexitAt(%q, %d) = %t, %q, want %t, %q: the check on `apt-get update --error-on=any` requires errexit on at the update's line, so a step that never sets it - or lifts it before the update - is what this rule must report (issue #794)",
+					tc.script, len(tc.script)-1, on, got, tc.want, tc.wantSet)
 			}
 		})
 	}
