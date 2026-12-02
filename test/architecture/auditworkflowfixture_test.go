@@ -1,0 +1,93 @@
+package architecture_test
+
+import (
+	"strings"
+	"testing"
+)
+
+// auditWorkflowFixture is the check package's accepted shape, the document every case of its
+// TestAuditWorkflow mutates: it stands in for .github/workflows/scheduled-security-audit.yml, and the checks
+// that pin the model job's two model-free steps hold the shape this file carries.
+const auditWorkflowFixture = "test/architecture/internal/check/testdata/auditworkflow/valid.yml"
+
+// auditModelFreeStepHeads are the model job's two model-free steps that issue #836's checks pin line by
+// line: the record step, which digests the upload action's tree before the model session, and the verify
+// step, which compares the tree with what the record step installed and runs directly before the upload.
+// Their heads are the step's own "      - name:" line in both documents.
+var auditModelFreeStepHeads = []string{
+	"      - name: Record the upload action's digests",
+	"      - name: Verify the upload action's digests",
+}
+
+// TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps holds the check package's accepted shape to
+// the workflow it stands in for (issue #836): the checks that pin the record and the verify step read that
+// fixture, so a step the fixture keeps as the workflow drops it - or the reverse - pins a shape the shipped
+// workflow no longer has, and the check passes a workflow it should refuse. The two steps are compared line
+// by line, comments aside, since a comment names no command; the first line they differ at is named with the
+// step it is in.
+func TestScheduledSecurityAuditWorkflowFixtureHoldsThePinnedSteps(t *testing.T) {
+	t.Parallel()
+
+	shipped := string(readRepositoryFile(t, auditWorkflow))
+	fixture := string(readRepositoryFile(t, auditWorkflowFixture))
+
+	for _, head := range auditModelFreeStepHeads {
+		name := strings.TrimPrefix(head, "      - name: ")
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			want := auditStepCode(t, shipped, auditWorkflow, head)
+			got := auditStepCode(t, fixture, auditWorkflowFixture, head)
+
+			line, wantLine, gotLine := auditFirstDifference(want, got)
+			if line < 0 {
+				return
+			}
+
+			t.Fatalf("%s's %q step and %s's differ at line %d of the step: the workflow has %q, the fixture %q: "+
+				"the fixture is the accepted shape every case of the check package's TestAuditWorkflow mutates, so "+
+				"the checks that pin this step read the shape the workflow ships (issue #836)",
+				auditWorkflow, name, auditWorkflowFixture, line+1, wantLine, gotLine)
+		})
+	}
+}
+
+// auditStepCode returns the lines of the step whose head is head in document, comments aside: a comment
+// line, whose first non-blank character is #, names no command, so a comment the fixture or the workflow
+// carries alone is no drift between them.
+func auditStepCode(t *testing.T, document, name, head string) []string {
+	t.Helper()
+
+	lines := strings.Split(document, "\n")
+
+	start := auditStepStart(lines, head)
+	if start < 0 {
+		t.Fatalf("%s holds no step whose line is %q, want the step the checks pin (issue #836)", name, head)
+	}
+
+	return auditCodeLines(lines[start:auditStepEnd(lines, start)])
+}
+
+// auditFirstDifference returns the index of the first line want and got differ at, with both lines, or -1
+// and two empty lines when they hold the same lines: a line one side alone carries is the other side's empty
+// line, so a step that lost its last line is reported rather than passed.
+func auditFirstDifference(want, got []string) (int, string, string) {
+	for i := 0; i < len(want) || i < len(got); i++ {
+		var wantLine, gotLine string
+
+		if i < len(want) {
+			wantLine = want[i]
+		}
+
+		if i < len(got) {
+			gotLine = got[i]
+		}
+
+		if wantLine != gotLine {
+			return i, wantLine, gotLine
+		}
+	}
+
+	return -1, "", ""
+}

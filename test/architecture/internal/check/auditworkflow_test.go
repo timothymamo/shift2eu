@@ -5401,6 +5401,13 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 // session could have written (issue #836).
 const auditModelVerifyListFile = "          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list.verify\"\n"
 
+// auditModelVerifyListFileLiteral is the same list written to the literal path $RUNNER_TEMP holds on
+// GitHub-hosted runners, /home/runner/work/_temp: the two-line form the verify step carried before issue
+// #836, guessing which directory the runner's temp is from what the step's own shell prints. The session
+// could have written the file in either form, so the step's refusal of a file of its own must not depend on
+// the variable's spelling (issue #836).
+const auditModelVerifyListFileLiteral = "          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort > \"/home/runner/work/_temp/actions.list.verify\"\n"
+
 // auditModelUploadTail is the last lines of the model job's upload step, its inputs: a step pasted after
 // them is a step after the upload, which is the job's last (issue #813, item 10).
 const auditModelUploadTail = "          name: model-result\n          path: ${{ runner.temp }}/model-result.age\n          retention-days: 1\n          if-no-files-found: error\n"
@@ -5848,6 +5855,79 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 				"/usr/bin/cmp -s - /srv/audit/actions.list, so nothing compares the tree the session left with the "+
 				"one the record step installed")
 	})
+
+	// The refusal of a file of the step's own covers the literal path too: on GitHub-hosted runners
+	// $RUNNER_TEMP is /home/runner/work/_temp, and a step that writes the list there writes a file the
+	// session could have written just the same, so a refusal that reads the variable's spelling alone is
+	// one a step escapes by spelling the path out (issue #836).
+	t.Run("a verify step that writes its tree's list to the literal $RUNNER_TEMP path is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelListCompareBranch,
+			auditModelVerifyListFileLiteral+auditModelListCompareBranch))
+
+		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
+			[]string{"_temp", "RUNNER_TEMP"},
+			"the verify step that writes the tree's list to /home/runner/work/_temp/actions.list.verify, the "+
+				"literal path $RUNNER_TEMP holds on GitHub-hosted runners, and compares that file, where the model "+
+				"session could have written it")
+	})
+
+	// Neither step turns a shell option off: the verify step's tree listed through one pipe fails a tree it
+	// cannot read under pipefail alone, and the record step's ERR trap runs under set -e alone, so a set +
+	// line restores exactly the silent pass each step's shape was pinned to close (issue #836).
+	for _, tc := range []struct {
+		name string
+		doc  string
+	}{
+		{
+			name: "a verify step that turns pipefail off with set +o pipefail",
+			doc: verifyStep(mutate(t, auditModelVerifyBlock, "          set -euo pipefail\n",
+				"          set -euo pipefail\n          set +o pipefail\n")),
+		},
+		{
+			name: "a record step that turns set -e off with set +e",
+			doc: recordStep(mutate(t, auditModelRecordBlock, "          set -euo pipefail\n",
+				"          set -euo pipefail\n          set +e\n")),
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)), []string{"set +"},
+				"the step whose script turns a shell option off after set -euo pipefail, so that a search it "+
+					"cannot read passes as no change at all")
+		})
+	}
+
+	// Nothing may reassign libnode after the search both steps run for node's third global folder: the
+	// node_modules refusal's last clause reads the search's result, and a step that reassigns the variable -
+	// to the empty string, on the line after the pair the search closes - refuses no lib/node directory, the
+	// fail-open the search itself was pinned to close (issue #836).
+	for _, tc := range []struct {
+		name string
+		doc  string
+	}{
+		{
+			name: "a record step that reassigns libnode after its search",
+			doc: recordStep(mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
+				auditModelRecordLibNode+"          libnode=\"\"\n")),
+		},
+		{
+			name: "a verify step that reassigns libnode after its search",
+			doc: verifyStep(mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
+				auditModelVerifyLibNode+"          libnode=\"\"\n")),
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)), []string{"libnode"},
+				"the step that reassigns libnode after the search of node's third global folder, so the "+
+					"node_modules refusal's last clause reads no result and a lib/node directory the session planted "+
+					"passes")
+		})
+	}
 
 	// The model job's timeouts, the checks job's rule: the steps' own timeout-minutes, and the 5 minutes of
 	// set-up and post steps, stay within the job's (issue #836, ADR 0040).
