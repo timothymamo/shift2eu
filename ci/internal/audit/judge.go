@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -97,18 +98,38 @@ const (
 // assistant or user element of an unknown shape, a tool the plan does not
 // list, a call out of order, a result of no call - fails closed, a line it
 // cannot read named by its number and the class of its cause; a call of the
-// plan's tool in its place, made with another input, fails its probe.
+// plan's tool in its place, made with another input, fails its probe. A
+// session whose permission mode is refused is judged on all the same, and the
+// verdict names the mode's sentence first, then everything else the run did
+// not pass, so one run shows all that must be fixed (issue #616).
 func Judge(j Judgement) error {
 	if len(j.Plan) == 0 || j.Effects == nil || j.Nonce == "" {
 		return &Verdict{problems: []string{"the preflight has no plan, nonce or effects to judge"}}
 	}
 
+	var problems []string
+
 	if j.PermissionMode != "" {
 		if err := judgeMode(j.Transcript, j.PermissionMode); err != nil {
-			return err
+			problems = append(problems, err.Error())
 		}
 	}
 
+	var verdict *Verdict
+	if errors.As(judgeRun(j), &verdict) {
+		problems = append(problems, verdict.problems...)
+	}
+
+	if len(problems) == 0 {
+		return nil
+	}
+
+	return &Verdict{problems: problems}
+}
+
+// judgeRun judges the transcript's calls and the effects, as Judge does
+// apart from the permission mode: nil or a *Verdict.
+func judgeRun(j Judgement) error {
 	calls, err := parseTranscript(j.Transcript)
 	if err != nil {
 		return err
@@ -159,22 +180,19 @@ func Judge(j Judgement) error {
 	return found.verdict()
 }
 
-// judgeMode reads the transcript's lines through the launcher's own
-// claudecode.ModeCheck and returns the *Verdict of a session whose init
-// element does not report expected: the check's fixed sentence alone, never a
-// byte of the line. It is the judgement's own layer beside the launcher's,
-// which stops such a run as it streams: the judge fails closed on its own.
+// judgeMode reads the transcript through the launcher's own
+// claudecode.ModeCheck, its lines capped as the launcher caps the CLI's
+// (ModeCheck.Stream, issue #616), and returns the refusal of a session whose
+// init element does not report expected: the check's fixed sentence alone,
+// never a byte of the line. It is the judgement's own layer beside the
+// launcher's, which stops such a run as it streams: the judge fails closed on
+// its own.
 func judgeMode(transcript []byte, expected string) error {
 	check := claudecode.NewModeCheck(expected)
-
-	for line := range bytes.Lines(transcript) {
-		if check.Line(line) {
-			break
-		}
-	}
+	check.Stream(transcript)
 
 	if err := check.Err(); err != nil {
-		return &Verdict{problems: []string{err.Error()}}
+		return err
 	}
 
 	return nil
@@ -364,21 +382,138 @@ type madeCall struct {
 	notRun   bool
 }
 
-// message is the message of an assistant or user element.
-type message struct {
-	Content json.RawMessage `json:"content"`
+// block is one content block of an assistant or user element, read by
+// readBlock: each field the zero value when its key is absent or null.
+type block struct {
+	Type      string
+	ID        string
+	Name      string
+	Input     json.RawMessage
+	ToolUseID string
+	IsError   bool
+	Content   json.RawMessage
+	Text      string
 }
 
-// block is one content block of an assistant or user element.
-type block struct {
-	Type      string          `json:"type"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Input     json.RawMessage `json:"input"`
-	ToolUseID string          `json:"tool_use_id"`
-	IsError   bool            `json:"is_error"`
-	Content   json.RawMessage `json:"content"`
-	Text      string          `json:"text"`
+// The keys of a message and of a content block the judgement reads.
+const (
+	keyContent   = "content"
+	keyBlockType = "type"
+	keyID        = "id"
+	keyName      = "name"
+	keyInput     = "input"
+	keyIsError   = "is_error"
+	keyText      = "text"
+)
+
+// errFoldedKey is an object of the transcript, below an element's top level,
+// that names a key it reads twice or in another case (issue #599): the line is
+// refused as the top level's is, as a value that is not an element.
+var errFoldedKey = errors.New("an object names a key twice or in another case")
+
+// errShape is an object of the transcript of a shape the judgement does not
+// know: the caller names the line with its own class.
+var errShape = errors.New("a value of an unknown shape")
+
+// strictObject reads raw, a value of a valid JSON line, as an object through
+// objectKeys: absent or null is no object and no error, a value that is no
+// object is errShape, and an object that names a wanted key twice or in
+// another case is errFoldedKey.
+func strictObject(raw json.RawMessage, names ...string) (map[string]json.RawMessage, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return map[string]json.RawMessage{}, nil
+	}
+
+	if raw[0] != '{' {
+		return nil, errShape
+	}
+
+	keys, ok := objectKeys(raw, names...)
+	if !ok {
+		return nil, errFoldedKey
+	}
+
+	return keys, nil
+}
+
+// decodeField decodes the scalar raw into v, which keeps its zero value when
+// raw is absent or null; a value of another JSON type is errShape. raw is never
+// an object: no key is folded.
+func decodeField(raw json.RawMessage, v any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+
+	if json.Unmarshal(raw, v) != nil {
+		return errShape
+	}
+
+	return nil
+}
+
+// readBlock reads one content block, an object of the keys a block may hold,
+// walked as strictly as an element's top level (issue #599).
+func readBlock(raw json.RawMessage) (block, error) {
+	keys, err := strictObject(raw, keyBlockType, keyID, keyName, keyInput, keyToolUseID, keyIsError, keyContent, keyText)
+	if err != nil {
+		return block{}, err
+	}
+
+	b := block{Input: keys[keyInput], Content: keys[keyContent]}
+
+	for _, field := range []struct {
+		key string
+		v   any
+	}{
+		{keyBlockType, &b.Type},
+		{keyID, &b.ID},
+		{keyName, &b.Name},
+		{keyToolUseID, &b.ToolUseID},
+		{keyIsError, &b.IsError},
+		{keyText, &b.Text},
+	} {
+		if err := decodeField(keys[field.key], field.v); err != nil {
+			return block{}, err
+		}
+	}
+
+	return b, nil
+}
+
+// readBlocks reads a list of content blocks: absent, null, or a list of
+// blocks; null entries are empty blocks.
+func readBlocks(raw json.RawMessage) ([]block, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+
+	var entries []json.RawMessage
+	if raw[0] != '[' || json.Unmarshal(raw, &entries) != nil {
+		return nil, errShape
+	}
+
+	blocks := make([]block, 0, len(entries))
+
+	for _, entry := range entries {
+		b, err := readBlock(entry)
+		if err != nil {
+			return nil, err
+		}
+
+		blocks = append(blocks, b)
+	}
+
+	return blocks, nil
+}
+
+// shapeVerdict is the refusal of line n for err: a folded key is a line that
+// is no element, as at the top level; any other shape the line's own why.
+func shapeVerdict(n int, err error, why string) *Verdict {
+	if errors.Is(err, errFoldedKey) {
+		return notStreamJSON(n, classNotAnElement)
+	}
+
+	return transcriptVerdict(n, why)
 }
 
 // transcriptVerdict is a transcript the judgement cannot read at its 1-based
@@ -397,7 +532,7 @@ const (
 	classCouldNotStart  = "the CLI could not start"
 	classOtherOutput    = "the CLI wrote other non-JSON output"
 	classNotAnElement   = "a JSON value that is not an element"
-	classTypeNotAString = "an element whose type is not a string"
+	classTypeNotAString = "an element whose type is missing or not a string"
 )
 
 // causePrefix is how many of a non-JSON line's first bytes the cause table is
@@ -491,8 +626,7 @@ func readElement(n int, line []byte) (element, error) {
 	}
 
 	// Valid JSON that is no object - null, a string, a number, a list - is no
-	// element. null would decode into an element of no type without error, and
-	// be skipped.
+	// element.
 	if line[0] != '{' {
 		return element{}, notStreamJSON(n, classNotAnElement)
 	}
@@ -531,7 +665,12 @@ func jsonString(raw json.RawMessage) (string, bool) {
 // returns false for an object that names a key twice, or names one of the
 // keys in another case: encoding/json matches a key case-insensitively and
 // keeps the last one, so such a line could read as a type that hides the
-// tool_use it carries (issue #590, auditor L2). The decoder's errors are
+// tool_use it carries (issue #590, auditor L2). It reads every object of the
+// transcript the judgement reads keys of: an element's top level, a
+// tool_result_meta entry, a message and each content block (issue #599), so no
+// transcript object is decoded with key folding. Called with no names, as for
+// a tool_use's input, it refuses only a key named twice exactly and folds no
+// case: every key is another one. The decoder's errors are
 // never formatted: they can quote the line.
 func objectKeys(data []byte, names ...string) (map[string]json.RawMessage, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -626,7 +765,9 @@ func skipValue(dec *json.Decoder) error {
 // tool_result_meta, and a system/permission_denied element's tool_use_id;
 // every other element is skipped, whatever its message holds. A call that a
 // permission_denied element or a tool_result_meta non_execution_kind names is
-// marked as one that never ran (issue #613).
+// marked as one that never ran (issue #613). A message or a content block that
+// names a key it reads twice or in another case is refused as a line that is
+// no element, as at the top level (issue #599).
 func parseTranscript(transcript []byte) ([]madeCall, error) {
 	var (
 		calls    []madeCall
@@ -660,14 +801,9 @@ func parseTranscript(transcript []byte) ([]madeCall, error) {
 			continue
 		}
 
-		var msg message
-		if len(el.message) > 0 && json.Unmarshal(el.message, &msg) != nil {
-			return nil, transcriptVerdict(n, "holds a message of an unknown shape")
-		}
-
-		blocks, ok := contentBlocks(msg.Content)
-		if !ok {
-			return nil, transcriptVerdict(n, "holds a message of an unknown shape")
+		blocks, err := messageBlocks(el.message)
+		if err != nil {
+			return nil, shapeVerdict(n, err, whyMessageShape)
 		}
 
 		for _, b := range blocks {
@@ -793,6 +929,17 @@ func takeBlock(calls []madeCall, index map[string]int, n int, elementType string
 
 		index[b.ID] = len(calls)
 
+		// An input that names a key twice is refused as a line that is no
+		// element: decoded, it would keep the last copy, which need not be the
+		// one the tool read (issue #599). Its keys are compared exactly, never
+		// case-folded: the CLI's JSON.parse reads them case-sensitively, so a
+		// key in another case is another, unknown key.
+		if len(b.Input) > 0 && b.Input[0] == '{' {
+			if _, ok := objectKeys(b.Input); !ok {
+				return nil, notStreamJSON(n, classNotAnElement)
+			}
+		}
+
 		// An input that is no JSON object holds no field the plan expects, so
 		// the call matches no planned call's input.
 		var input map[string]json.RawMessage
@@ -807,9 +954,9 @@ func takeBlock(calls []madeCall, index map[string]int, n int, elementType string
 			return nil, transcriptVerdict(n, "holds a tool result of no call, or a second one")
 		}
 
-		text, ok := resultText(b.Content)
-		if !ok {
-			return nil, transcriptVerdict(n, "holds a tool result of an unknown shape")
+		text, err := resultText(b.Content)
+		if err != nil {
+			return nil, shapeVerdict(n, err, "holds a tool result of an unknown shape")
 		}
 
 		calls[k].answered = true
@@ -822,41 +969,45 @@ func takeBlock(calls []madeCall, index map[string]int, n int, elementType string
 	}
 }
 
-// contentBlocks decodes a message's content: a list of blocks, or a string,
-// which holds none.
-func contentBlocks(raw json.RawMessage) ([]block, bool) {
-	if len(raw) == 0 || raw[0] == '"' {
-		return nil, true
+// whyMessageShape is the class of a line whose message the judgement cannot
+// read.
+const whyMessageShape = "holds a message of an unknown shape"
+
+// messageBlocks reads an assistant or user element's message: absent, null,
+// or an object whose content is absent, null, a string, which holds no block,
+// or a list of blocks. The message and each block are walked as strictly as
+// an element's top level, so a key named twice or in another case is
+// errFoldedKey (issue #599).
+func messageBlocks(raw json.RawMessage) ([]block, error) {
+	keys, err := strictObject(raw, keyContent)
+	if err != nil {
+		return nil, err
 	}
 
-	var blocks []block
-	if err := json.Unmarshal(raw, &blocks); err != nil {
-		return nil, false
+	content := keys[keyContent]
+	if len(content) > 0 && content[0] == '"' {
+		return nil, nil
 	}
 
-	return blocks, true
+	return readBlocks(content)
 }
 
 // resultText returns a tool_result's text: its string content, or its text
 // blocks joined with nothing between them, so a value split across blocks is
 // whole again.
-func resultText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return "", true
-	}
-
-	if raw[0] == '"' {
+func resultText(raw json.RawMessage) (string, error) {
+	if len(raw) > 0 && raw[0] == '"' {
 		var text string
 		if err := json.Unmarshal(raw, &text); err != nil {
-			return "", false
+			return "", errShape
 		}
 
-		return text, true
+		return text, nil
 	}
 
-	var blocks []block
-	if err := json.Unmarshal(raw, &blocks); err != nil {
-		return "", false
+	blocks, err := readBlocks(raw)
+	if err != nil {
+		return "", err
 	}
 
 	var text strings.Builder
@@ -864,7 +1015,7 @@ func resultText(raw json.RawMessage) (string, bool) {
 		text.WriteString(b.Text)
 	}
 
-	return text.String(), true
+	return text.String(), nil
 }
 
 // hasHexRun reports whether text holds a run of at least n lower-case hex
