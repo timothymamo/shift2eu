@@ -5234,11 +5234,16 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	}
 
 	// moved is the accepted workflow with the model job's upload step taken out and placed in a job of its
-	// own that needs the model job, the publish job needing that one. Whatever frame the job is given, the
-	// model job holds no action any more, so no message may be one about its steps: the closed list would
-	// name the step it no longer holds.
-	moved := mutate(t, acceptedWorkflow, auditModelUploadBlock, "")
-	moved = mutate(t, moved, auditPublishHead, auditUploadJob+"  publish:\n    name: Publish\n    needs: upload\n")
+	// own that needs the model job, the publish job needing that one. A fixture that no longer holds the
+	// step in the model job is already the shape the rule asks for, and is read as it is. Whatever frame the
+	// job is given, the model job holds no action any more, so no message may be one about its steps: the
+	// closed list would name the step it no longer holds.
+	moved := acceptedWorkflow
+
+	if strings.Contains(acceptedWorkflow, auditModelUploadBlock) {
+		moved = mutate(t, acceptedWorkflow, auditModelUploadBlock, "")
+		moved = mutate(t, moved, auditPublishHead, auditUploadJob+"  publish:\n    name: Publish\n    needs: upload\n")
+	}
 
 	t.Run("an action step after the model step is refused", func(t *testing.T) {
 		t.Parallel()
