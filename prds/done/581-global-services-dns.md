@@ -611,8 +611,9 @@ also wait on its answer)
    with plain records would serve them `direct` and hide that failover stops working. OVHcloud documents
    no such answers in a generally available product (milestone 5 confirmed: its Global Load Balancer
    is in alpha), Scaleway's dynamic records (weight, Geo IP, health check, views) route answers
-   (milestone 6). *Recommendation:* add `dns-routing`, "the zone answers depend on the client's location, on weights or on the health of
-   the endpoints", derived from a count of routed record sets per zone, with no record data written.
+   (milestone 6). *Recommendation:* add `dns-routing`, "the zone answers depend on the client's
+   location, on weights or on the health of the endpoints", derived from a count of routed record
+   sets per zone, with no record data written.
    The cost is one more call per zone and a record-set permission (`route53:ListResourceRecordSets`,
    and `dns.resourceRecordSets.list` in `roles/dns.reader`), which lets its holder read every record:
    the guide marks it optional, for `dns-routing` only; the alternative is no capability and a guide

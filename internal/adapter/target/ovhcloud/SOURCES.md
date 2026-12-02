@@ -138,8 +138,9 @@ records where each fact comes from, so the snapshot can be checked and refreshed
 - **One global offering added on 2026-12-02 for PRD #581 milestone 5.** *DNS zone*, for the category
   `network.dns`, from four documentation pages (the Global Load Balancer routing-policies page for
   `dns-routing` only) and the Anycast DNS product page, each fetched live that day with an anonymous
-  client, which every one answered in full (its section below), so no page had to be saved by hand. It is global (no region of its own), carries no price, and changed no other
-  offering, capability, region or price; no price was read, so `retrievedOn` stays 2026-12-01.
+  client, which every one answered in full (its section below), so no page had to be saved by hand.
+  It is global (no region of its own), carries no price, and changed no other offering, capability,
+  region or price; no price was read, so `retrievedOn` stays 2026-12-01.
 
 ## Prices
 
@@ -1063,8 +1064,8 @@ over 1.3 MiB of HTML), as data from a scratch directory outside the repository a
   its geographical proximity to the request", and "Their request would also be redirected to the
   nearest secondary server, if the DNS server became unavailable". Every server holds the same
   duplicated records ("duplicates your DNS records across the OVHcloud global network"), so the answer
-  is the same wherever the query lands: that is availability of the name servers, not a routed answer. A source zone that lists `dns-routing` is
-  `partial` on OVHcloud, missing it.
+  is the same wherever the query lands: that is availability of the name servers, not a routed
+  answer. A source zone that lists `dns-routing` is `partial` on OVHcloud, missing it.
 - **Not priced:** no plan, storage price or fixed fee. The pages read give no price for the standalone
   zone itself (the create page's order summary "shows the content and total of your order", with no
   amount), and the Anycast option's €1.09 a year is an option, not recorded. `network.dns` is never
