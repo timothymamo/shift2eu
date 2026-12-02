@@ -1366,10 +1366,13 @@ func TestCategoryBestOfferingAndFit(t *testing.T) {
 			want:         bestFit{Name: "DNS zone", Fit: mapping.Direct},
 		},
 		{
-			// No OVHcloud page offers geolocation, weighted or failover
-			// answers (its Anycast option only routes queries to the nearest
-			// name server, which answers the same records), so the offering
-			// claims no dns-routing and a routed zone is partial.
+			// The one OVHcloud product that routes answers, the Global Load
+			// Balancer (its geolocation, weighted and failover routing
+			// policies), is in alpha, and the snapshot records only generally
+			// available products (SOURCES.md, *DNS zone*). The Anycast option
+			// only sends a query to the nearest name server, which answers the
+			// same records, so the offering claims no dns-routing and a routed
+			// zone is partial.
 			name:         "network.dns/dns-routing",
 			category:     taxonomy.NetworkDNS,
 			capabilities: []taxonomy.Capability{taxonomy.DNSRouting},
@@ -1414,9 +1417,11 @@ func TestCategoryBestOfferingAndFit(t *testing.T) {
 // reaches it, because a zone is served from OVHcloud's own name servers and not
 // from a region the user picks. It lists dnssec, which OVHcloud's DNSSEC guide
 // signs for a domain registered elsewhere through POST
-// /domain/zone/{zoneName}/dnssec, and not dns-routing, which no page states: the
-// Anycast option routes queries to the nearest name server, which answers the
-// same records. A zone is not priced, so the offering carries no plan, no
+// /domain/zone/{zoneName}/dnssec, and not dns-routing: the one OVHcloud product
+// that routes answers, the Global Load Balancer, is in alpha and the snapshot
+// records only generally available products (SOURCES.md, *DNS zone*), and the
+// Anycast option only sends a query to the nearest name server, which answers
+// the same records. A zone is not priced, so the offering carries no plan, no
 // storage price and no fixed fee: an estimate reports estimate.NeverPriced for it
 // (ADR 0046).
 func TestDNSZoneOffering(t *testing.T) {

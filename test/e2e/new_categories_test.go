@@ -212,8 +212,9 @@ func newCategoryCases() []newCategoryCase {
 		{
 			// A zone that routes its answers: Scaleway's weighted, Geo IP,
 			// health-check and view records list dns-routing, so it is still
-			// direct there, and OVHcloud states no such answers (its Anycast
-			// option only routes queries to the nearest name server), so it is
+			// direct there, and OVHcloud's one product that routes answers, the
+			// Global Load Balancer, is in alpha and the snapshot records only
+			// generally available products (SOURCES.md, *DNS zone*), so it is
 			// partial there.
 			id:       "zone-routed",
 			category: "network.dns",
@@ -504,15 +505,23 @@ func TestAssessNewCategoriesRegion(t *testing.T) {
 
 	inventory := filepath.Join("testdata", newCategoriesInventory)
 
-	index := slices.IndexFunc(globalDNSOfferings(), func(offering globalDNSOffering) bool {
-		return offering.key == ovhcloudKey
-	})
-	if index < 0 {
+	var (
+		ovhcloudDNS globalDNSOffering
+		found       bool
+	)
+
+	for _, offering := range globalDNSOfferings() {
+		if offering.key == ovhcloudKey {
+			ovhcloudDNS, found = offering, true
+
+			break
+		}
+	}
+
+	if !found {
 		t.Fatalf("the global DNS offerings hold no %q: the zones' best offering is its global one",
 			ovhcloudKey)
 	}
-
-	ovhcloudDNS := globalDNSOfferings()[index]
 
 	for _, region := range []string{"GRA", "WAW"} {
 		t.Run(region, func(t *testing.T) {
