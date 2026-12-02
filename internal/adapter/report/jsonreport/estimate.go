@@ -92,13 +92,17 @@ type plan struct {
 // BillingCapHours is the cap on the billed hours of the estimated plan, written
 // only when the plan's offering has one (ADR 0029). StorageNotIncluded names the
 // storage the estimate leaves out, written only when it leaves some out
-// (ADR 0032).
+// (ADR 0032). BilledCount and BilledStorageGiB are the node count and size the
+// target bills when they differ from the resource's, written only then and
+// only in Version3 (ADR 0055).
 type resourceEstimate struct {
 	Estimated          bool       `json:"estimated"`
 	Amount             string     `json:"amount,omitempty"`
 	CountAssumed       *bool      `json:"countAssumed,omitempty"`
 	HoursAssumed       *bool      `json:"hoursAssumed,omitempty"`
 	BillingCapHours    int64      `json:"billingCapHours,omitempty"`
+	BilledCount        int64      `json:"billedCount,omitempty"`
+	BilledStorageGiB   int64      `json:"billedStorageGiB,omitempty"`
 	StorageNotIncluded string     `json:"storageNotIncluded,omitempty"`
 	Breakdown          *breakdown `json:"breakdown,omitempty"`
 	Reason             string     `json:"reason,omitempty"`

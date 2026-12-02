@@ -102,11 +102,13 @@ func milliGiB(m int64) string {
 	return whole + "." + strings.TrimRight(digits, "0")
 }
 
-// renderEstimate renders the Monthly estimate cell of an estimate: its amount,
-// with the fixed fee it includes when there is one, then what it assumed for a
-// count or hours the resource does not give, or "not estimated: " and the reason
-// in plain words.
-func renderEstimate(e *estimate.Estimate) string {
+// renderEstimate renders the Monthly estimate cell of v's estimate: its
+// amount, with the fixed fee it includes when there is one, then what it
+// assumed for a count the resource does not give, the node count or size the
+// target bills when it differs from the resource's (ADR 0055), what it assumed
+// for hours, or "not estimated: " and the reason in plain words.
+func renderEstimate(v assessment.Verdict) string {
+	e := v.Estimate
 	if e == nil {
 		return ""
 	}
@@ -124,6 +126,10 @@ func renderEstimate(e *estimate.Estimate) string {
 		cell += " (count assumed 1)"
 	}
 
+	if note := billedNote(*e, resourceCount(v)); note != "" {
+		cell += " (" + note + ")"
+	}
+
 	if e.HoursAssumed {
 		cell += " (" + hoursPerMonth + " hours assumed)"
 	}
@@ -133,6 +139,53 @@ func renderEstimate(e *estimate.Estimate) string {
 	}
 
 	return cell
+}
+
+// billedNote says the node count or size the target bills when it differs
+// from the resource's (ADR 0055), or "" when it does not: "billed at 2 nodes:
+// the offering runs exactly 2", "billed at 3 nodes: the offering's minimum",
+// "billed at 2 nodes: the offering's maximum; the resource has 3", or "billed
+// at 250 GiB: the offering's minimum".
+func billedNote(e estimate.Estimate, count int64) string {
+	switch {
+	case e.BilledCount > 0:
+		billed := "billed at " + nodes(e.BilledCount) + ": "
+
+		// A count lowered to the maximum names the resource's own, so the
+		// reader sees the nodes dropped; a count raised to a fixed count says
+		// the offering runs exactly that many.
+		switch {
+		case e.BilledCount < count:
+			return billed + "the offering's maximum; the resource has " + strconv.FormatInt(count, 10)
+		case e.NodeCount.Min == e.NodeCount.Max:
+			return billed + "the offering runs exactly " + strconv.FormatInt(e.NodeCount.Max, 10)
+		default:
+			return billed + "the offering's minimum"
+		}
+	case e.BilledStorageGiB > 0:
+		return "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: the offering's minimum"
+	default:
+		return ""
+	}
+}
+
+// nodes formats n nodes, "1 node" in the singular.
+func nodes(n int64) string {
+	if n == 1 {
+		return "1 node"
+	}
+
+	return strconv.FormatInt(n, 10) + " nodes"
+}
+
+// resourceCount returns the count v's resource gives, or 1 when it gives none,
+// as the estimate assumes (ADR 0025).
+func resourceCount(v assessment.Verdict) int64 {
+	if v.Resource.Size == nil || v.Resource.Size.Count == nil {
+		return 1
+	}
+
+	return int64(*v.Resource.Size.Count)
 }
 
 // renderStorageNotIncluded names in plain words the storage an estimate leaves

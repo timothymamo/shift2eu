@@ -247,9 +247,10 @@ func storageNotIncluded(s estimate.StorageNotIncluded) string {
 	}
 }
 
-// estimateCellSegs renders the Monthly estimate cell of an estimate as the
-// Markdown report words it.
-func estimateCellSegs(size int, e *estimate.Estimate) []seg {
+// estimateCellSegs renders the Monthly estimate cell of v's estimate as the
+// Markdown report words it, the billed node count or size included (ADR 0055).
+func estimateCellSegs(size int, v assessment.Verdict) []seg {
+	e := v.Estimate
 	if e == nil {
 		return nil
 	}
@@ -267,6 +268,10 @@ func estimateCellSegs(size int, e *estimate.Estimate) []seg {
 		text += " (count assumed 1)"
 	}
 
+	if note := billedNote(*e, resourceCount(v)); note != "" {
+		text += " (" + note + ")"
+	}
+
 	if e.HoursAssumed {
 		text += " (" + hoursPerMonth + " hours assumed)"
 	}
@@ -276,6 +281,48 @@ func estimateCellSegs(size int, e *estimate.Estimate) []seg {
 	}
 
 	return []seg{words(helvetica, size, text)}
+}
+
+// billedNote says the node count or size the target bills when it differs
+// from the resource's (ADR 0055), as the Markdown report words it, or "" when
+// it does not.
+func billedNote(e estimate.Estimate, count int64) string {
+	switch {
+	case e.BilledCount > 0:
+		billed := "billed at " + nodes(e.BilledCount) + ": "
+
+		switch {
+		case e.BilledCount < count:
+			return billed + "the offering's maximum; the resource has " + strconv.FormatInt(count, 10)
+		case e.NodeCount.Min == e.NodeCount.Max:
+			return billed + "the offering runs exactly " + strconv.FormatInt(e.NodeCount.Max, 10)
+		default:
+			return billed + "the offering's minimum"
+		}
+	case e.BilledStorageGiB > 0:
+		return "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: the offering's minimum"
+	default:
+		return ""
+	}
+}
+
+// nodes formats n nodes, "1 node" in the singular.
+func nodes(n int64) string {
+	if n == 1 {
+		return "1 node"
+	}
+
+	return strconv.FormatInt(n, 10) + " nodes"
+}
+
+// resourceCount returns the count v's resource gives, or 1 when it gives none,
+// as the estimate assumes (ADR 0025).
+func resourceCount(v assessment.Verdict) int64 {
+	if v.Resource.Size == nil || v.Resource.Size.Count == nil {
+		return 1
+	}
+
+	return int64(*v.Resource.Size.Count)
 }
 
 // planCellSegs renders the Plan cell of an estimate: the plan's name and size,

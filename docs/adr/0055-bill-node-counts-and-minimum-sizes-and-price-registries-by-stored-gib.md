@@ -286,8 +286,15 @@ The Markdown estimate cell appends, after "(count assumed 1)" and before the hou
 | lowered to `Max` | `(billed at 2 nodes: the offering's maximum; the resource has 3)` |
 | raised to the minimum size | `(billed at 250 GiB: the offering's minimum)` |
 
-One node is singular: `(billed at 1 node: the offering runs exactly 1)`. The HTML
-report uses the same words where it shows "count assumed". A registry plan is shown by its name and
+One node is singular: `(billed at 1 node: the offering runs exactly 1)`. A count
+lowered to the maximum always takes the third wording, a fixed count included:
+`(billed at 2 nodes: the offering's maximum; the resource has 3)` on a `{2, 2}`
+offering, so the reader sees the nodes dropped. The PDF report
+([0049](0049-write-the-pdf-report-with-a-standard-library-writer.md)) words
+its Monthly estimate cell as the Markdown report does, so it shows the same words
+in the same place. The HTML report shows the amount alone in its estimate cell
+since issue #373, with no "count assumed" or hours note, so it gets no billed
+wording either. A registry plan is shown by its name and
 included storage, `S (200 GiB included)`; the JSON report writes it with `"vcpus": 0` and
 `"memoryGiB": "0"`, which the v3 schema already allows.
 

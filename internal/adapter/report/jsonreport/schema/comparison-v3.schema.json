@@ -454,6 +454,16 @@
           "description": "The most hours a month the estimated plan is billed for, a whole number (a JSON integer): its offering caps the billed hours of its plans, so the plan costs price × count × min(hours, billingCapHours) / billingCapHours (ADR 0029); present only when estimated by plan on a capped offering.",
           "minimum": 1
         },
+        "billedCount": {
+          "type": "integer",
+          "description": "The node count the plan was priced at, a whole number (a JSON integer), when it differs from the resource's count: the offering bills at least or at most a number of nodes, so the resource's count is raised to its minimum or lowered to its maximum (ADR 0055); present only when estimated and the counts differ.",
+          "minimum": 1
+        },
+        "billedStorageGiB": {
+          "type": "integer",
+          "description": "The GiB the storage was priced at, a whole number (a JSON integer), when the resource's storageGiB is below the fewest GiB its offering bills (ADR 0055); present only when estimated and the minimum applies.",
+          "minimum": 1
+        },
         "storageNotIncluded": {
           "type": "string",
           "description": "The storage the estimate leaves out (boot-volume for a server or Kubernetes node, data-storage for a managed database): the chosen plan includes no storage, its offering prices storage per GiB in the estimate region, and the resource gives no storage size, so the amount does not include it (ADR 0032); present only when estimated and the note applies, never empty. A consumer must accept a value it does not know.",

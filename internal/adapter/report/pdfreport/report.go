@@ -290,7 +290,7 @@ func writeResources(d *document, a assessment.Assessment, level int, noted *bool
 		}
 
 		if estimates {
-			row = append(row, cell{planCellSegs(tableSize, v.Estimate)}, cell{estimateCellSegs(tableSize, v.Estimate)})
+			row = append(row, cell{planCellSegs(tableSize, v.Estimate)}, cell{estimateCellSegs(tableSize, v)})
 		}
 
 		t.rows = append(t.rows, row)
