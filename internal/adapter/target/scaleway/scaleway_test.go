@@ -2832,15 +2832,16 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 		{
 			// The 6 GiB cache fits both tiers, and the one-node tier is what a
 			// one-node cache can buy: 100.01, not the Cluster's 73.2433 a node.
-			name:         "a one-node 6 GiB cache is priced at the Standalone tier",
-			category:     taxonomy.CacheRedis,
-			memoryGiB:    6,
-			count:        countOf(1),
-			wantOffering: "Managed Database for Redis",
-			wantPlan:     "RED1-XS",
-			wantMonthly:  "100.01",
-			wantExact:    "10001/100",
-			wantPlanPart: "10001/100",
+			name:            "a one-node 6 GiB cache is priced at the Standalone tier",
+			category:        taxonomy.CacheRedis,
+			memoryGiB:       6,
+			count:           countOf(1),
+			wantOffering:    "Managed Database for Redis",
+			wantPlan:        "RED1-XS",
+			wantMonthly:     "100.01",
+			wantExact:       "10001/100",
+			wantPlanPart:    "10001/100",
+			wantStoragePart: "0",
 		},
 		{
 			// The Standalone tier cannot run two nodes, so only the Cluster is
@@ -2856,6 +2857,7 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantBilledCount: 3,
 			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 6},
 			wantPlanPart:    "2197299/10000",
+			wantStoragePart: "0",
 		},
 		{
 			// The 1-instance MongoDB cluster fits both tiers, and the 1-node tier

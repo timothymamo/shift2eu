@@ -2387,6 +2387,7 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantBilledCount: 2,
 			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 2},
 			wantPlanPart:    "26937/125",
+			wantStoragePart: "0",
 		},
 		{
 			// A three-node cache cannot be run by the 2-node tier, which bills
@@ -2403,19 +2404,21 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantBilledCount: 2,
 			wantNodeCount:   catalog.NodeCount{Min: 2, Max: 2},
 			wantPlanPart:    "26937/125",
+			wantStoragePart: "0",
 		},
 		{
 			// A cache that needs no capability fits the 1-node Discovery tier,
 			// which bills the one node it has: 107.748, as before ADR 0055.
-			name:         "a one-node cache without node-high-availability keeps the 1-node tier",
-			category:     taxonomy.CacheRedis,
-			memoryGiB:    8,
-			count:        countInt(1),
-			wantOffering: "Databases for Valkey",
-			wantPlan:     "Discovery B3-8",
-			wantMonthly:  "107.75",
-			wantExact:    "26937/250",
-			wantPlanPart: "26937/250",
+			name:            "a one-node cache without node-high-availability keeps the 1-node tier",
+			category:        taxonomy.CacheRedis,
+			memoryGiB:       8,
+			count:           countInt(1),
+			wantOffering:    "Databases for Valkey",
+			wantPlan:        "Discovery B3-8",
+			wantMonthly:     "107.75",
+			wantExact:       "26937/250",
+			wantPlanPart:    "26937/250",
+			wantStoragePart: "0",
 		},
 		{
 			// Every MongoDB tier runs at least three nodes: 3 × 81.322 = 243.966

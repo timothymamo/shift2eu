@@ -2857,9 +2857,11 @@ func TestParseNodeCountErrors(t *testing.T) {
 			wantErr: snapshot.ErrDecode,
 		},
 		{
+			// The helper marshals the document compactly, so the repeated key is
+			// matched and written without spaces.
 			name: "a repeated nodeCount",
 			data: docIn(t, nodeCountDocument(t, `{"min": 1, "max": 1}`),
-				`"nodeCount": {`, `"nodeCount": {"min": 1, "max": 1}, "nodeCount": {`),
+				`"nodeCount":{`, `"nodeCount":{"min":1,"max":1},"nodeCount":{`),
 			wantErr: snapshot.ErrDecode,
 		},
 		{
@@ -3000,9 +3002,11 @@ func TestParseMinimumStorageGiBErrors(t *testing.T) {
 			wantErr: snapshot.ErrDecode,
 		},
 		{
+			// The helper marshals the document compactly, so the repeated key is
+			// matched and written without spaces.
 			name: "a repeated minimumStorageGiB",
 			data: docIn(t, minimumStorageDocument(t, `250`),
-				`"minimumStorageGiB": 250`, `"minimumStorageGiB": 250, "minimumStorageGiB": 250`),
+				`"minimumStorageGiB":250`, `"minimumStorageGiB":250,"minimumStorageGiB":250`),
 			wantErr: snapshot.ErrDecode,
 		},
 		{

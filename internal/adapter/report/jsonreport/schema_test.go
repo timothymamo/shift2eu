@@ -867,6 +867,10 @@ var optionalProperties = []string{
 	// bestOfferingGlobal only when the best offering is global, and globalTies
 	// only when one of its ties is. Both are absent when there is nothing to say.
 	"bestOfferingGlobal", "globalTies",
+	// The count and the size an estimate was billed at (ADR 0055), written only
+	// when the target's offering bills a different node count or size than the
+	// resource has. Both are absent when there is nothing to say.
+	"billedCount", "billedStorageGiB",
 }
 
 // TestSchemaObjectsAreClosed pins that every schema of this package describes
@@ -969,12 +973,20 @@ var (
 	}
 
 	// wholeFields hold a whole-number quantity: a JSON integer whose description
-	// states that it is a whole number.
+	// states that it is a whole number, in every schema of quantityRuleSchemas.
 	wholeFields = []string{
 		"/$defs/plan/properties/vcpus",
 		"/$defs/plan/properties/includedStorageGiB",
 		"/$defs/resourceEstimate/properties/billingCapHours",
 		"/$defs/estimateBasis/properties/hoursBasis",
+	}
+
+	// wholeFieldsV3 hold the whole-number quantities only the version 3 schemas
+	// declare: the count and the size an estimate was billed at (ADR 0055). The
+	// frozen version 2 files write neither, so the rule cannot require them there.
+	wholeFieldsV3 = []string{
+		"/$defs/resourceEstimate/properties/billedCount",      // the nodes the plan was priced at
+		"/$defs/resourceEstimate/properties/billedStorageGiB", // the GiB the storage was priced at
 	}
 
 	// countAndIdentifierFields hold a count or an identifier, not a quantity: an
@@ -1040,6 +1052,20 @@ func TestSchemaQuantitiesStateTheQuantityRule(t *testing.T) {
 				wantType:   "integer",
 				wantPhrase: wholeNumberPhrase,
 			})
+		}
+
+		// The version 3 files state the count and the size an estimate was billed
+		// at; the frozen version 2 files do not (ADR 0055).
+		if strings.HasSuffix(schemaFile, "-v3.schema.json") {
+			for _, pointer := range wholeFieldsV3 {
+				tests = append(tests, quantityField{
+					name:       label + " " + fieldName(pointer),
+					schemaFile: schemaFile,
+					pointer:    pointer,
+					wantType:   "integer",
+					wantPhrase: wholeNumberPhrase,
+				})
+			}
 		}
 	}
 
@@ -1126,7 +1152,8 @@ func TestSchemaQuantitiesClassifyEveryField(t *testing.T) {
 					case slices.Contains(property.types, "integer"):
 						integers++
 
-						if slices.Contains(wholeFields, where) || slices.Contains(countAndIdentifierFields, where) {
+						if slices.Contains(wholeFields, where) || slices.Contains(wholeFieldsV3, where) ||
+							slices.Contains(countAndIdentifierFields, where) {
 							continue
 						}
 

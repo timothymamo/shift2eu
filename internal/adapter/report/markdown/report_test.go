@@ -2591,8 +2591,8 @@ func TestReportEstimateBilledSizes(t *testing.T) {
 			out := render(t, billedAssessment(test.size, test.set), analysis.ReportMeta{InventoryName: inventoryFileName})
 
 			cells := tableRow(t, out, "`resource-example`")
-			if len(cells) != 9 {
-				t.Fatalf("the resource row has %d cells, want 9: %q", len(cells), cells)
+			if len(cells) != 8 {
+				t.Fatalf("the resource row has %d cells, want 8: %q", len(cells), cells)
 			}
 
 			if got := cells[6]; got != test.want {

@@ -3018,7 +3018,8 @@ func minimumStorageOffering(name string, c taxonomy.Category, minimum int64, amo
 func TestForBilledCount(t *testing.T) {
 	t.Parallel()
 
-	// A cache plan per node: 8 GiB of memory at 100.00 EUR a node a month.
+	// A cache plan per node: 8 GiB of memory at 10.00 EUR a node a month
+	// (catalog.Amount counts ten-thousandths of a euro).
 	const cacheAmount = catalog.Amount(100000)
 
 	// Two tiers of one target, as a target sells a cache: a 1-node base offering
@@ -3186,7 +3187,7 @@ func TestForBilledCount(t *testing.T) {
 				Estimated: true,
 				Offering:  "Example Search",
 				Plan:      pricedPlan("SEARCH-8", 2, 8000, 10, cacheAmount),
-				// 3 nodes × 100.00, plus 90 GiB a node × 0.10 EUR × 3 nodes.
+				// 3 nodes × 10.00, plus 90 GiB a node × 0.10 EUR × 3 nodes.
 				Monthly:      estimate.FromAmount(cacheAmount*3 + 270000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 3), Storage: estimate.FromAmount(270000)},
 				HoursAssumed: true,
@@ -3208,7 +3209,7 @@ func TestForBilledCount(t *testing.T) {
 				Estimated: true,
 				Offering:  "Example MongoDB",
 				Plan:      pricedPlan("MO-8", 2, 8000, 40, cacheAmount),
-				// 3 nodes × 100.00, plus 60 GiB once × 0.10 EUR.
+				// 3 nodes × 10.00, plus 60 GiB once × 0.10 EUR.
 				Monthly:      estimate.FromAmount(cacheAmount*3 + 60000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(cacheAmount * 3), Storage: estimate.FromAmount(60000)},
 				HoursAssumed: true,
