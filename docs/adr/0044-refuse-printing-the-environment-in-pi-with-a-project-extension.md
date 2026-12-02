@@ -1505,7 +1505,8 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     record's Decision, gh's token printers and the credential helpers), but not the quoted command word or an option before `auth`
     (`"gh" auth token`, `gh --hostname x auth token`); refusing those for the tester and for Claude Code is a
     proposed follow-up. Neither list was ever a general credential guard: reading a key or token file
-    (`cat` of it) is the prompt's rule, CLAUDE.md rule 3.
+    (`cat` of it, `cat ~/.config/gh/hosts.yml`, which holds gh's token when gh keeps it in a file, included)
+    is the prompt's rule, CLAUDE.md rule 3.
   - `reviewerReason` names the three refusals, and the text false refusal of `hash … -p` beside the alias one.
   - *Accepted false refusals, seventh round.* For the reviewer: a line that names `BASH_CMDS[` or
     `BASH_ALIASES[` and has an `=` up to 512 characters later, a read included
@@ -1526,6 +1527,51 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
       (`hash -rrrrrrrrrrrrrrrrrp /usr/bin/git g`), or a `p` written as an ANSI-C quote (`hash -$'p' …`):
       the bound keeps the scanner linear, and the `$'…'` is the assembled-value case.
     - The credential reads' quoted and optioned spellings for the tester and Claude Code (above).
+- **Issue #815's eighth round** (the last audit's M1 and M2; rows in `pienvdenyreviewer_test.go`). The
+  reviewer's list now also refuses:
+  - *A fully quoted path as the command word* (M1, older than this branch; the seventh round's credential
+    pattern copied it): `"/usr/bin/git" push`, `'/usr/bin/git' push`, `"/usr/bin/"git push`,
+    `"/usr/bin/gh" pr merge 1`, `'/usr/bin/gh' auth token`, `"/usr/lib/git-core/git-push"` and
+    `"/usr/bin/make" vm-delete`. bash removes the quotes before it reads the word, so each is the unquoted
+    path's command. The path prefix every reviewer pattern shares (git's, gh's and make's, seventeen of them)
+    read a path of characters other than quotes and backslashes with at most one quote before its last `/`, so
+    it refused `/usr/bin/"gh" auth token` and missed a quote before the path or around a directory. It now
+    reads any run of characters other than whitespace and `;&|()<>`, a backtick, `{`, `=` or `$` up to a `/`:
+    `([^\s;&|()<>`{=$]*/)?` for `([^\s;&|()<>`'"\\{=$]*['"]?/)?`. That is wider than the audit's proposal
+    (quotes and backslashes in front of the path only): a quote or backslash anywhere in it,
+    `/usr/"bin"/git push` and `/u\sr/bin/git push`, is the same word to bash and is refused too. The prefix
+    stays one starred class before one `/`, as linear as it was. `"/usr/bin/git" log` and
+    `'/usr/bin/gh' pr view 1` stay allowed: the quote after the command word ends no pattern that refuses a
+    quote in the words up to the verb, since those read the words after the command word.
+  - *gh's status token flag* (M2): `gh auth status -t` and `--show-token` print the App token `gh auth token`
+    prints. The credential pattern's gh branch now also reads `status`, then up to 512 characters, then a
+    `-t` cluster or `--show-token` after a blank: `"gh" auth status -t`, `g\h auth status --show-token`,
+    `gh auth status -h github.com --show-token`, `gh auth status -ht github.com`. `gh auth status` and
+    `gh auth status -h github.com` stay allowed.
+  - `reviewerReason` names the quoted path, the status token flag, and says that `gh auth status` without
+    `-t` or `--show-token` is fine.
+  - *Accepted false refusals, eighth round.* For the reviewer: a quoted string that holds a path ending in a
+    `git`, `gh` or `make` word followed by a verb the list refuses (`echo "notes/git push"`), as the bare
+    spelling's text was already refused; and any later word of a `gh auth status` line that opens with
+    `-` and ends its letters in `t` (`gh auth status -h x | grep -t` is cut at the pipe and stays allowed;
+    `gh auth status -h host-t` is not a blank-led flag and stays allowed too).
+  - *Measured at the limit, eighth round.* Every input of
+    `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (89, 3 of them this round's shapes) passes with
+    the bound unchanged. By hand, both lists, Node 26.13.1, the most of three runs at load average 9.8 (a
+    busy machine: the seventh round's figures were taken at 4.4, and the list before this round measured
+    the same or slower under the same load): `git ` 401 ms (still the slowest, under half the 1000 ms bound),
+    `gh pr {` 323 ms, `gh auth ` 292 ms, `git {` 291 ms, `gh auth status -` 262 ms,
+    `gh auth status -h x ` 205 ms, `gh auth status ` 144 ms, `make ` 140 ms, `"/usr/bin/git" ` 102 ms,
+    `"/` 78 ms, `"/usr/bin/make" ` 31 ms, `"/usr/bin/" ` 27 ms, `'/usr/` 23 ms, `\/` 12 ms. The credential
+    pattern costs at most 30 ms on any of them (`gh auth status ` repeated); no group repeat exceeds eight.
+  - *Still open after issue #815's eighth round* (allowed for the reviewer, no row; the sixth and seventh
+    rounds' lists above hold as written; both rated low by the last audit):
+    - A `BASH_CMDS` or `BASH_ALIASES` subscript over 512 characters inside `${…}`
+      (`: ${BASH_CMDS[<513 characters>]=/usr/bin/git}`): the seventh round's lazy subscript stops at 512
+      to keep the scanner linear, and the bare-mention refusal leaves a name led by `${` alone.
+    - A credential file read by a plain reader, `cat ~/.config/gh/hosts.yml` (gh's token when gh keeps it
+      in a file): neither list is a general credential guard (the seventh round, above); CLAUDE.md rule 3 is
+      the rule.
 - **Measured at the limit, issue #815's fifth round.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
   pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
   average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms
