@@ -1,0 +1,14 @@
+# an offering that runs exactly two nodes
+€40.88 (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed)
+# an offering that bills at least three nodes
+€40.88 (billed at 3 nodes: the offering's minimum) (730 hours assumed)
+# an offering billed at its maximum, with the resource's three
+€40.88 (billed at 2 nodes: the offering's maximum; the resource has 3) (730 hours assumed)
+# a maximum of one node is singular
+€40.88 (billed at 1 node: the offering's maximum; the resource has 2) (730 hours assumed)
+# a minimum billed size
+€40.88 (billed at 250 GiB: the offering's minimum)
+# the billed count follows the assumed count
+€40.88 (count assumed 1) (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed)
+# no billing rule leaves the cell as it was
+€40.88 (730 hours assumed)

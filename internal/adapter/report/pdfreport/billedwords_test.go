@@ -5,6 +5,7 @@ package pdfreport_test
 // the Markdown report pins the same words.
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
@@ -39,12 +40,39 @@ func billedVerdict(size *inventory.Size, e estimate.Estimate) assessment.Verdict
 	}
 }
 
+// billedCaseWords renders the Monthly estimate cell of a cache resource of size,
+// whose estimate the test sets up on.
+func billedCaseWords(t *testing.T, size *inventory.Size, set func(*estimate.Estimate)) string {
+	t.Helper()
+
+	e := estimate.Estimate{
+		Region:       testutil.PricedDefaultRegion,
+		Estimated:    true,
+		Offering:     "Example Cache",
+		Monthly:      estimate.FromAmount(408800),
+		Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(408800)},
+		HoursAssumed: true,
+	}
+	set(&e)
+
+	return pdfreport.EstimateCellWords(billedWordsSize, billedVerdict(size, e))
+}
+
+// billedCellWordsFile is the golden file of the words a Monthly estimate cell adds
+// for the billing cases of ADR 0055, shared with the Markdown report's test: each
+// reporter words the note in its own code, and both must give the same words,
+// which one file both read keeps from drifting (the review of #557 and #558).
+const billedCellWordsFile = "../testdata/billed-cell-words.golden"
+
 // TestEstimateCellBilledWords pins the four wordings ADR 0055 puts in the PDF's
 // Monthly estimate cell, as the Markdown report words them: "the offering runs
 // exactly N", "the offering's minimum", "the offering's maximum; the resource has
 // N" and the minimum billed size, with one node in the singular. The note follows
 // the count the report assumed and comes before the hours note; an estimate with
 // no billing rule leaves the cell as it was.
+//
+// It also holds the cells to the words file both reporters read, so the same
+// verdicts worded by the Markdown report's cell must give these bytes.
 func TestEstimateCellBilledWords(t *testing.T) {
 	t.Parallel()
 
@@ -121,19 +149,20 @@ func TestEstimateCellBilledWords(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			e := estimate.Estimate{
-				Region:       testutil.PricedDefaultRegion,
-				Estimated:    true,
-				Offering:     "Example Cache",
-				Monthly:      estimate.FromAmount(408800),
-				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(408800)},
-				HoursAssumed: true,
-			}
-			test.set(&e)
-
-			if got := pdfreport.EstimateCellWords(billedWordsSize, billedVerdict(test.size, e)); got != test.want {
+			if got := billedCaseWords(t, test.size, test.set); got != test.want {
 				t.Errorf("the Monthly estimate cell = %q, want %q", got, test.want)
 			}
 		})
 	}
+
+	// The same verdicts, cell by cell, as one file: the Markdown report's test
+	// compares its own cells with it, so a reporter that changes a word alone fails
+	// there or here.
+	var words strings.Builder
+
+	for _, test := range tests {
+		words.WriteString("# " + test.name + "\n" + billedCaseWords(t, test.size, test.set) + "\n")
+	}
+
+	testutil.Golden(t, billedCellWordsFile, []byte(words.String()))
 }

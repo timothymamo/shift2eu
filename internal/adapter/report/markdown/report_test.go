@@ -2507,21 +2507,51 @@ func billedAssessment(size *inventory.Size, set func(*estimate.Estimate)) assess
 	}
 }
 
+// billedSizeCase is one row of TestReportEstimateBilledSizes: a resource size,
+// the billing fields the test sets on its estimate, and the Monthly estimate cell
+// the report gives them. The PDF report's test holds the same rows and reads the
+// same shared words file (billedCellWordsFile), so the two reporters cannot word
+// the note differently (the review of #557 and #558).
+type billedSizeCase struct {
+	name string
+	size *inventory.Size
+	set  func(*estimate.Estimate)
+	want string
+}
+
+// billedCellWordsFile is the golden file of the words a Monthly estimate cell adds
+// for the billing cases of ADR 0055, shared by the Markdown report's test and the
+// PDF report's: each reporter words the note in its own code, and both must give
+// the same words, which one file both read keeps from drifting.
+const billedCellWordsFile = "../testdata/billed-cell-words.golden"
+
+// billedCell renders the Monthly estimate cell of c's resource.
+func billedCell(t *testing.T, c billedSizeCase) string {
+	t.Helper()
+
+	out := render(t, billedAssessment(c.size, c.set), analysis.ReportMeta{InventoryName: inventoryFileName})
+
+	cells := tableRow(t, out, "`resource-example`")
+	if len(cells) != 8 {
+		t.Fatalf("the resource row has %d cells, want 8: %q", len(cells), cells)
+	}
+
+	return cells[6]
+}
+
 // TestReportEstimateBilledSizes pins the words a Monthly estimate cell adds when
 // the target bills a different node count or size than the resource has (ADR
 // 0055): the billed count, then the offering's node count and the resource's own
 // when the target drops nodes, or the billed GiB. The note follows the count the
 // report assumed and comes before the hours note; one node and one estimate
 // without a billing rule say so in the singular and say nothing at all.
+//
+// It also holds the cells to the words file both reporters read, so the same
+// verdicts worded by the PDF report's cell must give these bytes.
 func TestReportEstimateBilledSizes(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name string
-		size *inventory.Size
-		set  func(*estimate.Estimate)
-		want string
-	}{
+	tests := []billedSizeCase{
 		{
 			name: "an offering that runs exactly two nodes",
 			size: &inventory.Size{MemoryGiB: sized(8), Count: counted(1)},
@@ -2588,18 +2618,21 @@ func TestReportEstimateBilledSizes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			out := render(t, billedAssessment(test.size, test.set), analysis.ReportMeta{InventoryName: inventoryFileName})
-
-			cells := tableRow(t, out, "`resource-example`")
-			if len(cells) != 8 {
-				t.Fatalf("the resource row has %d cells, want 8: %q", len(cells), cells)
-			}
-
-			if got := cells[6]; got != test.want {
+			if got := billedCell(t, test); got != test.want {
 				t.Errorf("Monthly estimate cell = %q, want %q", got, test.want)
 			}
 		})
 	}
+
+	// The same verdicts, cell by cell, as one file: the PDF report's test compares
+	// its own cells with it, so a reporter that changes a word alone fails here.
+	var words strings.Builder
+
+	for _, test := range tests {
+		words.WriteString("# " + test.name + "\n" + billedCell(t, test) + "\n")
+	}
+
+	testutil.Golden(t, billedCellWordsFile, []byte(words.String()))
 }
 
 // registryAssessment is an assessment with one registry.container verdict whose
