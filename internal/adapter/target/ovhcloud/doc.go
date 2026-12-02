@@ -26,7 +26,11 @@
 // since OVHcloud sells them by a size no inventory records (PRD 552). The
 // OpenSearch and Kafka offerings (OVHcloud's Analytics family, PRD 571) price
 // a plan per node and storage per GiB per node, never at the tier's node
-// count as the managed databases' storage is (ADR 0047).
+// count as the managed databases' storage is (ADR 0047). DNS zone (PRD 581),
+// a Web Cloud product and the one offering outside Public Cloud, is the
+// snapshot's one global offering ("global": true, no region of its own, ADR
+// 0048): it serves network.dns with dnssec, is available in every declared
+// region and records no plan or price.
 //
 // catalog.json is a target catalog snapshot of schema version 2, the format
 // every target with an embedded snapshot shares (ADR 0007, ADR 0024).

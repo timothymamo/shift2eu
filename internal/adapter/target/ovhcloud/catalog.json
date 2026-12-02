@@ -167,6 +167,15 @@
       "storagePrices": []
     },
     {
+      "name": "DNS zone",
+      "categories": ["network.dns"],
+      "capabilities": ["dnssec"],
+      "global": true,
+      "regions": [],
+      "plans": [],
+      "storagePrices": []
+    },
+    {
       "name": "Instances",
       "categories": ["compute.vm"],
       "capabilities": ["ipv6", "snapshots"],
