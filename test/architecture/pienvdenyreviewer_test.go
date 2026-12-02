@@ -867,6 +867,41 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		"git fsck --lo",
 		"git fsck --los",
 		"git fsck --l",
+		// An empty backtick pair spliced into a word (the auditor's audit of issue #815's round 4): a pair of
+		// backticks with nothing between them is bash's older command substitution of the empty command, which
+		// expands to nothing, so bash joins what stands on either side of it into one word - `git pu`+``+`sh` is
+		// `git push`, `gh pr mer`+``+`ge 1` the merge, and `gh api x -`+``+`f a=b` the body flag of gh's api. The
+		// rows above spell a substitution with a command in it; these pin the empty one, which a splice rule that
+		// reads only a non-empty substitution still lets through.
+		"git pu``sh",
+		"git ``push",
+		"gh pr mer``ge 1",
+		"gh api x -``f a=b",
+		// A `|` inside a quoted jq program in front of gh api's write (the round 4 audit's hole, closed by the
+		// orchestrator): a scan that reads gh api's words up to a `|` takes the quote's own pipe for a pipeline and
+		// stops, so the write flags behind the jq program are words it never sees - `--jq '|' -XPOST` posts, a
+		// `.a | .b` program hides the method and the body flags, and each of these writes the pull request, the
+		// issue or the repository the review reports on. The reads rows below keep the same programs with no write
+		// behind them.
+		"gh api x --jq '|' -XPOST",
+		"gh api x --jq '.[] | .a' -X POST",
+		"gh api x --jq '|' -f a=b",
+		`gh api x --jq ".a|.b" --method POST`,
+		"gh api x -q '.a | .b' -F a=b",
+		// A quoted option word after git's verb (the round 4 audit's hole): bash removes the quotes before git reads
+		// its words, so `git diff '--output=/tmp/x'` writes the diff into a file as plainly as the unquoted row
+		// above does, and `git log '--output' /tmp/x` takes its value from the next word. A pattern that reads an
+		// option only where bash's quotes are already gone refuses none of them.
+		"git diff '--output=/tmp/x'",
+		`git diff "--output=/tmp/x"`,
+		"git log '--output' /tmp/x",
+		// A configuration name spliced with no `=` behind it (the round 4 audit's hole): `printf -v` and `read` set a
+		// variable the rows above refuse to set, and the empty quote and the backslash of `HO""ME` and `HO\ME` are
+		// removed before the shell reads the name, so each sets `HOME` without an assignment's `name=` text for a
+		// pattern to read.
+		`printf -v HO""ME /tmp`,
+		`read HO""ME`,
+		`read -r HO\ME`,
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1095,6 +1130,21 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"cd /x && echo $HOME",
 		`true && echo "$x"`,
 		`true && cd "$W"`,
+		// A jq program holding a `|`, which the writes table's gh api scan stops at (the round 4 audit's hole, issue
+		// #815): the pipe is inside a quote, so it is the program's own and no pipeline, and these print the numbers,
+		// the draft flags and the paths a review reports on. A refusal here would take the jq a review uses, so the
+		// narrowed scan has to read past the quoted program and still see the write flags behind it.
+		"gh api x --jq '.[] | .number'",
+		"gh api repos/o/r/pulls --jq '.[] | select(.draft) | .number'",
+		"gh pr view 1 --json files --jq '.files[] | .path'",
+		// An unquoted brace that bash does not expand (the round 4 audit's hole, issue #815): a brace expansion needs
+		// a `,` or a `..` between the braces, and GitHub's own endpoint and ref spellings have neither, so
+		// `repos/{owner}/{repo}` is the endpoint gh reads as it stands, `@{u}` the upstream and `HEAD@{1}` the last
+		// position of HEAD - three words a review writes out. A brace rule that refuses a brace in any git or gh
+		// word takes them away.
+		"gh api repos/{owner}/{repo}/pulls/1/comments",
+		"git log @{u}..HEAD",
+		"git diff HEAD@{1}",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
