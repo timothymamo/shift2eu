@@ -3653,11 +3653,14 @@ label, release, workflow, run, repository (deploy keys and autolinks too), proje
 task, alias, extension (`extension`, `ext` or `extensions`, `uninstall` too), skill (`gh skill` or
 `gh skills` `publish`, `install`, `add`, `update`; `gh skill list` stays allowed) and event subscription
 writes, the built-in alias `new` of their `create` (`gh release new`, `gh repo new`, `gh gist new`,
-`gh repo autolink new`), `gh run download`, `gh release download` and `gh attestation download`, the whole
+`gh repo autolink new`), `gh run download`, `gh release download` and `gh attestation download` (`gh at
+download` too), the whole
 `gh codespace` and `gh copilot` groups (`list` and `suggest` too), and `gh co`, gh's own alias of
 `gh pr checkout` (`gh alias list` stays allowed); a shell alias defined with an `=` or a `hash -p` entry
 (`alias g=git; g push`, `builtin alias g=git`, `\alias g=git`, `hash -p /usr/bin/git g`; a bare `alias`, a
-bare `hash`, `type git` and `command -v git` stay allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and
+bare `hash`, `type git` and `command -v git` stay allowed), and the same written into bash's tables
+`BASH_ALIASES` and `BASH_CMDS` (any bare mention of either name, `BASH_CMDS[g]=/usr/bin/git` too;
+`echo "${BASH_ALIASES[@]}"` stays allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and
 `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method other than `GET` (in any
 case), with `-f`, `-F`, `--field`, `--raw-field` or `--input`, or with any quoted option; `make vm-*`,
 `make deck*`, `make worktree` and `make agents-token`; a `git`, `gh` or `make` command with 512 characters in

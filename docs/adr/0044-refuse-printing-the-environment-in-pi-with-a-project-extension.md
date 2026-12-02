@@ -1422,6 +1422,22 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     quotes and backslashes. Their leading class leaves out quotes and backslashes, so a run of quotes is read
     from its first character only. A bare `alias`, `alias -p`, a bare `hash`, `type git` and `command -v git`
     stay allowed.
+  - *`gh at`* (the auditor's audit of round 6): `at`, gh's built-in alias of `attestation`, joins
+    `attestation` in the group lists of the group pattern and of the eight-option pattern, so
+    `gh at download x`, which writes the bundle into the working directory, is refused as
+    `gh attestation download` is. `gh at verify` stays allowed.
+  - *The shell's name tables written as arrays* (the auditor's audit of round 6). One new pattern refuses the
+    names `BASH_ALIASES` and `BASH_CMDS` written as a bare word, not read as `$NAME` or `${NAME…}`
+    (`BASH_ALIASES[g]=git; g push`, `BASH_CMDS[g]=/usr/bin/git; g push`, `BASH_CMDS+=([g]=/usr/bin/git)`,
+    and so `declare`, `printf -v`, `read -a` and `mapfile` of either), and either name followed by an
+    optional subscript and `=`, `+=` or `:=`, inside `${…}` too (`${BASH_CMDS[g]=/usr/bin/git}` assigns
+    when the element is unset). bash runs `alias` from the first table and `hash -p` from the second, so
+    each assignment is the definition the alias and hash patterns refuse. `echo "${BASH_ALIASES[@]}"` and
+    `echo $BASH_CMDS` stay allowed. The pattern is the bare-name rule of `HOME` and the git config names,
+    beside a subscript scanner bounded at 512 characters. Measured at 32 KiB, both lists, Node 26.13.1, the
+    most of three runs: `git ` 178 ms (still the slowest), `gh at ` 81 ms, `${BASH_CMDS[` 9 ms,
+    `BASH_ALIASES[` 3 ms; `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` passes with the bound
+    unchanged.
   - `reviewerReason` names each of these, and `printf -v "$name" x` and `read x "$y"` as accepted false
     refusals.
   - *Accepted false refusals, sixth round.* For the reviewer: a quoted word of letters and dashes right after
@@ -1452,12 +1468,15 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
       `git fsck '--lost-found'`; each writes into `.git` or a file, as a redirect would.
     - Other builtins that set a variable by a spliced name: `mapfile`, `readarray`, `getopts`, `let`,
       `declare -n` (`declare -n r=HO""ME; r=/tmp`) and `eval HO""ME=/tmp`.
-    - `gh at`, gh's alias of `attestation` (`gh at download x` writes the bundle into the working directory),
-      which the auditor's sixth-round report names; it has no row.
-    - The shell's own name tables written as arrays: `BASH_ALIASES[g]=git` and `BASH_CMDS[g]=/usr/bin/git`
-      define what `alias` and `hash -p` do; `enable -f` loads a builtin from a shared object the reviewer
-      wrote (the open form of a program the reviewer writes and runs); and `gh extension exec`, which runs an
-      extension already installed.
+    - `enable -f`, which loads a builtin from a shared object the reviewer must first write (the open form
+      of a program the reviewer writes and runs), and `gh extension exec`, which runs an extension the
+      reviewer must first install, which the group pattern refuses. (`gh at download` and the
+      `BASH_ALIASES` and `BASH_CMDS` assignments, still open in the sixth round as first written, are closed
+      by its follow-up above.)
+  - *Accepted false refusals, the sixth round's follow-up.* Any bare mention of `BASH_ALIASES` or
+    `BASH_CMDS`, text and reads included (`declare -p BASH_ALIASES`, `grep BASH_CMDS f`,
+    `echo ${!BASH_ALIASES[@]}`). Each reads the table as `"${BASH_ALIASES[@]}"`, or uses the grep tool, to
+    pass.
 - **Measured at the limit, issue #815's fifth round.** The inputs of `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
   pass, and twenty-five shapes measured by hand, both lists, Node 26.13.1, the most of three runs at load
   average 4.5 on 8 CPUs: `git {` 150 ms, `git ` 117 ms, `git ${` 113 ms, `gh pr {` 105 ms, `gh api ` 100 ms
