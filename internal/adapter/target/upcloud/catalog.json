@@ -251,7 +251,8 @@
         { "name": "rdb.memory.48CPU-384GB", "vcpus": 48, "memoryGiB": 384, "storageGiB": 0, "prices": [{ "amount": 3705.7639, "currency": "EUR", "regions": [] }] },
         { "name": "rdb.memory.64CPU-512GB", "vcpus": 64, "memoryGiB": 512, "storageGiB": 0, "prices": [{ "amount": 4922.4306, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.1014, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.1014, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed MySQL Multi-node",
@@ -279,7 +280,8 @@
         { "name": "rdb.memory.48CPU-384GB", "vcpus": 48, "memoryGiB": 384, "storageGiB": 0, "prices": [{ "amount": 3520.4757, "currency": "EUR", "regions": [] }] },
         { "name": "rdb.memory.64CPU-512GB", "vcpus": 64, "memoryGiB": 512, "storageGiB": 0, "prices": [{ "amount": 4676.3091, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.2028, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.2028, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 2, "max": 3 }
     },
     {
       "name": "Managed Object Storage",
@@ -298,7 +300,8 @@
         { "name": "1x2xCPU-4GB-80GB", "vcpus": 2, "memoryGiB": 4, "storageGiB": 80, "prices": [{ "amount": 101.3889, "currency": "EUR", "regions": [] }] },
         { "name": "1x2xCPU-8GB-160GB", "vcpus": 2, "memoryGiB": 8, "storageGiB": 160, "prices": [{ "amount": 152.0833, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed OpenSearch Multi-node",
@@ -310,7 +313,8 @@
         { "name": "3x2xCPU-8GB-240GB", "vcpus": 2, "memoryGiB": 8, "storageGiB": 80, "prices": [{ "amount": 135.1852, "currency": "EUR", "regions": [] }] },
         { "name": "3x2xCPU-14GB-420GB", "vcpus": 2, "memoryGiB": 14, "storageGiB": 140, "prices": [{ "amount": 196.0185, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": []
+      "storagePrices": [],
+      "nodeCount": { "min": 3, "max": 15 }
     },
     {
       "name": "Managed PostgreSQL",
@@ -338,7 +342,8 @@
         { "name": "rdb.memory.48CPU-384GB", "vcpus": 48, "memoryGiB": 384, "storageGiB": 0, "prices": [{ "amount": 3705.7639, "currency": "EUR", "regions": [] }] },
         { "name": "rdb.memory.64CPU-512GB", "vcpus": 64, "memoryGiB": 512, "storageGiB": 0, "prices": [{ "amount": 4922.4306, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.1014, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.1014, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed PostgreSQL Multi-node",
@@ -366,7 +371,8 @@
         { "name": "rdb.memory.48CPU-384GB", "vcpus": 48, "memoryGiB": 384, "storageGiB": 0, "prices": [{ "amount": 3520.4757, "currency": "EUR", "regions": [] }] },
         { "name": "rdb.memory.64CPU-512GB", "vcpus": 64, "memoryGiB": 512, "storageGiB": 0, "prices": [{ "amount": 4676.3091, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.2028, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.2028, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 2, "max": 3 }
     },
     {
       "name": "Managed Valkey",

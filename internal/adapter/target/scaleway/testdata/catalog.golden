@@ -19,19 +19,19 @@ Cloud Essentials for OpenSearch High Availability | search.opensearch | node-hig
   plan: SEARCHDB-SHARED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 72.27 EUR @ -
   plan: SEARCHDB-SHARED-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 144.54 EUR @ -
   storage price: 0.0993 EUR @ -
-Clusters for Apache Kafka | messaging.kafka | - | fr-par
+Clusters for Apache Kafka | messaging.kafka | - | fr-par | nodes: 1-1
   plan: BROKERNODE-DEDICATED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 138.70 EUR @ -
   plan: BROKERNODE-DEDICATED2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 138.70 EUR @ -
   plan: BROKERNODE-SHARED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 110.96 EUR @ -
   plan: BROKERNODE-SHARED-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 221.19 EUR @ -
   storage price: 0.0993 EUR @ -
-Clusters for Apache Kafka 3 nodes | messaging.kafka | node-high-availability | fr-par
+Clusters for Apache Kafka 3 nodes | messaging.kafka | node-high-availability | fr-par | nodes: 3-30
   plan: BROKERNODE-DEDICATED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 138.70 EUR @ -
   plan: BROKERNODE-DEDICATED2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 138.70 EUR @ -
   plan: BROKERNODE-SHARED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 110.96 EUR @ -
   plan: BROKERNODE-SHARED-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 221.19 EUR @ -
   storage price: 0.0993 EUR @ -
-Clusters for Apache Kafka Multi-AZ | messaging.kafka | node-high-availability | fr-par
+Clusters for Apache Kafka Multi-AZ | messaging.kafka | node-high-availability | fr-par | nodes: 3-30
   plan: BROKERNODE-DEDICATED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 152.57 EUR @ -
   plan: BROKERNODE-DEDICATED2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 152.57 EUR @ -
   plan: BROKERNODE-SHARED-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 121.91 EUR @ -
@@ -54,6 +54,38 @@ Elastic Metal | compute.baremetal | ipv6 | fr-par, nl-ams, pl-waw
   plan: EM-I420E-NVMe | 64 vcpu | 256 GiB | 3840 GiB storage | 900.09 EUR @ -
   storage prices: -
 Instances | compute.vm | ipv6, snapshots | fr-par, it-mil, nl-ams, pl-waw
+  plan: BASIC3-X12C-24G | 12 vcpu | 24 GiB | 0 GiB storage | 197.903 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 226.592 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X16C-32G | 16 vcpu | 32 GiB | 0 GiB storage | 259.3303 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 345.4981 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X2C-4G | 2 vcpu | 4 GiB | 0 GiB storage | 28.7978 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 43.2343 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 86.4685 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X4C-8G | 4 vcpu | 8 GiB | 0 GiB storage | 57.6707 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X6C-12G | 6 vcpu | 12 GiB | 0 GiB storage | 98.988 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 113.369 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X8C-16G | 8 vcpu | 16 GiB | 0 GiB storage | 129.7028 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 172.8618 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X12C-24G | 12 vcpu | 24 GiB | 0 GiB storage | 256.303 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X16C-32G | 16 vcpu | 32 GiB | 0 GiB storage | 341.786 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X24C-48G | 24 vcpu | 48 GiB | 0 GiB storage | 512.606 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X2C-4G | 2 vcpu | 4 GiB | 0 GiB storage | 42.705 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X32C-64G | 32 vcpu | 64 GiB | 0 GiB storage | 683.499 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X48C-96G | 48 vcpu | 96 GiB | 0 GiB storage | 1019.81 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X4C-8G | 4 vcpu | 8 GiB | 0 GiB storage | 85.41 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X64C-128G | 64 vcpu | 128 GiB | 0 GiB storage | 1366.998 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X6C-12G | 6 vcpu | 12 GiB | 0 GiB storage | 128.188 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X8C-16G | 8 vcpu | 16 GiB | 0 GiB storage | 170.893 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X96C-192G | 96 vcpu | 192 GiB | 0 GiB storage | 2039.62 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X12C-96G | 12 vcpu | 96 GiB | 0 GiB storage | 496.254 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X16C-128G | 16 vcpu | 128 GiB | 0 GiB storage | 661.672 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X24C-192G | 24 vcpu | 192 GiB | 0 GiB storage | 992.508 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X2C-16G | 2 vcpu | 16 GiB | 0 GiB storage | 82.709 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X32C-256G | 32 vcpu | 256 GiB | 0 GiB storage | 1323.344 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X48C-384G | 48 vcpu | 384 GiB | 0 GiB storage | 1983.41 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X4C-32G | 4 vcpu | 32 GiB | 0 GiB storage | 165.418 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X6C-48G | 6 vcpu | 48 GiB | 0 GiB storage | 248.127 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X8C-64G | 8 vcpu | 64 GiB | 0 GiB storage | 330.836 EUR @ fr-par, it-mil, nl-ams
   plan: PLAY2-MICRO | 4 vcpu | 8 GiB | 0 GiB storage | 40.2084 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 20.1042 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-PICO | 1 vcpu | 2 GiB | 0 GiB storage | 10.4244 EUR @ fr-par, nl-ams, pl-waw
@@ -72,8 +104,50 @@ Instances | compute.vm | ipv6, snapshots | fr-par, it-mil, nl-ams, pl-waw
   plan: PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 163.0674 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-XS | 4 vcpu | 16 GiB | 0 GiB storage | 81.906 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-XXS | 2 vcpu | 8 GiB | 0 GiB storage | 40.953 EUR @ fr-par, nl-ams, pl-waw
+  plan: STANDARD3-X12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 337.698 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 473.77 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 687.003 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 59.057 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 947.54 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1421.31 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 118.041 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1887.05 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 171.185 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 232.87 EUR @ fr-par, it-mil, nl-ams
   storage price: 0.0949 EUR @ -
 Kubernetes Kapsule | kubernetes.managed | autoscaling | fr-par, it-mil, nl-ams, pl-waw
+  plan: BASIC3-X12C-24G | 12 vcpu | 24 GiB | 0 GiB storage | 197.903 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 226.592 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X16C-32G | 16 vcpu | 32 GiB | 0 GiB storage | 259.3303 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 345.4981 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X2C-4G | 2 vcpu | 4 GiB | 0 GiB storage | 28.7978 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 43.2343 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 86.4685 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X4C-8G | 4 vcpu | 8 GiB | 0 GiB storage | 57.6707 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X6C-12G | 6 vcpu | 12 GiB | 0 GiB storage | 98.988 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 113.369 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X8C-16G | 8 vcpu | 16 GiB | 0 GiB storage | 129.7028 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 172.8618 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X12C-24G | 12 vcpu | 24 GiB | 0 GiB storage | 256.303 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X16C-32G | 16 vcpu | 32 GiB | 0 GiB storage | 341.786 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X24C-48G | 24 vcpu | 48 GiB | 0 GiB storage | 512.606 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X2C-4G | 2 vcpu | 4 GiB | 0 GiB storage | 42.705 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X32C-64G | 32 vcpu | 64 GiB | 0 GiB storage | 683.499 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X48C-96G | 48 vcpu | 96 GiB | 0 GiB storage | 1019.81 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X4C-8G | 4 vcpu | 8 GiB | 0 GiB storage | 85.41 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X64C-128G | 64 vcpu | 128 GiB | 0 GiB storage | 1366.998 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X6C-12G | 6 vcpu | 12 GiB | 0 GiB storage | 128.188 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X8C-16G | 8 vcpu | 16 GiB | 0 GiB storage | 170.893 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X96C-192G | 96 vcpu | 192 GiB | 0 GiB storage | 2039.62 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X12C-96G | 12 vcpu | 96 GiB | 0 GiB storage | 496.254 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X16C-128G | 16 vcpu | 128 GiB | 0 GiB storage | 661.672 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X24C-192G | 24 vcpu | 192 GiB | 0 GiB storage | 992.508 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X2C-16G | 2 vcpu | 16 GiB | 0 GiB storage | 82.709 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X32C-256G | 32 vcpu | 256 GiB | 0 GiB storage | 1323.344 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X48C-384G | 48 vcpu | 384 GiB | 0 GiB storage | 1983.41 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X4C-32G | 4 vcpu | 32 GiB | 0 GiB storage | 165.418 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X6C-48G | 6 vcpu | 48 GiB | 0 GiB storage | 248.127 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X8C-64G | 8 vcpu | 64 GiB | 0 GiB storage | 330.836 EUR @ fr-par, it-mil, nl-ams
   plan: PLAY2-MICRO | 4 vcpu | 8 GiB | 0 GiB storage | 40.2084 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 20.1042 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-PICO | 1 vcpu | 2 GiB | 0 GiB storage | 10.4244 EUR @ fr-par, nl-ams, pl-waw
@@ -92,8 +166,50 @@ Kubernetes Kapsule | kubernetes.managed | autoscaling | fr-par, it-mil, nl-ams, 
   plan: PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 163.0674 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-XS | 4 vcpu | 16 GiB | 0 GiB storage | 81.906 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-XXS | 2 vcpu | 8 GiB | 0 GiB storage | 40.953 EUR @ fr-par, nl-ams, pl-waw
+  plan: STANDARD3-X12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 337.698 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 473.77 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 687.003 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 59.057 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 947.54 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1421.31 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 118.041 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1887.05 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 171.185 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 232.87 EUR @ fr-par, it-mil, nl-ams
   storage price: 0.0949 EUR @ -
 Kubernetes Kapsule Dedicated | kubernetes.managed | autoscaling, node-high-availability | fr-par, it-mil, nl-ams, pl-waw
+  plan: BASIC3-X12C-24G | 12 vcpu | 24 GiB | 0 GiB storage | 197.903 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 226.592 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X16C-32G | 16 vcpu | 32 GiB | 0 GiB storage | 259.3303 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 345.4981 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X2C-4G | 2 vcpu | 4 GiB | 0 GiB storage | 28.7978 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 43.2343 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 86.4685 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X4C-8G | 4 vcpu | 8 GiB | 0 GiB storage | 57.6707 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X6C-12G | 6 vcpu | 12 GiB | 0 GiB storage | 98.988 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 113.369 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X8C-16G | 8 vcpu | 16 GiB | 0 GiB storage | 129.7028 EUR @ fr-par, it-mil, nl-ams
+  plan: BASIC3-X8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 172.8618 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X12C-24G | 12 vcpu | 24 GiB | 0 GiB storage | 256.303 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X16C-32G | 16 vcpu | 32 GiB | 0 GiB storage | 341.786 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X24C-48G | 24 vcpu | 48 GiB | 0 GiB storage | 512.606 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X2C-4G | 2 vcpu | 4 GiB | 0 GiB storage | 42.705 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X32C-64G | 32 vcpu | 64 GiB | 0 GiB storage | 683.499 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X48C-96G | 48 vcpu | 96 GiB | 0 GiB storage | 1019.81 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X4C-8G | 4 vcpu | 8 GiB | 0 GiB storage | 85.41 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X64C-128G | 64 vcpu | 128 GiB | 0 GiB storage | 1366.998 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X6C-12G | 6 vcpu | 12 GiB | 0 GiB storage | 128.188 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X8C-16G | 8 vcpu | 16 GiB | 0 GiB storage | 170.893 EUR @ fr-par, it-mil, nl-ams
+  plan: COMPUTE3-X96C-192G | 96 vcpu | 192 GiB | 0 GiB storage | 2039.62 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X12C-96G | 12 vcpu | 96 GiB | 0 GiB storage | 496.254 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X16C-128G | 16 vcpu | 128 GiB | 0 GiB storage | 661.672 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X24C-192G | 24 vcpu | 192 GiB | 0 GiB storage | 992.508 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X2C-16G | 2 vcpu | 16 GiB | 0 GiB storage | 82.709 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X32C-256G | 32 vcpu | 256 GiB | 0 GiB storage | 1323.344 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X48C-384G | 48 vcpu | 384 GiB | 0 GiB storage | 1983.41 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X4C-32G | 4 vcpu | 32 GiB | 0 GiB storage | 165.418 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X6C-48G | 6 vcpu | 48 GiB | 0 GiB storage | 248.127 EUR @ fr-par, it-mil, nl-ams
+  plan: MEMORY3-X8C-64G | 8 vcpu | 64 GiB | 0 GiB storage | 330.836 EUR @ fr-par, it-mil, nl-ams
   plan: PLAY2-MICRO | 4 vcpu | 8 GiB | 0 GiB storage | 40.2084 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 20.1042 EUR @ fr-par, nl-ams, pl-waw
   plan: PLAY2-PICO | 1 vcpu | 2 GiB | 0 GiB storage | 10.4244 EUR @ fr-par, nl-ams, pl-waw
@@ -112,6 +228,16 @@ Kubernetes Kapsule Dedicated | kubernetes.managed | autoscaling, node-high-avail
   plan: PRO2-S | 8 vcpu | 32 GiB | 0 GiB storage | 163.0674 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-XS | 4 vcpu | 16 GiB | 0 GiB storage | 81.906 EUR @ fr-par, nl-ams, pl-waw
   plan: PRO2-XXS | 2 vcpu | 8 GiB | 0 GiB storage | 40.953 EUR @ fr-par, nl-ams, pl-waw
+  plan: STANDARD3-X12C-48G | 12 vcpu | 48 GiB | 0 GiB storage | 337.698 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 473.77 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X24C-96G | 24 vcpu | 96 GiB | 0 GiB storage | 687.003 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 59.057 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X32C-128G | 32 vcpu | 128 GiB | 0 GiB storage | 947.54 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X48C-192G | 48 vcpu | 192 GiB | 0 GiB storage | 1421.31 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 118.041 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X64C-256G | 64 vcpu | 256 GiB | 0 GiB storage | 1887.05 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X6C-24G | 6 vcpu | 24 GiB | 0 GiB storage | 171.185 EUR @ fr-par, it-mil, nl-ams
+  plan: STANDARD3-X8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 232.87 EUR @ fr-par, it-mil, nl-ams
   storage price: 0.0949 EUR @ -
 Load Balancer | network.loadbalancer | ipv6 | fr-par, nl-ams, pl-waw
   plans: -

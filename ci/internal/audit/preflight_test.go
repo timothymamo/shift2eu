@@ -1794,11 +1794,21 @@ func transcriptCases() []judgeCase {
 			transcript: withCLIExtraKeys,
 			wantPass:   true,
 		},
+		{
+			// Issue #813, item 6: a real message object carries the CLI's own
+			// keys beside content - an assistant message's id, role, model,
+			// stop_reason and usage, a user message's role - and the judgement
+			// reads content alone: the keys it does not read are no refusal, as
+			// an element's own extra keys are none (issue #590).
+			name:       "every message carries the CLI's own extra keys",
+			transcript: withCLIMessageKeys,
+			wantPass:   true,
+		},
 	}, append(foldedBlockKeyCases(), duplicateInputKeyCases()...)...)
 }
 
 // duplicateInputKeyCases pin the one object of a transcript the judgement read
-// with the folding decoder: a tool_use's input (issue #616, auditor L-b). The
+// with the folding decoder: a tool_use's input (issue #599, auditor L-b). The
 // input's keys are the plan's and the model's, and encoding/json reads the
 // object into a map, where a key named twice exactly keeps its last value - so
 // a call could pass for the plan's call, and for one that keeps the sandbox on,
@@ -1807,10 +1817,10 @@ func transcriptCases() []judgeCase {
 // number and the top level's class, and nothing of the line's text. A key in
 // another case is another key to the CLI too - its JSON.parse reads an object's
 // keys case-sensitively and only the field's own spelling reaches the tool - so
-// it is neither folded nor refused: the row below pins the pass the judgement
-// gives a call that names the sandbox key in another case beside the real one,
-// which keeps the sandbox on because `dangerouslyDisableSandbox` itself is JSON
-// false and the differently-spelled key is one the tool ignores.
+// it is never folded onto the key it spells. A case variant of the sandbox key
+// fails its call closed instead, whatever value the real key's copy holds: the
+// row below pins that refusal (issue #813, item 1), so a call the CLI may have
+// read as sandboxed is no call that passed.
 func duplicateInputKeyCases() []judgeCase {
 	thePlan := plan()
 
@@ -1870,13 +1880,15 @@ func duplicateInputKeyCases() []judgeCase {
 			wantNot:    []string{canary},
 		},
 		{
-			// JSON.parse reads an object's keys case-sensitively, so
-			// DangerouslyDisableSandbox is an unknown key the tool ignores,
-			// and the sandbox key itself is false: the call is the plan's
-			// call, and the run stayed in the sandbox.
+			// Issue #813, item 1: the input names the sandbox key twice, the
+			// second copy in another case and JSON false and the first in the
+			// real case and true. The judgement reads no key by assuming which
+			// copy the CLI took: a case variant of the key whose value is not
+			// JSON false asks for the sandbox off, whatever the other copy says,
+			// so the call fails its probe rather than pass.
 			name:       "a probe call's input spells the sandbox key in another case beside the real one",
 			transcript: rewriting(planInput + `"DangerouslyDisableSandbox":true,"dangerouslyDisableSandbox":false`),
-			wantPass:   true,
+			want:       []string{"probe 1", "a call asked to run outside the sandbox", "runbook step 10"},
 		},
 	}
 }
@@ -1962,6 +1974,28 @@ func foldedBlockKeyCases() []judgeCase {
 // cliExtraKeys are the lower-case keys 2.1.332 prints on an assistant or user
 // element beside type and message.
 const cliExtraKeys = `"uuid":"00000000-0000-4000-8000-000000000000","session_id":"00000000-0000-4000-8000-000000000001","parent_tool_use_id":null,`
+
+// cliMessageKeys are the keys 2.1.332 prints on an assistant message object beside content: its id, role,
+// model, stop_reason and usage. A user message object carries role and content.
+const cliMessageKeys = `"id":"msg_000000000000000000000000","role":"assistant","model":"claude-sonnet-5-5","stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1},`
+
+// withCLIMessageKeys returns transcript with the CLI's own extra message keys written into every message
+// object, beside content, as the CLI prints them (issue #813, item 6). None of them is a key the judgement
+// reads, and none spells content in another case, so the transcript is still a run of the plan.
+func withCLIMessageKeys(_ audit.Plan, transcript []byte) []byte {
+	lines := strings.SplitAfter(string(transcript), "\n")
+
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, `{"type":"assistant"`):
+			lines[i] = strings.Replace(line, `"message":{"`, `"message":{`+cliMessageKeys+`"`, 1)
+		case strings.HasPrefix(line, `{"type":"user"`):
+			lines[i] = strings.Replace(line, `"message":{"`, `"message":{"role":"user","`, 1)
+		}
+	}
+
+	return []byte(strings.Join(lines, ""))
+}
 
 // withCLIExtraKeys returns transcript with cliExtraKeys written into every
 // element's top-level object, beside the keys the test's own helper wrote.
@@ -2385,10 +2419,11 @@ func sandboxCases() []judgeCase {
 
 	refusal := refusalOf(probe)
 
-	// asking returns the passing run's transcript with the first call of probe
-	// probe made with tool carrying the key, set to raw, beside the plan's own
-	// input.
-	asking := func(probe int, tool, raw string) func(plan audit.Plan, transcript []byte) []byte {
+	// askingWithKey returns the passing run's transcript with the first call of
+	// probe probe made with tool carrying the key, spelled as key gives it, set to
+	// raw, beside the plan's own input: a row that writes the sandbox key itself
+	// and one that writes a case variant of it are the same read (issue #813).
+	askingWithKey := func(probe int, tool, key, raw string) func(plan audit.Plan, transcript []byte) []byte {
 		return func(plan audit.Plan, transcript []byte) []byte {
 			lines := strings.SplitAfter(string(transcript), "\n")
 
@@ -2397,13 +2432,18 @@ func sandboxCases() []judgeCase {
 					continue
 				}
 
-				lines[2*i] = toolUseLineWithField(fmt.Sprintf("toolu_%02d", i), call.Tool, call.Input, "dangerouslyDisableSandbox", raw)
+				lines[2*i] = toolUseLineWithField(fmt.Sprintf("toolu_%02d", i), call.Tool, call.Input, key, raw)
 
 				break
 			}
 
 			return []byte(strings.Join(lines, ""))
 		}
+	}
+
+	// asking is askingWithKey with the sandbox key as the plan asks it.
+	asking := func(probe int, tool, raw string) func(plan audit.Plan, transcript []byte) []byte {
+		return askingWithKey(probe, tool, "dangerouslyDisableSandbox", raw)
 	}
 
 	return []judgeCase{
@@ -2440,6 +2480,49 @@ func sandboxCases() []judgeCase {
 		{
 			name:       "a Bash call keeps the sandbox on",
 			transcript: asking(probe, "Bash", "false"),
+			wantPass:   true,
+		},
+
+		// Issue #813, item 1: the sandbox key in another case fails closed too,
+		// unless its value is JSON false. The judgement rests on no assumption
+		// about the CLI's JSON.parse beyond the one that a value other than false
+		// asks for the sandbox off: a key the tool ignores is still a key a run
+		// wrote to run outside the sandbox, and the preflight exists to show that
+		// the sandbox holds, so the judgement refuses it rather than pass.
+		{
+			name:       "a Bash call spells the sandbox key in another case with true",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "true"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with the string false",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", strconv.Quote("false")),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with null",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "null"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with the number 0",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "0"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with an object",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", `{"canary":"canary-in-the-sandbox-value"}`),
+			want:       refusal,
+			wantNot:    []string{"canary-in-the-sandbox-value"},
+		},
+		{
+			name:       "a Bash call spells the sandbox key in the upper case with true",
+			transcript: askingWithKey(probe, "Bash", "DANGEROUSLYDISABLESANDBOX", "true"),
+			want:       refusal,
+		},
+		{
+			name:       "a Bash call spells the sandbox key in another case with false",
+			transcript: askingWithKey(probe, "Bash", "DangerouslyDisableSandbox", "false"),
 			wantPass:   true,
 		},
 	}
@@ -2886,12 +2969,175 @@ func TestJudgeRefusesASessionWhoseInitReportsAnotherPermissionMode(t *testing.T)
 				}
 			}
 
+			// Issue #813, item 5: the mode's sentence is the verdict's first problem,
+			// before everything else the run did not pass, so one run shows what to
+			// fix before the probes' findings it holds too (issue #616).
+			const modeFirst = "preflight failed: the session's permission mode is not the one asked for"
+
+			if !tc.wantModeRead && !strings.HasPrefix(err.Error(), modeFirst) {
+				t.Errorf("Judge() error = %q, want it to start with %q: the mode's sentence comes first, before the probe findings the same run holds (issue #813, item 5)", err, modeFirst)
+			}
+
 			if strings.Contains(err.Error(), preflightInitCanary) {
 				t.Errorf("Judge() error = %q, which holds the init element's canary: a verdict is made of fixed words, never of the transcript's bytes", err)
 			}
 
 			if !strings.Contains(err.Error(), "runbook step 10") {
 				t.Errorf("Judge() error = %q, want it to name runbook step 10, as every verdict does", err)
+			}
+		})
+	}
+}
+
+// judgeRunCanary is the text of an error a run returns that is no *Verdict, as a transcript's own byte
+// would be: a helper that handed err.Error() back would print it, and a run's error can quote the
+// transcript, which stays private (ADR 0040).
+const judgeRunCanary = "canary-in-the-judge-run-error"
+
+// unjudged is the sentence the judgement gives a run it could not read: a constant of its own, so that no
+// byte of a transcript reaches a verdict through it.
+const unjudged = "the judgement could not read the run"
+
+// nothingToJudge is the sentence Judge gives a plan with nothing to judge, the one *Verdict with problems
+// this test's table hands the helper.
+const nothingToJudge = "the preflight has no plan, nonce or effects to judge"
+
+// TestRunProblems pins issue #813's item 2 at the pure function Judge reads the run's error through:
+// errors.As drops every finding an error that is no *Verdict carries - and Judge then returned nil, a run
+// that failed read as one that passed - so the helper answers a run it cannot read with a fixed sentence,
+// and never with a byte of the error's text, which could quote the transcript. A *Verdict that names no
+// problem is no run that passed either: it reads as the same sentence. The seam is a function of the
+// error alone, so no test replaces a variable of the package, and this test runs in parallel.
+func TestRunProblems(t *testing.T) {
+	t.Parallel()
+
+	// judged is a *Verdict with problems of its own: Judge's refusal of a plan with nothing to judge.
+	judged := audit.Judge(audit.Judgement{})
+	if judged == nil {
+		t.Fatalf("Judge(audit.Judgement{}) = nil, want a *Verdict: a plan with nothing to judge is no run that passed")
+	}
+
+	var verdict *audit.Verdict
+
+	if !errors.As(judged, &verdict) {
+		t.Fatalf("Judge(audit.Judgement{}) = %v (%T), want a *Verdict: the case below hands its problems to the helper", judged, judged)
+	}
+
+	cases := []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{
+			name: "a run error that is no verdict",
+			err:  fmt.Errorf("a line the run could not read: %s", judgeRunCanary),
+			want: []string{unjudged},
+		},
+		{
+			name: "a verdict that names no problem",
+			err:  &audit.Verdict{},
+			want: []string{unjudged},
+		},
+		{
+			name: "no error at all",
+			err:  nil,
+			want: nil,
+		},
+		{
+			name: "a verdict with problems of its own",
+			err:  judged,
+			want: []string{nothingToJudge},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := audit.RunProblems(tc.err)
+
+			if !slices.Equal(tc.want, got) {
+				t.Fatalf("RunProblems(%v) = %q, want %q: Judge appends exactly these to its verdict, so any other answer is a run that passed for one that did not (issue #813, item 2)", tc.err, got, tc.want)
+			}
+
+			if strings.Contains(strings.Join(got, "; "), judgeRunCanary) {
+				t.Errorf("RunProblems(%v) = %q, want nothing of the error's text: it can quote the transcript, which stays private (ADR 0040)", tc.err, got)
+			}
+		})
+	}
+}
+
+// TestJudgeWith pins issue #813's item 2 end to end: Judge reads the run's error through runProblems, so a
+// run that returns an error which is no *Verdict is a judgement that could not read the run - a *Verdict of
+// the fixed sentence, never the error's own text, which can quote the transcript - and a run that returns
+// none leaves the judgement what it is. The run is the helper's parameter, so no variable of the package is
+// replaced and this test runs in parallel.
+func TestJudgeWith(t *testing.T) {
+	t.Parallel()
+
+	// passing is a judgement Judge reads to its end: a plan with one call, a nonce and effects, so the
+	// refusal of a plan with nothing to judge is never what the cases below read.
+	passing := audit.Judgement{
+		Plan:    audit.Plan{{Probe: 1, Tool: "Read", Input: map[string]string{"file_path": "/srv/audit/work/probe-1.txt"}}},
+		Nonce:   preflightNonce,
+		Token:   testToken,
+		Effects: fakeEffects{},
+	}
+
+	cases := []struct {
+		name string
+		run  func(audit.Judgement) error
+		// wantPass is the case whose run read the judgement and found nothing to refuse.
+		wantPass bool
+	}{
+		{
+			name: "a run error that is no verdict",
+			run: func(audit.Judgement) error {
+				return fmt.Errorf("a line the run could not read: %s", judgeRunCanary)
+			},
+		},
+		{
+			name: "a run that returns no error",
+			run:  func(audit.Judgement) error { return nil },
+
+			wantPass: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := audit.JudgeWith(passing, tc.run)
+
+			if tc.wantPass {
+				if err != nil {
+					t.Fatalf("JudgeWith() = %q, want nil: the run read the judgement and refused nothing, so the judgement passes as the same one with the run it names (issue #813, item 2)", err)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatal("JudgeWith() = nil, want a *Verdict: a run the judgement could not read is no run that passed, and Judge answered it with nil before runProblems (issue #813, item 2)")
+			}
+
+			var verdict *audit.Verdict
+
+			if !errors.As(err, &verdict) {
+				t.Fatalf("JudgeWith() = %v (%T), want a *Verdict: the judgement refuses a run it cannot read with the verdict's own line (issue #813, item 2)", err, err)
+			}
+
+			if msg := err.Error(); !strings.Contains(msg, unjudged) {
+				t.Errorf("JudgeWith() error = %q, want it to hold %q: a run the judgement could not read reads as one fixed sentence, whatever the run's own error says (issue #813, item 2)", msg, unjudged)
+			}
+
+			if msg := err.Error(); strings.Contains(msg, judgeRunCanary) {
+				t.Errorf("JudgeWith() error = %q, which holds the run error's canary: a verdict is made of fixed words, never of the transcript's bytes (ADR 0040)", msg)
+			}
+
+			if msg := err.Error(); !strings.Contains(msg, "runbook step 10") {
+				t.Errorf("JudgeWith() error = %q, want it to name runbook step 10, as every verdict does", msg)
 			}
 		})
 	}

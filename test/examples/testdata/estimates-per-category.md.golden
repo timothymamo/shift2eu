@@ -53,7 +53,7 @@ it stores, so a registry with no size reads `no-size` (ADR 0055).
 | `Scaleway` | `database.mysql` | 2 vCPU, 4 GiB memory, 50 GiB storage, count 1, 730 h/month | `Managed Database for PostgreSQL and MySQL High Availability` | `DB-PLAY2-NANO` | €34.46 |  |
 | `Scaleway` | `database.postgresql` | 2 vCPU, 4 GiB memory, 50 GiB storage, count 1, 730 h/month | `Managed Database for PostgreSQL and MySQL High Availability` | `DB-PLAY2-NANO` | €34.46 |  |
 | `Scaleway` | `kubernetes.managed` | 2 vCPU, 4 GiB memory, count 3, 730 h/month | `Kubernetes Kapsule` | `PLAY2-NANO` | €60.31 |  |
-| `Scaleway` | `messaging.kafka` | 2 vCPU, 8 GiB memory, 100 GiB storage, count 3, 730 h/month | `Clusters for Apache Kafka` | `BROKERNODE-SHARED-2C-8G` | €362.67 |  |
+| `Scaleway` | `messaging.kafka` | 2 vCPU, 8 GiB memory, 100 GiB storage, count 3, 730 h/month | `Clusters for Apache Kafka 3 nodes` | `BROKERNODE-SHARED-2C-8G` | €362.67 |  |
 | `Scaleway` | `messaging.queue` | none | none | none | — | `usage-priced` |
 | `Scaleway` | `messaging.topic` | none | none | none | — | `usage-priced` |
 | `Scaleway` | `network.dns` | none | none | none | — | `not-priced` |
@@ -66,8 +66,8 @@ it stores, so a registry with no size reads `no-size` (ADR 0055).
 | `Scaleway` | `storage.object` | 100 GiB storage | `Object Storage` | none | €1.61 |  |
 | `UpCloud` | `cache.redis` | 6 GiB memory, count 2, 730 h/month, `node-high-availability` | `Managed Valkey Multi-node` | `2x2xCPU-8GB` | €233.19 |  |
 | `UpCloud` | `compute.vm` | 2 vCPU, 4 GiB memory, count 1, 730 h/month | `Cloud Servers` | `STARTER-2xCPU-4GB` | €12.00 |  |
-| `UpCloud` | `database.mysql` | 2 vCPU, 4 GiB memory, 50 GiB storage, count 1, 730 h/month | `Managed MySQL Multi-node` | `rdb.standard.2CPU-8GB` | €67.93 |  |
-| `UpCloud` | `database.postgresql` | 2 vCPU, 4 GiB memory, 50 GiB storage, count 1, 730 h/month | `Managed PostgreSQL Multi-node` | `rdb.standard.2CPU-8GB` | €67.93 |  |
+| `UpCloud` | `database.mysql` | 2 vCPU, 4 GiB memory, 50 GiB storage, count 1, 730 h/month | `Managed MySQL` | `rdb.standard.2CPU-8GB` | €65.90 |  |
+| `UpCloud` | `database.postgresql` | 2 vCPU, 4 GiB memory, 50 GiB storage, count 1, 730 h/month | `Managed PostgreSQL` | `rdb.standard.2CPU-8GB` | €65.90 |  |
 | `UpCloud` | `kubernetes.managed` | 2 vCPU, 4 GiB memory, count 3, 730 h/month | `Managed Kubernetes` | `STARTER-2xCPU-4GB` | €36.00 |  |
 | `UpCloud` | `network.loadbalancer` | none | none | none | — | `not-priced` |
 | `UpCloud` | `search.opensearch` | 2 vCPU, 8 GiB memory, 80 GiB storage, count 3, 730 h/month, `node-high-availability` | `Managed OpenSearch Multi-node` | `3x2xCPU-8GB-240GB` | €405.56 |  |

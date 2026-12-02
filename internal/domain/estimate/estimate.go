@@ -583,8 +583,10 @@ func byStorage(r inventory.Resource, offerings []catalog.Offering, region string
 // byStoredGiB estimates a resource priced by the GiB it stores (ADR 0055): on
 // each best candidate offering, an offering with plans is covered by its plans
 // whose included storage holds the stored GiB, and an offering without plans
-// is always covered, at the stored GiB × its per-GiB price. When every best
-// offering has plans and none covers, the reason is NoPlanLargeEnough with
+// is always covered, at the stored GiB × its per-GiB price. When no plan
+// covers and no offering that covers is offered in region (every best
+// offering has plans, or the only per-GiB ones are sold elsewhere, issue
+// #817), the reason is NoPlanLargeEnough with
 // the plan that includes the most storage (then plan name, then offering
 // name). Each covering offering offered in region gives one amount, its
 // cheapest covering plan with a price (ties by less included storage, then
@@ -640,7 +642,24 @@ func byStoredGiB(r inventory.Resource, offerings []catalog.Offering, region stri
 		}
 	}
 
-	if len(options) == 0 && len(all) > 0 {
+	var (
+		offered       []option
+		anyPlanCovers bool
+	)
+
+	for _, opt := range options {
+		anyPlanCovers = anyPlanCovers || opt.covering != nil
+
+		if opt.offering.AvailableIn(region) {
+			offered = append(offered, opt)
+		}
+	}
+
+	// The plans are too small when no plan covers the stored GiB and nothing
+	// that would cover it is offered in region: a per-GiB offering sold only
+	// elsewhere prices nothing here, so it does not turn the too-small reason
+	// into NotOffered (issue #817).
+	if !anyPlanCovers && len(offered) == 0 && len(all) > 0 {
 		largest := all[0]
 		for _, op := range all[1:] {
 			if holdsMore(op, largest) {
@@ -653,14 +672,6 @@ func byStoredGiB(r inventory.Resource, offerings []catalog.Offering, region stri
 		e.Largest = planOf(largest, region)
 
 		return e
-	}
-
-	var offered []option
-
-	for _, opt := range options {
-		if opt.offering.AvailableIn(region) {
-			offered = append(offered, opt)
-		}
 	}
 
 	if len(offered) == 0 {
@@ -810,6 +821,11 @@ func (m matcher) cheapest(covering []offeredPlan, region string, nodes int64) (o
 		found bool
 	)
 
+	// Invariant shared with billedBefore: the plans compared here all run nodes
+	// when anyRuns is true (the others are skipped), so billedBefore orders
+	// them by bill alone; only when anyRuns is false, and every plan falls
+	// short, does it put the largest Max first. Pass billedBefore this anyRuns,
+	// never a per-plan runs.
 	for _, p := range priced {
 		if anyRuns && !p.runs {
 			continue

@@ -585,7 +585,7 @@ PoCs go only into the encrypted results or an advisory, never into `testdata/`.
   | Unconfirmed, suspected medium or above | A draft advisory, marked unconfirmed. |
   | Category injection, authentication bypass, credential exposure or remote code execution, **whatever the severity** | A draft advisory. |
   | Missing or unknown severity or category | A draft advisory. |
-  | A secret found in the git history (gitleaks) | Always private: a draft advisory naming the commit and the rule only, never the value, marked **"unconfirmed: maintainer to check"** (the model job has no full-history checkout and gitleaks redacts the value, so the run cannot tell a real secret from a fixture); it is **never tried against the service**. The action is a check, and if real, rotation by the maintainer. |
+  | A secret found in the git history (gitleaks) | Always private: a draft advisory naming the commit and the rule only, never the value, marked **"unconfirmed: maintainer to check"** (the model job fetches the full history, but gitleaks redacts the value, so the run cannot tell a real secret from a fixture); it is **never tried against the service**. The action is a check, and if real, rotation by the maintainer. |
   | Confirmed low or informational (hardening included) | The report; after the report is merged, one `security` issue each unless an issue, open or closed, carries its fingerprint (Decision 7). |
   | Unconfirmed, suspected low or informational | The report's "needs investigation" list, no issue. |
 

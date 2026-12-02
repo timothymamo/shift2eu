@@ -37,10 +37,86 @@
 // TestInfraWorkflowCurlBudgetsFitTheirTimeouts adds up each curl's worst case,
 // --max-time alone, plus --retry-max-time when it retries, times the passes of
 // each shell loop it runs in (declared in the test per loop line, nested
-// loops multiplied, an undeclared loop reported); in a step that runs a curl, the step's GNU timeout commands
-// count too. Each step's and each job's sum must stay strictly below its
-// timeout-minutes (GitHub's 360 for a job that names none). The workflow tests
-// read the workflows' text and write nothing: no network.
+// loops multiplied, an undeclared loop reported); in a step that runs a curl,
+// the step's GNU timeout commands count too. Each step's and each job's sum
+// must stay strictly below its timeout-minutes (GitHub's 360 for a job that
+// names none). The workflow tests read the workflows' text and write nothing:
+// no network.
+//
+// A curl that waits for a stalled connection, or for a server that stops
+// sending, has no deadline of its own, and --retry repeats a whole attempt: a
+// call's worst case is --max-time alone while it does not retry, and
+// --max-time plus --retry-max-time while it does, because the last attempt
+// may start just before the retry budget runs out and then take a full
+// --max-time, as the budget comments of .github/workflows/vm-tools.yml state
+// theirs. curl's own backoff sleeps between attempts sit outside that sum, so
+// the margin each workflow's timeout leaves absorbs them. A run whose
+// downloads stall past its step's or its job's timeout-minutes is killed
+// there, and what it did is lost. A step's GNU timeout commands wrap a tool
+// the way --max-time wraps a download, so their durations are part of its
+// budget too: a step that downloads for 1020 seconds and then lets trivy fetch
+// its vulnerability database for 10 minutes needs 1620 seconds of its
+// timeout-minutes, not 1020.
+//
+// These checks read the workflows as text, through the small part of YAML
+// they need - a job under jobs: at two spaces, its keys at four, its step
+// items at six, a step's keys at eight, the lines of a step's run:, env: or
+// with: block deeper still - because the module holds no YAML reader, its
+// tests included. Only a run: block's lines are a script: the scan tells it
+// from an env: or a with: block beside it by the key that opened the block,
+// walks each script line's loop opens and closes in the order it writes them,
+// and reports a loop it cannot pair - a do: on a line of its own or with a
+// command or a comment after it, an opener continued on a backslash, a
+// C-style for - rather than count one pass of it (issue #814). A run: key,
+// quoted or not, opens the script whatever follows it on its line (a block
+// indicator, an anchor, a tag, a comment or a command). Wherever the scan is
+// unsure it counts more passes or reports, never fewer (issue #814):
+//
+//   - A loop's for, while or until and its do are read off the raw line, so
+//     one inside a string (bash -c "for ...") or after a ${#..}, a $'..\'..'
+//     or a string the previous line opened is still seen. They are read at a
+//     command start: the line's first word, or a word after a ;, &, |, (, ),
+//     backtick or quote, after a { written as a word of its own, or after a
+//     then, else, do, time or ! that itself starts a command.
+//   - A done closes a loop only when read outside strings and comments, at a
+//     stricter command start: first on its line, or after a ;, &, |, ( or
+//     backtick, a { word, or a then, else, do, time or ! (no ")" or quote).
+//     "echo done" closes nothing, and inside case ... esac neither does a
+//     "done)" pattern. A string or a substitution a line leaves open carries
+//     into the next line, which starts inside it, so a done in a string that
+//     spans lines closes nothing either; a comment ends the line with them as
+//     they stand.
+//   - No loop word of a heredoc's body (<<WORD, <<-WORD, <<'WORD', <<"WORD")
+//     is read, up to its terminator line: the word alone, past the literal
+//     block's own indentation and, for <<-, the line's leading tabs, so an
+//     indented "  EOF" ends no <<EOF. A << inside arithmetic, $(( ... )) or
+//     (( ... )) whose )) closes it on the same line, is a shift and opens
+//     none; a (( no )) closes on its line is read as nested subshells, as
+//     bash reads it, and its << opens a heredoc. A heredoc a script
+//     never ends is reported.
+//   - Only a literal block (run: |, |-, |+, or nothing but a comment on its
+//     key's line) is read line by line. A curl or
+//     a timeout command in a run: value YAML folds into one line - a command
+//     on the key's line with deeper lines under it, a folded >, a quoted value
+//     spanning lines - is counted and reported as one the scan cannot place; a
+//     one-line run: in YAML quotes is read without them, a " #" comment after
+//     its closing quote included.
+//   - A curl or a timeout command on any other line of a job that is no
+//     script line - a key's line, a step written as a flow mapping, a block
+//     under another key - is reported as one the scan cannot place, except
+//     under an env: (a value no shell runs) and a timeout under a with:.
+//   - A timeout-minutes key is read quoted or not.
+//
+// What it still reads more than a shell does: a loop's opener word in a string
+// at a command start ("echo 'a; for b'") is reported as a loop, and
+// "for f in $(a; b); do" as one with no "; do" to pair, a curl or a timeout
+// command written inside a heredoc's body is still found and counted, and a <<
+// inside arithmetic that spans lines opens a heredoc, which is reported when
+// the script never ends it. What it does not read
+// at all, out of scope: an eval of a variable, a repeat that xargs or another
+// program makes, and a loop hidden in a variable or a function defined
+// elsewhere. It counts only loops written "for ...; do" on one line.
+// Nothing here runs a shell or a curl, and nothing of it reaches the network.
 // TestVMToolsWorkflowChecksTheOtelcolPins and
 // TestVMToolsPinCheckCatchesTheRegressions (vmtoolspins_test.go, issue #791)
 // read the "VM tools" workflow's verify-pins job and pin that it downloads each

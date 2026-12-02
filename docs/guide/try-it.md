@@ -92,9 +92,9 @@ summary counts the fits and gives each target's estimated total:
 | partial | 3 | 11 | 4 |
 | none | 6 | 2 | 8 |
 | total | 19 | 19 | 19 |
-| `OVHcloud` estimate | €2,143.49 per month for 12 of 19 resources (storage not included in 4 estimates) |  |  |
+| `OVHcloud` estimate | €2,657.26 per month for 12 of 19 resources (storage not included in 4 estimates) |  |  |
 | `Scaleway` estimate |  | €2,406.21 per month for 13 of 19 resources (storage not included in 5 estimates) |  |
-| `UpCloud` estimate |  |  | €1,236.33 per month for 10 of 19 resources |
+| `UpCloud` estimate |  |  | €1,351.91 per month for 10 of 19 resources |
 
 Estimates are list prices on each catalog's retrieval date, excluding VAT and discounts; each target's own section gives its basis.
 ```
@@ -362,7 +362,7 @@ rank the targets or recommend one.
 ```markdown
 | ID | Category | `OVHcloud` fit | `OVHcloud` best offering | `OVHcloud` monthly estimate | `Scaleway` fit | `Scaleway` best offering | `Scaleway` monthly estimate | `UpCloud` fit | `UpCloud` best offering | `UpCloud` monthly estimate |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `shop-db` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced` | €236.81 (count assumed 1) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL High Availability` | €81.29 (count assumed 1) (730 hours assumed) | direct | `Managed PostgreSQL Multi-node` | €98.35 (count assumed 1) (730 hours assumed) |
+| `shop-db` | `database.postgresql` | direct | `Managed PostgreSQL Multi-node Advanced` | €587.80 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) (730 hours assumed) | partial | `Managed Database for PostgreSQL and MySQL High Availability` | €81.29 (count assumed 1) (730 hours assumed) | direct | `Managed PostgreSQL Multi-node` | €156.14 (count assumed 1) (billed at 2 nodes: the offering's minimum) (730 hours assumed) |
 | `shop-thumbnailer` | `serverless.function` | none |  | not estimated: no fit | direct | `Serverless Functions` | not estimated: usage-priced | none |  | not estimated: no fit |
 ```
 

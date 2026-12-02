@@ -174,7 +174,18 @@
 // by the longest literal every match holds (requiredLiteral, read from the
 // parsed pattern), so a line or script that lacks it is passed over without
 // running the regexp: the same answers, several times faster under the race
-// detector (issue #799).
+// detector (issue #799). The guarded regexp holds its regexp in a named,
+// unexported field, so outside this package's files only its guarded methods
+// can be called on it; a file of this package can still reach the field
+// (issue #814). ReleaseWorkflow's patterns stay plain, as measured for issue
+// #814 on 2026-12-02: its check takes about 32 ms a call against about 298 ms
+// for the guarded audit check, regexp is about 15% of its CPU, and about 90%
+// of that is the two case-insensitive secrets patterns (secretRef and
+// secretsWord), which hold no literal to guard by: guarding the rest would
+// save next to nothing. The timings come from a throwaway benchmark, not
+// committed, that called ReleaseWorkflow and AuditWorkflow on the real
+// release.yml and scheduled-security-audit.yml, read from disk, under the
+// race detector; the shares come from a CPU profile of the same benchmark.
 //
 // ReleasePleaseWorkflow and ReleasePleaseConfig hold the workflow that
 // proposes the next release, .github/workflows/release-please.yml, and the

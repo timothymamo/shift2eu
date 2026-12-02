@@ -701,6 +701,51 @@ var (
 	hardeningActiveCheck = failureBranch(`(?m)^[ \t]*if systemctl is-active --quiet docker\.service docker\.socket`,
 		`if systemctl is-active --quiet docker.service docker.socket`,
 		"::error title=Audit model::Docker is still running: see runbook step 10")
+	// The upload is the model job's one action, so it runs last, from code
+	// the runner unpacked under _actions/, which the runner's user owns, by
+	// the runner's own node (issue #813, item 10, ADR 0040). The step before
+	// the hardening step, while sudo still works, digests both into a
+	// root-owned, read-only manifest under /srv/audit; it refuses a manifest
+	// that misses either part, so a wrong path is loud instead of a check that
+	// silently covers less. The step directly before the upload re-reads the
+	// manifest with /usr/bin/sha256sum under the root-only PATH.
+	recordActionTree = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum`),
+		`find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum, on a line of its own: the runner's unpacked copy of the upload action`)
+	// The node search is the shipped line whole: a narrowed root, another
+	// depth or a looser pattern covers less, or other files, with no message
+	// (the round's audit L2 and review S2).
+	recordNode = command(wholeLine(`find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum`),
+		`find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum, on a line of its own: the runner's node binaries, one of which runs the upload action, under either layout of the runner image`)
+	recordInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256`),
+		`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256, on a line of its own: the manifest root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
+	// A digest covers a file's bytes alone: a file the session added, or a
+	// directory or link it put in place of one, is a change only the tree's
+	// sorted entry list shows, and node loads code from a node_modules
+	// directory on the action's path or in the runner's global folders, which
+	// no digest of the action's tree covers (the round's audit L1 and review
+	// S3). The record step lists the tree and installs the list beside the
+	// manifest; the verify step lists it again and compares the two through
+	// the root-only PATH's /usr/bin/cmp; both refuse a node_modules directory.
+	recordTree = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"`),
+		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list", on a line of its own: every entry of the action's tree with its type, in byte order`)
+	recordTreeInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
+		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
+	noModulesCond   = `if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]`
+	noModulesMsg    = "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
+	recordNoModules = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(noModulesCond), noModulesCond, noModulesMsg)
+	verifyTree      = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify"`),
+		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify", on a line of its own: the action's tree listed again as the record step listed it`)
+	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list`),
+		`if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list`,
+		"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10")
+	verifyNoModules = recordNoModules
+	recordCovered   = failureBranch(
+		`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256`),
+		`if ! grep -Eq <the action's code> /srv/audit/actions.sha256 || ! grep -Eq <the runner's node> /srv/audit/actions.sha256`,
+		"::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10")
+	verifyDigests = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`),
+		`if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`,
+		"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10")
 	// The launcher prints one constant class, so an expired or revoked token,
 	// the usage limit, a failed preflight and a managed-settings path read
 	// alike here: the step's line names what the maintainer recovers from.
@@ -933,9 +978,9 @@ var auditJobs = []auditJob{
 		downloadsModules: "Download the Go modules",
 		gitStep:          auditFetchStep,
 		steps: []auditStep{
-			// No action (issue #627): /usr/bin/git fetches the commit the run
-			// started on, with no credential, so no post: step runs after the
-			// model session.
+			// No checkout action (issue #627): /usr/bin/git fetches the commit
+			// the run started on, with no credential. The job's one action is
+			// the upload, its last step (issue #813, item 10).
 			{
 				name:     auditFetchStep,
 				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
@@ -996,6 +1041,11 @@ var auditJobs = []auditJob{
 			},
 			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
 			{
+				name:  "Record the upload action's digests",
+				runs:  []auditCommand{recordActionTree, recordNode, recordInstall, recordTree, recordTreeInstall, recordNoModules, recordCovered},
+				order: []auditCommand{recordActionTree, recordNode, recordInstall, recordTree, recordTreeInstall, recordNoModules, recordCovered},
+			},
+			{
 				name: "Stop Docker and remove the runner user's sudo rule",
 				runs: append([]auditCommand{
 					command(`systemctl stop docker`, "systemctl stop docker"),
@@ -1031,6 +1081,14 @@ var auditJobs = []auditJob{
 				},
 				refuses: []auditCommand{command(`/srv/audit/work/result\.json`,
 					"/srv/audit/work/result.json, the work area's result read again by its path, want ${RUNNER_TEMP}/result.json, the bytes the launcher checked (-result-out)")},
+			},
+			// Directly before the upload, the job's last step (issue #813, item
+			// 10): no guardsChecksums, which wants the download steps' form.
+			{
+				name:  "Verify the upload action's digests",
+				env:   []auditRead{auditRootPath},
+				runs:  []auditCommand{verifyDigests, verifyTree, verifyTreeCompared, verifyNoModules},
+				order: []auditCommand{verifyDigests, verifyTree, verifyTreeCompared, verifyNoModules},
 			},
 			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},
 		},
@@ -1204,12 +1262,19 @@ func AuditWorkflow(src []byte) []string {
 	}
 
 	r := &schemaReader{raw: rawLines(src)}
+
+	// The document is split once: the line rules' stepLines and the schema
+	// read the same lines.
+	lines, err := yamlread.SplitLines(src)
 	a := &auditReader{r: r, allowed: map[int][]string{}}
+
+	if err == nil {
+		a.lines = lines
+	}
 
 	a.lineRules()
 	a.containerStarts()
 
-	lines, err := yamlread.SplitLines(src)
 	if err != nil {
 		r.fail("read the audit workflow: %v", err)
 
@@ -1236,6 +1301,8 @@ type auditReader struct {
 	// allowed are, by line number, the references read on that line where the
 	// spec allows them.
 	allowed map[int][]string
+	// lines is the document as yamlread split it, nil when it could not.
+	lines []yamlread.Line
 }
 
 // lineRules checks every line on its own: the secrets context in a form no
@@ -1350,16 +1417,15 @@ var auditRootPath = auditRead{key: "PATH", value: auditModelPath}
 // planted stands in for it.
 const auditGit = "/usr/bin/git"
 
-// auditModelUpload is the one action the model job runs: actions/upload-artifact
-// runs no post: step (issue #627).
-const auditModelUpload = auditUpload
-
 // auditUsesLine matches a uses: line, a step's first key or not.
 var auditUsesLine = mustCompile(`^(?:-\s+)?uses:\s*(\S+)`)
 
 // auditGitCredential are the words a model-job git line must not hold: the
 // header a clone settles in .git/config, a credential helper, and a token.
-var auditGitCredential = []string{"extraheader", "credential", "token", "TOKEN"}
+// Each is matched case-folded (issue #813, item 15): git's config keys and a
+// variable's name are no safer in another case, so Token, tOkEn and
+// Credential are refused like token.
+var auditGitCredential = []string{"extraheader", "credential", "token"}
 
 // auditBuildLine matches a whole go build line of the model job: an output
 // under ${RUNNER_TEMP} and one package of ci/, nothing run.
@@ -1480,12 +1546,12 @@ func (a *auditReader) modelAction(num int, trimmed string) {
 	}
 
 	action, _, _ := strings.Cut(m[1], "@")
-	if action == auditModelUpload {
+	if action == auditUpload {
 		return
 	}
 
 	a.r.fail("line %d: the model job runs the action %s (%q): want only %s, the one action that runs no post: step; every other action's post step runs after the model step with the job's ACTIONS_RUNTIME_TOKEN, from code the model session could have reached, so the job fetches the audited commit with %s itself (ADR 0040, issue #627)",
-		num, action, trimmed, auditModelUpload, auditGit)
+		num, action, trimmed, auditUpload, auditGit)
 }
 
 // modelGit refuses a line of the model job that runs git by any word but its
@@ -1532,8 +1598,10 @@ func (a *auditReader) modelGit(num int, trimmed string, words []string, inFetch 
 		return
 	}
 
+	folded := strings.ToLower(trimmed)
+
 	for _, word := range auditGitCredential {
-		if strings.Contains(trimmed, word) {
+		if strings.Contains(folded, word) {
 			a.r.fail("line %d: the model job runs %s with %q in its line (%q): want no credential, since the repository is public and nothing may be left in .git/config (ADR 0040, issue #627)", num, auditGit, word, trimmed)
 
 			return
@@ -1869,24 +1937,23 @@ func (a *auditReader) jobLines(key string) map[int]bool {
 	return lines
 }
 
-// stepLines returns the line numbers of the job key's step named name, bounded
-// by the parsed step list (round 4's audit of issues #625 and #627): the entry
-// of jobs.<key>.steps whose name: key, in any position among its keys, is
-// name, from its dash line to the last line of its block. A "- name:" line
-// inside another step's run: literal block is that step's line, not an entry
-// of the list, so it opens no step. It fails closed: when the document, the
-// job's steps or the entry cannot be read, or when no entry or more than one
-// bears name, it returns no line, and a rule that admits only that step's
-// lines refuses them all.
+// stepLines returns the line numbers of the step named name in the job key,
+// read from the parsed step list (round 4's audit of issues #625 and #627):
+// the entry of jobs.<key>.steps that has a name: key equal to name, wherever
+// that key stands among the entry's keys, from its dash line to its block's
+// last line. A "- name:" line inside another step's run: literal block belongs
+// to that step and opens no step of its own. It fails closed: when the
+// document could not be split, or the job's steps or the entry cannot be
+// read, or when no entry or more than one has that name, it returns no line,
+// so a rule that admits only that step's lines refuses every line.
 func (a *auditReader) stepLines(key, name string) map[int]bool {
 	lines := map[int]bool{}
 
-	all, err := yamlread.SplitLines([]byte(strings.Join(a.r.raw, "\n")))
-	if err != nil {
+	if a.lines == nil {
 		return lines
 	}
 
-	block, err := yamlread.Walk(all, "jobs", key, "steps")
+	block, err := yamlread.Walk(a.lines, "jobs", key, "steps")
 	if err != nil {
 		return lines
 	}
