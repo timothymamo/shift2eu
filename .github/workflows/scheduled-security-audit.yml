@@ -1550,6 +1550,29 @@ jobs:
           sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /srv/audit/checkout
           cp -a "${GITHUB_WORKSPACE}/." /srv/audit/checkout/
           chmod -R a-w /srv/audit/checkout
+      # While sudo still works, and before the model session runs: the digests of the code the upload will
+      # run - the runner's own unpacked copy of the action, under _actions/, and the runner's node binaries,
+      # one of which runs it - in a root-owned, read-only file the session cannot rewrite. The step before
+      # the upload re-reads them, so a tree the session changed fails the run before the action's code runs
+      # (issue #813, item 10, ADR 0040). The runner's install directory is under /home/runner (its node in
+      # externals/ or cached/externals/, by image), so the node search reads /home/runner to the depth of
+      # either layout; a manifest that misses the action's code or a node is refused, so a path the image
+      # moved fails the step instead of leaving the node unchecked.
+      - name: Record the upload action's digests
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          manifest="${RUNNER_TEMP}/actions.sha256"
+          {
+            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum
+            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum
+          } > "${manifest}"
+          sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
+          rm -f "${manifest}"
+          if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then
+            echo "::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10"
+            exit 1
+          fi
       # Model-free, while sudo still works and before the sandbox preflight: no Docker daemon, no stale
       # socket file (stopping docker.socket leaves it on the runner image, issue #574), no sudo rule for the
       # runner's user, and the owners and modes the launcher cannot check itself, /srv, /srv/audit, bin/,
@@ -1624,6 +1647,19 @@ jobs:
           set -euo pipefail
           /srv/audit/tools/age --encrypt --recipient "${AUDIT_PUBLISH_PUBLIC_KEY}" --output "${RUNNER_TEMP}/model-result.age" "${RUNNER_TEMP}/result.json"
           echo "finished"
+      # The job's one action, its last step, runs only if its code and the runner's node are the ones the
+      # step before the session recorded: a mismatch in either names runbook step 10 and fails the step
+      # (issue #813, item 10). The root-only PATH keeps the check on /usr/bin's sha256sum.
+      - name: Verify the upload action's digests
+        timeout-minutes: 5
+        env:
+          PATH: /usr/sbin:/usr/bin:/sbin:/bin
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+            echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
+            exit 1
+          fi
       - name: Upload the model's ciphertext
         timeout-minutes: 5
         env:

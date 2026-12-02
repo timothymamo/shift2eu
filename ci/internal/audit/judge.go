@@ -116,17 +116,9 @@ func Judge(j Judgement) error {
 		}
 	}
 
-	if err := judgeRun(j); err != nil {
-		var verdict *Verdict
-		if errors.As(err, &verdict) && len(verdict.problems) > 0 {
-			problems = append(problems, verdict.problems...)
-		} else {
-			// Any other error is a run the judgement could not read, never one
-			// that passed. Its text is never appended: it could quote the
-			// transcript (issue #813, item 2).
-			problems = append(problems, reasonUnjudged)
-		}
-	}
+	// Any error that is no *Verdict is a run the judgement could not read,
+	// never one that passed.
+	problems = append(problems, runProblems(judgeRun(j))...)
 
 	if len(problems) == 0 {
 		return nil
@@ -139,11 +131,25 @@ func Judge(j Judgement) error {
 // *Verdict, or one that names no problem.
 const reasonUnjudged = "the judgement could not read the run"
 
+// runProblems returns the problems err names: none for a nil error, a *Verdict's
+// own problems when it has some, and reasonUnjudged for anything else, whose text
+// it never returns (it could quote the transcript; issue #813, item 2).
+func runProblems(err error) []string {
+	if err == nil {
+		return nil
+	}
+
+	var verdict *Verdict
+	if errors.As(err, &verdict) && len(verdict.problems) > 0 {
+		return verdict.problems
+	}
+
+	return []string{reasonUnjudged}
+}
+
 // judgeRun judges the transcript's calls and the effects, as Judge does
-// apart from the permission mode: nil or a *Verdict. It is a variable for
-// the tests alone (export_test.go), which reach Judge's fail-closed path for
-// any other error through it; production never assigns it.
-var judgeRun = func(j Judgement) error {
+// apart from the permission mode: nil or a *Verdict.
+func judgeRun(j Judgement) error {
 	calls, err := parseTranscript(j.Transcript)
 	if err != nil {
 		return err

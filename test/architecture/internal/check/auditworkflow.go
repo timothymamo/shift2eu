@@ -701,6 +701,27 @@ var (
 	hardeningActiveCheck = failureBranch(`(?m)^[ \t]*if systemctl is-active --quiet docker\.service docker\.socket`,
 		`if systemctl is-active --quiet docker.service docker.socket`,
 		"::error title=Audit model::Docker is still running: see runbook step 10")
+	// The upload is the model job's one action, so it runs last, from code
+	// the runner unpacked under _actions/, which the runner's user owns, by
+	// the runner's own node (issue #813, item 10, ADR 0040). The step before
+	// the hardening step, while sudo still works, digests both into a
+	// root-owned, read-only manifest under /srv/audit; it refuses a manifest
+	// that misses either part, so a wrong path is loud instead of a check that
+	// silently covers less. The step directly before the upload re-reads the
+	// manifest with /usr/bin/sha256sum under the root-only PATH.
+	recordActionTree = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum`),
+		`find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum, on a line of its own: the runner's unpacked copy of the upload action`)
+	recordNode = command(`(?m)^[ \t]*find /home/runner(?:/\S+)? (?:-maxdepth [0-9]+ )?-path '\*/(?:externals/node\*/)?bin/node' -type f -print0 \| sort -z \| xargs -0 -r sha256sum$`,
+		`find /home/runner... -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum, on a line of its own: the runner's node binaries, one of which runs the upload action`)
+	recordInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256`),
+		`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256, on a line of its own: the manifest root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
+	recordCovered = failureBranch(
+		`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256`),
+		`if ! grep -Eq <the action's code> /srv/audit/actions.sha256 || ! grep -Eq <the runner's node> /srv/audit/actions.sha256`,
+		"::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10")
+	verifyDigests = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`),
+		`if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`,
+		"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10")
 	// The launcher prints one constant class, so an expired or revoked token,
 	// the usage limit, a failed preflight and a managed-settings path read
 	// alike here: the step's line names what the maintainer recovers from.
@@ -933,9 +954,9 @@ var auditJobs = []auditJob{
 		downloadsModules: "Download the Go modules",
 		gitStep:          auditFetchStep,
 		steps: []auditStep{
-			// No action (issue #627): /usr/bin/git fetches the commit the run
-			// started on, with no credential, so no post: step runs after the
-			// model session.
+			// No checkout action (issue #627): /usr/bin/git fetches the commit
+			// the run started on, with no credential. The job's one action is
+			// the upload, its last step (issue #813, item 10).
 			{
 				name:     auditFetchStep,
 				env:      []auditRead{auditRootPath, {key: "AUDIT_SHA", value: "${{ github.sha }}"}},
@@ -996,6 +1017,11 @@ var auditJobs = []auditJob{
 			},
 			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
 			{
+				name:  "Record the upload action's digests",
+				runs:  []auditCommand{recordActionTree, recordNode, recordInstall, recordCovered},
+				order: []auditCommand{recordActionTree, recordNode, recordInstall, recordCovered},
+			},
+			{
 				name: "Stop Docker and remove the runner user's sudo rule",
 				runs: append([]auditCommand{
 					command(`systemctl stop docker`, "systemctl stop docker"),
@@ -1032,6 +1058,9 @@ var auditJobs = []auditJob{
 				refuses: []auditCommand{command(`/srv/audit/work/result\.json`,
 					"/srv/audit/work/result.json, the work area's result read again by its path, want ${RUNNER_TEMP}/result.json, the bytes the launcher checked (-result-out)")},
 			},
+			// Directly before the upload, the job's last step (issue #813, item
+			// 10): no guardsChecksums, which wants the download steps' form.
+			{name: "Verify the upload action's digests", env: []auditRead{auditRootPath}, runs: []auditCommand{verifyDigests}},
 			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},
 		},
 	},
