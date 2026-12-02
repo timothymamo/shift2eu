@@ -653,6 +653,9 @@ func TestAssessRegion(t *testing.T) {
 
 	tests := []struct {
 		name string
+		// target is the run's --target; the empty string is Scaleway, the
+		// target every row above not naming one runs.
+		target string
 		// args are the arguments after the inventory and target of the run.
 		args []string
 		// want is what the error line must name.
@@ -673,6 +676,22 @@ func TestAssessRegion(t *testing.T) {
 			args: []string{"--region", scalewayKey},
 			want: []string{scalewayKey},
 		},
+		{
+			// The global mark of a global offering is not a region, and the
+			// target's regions list holds none (PRD #581, ADR 0048): the run
+			// refuses it as any region the catalog does not list.
+			name:   "the global mark of OVHcloud's global DNS zone",
+			target: ovhcloudKey,
+			args:   []string{"--region", ovhcloudKey + "=global"},
+			want:   []string{"global", "GRA", "WAW"},
+		},
+		{
+			// Scaleway's DNS offering is global too (PRD #581 milestone 6),
+			// so the same mark is refused there.
+			name: "the global mark of Scaleway's global DNS offering",
+			args: []string{"--region", scalewayKey + "=global"},
+			want: []string{"global", "fr-par"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -681,7 +700,12 @@ func TestAssessRegion(t *testing.T) {
 
 			dest := filepath.Join(t.TempDir(), "report.md")
 
-			got := assess(t, scalewayKey, inventory, append(slices.Clone(tc.args), "--output", dest)...)
+			target := tc.target
+			if target == "" {
+				target = scalewayKey
+			}
+
+			got := assess(t, target, inventory, append(slices.Clone(tc.args), "--output", dest)...)
 			if got.code != 2 {
 				t.Errorf("exit code = %d, want 2 (a usage error); stderr = %q", got.code, got.stderr)
 			}
@@ -1300,11 +1324,15 @@ func pureNetPackage(pkg string) bool {
 }
 
 // resourceRow is one row of a report's Resources table: the values the report
-// shows, with the code spans and the escapes the renderer adds undone.
+// shows, with the code spans and the escapes the renderer adds undone. offering
+// is the best offering's cell as the report writes it, global mark included,
+// and is empty when the resource has no best offering or the report has no Best
+// offering column.
 type resourceRow struct {
 	id       string
 	category string
 	fit      string
+	offering string
 	reason   string
 }
 
@@ -1339,10 +1367,17 @@ func resourceRows(t *testing.T, report string) []resourceRow {
 				strings.Join(cells, " | "), len(cells), len(columns))
 		}
 
+		var offering string
+
+		if i, ok := columns["Best offering"]; ok {
+			offering = cells[i]
+		}
+
 		rows = append(rows, resourceRow{
 			id:       codeSpanText(cells[columns["ID"]]),
 			category: codeSpanText(cells[columns["Category"]]),
 			fit:      cells[columns["Fit"]],
+			offering: offering,
 			reason:   cells[columns["Reasons"]],
 		})
 	}

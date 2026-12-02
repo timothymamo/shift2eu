@@ -475,8 +475,8 @@ func checkNewCategoryFits(t *testing.T, report string) {
 				return target.key == offering.key
 			})
 			if index < 0 {
-				t.Fatalf("the targets hold no %q: the zones' best offering is the global one of %s",
-					offering.key, offering.key)
+				t.Fatalf("the targets hold no %q, which serves the zones from the global offering %q",
+					offering.key, offering.offering)
 			}
 
 			column := "`" + targets()[index].name + "` best offering"
@@ -489,6 +489,81 @@ func checkNewCategoryFits(t *testing.T, report string) {
 					tc.id, offering.key, got, want)
 			}
 		}
+	}
+}
+
+// TestAssessNewCategoriesRegion pins --region on the binary against OVHcloud's
+// global network.dns offering (PRD #581, ADR 0048): the built binary assesses
+// the fixture in a declared region it names, and each zone's best offering is
+// the global DNS zone with the mark, in whatever region the run chose, because
+// the offering is bound to no region the user picks. The zones' fits stay
+// direct / partial / direct, and no zone's reasons say it is not offered in the
+// chosen region.
+func TestAssessNewCategoriesRegion(t *testing.T) {
+	t.Parallel()
+
+	inventory := filepath.Join("testdata", newCategoriesInventory)
+
+	index := slices.IndexFunc(globalDNSOfferings(), func(offering globalDNSOffering) bool {
+		return offering.key == ovhcloudKey
+	})
+	if index < 0 {
+		t.Fatalf("the global DNS offerings hold no %q: the zones' best offering is its global one",
+			ovhcloudKey)
+	}
+
+	ovhcloudDNS := globalDNSOfferings()[index]
+
+	for _, region := range []string{"GRA", "WAW"} {
+		t.Run(region, func(t *testing.T) {
+			t.Parallel()
+
+			got := assess(t, ovhcloudKey, inventory, "--region", ovhcloudKey+"="+region)
+			if got.code != 0 {
+				t.Fatalf("exit code = %d, want 0; stderr = %q", got.code, got.stderr)
+			}
+
+			if got.stderr != "" {
+				t.Errorf("stderr = %q, want empty", got.stderr)
+			}
+
+			if want := "- Region: `" + region + "` (chosen with `--region`)"; !strings.Contains(got.stdout, want) {
+				t.Errorf("the report does not name the chosen region %q:\n%s", region, got.stdout)
+			}
+
+			rows := make(map[string]resourceRow)
+
+			for _, row := range resourceRows(t, got.stdout) {
+				rows[row.id] = row
+			}
+
+			for _, tc := range newCategoryCases() {
+				if tc.category != "network.dns" {
+					continue
+				}
+
+				row, ok := rows[tc.id]
+				if !ok {
+					t.Errorf("the report holds no row for %q in %s", tc.id, region)
+
+					continue
+				}
+
+				if want := tc.fits[ovhcloudKey]; row.fit != want {
+					t.Errorf("%s fit in %s = %q, want %q", tc.id, region, row.fit, want)
+				}
+
+				if want := globalOfferingCell(ovhcloudDNS.offering); row.offering != want {
+					t.Errorf("%s best offering in %s = %q, want %q: a zone is served from the provider's own name servers, not from the region the run chose (ADR 0048)",
+						tc.id, region, row.offering, want)
+				}
+
+				if strings.Contains(row.reason, "not offered in") {
+					t.Errorf("%s reasons in %s = %q, want no %q: the global offering is offered in every region the target lists",
+						tc.id, region, row.reason, "not offered in")
+				}
+			}
+		})
 	}
 }
 
