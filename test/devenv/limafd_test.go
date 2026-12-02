@@ -1,15 +1,23 @@
 // Pins that the VM gets `fd` from Ubuntu's apt packages, so pi finds it on the PATH and never downloads its own
-// copy (issue #800). When pi finds no `fd`, it fetches fd-v<version>-<arch>-unknown-linux-musl.tar.gz from GitHub
-// and extracts it into ~/.pi/agent/bin/. That binary is outside everything dev/lima.yaml pins and checks - no
-// version, no SHA-256, no Renovate comment - and every later pi start of the tester and the reviewer (ADR 0054)
-// runs it. On 2026-12-01 the tester's and the reviewer's pi started at the same moment, both downloaded it, and
-// one pane printed "fd not found. Downloading..." and a failed extract. `ripgrep` has no such gap: the VM
-// installs it with apt, so pi finds it on the PATH.
+// copy (issue #800). pi 1.7.0 looks for `fd` and then `fdfind` on the PATH - its systemBinaryNames list is
+// ["fd", "fdfind"] - and only when it finds neither does it fetch
+// fd-v<version>-<arch>-unknown-linux-musl.tar.gz from GitHub and extract it into ~/.pi/agent/bin/. That binary is
+// outside everything dev/lima.yaml pins and checks - no version, no SHA-256, no Renovate comment - and every later
+// pi start of the tester and the reviewer (ADR 0054) runs it. On 2026-12-01 the tester's and the reviewer's pi
+// started at the same moment, both downloaded it, and one pane printed "fd not found. Downloading..." and a
+// failed extract. `ripgrep` has no such gap: the VM installs it with apt, so pi finds it on the PATH.
 //
 // The fix is apt's: Ubuntu's package is fd-find, and it installs the binary as fdfind (there is no /usr/bin/fd, as
 // the Debian package's conflict with the unrelated `fd` tool of the 1990s left the name to the alternatives
 // system), so the VM needs both - the package in the list its system step installs, and a /usr/local/bin/fd
-// symlink to /usr/bin/fdfind, which is the name pi looks for on the PATH.
+// symlink to /usr/bin/fdfind. The package alone already stops today's download, because pi's second name, fdfind,
+// is on the PATH; the symlink is what keeps it stopped the day pi drops fdfind from that list and gives humans the
+// `fd` they type, and it points at nothing when the package is missing, so both are required.
+//
+// A binary pi has already downloaded is a second copy apt cannot reach: pi checks ~/.pi/agent/bin before the PATH,
+// so on a VM that is not rebuilt the leftover keeps shadowing apt's fd-find and ripgrep for ever. A user-mode
+// provisioning step that removes both at every boot is the other half of the fix, and the last test here pins it
+// (issue #800).
 //
 // This file reads dev/lima.yaml only: what a step does with the files it writes is limaaptstep_test.go's.
 package devenv_test
@@ -17,8 +25,11 @@ package devenv_test
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 const (
@@ -27,9 +38,12 @@ const (
 	fdPackage = "fd-find"
 	// fdPackageBinary is where fdPackage's own binary lands, and what the VM's `fd` must point at.
 	fdPackageBinary = "/usr/bin/fdfind"
-	// fdLinkPath is the `fd` on the PATH that pi looks up before it downloads its own unpinned copy: /usr/local/bin
-	// comes before apt's /usr/bin on the VM's PATH, so the symlink there is the one pi finds (issue #800).
+	// fdLinkPath is the `fd` the VM puts on the PATH: /usr/local/bin comes before apt's /usr/bin on the VM's PATH, so
+	// the symlink there is what pi's first name, fd, resolves to, and what humans type (issue #800).
 	fdLinkPath = "/usr/local/bin/fd"
+	// piAgentBinDir is where pi 1.7.0 keeps the binaries it downloaded itself, and which it checks before the PATH:
+	// a copy left there once wins over apt's for ever, on every VM that is not rebuilt (issue #800).
+	piAgentBinDir = ".pi/agent/bin/"
 )
 
 // limaPackageList matches the package list the apt step hands apt-get install, `pkgs="curl jq ..."`: the words
@@ -57,6 +71,26 @@ func aptPackageLists(scripts []provisionScript) []aptPackageList {
 	}
 
 	return lists
+}
+
+// aptInstallOfList returns the `apt-get install` call that installs a package list the provisioning assigns: the
+// first install call of that list's own step that comes after the assignment, and whether there is one. The list
+// reaches apt through a shell variable - `apt-get install -y --no-install-recommends ${pkgs}` - so the call's own
+// words name no package at all: the step and the order are what tie the two together.
+func aptInstallOfList(scripts []provisionScript, list aptPackageList) (provisionLine, bool) {
+	for _, call := range aptGetCalls(scripts) {
+		if call.step != list.place.step || aptGetSubcommand(aptGetCall(call.text)) != "install" {
+			continue
+		}
+
+		if !before(list.place, call) {
+			continue
+		}
+
+		return call, true
+	}
+
+	return provisionLine{}, false
 }
 
 // symbolicLink is one `ln -s` call of the provisioning: the word it points at and the path it creates.
@@ -122,6 +156,180 @@ func symbolicLinkOperands(args []string) (target, link string, ok bool) {
 	return operands[0], operands[1], true
 }
 
+// piShadowedBinaries are the two files under pi's own agent directory that shadow the PATH's, spelled relative to
+// the home directory: pi 1.7.0 prefers them to anything apt installs, so a copy left there once keeps winning
+// (issue #800).
+var piShadowedBinaries = []string{"~/" + piAgentBinDir + "fd", "~/" + piAgentBinDir + "rg"}
+
+// piAgentBinPath returns the file a path operand names under pi's agent directory, spelled relative to the home
+// directory as "~/.pi/agent/bin/<name>", and whether it names one. The home directory is spelled $HOME, ${HOME} or
+// ~, the three the provisioning writes; an operand that spells the path through any other variable, with a glob,
+// or as anything but a file directly in that directory is none, so a step that only looks like it removes pi's
+// copies fails the test below rather than passing it by accident.
+func piAgentBinPath(operand string) (string, bool) {
+	operand = strings.Trim(operand, `"'`)
+
+	for _, home := range []string{"$HOME/", "${HOME}/", "~/"} {
+		rest, ok := strings.CutPrefix(operand, home)
+		if !ok {
+			continue
+		}
+
+		if !strings.HasPrefix(rest, piAgentBinDir) || strings.ContainsAny(rest, `$*?[]{}~`+"`") {
+			return "", false
+		}
+
+		name := strings.TrimPrefix(rest, piAgentBinDir)
+		if name == "" || strings.Contains(name, "/") {
+			return "", false
+		}
+
+		return "~/" + rest, true
+	}
+
+	return "", false
+}
+
+// removeCall is one `rm` call of the provisioning: the files it removes under pi's agent directory, the flags it
+// carries, and where it is in the order Lima runs the lines.
+type removeCall struct {
+	binaries  []string      // the operands that name pi's copies, as ~/.pi/agent/bin/<name>
+	recursive bool          // whether the call carries -r, -R or --recursive
+	force     bool          // whether the call carries -f or --force
+	place     provisionLine // the line the call is on, in the order Lima runs the lines
+}
+
+// removeCalls returns every `rm` call of the provisioning, in the order Lima runs them. The call carries the files
+// of pi's agent directory it names, which is none for a call that removes something else.
+func removeCalls(scripts []provisionScript) []removeCall {
+	var calls []removeCall
+
+	for _, line := range provisionLines(scripts) {
+		for _, words := range commandWords(line.text) {
+			at := slices.Index(words, "rm")
+			if at < 0 {
+				continue
+			}
+
+			call := removeCall{place: line}
+
+			for _, arg := range words[at+1:] {
+				switch {
+				case arg == "--recursive":
+					call.recursive = true
+				case arg == "--force":
+					call.force = true
+				case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--"):
+					// rm takes its flags bundled, so -rf is -r and -f both.
+					call.recursive = call.recursive || strings.ContainsAny(arg, "rR")
+					call.force = call.force || strings.Contains(arg, "f")
+				case strings.HasPrefix(arg, "--"), strings.ContainsAny(arg, "<>"):
+					// An option of rm's that carries no operand, or the target of a redirection such as 2>/dev/null.
+				default:
+					if path, ok := piAgentBinPath(arg); ok {
+						call.binaries = append(call.binaries, path)
+					}
+				}
+			}
+
+			calls = append(calls, call)
+		}
+	}
+
+	return calls
+}
+
+// TestRemoveCalls pins how this file reads an `rm` line of the template, so the check below accepts every spelling
+// the provisioning may remove pi's copies in - one call or two, $HOME, ${HOME} or ~, with or without quotes - and
+// none that leaves them in place or removes far more than they are: a recursive call, a path through another
+// variable, or a glob (issue #800).
+func TestRemoveCalls(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		script    []string // the lines of a user-mode provision script
+		wantFiles []string // the files it removes under pi's agent directory, as ~/.pi/agent/bin/<name>
+		wantForce bool     // whether every call it finds carries -f
+		wantRec   bool     // whether every call it finds carries -r
+	}{
+		{
+			name:      "one-call-two-files",
+			script:    []string{`rm -f "${HOME}/.pi/agent/bin/fd" "${HOME}/.pi/agent/bin/rg"`},
+			wantFiles: []string{"~/.pi/agent/bin/fd", "~/.pi/agent/bin/rg"},
+			wantForce: true,
+		},
+		{
+			name:      "two-calls",
+			script:    []string{`rm -f $HOME/.pi/agent/bin/fd`, `rm -f ~/.pi/agent/bin/rg`},
+			wantFiles: []string{"~/.pi/agent/bin/fd", "~/.pi/agent/bin/rg"},
+			wantForce: true,
+		},
+		{
+			name:      "a-redirection-after-the-operands",
+			script:    []string{`rm -f ~/.pi/agent/bin/fd 2>/dev/null`},
+			wantFiles: []string{"~/.pi/agent/bin/fd"},
+			wantForce: true,
+		},
+		{
+			name:      "no-force",
+			script:    []string{`rm ~/.pi/agent/bin/fd`},
+			wantFiles: []string{"~/.pi/agent/bin/fd"},
+		},
+		{
+			name:      "a-recursive-call",
+			script:    []string{`rm -rf ~/.pi/agent/bin`},
+			wantForce: true,
+			wantRec:   true,
+		},
+		{
+			name:      "another-variable",
+			script:    []string{`rm -f "${PI_BIN}/fd"`},
+			wantForce: true,
+		},
+		{
+			name:      "a-glob",
+			script:    []string{`rm -f ${HOME}/.pi/agent/bin/*`},
+			wantForce: true,
+		},
+		{
+			name:   "a-comment",
+			script: []string{`# rm -f ~/.pi/agent/bin/fd`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			template := "provision:\n  - mode: user\n    script: |\n"
+			for _, line := range tc.script {
+				template += "      " + line + "\n"
+			}
+
+			calls := removeCalls(provisionScripts(t, template))
+
+			var got []string
+
+			for _, call := range calls {
+				got = append(got, call.binaries...)
+
+				if call.force != tc.wantForce {
+					t.Errorf("removeCalls(%s) reports force %t, want %t: the check below only accepts a call that force-removes pi's copies (issue #800)", strings.Join(tc.script, "; "), call.force, tc.wantForce)
+				}
+
+				if call.recursive != tc.wantRec {
+					t.Errorf("removeCalls(%s) reports recursive %t, want %t: a recursive call removes far more than pi's two copies, which the check below must never accept (issue #800)", strings.Join(tc.script, "; "), call.recursive, tc.wantRec)
+				}
+			}
+
+			if diff := cmp.Diff(tc.wantFiles, got); diff != "" {
+				t.Errorf("removeCalls(%s) removes, as -want +got:\n%s", strings.Join(tc.script, "; "), diff)
+			}
+		})
+	}
+}
+
 // TestSymbolicLinkOperands pins how this file reads an `ln` line of the template, so the check below accepts every
 // spelling a step may write the symlink in and none that creates no symbolic link at all: a hard link, a call
 // without its operands, or a symlink to another target is no fd on the PATH.
@@ -134,9 +342,9 @@ func TestSymbolicLinkOperands(t *testing.T) {
 		wantOK   bool
 		wantJust string // the target and the link, space-separated, when the call is a symbolic link
 	}{
-		{name: "--s", args: []string{"-s", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
-		{name: "--sf", args: []string{"-sf", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
-		{name: "--sfn", args: []string{"-sfn", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
+		{name: "-s", args: []string{"-s", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
+		{name: "-sf", args: []string{"-sf", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
+		{name: "-sfn", args: []string{"-sfn", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
 		{name: "--symbolic", args: []string{"--symbolic", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
 		{name: "--force-before-the-flag", args: []string{"-f", "-s", "/usr/bin/fdfind", "/usr/local/bin/fd"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
 		{name: "a-redirection-after-the-operands", args: []string{"-sf", "/usr/bin/fdfind", "/usr/local/bin/fd", "2>/dev/null"}, wantOK: true, wantJust: "/usr/bin/fdfind /usr/local/bin/fd"},
@@ -163,10 +371,11 @@ func TestSymbolicLinkOperands(t *testing.T) {
 	}
 }
 
-// TestLimaTemplateInstallsFdFromAPT pins issue #800's fix in dev/lima.yaml: the package list its system step hands
-// apt-get install names Ubuntu's fd-find, and a provision step at that list's place - or later - links
-// /usr/local/bin/fd to the package's /usr/bin/fdfind. Together they put an fd of the template's own on the PATH
-// before any pi starts, so pi never downloads an unpinned binary of its own and two pi starts never race on one.
+// TestLimaTemplateInstallsFdFromAPT pins issue #800's first half in dev/lima.yaml: the package list its system step
+// hands apt-get install names Ubuntu's fd-find, and a system provision step at the place of the `apt-get install`
+// that installs that list - or later - links /usr/local/bin/fd to the package's /usr/bin/fdfind. Together they put
+// an fd of the template's own on the PATH before any pi starts, so pi neither downloads an unpinned binary of its
+// own nor finds a stale one of its own (the removal test below).
 func TestLimaTemplateInstallsFdFromAPT(t *testing.T) {
 	t.Parallel()
 
@@ -220,20 +429,121 @@ func TestLimaTemplateInstallsFdFromAPT(t *testing.T) {
 				found = append(found, "the provisioning runs no `ln -s` at all")
 			}
 
-			t.Fatalf("%s's provisioning never runs `ln -s %s %s`: Ubuntu's %s package installs its binary as %s and puts no fd on the PATH, so pi - which looks for a binary named fd - still finds none and downloads its own unpinned copy into ~/.pi/agent/bin/ (issue #800). The provisioning's symlinks are:\n  %s",
+			t.Fatalf("%s's provisioning never runs `ln -s %s %s`: Ubuntu's %s package installs its binary as %s and puts no fd on the PATH, so a pi that looks for fd alone - every later one, and 1.7.0 too, whose first candidate name is fd - finds none there and may download its own unpinned copy into ~/.pi/agent/bin/ (issue #800). The provisioning's symlinks are:\n  %s",
 				limaTemplateRepoPath, fdPackageBinary, fdLinkPath, fdPackage, fdPackageBinary, strings.Join(found, "\n  "))
 		}
 
-		// The link is made after apt installs the package, or it points at a binary that is not there yet.
+		// The link is made by a system step, after the `apt-get install` that installs the package: a user step can
+		// write nothing under /usr/local/bin, and a link made before the install points at a file that is not there.
+		for _, link := range linking {
+			if mode := scripts[link.place.step].mode; mode != "system" {
+				t.Errorf("%s's symlink %s is made in a provision step whose mode is %q, at %s, want system: /usr/local/bin is root's, so a user step cannot create the link and the VM's fd stays absent (issue #800)",
+					limaTemplateRepoPath, fdLinkPath, mode, describePlace(scripts, link.place))
+			}
+		}
+
 		if installing < 0 {
 			t.Fatalf("%s links %s to %s but installs no %q package for it, so the link points at a binary the VM never gets (issue #800)", limaTemplateRepoPath, fdLinkPath, fdPackageBinary, fdPackage)
 		}
 
+		install, ok := aptInstallOfList(scripts, lists[installing])
+		if !ok {
+			t.Fatalf("%s assigns pkgs=\"%s\" at %s but runs no `apt-get install` in that step after it, so nothing installs %s: the link then points at a %s that never appears (issue #800)",
+				limaTemplateRepoPath, strings.Join(lists[installing].packages, " "), describePlace(scripts, lists[installing].place), fdPackage, fdPackageBinary)
+		}
+
 		for _, link := range linking {
-			if !before(lists[installing].place, link.place) {
-				t.Errorf("%s's symlink %s, at %s, comes before the package list that installs %s, at %s: the link then points at a %s that does not exist yet, and only the second provisioning run - if apt ran before it - gives the VM its fd (issue #800)",
-					limaTemplateRepoPath, fdLinkPath, describePlace(scripts, link.place), fdPackage, describePlace(scripts, lists[installing].place), fdPackageBinary)
+			if !before(install, link.place) {
+				t.Errorf("%s's symlink %s, at %s, comes before the `%s` that installs %s, at %s: the link then points at a %s that does not exist yet, and only the second provisioning run - if apt ran before it - gives the VM its fd (issue #800)",
+					limaTemplateRepoPath, fdLinkPath, describePlace(scripts, link.place), strings.Join(aptGetCall(install.text), " "), fdPackage, describePlace(scripts, install), fdPackageBinary)
 			}
 		}
 	})
+}
+
+// TestPiAgentBinPath pins how this file reads the path of an `rm` operand, so the check below fails a step that only
+// looks like it removes pi's copies: through a variable other than the home directory, a glob that may match
+// anything, or a path outside the directory pi checks before the PATH.
+func TestPiAgentBinPath(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		operand string
+		want    string // the file the operand names, as ~/.pi/agent/bin/<name>, empty when it names none
+	}{
+		{name: "the-home-variable", operand: "$HOME/.pi/agent/bin/fd", want: "~/.pi/agent/bin/fd"},
+		{name: "the-braced-home-variable", operand: "${HOME}/.pi/agent/bin/fd", want: "~/.pi/agent/bin/fd"},
+		{name: "a-tilde", operand: "~/.pi/agent/bin/rg", want: "~/.pi/agent/bin/rg"},
+		{name: "a-double-quoted-braced-home-variable", operand: `"${HOME}/.pi/agent/bin/rg"`, want: "~/.pi/agent/bin/rg"},
+		{name: "another-binary-in-that-directory", operand: "${HOME}/.pi/agent/bin/other", want: "~/.pi/agent/bin/other"},
+		{name: "another-variable", operand: "${PI_BIN}/fd"},
+		{name: "an-absolute-path", operand: "/home/agent/.pi/agent/bin/fd"},
+		{name: "a-glob-in-the-directory", operand: "${HOME}/.pi/agent/bin/*"},
+		{name: "a-glob-for-the-name", operand: "~/.pi/agent/bin/f?"},
+		{name: "the-directory-itself", operand: "${HOME}/.pi/agent/bin/"},
+		{name: "a-file-beside-the-directory", operand: "${HOME}/.pi/agent/settings.json"},
+		{name: "a-file-below-the-directory", operand: "${HOME}/.pi/agent/bin/sub/fd"},
+		{name: "no-operand", operand: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := piAgentBinPath(tc.operand)
+			if got != tc.want || ok != (tc.want != "") {
+				t.Errorf("piAgentBinPath(%q) = %q, %t, want %q, %t: the check below reads a step's `rm` operands with this rule, so a spelling it misreads pins nothing about the VM's pi directories (issue #800)",
+					tc.operand, got, ok, tc.want, tc.want != "")
+			}
+		})
+	}
+}
+
+// TestLimaTemplateRemovesPisDownloadedBinaries pins issue #800's second half in dev/lima.yaml: pi 1.7.0 checks
+// ~/.pi/agent/bin before the PATH, so a binary it once downloaded unpinned keeps shadowing apt's fd-find and
+// ripgrep on every VM that is not rebuilt - the template's later fd-find and the symlink change nothing for it. A
+// user-mode provisioning step force-removes both at every boot, which Lima runs again on each start.
+func TestLimaTemplateRemovesPisDownloadedBinaries(t *testing.T) {
+	t.Parallel()
+
+	scripts := provisionScripts(t, readRepoFile(t, limaTemplateRepoPath))
+
+	removed := map[string]bool{} // the file, and whether a user-mode step force-removes it
+	var nearMisses []string
+
+	for _, call := range removeCalls(scripts) {
+		if len(call.binaries) == 0 {
+			continue
+		}
+
+		mode := scripts[call.place.step].mode
+
+		switch {
+		case mode != "user":
+			nearMisses = append(nearMisses, "an `rm` in a step of mode "+strconv.Quote(mode)+", at "+describePlace(scripts, call.place))
+		case call.recursive:
+			nearMisses = append(nearMisses, "a recursive `rm`, at "+describePlace(scripts, call.place))
+		case !call.force:
+			nearMisses = append(nearMisses, "an `rm` without -f, at "+describePlace(scripts, call.place))
+		default:
+			for _, binary := range call.binaries {
+				removed[binary] = true
+			}
+		}
+	}
+
+	for _, want := range piShadowedBinaries {
+		if removed[want] {
+			continue
+		}
+
+		found := "the provisioning runs no `rm` that names a file of ~/.pi/agent/bin at all"
+		if len(nearMisses) > 0 {
+			found = strings.Join(nearMisses, "\n  ")
+		}
+
+		t.Errorf("%s removes no %s in a user-mode provision step that runs `rm -f`: pi checks ~/.pi/agent/bin before the PATH, so a binary it once downloaded unpinned there keeps winning over apt's fd-find and ripgrep on every VM that is not rebuilt, however the package list changes (issue #800). The calls that come close are:\n  %s",
+			limaTemplateRepoPath, want, found)
+	}
 }
