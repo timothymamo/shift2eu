@@ -9,10 +9,11 @@
 # (issue #188): examples/README.md and, for each of aws, azure and gcp, examples/<source>/README.md and
 # examples/<source>/inventory.json, with their directories, and exactly the jq programs
 # docs/guide/inventory.md builds an inventory with (issue #178): docs/guide/inventory/<source>.jq for
-# aws, azure and gcp. Any other entry fails the run, so a stray file under docs/ (a .jq file there
-# that is not one of the three), or any file under examples/ that is not a known sample (a real
-# inventory committed as examples/<name>/inventory.json), never ships unnoticed. Each archive must
-# hold every sample and jq program too. Every entry must be a regular file or a directory: a symbolic
+# aws, azure and gcp, and exactly the committed inventory scripts beside them (PRD #828):
+# docs/guide/inventory/shift2eu-inventory-aws.sh. Any other entry fails the run, so a stray file under
+# docs/ (a .jq file there that is not one of the three), or any file under examples/ that is not a known
+# sample (a real inventory committed as examples/<name>/inventory.json), never ships unnoticed. Each
+# archive must hold every sample, jq program and inventory script too. Every entry must be a regular file or a directory: a symbolic
 # link, hard link or device fails the run too. Every built platform has one archive, and checksums.txt
 # lists and matches every archive and must pass sha256sum -c in dist/ as a whole.
 # It then mirrors release.yml's hand-over of the archives to attest-archives (issues #156 and #163): the
@@ -106,9 +107,10 @@ sift() {
 
 # check_archive archive own: the archive holds exactly one binary, own (or own.exe), at its root, and
 # otherwise only the root files (root_files: LICENSE, NOTICE, README.md, SECURITY.md), Markdown pages under
-# docs/, the inventory guide's jq programs (guide_programs) and the samples (with their directories,
-# sample_dirs), each a regular file or a directory. No other binary is on that list, so an archive
-# holding one fails too. It must hold every root file, sample and jq program. Under examples/ it may
+# docs/, the inventory guide's jq programs (guide_programs), its inventory scripts (guide_scripts) and
+# the samples (with their directories, sample_dirs), each a regular file or a directory. No other binary
+# is on that list, so an archive holding one fails too. It must hold every root file, sample, jq program
+# and inventory script. Under examples/ it may
 # hold only the samples: one list, so a file there that is not a known sample fails the run.
 check_archive() {
   local archive="$1" own="$2" list long special owns stray sample
@@ -134,7 +136,7 @@ check_archive() {
   if [ -n "${stray}" ]; then
     problem "${archive}: holds entries outside its allow list:"$'\n'"${stray}"
   fi
-  for sample in "${root_files[@]}" "${samples[@]}" "${guide_programs[@]}"; do
+  for sample in "${root_files[@]}" "${samples[@]}" "${guide_programs[@]}" "${guide_scripts[@]}"; do
     grep -qxF "${sample}" <<<"${list}" \
       || problem "${archive}: does not hold ${sample}, which every archive must ship"
   done
@@ -154,16 +156,22 @@ for source in aws azure gcp; do
   sample_dirs+=("examples/${source}/")
 done
 # The jq programs docs/guide/inventory.md runs (issue #178), which it tells users a release archive
-# ships: every archive must hold each of them, and no other non-Markdown file under docs/ is allowed, so
-# a new program is added here as well as under docs/guide/inventory/.
+# ships: every archive must hold each of them, and no non-Markdown file under docs/ is allowed but these
+# and the inventory scripts (guide_scripts), so a new program is added here as well as under
+# docs/guide/inventory/.
 guide_programs=()
 for source in aws azure gcp; do
   guide_programs+=("docs/guide/inventory/${source}.jq")
 done
+# The committed inventory scripts make inventory-scripts writes from docs/guide/inventory.md (PRD #828,
+# decision 5), which the release archive ships beside the jq programs: every archive must hold each of
+# them. Milestone 1 has the AWS script only; a new source's script is added here as well as under
+# docs/guide/inventory/.
+guide_scripts=(docs/guide/inventory/shift2eu-inventory-aws.sh)
 # The allow list beyond the Markdown pages, one exact path a line, for grep -f: a file, not a process
 # substitution, whose status $? would never see.
 allowed="${work}/allowed-files"
-printf '%s\n' "${root_files[@]}" "${samples[@]}" "${sample_dirs[@]}" "${guide_programs[@]}" >"${allowed}"
+printf '%s\n' "${root_files[@]}" "${samples[@]}" "${sample_dirs[@]}" "${guide_programs[@]}" "${guide_scripts[@]}" >"${allowed}"
 
 shopt -s nullglob
 cli=("${dist}"/shift2eu_*.tar.gz "${dist}"/shift2eu_*.zip)
@@ -247,4 +255,4 @@ fi
 if [ "${fail}" != 0 ]; then
   exit 1
 fi
-echo "${#cli[@]} CLI archives, one per built platform, each holding exactly its binary, LICENSE, NOTICE, README.md, SECURITY.md, docs/**/*.md, the inventory guide's jq programs and exactly the samples under examples/, all in checksums.txt with the site's bundle ${site_name}"
+echo "${#cli[@]} CLI archives, one per built platform, each holding exactly its binary, LICENSE, NOTICE, README.md, SECURITY.md, docs/**/*.md, the inventory guide's jq programs and inventory scripts and exactly the samples under examples/, all in checksums.txt with the site's bundle ${site_name}"
