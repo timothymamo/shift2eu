@@ -1649,10 +1649,11 @@ func TestCatalogGolden(t *testing.T) {
 
 // dump renders cat as the golden file's lines: a header with where and when the
 // data was taken and the region estimates use, then one block per offering,
-// sorted by name: the offering's line, then one line per plan and one per storage
-// price. Every list is comma-separated and an empty one is shown as "-", the
-// plans and storage prices included. Lines below an offering are indented so the
-// file reads as blocks. Everything comes from slices in the domain's canonical
+// sorted by name: the offering's line, with the node count it bills and the fewest
+// GiB it bills when ADR 0055 gives it either, then one line per plan and one per
+// storage price. Every list is comma-separated and an empty one is shown as "-",
+// the plans and storage prices included. Lines below an offering are indented so
+// the file reads as blocks. Everything comes from slices in the domain's canonical
 // order, so the file is the same on every run.
 func dump(cat catalog.Catalog) []byte {
 	var b strings.Builder
@@ -1665,8 +1666,21 @@ func dump(cat catalog.Catalog) []byte {
 	fmt.Fprintf(&b, "defaultRegion: %s\n", snapshot.DefaultRegion)
 
 	for _, o := range cat.Offerings() {
-		fmt.Fprintf(&b, "%s | %s | %s | %s\n",
+		fmt.Fprintf(&b, "%s | %s | %s | %s",
 			o.Name, join(o.Categories), join(o.Capabilities), join(o.Regions))
+
+		// The two facts ADR 0055 adds to an offering: the node count it bills one
+		// service at and the fewest GiB it bills. Each is written only when the
+		// offering states it, so a change to either shows in the golden file.
+		if !o.NodeCount.IsZero() {
+			fmt.Fprintf(&b, " | nodes: %d-%d", o.NodeCount.Min, o.NodeCount.Max)
+		}
+
+		if o.MinimumStorageGiB != 0 {
+			fmt.Fprintf(&b, " | min storage: %d GiB", o.MinimumStorageGiB)
+		}
+
+		b.WriteString("\n")
 
 		if len(o.Plans) == 0 {
 			b.WriteString("  plans: -\n")

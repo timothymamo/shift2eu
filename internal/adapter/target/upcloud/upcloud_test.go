@@ -1882,11 +1882,12 @@ func TestCatalogGolden(t *testing.T) {
 
 // dump renders cat as the golden file's lines: a header with where and when the
 // data was taken, then one line per offering, sorted by name, with every list
-// comma-separated and an empty list shown as "-". Under each offering come its
-// plans, one line each with the plan's numbers and prices, then its fixed fees,
-// one line each per cluster with the fee and the regions it applies to, and then
-// its storage prices, so the golden file pins every price the snapshot holds and
-// the region it applies to, the fixed monthly fees included. Plans, fees and
+// comma-separated and an empty list shown as "-", and the node count it bills and
+// the fewest GiB it bills when ADR 0055 gives it either. Under each offering come
+// its plans, one line each with the plan's numbers and prices, then its fixed
+// fees, one line each per cluster with the fee and the regions it applies to, and
+// then its storage prices, so the golden file pins every price the snapshot holds
+// and the region it applies to, the fixed monthly fees included. Plans, fees and
 // prices are already in the domain's order, so the output never depends on map
 // iteration.
 func dump(cat catalog.Catalog) []byte {
@@ -1899,8 +1900,21 @@ func dump(cat catalog.Catalog) []byte {
 	fmt.Fprintf(&b, "retrievedOn: %s\n", snap.RetrievedOn.UTC().Format(time.DateOnly))
 
 	for _, o := range cat.Offerings() {
-		fmt.Fprintf(&b, "%s | %s | %s | %s\n",
+		fmt.Fprintf(&b, "%s | %s | %s | %s",
 			o.Name, join(o.Categories), join(o.Capabilities), join(o.Regions))
+
+		// The two facts ADR 0055 adds to an offering: the node count it bills one
+		// service at and the fewest GiB it bills. Each is written only when the
+		// offering states it, so a change to either shows in the golden file.
+		if !o.NodeCount.IsZero() {
+			fmt.Fprintf(&b, " | nodes: %d-%d", o.NodeCount.Min, o.NodeCount.Max)
+		}
+
+		if o.MinimumStorageGiB != 0 {
+			fmt.Fprintf(&b, " | min storage: %d GiB", o.MinimumStorageGiB)
+		}
+
+		b.WriteString("\n")
 
 		if len(o.Plans) == 0 {
 			b.WriteString("  plans: -\n")

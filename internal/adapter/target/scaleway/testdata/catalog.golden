@@ -154,7 +154,7 @@ Managed Database for PostgreSQL and MySQL High Availability | database.mysql, da
   plan: RDB-DEDICATED3-4C-16G | 4 vcpu | 16 GiB | 0 GiB storage | 176.003 EUR @ fr-par, nl-ams
   plan: RDB-DEDICATED3-8C-32G | 8 vcpu | 32 GiB | 0 GiB storage | 351.7505 EUR @ fr-par, nl-ams
   storage price: 0.0993 EUR @ -
-Managed Database for Redis | cache.redis | snapshots | fr-par, nl-ams, pl-waw
+Managed Database for Redis | cache.redis | snapshots | fr-par, nl-ams, pl-waw | nodes: 1-1
   plan: RED1-2XS | 3 vcpu | 4 GiB | 0 GiB storage | 54.75 EUR @ -
   plan: RED1-L | 8 vcpu | 32 GiB | 0 GiB storage | 400.04 EUR @ -
   plan: RED1-M | 4 vcpu | 16 GiB | 0 GiB storage | 200.02 EUR @ -
@@ -163,7 +163,7 @@ Managed Database for Redis | cache.redis | snapshots | fr-par, nl-ams, pl-waw
   plan: RED1-XL | 16 vcpu | 64 GiB | 0 GiB storage | 800.08 EUR @ -
   plan: RED1-XS | 4 vcpu | 8 GiB | 0 GiB storage | 100.01 EUR @ -
   storage prices: -
-Managed Database for Redis Cluster | cache.redis | sharding, snapshots | fr-par, nl-ams, pl-waw
+Managed Database for Redis Cluster | cache.redis | sharding, snapshots | fr-par, nl-ams, pl-waw | nodes: 3-6
   plan: RED1-2XS | 3 vcpu | 4 GiB | 0 GiB storage | 38.2033 EUR @ -
   plan: RED1-L | 8 vcpu | 32 GiB | 0 GiB storage | 293.46 EUR @ -
   plan: RED1-M | 4 vcpu | 16 GiB | 0 GiB storage | 146.4867 EUR @ -
@@ -172,7 +172,7 @@ Managed Database for Redis Cluster | cache.redis | sharding, snapshots | fr-par,
   plan: RED1-XL | 16 vcpu | 64 GiB | 0 GiB storage | 586.92 EUR @ -
   plan: RED1-XS | 4 vcpu | 8 GiB | 0 GiB storage | 73.2433 EUR @ -
   storage prices: -
-Managed MongoDB | database.mongodb | snapshots | fr-par
+Managed MongoDB | database.mongodb | snapshots | fr-par | nodes: 1-1
   plan: MGDB-PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 78.621 EUR @ -
   plan: MGDB-POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 824.535 EUR @ -
   plan: MGDB-POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 132.057 EUR @ -
@@ -186,7 +186,7 @@ Managed MongoDB | database.mongodb | snapshots | fr-par
   plan: MGDB-PRO2-XS | 4 vcpu | 16 GiB | 0 GiB storage | 222.358 EUR @ -
   plan: MGDB-PRO2-XXS | 2 vcpu | 8 GiB | 0 GiB storage | 127.823 EUR @ -
   storage price: 0.0993 EUR @ -
-Managed MongoDB Replica Set | database.mongodb | node-high-availability, snapshots | fr-par
+Managed MongoDB Replica Set | database.mongodb | node-high-availability, snapshots | fr-par | nodes: 3-3
   plan: MGDB-PLAY2-NANO | 2 vcpu | 4 GiB | 0 GiB storage | 45.6737 EUR @ -
   plan: MGDB-POP2-16C-64G | 16 vcpu | 64 GiB | 0 GiB storage | 743.0183 EUR @ -
   plan: MGDB-POP2-2C-8G | 2 vcpu | 8 GiB | 0 GiB storage | 98.039 EUR @ -
