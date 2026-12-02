@@ -1454,7 +1454,8 @@ func workflowSitePlace(site workflowCurlSite) string {
 //
 // The cases at the end pin how the scan reads a script's heredocs, quotes and one-line run: values (issue #814): a
 // heredoc its script never ends, an indented line that ends no heredoc, a <<- and a quoted heredoc's own
-// terminators, a shift inside arithmetic, which opens no heredoc, a string left open at a line's end, which holds
+// terminators, a shift inside arithmetic, which opens no heredoc, a (( that no )) closes on its line, which
+// opens nested subshells and a real heredoc, a string left open at a line's end, which holds
 // the done written after it, a one-line run: in YAML quotes with a comment after the quotes, which is no folded
 // value, and a loop opener after "time -p", which no do: can pair.
 func TestWorkflowCurlChecksBite(t *testing.T) {
@@ -2024,6 +2025,16 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A (( that bash does not close with )) on its line is no arithmetic: bash reads two nested subshells,
+			// and the <<EOF after them opens a real heredoc whose body is the done line (issue #814). The loop
+			// stays open over the curl, whose two passes no declaration covers. A scan that reads every (( as
+			// arithmetic opens no heredoc, takes that done as the loop's, and counts the curl once.
+			name:        "heredoc inside nested subshells opened by (( is still a heredoc",
+			workflow:    workflowCurlFixture("10", "30", loop, "((cd /tmp && cat <<EOF) > f)", "done", "EOF", curl, "done"),
+			budgetCheck: true,
+			want:        []string{"declares no repeat", loop},
 		},
 		{
 			// A string left open at a line's end carries into the next line, so the done it holds is text and
