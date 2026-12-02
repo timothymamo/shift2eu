@@ -5279,9 +5279,10 @@ const auditModelUploadTail = "          name: model-result\n          path: ${{ 
 // runs it last, and only after the step that re-reads the digests the step before the session recorded
 // root-owned and read-only under /srv/audit. Each case is one way of losing that: an action step anywhere
 // else in the job, an upload with no verify step before it, a step after the upload, a verify step that is
-// not directly before the upload, a manifest recorded once sudo is gone or outside /srv/audit or not
-// root-owned with mode 0444, and a verify step that is not the root-only PATH's /usr/bin/sha256sum --check
-// --strict.
+// not directly before the upload, a manifest or a tree list recorded once sudo is gone or outside /srv/audit
+// or not root-owned with mode 0444, a node search of another root, depth or pattern than the shipped line, a
+// verify step that is not the root-only PATH's /usr/bin/sha256sum --check --strict or /usr/bin/cmp -s, and the
+// node_modules refusal missing from either step.
 func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Parallel()
 
@@ -5452,5 +5453,71 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.sha256"},
 			"the record step with no guard that the manifest names the action's code and the runner's node, so a "+
 				"manifest that names neither passes as one that names both (issue #813, item 10, the review's S7)")
+	})
+
+	// The tree's entry list: a digest covers a file's bytes alone, so a file the session adds to the tree, or
+	// a directory it puts in place of one, is a change only the list shows. A list the session can rewrite
+	// records nothing, and a verify step that reads no list, or resolves cmp through PATH, compares nothing
+	// (issue #813, item 10, the round's audit L1 and review S3).
+	t.Run("a tree list installed outside /srv/audit is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelTreeInstall,
+			"          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" \"${RUNNER_TEMP}/actions.list.kept\"\n")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.list"},
+			"the tree's list left in the runner user's $RUNNER_TEMP, where the model session can rewrite it")
+	})
+
+	t.Run("a tree list not root-owned with mode 0444 is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelTreeInstall,
+			"          sudo install -o \"$(id -u)\" -g \"$(id -g)\" -m 0644 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.list"},
+			"the tree's list installed writable by the runner's user, whom the model session runs as")
+	})
+
+	t.Run("a verify step without the tree comparison is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelListCompareBranch, "")
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/cmp"},
+			"the verify step with no comparison of the tree's entries with the list the record step installed, so a "+
+				"file the session added passes as no change at all")
+	})
+
+	t.Run("a verify step whose cmp is resolved through PATH is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelListCompareBranch,
+			strings.Replace(auditModelListCompareBranch, "/usr/bin/cmp", "cmp", 1))
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/cmp"},
+			"the verify step's cmp by the bare word the shell resolves through PATH")
+	})
+
+	t.Run("a record step without the node_modules refusal is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelRecordBlock,
+			mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, ""))
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"node_modules"},
+			"the record step that records the tree with a node_modules directory on the action's path, whose code "+
+				"node loads out of it and no digest of the tree covers")
+	})
+
+	t.Run("a verify step without the node_modules refusal is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelVerifyBlock,
+			mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, ""))
+
+		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"node_modules"},
+			"the verify step that compares the tree with no refusal of a node_modules directory the session put on "+
+				"the action's path after the record step ran")
 	})
 }
