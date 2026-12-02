@@ -136,9 +136,9 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   no capability changed. `retrievedOn` is this
   date, 2026-12-01, the date every price was last read (ADR 0007).
 - **One global offering added on 2026-12-02 for PRD #581 milestone 5.** *DNS zone*, for the category
-  `network.dns`, from three documentation pages and the Anycast DNS product page, each fetched live that
-  day with an anonymous client, which every one answered in full (its section below), so no page had to
-  be saved by hand. It is global (no region of its own), carries no price, and changed no other
+  `network.dns`, from four documentation pages (the Global Load Balancer routing-policies page for
+  `dns-routing` only) and the Anycast DNS product page, each fetched live that day with an anonymous
+  client, which every one answered in full (its section below), so no page had to be saved by hand. It is global (no region of its own), carries no price, and changed no other
   offering, capability, region or price; no price was read, so `retrievedOn` stays 2026-12-01.
 
 ## Prices
@@ -1054,16 +1054,16 @@ over 1.3 MiB of HTML), as data from a scratch directory outside the repository a
   it for production workloads. Screens and behaviour may change before general availability." The
   snapshot records only generally available products and features (as it leaves out Serverless and File
   Storage Service, *Left out on purpose*), so `dns-routing` is left out (*Left out on purpose*), as of
-  2026-12-02: not because nothing offers it, but because what does is in alpha. The DNS zone itself answers with plain records: the record
-  types above are plain records, and none of the four DNS zone and Anycast pages mentions geolocation,
-  weighted or failover answers outside its site navigation (whose "geolocate a website" and "failover IP"
-  entries are Web Hosting and Bare Metal guides, and whose Global Load Balancer entries are the alpha
-  product above). The Anycast page's redirection is the name servers' anycast: a query goes "to the secondary
-  DNS server that is physically closest", "The redirection depends on its geographical proximity to the
-  request", and "Their request would also be redirected to the nearest secondary server, if the DNS
-  server became unavailable". Every server holds the same duplicated records ("duplicates your DNS
-  records across the OVHcloud global network"), so the answer is the same wherever the query lands: that
-  is availability of the name servers, not a routed answer. A source zone that lists `dns-routing` is
+  2026-12-02: not because nothing offers it, but because what does is in alpha. The DNS zone itself
+  answers with plain records, of the types above; none of the four DNS zone and Anycast pages mentions
+  geolocation, weighted or failover answers outside its site navigation (whose "geolocate a website"
+  and "failover IP" entries are Web Hosting and Bare Metal guides, and whose Global Load Balancer
+  entries are the alpha product above). The Anycast page's redirection is the name servers' anycast: a
+  query goes "to the secondary DNS server that is physically closest", "The redirection depends on
+  its geographical proximity to the request", and "Their request would also be redirected to the
+  nearest secondary server, if the DNS server became unavailable". Every server holds the same
+  duplicated records ("duplicates your DNS records across the OVHcloud global network"), so the answer
+  is the same wherever the query lands: that is availability of the name servers, not a routed answer. A source zone that lists `dns-routing` is
   `partial` on OVHcloud, missing it.
 - **Not priced:** no plan, storage price or fixed fee. The pages read give no price for the standalone
   zone itself (the create page's order summary "shows the content and total of your order", with no
