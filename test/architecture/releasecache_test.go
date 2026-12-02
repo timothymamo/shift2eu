@@ -132,12 +132,17 @@ func TestGoCacheGaps(t *testing.T) {
 			want: []goCacheGap{{line: 4, action: "actions/setup-go"}},
 		},
 		{
+			// The lint action's input is read for the exact word too: skip-cache: True skips its
+			// cache at the runner, but the check reads only true as the cache off, erring on the
+			// safe side as for setup-go's False.
 			name: "a golangci-lint step with skip-cache: True",
 			workflow: "jobs:\n  lint:\n    steps:\n      - uses: golangci/golangci-lint-action" + pinned + "\n" +
 				"        with:\n          version: v0.0.0\n          skip-cache: True\n",
 			want: []goCacheGap{{line: 4, action: "golangci/golangci-lint-action"}},
 		},
 		{
+			// A trailing comment is no part of the scalar: the value is still false, as release.yml's
+			// goreleaser job writes it, so the step's cache is off and no gap.
 			name: "a setup-go step with cache: false and a trailing comment",
 			workflow: "jobs:\n  goreleaser:\n    steps:\n      - uses: actions/setup-go" + pinned + "\n" +
 				"        with:\n          go-version-file: go.mod\n          cache: false # see the comment on the goreleaser job\n",

@@ -99,7 +99,10 @@ jobs:
       # as GOTOOLCHAIN=go<version> (issue #687): the workflow names no Go version of its own, and the
       # next step fails the run when the built tool's Go is not go.mod's. It stays in this step: after
       # the module download every Go command runs with GOPROXY=off, and go install pkg@version cannot
-      # (it looks up the module's deprecation through the proxy).
+      # (it looks up the module's deprecation through the proxy). The go install runs under a timeout of
+      # 3 minutes (issue #813, item 12), so a stalled proxy or toolchain fetch fails with a message of its
+      # own; the step's 25 minutes hold its curls' 660 seconds and its timeouts' 780. The curls do not
+      # retry: the job has no minutes left for a retry budget (ADR 0040).
       - name: Download the pinned tools and verify their checksums
         timeout-minutes: 25
         env:
@@ -208,7 +211,10 @@ jobs:
           fi
           # The checked value is handed to the job's later steps, which read go.mod no second time.
           echo "gomod_go=${gomod_go}" >> "${GITHUB_ENV}"
-          GOTOOLCHAIN="go${gomod_go}" GOBIN="${bin}" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          if ! GOTOOLCHAIN="go${gomod_go}" GOBIN="${bin}" timeout 3m go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; then
+            echo "::error title=Audit checks::govulncheck could not be installed within 3 minutes: see runbook step 11"
+            exit 1
+          fi
           # trivy's vulnerability database, downloaded now (row 2), so that row 10 scans offline from it.
           # It moves every few hours and has no pin: trivy checks the OCI manifest's digest as it pulls it.
           # A failed download is recorded, and row 10 is then not run.
