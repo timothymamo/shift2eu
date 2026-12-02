@@ -373,6 +373,10 @@ func TestProjectClaudeSettingsDeniesWritingTheSystemdUserPaths(t *testing.T) {
 
 	allow, deny := projectPermissionRules(t, doc)
 
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the systemd user paths the project's settings deny", claudeProjectSystemdDeny)
+
 	for _, rule := range claudeProjectSystemdDeny {
 		if _, ok := deny[rule]; !ok {
 			t.Errorf("%s: permissions.deny does not hold %q, so a role can write a systemd user unit or a drop-in that applies to every user service, or an environment generator the user manager reads, and change what the VM's timer runs, where ~/.config/shift2eu-notify/telegram.env is readable (issue #754, CLAUDE.md rule 3)", claudeProjectSettingsPath, rule)
@@ -408,6 +412,10 @@ func TestProjectClaudeSettingsDenyPrintingTheEnvironment(t *testing.T) {
 	}
 
 	allow, deny := projectPermissionRules(t, doc)
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the environment prints the project's settings deny", claudeProjectEnvDeny)
 
 	for _, rule := range claudeProjectEnvDeny {
 		if _, ok := deny[rule]; !ok {
@@ -454,6 +462,91 @@ func TestProjectClaudeSettingsDenyNoWriteRule(t *testing.T) {
 	for _, rule := range offending {
 		t.Errorf("%s: permissions.deny holds %q, which Claude Code warns at start never matches: an Edit rule covers Edit and Write, so the rule that refuses a write of that path is the Edit rule beside it, and this one denies nothing (issue #793)", claudeProjectSettingsPath, rule)
 	}
+}
+
+// TestProjectClaudeSettingsDenyNoTabDuplicate pins one redundancy across the whole deny list (issue #815): Claude Code
+// normalises a rule's content and the command before it matches them, reading every tab as one space (see
+// claudeCollapseWhitespace and claudeBashRuleMatches below), so a rule holding a tab refuses exactly the commands the
+// same rule with a space in the tab's place refuses. The file held thirteen such pairs - the systemd user manager's
+// verbs, each written a second time with a tab - which refuse nothing their space-written sibling does not, and which
+// cost the file's reader and its review a second line to check. A tab rule with no such sibling is no failure here:
+// it may be the only rule that spells its form.
+func TestProjectClaudeSettingsDenyNoTabDuplicate(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	rules := claudeProjectDenyList(t, doc)
+
+	// Both sides are compared through claudeCollapseWhitespace, the rule the CLI itself applies (issue #815): the
+	// rule's whitespace and the command's are normalised before the two are matched, so a rule holding a tab and a
+	// rule holding a space in its place are the same rule to the CLI. The sibling is a rule of its own, so a tab rule
+	// that no other rule holds is no failure: it may be the only spelling of its form.
+	counts := make(map[string]int, len(rules))
+	for _, rule := range rules {
+		counts[claudeCollapseWhitespace(rule)]++
+	}
+
+	for _, rule := range rules {
+		if !strings.Contains(rule, "\t") {
+			continue
+		}
+
+		collapsed := claudeCollapseWhitespace(rule)
+
+		if counts[collapsed] < 2 {
+			continue
+		}
+
+		t.Errorf("%s: permissions.deny holds %q, which Claude Code reads as %q - it normalises every tab in a rule and in the command to one space - and the file holds that rule itself: the tab rule refuses nothing its sibling does not, and a reader of the list checks the same form twice (issue #815)",
+			claudeProjectSettingsPath, rule, collapsed)
+	}
+}
+
+// claudeProjectDenyList returns permissions.deny of the document as the list of rules the file writes, in the file's
+// order and with a repeat kept: projectPermissionRules reads the same list as a set, which is what the tables above
+// need, and a test about the file's own redundancy - a rule written twice, or once with a tab and once with a space
+// - needs every entry the file holds (issue #815).
+func claudeProjectDenyList(t *testing.T, doc any) []string {
+	t.Helper()
+
+	root, ok := doc.(map[string]any)
+	if !ok {
+		t.Fatalf("%s: the document is no JSON object", claudeProjectSettingsPath)
+	}
+
+	permissions, ok := root["permissions"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no permissions object", claudeProjectSettingsPath)
+	}
+
+	value, ok := permissions["deny"]
+	if !ok {
+		t.Fatalf("%s: permissions holds no deny list", claudeProjectSettingsPath)
+	}
+
+	list, ok := value.([]any)
+	if !ok {
+		t.Fatalf("%s: permissions.deny is no list", claudeProjectSettingsPath)
+	}
+
+	rules := make([]string, 0, len(list))
+
+	for _, entry := range list {
+		rule, ok := entry.(string)
+		if !ok {
+			t.Fatalf("%s: permissions.deny holds a value that is no rule: %v", claudeProjectSettingsPath, entry)
+		}
+
+		rules = append(rules, rule)
+	}
+
+	return rules
 }
 
 // claudeProjectAllowedCommands are the commands the deny list must leave alone, and the ones a rule written for the
@@ -704,10 +797,9 @@ var claudeProjectRefusedCommands = []string{
 	"systemctl --user {{,}edit,} x.service",
 	// The spellings neither agent refuses today (issue #777, ADR 0051): a positional-parameter start, a quote
 	// inside the verb and a brace expansion inside it all leave bash running the verb itself, and no rule names
-	// one of them.
-	"systemctl --user $@edit x.service",
-	"systemctl --user $1edit x.service",
-	"systemctl --user $*mask x.service",
+	// one of them. The `$@`, `$1` and `$*` starts of `edit`, `mask` and `enable` followed by ` x.service` are the
+	// parity table's own rows (claudeProjectSystemdParityCommands spells every start for every verb with that
+	// argument), so they are written there alone (issue #815).
 	"systemctl --user $@daemon-reload",
 	"systemctl --user $1daemon-reload",
 	"systemctl --user $*daemon-reload",
@@ -816,6 +908,10 @@ func TestProjectClaudeSettingsAllowsTheLegitimateCommands(t *testing.T) {
 
 	slices.Sort(rules)
 
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the commands the project's settings allow", claudeProjectAllowedCommands)
+
 	for _, command := range claudeProjectAllowedCommands {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
@@ -861,7 +957,16 @@ func TestProjectClaudeSettingsRefusesTheUnwantedCommands(t *testing.T) {
 
 	slices.Sort(rules)
 
-	for _, command := range append(claudeProjectRefusedCommands, claudeProjectSystemdParityCommands()...) {
+	// The parity commands are built from the pi tables' own spellings, so a command the two tables share would be
+	// the same behaviour pinned twice (issue #815): the copy above keeps the package-level slice untouched for the
+	// tests that read it beside this one.
+	commands := make([]string, 0, len(claudeProjectRefusedCommands))
+	commands = append(commands, claudeProjectRefusedCommands...)
+	commands = append(commands, claudeProjectSystemdParityCommands()...)
+
+	piEnvDenyUniqueRows(t, "the commands the project's settings refuse", commands)
+
+	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 

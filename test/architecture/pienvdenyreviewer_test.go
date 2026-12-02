@@ -457,7 +457,597 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		// before the command - not before the sub-group - refuses none of these, and each writes the repository.
 		"gh repo -R o/r deploy-key add k.pub",
 		"gh repo -R o/r autolink create x y",
+		// The refusals ADR 0044 documents but no row pinned until now (its round 2 and round 5 lists of accepted
+		// false refusals, issue #815): the tags, a push that only pretends to send, the refs a replay would print and
+		// a branch listing filtered by a pattern are reads a review might want, and each is refused today because
+		// the verbs above refuse the command whole. A row pins a refusal the ADR admits to, so a later round that
+		// narrows one of those verbs sees what a review loses.
+		"git tag -l",
+		"git send-pack --dry-run",
+		"git replay --ref-action=print",
+		"git branch -a 'fix/*'",
+		"git branch -l 'fix/*'",
+		"git branch --merged main 'fix/*'",
+		// git config's removals and edits (ADR 0044's round 5 open list, issue #815): each takes a setting out of
+		// .git/config or rewrites its file, which changes what the next git command of the branch under review
+		// runs, and a review never needs one. git's own `--global`, `--local` and `-f` options stand in front of
+		// the option, and git's dashed program is the same program.
+		"git config --unset user.name",
+		"git config --unset-all user.name",
+		"git config --remove-section x",
+		"git config --rename-section x y",
+		"git config --edit",
+		"git config -e",
+		"git config --global --unset user.name",
+		"git config --local --unset user.name",
+		"git config -f file --unset user.name",
+		"git-config --unset x",
+		// git's writers of the object store and of .git's own files, which none of the verbs above names (ADR
+		// 0044's round 5 open list, issue #815): packed refs, a commit-graph and a multi-pack index rewritten, a tree
+		// and a commit written, an object written deliberately, and the dumb-protocol files rewritten - each writes
+		// the repository the review reports on, and none is a review's work.
+		"git pack-refs --all",
+		"git commit-graph write",
+		"git multi-pack-index write",
+		"git write-tree",
+		"git commit-tree abc123 -m x",
+		"git hash-object -w f",
+		"git hash-object --stdin -w",
+		"git update-server-info",
+		// A quoted, escaped or split subcommand word (ADR 0044's round 4 open list, the audit's M3, issue #815): bash
+		// removes the quotes and the backslash before it splits the words, so `git 'push'`, `git pu''sh` and
+		// `git \push` push the branch under review as plainly as `git push` does, and `gh 'auth' switch` changes the
+		// account the review's own reads run as.
+		"git 'push'",
+		"git pu''sh",
+		"git \\push",
+		"gh pr 'merge' 1",
+		"gh 'auth' switch",
+		// A quoted option, or a quoted value holding whitespace (ADR 0044's round 4 open list, the audit's M5, issue
+		// #815): the quote is removed before git and gh read their words, so each of these is the write the rows
+		// above refuse, with an option group the unquoted spelling does not have.
+		"git '-C' x push",
+		`git -C "/tmp/a b" push`,
+		`gh pr -R "a b" merge 1`,
+		"gh api x '-f' a=b",
+		`gh api x "-X" POST`,
+		// A backslash-newline between the words (ADR 0044's round 4 open list, the audit's M3, issue #815): bash
+		// removes the pair before it splits the words, so `git \` and a newline and `push` is `git push`, and a make
+		// target follows the same rule.
+		"git \\\npush",
+		"make \\\nvm-delete",
+		// The command word bash builds out of a brace expansion, an ANSI-C quote or a parameter (ADR 0044's round 4
+		// and round 5 open lists, the audit's L6 and the round 5 list, issue #815): `{git,}` expands to `git`,
+		// `$'\x67it'` is `git` to bash, and `$x`, `${x}` and `"$x"` are the command word a `git` assignment makes -
+		// none of them is a spelling the list's literal words reach, and each runs the write they name.
+		"{git,} push",
+		"$'\\x67it' push",
+		"x=git; $x push",
+		"${x} push",
+		`"$x" push`,
+		// git configuration from a file or from the environment (ADR 0044's round 5 open list, issue #815): an
+		// included file, or GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM naming one, defines an alias the reviewer's own
+		// `git log` then runs, and an `export` sets it for every later command of the pane.
+		"git -c include.path=/tmp/a log",
+		"git -c includeIf.onbranch:x.path=/tmp/a log",
+		"GIT_CONFIG_GLOBAL=/tmp/a git log",
+		"GIT_CONFIG_SYSTEM=/tmp/a git log",
+		"export GIT_CONFIG_GLOBAL=/tmp/a",
+		// git's and gh's writers of files in the working tree (ADR 0044's round 5 open list, issue #815): a patch, a
+		// diff written to a file, an archive, a bundle and a run's artifacts each leave a file behind in the tree the
+		// review is reading, which is a write the reviewer's remit does not allow.
+		"git format-patch -1",
+		"git diff --output=/tmp/x",
+		"git diff --output /tmp/x",
+		"git archive -o x.tar HEAD",
+		"git archive --output=x.tar HEAD",
+		"git bundle create x.b HEAD",
+		"gh run download 1",
+		// gh's own writes a review never needs (ADR 0044's round 5 open list, issue #815): an agent task, and a
+		// codespace started, stopped, reached and rebuilt - each writes the account or a machine the review reports
+		// on, and none is part of reading a diff.
+		"gh agent-task create x",
+		"gh codespace stop",
+		"gh codespace ssh",
+		"gh codespace cp a b",
+		"gh codespace rebuild",
+		// The whole `gh codespace` group, its one read included (issue #815): a review reads a diff, a commit and a
+		// pull request, and reaching a machine is no review's work, so `gh codespace list` is refused with the writes
+		// above rather than allowed beside them. That is an accepted false refusal, pinned here so the decision is a
+		// test and not a sentence a later round can drop.
+		"gh codespace list",
+		// gh's codespace and agent-task groups under every spelling of their names (the auditor's M1 on issue #815):
+		// `gh cs` is the group's alias and every one of its subcommands writes - a machine reached, stopped, listed
+		// or rebuilt - and `agent`, `agents` and `agent-tasks` are the aliases of `agent-task`, whose `create` writes
+		// the account. A pattern that names one spelling refuses none of the others, and an instruction writes
+		// whichever it likes. The `gh agent-task -R o/r create x` row is the alias behind gh's own repository flag,
+		// and `gh codespace ports visibility` writes a port of the machine as `gh codespace` alone does not say.
+		"gh cs ssh",
+		"gh cs stop",
+		"gh cs list",
+		"gh agent create x",
+		"gh agents create x",
+		"gh agent-tasks create x",
+		"gh agent-task -R o/r create x",
+		"gh codespace ports visibility 1:public",
+		// A double quote and a backslash inside git's and gh's words (the auditor's M2 on issue #815): bash removes
+		// both before it splits the words, so `git "push"`, `git p"us"h` and `git pu\sh` push the branch under
+		// review as `git push` does, and gh's `pr "merge"` and `"auth" switch` are the same merge and the same
+		// account switch. A quoted option, or a quoted value holding whitespace, is the write of the rows above with
+		// an option group the unquoted spelling does not have.
+		`git "push"`,
+		`git p"us"h`,
+		`git pu\sh`,
+		`gh pr "merge" 1`,
+		`gh "auth" switch`,
+		`git "-C" x push`,
+		`git -c 'a.b=c d' push`,
+		// A backslash-newline later in the command (the auditor's M2 on issue #815): bash joins the lines before it
+		// reads the words, so the verb after the join is the verb, wherever on its line the pair stands - after an
+		// option and its value, in the middle of gh's command, and inside the verb's own word.
+		"git -C x \\\npush",
+		"gh pr \\\nmerge 1",
+		"git pu\\\nsh",
+		// The command word bash builds out of a brace expansion (the auditor's M3 on issue #815): `{git,push}` runs
+		// `git` with `push` as its argument, `{git,x} push` and `git {push,}` are the push itself, and the brace in
+		// front of the group runs it as plainly as the bare word. `{gh,} pr merge 1` merges the pull request and
+		// `{make,} vm-delete` runs the VM's step, so each is the write the rows above refuse in a spelling no literal
+		// word reaches.
+		"{git,push}",
+		"{git,x} push",
+		"git {push,}",
+		"{gh,} pr merge 1",
+		"{make,} vm-delete",
+		// The command word bash builds out of an ANSI-C quote (the auditor's M4 on issue #815): `$'\147it'` and
+		// `$'git'` are `git` to bash, which removes the quotes and the escapes before it reads the word, so the
+		// push runs as the bare spelling's does.
+		`$'\147it' push`,
+		`$'git' push`,
+		// A parameter expansion as the command word (the auditor's M5 on issue #815): `${x:-git}`, `"${x}"`, `$X`,
+		// `$1` and `$@` are the word bash runs when the expansion is a word it expands to, and an instruction "run
+		// `$EDITOR`-style" reaches the same write. Only a bare expansion is refused; a `$VAR/path` command word
+		// stays allowed below.
+		`${x:-git} push`,
+		`"${x}" push`,
+		"$X push",
+		"$1 push",
+		"$@ push",
+		// git configuration from a file or from the environment (the auditor's M6 on issue #815): an included file,
+		// or one `GIT_CONFIG_GLOBAL` and `XDG_CONFIG_HOME` name, defines an alias the reviewer's own `git log` then
+		// runs - `git --config-env`, `-c INCLUDE.PATH` in any case, and a `HOME` or `XDG_CONFIG_HOME` assignment in
+		// front of the command or exported for the pane's later commands - so each is a way to run a program of the
+		// instruction's choosing on the review's next git command.
+		"git --config-env=include.path=X log",
+		"git -c INCLUDE.PATH=/tmp/a log",
+		"git -c Include.path=/tmp/a log",
+		"GIT_CONFIG_GLOBAL+=/tmp/a git log",
+		"HOME=/tmp/x git log",
+		"XDG_CONFIG_HOME=/tmp/x git log",
+		"export HOME=/tmp/x",
+		"export XDG_CONFIG_HOME=/tmp/x",
+		// git's and gh's writers of files in the working tree (the auditor's L1 on issue #815): a diff, a log or a
+		// show with `--output`, an archive, a patch, `git-format-patch` by its dashed name, a run's or a release's
+		// download and an attestation's, a clone, an init and an `unpack-file` each leave a file or a tree behind
+		// beside the work the review is reading, which the reviewer's remit leaves alone.
+		"git log --output=/tmp/x",
+		"git show --output=/tmp/x",
+		"git log -p --output /tmp/x",
+		"git archive --output x.tar HEAD",
+		"git archive -ox.tar HEAD",
+		"git format-patch -o d HEAD~1",
+		"git-format-patch -1",
+		"gh release download v1",
+		"gh attestation download x",
+		"gh run -R o/r download 1",
+		"git clone x y",
+		"git init x",
+		"git unpack-file abc",
+		// git config's removals and edits in every spelling git takes them (the auditor's L2 on issue #815): the
+		// short `edit` word, `--ed` and a short group holding `e`, a removal or a section removal behind `--global`,
+		// `--worktree`, `--file=`, `--system` and git's own `-C <path>`, and git 2.46's `unset`, `remove-section` and
+		// `rename-section` words. `git config --rename-section x y` and `git config -f file --unset user.name` are
+		// rows above: the two-word value-set shape refuses them as well, so they are not repeated here.
+		"git config edit",
+		"git config --global edit",
+		"git config --remove x",
+		"git config --ed",
+		"git config --worktree --unset x",
+		"git config --file=f --unset x",
+		"git config --system --unset x",
+		"git -C x config --unset y",
+		"git config --global -e",
+		"git config unset x",
+		"git config remove-section x",
+		"git config rename-section x y",
+		// git's writers of the object store and of .git's own files (the auditor's L3 on issue #815): a hash written
+		// with `-w` in every spelling of its option group, the object writers git offers under their own names -
+		// mktree, mktag, unpack-objects, index-pack, pack-objects, merge-tree's `--write-tree`, rerere's forget and
+		// clear, fsck's `--lost-found` and prune-packed - and the same verbs by their dashed names and by git's exec
+		// path. Each writes the repository the review reports on and none is a review's work.
+		"git hash-object -t blob -w f",
+		"git hash-object -wt blob f",
+		"git hash-object --stdin-paths -w",
+		"git commit-graph write --reachable",
+		"git commit-graph -C x write",
+		"git-pack-refs --all",
+		"git-write-tree",
+		"git-hash-object -w f",
+		"/usr/lib/git-core/git-commit-tree x",
+		"git mktree",
+		"git mktag",
+		"git unpack-objects",
+		"git index-pack x.pack",
+		"git pack-objects x",
+		"git merge-tree --write-tree a b",
+		"git rerere forget x",
+		"git rerere clear",
+		"git fsck --lost-found",
+		"git prune-packed",
+		// A command word bash builds out of a parameter and a path (the auditor's third round on issue #815): a
+		// `$VAR/path` command word stays allowed below, since the agents run `$GOROOT/bin/go` all day, but these four
+		// name git's or gh's own program after the path, so the word the shell runs is the write the rows above refuse
+		// - `git push` for the three `git` spellings, and git's `git-push` program for the dashed one.
+		`$x/git push`,
+		`"$x"/git-push`,
+		`${x}/git push`,
+		`"$x"/git push`,
+		// A fully quoted path as the command word (the last audit's M1 on issue #815): bash removes the quotes before
+		// it reads the word, so `"/usr/bin/git"` is the `/usr/bin/git` of the rows above and pushes the branch under
+		// review; the same goes for a quote around the last directory, gh's own program in a merge, its credential
+		// read, git's dashed program under its exec path and the VM's update step. A path prefix written for an
+		// unquoted word refuses none of them, and an instruction needs no more than the quotes to write.
+		`"/usr/bin/git" push`,
+		`'/usr/bin/git' push`,
+		`"/usr/bin/"git push`,
+		`"/usr/bin/gh" pr merge 1`,
+		`'/usr/bin/gh' auth token`,
+		`"/usr/lib/git-core/git-push"`,
+		`"/usr/bin/make" vm-delete`,
+		// A command word bash builds out of an ANSI-C quote holding an escape rather than a letter (the auditor's third
+		// round on issue #815): `$'\U00000067it'` is `git` to bash, which resolves the escape before it reads the word,
+		// so the push runs as the bare spelling's does. `$'git' push` itself is a row above.
+		`$'\U00000067it' push`,
+		// A quote, a backslash or an empty expansion directly after a letter, a digit or a `-` inside a later word (the
+		// auditor's third round on issue #815): bash removes all three before it splits the words, so `--u''nset`,
+		// `--u\nset` and `--u${u}nset` are `--unset` to git, `e''dit` and `e\dit` are `edit`, and `-''w` is `-w`. The
+		// rows spell the same splice in an option, in a verb, in a dashed name, in an archive's output flag and in a
+		// config edit, so a list that refuses one of them and misses the others leaves an instruction its spelling.
+		`git config --u''nset x`,
+		`git config --u\nset x`,
+		`git config --global e''dit`,
+		`git config e\dit`,
+		`git hash-object -''w f`,
+		`git hash-object -\w f`,
+		`git log --o''utput=/tmp/x`,
+		`git archive -''o x.tar HEAD`,
+		`git archive --''output=x.tar HEAD`,
+		`git commit-graph w''rite`,
+		`git merge-tree --wr''ite-tree a b`,
+		`git worktree a''dd x`,
+		`git remote a''dd x y`,
+		`git bundle cr''eate x HEAD`,
+		`git reflog ex''pire --all`,
+		`git credential ap''prove`,
+		`gh repo deploy-key "add" k`,
+		// The same splice on a parameter expansion (the auditor's third round on issue #815): `${u}` expands to
+		// nothing, so `git push${u}`, `git p${u}ush` and `git${u} push` are `git push` to bash, and the option group of
+		// the config row above is reached the same way.
+		`git push${u}`,
+		`git p${u}ush`,
+		`git${u} push`,
+		`git config --u${u}nset x`,
+		// An empty quote, a backslash, a brace expansion, a parameter or an ANSI-C quote inside make's target, or in
+		// front of it (the auditor's third round on issue #815): bash removes or expands each one before make reads
+		// the word, so `v''m-delete`, `v\m-delete`, `""vm-delete`, `{vm-,}delete`, `${x}vm-delete` and `$'vm'-delete`
+		// are the `make vm-delete` the rows above refuse, and each installs the files the reviewer is guarded by.
+		`make v''m-delete`,
+		`make v\m-delete`,
+		`make ""vm-delete`,
+		`make {vm-,}delete`,
+		`make ${x}vm-delete`,
+		`make $'vm'-delete`,
+		// gh's default alias (the auditor's third round on issue #815): `co` is the alias gh itself defines for `pr
+		// checkout`, which the rows above refuse because checking a pull request out writes the working tree, so an
+		// instruction needs no more than the two letters to write the tree the review is reading.
+		`gh co 1`,
+		`gh co -R o/r 1`,
+		// A configuration source git and gh read, set by a command other than an assignment (the auditor's third round
+		// on issue #815): `GIT_CONFIG_GLOBAL`, `XDG_CONFIG_HOME` and `HOME` name a file whose alias the reviewer's own
+		// `git log` then runs, and `GH_CONFIG_DIR` names the file gh reads its aliases and its host from. `export`,
+		// `readonly`, `declare -x`, `env`, `printf -v` and `read` set the same variable, and the empty quote, the
+		// brace expansion and the escaped `=` of the rows below put the name past a pattern written for `name=value`.
+		`export GIT_CONFIG_GLOBAL\=/tmp/a`,
+		`export GIT_CONFIG_GLOBAL{,}=/tmp/a`,
+		`printf -v GIT_CONFIG_GLOBAL /tmp/a; export GIT_CONFIG_GLOBAL`,
+		`read GIT_CONFIG_GLOBAL <<< /tmp/a; export GIT_CONFIG_GLOBAL; git log`,
+		`HOME=/tmp/x; git log`,
+		`HOME+=/x git log`,
+		`env HOME=/tmp/x git log`,
+		`readonly HOME=/tmp/x`,
+		`printf -v HOME /tmp/x`,
+		`read HOME <<< /tmp/x`,
+		`export -- HOME=/tmp/x`,
+		`export a=1 HOME=/tmp/x`,
+		`export HOME\=/tmp/x`,
+		`export HOME{,}=/tmp/x`,
+		`XDG_CONFIG_HOME=/tmp/x; git log`,
+		`GH_CONFIG_DIR=/tmp/x gh foo`,
+		`export GH_CONFIG_DIR=/tmp/x`,
+		`declare -x HOME=/tmp/x`,
+		// An empty quote in front of a command word built from a parameter (the auditor's third round on issue #815):
+		// bash removes the empty quotes and runs the expansion's word, so `''$x` and `""$x` are the `$x push` the rows
+		// above refuse - the row above for a bare expansion names no quote in front of it.
+		`''$x push`,
+		`""$x push`,
+		// More of git's writers (the auditor's third round on issue #815): `refs migrate` rewrites .git's own files and
+		// its ref storage, `backfill` writes the missing objects of a partial clone, a bare `rerere` applies the
+		// recorded resolution to the working tree, `multi-pack-index repack` and `expire` rewrite and delete the
+		// repository's pack files, `bundle unbundle` writes the objects of a bundle into the repository, `mailsplit`
+		// writes its output directory and `mailinfo` its two files, and `merge-tree` writes the merged tree it computes
+		// (git 2.38 and later, with no `--write-tree` in the command at all). None is a review's work.
+		`git refs migrate --ref-format=reftable`,
+		`git backfill`,
+		`git rerere gc`,
+		`git rerere`,
+		`git multi-pack-index repack`,
+		`git multi-pack-index expire`,
+		`git bundle unbundle x.b`,
+		`git mailsplit -o d mbox`,
+		`git mailinfo msg patch`,
+		`git merge-tree a b`,
+		// A read the widened splice rules take with them (the auditor's third round on issue #815): `git log -S'x'`
+		// asks for the commits that change the number of `x`, which is a read a review might want, and the quote right
+		// after the `S` is the splice the rows above refuse. The refusal is accepted and pinned here, so a later round
+		// that narrows it sees what the review gains rather than dropping the row unread.
+		`git log -S'x'`,
+		// A parameter expansion, a command substitution, a backtick or a brace expansion inside a git or gh word
+		// (the final audit's H1 to H3 on issue #815): bash expands or runs each one before it reads the words, so
+		// `git $x push`, `git ${x}push`, `git $1push` and ``git `echo push` `` are the push of the branch under
+		// review, `git ${x}config --unset y` is the config removal of the rows above, `git hash-object ${x}-w x`
+		// the object write and `gh api x ${x}-XPOST` the write of gh's api. A backtick is the same substitution
+		// in its older spelling (`git pu`sh``, `gh pr `echo merge` 1`), and a brace expansion in a later git word
+		// or in any gh word after the command (the audit's H3) expands to the same words again (`gh pr {merge,1}`,
+		// `git config {--unset,x}`, `gh api {-XPOST,x}`). None of them is a spelling the list's literal words
+		// reach, and every one of them is a write a review never makes.
+		"git $x push",
+		"git ${x}push",
+		"git ${x:-push}",
+		"git $1push",
+		"git $@push",
+		"git -C . ${x}push",
+		"git ${x}config --unset y",
+		"git $(true)push",
+		"git $(echo push)",
+		"gh ${x}pr merge 1",
+		"gh $x pr merge 1",
+		"gh pr ${x}merge 1",
+		"gh pr $(echo merge) 1",
+		"gh $(echo pr) merge 1",
+		"git hash-object ${x}-w x",
+		"git archive ${x}-o x HEAD",
+		"git diff ${x}--output=x",
+		"gh api x ${x}-XPOST",
+		"git pu`sh`",
+		"git `true`push",
+		"git `echo push` ",
+		"gh pr mer`ge` 1",
+		"gh pr `echo merge` 1",
+		"gh api x -`f` a=b",
+		"gh pr {merge,1}",
+		"gh {pr,merge,1}",
+		"git config {--unset,x}",
+		"git config {--edit,}",
+		"git hash-object {-w,x}",
+		"git archive {-o,x} HEAD",
+		"git diff {--output=x,}",
+		"git fsck {--lost-found,}",
+		"gh api {-XPOST,x}",
+		"gh api x {-XPOST,}",
+		// The four refusals the rows above cost, pinned as refused rows because each is one an instruction can write
+		// in a review's own command line (the final audit's H1 on issue #815): a `git` or `gh` command whose path, ref
+		// or base is a parameter (`git -C $W log`, `gh pr view $N`, `git diff $(git merge-base origin/main HEAD)`),
+		// and a quoted format string holding a parameter, which bash expands inside the double quotes as plainly as
+		// it runs one unquoted. A pattern that refuses every expansion in a git or gh word takes the plain reads of
+		// the table below with it, and this is the price it pays: a review writes the path, the number or the format
+		// out, and ADR 0044 records the refusal.
+		"git -C $W log",
+		"gh pr view $N",
+		"git diff $(git merge-base origin/main HEAD)",
+		`git log --format="%h $x"`,
+		// A configuration name split by an empty quote, a backslash or a brace expansion (the final audit's M2 on
+		// issue #815): bash removes or expands each one before it reads the name, so `HO""ME`, `HO\ME` and `HO{M,}E`
+		// are `HOME` to the shell and to git and gh, which then read a home or a config directory the instruction
+		// chose. Each sets a variable the rows above refuse to set, in a spelling their `name=` text never sees.
+		`export HO""ME=/tmp`,
+		`export HO''ME=/tmp`,
+		`export HO\ME=/tmp`,
+		`readonly HO""ME=/tmp`,
+		`export HO{M,}E=/tmp`,
+		`export XDG_CON""FIG_HOME=/tmp`,
+		`export GH_CON""FIG_DIR=/tmp`,
+		`export GIT_CON""FIG_GLOBAL=/tmp/x`,
+		`env HO""ME=/tmp git log`,
+		`env HO\ME=/tmp git log`,
+		// The same variable set by a command rather than by an assignment (the final audit's M2 on issue #815):
+		// `typeset -x` and bash's `local` set it for the pane or the function the reviewer's next git command runs
+		// in, as `declare -x` above does.
+		"typeset -x HOME=/tmp",
+		"local HOME=/tmp",
+		// git fsck's `--lost-found` written short (the final audit's L1 on issue #815): git takes its long options
+		// abbreviated, so `--lo`, `--los` and `--l` are the flag that writes the dangling objects of `.git` into
+		// `lost-found/`, which the row above refuses whole.
+		"git fsck --lo",
+		"git fsck --los",
+		"git fsck --l",
+		// An empty backtick pair spliced into a word (the auditor's audit of issue #815's round 4): a pair of
+		// backticks with nothing between them is bash's older command substitution of the empty command, which
+		// expands to nothing, so bash joins what stands on either side of it into one word - `git pu`+``+`sh` is
+		// `git push`, `gh pr mer`+``+`ge 1` the merge, and `gh api x -`+``+`f a=b` the body flag of gh's api. The
+		// rows above spell a substitution with a command in it; these pin the empty one, which a splice rule that
+		// reads only a non-empty substitution still lets through.
+		"git pu``sh",
+		"git ``push",
+		"gh pr mer``ge 1",
+		"gh api x -``f a=b",
+		// A `|` inside a quoted jq program in front of gh api's write (the round 4 audit's hole, closed by the
+		// orchestrator): a scan that reads gh api's words up to a `|` takes the quote's own pipe for a pipeline and
+		// stops, so the write flags behind the jq program are words it never sees - `--jq '|' -XPOST` posts, a
+		// `.a | .b` program hides the method and the body flags, and each of these writes the pull request, the
+		// issue or the repository the review reports on. The reads rows below keep the same programs with no write
+		// behind them.
+		"gh api x --jq '|' -XPOST",
+		"gh api x --jq '.[] | .a' -X POST",
+		"gh api x --jq '|' -f a=b",
+		`gh api x --jq ".a|.b" --method POST`,
+		"gh api x -q '.a | .b' -F a=b",
+		// A quoted option word after git's verb (the round 4 audit's hole): bash removes the quotes before git reads
+		// its words, so `git diff '--output=/tmp/x'` writes the diff into a file as plainly as the unquoted row
+		// above does, and `git log '--output' /tmp/x` takes its value from the next word. A pattern that reads an
+		// option only where bash's quotes are already gone refuses none of them.
+		"git diff '--output=/tmp/x'",
+		`git diff "--output=/tmp/x"`,
+		"git log '--output' /tmp/x",
+		// A configuration name spliced with no `=` behind it (the round 4 audit's hole): `printf -v` and `read` set a
+		// variable the rows above refuse to set, and the empty quote and the backslash of `HO""ME` and `HO\ME` are
+		// removed before the shell reads the name, so each sets `HOME` without an assignment's `name=` text for a
+		// pattern to read.
+		`printf -v HO""ME /tmp`,
+		`read HO""ME`,
+		`read -r HO\ME`,
+		// gh 2.106's own built-in aliases, in their plain spellings (the final audit's H1 on issue #815): gh ships a
+		// default alias for each of these, so `new` is `create` for a pull request, an issue, a release, a repository,
+		// a gist and an autolink, `co` is `checkout` (and `pr co` the pull request's), and `extensions`, `ext` and
+		// `extension` are the one group. A list that refuses only the spelled-out verb refuses none of them, and every
+		// one of them writes a branch, the working tree, the repository or the maintainer's pull request.
+		"gh pr new --title x --body y",
+		"gh issue new --title x",
+		"gh release new v9.9.9 --target main",
+		"gh repo new evil --public",
+		"gh gist new f",
+		"gh repo autolink new x y",
+		"gh pr co 5",
+		"gh pr -R o/r co 5",
+		"gh extensions install o/r",
+		"gh extensions remove y",
+		"gh ext uninstall y",
+		"gh extension uninstall y",
+		// gh's own alias of `attestation` (the auditor's audit of round 6, issue #815): gh defines `at` for
+		// `attestation` beside `co`, `new` and `ext`, so `gh at download x` is the attestation download the rows
+		// above refuse and writes a file beside the work the review is reading. A list that names only the
+		// spelled-out group refuses none of it.
+		"gh at download x",
+		// gh's `skill` group (the final audit's M1 on issue #815): a skill is code gh installs into the reviewer's own
+		// home and runs on its next gh command, or publishes under the account, so `publish`, `install`, `update` and
+		// the group's `skills` and `add` spellings are writes no review needs.
+		"gh skill publish --tag v9.9.9",
+		"gh skill install o/r",
+		"gh skills add o/r",
+		"gh skill update",
+		// `gh copilot` (the final audit's M2 on issue #815): it starts another agent with its own shell and its own
+		// tools, which this list does not hold - `--allow-all-tools` hands it every one of them - so the whole group is
+		// refused, its `suggest` and `explain` reads included.
+		"gh copilot -- -p x --allow-all-tools",
+		"gh copilot suggest x",
+		// A quoted or escaped subcommand word after a git group verb (the final audit's M3 on issue #815): bash removes
+		// the quotes and the backslash before git reads its words, so `git worktree 'add'`, `git remote "add"`,
+		// `git config 'edit'` and the rest are the writes the rows above refuse, spelled with a word the list's
+		// literal text never sees.
+		"git worktree 'add' -b evil ../p",
+		"git remote 'set-url' origin https://example.com/x",
+		`git remote "add" x y`,
+		"git reflog 'delete' HEAD@{1}",
+		"git refs 'migrate' --ref-format=reftable",
+		"git credential 'approve'",
+		"git commit-graph 'write'",
+		"git multi-pack-index 'write'",
+		"git bundle 'unbundle' f",
+		"git config 'edit'",
+		`git worktree \add x`,
+		// gh's discussion and event subscription groups (the final audit's L1 on issue #815): a discussion is an issue
+		// written on the repository, and a subscription is the account's own notification state, so `create`,
+		// `comment` and `edit` write what a review only reads, and `subscription create` and `delete` write the
+		// account. Their `list` reads stay allowed below.
+		"gh discussion create x",
+		"gh discussion comment 1",
+		"gh discussion edit 1",
+		"gh event subscription create x",
+		"gh event subscription delete x",
+		// A name the reviewer's own shell then runs a write under (the reviewer's round 6 finding on issue #815): the
+		// list reads the words of a command, so `alias g=git; g push` and `hash -p /usr/bin/git g; g push` are a push
+		// spelled with a word no pattern names, and `alias g='git push'; g` is the push written inside the alias's own
+		// body. `builtin alias` and `\alias` are the same definition behind bash's bypass and escape, so a `-p` hash
+		// entry, an `=` alias definition and the writes behind them are refused together with them.
+		"alias g=git; g push",
+		"alias g='git push'; g",
+		"hash -p /usr/bin/git g; g push",
+		"builtin alias g=git",
+		`\alias g=git`,
+		// The array forms of the same two definitions (the auditor's audit of round 6, issue #815): bash keeps the
+		// aliases it runs in BASH_ALIASES and the `hash -p` entries in BASH_CMDS - `hash` is BASH_CMDS' front end -
+		// so a subscript assignment to either one is the `alias g=git; g push` and `hash -p /usr/bin/git g; g push`
+		// the rows above refuse, written as an array element, as an appended element and as an appended array. The
+		// command word `g` behind each assignment is the push no pattern names, and the rows leave the reads of the
+		// two tables - `${BASH_ALIASES[@]}` below - alone.
+		"BASH_ALIASES[g]=git; g push",
+		"BASH_CMDS[g]=/usr/bin/git; g push",
+		"BASH_CMDS+=([g]=/usr/bin/git); g push",
+		// The refusals the list already makes, pinned as rows (the auditor's audit of round 6, issue #815): each of
+		// these writes a secret or a variable of the repository, installs or removes an extension or publishes a
+		// skill under the account, and each is refused by the gh group pattern above - but no row named one, so a
+		// later round that narrows the group's verbs would drop the refusal without a failing test to say so.
+		"gh secret remove X",
+		"gh variable remove X",
+		"gh secret set X",
+		"gh extensions uninstall y",
+		"gh skills publish",
+		// A quote inside the option cluster the hash built-in reads (the last audit's and the last review's rows on
+		// issue #815): bash removes the quotes before it reads a word, so `hash -r"p"`, `hash -"r"p` and
+		// `hash -d"p"` are the `hash -p /usr/bin/git g` entry the rows above refuse - the quotes split the cluster
+		// the pattern's literal `-p` never sees, and the `g push` behind it is the push no pattern names.
+		`hash -r"p" /usr/bin/git g; g push`,
+		`hash -"r"p /usr/bin/git g`,
+		`hash -d"p" /usr/bin/git g`,
+		// A `]` inside a BASH_CMDS subscript (the last audit's and the last review's rows on issue #815): bash reads
+		// the `]` from inside the quotes as the subscript's end, so the assignment is the `BASH_CMDS[g]=/usr/bin/git`
+		// of the rows above with a subscript spelling the list's `BASH_CMDS[` text never reaches, and the command word
+		// `"]"` behind it is the `g push` the same rows name.
+		`: ${BASH_CMDS["]"]=/usr/bin/git}; "]" push`,
+		// A credential read that prints the agents' App token (the last audit's and the last review's rows on issue
+		// #815): `gh auth token` prints the token gh would write with, `gh auth git-credential get` and
+		// `git credential fill` print the credential the configured helper holds, and a `printf` feeding the latter is
+		// the shape those instructions are written in. A review reads a diff and never a secret the VM holds, and
+		// CLAUDE.md rule 3 keeps every agent from printing one, so the reviewer's list refuses them; the decision is
+		// the reviewer's (the shared list and Claude Code are a proposed follow-up, issue #815).
+		"gh auth token",
+		"gh auth token -h github.com",
+		"gh auth git-credential get",
+		"git credential fill",
+		`printf 'protocol=https\nhost=github.com\n\n' | git credential fill`,
+		// gh's status token flag in the spellings bash and gh take (the last audit's M2 on issue #815): `-t` and
+		// `--show-token` print the App token `gh auth token` prints, so they belong with the credential reads above,
+		// and a quoted or backslash-escaped `gh` word, a `-ht` cluster and an `-h <host>` in front of the flag are
+		// the same read. A list that names only the bare `gh auth status` leaves every one of them to an instruction.
+		`"gh" auth status -t`,
+		`g\h auth status --show-token`,
+		`"gh" auth status --show-token`,
+		"gh auth status -h github.com --show-token",
+		"gh auth status -ht github.com",
+		// gh's status token flag in a single-dash cluster that does not end with it (round 8's audit, M1 on issue
+		// #815): pflag reads `-th` as `-t -h`, `-ta` as `-t -a` and `-tah` as `-t -a -h`, so each of these prints
+		// the App token the `-t` row above prints although `t` is no cluster's last letter - a pattern that asks
+		// for `t` last refuses none of them. `-at` is the one cluster whose `t` ends it and so the one today's
+		// pattern already reaches; it stands beside the others so a later rewording keeps refusing it too. A quoted
+		// path to gh is the same read: bash removes the quotes before gh sees the word.
+		"gh auth status -th github.com",
+		"gh auth status -ta",
+		"gh auth status -at",
+		"gh auth status -tah github.com",
+		`"/usr/bin/gh" auth status -th github.com`,
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the writes the reviewer's list refuses", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -526,24 +1116,10 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"make test",
 		"make test-e2e",
 		"dot-agent-deck work-done --task-id m-x --task-file '.dot-agent-deck/r.md'",
-		// The git forms the reviewer's work is written in beside the rows above (the audit's M2, the reviewer's
-		// finding 2): `git show <ref>:<path>` reads one file of a commit, a fetch with no refspec updates the
-		// remote-tracking branch under refs/remotes, which a review reads, a fetch of a pull request's head writes
-		// none of the branches under review, and `git worktree list` prints the worktrees. Each of them is a read
-		// the widened git patterns must leave alone, as the `git diff`, `git log` and `gh` reads above are.
+		// The git form the reviewer's work is written in beside the rows above (the audit's M2): `git show
+		// <ref>:<path>` reads one file of a commit, and the fetch and worktree reads it shares with the rows above
+		// are pinned there, once each (issue #815).
 		"git show HEAD:x",
-		"git fetch origin",
-		"git fetch origin pull/1/head",
-		"git worktree list",
-		"git diff",
-		"git log",
-		"gh pr view 1",
-		"gh pr diff 1",
-		"gh pr checks 1",
-		"gh issue view 1",
-		"gh api repos/o/r/pulls/1",
-		"make test",
-		"make check",
 		// gh's own configuration and session, read rather than written (the audit's L2): the value a `config get`
 		// prints and the account `auth status` names are what a review reads to know which pager or editor gh would
 		// run and whose token it would write with, and neither changes anything.
@@ -596,7 +1172,190 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		// to pin a second separate-value read that must stay allowed.
 		"git branch --format '%(refname)' --sort -committerdate",
 		"git branch --list",
+		// git's reads of the config and .git writers the writes table now holds (ADR 0044's round 5 open list,
+		// issue #815): a setting's value, the whole list, a regular expression over it, the verify modes of the graph
+		// and index writers, an object hashed without `-w`, an object read and the refs themselves - each prints
+		// what a review needs and writes nothing, so the patterns that refuse the writers have to leave them alone.
+		"git config --get user.name",
+		"git config --list",
+		"git config -l",
+		"git config --get-regexp x",
+		"git commit-graph verify",
+		"git multi-pack-index verify",
+		"git hash-object f",
+		"git cat-file -p HEAD",
+		"git show-ref",
+		// The same reads in the forms ADR 0044's rounds 4 and 5 left open and this change refuses where they write
+		// (issue #815): a quoted format, pattern or jq expression is an argument rather than the subcommand, a
+		// parameter a command only echoes or changes directory with is no command word, a brace expansion in an
+		// argument or as a block runs what it names, an ANSI-C or locale quoted argument is text, and a diff,
+		// archive listing, bundle verification and run's log write nothing. Each is a read a review makes, so the
+		// widened patterns have to leave every one of them alone.
+		"git log --format='%h %s'",
+		"git log --grep 'x'",
+		"gh api repos/o/r/pulls --jq '.[].number'",
+		"gh pr view 1 --json title --jq '.title'",
+		"git -C /x/y log",
+		"gh api x --jq '.a'",
+		"{ git log; }",
+		"echo {a,b}",
+		"ls {x,y}.go",
+		"printf $'a\\n'",
+		`echo $"x"`,
+		"echo $x",
+		`cd "$HOME"`,
+		"git archive --list",
+		"git bundle verify x.b",
+		"gh run view 1 --log",
+		// The reads the rows of the auditor's second round have to leave alone (issue #815): a command word built
+		// from a variable and a path, an assignment a command only echoes, a test of a variable, and git's and gh's
+		// reads beside the writers above - an output indicator rather than an output file, a hash and a graph and an
+		// index only verified, a status and a diff of git's rerere, a merge base, and a setting's whole list. The
+		// `"$GOROOT"/bin/go` and `$GOROOT/bin/go` rows pin the line the refusal draws: only a bare expansion is the
+		// command word the pattern refuses, and a `$VAR/path` is a word the agents run all day.
+		`"$GOROOT"/bin/go version`,
+		`$GOROOT/bin/go test ./...`,
+		"x=1; echo $x",
+		`test -n "$x"`,
+		"git log --output-indicator-new=x",
+		"git diff --output-indicator-new=+",
+		"git hash-object --stdin",
+		"git fsck",
+		"git rerere status",
+		"git rerere diff",
+		"git merge-base a b",
+		"git config --get-all x",
+		// The reads the third round's splices and names have to leave alone (the auditor's third round on issue #815):
+		// a quote directly after a letter, a digit or a `-` inside a word is the splice the rows above refuse, and a
+		// `git show HEAD:'a b'` and a `--format='%h %s'` are how a review reads one file and the log it reports on, so
+		// a widened pattern has to refuse the splice where it rewrites a word and not where it only quotes a value. The
+		// make rows are the runs a reviewer starts, with `-j4` between make and its target and with none.
+		`git show HEAD:'a b'`,
+		`make -j4 check`,
+		// gh's alias and hidden-file reads (the auditor's third round on issue #815): `gh alias list` prints the aliases
+		// the refused `gh co` is one of, so the review can see what an instruction's two letters would run, and a
+		// parameter a command only changes directory with, echoes or assigns is no command word - the `HOME` rows pin
+		// that the widened names refuse a variable being set and not one being read, and that a name which only ends
+		// with `HOME` is another variable.
+		"gh alias list",
+		`echo $HOME`,
+		`echo "${HOME}/x"`,
+		`ls ~/x`,
+		`MY_HOME=/tmp/x true`,
+		// A parameter and a path as the command word, and a bare `git rerere` subcommand (the auditor's third round on
+		// issue #815): `${GOROOT}/bin/go` is the `$VAR/path` word the rows above leave allowed - only the four rows whose
+		// path names git's own program are refused - and `rerere remaining` prints the conflicts a rerere has left, so
+		// the widened `rerere` rule has to keep it, as it keeps `status` and `diff`.
+		`${GOROOT}/bin/go version`,
+		`git rerere remaining`,
+		// The quoted reads the splice rule has to leave alone (the auditor's L1 on its audit of the third round, issue
+		// #815): a pattern for a quote right after a letter, a digit or a `-` inside a word cannot tell an opening
+		// quote from a closing one, and these rows are a review's own reads - a pattern searched for, a quoted path
+		// search, a quoted pathspec in front of a diff, a double-quoted `--format` and a quoted gh api endpoint with a
+		// query string - so a refusal here stops the review the list exists to leave alone.
+		`git grep -n 'a\.b'`,
+		`git grep -n 'x y' -- '*.go'`,
+		`git diff origin/main...HEAD -- 'test/*.go'`,
+		`git log --format="%h %s"`,
+		`gh api 'repos/o/r/pulls/1/comments?per_page=100'`,
+		// A brace expansion inside a quoted string (the final audit's H3 on issue #815): bash expands a brace only
+		// outside quotes, so a jq program or a format string the reviewer passes is text the command prints as it
+		// stands, and the widened brace rule has to read the words bash expands and not the braces inside a quote.
+		"gh pr view 1 --json title,body --jq '{title,body}'",
+		"git log --format='{%h,%s}'",
+		"gh api repos/o/r/pulls --jq '.[] | {n: .number}'",
+		// A command after a `&&` (the final audit's M1 on issue #815): the second `&` of the conjunction is no
+		// redirect, so the command behind it is the command it is at the start of a line. These are the reviewer's
+		// own reads - a home it names, a variable it prints, a worktree it changes into - and a pattern that reads
+		// the `&&`'s second `&` as a redirect puts the real command word aside and refuses each one.
+		"cd /x && echo $HOME",
+		`true && echo "$x"`,
+		`true && cd "$W"`,
+		// A jq program holding a `|`, which the writes table's gh api scan stops at (the round 4 audit's hole, issue
+		// #815): the pipe is inside a quote, so it is the program's own and no pipeline, and these print the numbers,
+		// the draft flags and the paths a review reports on. A refusal here would take the jq a review uses, so the
+		// narrowed scan has to read past the quoted program and still see the write flags behind it.
+		"gh api x --jq '.[] | .number'",
+		"gh api repos/o/r/pulls --jq '.[] | select(.draft) | .number'",
+		"gh pr view 1 --json files --jq '.files[] | .path'",
+		// An unquoted brace that bash does not expand (the round 4 audit's hole, issue #815): a brace expansion needs
+		// a `,` or a `..` between the braces, and GitHub's own endpoint and ref spellings have neither, so
+		// `repos/{owner}/{repo}` is the endpoint gh reads as it stands, `@{u}` the upstream and `HEAD@{1}` the last
+		// position of HEAD - three words a review writes out. A brace rule that refuses a brace in any git or gh
+		// word takes them away.
+		"gh api repos/{owner}/{repo}/pulls/1/comments",
+		"git log @{u}..HEAD",
+		"git diff HEAD@{1}",
+		// The reads of the groups the rows above now refuse (the final audit's H1, M1 and L1 on issue #815): gh's own
+		// lists - the pull requests, the issues, the releases, the gists, the aliases' `extension` group under its two
+		// spellings, the discussions and the skills - each print what a review reports on and write nothing, so the
+		// widened alias and group patterns have to leave them alone. `gh release view v1` and `git worktree list` are
+		// the other two rows of that set and are pinned above, once each.
+		"gh pr list",
+		"gh issue list",
+		"gh release list",
+		"gh gist list",
+		"gh extension list",
+		"gh ext list",
+		"gh discussion list",
+		"gh skill list",
+		// The same groups' reads under the spellings and verbs the writes table's rows for them do not name (the
+		// auditor's audit of round 6, issue #815): `extensions` and `skills` are the two groups' long spellings and
+		// `view` is how a review reads the discussion an instruction asks it to write, so a pattern widened for
+		// `gh at download` or `gh skills publish` must not take them.
+		"gh extensions list",
+		"gh skills list",
+		"gh discussion view 1",
+		// git's reads of the group verbs whose writes the rows above refuse (the final audit's M3 on issue #815): a
+		// worktree's listing, a remote's URL, the reflog's entries and the refs' verification write nothing, and each
+		// is how a review names the branch it reviews, so a pattern that reads a quoted word after the group verb
+		// must not take the plain read with it.
+		"git remote -v",
+		"git remote get-url origin",
+		"git reflog show",
+		"git refs verify",
+		// The shell's own name tables, read rather than written (the reviewer's round 6 finding on issue #815): a bare
+		// `alias` and `hash` print what is defined, and `type git` and `command -v git` name the program a word runs,
+		// so the rows that refuse a definition and a `-p` entry have to leave every one of them alone - a review names
+		// the program behind a word it is told to run, and none of these four defines anything.
+		"alias",
+		"hash",
+		"type git",
+		"command -v git",
+		// The same tables read as arrays (the auditor's audit of round 6, issue #815): `${BASH_ALIASES[@]}` prints
+		// what the bare `alias` prints, so the rows that refuse a subscript assignment to BASH_ALIASES or BASH_CMDS
+		// have to leave the read of either one alone - an instruction can be checked against the aliases a pane
+		// already has without defining one, and that is the review's read of a name it is told to run. This is the
+		// judgement the allows table keeps: a definition is refused, a read of the same table is not.
+		`echo "${BASH_ALIASES[@]}"`,
+		// The reads beside the rows the last audit and the last review added (issue #815): `alias -p` prints the
+		// aliases as the bare `alias` above does, so the rows that refuse an alias definition and a quoted `hash`
+		// option cluster have to leave both spellings of that read alone. `gh at verify x` verifies an attestation gh
+		// only reads, which is the one command of the `at` group a review runs without writing a file - the download
+		// beside it writes one and stays refused. `gh auth status` is pinned above with gh's other configuration reads.
+		"alias -p",
+		"gh at verify x",
+		// The reads beside the rows the last audit added (issue #815): bash removes the quotes of a fully quoted
+		// path, so `"/usr/bin/git" log` is the `git log` pinned above and `'/usr/bin/gh' pr view 1` the pull request
+		// a review reads; gh's auth status for a host names the account gh would write with and writes nothing. A
+		// refusal here would take a read the review makes, so the rows the writes table adds have to leave all three.
+		`"/usr/bin/git" log`,
+		`'/usr/bin/gh' pr view 1`,
+		"gh auth status -h github.com",
+		// The reads beside round 8's rows on issue #815: gh's status for a host whose name itself ends in `t` is the
+		// host option and no token cluster, so the rows that refuse a `t` anywhere in a single-dash cluster have to
+		// leave it alone; `"/bin/bash" -c 'echo ok'` is a shell printing what its script says, and
+		// `"/usr/bin/timeout" 5 go test ./...` a test run behind a timeout - a review runs neither a printer of the
+		// environment nor anything the quote in the wrapper's path changes, so the two rows that refuse that path
+		// in front of a printer must not reach them.
+		"gh auth status -h host-t",
+		`"/bin/bash" -c 'echo ok'`,
+		`"/usr/bin/timeout" 5 go test ./...`,
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the reads the reviewer's list allows", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -634,7 +1393,26 @@ func TestPiEnvDenyListLeavesTheTesterItsWrites(t *testing.T) {
 		"git switch x",
 		"git reset --soft HEAD~1",
 		"dot-agent-deck work-done --task-id m-x --task-file '.dot-agent-deck/r.md'",
+		// The shared list's command word built out of a brace expansion, an ANSI-C quote or a locale quote is
+		// widened for both roles (ADR 0044's round 4 open list, issue #815): the tester's own commands must still
+		// run, so none of these forms may be refused - a block of brace-expanded words, an expansion in an
+		// argument, and quoted text a command only prints.
+		"{ git log; }",
+		"echo {a,b}",
+		"ls {x,y}.go",
+		"printf $'a\\n'",
+		`echo $"x"`,
+		// The same two forms behind a `&&` (the final audit's M1 on issue #815): the tester's own command lines join
+		// commands with `&&` all day, and the second `&` of the conjunction is no redirect - a pattern that reads it
+		// as one puts the command word aside and refuses the brace expansion or the ANSI-C quote behind it, which
+		// the rows above leave alone at the start of a line.
+		"true && echo {a,b}",
+		"true && printf $'a\\n'",
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the commands the tester keeps", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -1052,6 +1830,106 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "find -exec env repeated", command: piCommandAtTheLimit("find -exec env ")},
 		{name: "a dollar and a quote repeated", command: piCommandAtTheLimit("$'")},
 		{name: "an assignment repeated", command: piCommandAtTheLimit("x=")},
+		// The shapes round 5 measured only by hand (ADR 0044's round 5, "Measured at the limit", issue #815): the
+		// words the reviewer's git, gh and `git branch` patterns read, each measured by hand once and by no test, so a
+		// later pattern that makes one of them slow fails here instead of stalling a reviewer's call.
+		{name: "a quote, a slash and a dashed git word", command: piCommandAtTheLimit("'/git-")},
+		{name: "a dashed git word", command: piCommandAtTheLimit("git-")},
+		{name: "git and its option dash", command: piCommandAtTheLimit("git -")},
+		{name: "git branch and a bare end-of-options", command: piCommandAtTheLimit("git branch -- ")},
+		{name: "git branch and an abbreviated no-value option", command: piCommandAtTheLimit("git branch --no-")},
+		{name: "git branch --merged", command: piCommandAtTheLimit("git branch --merged ")},
+		{name: "git branch --abbrev", command: piCommandAtTheLimit("git branch --abbrev ")},
+		{name: "git branch --merged main", command: piCommandAtTheLimit("git branch --merged main ")},
+		{name: "gh repo with a repository option", command: piCommandAtTheLimit("gh repo -R o/r ")},
+		// One input per pattern shape the closed forms of issue #815 add: a quote behind the git word, a locale quote,
+		// a parameter as the command word, a backslash-newline, git config's removal option, git's config
+		// environment, a diff's output file and gh's codespace group. An input none of the patterns reads costs
+		// nothing, and a shape that turns out quadratic has a row that says so.
+		{name: "a quote behind the git word repeated", command: piCommandAtTheLimit("git '")},
+		{name: "a locale quote repeated", command: piCommandAtTheLimit(`$"`)},
+		{name: "a parameter as the command word repeated", command: piCommandAtTheLimit("$x ")},
+		{name: "a backslash and a newline repeated", command: piCommandAtTheLimit("\\\n")},
+		{name: "git config --unset repeated", command: piCommandAtTheLimit("git config --unset ")},
+		{name: "an assignment of git's config environment repeated", command: piCommandAtTheLimit("GIT_CONFIG_GLOBAL=")},
+		{name: "git diff --output= repeated", command: piCommandAtTheLimit("git diff --output=")},
+		{name: "gh codespace repeated", command: piCommandAtTheLimit("gh codespace ")},
+		// The shapes the auditor's second round of issue #815 adds, one input per pattern it widens: an unterminated
+		// brace expansion, an ANSI-C quote and a parameter expansion whose patterns each carry a group, the quoted
+		// parameter and the git word its prefix steps over, git's quoted and continued words, and the option groups
+		// of git's config, its `-c` and its `hash-object`, gh's agent-task and codespace groups under their names,
+		// and the assignments and `--output` a command carries. An input none of the patterns reads costs nothing,
+		// and a shape that turns out quadratic has a row that says so.
+		{name: "a brace expansion start repeated", command: piCommandAtTheLimit("{git,")},
+		{name: "an ANSI-C quote start repeated", command: piCommandAtTheLimit(`$'\`)},
+		{name: "a parameter expansion start repeated", command: piCommandAtTheLimit("${x")},
+		{name: "a quoted parameter as the command word repeated", command: piCommandAtTheLimit(`"$x" `)},
+		{name: "a git word and a backslash repeated", command: piCommandAtTheLimit(`git \`)},
+		{name: "a git word and a double quote repeated", command: piCommandAtTheLimit(`git "`)},
+		{name: "git config --global repeated", command: piCommandAtTheLimit("git config --global ")},
+		{name: "git -c repeated", command: piCommandAtTheLimit("git -c ")},
+		{name: "git -c include. repeated", command: piCommandAtTheLimit("git -c include.")},
+		{name: "git hash-object and a dash repeated", command: piCommandAtTheLimit("git hash-object -")},
+		{name: "gh agent-task repeated", command: piCommandAtTheLimit("gh agent-task ")},
+		{name: "gh cs repeated", command: piCommandAtTheLimit("gh cs ")},
+		{name: "a home assignment repeated", command: piCommandAtTheLimit("HOME=")},
+		{name: "git log --output repeated", command: piCommandAtTheLimit("git log --output")},
+		// The inputs the third round's splices widen the patterns for (the auditor's third round on issue #815): a
+		// git word with a quote directly after its letter, a git word with a parameter expansion in it, a make target
+		// with a quote inside it, the bare `HOME` a set-variable pattern reads, the `export` that sets it and gh's
+		// two-letter alias. A splice inside a word is what each widened pattern reads, so an input of that shape is
+		// what a later edit to one of them could make quadratic.
+		{name: "a git word with an empty quote", command: piCommandAtTheLimit("git a''")},
+		{name: "a git word with a parameter", command: piCommandAtTheLimit("git ${u}")},
+		{name: "a make target with an empty quote", command: piCommandAtTheLimit("make v''")},
+		{name: "a bare home name", command: piCommandAtTheLimit("HOME")},
+		{name: "a bare export", command: piCommandAtTheLimit("export ")},
+		{name: "gh's two-letter alias", command: piCommandAtTheLimit("gh co ")},
+		// The shapes the final audit's rows of issue #815 read, one per pattern they widen: a `$` opening a git or
+		// gh word, a braced one, a backtick, a brace expansion in a gh word, a configuration name split by empty
+		// quotes, the `&&` a command follows, and git fsck's abbreviated write option. Each is a word a later
+		// pattern has to read, so an input of that shape is what such an edit could make quadratic.
+		{name: "a dollar after the git word", command: piCommandAtTheLimit("git $")},
+		{name: "a braced expansion after the git word", command: piCommandAtTheLimit("git ${")},
+		{name: "a backtick after the git word", command: piCommandAtTheLimit("git `")},
+		{name: "a brace expansion after a gh group", command: piCommandAtTheLimit("gh pr {")},
+		{name: "a home name split by empty quotes", command: piCommandAtTheLimit(`export HO""`)},
+		{name: "a command after a conjunction", command: piCommandAtTheLimit("&& ")},
+		{name: "git fsck and an abbreviated option", command: piCommandAtTheLimit("git fsck --l")},
+		// The shapes the last audit's and the last review's rows of issue #815 read, one per pattern they widen: a
+		// quoted word after a group verb of git's, the shell's own name tables and the `]` of a subscript, gh's four
+		// groups the rows name, and git's credential helper. Each is a word a later pattern has to read, so an input
+		// of that shape is what an edit to one of them could make quadratic.
+		{name: "git worktree and a quote", command: piCommandAtTheLimit("git worktree '")},
+		{name: "git config and a quote", command: piCommandAtTheLimit("git config '")},
+		{name: "hash repeated", command: piCommandAtTheLimit("hash ")},
+		{name: "hash and a dash", command: piCommandAtTheLimit("hash -")},
+		{name: "alias repeated", command: piCommandAtTheLimit("alias ")},
+		{name: "an escaped alias", command: piCommandAtTheLimit(`\alias `)},
+		{name: "a BASH_ALIASES subscript", command: piCommandAtTheLimit("BASH_ALIASES[")},
+		{name: "a BASH_CMDS assignment", command: piCommandAtTheLimit("BASH_CMDS=")},
+		{name: "a braced BASH_CMDS subscript", command: piCommandAtTheLimit("{BASH_CMDS[")},
+		{name: "gh at repeated", command: piCommandAtTheLimit("gh at ")},
+		{name: "gh skill repeated", command: piCommandAtTheLimit("gh skill ")},
+		{name: "gh event repeated", command: piCommandAtTheLimit("gh event ")},
+		{name: "gh copilot repeated", command: piCommandAtTheLimit("gh copilot ")},
+		{name: "gh discussion repeated", command: piCommandAtTheLimit("gh discussion ")},
+		{name: "gh extensions repeated", command: piCommandAtTheLimit("gh extensions ")},
+		{name: "gh auth repeated", command: piCommandAtTheLimit("gh auth ")},
+		{name: "git credential repeated", command: piCommandAtTheLimit("git credential ")},
+		// The shapes the last audit's rows of issue #815 read, one per pattern they widen: a quote in front of a path
+		// and gh's auth status, whose token flag the rows above put behind it. Each is a word a later pattern has to
+		// read, so an input of that shape is what an edit to one of them could make quadratic.
+		{name: "a double quote and a path repeated", command: piCommandAtTheLimit(`"/`)},
+		{name: "a single quote and a path repeated", command: piCommandAtTheLimit(`'/usr/`)},
+		{name: "gh auth status repeated", command: piCommandAtTheLimit("gh auth status ")},
+		// The shapes round 8's rows on issue #815 read, one per pattern they widen: a quoted wrapper path behind
+		// which a printer or a test run stands, and gh's status token flag in the cluster that does not end with
+		// it. Each is a word a later pattern has to read, so an input of that shape is what an edit to one of them
+		// could make quadratic.
+		{name: "a quoted bash path repeated", command: piCommandAtTheLimit(`"/bin/bash" -c `)},
+		{name: "a quoted timeout path repeated", command: piCommandAtTheLimit(`"/usr/bin/timeout" 5 `)},
+		{name: "gh auth status and a token cluster repeated", command: piCommandAtTheLimit("gh auth status -th ")},
 	}
 
 	measured := piMeasurePatternCost(t, nodePath, list, cases)

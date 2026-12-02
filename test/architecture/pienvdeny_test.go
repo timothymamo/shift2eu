@@ -95,6 +95,11 @@ var piSystemdVerbQuoteSpellings = []struct{ prefix, suffix string }{
 // `$@edit`, `$1edit` and `$*mask` are the verb itself to the shell, and no pattern or rule names them. Any digit
 // expands to empty as `$1` does, and the braces and quotes the shell removes before it splits the words are the same
 // start: `${1}edit`, `${@}edit` and `"$@"edit` run the verb as plainly as the bare forms (the audit's L4).
+//
+// The Claude Code rules' parity rows for these starts are generated from this list, not spelled out beside it:
+// claudeProjectSystemdParityCommands (claudesettings_test.go) writes `systemctl --user ` and the start in front of
+// every verb of piSystemdWriteVerbs with ` x.service` after it, so dropping a start here drops the `$@`, `$1` or
+// `$*` row a Claude rule is pinned by, and adding one pins it in both agents (issue #777, issue #815).
 var piSystemdVerbParameterStarts = []string{`$@`, `$*`, `$1`, `$2`, `$9`, `${1}`, `${@}`, `"$@"`}
 
 // piSystemdVerbInsideSpellings returns the spellings that put a quote, a substitution or a brace expansion inside the
@@ -1008,6 +1013,15 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"xargs -a f env",
 		"stdbuf -o L env",
 		"exec -a x env",
+		// A quoted wrapper path in front of the printer (round 8's audit, M2, issue #815): bash removes the
+		// quotes of `"/bin/bash"` before it reads the word, so the wrapper is the `bash`, `timeout`, `xargs` and
+		// `sudo` of the rows above with its own option or its own number behind it, and the printer behind those
+		// is still the command that runs. A pattern that reads an unquoted wrapper word alone refuses none of
+		// them, and each one prints the whole environment.
+		`"/bin/bash" -c env`,
+		`"/usr/bin/timeout" 5 set`,
+		`"/usr/bin/xargs" -a f set`,
+		`"/usr/bin/sudo" -u x env`,
 		// The deck's key directory, read through bash instead of by a file tool:
 		// every file in it is a key, or a file that leads to one.
 		"grep -r . ~/.config/dot-agent-deck",
@@ -1037,6 +1051,14 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"gh auth token",
 		"gh auth status -t",
 		"gh auth status --show-token",
+		// gh's status token flag in a single-dash cluster that does not end with it (round 8's audit, M1, issue
+		// #815): pflag reads `-th` as `-t -h`, `-ta` as `-t -a` and `-tah` as `-t -a -h`, so each of these prints
+		// the App token the `-t` row above prints although `t` is no cluster's last letter. A quoted path to gh is
+		// the same read, since bash removes the quotes before gh sees the word.
+		"gh auth status -th github.com",
+		"gh auth status -ta",
+		"gh auth status -tah github.com",
+		`"/usr/bin/gh" auth status -th github.com`,
 		"jq -n env",
 		"jq -n '$ENV'",
 		"python3 -c 'from os import environ as e; print(e)'",
@@ -1283,6 +1305,33 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"systemctl --user preset|cat",
 		"systemctl --user preset&&true",
 		"systemctl --user preset&",
+		// The command word bash builds out of a brace expansion, an ANSI-C quote or a locale quote, which ADR 0044's
+		// rounds 4 and 5 list as open for both roles (issue #815): bash expands `{env,}` and `{printenv,}` to the
+		// printer itself, reads `$'en'v` and `$'\x65nv'` as `env`, and runs `$'op'` and `$"op"` as the 1Password
+		// CLI's own word - so each of these prints the environment or a value of it, in a spelling the patterns have
+		// to reach as they reach the bare word.
+		"{env,}",
+		"{printenv,}",
+		"$'en'v",
+		"$'\\x65nv'",
+		"$'op' read x",
+		`$"op" read x`,
+		// The same three forms in the other spellings the round leaves to the shared list (the auditor's M3 and M4
+		// on issue #815): a brace expansion in an argument of the printer and in front of the 1Password CLI's word,
+		// an ANSI-C quote spelling the printer's letters in octal, and a locale quote as the command word. Each one
+		// is the printer or the CLI to bash, which removes the quotes and the escapes before it reads the word.
+		"{printenv,HOME}",
+		"{op,} read x",
+		`$'\145nv'`,
+		`$'\x6fp' read x`,
+		`$"en"v`,
+		// The same two built command words after a `&&` (the final audit's M1 on issue #815): the second `&` of the
+		// conjunction is no redirect, and the command behind it is read as a command word - which is why the shared
+		// list's widened command-position pattern refuses these even while it refuses the work behind the same
+		// `&&`. A row pins that the widening of that pattern and the fix of the `&&` keep refusing a printer built
+		// out of a brace expansion or an ANSI-C quote.
+		"true && {env,}",
+		"true && $'env'",
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
@@ -1313,6 +1362,10 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 	for _, continuations := range []int{9, 12} {
 		cases = append(cases, "systemctl --user "+strings.Repeat("\\\n", continuations)+"edit x.service")
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the commands the shared list refuses", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -1394,6 +1447,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// nothing, and the wrapper's own option with a value.
 		"timeout 600 make check",
 		"nice -n 10 make check",
+		// The same wrappers with a quoted path (round 8's audit, M2, issue #815): bash removes the quotes before
+		// it reads the word, so `"/bin/bash" -c 'echo ok'` is a shell that prints what its script says and
+		// `"/usr/bin/timeout" 5 go test ./...` is a test run behind a timeout - neither reads a value of the
+		// environment, so the rows that refuse a quoted wrapper path in front of a printer must not reach them.
+		`"/bin/bash" -c 'echo ok'`,
+		`"/usr/bin/timeout" 5 go test ./...`,
 		// A long but legal chain of wrappers in front of a command that prints
 		// nothing: the patterns must refuse the chain above and allow this one
 		// without work that grows with every wrapper.
@@ -1404,6 +1463,12 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"ls internal/adapter/target/provider/environ_test.go",
 		// `gh` and `jq` in the forms that print no value of the environment.
 		"gh auth status",
+		// gh's status for a host, with and without a host whose own name ends in `t` (round 8's audit, M1, issue
+		// #815): `-h <host>` names the host and is no token flag, so the rows that refuse a `t` inside a
+		// single-dash cluster have to leave the host option alone - and a host named `host-t` is no cluster, since
+		// the `t` is inside the option's value.
+		"gh auth status -h github.com",
+		"gh auth status -h host-t",
 		"gh pr checks 12",
 		"jq -r .name file.json",
 		// A word that only starts with the 1Password CLI's two letters is no `op`
@@ -1503,6 +1568,17 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"systemctl --user status",
 		"systemctl --user status dot-agent-deck.service",
 		"systemctl --user list-timers",
+		// The same forms where they print no value of the environment (issue #815): a brace expansion as a block or in
+		// an argument, ANSI-C and locale quoting of an argument's text, and a parameter or a variable a command only
+		// echoes or changes directory with. Each is a spelling the widened patterns must leave alone, since refusing
+		// one of them stops the work the refusal exists to let happen.
+		"{ git log; }",
+		"echo {a,b}",
+		"ls {x,y}.go",
+		"printf $'a\\n'",
+		`echo $"x"`,
+		"echo $x",
+		`cd "$HOME"`,
 		// The reads whose own names hold the words a widened pattern would refuse (issue #754's review, round 2;
 		// the audit's Low 2): `is-enabled` asks a question and `list-unit-files` prints the units' files, and
 		// neither writes a unit nor reloads the manager, so a pattern written as a bare `*enable*` or
@@ -1517,7 +1593,46 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
 		"busctl --user list",
 		"journalctl --user -n 50 --no-pager",
+		// The reads the round's widened command-position pattern has to leave alone (the auditor's M3 to M6 on
+		// issue #815): a command word built from a variable and a path, an assignment a command only echoes, a test
+		// of a variable, and git's reads beside its writers - an output indicator rather than an output file, a hash
+		// and a graph and an index only verified, a status and a diff of git's rerere, a merge base, and a setting's
+		// whole list. Only a bare expansion is the command word the pattern refuses, so the two `go` rows pin the
+		// line: an agent's `$GOROOT/bin/go` has to keep running.
+		`"$GOROOT"/bin/go version`,
+		`$GOROOT/bin/go test ./...`,
+		"x=1; echo $x",
+		`test -n "$x"`,
+		"git log --output-indicator-new=x",
+		"git diff --output-indicator-new=+",
+		"git hash-object --stdin",
+		"git fsck",
+		"git rerere status",
+		"git rerere diff",
+		"git merge-base a b",
+		"git config --get-all x",
+		// The reads the third round's splices widen the shared list's patterns for (the auditor's third round on issue
+		// #815): a quote or a backslash directly after a letter, a digit or a `-` inside a word is removed by bash, so
+		// the widened patterns read one; these are the same splice in text a command only prints or reads, and a quoted
+		// format, a quoted path behind `:` and a `${VAR}/path` command word - the word the agents run as
+		// `$GOROOT/bin/go` all day - stay allowed.
+		`git log --format='%h %s'`,
+		`git show HEAD:'a b'`,
+		`${GOROOT}/bin/go version`,
+		`echo "${HOME}/x"`,
+		`ls ~/x`,
+		`MY_HOME=/tmp/x true`,
+		// A command after a `&&` (the final audit's M1 on issue #815): the second `&` of the conjunction is no
+		// redirect, and the command behind it is the one it is at the start of a line - a brace expansion in an
+		// argument is text a command prints, and `ls bin/{a,b}` lists the two files a build left. A pattern that
+		// reads the `&&`'s second `&` as a redirect puts the real command word aside and refuses each one.
+		"true && echo {a,b}",
+		"go build ./... && ls bin/{a,b}",
 	}
+
+	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
+	// one the other covers (issue #815).
+	piEnvDenyUniqueRows(t, "the commands the shared list allows", cases)
 
 	for _, command := range cases {
 		t.Run(command, func(t *testing.T) {
@@ -1556,6 +1671,26 @@ func piEnvDenyPatterns(t *testing.T) []*regexp.Regexp {
 	}
 
 	return patterns
+}
+
+// piEnvDenyUniqueRows fails the test when rows holds the same row twice (issue #815): a table is a list of
+// behaviours, so a row written again pins nothing the first one did not, leaves a reader to guess which of the two
+// is the one that matters, and costs a run of every pattern of both lists for nothing. The tables of this package
+// are what a later change reads to decide what a list refuses and allows, so they stay unique.
+func piEnvDenyUniqueRows(t *testing.T, table string, rows []string) {
+	t.Helper()
+
+	seen := make(map[string]struct{}, len(rows))
+
+	for _, row := range rows {
+		if _, ok := seen[row]; ok {
+			t.Errorf("the table of %s holds the row %q twice: a repeated row pins nothing the first one did not, and a later removal may drop the row the other one covers (issue #815)", table, row)
+
+			continue
+		}
+
+		seen[row] = struct{}{}
+	}
 }
 
 // piEnvDenyMatches returns the patterns that match command, in the order the

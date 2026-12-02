@@ -3592,7 +3592,9 @@ wrapper pins `--session-dir` (issue #717). It loads exactly the root-owned insta
 of `.pi/extensions/deny-env-printing.ts` and the deck's own extension
 (`~/.pi/agent/extensions/dot-agent-deck`) by `--extension`, and the skills of the unit folder's
 `.claude/skills` by `--skill`. The refusal refuses a bash command that prints the environment (the
-patterns in `.pi/deny-env-printing.json`, `env VAR=value cmd` allowed) and a file tool call on a path
+patterns in `.pi/deny-env-printing.json`, `env VAR=value cmd` allowed), a command word of any command built by
+a brace expansion or written with ANSI-C or locale quoting (`{env,}`, `$'en'v`, `$"op" read x`; issue #815),
+and a file tool call on a path
 under `/proc` or `~/.config/dot-agent-deck`, or naming `daemon.env` or that directory
 ([ADR 0044](adr/0044-refuse-printing-the-environment-in-pi-with-a-project-extension.md)). That refusal
 is a second layer beside CLAUDE.md rule 3, not a boundary: for the tester the VM is the only boundary, so
@@ -3610,41 +3612,97 @@ the same allow-listed environment and the same pi arguments
 but for one variable: it sets `SHIFT2EU_PI_ROLE` to the role word, whatever the pane's environment held, and
 the installed refusal reads it once, at load. For `reviewer` the refusal also applies the list's
 `reviewerPatterns`, and refuses with the list's `reviewerReason`: the git, gh and make commands it names, which
-are git's writes to the branch, the history, the
-working tree and the repository's configuration (`commit`, `push` (and `subtree`, `send-pack`, `http-push`),
-`replay`, `reset`, `switch`, `checkout` in every form,
+are git's writes to the branch, the history, the working tree and the repository's configuration (`commit`,
+`push` (and `subtree`, `send-pack`, `http-push`), `replay`, `reset`, `switch`, `checkout` in every form,
 `restore`, `clean`, `add`, `rm`, `mv`, `apply`, `pull`, `tag`, `merge`, `rebase`, `stash`, `update-ref`,
 `symbolic-ref`, a branch create, move or delete (options before the name read too, abbreviated long options
-such as `--del` as well), a config value set (`git config <name> <value>`, `--add`, `--replace-all`; the
-removals and edits are on ADR 0044's open list), a `git credential approve|reject` (and the non-commands `store|erase`), any
-use of git's credential helpers (`git credential-store`, `git credential-cache`), a `-c
-alias.*` in any case or a `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_KEY_<n>` assignment,
-`notes`, `replace`, `gc`, `reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`,
-`checkout-index`, `bisect`, `sparse-checkout`, `fast-import`, `prune`, `repack`, `maintenance`, `merge-file`,
-the worktree and remote writes, and a fetch with a `<src>:<dst>` refspec), also when the command word is
-written `$'git'`, `$"git"`, follows an `=` or is git's dashed program (`git-push`, `/usr/lib/git-core/git-push`,
-`$(git --exec-path)/git-branch`); `gh pr`
-and `gh issue` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`, `create`, `delete`,
-`lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`); gh's label, release,
-workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, codespace, alias and
-extension writes; `gh config set` and `clear-cache`, and `gh auth login`, `logout`,
-`refresh`, `setup-git` and `switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method
-other than `GET` (in any case) or with `-f`, `-F`, `--field`, `--raw-field` or `--input`; `make vm-*`,
+such as `--del` as well), a config value set (`git config <name> <value>`, `--add`, `--replace-all`), a
+config removal or edit (`git config --unset`, `--unset-all`, `--remove-section`, `--rename-section`, `--edit`,
+`-e`, also behind `--global`, `--local` or `-f <file>`, and `git config edit`; `--get`, `--get-regexp`,
+`--list` and `-l` stay allowed), a `git credential approve|reject` (and the non-commands `store|erase`), any
+use of git's credential helpers (`git credential-store`, `git credential-cache`), a credential read that
+prints the agents' App token (`gh auth token` with its options, `gh auth git-credential get`,
+`git credential fill`, behind a pipe too; `gh auth status` stays allowed), a `-c alias.*`,
+`-c include.path` or `-c includeIf.*.path` in any case, or the names `HOME`, `XDG_CONFIG_HOME`,
+`GH_CONFIG_DIR`, `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`,
+`GIT_CONFIG_VALUE_<n>`, `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` as a bare word anywhere, which an
+assignment, `export`, `readonly`, `declare`, `env`, `printf -v` or `read` sets (text too, `grep HOME`;
+`echo $HOME`, `cd "$HOME"` and `ls ~/x` stay allowed), and any word of `export`, `readonly`, `declare`,
+`typeset`, `local` or `env` holding a quote, a backslash, a brace, a backtick or a `$` before its `=`
+(`export HO""ME=/tmp`, `env HO\ME=/tmp git log`, `export HO{M,}E=/tmp`), and a name word of `printf -v` or
+`read` holding one of them (`printf -v HO""ME /tmp`, `read -r HO\ME`; `printf -v "$name" x` and
+`read x "$y"` are accepted false refusals: write the name out), `notes`, `replace`, `gc`,
+`reflog expire`, `filter-branch`, `submodule`, `update-index`, `read-tree`, `checkout-index`, `bisect`,
+`sparse-checkout`, `fast-import`, `prune`, `repack`, `maintenance`, `merge-file`, the `.git` writers
+`pack-refs`, `commit-graph write`, `multi-pack-index write|repack|expire`, `refs migrate`, `backfill`,
+`bundle unbundle`, `write-tree`, `commit-tree`, `hash-object -w`, `update-server-info`, `mktree`, `mktag`,
+`unpack-objects`, `index-pack`, `pack-objects`, `prune-packed`, `merge-tree`, `rerere` (bare, `forget`,
+`clear`, `gc`) and `fsck --lost-found` (any `--l…` after `git fsck`, which git reads as it; their `verify`
+modes, `hash-object` without `-w`, `git fsck`, `git rerere status|diff` and `git merge-base` stay allowed),
+the working-tree writers `format-patch`, `diff --output` (`log` and `show` too), `archive -o|--output`,
+`bundle create`, `mailsplit`, `mailinfo`, `clone`, `init` and `unpack-file` (`archive --list`,
+`bundle verify` and `refs verify` stay allowed), the worktree and remote writes, a quoted or escaped
+subcommand word after `worktree`, `remote`, `reflog`, `refs`, `credential`, `commit-graph`,
+`multi-pack-index`, `bundle` or `config` (`git worktree 'add' x`, `git remote "set-url" …`,
+`git worktree \add x`; `git remote -v`, `git remote get-url origin`, `git reflog show` and `git worktree list`
+stay allowed, `git config -f 'file' --list` is an accepted false refusal), and a fetch with a
+`<src>:<dst>` refspec), also when the command word is written `$'git'`, `$"git"`, follows an `=` or is git's
+dashed program (`git-push`, `/usr/lib/git-core/git-push`, `$(git --exec-path)/git-branch`); `gh pr`,
+`gh issue` and `gh discussion` writes (`review`, `comment`, `merge`, `edit`, `close`, `reopen`, `ready`,
+`create`, `delete`, `lock`, `unlock`, `transfer`, `update-branch`, `checkout`, `develop`, `pin`, `unpin`, and
+gh's built-in aliases `new` and `co`: `gh pr new`, `gh pr co 5`; `gh discussion list` stays allowed); gh's
+label, release, workflow, run, repository (deploy keys and autolinks too), project, SSH key, GPG key, agent
+task, alias, extension (`extension`, `ext` or `extensions`, `uninstall` too), skill (`gh skill` or
+`gh skills` `publish`, `install`, `add`, `update`; `gh skill list` stays allowed) and event subscription
+writes, the built-in alias `new` of their `create` (`gh release new`, `gh repo new`, `gh gist new`,
+`gh repo autolink new`), `gh run download`, `gh release download` and `gh attestation download` (`gh at
+download` too), the whole
+`gh codespace` and `gh copilot` groups (`list` and `suggest` too), and `gh co`, gh's own alias of
+`gh pr checkout` (`gh alias list` stays allowed); a shell alias defined with an `=` or a `hash -p` entry
+(`alias g=git; g push`, `builtin alias g=git`, `\alias g=git`, `hash -p /usr/bin/git g`, `hash -r"p" …`;
+a bare `alias`, `alias -p`, a bare `hash`, `type git` and `command -v git` stay allowed), and the same
+written into bash's tables `BASH_ALIASES` and `BASH_CMDS` (any bare mention of either name,
+`BASH_CMDS[g]=/usr/bin/git` and a quoted `]` in the subscript too;
+`echo "${BASH_ALIASES[@]}"` stays allowed); `gh config set` and `clear-cache`, and `gh auth login`, `logout`, `refresh`, `setup-git` and
+`switch` (`gh config get` and `gh auth status` stay allowed); `gh api` with a method other than `GET` (in any
+case), with `-f`, `-F`, `--field`, `--raw-field` or `--input`, or with any quoted option; `make vm-*`,
 `make deck*`, `make worktree` and `make agents-token`; a `git`, `gh` or `make` command with 512 characters in
-one segment; and a `git` or `gh` command with more than eight options before its verb (issue #784, ADR 0044,
-whose amendments list it in full). A bash search for one of these strings (`grep -n "git push" x`) is
-refused too: the reviewer searches with pi's grep tool. Only the tester (exactly `tester`), and a pi started
-with no or an empty marker, keep the first list alone, since the tester commits its failing test; any other
-value gets the reviewer's list. It is a pattern refusal of the bash tool, defence in depth: other bash writes (a
-redirect, `sed -i`, `cp`), a file written with pi's edit or write tool, a program the reviewer writes and runs,
-and the forms ADR 0044's round-4 and round-5 amendments list as still open (a quoted subcommand such as
-`git 'push'`, a quoted option before the verb, brace expansion, a variable holding the command word, a git
-alias from a config file) get past it, and keeping those writes unmade is its prompt's rule, as the prompt
-keeps it read-only. A list without
-`reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash call for both roles.
-Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of `dev/pi-tester.sh` that
-`dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two files
-(`extensions/deny-env-printing.ts` and `deny-env-printing.json` in the same directory), outside every path
+one segment; a `git` or `gh` command with more than eight options before its verb; a `git` or `gh` command
+with a quote or a backslash in a word up to and including its verb, option values included, or a brace
+expansion in git's verb (`git {push,}`, `git 'push'`, `git -C "/tmp/a b" push`, `gh pr 'merge' 1`; for
+`gh api` the verb is `api`, so `gh api -H 'Accept: x' <path>` stays allowed); a `git`, `gh` or `make` command
+whose line ends in a backslash-newline; and a command word built by a brace expansion, an ANSI-C or locale
+quote or a parameter (`{git,} push`, `$'\x67it' push`, `$x push`, `"$x" push`, `''$x push`; an expansion
+followed by a path, `$GOROOT/bin/go`, stays allowed); on a `git` or `gh` command, a quote, a backslash or a
+`$` directly after a letter, a digit or a `-` outside a quoted string (`git config --u''nset`,
+`git config e\dit`, `git p${u}ush`, `git${u} push`; a quote after `=`, `:` or a space opens a value and stays
+allowed, `git log --format='%h %s'`, `git show HEAD:'a b'`, and `git log -S'x'` is an accepted false
+refusal), a word that opens with a `$`, quoted or not, before the verb or after it (`git $x push`,
+`git ${x}push`, `git $(echo push)`, `gh pr ${x}merge 1`, `gh api x ${x}-XPOST`; `git -C $W log`,
+`gh pr view $N`, `git diff $(git merge-base origin/main HEAD)` and `git log --format="%h $x"` are accepted
+false refusals), a backtick substitution in any word (`` git pu`sh` ``, `` gh api x -`f` a=b ``), a brace
+expansion in any word outside a quoted string (`gh pr {merge,1}`, `git config {--unset,x}`;
+`--jq '{title,body}'` and `--format='{%h,%s}'` stay allowed), and a quoted word after a gh group's first word
+(`gh repo deploy-key "add"`); and on a `make` command, any quote, backslash, brace or `$` after `make`
+(`make v''m-delete`, `make {vm-,}delete`, `make ${x}vm-delete`; `make check`, `make test-e2e` and
+`make -j4 check` stay allowed) (issues #784 and #815, ADR 0044, whose amendments list it in full; the list
+stays a set of patterns, and further spellings will be found). A bash search for one of these strings
+(`grep -n "git push" x`) is refused too: the reviewer searches with pi's grep tool. Only the tester (exactly
+`tester`), and a pi started with no or an empty marker, keep the first list alone, since the tester commits
+its failing test; any other value gets the reviewer's list. It is a pattern refusal of the bash tool, defence
+in depth, and no pattern list can close every spelling: other bash writes (a redirect, `sed -i`, `cp`), a file
+written with pi's edit or write tool, a program the reviewer writes and runs (one that `core.pager` names, or
+`GIT_PAGER`, `PAGER`, `GH_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_EXEC_PATH`, `PATH`, `BROWSER` or
+`GIT_SSH_COMMAND`, and an `XDG_DATA_HOME=` that points gh at extensions it wrote), the objects `git fetch`
+writes, which a review needs, and a command whose text is assembled from a variable's value
+(`printf '%s' "$c" | sh`, `a=it; g${a} push`) get past it, as ADR 0044's amendment of issue #815 says, and
+keeping those writes unmade is its prompt's rule, as the prompt keeps it read-only. These spellings are refused,
+though, and are no part of what gets past: `eval "git push"`, `bash -c 'git push'`, `printf 'git push' | sh`,
+`eval "$cmd"`, `bash -c "$x"` and `x=git; $x push`. A list without `reviewerPatterns` or `reviewerReason` fails to load, which refuses every bash
+call for both roles.
+Everything below said of the tester holds for the reviewer too. That path is a root-owned copy of
+`dev/pi-tester.sh` that `dev/lima.yaml` installs at provisioning, beside root-owned copies of the refusal's two
+files (`extensions/deny-env-printing.ts` and `deny-env-printing.json` in the same directory), outside every path
 an agent can write (issue #692, ADR 0044's amendment of 2026-11-27). The wrapper reads only those installed
 files and hands pi `--extension` with the installed extension; a copy of any of the three in the unit's
 folder that is missing or differs is not used for the checks or for `--extension`, and the pane's stderr
