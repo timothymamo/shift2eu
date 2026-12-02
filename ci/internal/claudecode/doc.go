@@ -19,8 +19,8 @@
 // temporary files, checking that a directory it was given exists and starting
 // that one process are the only things it does with os and os/exec. Its errors
 // wrap ErrModel, quote at most a short, capped excerpt of the CLI's text with
-// the token and every value of the config's Redact redacted, and name an error result by a constant class and its
-// subtype alone (issue #374).
+// the token and every value of the config's Redact redacted, and name an error
+// result by a constant class and its subtype alone (issue #374).
 //
 // A config that asks for a permission mode without a transcript is refused
 // with ErrModel before anything runs. A streamed run of one that asks for a

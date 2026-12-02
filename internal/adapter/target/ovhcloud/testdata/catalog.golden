@@ -2,7 +2,7 @@ target: OVHcloud
 sourceURL: https://www.ovhcloud.com/en-ie/public-cloud/prices/
 retrievedOn: 2026-12-01
 defaultRegion: GRA
-Analytics for Kafka | messaging.kafka | encryption-at-rest, node-high-availability | GRA, LIM, RBX, SBG, WAW
+Analytics for Kafka | messaging.kafka | encryption-at-rest, node-high-availability | GRA, LIM, RBX, SBG, WAW | nodes: 3-3
   plan: Business DB1-15 | 4 vcpu | 15 GiB | 640 GiB storage | 443.329 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-30 | 8 vcpu | 30 GiB | 1280 GiB storage | 857.969 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-4 | 2 vcpu | 4 GiB | 160 GiB storage | 117.676 EUR @ GRA, LIM, SBG, WAW
@@ -12,12 +12,12 @@ Analytics for Kafka | messaging.kafka | encryption-at-rest, node-high-availabili
   plan: Production B3-32 | 8 vcpu | 32 GiB | 1280 GiB storage | 812.49 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 320 GiB storage | 203.086 EUR @ -
   storage price: 0.365 EUR @ -
-Analytics for Kafka 3-AZ | messaging.kafka | encryption-at-rest, node-high-availability, zone-high-availability | MIL, PAR
+Analytics for Kafka 3-AZ | messaging.kafka | encryption-at-rest, node-high-availability, zone-high-availability | MIL, PAR | nodes: 3-3
   plan: Production B3-16 | 4 vcpu | 16 GiB | 640 GiB storage | 426.539 EUR @ -
   plan: Production B3-32 | 8 vcpu | 32 GiB | 1280 GiB storage | 853.078 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 320 GiB storage | 213.306 EUR @ -
   storage price: 0.365 EUR @ -
-Analytics for OpenSearch | search.opensearch | encryption-at-rest, snapshots | GRA, LIM, RBX, SBG, WAW
+Analytics for OpenSearch | search.opensearch | encryption-at-rest, snapshots | GRA, LIM, RBX, SBG, WAW | nodes: 1-1
   plan: Discovery B3-16 | 4 vcpu | 16 GiB | 160 GiB storage | 250.463 EUR @ -
   plan: Discovery B3-32 | 8 vcpu | 32 GiB | 320 GiB storage | 500.853 EUR @ -
   plan: Discovery B3-4 | 1 vcpu | 4 GiB | 40 GiB storage | 65.919 EUR @ -
@@ -27,7 +27,7 @@ Analytics for OpenSearch | search.opensearch | encryption-at-rest, snapshots | G
   plan: Essential DB1-4 | 2 vcpu | 4 GiB | 40 GiB storage | 59.422 EUR @ GRA, LIM, SBG, WAW
   plan: Essential DB1-7 | 2 vcpu | 7 GiB | 80 GiB storage | 119.866 EUR @ GRA, LIM, SBG, WAW
   storage price: 0.292 EUR @ -
-Analytics for OpenSearch Multi-node | search.opensearch | encryption-at-rest, node-high-availability, snapshots | GRA, LIM, RBX, SBG, WAW
+Analytics for OpenSearch Multi-node | search.opensearch | encryption-at-rest, node-high-availability, snapshots | GRA, LIM, RBX, SBG, WAW | nodes: 3-3
   plan: Business DB1-120 | 32 vcpu | 120 GiB | 1280 GiB storage | 2084.515 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-15 | 4 vcpu | 15 GiB | 160 GiB storage | 257.398 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-30 | 8 vcpu | 30 GiB | 320 GiB storage | 519.176 EUR @ GRA, LIM, SBG, WAW
@@ -38,7 +38,7 @@ Analytics for OpenSearch Multi-node | search.opensearch | encryption-at-rest, no
   plan: Production B3-64 | 16 vcpu | 64 GiB | 0 GiB storage | 1052.003 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 0 GiB storage | 131.473 EUR @ -
   storage price: 0.365 EUR @ -
-Analytics for OpenSearch Multi-node 3-AZ | search.opensearch | encryption-at-rest, node-high-availability, snapshots, zone-high-availability | MIL, PAR
+Analytics for OpenSearch Multi-node 3-AZ | search.opensearch | encryption-at-rest, node-high-availability, snapshots, zone-high-availability | MIL, PAR | nodes: 3-3
   plan: Production B3-16 | 4 vcpu | 16 GiB | 0 GiB storage | 278.495 EUR @ -
   plan: Production B3-32 | 8 vcpu | 32 GiB | 0 GiB storage | 556.917 EUR @ -
   plan: Production B3-64 | 16 vcpu | 64 GiB | 0 GiB storage | 1113.907 EUR @ -
@@ -220,7 +220,7 @@ Managed MongoDB Advanced 3-AZ | database.mongodb | encryption-at-rest, node-high
   plan: Advanced B3-32 | 8 vcpu | 32 GiB | 160 GiB storage | 334.997 EUR @ -
   plan: Advanced B3-64 | 16 vcpu | 64 GiB | 320 GiB storage | 668.461 EUR @ -
   storage price: 0.876 EUR @ -
-Managed MySQL | database.mysql | encryption-at-rest, point-in-time-restore | GRA, LIM, RBX, SBG, WAW
+Managed MySQL | database.mysql | encryption-at-rest, point-in-time-restore | GRA, LIM, RBX, SBG, WAW | nodes: 1-1
   plan: Discovery B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2290.886 EUR @ -
   plan: Discovery B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 286.379 EUR @ -
   plan: Discovery B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 4581.699 EUR @ -
@@ -233,7 +233,7 @@ Managed MySQL | database.mysql | encryption-at-rest, point-in-time-restore | GRA
   plan: Essential DB1-4 | 2 vcpu | 4 GiB | 80 GiB storage | 54.458 EUR @ GRA, LIM, SBG, WAW
   plan: Essential DB1-7 | 2 vcpu | 7 GiB | 160 GiB storage | 107.821 EUR @ GRA, LIM, SBG, WAW
   storage price: 0.292 EUR @ -
-Managed MySQL Multi-node | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore | GRA, LIM, RBX, SBG, WAW
+Managed MySQL Multi-node | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore | GRA, LIM, RBX, SBG, WAW | nodes: 2-2
   plan: Business DB1-120 | 32 vcpu | 120 GiB | 2560 GiB storage | 2225.332 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-15 | 4 vcpu | 15 GiB | 320 GiB storage | 277.181 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-30 | 8 vcpu | 30 GiB | 640 GiB storage | 555.53 EUR @ GRA, LIM, SBG, WAW
@@ -247,7 +247,7 @@ Managed MySQL Multi-node | database.mysql | encryption-at-rest, node-high-availa
   plan: Production B3-64 | 16 vcpu | 64 GiB | 1280 GiB storage | 1302.612 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 160 GiB storage | 162.79 EUR @ -
   storage price: 0.876 EUR @ -
-Managed MySQL Multi-node 3-AZ | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore, zone-high-availability | MIL, PAR
+Managed MySQL Multi-node 3-AZ | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore, zone-high-availability | MIL, PAR | nodes: 2-2
   plan: Production B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2758.524 EUR @ -
   plan: Production B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 344.779 EUR @ -
   plan: Production B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 5516.975 EUR @ -
@@ -255,7 +255,7 @@ Managed MySQL Multi-node 3-AZ | database.mysql | encryption-at-rest, node-high-a
   plan: Production B3-64 | 16 vcpu | 64 GiB | 1280 GiB storage | 1379.262 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 160 GiB storage | 172.426 EUR @ -
   storage price: 0.876 EUR @ -
-Managed MySQL Multi-node Advanced | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas | GRA, LIM, RBX, SBG, WAW
+Managed MySQL Multi-node Advanced | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas | GRA, LIM, RBX, SBG, WAW | nodes: 3-3
   plan: Advanced B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2807.872 EUR @ -
   plan: Advanced B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 350.984 EUR @ -
   plan: Advanced B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 5615.744 EUR @ -
@@ -269,7 +269,7 @@ Managed MySQL Multi-node Advanced | database.mysql | encryption-at-rest, node-hi
   plan: Enterprise DB1-60 | 16 vcpu | 60 GiB | 1280 GiB storage | 1112.082 EUR @ GRA, LIM, SBG, WAW
   plan: Enterprise DB1-7 | 2 vcpu | 7 GiB | 160 GiB storage | 138.627 EUR @ GRA, LIM, SBG, WAW
   storage price: 1.533 EUR @ -
-Managed MySQL Multi-node Advanced 3-AZ | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas, zone-high-availability | MIL, PAR
+Managed MySQL Multi-node Advanced 3-AZ | database.mysql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas, zone-high-availability | MIL, PAR | nodes: 3-3
   plan: Advanced B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2973.071 EUR @ -
   plan: Advanced B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 371.643 EUR @ -
   plan: Advanced B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 5946.069 EUR @ -
@@ -277,7 +277,7 @@ Managed MySQL Multi-node Advanced 3-AZ | database.mysql | encryption-at-rest, no
   plan: Advanced B3-64 | 16 vcpu | 64 GiB | 1280 GiB storage | 1486.499 EUR @ -
   plan: Advanced B3-8 | 2 vcpu | 8 GiB | 160 GiB storage | 185.785 EUR @ -
   storage price: 1.533 EUR @ -
-Managed PostgreSQL | database.postgresql | encryption-at-rest, point-in-time-restore | GRA, LIM, RBX, SBG, WAW
+Managed PostgreSQL | database.postgresql | encryption-at-rest, point-in-time-restore | GRA, LIM, RBX, SBG, WAW | nodes: 1-1
   plan: Discovery B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2290.886 EUR @ -
   plan: Discovery B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 286.379 EUR @ -
   plan: Discovery B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 4581.699 EUR @ -
@@ -290,7 +290,7 @@ Managed PostgreSQL | database.postgresql | encryption-at-rest, point-in-time-res
   plan: Essential DB1-4 | 2 vcpu | 4 GiB | 80 GiB storage | 54.458 EUR @ GRA, LIM, SBG, WAW
   plan: Essential DB1-7 | 2 vcpu | 7 GiB | 160 GiB storage | 107.821 EUR @ GRA, LIM, SBG, WAW
   storage price: 0.292 EUR @ -
-Managed PostgreSQL Multi-node | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore | GRA, LIM, RBX, SBG, WAW
+Managed PostgreSQL Multi-node | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore | GRA, LIM, RBX, SBG, WAW | nodes: 2-2
   plan: Business DB1-120 | 32 vcpu | 120 GiB | 2560 GiB storage | 2225.332 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-15 | 4 vcpu | 15 GiB | 320 GiB storage | 277.181 EUR @ GRA, LIM, SBG, WAW
   plan: Business DB1-30 | 8 vcpu | 30 GiB | 640 GiB storage | 555.53 EUR @ GRA, LIM, SBG, WAW
@@ -304,7 +304,7 @@ Managed PostgreSQL Multi-node | database.postgresql | encryption-at-rest, node-h
   plan: Production B3-64 | 16 vcpu | 64 GiB | 1280 GiB storage | 1302.612 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 160 GiB storage | 162.79 EUR @ -
   storage price: 0.876 EUR @ -
-Managed PostgreSQL Multi-node 3-AZ | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore, zone-high-availability | MIL, PAR
+Managed PostgreSQL Multi-node 3-AZ | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore, zone-high-availability | MIL, PAR | nodes: 2-2
   plan: Production B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2758.524 EUR @ -
   plan: Production B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 344.779 EUR @ -
   plan: Production B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 5516.975 EUR @ -
@@ -312,7 +312,7 @@ Managed PostgreSQL Multi-node 3-AZ | database.postgresql | encryption-at-rest, n
   plan: Production B3-64 | 16 vcpu | 64 GiB | 1280 GiB storage | 1379.262 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 160 GiB storage | 172.426 EUR @ -
   storage price: 0.876 EUR @ -
-Managed PostgreSQL Multi-node Advanced | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas | GRA, LIM, RBX, SBG, WAW
+Managed PostgreSQL Multi-node Advanced | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas | GRA, LIM, RBX, SBG, WAW | nodes: 3-3
   plan: Advanced B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2807.872 EUR @ -
   plan: Advanced B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 350.984 EUR @ -
   plan: Advanced B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 5615.744 EUR @ -
@@ -326,7 +326,7 @@ Managed PostgreSQL Multi-node Advanced | database.postgresql | encryption-at-res
   plan: Enterprise DB1-60 | 16 vcpu | 60 GiB | 1280 GiB storage | 1112.082 EUR @ GRA, LIM, SBG, WAW
   plan: Enterprise DB1-7 | 2 vcpu | 7 GiB | 160 GiB storage | 138.627 EUR @ GRA, LIM, SBG, WAW
   storage price: 1.533 EUR @ -
-Managed PostgreSQL Multi-node Advanced 3-AZ | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas, zone-high-availability | MIL, PAR
+Managed PostgreSQL Multi-node Advanced 3-AZ | database.postgresql | encryption-at-rest, node-high-availability, point-in-time-restore, read-replicas, zone-high-availability | MIL, PAR | nodes: 3-3
   plan: Advanced B3-128 | 32 vcpu | 128 GiB | 2560 GiB storage | 2973.071 EUR @ -
   plan: Advanced B3-16 | 4 vcpu | 16 GiB | 320 GiB storage | 371.643 EUR @ -
   plan: Advanced B3-256 | 64 vcpu | 256 GiB | 5120 GiB storage | 5946.069 EUR @ -

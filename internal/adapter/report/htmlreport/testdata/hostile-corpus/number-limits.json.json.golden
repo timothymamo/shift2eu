@@ -89,11 +89,11 @@
       "relations": [],
       "affectedBy": [],
       "plan": {
-        "name": "POP2-64C-256G",
-        "vcpus": 64,
-        "memoryGiB": "256",
+        "name": "COMPUTE3-X96C-192G",
+        "vcpus": 96,
+        "memoryGiB": "192",
         "includedStorageGiB": 0,
-        "price": "1715.50"
+        "price": "2039.62"
       },
       "estimate": {
         "estimated": false,

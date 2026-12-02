@@ -3821,6 +3821,31 @@ func TestForStoredGiB(t *testing.T) {
 			},
 		},
 		{
+			// The per-GiB offering is sold in another region only, so it prices
+			// nothing in the estimate region, and the plans beside it all fall
+			// short of the 6000 GiB: the reason names them as too small, as the
+			// too-small case alone does, not not-offered (ADR 0055, issue #817).
+			name:     "too-small plans name the reason beside a per-GiB offering not offered in the region",
+			resource: registryResource(&inventory.Size{StorageGiB: f(6000)}),
+			offerings: []catalog.Offering{
+				registryPlanOffering("Example Registry Alpha",
+					registryPlan("S", 200, 173010),
+					registryPlan("L", 5120, 1861500)),
+				{
+					Name:          "Example Registry Beta",
+					Categories:    []taxonomy.Category{taxonomy.RegistryContainer},
+					Regions:       []string{"xx-ams"},
+					StoragePrices: []catalog.Price{price(270)},
+				},
+			},
+			want: estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example Registry Alpha",
+				Largest:  pricedPlan("L", 0, 0, 5120, 1861500),
+			},
+		},
+		{
 			// An unsized registry is not "not priced": the category is priced by
 			// the GiB now, and the reason says what the user must add (ADR 0055).
 			name:      "a registry that gives no size is not estimated for its size",

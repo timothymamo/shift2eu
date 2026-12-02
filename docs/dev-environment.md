@@ -3157,8 +3157,12 @@ The model job's errors that point here are titled `Audit model`. What each means
     that does so with a key the judge reads (`Content` beside `content`, `Type` beside `type`, issue
     #599): the judge refuses those, since Go's JSON decoder would read them case-insensitively and keep
     the last. It also covers a tool call whose `input` names a key twice (`dangerouslyDisableSandbox`
-    twice); an `input`'s keys are not case-folded, so a key in another case there is no refusal. Report it as an issue with the line number and the CLI version
-    pinned in `.github/claude-code.yaml`; do not change the judge in the workflow. The same holds for
+    twice); an `input`'s keys are not case-folded, so a key in another case there does not refuse the
+    line. The sandbox key is the exception (issue #813): `DangerouslyDisableSandbox`, or the key in any
+    other case, with a value other than JSON `false` fails the call's probe as `a call asked to run
+    outside the sandbox`, whatever another copy of the key says. Report it as an issue with the line
+    number and the CLI version pinned in `.github/claude-code.yaml`; do not change the judge in the
+    workflow. The same holds for
     each `preflight failed: the transcript at line <n> holds ...` refusal:
     - `holds a message of an unknown shape` (an assistant or user element the judge cannot read);
     - `holds a tool call whose id is empty or repeated`;
@@ -3210,6 +3214,44 @@ The model job's errors that point here are titled `Audit model`. What each means
   and do not change the launch or the scrub in the workflow. For a refusal at the first init element,
   nothing ran in practice, so nothing to rotate; for `two init lines`, `a key named twice or in another case`, or any refusal after the init
   element, read the run's transcript for tool calls before concluding nothing leaked.
+- A verdict that holds `the judgement could not read the run` (after the mode's sentence when the
+  mode is also refused): the judge met an error of its own that is no verdict, and failed closed
+  rather than pass the run (ADR 0040, issue #813). No transcript draws it today, so it means the
+  judge's code changed: report it as an issue with the CLI version pinned in
+  `.github/claude-code.yaml`, and do not change the judge in the workflow.
+- `the upload action's digests miss its code or the runner's node: see runbook step 10`: the step
+  before the hardening found no file of `actions/upload-artifact` under `/home/runner/work/_actions/`
+  or no `externals/node*/bin/node` under `/home/runner` (ADR 0040, issue #813 item 10). The runner image
+  moved the runner's install directory or the actions' unpack directory: find, on a runner of the same
+  image, where the runner keeps its node binaries and the unpacked action, change the step's paths and
+  `check.AuditWorkflow`'s patterns to match, and start the new run. Nothing ran yet, so nothing to rotate.
+- `the upload action's code is not the code the job recorded before the model session: see runbook
+  step 10`: a file of the upload action or a node binary changed, or went missing, between the step
+  before the session and the upload, and the upload did not run. The model session ran in between,
+  so treat it as a possible escape from the sandbox: keep the run's log, read the step's
+  `sha256sum` lines for the files that differ, do not re-run before the cause is known, and rotate per
+  this step (the safe default) if the session could have reached a secret. What the two steps check: a
+  file changed or removed, by its digest; an entry of the action's tree added, removed or retyped, by
+  the sorted entry list (next entry); and no `node_modules` directory on the action's path or in node's
+  global folders (the entry after it).
+- `the upload action's tree is not the tree the job recorded before the model session: see runbook
+  step 10`: every file still has its digest, but the action's tree under
+  `/home/runner/work/_actions/actions/upload-artifact` gained, lost or retyped an entry (a file added, a
+  directory or a link in a file's place) since the step before the session, and the upload did not run.
+  As the line above: a possible escape from the sandbox; keep the log, do not re-run before the cause is
+  known, and rotate per this step if the session could have reached a secret.
+- `a node_modules directory is on the upload action's path or in the runner's global folders: see
+  runbook step 10`: a `node_modules` directory sits between the action's directory and `/`, or
+  `/home/runner/.node_modules` or `/home/runner/.node_libraries` exists, and node would load code from
+  it that no digest covers. From the step before the session (the record step), the runner image ships
+  one: nothing ran yet, so nothing to rotate; report it, since the check cannot be kept with that image.
+  From the step before the upload (the verify step), the session made it: as the line above.
+- `the upload action's tree could not be read: see runbook step 10`: in the step before the session, a
+  search of the action's tree or of `/home/runner` for the runner's node met a directory it could not
+  read, or `sha256sum` a file it could not read. The runner image changed its permissions under
+  `/home/runner`: the step's log names the path above the line; nothing ran yet, so nothing to rotate.
+  Report it; if the path is no part of the runner's install, narrowing the search is a change to the
+  step and to `check.AuditWorkflow`, through a pull request.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid
@@ -3343,7 +3385,10 @@ grep -n -A3 'GITLEAKS_VERSION:' .github/workflows/scheduled-security-audit.yml
 If the pin matches the release's checksum file, the release asset changed under the same version: a
 supply-chain finding, not a run to repeat; report it and do not raise the pin by hand. If the pin does not
 match, the pin is wrong: fix it through a pull request to `main` (Renovate moves a version and its digest
-in one PR, CLAUDE.md rule 7), then start the new run. The model job's install step checks the Claude
+in one PR, CLAUDE.md rule 7), then start the new run. `govulncheck could not be installed within 3
+minutes: see runbook step 11` (`Audit checks`) is a stalled module proxy or Go toolchain fetch: start the
+new run once, and if it stalls again, check the Go module proxy's and the toolchain download's status
+before a third. The model job's install step checks the Claude
 Code CLI's tarball itself (`.github/scripts/install-claude-code.sh`, shared with the AI reviewer): its own
 error is titled `Claude Code CLI` and names no runbook step, so the workflow adds the line `the Claude
 Code CLI did not install: see runbook step 11` (titled `Audit model`) below it. Read the script's line

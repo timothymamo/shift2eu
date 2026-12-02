@@ -145,6 +145,14 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   moved from figures quoted for the reader to plans of the snapshot, matched on the storage each
   includes, from the prices page's figures, which the December 2026 saved copy of the prices page still
   gives unchanged (*Managed Private Registry*, *Prices*). Nothing else changed, and `retrievedOn` stays.
+- **Tier node counts recorded for issue #817 (ADR 0055).** From the prices page the maintainer saved on
+  2026-12-01, nothing fetched: the "Dedicated node(s)" column of every table and the data's `total` ÷
+  `per-node` price give the MySQL and PostgreSQL tiers 1, 2 and 3 nodes and the Analytics tiers
+  OpenSearch 1 and 3, Kafka 3; fifteen offerings now store them as `nodeCount` (each section). The
+  Enterprise/Advanced OpenSearch and Kafka plans (6 nodes) have no offering and stay out. The same
+  pages leave two questions open, noted where they belong: File Storage's minimum (*Left out on
+  purpose*, `storage.file`) and MongoDB Advanced's storage above 3 nodes (*Managed MongoDB Advanced*).
+  No plan, price, region or capability changed, and `retrievedOn` stays.
 
 ## Prices
 
@@ -194,9 +202,9 @@ read on 2026-11-13, or on 2026-11-14 where a section says so (issue #219). "The 
   tier runs a fixed number of nodes, as the page's tables give them: Essential/Discovery 1,
   Business/Production 2 (in the 3-AZ regions too), Enterprise/Advanced 3. The page's "Total price" is the
   per-node price × that count in every row read. The Valkey and MongoDB offerings record their tier's
-  count as `nodeCount` (ADR 0055; each offering's section), so the estimate multiplies by the resource's
-  count clamped to it; the PostgreSQL and MySQL counts are left for a follow-up (ADR 0055, *Left for a
-  follow-up*). A plan's included storage is the lower bound of the
+  count as `nodeCount` (ADR 0055; each offering's section), and since issue #817 the MySQL and
+  PostgreSQL offerings do too (1, 2 or 3, re-read 2026-12-01), so the estimate multiplies by the
+  resource's count clamped to it. A plan's included storage is the lower bound of the
   page's "Usable storage" range, which is the service's data, not per node. The storage price is the
   page's "Price per GB of additional storage", which is per node ("/hour/node"); the databases pricing
   guide bills it as "100 GB × 30 days × 24 hours × 2 nodes" for a two-node service, since every node
@@ -483,9 +491,11 @@ Analytics pricing guide), the regions page and the prices page.
   (and in "3-AZ Paris", "3-AZ Milan" and London), with no beta mark; the Kafka capabilities page says
   "The Public Cloud Analytics offer is available in all Public Cloud 1-AZ and 3-AZ regions." The 3-AZ
   regions are *Analytics for Kafka 3-AZ*'s.
-- **Fixed node count** (PRD #571; decided question 10 of PRD #552, issue #558): the plan runs exactly 3
-  brokers ("Dedicated node(s)" 3 in every row). A 1-broker or 6-broker cluster pointed here is priced at
-  its own count, which this plan does not sell.
+- **Fixed node count** (PRD #571; decided question 10 of PRD #552, issue #558; stored for issue #817,
+  ADR 0055): the plan runs exactly 3 brokers ("Dedicated node(s)" 3 in every row; the data's `total` is
+  3 × the `per-node` price in every region, re-read 2026-12-01 from the saved prices page). Stored as
+  `nodeCount` `3` to `3`: a 1-broker cluster pointed here is billed at 3 brokers, and a 6-broker one
+  at 3 (the Enterprise/Advanced plan, 6 nodes, is not recorded).
 - **Minimum billed size:** none beyond a plan's included storage, the lower bound of the page's "Usable
   storage" range (below); billing is "on a per-second basis" (Analytics pricing guide), with no minimum
   term.
@@ -537,7 +547,9 @@ the prices page.
 - No `snapshots`: as for *Analytics for Kafka*.
 - Regions `MIL`, `PAR`: the regions page ticks Kafka in "3-AZ Paris" and "3-AZ Milan"; the prices page
   prices the Production flavours there (`EU-WEST-PAR`, `EU-SOUTH-MIL`, one price for both).
-- **Fixed node count:** exactly 3 brokers, as for *Analytics for Kafka*.
+- **Fixed node count:** exactly 3 brokers, as for *Analytics for Kafka* (the data's `EU-WEST-PAR` and
+  `EU-SOUTH-MIL` totals are 3 × the per-node price, re-read 2026-12-01). Stored as `nodeCount` `3` to
+  `3` (issue #817, ADR 0055).
 
 - **Prices** (prices page, *Analytics*, table "Business/Production Plan - Analytics with Kafka", read per region from the embedded data for `EU-WEST-PAR` and `EU-SOUTH-MIL`, the same in both, read 2026-11-27). Plans: the Gen 3 Production flavours; the page prices no Business (Gen 2) flavour there. vCPU and memory per node; the plan's price is the page's price per node × 730 (ADR 0025); the tier runs 3 nodes. Included storage per node as for *Analytics for Kafka* (stated for Gen 3). No price needed rounding.
 
@@ -596,8 +608,11 @@ Analytics pricing guide), the regions page and the prices page.
   each, with no beta mark; the OpenSearch capabilities page says "The Public Cloud Databases offer is
   available in all Public Cloud 1-AZ and 3-AZ regions." As for *Databases for Valkey* and *Managed MySQL*,
   the one-node plan lists the 1-AZ regions only (*Left out on purpose*).
-- **Fixed node count** (PRD #571; decided question 10 of PRD #552, issue #558): the plan runs exactly 1
-  node. A 3-node domain pointed here is priced at 3 nodes, which this plan does not sell.
+- **Fixed node count** (PRD #571; decided question 10 of PRD #552, issue #558; stored for issue #817,
+  ADR 0055): the plan runs exactly 1 node ("Dedicated node(s)" 1 in every row; the data's `total`
+  equals the `per-node` price, re-read 2026-12-01 from the saved prices page). Stored as `nodeCount` `1`
+  to `1`: a 3-node domain is billed at 1 here, and the estimate prefers a tied tier that runs its count
+  (*Analytics for OpenSearch Multi-node*, ADR 0055).
 - **Minimum billed size:** none beyond a plan's included storage (below), where recorded; billing is per
   second (Analytics pricing guide), with no minimum term.
 
@@ -649,9 +664,10 @@ the prices page.
 - No `point-in-time-restore` and no `read-replicas`: as for *Analytics for OpenSearch*.
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: as for *Analytics for OpenSearch*; the 3-AZ regions are
   *Analytics for OpenSearch Multi-node 3-AZ*'s.
-- **Fixed node count:** exactly 3 nodes ("Dedicated node(s)" 3 in every row). A 2-node domain pointed here
-  is priced at 2 nodes, below what OVHcloud bills; a 6-node one at 6, the node count of the Advanced plan
-  this snapshot does not record.
+- **Fixed node count:** exactly 3 nodes ("Dedicated node(s)" 3 in every row; the data's `total` is 3 ×
+  the `per-node` price, re-read 2026-12-01 from the saved prices page). Stored as `nodeCount` `3` to `3`
+  (issue #817, ADR 0055): a 1- or 2-node domain pointed here is billed at 3 nodes, and a 6-node one at
+  3 (6 is the node count of the Enterprise/Advanced plan, which this snapshot does not record).
 
 - **Prices** (prices page, *Analytics*, table "Business/Production Plan - Analytics with OpenSearch", read 2026-11-27, per region from the embedded data). Plans: the Gen 2 Business flavours, priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), and the Gen 3 Production flavours, in all five 1-AZ regions at one price. vCPU and memory per node; the plan's price is the page's price per node × 730 (ADR 0025); the tier runs 3 nodes, and the total is the per-node price × 3 in every row. No price needed rounding.
 - **Included storage, per node:** Gen 2 is **derived**, the page's lower bound (the cluster's total) ÷ 3, as for *Analytics for Kafka*'s Gen 2 flavours: no page states the per-node figure. Gen 3 records none: at 3 nodes, no OpenSearch source states the range per node (*Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; evidence and why Kafka differs in *Left out on purpose*, OpenSearch Gen 3 included storage at 3 nodes; issue #698).
@@ -697,7 +713,9 @@ the prices page.
   OpenSearch Multi-node* hold for a multi-node Analytics service in any region.
 - Regions `MIL`, `PAR`: the regions page ticks OpenSearch in "3-AZ Paris" and "3-AZ Milan"; the prices page
   prices the Production flavours there (`EU-WEST-PAR`, `EU-SOUTH-MIL`).
-- **Fixed node count:** exactly 3 nodes, as for *Analytics for OpenSearch Multi-node*.
+- **Fixed node count:** exactly 3 nodes, as for *Analytics for OpenSearch Multi-node* (the data's
+  `EU-WEST-PAR` and `EU-SOUTH-MIL` totals are 3 × the per-node price, re-read 2026-12-01). Stored as
+  `nodeCount` `3` to `3` (issue #817, ADR 0055).
 
 - **Prices** (prices page, *Analytics*, table "Business/Production Plan - Analytics with OpenSearch", read per region from the embedded data for `EU-WEST-PAR` and `EU-SOUTH-MIL`, the same in both, read 2026-11-27). Plans: the Gen 3 Production flavours; the page prices no Business (Gen 2) flavour there. vCPU and memory per node; the plan's price is the page's price per node × 730 (ADR 0025); the tier runs 3 nodes. No included storage is recorded (as for *Analytics for OpenSearch Multi-node*'s Gen 3 flavours: no source states OpenSearch's range per node; *Rules applied*, *Analytics (OpenSearch and Kafka)*, the one rule for both; evidence in *Left out on purpose*; issue #698). No price needed rounding.
 
@@ -1463,6 +1481,12 @@ the 1-AZ regions. A tier variant of *Managed MongoDB* (tier-variant rule): it ad
 | `Advanced B3-256` | 64 | 256 GB per node × 3 nodes | From 1.25 TiB to 7.8125 TiB | 3.4827 | `2542.371` | all |
 
 - **Storage price:** the Advanced table's "Price per GB of additional storage: €0.0004/hour/node" (the same in every region), × 3 (the 3 nodes the page prices the tier at) × 730 = `0.876` per GiB of the service's data a month, for the whole service; it is not multiplied by the resource's count (*Prices*).
+  Above 3 nodes the storage price stays the 3 nodes' (`0.876`), low for a 4- to 7-node service: the
+  prices page (re-read 2026-12-01 for issue #817, item 5) prices the Advanced tier only at 3 nodes
+  ("Dedicated node(s)" 3 in every row; its data gives each flavour a `total` and a `per-node` price and
+  `nodes` "3", nothing for 4 to 7), and states the storage price per node ("€0.0004/hour/node"). A
+  per-node-count storage price would be an inference (0.0004 × n × 730) that no page states, so it is
+  not recorded. The plan price is per node and is billed at the resource's count, 3 to 7.
 
 ### Managed MongoDB Advanced 3-AZ
 
@@ -1503,7 +1527,7 @@ because it adds `point-in-time-restore`. Pages, read 2026-11-25:
 | `Advanced B3-128` | 32 | 128 GB per node × 3 nodes | From 640 GiB to 7.8125 TiB | 1.8497 | `1350.281` | all |
 | `Advanced B3-256` | 64 | 256 GB per node × 3 nodes | From 1.25 TiB to 7.8125 TiB | 3.6993 | `2700.489` | all |
 
-- **Storage price:** as for *Managed MongoDB Advanced*: "€0.0004/hour/node", the same in Paris and Milan, × 3 × 730 = `0.876` per GiB of the service's data a month.
+- **Storage price:** as for *Managed MongoDB Advanced*: "€0.0004/hour/node", the same in Paris and Milan, × 3 × 730 = `0.876` per GiB of the service's data a month. Above 3 nodes it stays the 3 nodes' price, low for a 4- to 7-node service, for the reason given there (no page prices the tier at another count; re-read 2026-12-01, issue #817).
 
 ### Managed MySQL
 
@@ -1532,6 +1556,11 @@ Advanced* and their *3-AZ* forms. Pages: <https://www.ovhcloud.com/en/public-clo
   GRA, DE, RBX, SBG and WAW as service locations. The MySQL capabilities page says the Public Cloud
   Databases offer is available "in all Public Cloud 1-AZ and 3-AZ regions". The 3-AZ regions are not
   listed for this plan; see *Left out on purpose*.
+- **Fixed node count** (issue #817, ADR 0055): the plan runs exactly 1 node. The prices page (the
+  maintainer's saved copy, re-read 2026-12-01) gives "Dedicated node(s)" 1 in every row of the table,
+  and its data a `total` price equal to the `per-node` one for every `mysql-essential` and
+  `mysql-discovery` flavour. Stored as `nodeCount` `1` to `1`: a service of more nodes is billed at 1
+  here, and the estimate prefers a tied tier that runs its count (ADR 0055).
 
 - **Prices** (prices page, *Databases*, table "Essential/Discovery plan - Databases for MySQL", read 2026-11-13). Plans: the Gen 2 Essential flavours and the Gen 3 Discovery flavours; the page says "Gen 2 instances will still be available under our Essential/Business/Enterprise plans" and "The new Gen 3 instances are now available under our Discovery/Production/Advanced plans". The Essential flavours are priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), the Discovery flavours in all five 1-AZ regions at one price. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 1 node: the page's "Total price" is the per-node price × 1. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1577,6 +1606,11 @@ the 1-AZ regions. A tier variant of *Managed MySQL* (tier-variant rule). Pages: 
   capability is listed on *Managed MySQL Multi-node Advanced* and its 3-AZ form (target rule). See *Left
   out on purpose*.
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: as for *Managed MySQL*.
+- **Fixed node count** (issue #817, ADR 0055): the plan runs exactly 2 nodes. The prices page (saved
+  copy, re-read 2026-12-01) gives "Dedicated node(s)" 2 in every row of the table (`Production B3-8`:
+  "€0.223" per node, "€0.446" in total, "~€325.58" a month), and its data a `total` price of 2 × the
+  `per-node` one in every region, Paris and Milan included. Stored as `nodeCount` `2` to `2`: a 1-node
+  service priced here is billed at 2 nodes (`Production B3-8`: 2 × 162.79 = 325.58), a 3-node one at 2.
 
 - **Prices** (prices page, *Databases*, table "Business/Production plan - Databases for MySQL", read 2026-11-13). Plans: the Gen 2 Business flavours and the Gen 3 Production flavours; the page says "Gen 2 instances will still be available under our Essential/Business/Enterprise plans" and "The new Gen 3 instances are now available under our Discovery/Production/Advanced plans". The Business flavours are priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), the Production flavours in all five 1-AZ regions at one price. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 2 nodes: the page's "Total price" is the per-node price × 2. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1628,6 +1662,9 @@ Category `database.mysql`: Public Cloud Databases for MySQL on the Business/Prod
   out on purpose*.
 - Regions `MIL`, `PAR`: the regions page ticks MySQL in "3-AZ Paris" and "3-AZ Milan"; the backups page lists
   EU-WEST-PAR and EU-SOUTH-MIL as service locations.
+- **Fixed node count** (issue #817, ADR 0055): exactly 2 nodes, as for *Managed MySQL Multi-node*: the
+  page's data gives `EU-WEST-PAR` and `EU-SOUTH-MIL` a `total` of 2 × the `per-node` price (re-read
+  2026-12-01). Stored as `nodeCount` `2` to `2`.
 
 - **Prices** (prices page, *Databases*, table "Business/Production plan - Databases for MySQL", read 2026-11-13). Plans: the Gen 3 Production flavours at the price the page gives with its *Locations* filter on Paris or Milan, the same in both. The page offers no Business (Gen 2) flavour there. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 2 nodes: the page's "Total price" is the per-node price × 2. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1670,6 +1707,10 @@ Multi-node* because it adds `read-replicas`. Pages: <https://www.ovhcloud.com/en
   nodes" for MySQL (capabilities page); a replica node "can accept READ operations only" (FAQ), and the
   product page's key features give "Replication node access" as "Read-only".
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: as for *Managed MySQL*.
+- **Fixed node count** (issue #817, ADR 0055): the plan runs exactly 3 nodes. The prices page (saved
+  copy, re-read 2026-12-01) gives "Dedicated node(s)" 3 in every row of the table, and its data a
+  `total` price of 3 × the `per-node` one in every region, Paris and Milan included. Stored as
+  `nodeCount` `3` to `3`: a 1- or 2-node service priced here is billed at 3 nodes, a larger one at 3.
 
 - **Prices** (prices page, *Databases*, table "Enterprise/Advanced plan - Databases for MySQL", read 2026-11-13). Plans: the Gen 2 Enterprise flavours and the Gen 3 Advanced flavours; the page says "Gen 2 instances will still be available under our Essential/Business/Enterprise plans" and "The new Gen 3 instances are now available under our Discovery/Production/Advanced plans". The Enterprise flavours are priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), the Advanced flavours in all five 1-AZ regions at one price. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 3 nodes: the page's "Total price" is the per-node price × 3. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1723,6 +1764,9 @@ from *Managed MySQL Multi-node 3-AZ* because it adds `read-replicas`. Pages:
   product page's key features give "Replication node access" as "Read-only".
 - Regions `MIL`, `PAR`: the regions page ticks MySQL in "3-AZ Paris" and "3-AZ Milan"; the backups page lists
   EU-WEST-PAR and EU-SOUTH-MIL as service locations.
+- **Fixed node count** (issue #817, ADR 0055): exactly 3 nodes, as for *Managed MySQL Multi-node
+  Advanced*: the page's data gives `EU-WEST-PAR` and `EU-SOUTH-MIL` a `total` of 3 × the `per-node`
+  price (re-read 2026-12-01). Stored as `nodeCount` `3` to `3`.
 
 - **Prices** (prices page, *Databases*, table "Enterprise/Advanced plan - Databases for MySQL", read 2026-11-13). Plans: the Gen 3 Advanced flavours at the price the page gives with its *Locations* filter on Paris or Milan, the same in both. The page offers no Enterprise (Gen 2) flavour there. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 3 nodes: the page's "Total price" is the per-node price × 3. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1764,6 +1808,11 @@ Multi-node Advanced* and their *3-AZ* forms. Pages: <https://www.ovhcloud.com/en
   GRA, DE, RBX, SBG and WAW as service locations. The PostgreSQL capabilities page says the Public Cloud
   Databases offer is available "in all Public Cloud 1-AZ and 3-AZ regions". The 3-AZ regions are not
   listed for this plan; see *Left out on purpose*.
+- **Fixed node count** (issue #817, ADR 0055): the plan runs exactly 1 node. The prices page (the
+  maintainer's saved copy, re-read 2026-12-01) gives "Dedicated node(s)" 1 in every row of the table,
+  and its data a `total` price equal to the `per-node` one for every flavour. Stored as `nodeCount` `1`
+  to `1`: a service of more nodes is billed at 1 here, and the estimate prefers a tied tier that runs
+  its count (ADR 0055).
 
 - **Prices** (prices page, *Databases*, table "Essential/Discovery plan - Databases for PostgreSQL", read 2026-11-13). Plans: the Gen 2 Essential flavours and the Gen 3 Discovery flavours; the page says "Gen 2 instances will still be available under our Essential/Business/Enterprise plans" and "The new Gen 3 instances are now available under our Discovery/Production/Advanced plans". The Essential flavours are priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), the Discovery flavours in all five 1-AZ regions at one price. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 1 node: the page's "Total price" is the per-node price × 1. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1809,6 +1858,10 @@ the 1-AZ regions. A tier variant of *Managed PostgreSQL* (tier-variant rule). Pa
   capability is listed on *Managed PostgreSQL Multi-node Advanced* and its 3-AZ form (target rule). See *Left
   out on purpose*.
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: as for *Managed PostgreSQL*.
+- **Fixed node count** (issue #817, ADR 0055): the plan runs exactly 2 nodes. The prices page (saved
+  copy, re-read 2026-12-01) gives "Dedicated node(s)" 2 in every row of the table, and its data a
+  `total` price of 2 × the `per-node` one in every region, Paris and Milan included. Stored as
+  `nodeCount` `2` to `2`: a 1-node service priced here is billed at 2 nodes, a 3-node one at 2.
 
 - **Prices** (prices page, *Databases*, table "Business/Production plan - Databases for PostgreSQL", read 2026-11-13). Plans: the Gen 2 Business flavours and the Gen 3 Production flavours; the page says "Gen 2 instances will still be available under our Essential/Business/Enterprise plans" and "The new Gen 3 instances are now available under our Discovery/Production/Advanced plans". The Business flavours are priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), the Production flavours in all five 1-AZ regions at one price. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 2 nodes: the page's "Total price" is the per-node price × 2. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1860,6 +1913,9 @@ Category `database.postgresql`: Public Cloud Databases for PostgreSQL on the Bus
   out on purpose*.
 - Regions `MIL`, `PAR`: the regions page ticks PostgreSQL in "3-AZ Paris" and "3-AZ Milan"; the backups page lists
   EU-WEST-PAR and EU-SOUTH-MIL as service locations.
+- **Fixed node count** (issue #817, ADR 0055): exactly 2 nodes, as for *Managed PostgreSQL
+  Multi-node*: the page's data gives `EU-WEST-PAR` and `EU-SOUTH-MIL` a `total` of 2 × the `per-node`
+  price (re-read 2026-12-01). Stored as `nodeCount` `2` to `2`.
 
 - **Prices** (prices page, *Databases*, table "Business/Production plan - Databases for PostgreSQL", read 2026-11-13). Plans: the Gen 3 Production flavours at the price the page gives with its *Locations* filter on Paris or Milan, the same in both. The page offers no Business (Gen 2) flavour there. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 2 nodes: the page's "Total price" is the per-node price × 2. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1902,6 +1958,12 @@ Multi-node* because it adds `read-replicas`. Pages: <https://www.ovhcloud.com/en
   nodes" for PostgreSQL (capabilities page); a replica node "can accept READ operations only" (FAQ), and the
   product page's key features give "Replication node access" as "Read-only".
 - Regions `GRA`, `LIM`, `RBX`, `SBG`, `WAW`: as for *Managed PostgreSQL*.
+- **Fixed node count** (issue #817, ADR 0055): the plan runs exactly 3 nodes. The prices page (saved
+  copy, re-read 2026-12-01) gives "Dedicated node(s)" 3 in every row of the table (`Advanced B3-8`:
+  "€0.2404" per node, "€0.7212" in total, "~€526.476" a month), and its data a `total` price of 3 × the
+  `per-node` one in every region, Paris and Milan included. Stored as `nodeCount` `3` to `3`: a 1- or
+  2-node service priced here is billed at 3 nodes (`Advanced B3-8`: 3 × 175.492 = 526.476), a larger
+  one at 3.
 
 - **Prices** (prices page, *Databases*, table "Enterprise/Advanced plan - Databases for PostgreSQL", read 2026-11-13). Plans: the Gen 2 Enterprise flavours and the Gen 3 Advanced flavours; the page says "Gen 2 instances will still be available under our Essential/Business/Enterprise plans" and "The new Gen 3 instances are now available under our Discovery/Production/Advanced plans". The Enterprise flavours are priced in `GRA`, `LIM`, `SBG` and `WAW` only (no Roubaix price), the Advanced flavours in all five 1-AZ regions at one price. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 3 nodes: the page's "Total price" is the per-node price × 3. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -1955,6 +2017,9 @@ from *Managed PostgreSQL Multi-node 3-AZ* because it adds `read-replicas`. Pages
   product page's key features give "Replication node access" as "Read-only".
 - Regions `MIL`, `PAR`: the regions page ticks PostgreSQL in "3-AZ Paris" and "3-AZ Milan"; the backups page lists
   EU-WEST-PAR and EU-SOUTH-MIL as service locations.
+- **Fixed node count** (issue #817, ADR 0055): exactly 3 nodes, as for *Managed PostgreSQL Multi-node
+  Advanced*: the page's data gives `EU-WEST-PAR` and `EU-SOUTH-MIL` a `total` of 3 × the `per-node`
+  price (re-read 2026-12-01). Stored as `nodeCount` `3` to `3`.
 
 - **Prices** (prices page, *Databases*, table "Enterprise/Advanced plan - Databases for PostgreSQL", read 2026-11-13). Plans: the Gen 3 Advanced flavours at the price the page gives with its *Locations* filter on Paris or Milan, the same in both. The page offers no Enterprise (Gen 2) flavour there. vCPU and memory are per node, as the page gives them; the plan's price is the page's price per node (excl. VAT/hour), × 730, so an estimate multiplies it by the resource's count, its nodes (ADR 0025). The tier runs 3 nodes: the page's "Total price" is the per-node price × 3. Included storage is the lower bound of the page's usable storage range (TiB × 1024).
 
@@ -2190,6 +2255,15 @@ Active Archive, and Cold Archive in Paris only). Pages: <https://www.ovhcloud.co
     month, one price in every region, the same for encrypted shares (the page has one `share.standard`
     price). **Minimum billed size** (decided question 10, issue #558): "Volumes from 150 GiB to 10 TiB"
     (product page), so a 50 GiB EFS file system would be priced at 50 GiB, a third of the smallest share.
+  - **Re-checked on 2026-12-01 for issue #817 (item 3), still absent.** The December 2026 saved pages
+    settle neither question. The prices page still prices the share ("File Storage Standard",
+    "€0.000194", "~€0.14162"; its data's `share.standard`, one `default` price per GB and hour in DE1,
+    EU-SOUTH-MIL, EU-WEST-PAR, GRA1 to GRA11, RBX-A, SBG5, SBG7 and WAW1) with no size and no minimum;
+    the regions page, the Block Storage page and the Metal Instances page name File Storage only in the
+    site's navigation menu, with no table row and no "150". The 150 GiB figure comes from the product
+    page, which was not saved, and reads as the smallest size on sale ("volumes under 150 GiB coming
+    soon"), not as a stated billing minimum. So general availability is still not confirmed, no saved
+    page states the minimum, and the offering stays out, with no `minimumStorageGiB` recorded.
 - **Load Balancer (1-AZ) `node-high-availability` and `zone-high-availability`:** the product page says
   the Load Balancer "is built on a distributed architecture, and is backed by a 99.99% SLA. It uses its
   health check feature to distribute load across available instances." The health check is about the
