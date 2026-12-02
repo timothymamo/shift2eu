@@ -55,9 +55,6 @@ const (
 	// table of fits, one row per resource and a column per target. It is one
 	// heading level below the single-target table of fits.
 	comparisonResourcesHeading = "### Resources"
-	// globalOfferingCell is how the comparison marks a global best offering:
-	// the offering's name in a code span, then the mark (ADR 0048).
-	globalOfferingCell = "`Domains and DNS` (global)"
 	// noFitReason is the estimate reason a target that serves no offering of a
 	// resource's category records: fits none, so nothing could be priced.
 	noFitReason = "no-fit"
@@ -79,6 +76,32 @@ func newCategories() []string {
 		"messaging.kafka",
 		"network.dns",
 	}
+}
+
+// globalDNSOffering is one target's network.dns offering that is global: the
+// offering's name, and the --target key of the target that serves it.
+type globalDNSOffering struct {
+	key      string
+	offering string
+}
+
+// globalDNSOfferings returns the targets that serve network.dns from a global
+// offering, in the order targets() compares them in: OVHcloud's DNS zone and
+// Scaleway's Domains and DNS are served from the provider's own name servers
+// and read by no region the user picks, so the comparison marks both (ADR
+// 0048). UpCloud hosts no zone, and a target whose DNS offering is not global
+// has no row here.
+func globalDNSOfferings() []globalDNSOffering {
+	return []globalDNSOffering{
+		{key: ovhcloudKey, offering: "DNS zone"},
+		{key: scalewayKey, offering: "Domains and DNS"},
+	}
+}
+
+// globalOfferingCell is how the comparison marks a global best offering: the
+// offering's name in a code span, then the mark (ADR 0048).
+func globalOfferingCell(offering string) string {
+	return "`" + offering + "` (global)"
 }
 
 // newCategoryCase is one resource of the fixture, the category it holds and the
@@ -382,10 +405,11 @@ func checkNewCategoriesFixture(t *testing.T) {
 }
 
 // checkNewCategoryFits checks the comparison's Resources table: every fixture
-// resource has a row with its category and each target's fit, and Scaleway's
-// three zones carry the global mark, because its Domains and DNS offering is
-// served from Scaleway's own name servers and not from a region the user picks
-// (ADR 0048).
+// resource has a row with its category and each target's fit, and each zone's
+// best offering on every target whose DNS offering is global carries the mark,
+// because OVHcloud's DNS zone and Scaleway's Domains and DNS are served from
+// the provider's own name servers and not from a region the user picks (ADR
+// 0048).
 func checkNewCategoryFits(t *testing.T, report string) {
 	t.Helper()
 
@@ -444,19 +468,26 @@ func checkNewCategoryFits(t *testing.T, report string) {
 			continue
 		}
 
-		// The Scaleway column, looked up by key: its Domains and DNS offering is
-		// global, so the zones' best offering there carries the mark (ADR 0048).
-		scalewayIndex := slices.IndexFunc(targets(), func(target targetCase) bool {
-			return target.key == scalewayKey
-		})
-		if scalewayIndex < 0 {
-			t.Fatalf("the targets hold no %q: the zones' best offering is the global one of Scaleway", scalewayKey)
-		}
+		// Each target whose DNS offering is global, looked up by key, marks the
+		// zones' best offering (ADR 0048).
+		for _, offering := range globalDNSOfferings() {
+			index := slices.IndexFunc(targets(), func(target targetCase) bool {
+				return target.key == offering.key
+			})
+			if index < 0 {
+				t.Fatalf("the targets hold no %q: the zones' best offering is the global one of %s",
+					offering.key, offering.key)
+			}
 
-		column := "`" + targets()[scalewayIndex].name + "` best offering"
-		if got := row[columns[column]]; got != globalOfferingCell {
-			t.Errorf("%s best offering on %s = %q, want %q: a zone is served from the provider's own name servers (ADR 0048)",
-				tc.id, scalewayKey, got, globalOfferingCell)
+			column := "`" + targets()[index].name + "` best offering"
+			if _, ok := columns[column]; !ok {
+				t.Fatalf("the comparison's Resources table has no %q column: %v", column, columns)
+			}
+
+			if got, want := row[columns[column]], globalOfferingCell(offering.offering); got != want {
+				t.Errorf("%s best offering on %s = %q, want %q: a zone is served from the provider's own name servers (ADR 0048)",
+					tc.id, offering.key, got, want)
+			}
 		}
 	}
 }
@@ -492,7 +523,8 @@ type comparisonDocument struct {
 // checkNewCategoryDocument checks the JSON comparison document: it is a version
 // 3 comparison of the fixture, it holds one entry per target in the order the
 // CLI compares them in, every resource with its category and each target's fit,
-// Scaleway's zones with "bestOfferingGlobal": true (ADR 0048), and the estimate
+// each zone's best offering on every target whose DNS offering is global with
+// "bestOfferingGlobal": true (ADR 0048), and the estimate
 // each category takes: an amount for a priced category on a target that serves
 // it, and the never-priced or usage-priced reason for the others.
 func checkNewCategoryDocument(t *testing.T, document string) {
@@ -565,24 +597,37 @@ func checkNewCategoryDocument(t *testing.T, document string) {
 			continue
 		}
 
-		for _, entry := range doc.Targets {
-			if entry.Key != scalewayKey {
-				continue
-			}
+		for _, offering := range globalDNSOfferings() {
+			var found *comparisonResource
 
-			for _, r := range entry.Resources {
-				if r.ID != tc.id {
+			for i := range doc.Targets {
+				if doc.Targets[i].Key != offering.key {
 					continue
 				}
 
-				if r.BestOffering != "Domains and DNS" {
-					t.Errorf("%s %s bestOffering = %q, want %q", scalewayKey, tc.id, r.BestOffering, "Domains and DNS")
-				}
+				for j := range doc.Targets[i].Resources {
+					if doc.Targets[i].Resources[j].ID == tc.id {
+						found = &doc.Targets[i].Resources[j]
 
-				if !r.BestOfferingGlobal {
-					t.Errorf("%s %s does not hold bestOfferingGlobal: true, want the mark of a global offering (ADR 0048)",
-						scalewayKey, tc.id)
+						break
+					}
 				}
+			}
+
+			if found == nil {
+				t.Errorf("%s holds no resource %q", offering.key, tc.id)
+
+				continue
+			}
+
+			if found.BestOffering != offering.offering {
+				t.Errorf("%s %s bestOffering = %q, want %q",
+					offering.key, tc.id, found.BestOffering, offering.offering)
+			}
+
+			if !found.BestOfferingGlobal {
+				t.Errorf("%s %s does not hold bestOfferingGlobal: true, want the mark of a global offering (ADR 0048)",
+					offering.key, tc.id)
 			}
 		}
 	}
