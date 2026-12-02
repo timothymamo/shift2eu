@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -555,6 +556,8 @@ func TestInventoryScriptAWS(t *testing.T) {
 			{name: "an unknown option", args: []string{"--bogus"}},
 			{name: "a missing value", args: []string{"--out"}},
 			{name: "a region beside --region all", args: []string{"--region", "eu-central-1", "--region", "all"}},
+			{name: "--region --all", args: []string{"--region", "--all"}},
+			{name: "--region -", args: []string{"--region", "-"}},
 		}
 
 		for _, tc := range tests {
@@ -595,6 +598,8 @@ func TestInventoryScriptAWS(t *testing.T) {
 			{name: "an empty --out", args: []string{"--out", ""}},
 			{name: "/ as --out", args: []string{"--out", "/"}},
 			{name: "a --out that starts with -", args: []string{"--out", "-x"}},
+			{name: "/./ as --out", args: []string{"--out", "/./"}},
+			{name: "/x/../.. as --out", args: []string{"--out", "/x/../.."}},
 		}
 
 		for _, tc := range tests {
@@ -762,6 +767,325 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
+	t.Run("a failing pipeline head is reported and the step fails", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			fail   string
+			step   string
+			args   []string
+			notRun [][]string
+		}{
+			{
+				name:   "sns list-topics",
+				fail:   "sns list-topics",
+				step:   "sns-topics.json",
+				notRun: [][]string{{"sns get-topic-attributes"}},
+			},
+			{
+				name:   "sqs list-queues",
+				fail:   "sqs list-queues",
+				step:   "sqs-queues.json",
+				notRun: [][]string{{"sqs get-queue-attributes"}},
+			},
+			{
+				name:   "eks list-clusters",
+				fail:   "eks list-clusters",
+				step:   "eks.json",
+				notRun: [][]string{{"eks describe-cluster"}, {"eks list-nodegroups"}},
+			},
+			{
+				name:   "the first batched ec2 describe-instance-types call",
+				fail:   "ec2 describe-instance-types|c7i.metal-24xl,m5.large,m5.metal",
+				step:   "instance types",
+				notRun: [][]string{{"ec2 describe-instance-types", "r6g.large"}},
+			},
+			{
+				name: "s3api get-bucket-versioning on a bucket that is not the last",
+				fail: "s3api get-bucket-versioning|shop-assets-example",
+				step: "s3-buckets.json",
+			},
+			{
+				name: "elbv2 describe-listeners on a load balancer that is not the last",
+				fail: "elbv2 describe-listeners|shop-alb",
+				step: "elbv2-load-balancers.json",
+			},
+			{
+				name: "route53 get-dnssec on a zone that is not the last",
+				fail: "route53 get-dnssec|Z0123456789ABCDEFGHIK",
+				step: "signed with DNSSEC",
+			},
+			{
+				name: "route53 list-resource-record-sets on a zone that is not the last",
+				fail: "route53 list-resource-record-sets|Z0123456789ABCDEFGHIK",
+				step: "dns-routing",
+				args: []string{"--with-optional"},
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{
+					args: slices.Clone(tc.args),
+					env:  awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", tc.fail),
+				})
+
+				wantExit(t, run, 1)
+
+				if !strings.Contains(run.stderr, tc.step) {
+					t.Errorf("stderr does not name the failed step %q, want a failing call at the head of a pipeline reported like any other failed step (PRD #828 decision 9)\nstderr = %q", tc.step, run.stderr)
+				}
+
+				for _, call := range tc.notRun {
+					if hasCallArgs(run.calls, call[0], call[1:]...) {
+						t.Errorf("the step ran `aws %s` after its earlier command failed, want the step's later commands skipped\ncalls = %v", strings.Join(call, " "), callStrings(run.calls))
+					}
+				}
+
+				if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+					t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+				}
+			})
+		}
+	})
+
+	t.Run("the sign-in answer is discarded and never printed", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{
+			env:            awsRegionEnv(awsRegion),
+			overrideKey:    "sts get-caller-identity",
+			overrideStdout: scriptCanarySecret,
+		})
+
+		wantExit(t, run, 0)
+
+		if strings.Contains(run.stdout, scriptCanarySecret) || strings.Contains(run.stderr, scriptCanarySecret) {
+			t.Errorf("the run printed the sign-in answer, want it discarded: the answer names the caller's account and ARN (PRD #828, Sign-in; CLAUDE.md rule 3)\nstdout = %q\nstderr = %q", run.stdout, run.stderr)
+		}
+	})
+
+	t.Run("the default region comes from the CLI when AWS_REGION and AWS_DEFAULT_REGION are empty", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{})
+
+		wantExit(t, run, 0)
+
+		if !hasCallInRegion(run.calls, "ec2 describe-volumes", "eu-central-1") {
+			t.Errorf("no `aws ec2 describe-volumes` ran with AWS_REGION=eu-central-1, want the region `aws configure get region` answers used (PRD #828 decision 11)\ncalls = %v", callStrings(run.calls))
+		}
+	})
+
+	t.Run("AWS_DEFAULT_REGION is used when AWS_REGION is empty", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{env: map[string]string{
+			"AWS_DEFAULT_REGION":     "eu-west-1",
+			"SHIFT2EU_FAKE_AWS_FAIL": "configure get region",
+		}})
+
+		wantExit(t, run, 0)
+
+		if !hasCallInRegion(run.calls, "ec2 describe-volumes", "eu-west-1") {
+			t.Errorf("no `aws ec2 describe-volumes` ran with AWS_REGION=eu-west-1, want AWS_DEFAULT_REGION used when AWS_REGION and the CLI's region are empty (PRD #828 decision 11)\ncalls = %v", callStrings(run.calls))
+		}
+
+		if hasCallInRegion(run.calls, "ec2 describe-volumes", "eu-central-1") {
+			t.Errorf("the run collected in eu-central-1, want AWS_DEFAULT_REGION's eu-west-1 only\ncalls = %v", callStrings(run.calls))
+		}
+	})
+
+	t.Run("a symlinked inventory is refused and its target unchanged", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "target", "inventory.json"), "keep me\n")
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o750); err != nil {
+					t.Fatalf("create the planted --out: %v", err)
+				}
+
+				plantSymlink(t, filepath.Join(dir, "inventories", "aws.inventory.json"), filepath.Join(dir, "target", "inventory.json"))
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		got, err := os.ReadFile(filepath.Join(run.dir, "target", "inventory.json"))
+		if err != nil {
+			t.Fatalf("read the planted link's target: %v", err)
+		}
+
+		if string(got) != "keep me\n" {
+			t.Errorf("the planted link's target = %q, want it unchanged: a symlinked inventory is refused before any write (auditor 3a)", got)
+		}
+	})
+
+	t.Run("a successful run leaves no temporary inventory in --out", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion)})
+
+		wantExit(t, run, 0)
+
+		entries, err := os.ReadDir(run.outDir())
+		if err != nil {
+			t.Fatalf("read the run's --out: %v", err)
+		}
+
+		var names []string
+
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+
+		slices.Sort(names)
+
+		if want := []string{"aws.inventory.json"}; !slices.Equal(names, want) {
+			t.Errorf("%s holds %v, want only %v: the inventory is written through a temporary file in --out and renamed into place, so no `.aws.inventory.json.*` or `*.part` file is left behind (auditor 1)", run.outDir(), names, want)
+		}
+	})
+
+	t.Run("an inventory path that is a directory fails the build with exit 5 and keeps the raw output", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories", "aws.inventory.json"), 0o750); err != nil {
+					t.Fatalf("plant the inventory path as a directory: %v", err)
+				}
+			},
+		})
+
+		wantExit(t, run, 5)
+
+		if !strings.Contains(strings.ToLower(run.stderr), "inventory") {
+			t.Errorf("stderr = %q, want a message about the inventory that could not be written (auditor 7)", run.stderr)
+		}
+
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("a --keep-raw run keeps its output private to the user", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{args: []string{"--keep-raw"}, env: awsRegionEnv(awsRegion)})
+
+		wantExit(t, run, 0)
+
+		raw := filepath.Join(run.outDir(), "aws")
+
+		err := filepath.WalkDir(raw, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			switch {
+			case entry.IsDir():
+				wantMode(t, path, 0o700)
+			case entry.Type().IsRegular():
+				wantMode(t, path, 0o600)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk the raw output: %v", err)
+		}
+
+		wantMode(t, filepath.Join(run.outDir(), "aws.inventory.json"), 0o600)
+	})
+
+	t.Run("ec2 describe-regions naming a path is refused before any collect call", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{
+			args:           []string{"--region", "all"},
+			env:            awsRegionEnv(awsRegion),
+			overrideKey:    "ec2 describe-regions",
+			overrideStdout: `{"Regions":[{"RegionName":"../evil"}]}`,
+		})
+
+		wantExit(t, run, 4)
+		assertNoCollect(t, run)
+	})
+
+	t.Run("a failed ec2 describe-regions exits 4", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{
+			args: []string{"--region", "all"},
+			env:  awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "ec2 describe-regions"),
+		})
+
+		wantExit(t, run, 4)
+		assertNoCollect(t, run)
+	})
+
+	t.Run("a pre-existing empty <out>/aws is kept and the message names the region directories removed", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories", "aws"), 0o750); err != nil {
+					t.Fatalf("plant the empty <out>/aws: %v", err)
+				}
+			},
+		})
+
+		wantExit(t, run, 0)
+
+		if strings.Contains(run.stderr, "deleted the raw output in inventories/aws") {
+			t.Errorf("stderr = %q, want no `deleted the raw output in inventories/aws`: the run did not create that directory and keeps it (N3)", run.stderr)
+		}
+
+		if !mentionsDeletionOf(run.stderr, awsRegion) {
+			t.Errorf("stderr = %q, want the message to name the region directories the run removed, %s (N3)", run.stderr, awsRegion)
+		}
+
+		entries, err := os.ReadDir(filepath.Join(run.outDir(), "aws"))
+		if err != nil {
+			t.Fatalf("read the kept <out>/aws: %v", err)
+		}
+
+		if len(entries) != 0 {
+			t.Errorf("<out>/aws holds %d entries after the run, want the directory kept empty: the run removed only the region directories it created", len(entries))
+		}
+	})
+
+	t.Run("a mktemp that fails exits 5, says where the raw output is and keeps it", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{
+			env: withEnv(awsRegionEnv(awsRegion), "TMPDIR", "not-a-directory"),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "not-a-directory"), "a regular file\n")
+			},
+		})
+
+		wantExit(t, run, 5)
+
+		if !strings.Contains(run.stderr, filepath.Join("inventories", "aws")) {
+			t.Errorf("stderr = %q, want it saying where the raw output is kept, %s (N6)", run.stderr, filepath.Join("inventories", "aws"))
+		}
+
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("a step whose guide line warns is named in the end-of-run summary", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{env: awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "opensearchserverless list-collections")})
+
+		wantExit(t, run, 0)
+
+		const building = "building "
+
+		at := strings.LastIndex(run.stderr, building)
+		if at < 0 {
+			t.Fatalf("stderr holds no %q line, want the end-of-run summary after it\nstderr = %q", building, run.stderr)
+		}
+
+		summary := run.stderr[at:]
+
+		if !strings.Contains(summary, "opensearchserverless-collections.json") {
+			t.Errorf("the end-of-run summary does not name the step whose guide line warns, want opensearchserverless-collections.json named (N14)\nsummary = %q", summary)
+		}
+
+		if !strings.Contains(strings.ToLower(summary), "warn") {
+			t.Errorf("the end-of-run summary names the step but as no warning, want the warning word (N14)\nsummary = %q", summary)
+		}
+	})
+
 	t.Run("SIGINT removes the directory the run created and leaves its sibling", func(t *testing.T) {
 		run := startAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion)})
 
@@ -856,9 +1180,20 @@ func signalAWSScript(t *testing.T, run *signalledRun) {
 		t.Errorf("%s still exists after SIGINT, want the directory the run created removed by its trap", raw)
 	}
 
+	if got := exitStatus(t, run.waitErr); got != 130 {
+		t.Errorf("the interrupted script exited %d, want 130: its INT trap turns SIGINT into exit 130 (N13)", got)
+	}
+
+	if _, err := os.Stat(filepath.Join(run.dir, "inventories")); err != nil {
+		t.Errorf("--out itself is gone after SIGINT (%v), want it to survive: the trap removes only the directory the run created (N13)", err)
+	}
+
 	if _, err := os.Stat(filepath.Join(run.dir, "inventories", "keep.txt")); err != nil {
 		t.Errorf("the planted sibling under --out is gone (%v), want every other file under --out left as it was", err)
 	}
+
+	assertCallsAllowed(t, readFakeCalls(t, filepath.Join(run.dir, "aws-calls.log")))
+	assertNoCanaryInRun(t, run.dir)
 
 	if strings.Contains(run.stdout.String(), scriptCanarySecret) || strings.Contains(run.stderr.String(), scriptCanarySecret) {
 		t.Errorf("the interrupted run printed the fake credential, want no run's output to hold it (CLAUDE.md rule 3)")
@@ -922,6 +1257,9 @@ func runAWSScript(t *testing.T, options scriptRunOptions) scriptRun {
 		dir:    dir,
 		calls:  readFakeCalls(t, filepath.Join(dir, "aws-calls.log")),
 	}
+
+	assertCallsAllowed(t, run.calls)
+	assertNoCanaryInRun(t, run.dir)
 
 	if strings.Contains(run.stdout, scriptCanarySecret) || strings.Contains(run.stderr, scriptCanarySecret) {
 		t.Errorf("the run printed the fake credential the fakes' environment holds, want no output to hold it (CLAUDE.md rule 3): the script never prints a credential, a token or the environment")
@@ -1359,4 +1697,122 @@ func firstBytesDifference(want, got []byte) string {
 	}
 
 	return "the two are equal"
+}
+
+// hasCallArgs reports whether the run made a call whose command path is path
+// and whose arguments hold every one of args.
+func hasCallArgs(calls []awsCall, path string, args ...string) bool {
+	for _, call := range calls {
+		if call.String() != path && !strings.HasPrefix(call.String(), path+" ") {
+			continue
+		}
+
+		holds := true
+
+		for _, want := range args {
+			if !slices.Contains(call.args, want) {
+				holds = false
+
+				break
+			}
+		}
+
+		if holds {
+			return true
+		}
+	}
+
+	return false
+}
+
+// assertNoCollect holds a run to reaching no collect call and to leaving --out
+// empty: a region an account answers with is a path component, so a bad one
+// must stop the run before anything is collected.
+func assertNoCollect(t *testing.T, run scriptRun) {
+	t.Helper()
+
+	if hasCall(run.calls, "ec2 describe-instances") {
+		t.Errorf("the run collected, want it stopped before any collect call\ncalls = %v", callStrings(run.calls))
+	}
+
+	if _, err := os.Stat(filepath.Join(run.outDir(), "aws")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s still exists after the run, want the raw directory the run created removed", filepath.Join(run.outDir(), "aws"))
+	}
+
+	entries, err := os.ReadDir(run.outDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	if err != nil {
+		t.Fatalf("read the run's --out: %v", err)
+	}
+
+	if len(entries) != 0 {
+		var names []string
+
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+
+		t.Errorf("%s holds %v, want nothing: a refused region creates nothing outside --out", run.outDir(), names)
+	}
+}
+
+// wantMode holds a path's permission bits to want.
+func wantMode(t *testing.T, path string, want fs.FileMode) {
+	t.Helper()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("%s has mode %04o, want %04o: the script sets umask 077, so the raw output and the inventory are readable by the user alone (auditor 2)", path, got, want)
+	}
+}
+
+// mentionsDeletionOf reports whether a line of stderr names word and says that
+// something was deleted or removed.
+func mentionsDeletionOf(stderr, word string) bool {
+	for _, line := range strings.Split(stderr, "\n") {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, strings.ToLower(word)) && (strings.Contains(lower, "delet") || strings.Contains(lower, "remov")) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// assertNoCanaryInRun fails the test when any regular file under dir holds the
+// fake credential: not only stdout and stderr, but the inventory, any kept raw
+// output and the fakes' call log too (auditor 3d, CLAUDE.md rule 3).
+func assertNoCanaryInRun(t *testing.T, dir string) {
+	t.Helper()
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+
+		data, err := os.ReadFile(path) //nolint:gosec // a test reading back the files its own run wrote under its temporary directory, so no symlink is planted there
+		if err != nil {
+			return err
+		}
+
+		if strings.Contains(string(data), scriptCanarySecret) {
+			t.Errorf("%s holds the fake credential, want no file of the run to hold it: the script never writes a credential (CLAUDE.md rule 3)", path)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("scan the run's files for the canary: %v", err)
+	}
 }

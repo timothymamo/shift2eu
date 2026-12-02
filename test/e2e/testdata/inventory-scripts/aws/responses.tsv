@@ -1,5 +1,6 @@
 autoscaling describe-auto-scaling-groups	inventory-guide/aws/eu-central-1/autoscaling-groups.json
 configservice select-resource-config	inventory-guide/aws/eu-central-1/config.json
+configure get region	inventory-scripts/aws/fixtures/configure-get-region.json
 ec2 describe-instances	inventory-guide/aws/eu-central-1/ec2-instances.json
 ec2 describe-regions	inventory-scripts/aws/fixtures/ec2-describe-regions.json
 ec2 describe-snapshots	inventory-guide/aws/eu-central-1/ec2-snapshots.json

@@ -223,6 +223,42 @@ func commandPosition(program string) string {
 	return `(?m)^[[:space:]]*(if[[:space:]]+!?[[:space:]]*|then[[:space:]]+|else[[:space:]]+|while[[:space:]]+|until[[:space:]]+|do[[:space:]]+|!)?` + program + `([[:space:]]|$)`
 }
 
+// TestCommandPositionSeesAProgramAfterASeparator holds the banned-program scan
+// to every place a shell starts a command: not only the start of a line and the
+// words that open one, but after a pipe, &&, || and ;, so a
+// `... | sudo tee x` is flagged (N12). A program named in an argument or in
+// prose stays no command.
+func TestCommandPositionSeesAProgramAfterASeparator(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{name: "at the start of a line", line: "sudo tee x", want: true},
+		{name: "after if !", line: "if ! sudo tee x; then", want: true},
+		{name: "after a pipe", line: "printf '%s' x | sudo tee x", want: true},
+		{name: "after &&", line: "test -f x && sudo tee x", want: true},
+		{name: "after ||", line: "test -f x || sudo tee x", want: true},
+		{name: "after ;", line: "echo x; sudo tee x", want: true},
+		{name: "as an argument", line: "echo sudo", want: false},
+		{name: "in prose", line: "# never run sudo here", want: false},
+	}
+
+	pattern := regexp.MustCompile(commandPosition("sudo"))
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := pattern.MatchString(tc.line); got != tc.want {
+				t.Errorf("commandPosition(sudo) matches %q = %t, want %t: the banned-program scan sees every place a shell starts a command, a pipe, &&, || and ; included (N12)", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
 // shellOfScript returns the shell code of a script: everything outside the
 // quoted heredoc that embeds the source's jq program, which is data, not shell.
 // It fails when the script holds no such heredoc, since decision 2's embedding
