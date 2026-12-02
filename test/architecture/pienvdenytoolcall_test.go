@@ -117,6 +117,31 @@ type piToolCall struct {
 	Input    map[string]string `json:"input"`
 }
 
+// piEnvDenyUniqueCalls fails the test when calls holds the same call twice (issue #815): a table of calls the
+// extension is handed is a list of behaviours, so a call written again pins nothing the first one did not while it
+// costs the extension a second run. Two calls are the same when the tool's name and every field pi hands it are the
+// same, which is the call the extension decides.
+func piEnvDenyUniqueCalls(t *testing.T, table string, calls []piToolCall) {
+	t.Helper()
+
+	seen := make(map[string]struct{}, len(calls))
+
+	for _, call := range calls {
+		key, err := json.Marshal(call)
+		if err != nil {
+			t.Fatalf("encode the call %s of %v for %s: %v", call.ToolName, call.Input, table, err)
+		}
+
+		if _, ok := seen[string(key)]; ok {
+			t.Errorf("the table of %s holds the call %s of %v twice: a repeated call pins nothing the first one did not, and a later removal may drop the call the other one covers (issue #815)", table, call.ToolName, call.Input)
+
+			continue
+		}
+
+		seen[string(key)] = struct{}{}
+	}
+}
+
 // piToolCallDecision is what the extension answered for one call: whether it blocked
 // it, the reason it gave, and what its handler threw, if anything.
 type piToolCallDecision struct {
@@ -315,6 +340,10 @@ func TestPiEnvDenyExtensionRefusesTheAppTokenFolderOfFileTools(t *testing.T) {
 		calls = append(calls, tc.call)
 	}
 
+	// A call repeated in the table above hides which of the two names a behaviour, and a later removal may drop
+	// the one the other covers (issue #815).
+	piEnvDenyUniqueCalls(t, "the file tools' calls on the App's token", calls)
+
 	decisions := piRunToolCalls(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home, calls)
 
 	for i, tc := range cases {
@@ -511,6 +540,10 @@ func TestPiEnvDenyExtensionRefusesWritesOfTheSystemdUserPaths(t *testing.T) {
 	for _, tc := range cases {
 		calls = append(calls, tc.call)
 	}
+
+	// A call repeated in the table above hides which of the two names a behaviour, and a later removal may drop
+	// the one the other covers (issue #815).
+	piEnvDenyUniqueCalls(t, "the writes of the systemd user paths", calls)
 
 	decisions := piRunToolCalls(t, nodePath, filepath.Join(root, filepath.FromSlash(piEnvDenyExtension)), root, home, calls)
 

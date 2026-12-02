@@ -1294,6 +1294,15 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		"$'\\x65nv'",
 		"$'op' read x",
 		`$"op" read x`,
+		// The same three forms in the other spellings the round leaves to the shared list (the auditor's M3 and M4
+		// on issue #815): a brace expansion in an argument of the printer and in front of the 1Password CLI's word,
+		// an ANSI-C quote spelling the printer's letters in octal, and a locale quote as the command word. Each one
+		// is the printer or the CLI to bash, which removes the quotes and the escapes before it reads the word.
+		"{printenv,HOME}",
+		"{op,} read x",
+		`$'\145nv'`,
+		`$'\x6fp' read x`,
+		`$"en"v`,
 	}
 
 	// A quote or a backslash right after a word character, and a positional parameter in front of the verb, for
@@ -1543,6 +1552,24 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		// manager's SetEnvironment and Reload is of those calls and not of the tool (issue #754's review, round 2).
 		"busctl --user list",
 		"journalctl --user -n 50 --no-pager",
+		// The reads the round's widened command-position pattern has to leave alone (the auditor's M3 to M6 on
+		// issue #815): a command word built from a variable and a path, an assignment a command only echoes, a test
+		// of a variable, and git's reads beside its writers - an output indicator rather than an output file, a hash
+		// and a graph and an index only verified, a status and a diff of git's rerere, a merge base, and a setting's
+		// whole list. Only a bare expansion is the command word the pattern refuses, so the two `go` rows pin the
+		// line: an agent's `$GOROOT/bin/go` has to keep running.
+		`"$GOROOT"/bin/go version`,
+		`$GOROOT/bin/go test ./...`,
+		"x=1; echo $x",
+		`test -n "$x"`,
+		"git log --output-indicator-new=x",
+		"git diff --output-indicator-new=+",
+		"git hash-object --stdin",
+		"git fsck",
+		"git rerere status",
+		"git rerere diff",
+		"git merge-base a b",
+		"git config --get-all x",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
