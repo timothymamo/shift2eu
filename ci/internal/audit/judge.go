@@ -104,6 +104,13 @@ const (
 // verdict names the mode's sentence first, then everything else the run did
 // not pass, so one run shows all that must be fixed (issue #616).
 func Judge(j Judgement) error {
+	return judgeWith(j, judgeRun)
+}
+
+// judgeWith is Judge with the run's judgement as its parameter, so the
+// fail-closed read of the run's error through runProblems is held end to end
+// (issue #813, item 2).
+func judgeWith(j Judgement, run func(Judgement) error) error {
 	if len(j.Plan) == 0 || j.Effects == nil || j.Nonce == "" {
 		return &Verdict{problems: []string{"the preflight has no plan, nonce or effects to judge"}}
 	}
@@ -118,7 +125,7 @@ func Judge(j Judgement) error {
 
 	// Any error that is no *Verdict is a run the judgement could not read,
 	// never one that passed.
-	problems = append(problems, runProblems(judgeRun(j))...)
+	problems = append(problems, runProblems(run(j))...)
 
 	if len(problems) == 0 {
 		return nil

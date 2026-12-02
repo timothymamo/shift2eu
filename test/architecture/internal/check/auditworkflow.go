@@ -711,11 +711,35 @@ var (
 	// manifest with /usr/bin/sha256sum under the root-only PATH.
 	recordActionTree = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum`),
 		`find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum, on a line of its own: the runner's unpacked copy of the upload action`)
-	recordNode = command(`(?m)^[ \t]*find /home/runner(?:/\S+)? (?:-maxdepth [0-9]+ )?-path '\*/(?:externals/node\*/)?bin/node' -type f -print0 \| sort -z \| xargs -0 -r sha256sum$`,
-		`find /home/runner... -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum, on a line of its own: the runner's node binaries, one of which runs the upload action`)
+	// The node search is the shipped line whole: a narrowed root, another
+	// depth or a looser pattern covers less, or other files, with no message
+	// (the round's audit L2 and review S2).
+	recordNode = command(wholeLine(`find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum`),
+		`find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum, on a line of its own: the runner's node binaries, one of which runs the upload action, under either layout of the runner image`)
 	recordInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256`),
 		`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256, on a line of its own: the manifest root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
-	recordCovered = failureBranch(
+	// A digest covers a file's bytes alone: a file the session added, or a
+	// directory or link it put in place of one, is a change only the tree's
+	// sorted entry list shows, and node loads code from a node_modules
+	// directory on the action's path or in the runner's global folders, which
+	// no digest of the action's tree covers (the round's audit L1 and review
+	// S3). The record step lists the tree and installs the list beside the
+	// manifest; the verify step lists it again and compares the two through
+	// the root-only PATH's /usr/bin/cmp; both refuse a node_modules directory.
+	recordTree = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"`),
+		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list", on a line of its own: every entry of the action's tree with its type, in byte order`)
+	recordTreeInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
+		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
+	noModulesCond   = `if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]`
+	noModulesMsg    = "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
+	recordNoModules = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(noModulesCond), noModulesCond, noModulesMsg)
+	verifyTree      = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify"`),
+		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify", on a line of its own: the action's tree listed again as the record step listed it`)
+	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list`),
+		`if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list`,
+		"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10")
+	verifyNoModules = recordNoModules
+	recordCovered   = failureBranch(
 		`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256`),
 		`if ! grep -Eq <the action's code> /srv/audit/actions.sha256 || ! grep -Eq <the runner's node> /srv/audit/actions.sha256`,
 		"::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10")
@@ -1018,8 +1042,8 @@ var auditJobs = []auditJob{
 			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
 			{
 				name:  "Record the upload action's digests",
-				runs:  []auditCommand{recordActionTree, recordNode, recordInstall, recordCovered},
-				order: []auditCommand{recordActionTree, recordNode, recordInstall, recordCovered},
+				runs:  []auditCommand{recordActionTree, recordNode, recordInstall, recordTree, recordTreeInstall, recordNoModules, recordCovered},
+				order: []auditCommand{recordActionTree, recordNode, recordInstall, recordTree, recordTreeInstall, recordNoModules, recordCovered},
 			},
 			{
 				name: "Stop Docker and remove the runner user's sudo rule",
@@ -1060,7 +1084,12 @@ var auditJobs = []auditJob{
 			},
 			// Directly before the upload, the job's last step (issue #813, item
 			// 10): no guardsChecksums, which wants the download steps' form.
-			{name: "Verify the upload action's digests", env: []auditRead{auditRootPath}, runs: []auditCommand{verifyDigests}},
+			{
+				name:  "Verify the upload action's digests",
+				env:   []auditRead{auditRootPath},
+				runs:  []auditCommand{verifyDigests, verifyTree, verifyTreeCompared, verifyNoModules},
+				order: []auditCommand{verifyDigests, verifyTree, verifyTreeCompared, verifyNoModules},
+			},
 			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},
 		},
 	},
