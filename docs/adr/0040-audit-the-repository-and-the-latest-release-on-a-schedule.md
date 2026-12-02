@@ -2715,8 +2715,8 @@ arguments; git's read-only subcommands), and changes between versions. The deny 
   first rested on "no workflow restores an Actions cache (`setup-go` runs with `cache: false`)", which
   is false: `ci.yml`'s test job and `security.yml`'s two setup-go steps run setup-go with its default,
   which restores a Go cache. That fits "The Actions cache (residual risk)" below: no release-relevant
-  workflow restores a cache, and a CI workflow that restored one would be accepted (its results are
-  checks, not releases). *Amended 2026-12-02 (issue #627, item 3):* `ci.yml`'s test job and
+  workflow restores a cache, and a CI workflow's restored cache would be a residual risk rather than a
+  release risk (its results are checks, not releases). *Amended 2026-12-02 (issue #627, item 3):* `ci.yml`'s test job and
   `security.yml`'s two setup-go steps no longer restore a Go cache: those three steps set
   `cache: false`; see "The `setup-go` cache" below. The model job's `GITHUB_TOKEN` is read-only,
   but that is not enough on its own: every action the job runs, `actions/checkout`'s post step included,
@@ -2895,7 +2895,8 @@ build), which the same reading of a mutable cache serves. `ci.yml`'s test job an
 `govulncheck` and `codeql` jobs now set `cache: false` on their setup-go steps. ci.yml's `lint-target`
 job already ran setup-go with `cache: false` and `golangci-lint-action` with `skip-cache: true`, and
 `govulncheck` and `codeql` now set `cache: false`, so no job of any workflow restores an Actions cache
-today: the setting outside the scanning jobs is defence in depth, so that no entry is saved that a
+today (`github/codeql-action` reads none: its `dependency-caching` input defaults to false, not pinned
+here; pinning it is a proposed follow-up): the setting outside the scanning jobs is defence in depth, so that no entry is saved that a
 scanning job could restore if its own cache were ever turned on. *Amended 2026-12-02 (issue #627, item 3, test round):* the rule is held over
 **every workflow**, not over the workflows that run a Go security scanner. The Actions cache is shared
 by every workflow on a ref, and setup-go's cache key names only the runner's OS and architecture, the
@@ -2908,7 +2909,8 @@ to depend on `lint` or `vuln`, a composite action or a local reusable workflow).
 action's owner and repository case-insensitively, and inputs are case-insensitive, so a case variant
 of the input is a gap), and counts each action's mentions in a workflow, case folded and a comment
 naming the action included, against the steps its reader recognised, so a step the reader cannot read
-fails the check rather than slipping by; `TestGoCacheGaps` pins that reader on fixtures, for every
+fails the check rather than slipping by (the mention count is `mentions`, pinned by
+`TestWorkflowMentions`); `TestGoCacheGaps` pins that reader on fixtures, for every
 workflow and for `release.yml`, which `TestReleaseWorkflowDisablesTheGoCache` holds. *Trade-off
 accepted:*
 the reviewer's cost argument against it stands: `ci.yml` and `security.yml` neither run the audit nor
