@@ -303,6 +303,11 @@ const auditUploadAction = "actions/upload-artifact"
 // branch name is not.
 var auditActionPin = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// auditUsesLine matches a step's uses: line in every form a step takes it, and yields the action and its
+// ref: the key on a line of its own under the step's dash, or the key on the dash's line itself, which a
+// count by one indentation reads as no uses: at all (issue #813, the round's audit N1).
+var auditUsesLine = regexp.MustCompile(`^\s*-?\s*uses:\s*(\S+)`)
+
 // auditModelVerifyStep is the model job's step directly before the upload: it re-reads the digests the
 // manifest step recorded before the model session ran, so the action's code the upload runs is the code
 // the job recorded (issue #813, item 10).
@@ -322,15 +327,20 @@ func TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast(t *testing.
 
 	lines := auditCodeLines(auditJobLines(t, "model"))
 
-	// steps are the lines the job's steps open on, uses the lines under them that run an action.
+	// steps are the lines the job's steps open on, uses the lines that run an action in either form a step
+	// writes one, and pins the action and its ref of each.
 	var steps, uses []int
 
+	var pins []string
+
 	for i, line := range lines {
-		switch {
-		case strings.HasPrefix(line, "      - "):
+		if strings.HasPrefix(line, "      - ") {
 			steps = append(steps, i)
-		case strings.HasPrefix(line, "        uses: "):
+		}
+
+		if m := auditUsesLine.FindStringSubmatch(line); m != nil {
 			uses = append(uses, i)
+			pins = append(pins, strings.Trim(m[1], `"'`))
 		}
 	}
 
@@ -339,9 +349,9 @@ func TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast(t *testing.
 			auditWorkflow, len(uses))
 	}
 
-	// pinned is the uses: value's first word: the action and its ref, without a
+	// pinned is the uses: value alone: the action and its ref, without the quotes a step may carry or the
 	// version comment after them.
-	pinned := strings.Trim(strings.Fields(strings.TrimPrefix(strings.TrimSpace(lines[uses[0]]), "uses: "))[0], `"'`)
+	pinned := pins[0]
 
 	action, ref, _ := strings.Cut(pinned, "@")
 	if action != auditUploadAction {
@@ -381,6 +391,56 @@ func TestScheduledSecurityAuditWorkflowModelJobRunsOnlyTheUploadLast(t *testing.
 	if want := "      - name: " + auditModelVerifyStep; strings.TrimRight(lines[steps[at-1]], " \t") != want {
 		t.Errorf("%s's model job's step directly before the upload is %q, want %q: the upload re-reads nothing itself, so the digests the manifest step recorded are checked in the one step before it runs, and a mismatch fails the run before the action's code runs at all (ADR 0040, issue #813, item 10)",
 			auditWorkflow, strings.TrimSpace(lines[steps[at-1]]), auditModelVerifyStep)
+	}
+}
+
+// TestAuditUsesLineReadsEveryForm pins the read the one-action rule counts: a step whose uses: sits on the
+// dash's line is one action counted, not none, so a second action written in that form cannot pass the
+// model job's rule unseen (issue #813, item 10, the round's audit N1).
+func TestAuditUsesLineReadsEveryForm(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		// want is the action and its ref the line yields, empty for a line that runs no action.
+		want string
+	}{
+		{
+			name: "the key on its own line under the dash",
+			line: "        uses: actions/upload-artifact@0123456789abcdef0123456789abcdef01234567 # v7.0.2",
+			want: "actions/upload-artifact@0123456789abcdef0123456789abcdef01234567",
+		},
+		{
+			name: "the key on the dash's line",
+			line: "      - uses: actions/upload-artifact@0123456789abcdef0123456789abcdef01234567 # v7.0.2",
+			want: "actions/upload-artifact@0123456789abcdef0123456789abcdef01234567",
+		},
+		{
+			name: "a value an editor put in quotes",
+			line: "        uses: \"actions/checkout@0123456789abcdef0123456789abcdef01234567\"",
+			want: "actions/checkout@0123456789abcdef0123456789abcdef01234567",
+		},
+		{
+			name: "a line that runs no action",
+			line: "      - name: Run the audit in Claude Code's sandbox",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got string
+
+			if m := auditUsesLine.FindStringSubmatch(tc.line); m != nil {
+				got = strings.Trim(m[1], `"'`)
+			}
+
+			if got != tc.want {
+				t.Errorf("the uses: read of %q = %q, want %q: a step's uses: is one action wherever a step writes it, and the model job's count must see every form (issue #813, item 10, the round's audit N1)", tc.line, got, tc.want)
+			}
+		})
 	}
 }
 
