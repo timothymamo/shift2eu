@@ -18,9 +18,9 @@ package e2e_test
 // region and no size, because a zone is served from the provider's own name
 // servers and no inventory field sizes it.
 //
-// OVHcloud has no network.dns offering yet: PRD #581 milestone 5 will add one,
-// and its PR then changes these fits rows and regenerates the goldens. UpCloud
-// has none either (its SOURCES.md records the omission under *Left out on
+// OVHcloud's DNS zone is global and lists dnssec alone (PRD #581 milestone 5),
+// so a public and a signed zone are direct there and a routed one is partial;
+// UpCloud has none (its SOURCES.md records the omission under *Left out on
 // purpose*), so its DNS rows are fit none. A target that serves none of a
 // category is none too, which is what UpCloud's rows for messaging.topic,
 // serverless.container, registry.container, database.mongodb and messaging.kafka
@@ -178,31 +178,33 @@ func newCategoryCases() []newCategoryCase {
 			fits:     fits("none", "direct", "none"),
 		},
 		{
-			// A public zone with no capability: Scaleway's Domains and DNS is
-			// direct, and it is global, so the comparison marks it. OVHcloud has no
-			// network.dns offering yet (PRD #581 milestone 5 adds one, and its PR
-			// then changes these rows and regenerates the goldens) and UpCloud has
-			// none either (its SOURCES.md, *Left out on purpose*), so those are
-			// none.
+			// A public zone with no capability: OVHcloud's DNS zone and Scaleway's
+			// Domains and DNS are direct, and both are global, so the comparison
+			// marks each; UpCloud hosts no zone (its SOURCES.md, *Left out on
+			// purpose*), so it is none.
 			id:       "zone-public",
 			category: "network.dns",
-			fits:     fits("none", "direct", "none"),
+			fits:     fits("direct", "direct", "none"),
 		},
 		{
 			// A zone that routes its answers: Scaleway's weighted, Geo IP,
 			// health-check and view records list dns-routing, so it is still
-			// direct.
+			// direct there, and OVHcloud states no such answers (its Anycast
+			// option only routes queries to the nearest name server), so it is
+			// partial there.
 			id:       "zone-routed",
 			category: "network.dns",
-			fits:     fits("none", "direct", "none"),
+			fits:     fits("partial", "direct", "none"),
 		},
 		{
-			// A signed zone: Scaleway's DNSSEC page covers internal domains
-			// alone, so signing an external zone is not stated and the offering
-			// claims no dnssec, which makes it partial.
+			// A signed zone: OVHcloud's DNSSEC guide signs a zone for a domain
+			// registered elsewhere, so it is direct there, and Scaleway's DNSSEC
+			// page covers internal domains alone, so signing an external zone is
+			// not stated and the offering claims no dnssec, which makes it
+			// partial there.
 			id:       "zone-signed",
 			category: "network.dns",
-			fits:     fits("none", "partial", "none"),
+			fits:     fits("direct", "partial", "none"),
 		},
 	}
 }
@@ -442,8 +444,8 @@ func checkNewCategoryFits(t *testing.T, report string) {
 			continue
 		}
 
-		// The Scaleway column, looked up by key: the zones are the only rows
-		// whose best offering carries the global mark.
+		// The Scaleway column, looked up by key: its Domains and DNS offering is
+		// global, so the zones' best offering there carries the mark (ADR 0048).
 		scalewayIndex := slices.IndexFunc(targets(), func(target targetCase) bool {
 			return target.key == scalewayKey
 		})

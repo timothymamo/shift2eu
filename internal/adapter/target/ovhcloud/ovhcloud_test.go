@@ -13,8 +13,10 @@
 // also serves the cache, MongoDB, load balancer and registry categories, prices
 // the first two by plan and records no price for the last two (decided question
 // 6). Since PRD #571 milestone 5 it serves the OpenSearch and Kafka search and
-// messaging categories as well, per node and per GiB of node storage. The storage
-// an offering charges beyond what
+// messaging categories as well, per node and per GiB of node storage. Since PRD
+// #581 milestone 5 it serves network.dns through one global offering, DNS zone,
+// which lists dnssec alone and carries no plan because a zone is not priced. The
+// storage an offering charges beyond what
 // a plan includes is pinned against the embedded snapshot too (issue #219): a
 // compute.vm with a disk is estimated with its storage priced, and every offering
 // in scope carries a per-GiB storage price or says in SOURCES.md why it has none.
@@ -100,8 +102,11 @@ var nonEURegions = []string{"ERI", "UK", "LON", "BHS", "TOR", "HIL", "VIN", "SGP
 
 // TestCatalogContract runs the target contract suite every target adapter must
 // pass: the display name, every offering only in a declared EU region, the six
-// categories PRD 11 requires, the four PRD #552 milestone 5 adds and the two
-// PRD #571 milestone 5 adds, the same catalog on every call, and cancellation.
+// categories PRD 11 requires, the four PRD #552 milestone 5 adds, the two
+// PRD #571 milestone 5 adds and the one PRD #581 milestone 5 adds, the same
+// catalog on every call, and cancellation. A global offering serves a global
+// category only, which the suite checks and internal/domain/catalog refuses
+// already.
 func TestCatalogContract(t *testing.T) {
 	t.Parallel()
 
@@ -122,6 +127,7 @@ func TestCatalogContract(t *testing.T) {
 			taxonomy.RegistryContainer,
 			taxonomy.SearchOpenSearch,
 			taxonomy.MessagingKafka,
+			taxonomy.NetworkDNS,
 		},
 	})
 }
@@ -1128,10 +1134,11 @@ func bestOf(c mapping.Candidate) bestFit {
 }
 
 // TestCategoryBestOfferingAndFit pins the mapping criterion of PRD #552
-// milestone 5 and PRD #571 milestone 5 for the categories those milestones add:
-// a resource of each is pointed at the offering that takes it over, with fit
-// direct when the offering lists every capability the resource lists and partial
-// naming each capability it lacks otherwise. Every row goes through mapping.Map on
+// milestone 5 and PRD #571 milestone 5 for the categories those milestones add,
+// and PRD #581 milestone 5's for network.dns: a resource of each is pointed at
+// the offering that takes it over, with fit direct when the offering lists every
+// capability the resource lists and partial naming each capability it lacks
+// otherwise. Every row goes through mapping.Map on
 // the embedded catalog, so the offering's capabilities, the tiers the snapshot
 // records and the mapping's ordering (direct before partial, then by offering
 // name) are pinned together.
@@ -1345,6 +1352,33 @@ func TestCategoryBestOfferingAndFit(t *testing.T) {
 				Missing: []taxonomy.Capability{taxonomy.ZoneHighAvailability},
 			},
 		},
+		{
+			name:     "network.dns/no capabilities",
+			category: taxonomy.NetworkDNS,
+			want:     bestFit{Name: "DNS zone", Fit: mapping.Direct},
+		},
+		{
+			// OVHcloud's DNSSEC guide signs a zone for a domain registered
+			// elsewhere, so a signed zone is still direct.
+			name:         "network.dns/dnssec",
+			category:     taxonomy.NetworkDNS,
+			capabilities: []taxonomy.Capability{taxonomy.DNSSEC},
+			want:         bestFit{Name: "DNS zone", Fit: mapping.Direct},
+		},
+		{
+			// No OVHcloud page offers geolocation, weighted or failover
+			// answers (its Anycast option only routes queries to the nearest
+			// name server, which answers the same records), so the offering
+			// claims no dns-routing and a routed zone is partial.
+			name:         "network.dns/dns-routing",
+			category:     taxonomy.NetworkDNS,
+			capabilities: []taxonomy.Capability{taxonomy.DNSRouting},
+			want: bestFit{
+				Name:    "DNS zone",
+				Fit:     mapping.Partial,
+				Missing: []taxonomy.Capability{taxonomy.DNSRouting},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -1371,6 +1405,141 @@ func TestCategoryBestOfferingAndFit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDNSZoneOffering pins PRD #581 milestone 5 on the embedded snapshot: one
+// offering serves network.dns, DNS zone, and it is global (PRD #581's region
+// model, option A): it names no region of its own, is available in every
+// declared OVHcloud region, and a region an assessment is scoped to still
+// reaches it, because a zone is served from OVHcloud's own name servers and not
+// from a region the user picks. It lists dnssec, which OVHcloud's DNSSEC guide
+// signs for a domain registered elsewhere through POST
+// /domain/zone/{zoneName}/dnssec, and not dns-routing, which no page states: the
+// Anycast option routes queries to the nearest name server, which answers the
+// same records. A zone is not priced, so the offering carries no plan, no
+// storage price and no fixed fee: an estimate reports estimate.NeverPriced for it
+// (ADR 0046).
+func TestDNSZoneOffering(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	const dnsZone = "DNS zone"
+
+	t.Run("the offering", func(t *testing.T) {
+		t.Parallel()
+
+		o := offeringNamed(t, cat, dnsZone)
+
+		if diff := cmp.Diff([]taxonomy.Category{taxonomy.NetworkDNS}, o.Categories); diff != "" {
+			t.Errorf("offering %s categories mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		if !o.Global {
+			t.Errorf("offering %s Global = false, want true: OVHcloud serves a zone from its own name servers, not from a region the user picks (PRD #581)",
+				text.Quote(o.Name))
+		}
+
+		if len(o.Regions) != 0 {
+			t.Errorf("offering %s lists regions %v, want none: a global offering is in no declared region",
+				text.Quote(o.Name), o.Regions)
+		}
+
+		if diff := cmp.Diff([]taxonomy.Capability{taxonomy.DNSSEC}, o.Capabilities); diff != "" {
+			t.Errorf("offering %s capabilities mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		if o.Has(taxonomy.DNSRouting) {
+			t.Errorf("offering %s lists capability %s, want none: no OVHcloud page offers geolocation, weighted or failover answers, and Anycast only routes queries to the nearest name server",
+				text.Quote(o.Name), text.Quote(string(taxonomy.DNSRouting)))
+		}
+
+		if len(o.Plans) != 0 {
+			t.Errorf("offering %s lists plans %v, want none: network.dns is never priced",
+				text.Quote(o.Name), planNames(o.Plans))
+		}
+
+		if len(o.StoragePrices) != 0 {
+			t.Errorf("offering %s lists storage prices %v, want none: network.dns is never priced",
+				text.Quote(o.Name), o.StoragePrices)
+		}
+
+		if len(o.FixedFees) != 0 {
+			t.Errorf("offering %s lists fixed fees %v, want none: network.dns is never priced",
+				text.Quote(o.Name), o.FixedFees)
+		}
+
+		for _, region := range wantRegions() {
+			if !o.AvailableIn(region) {
+				t.Errorf("offering %s reports AvailableIn(%s) = false, want true: a global offering is available in every declared region",
+					text.Quote(o.Name), text.Quote(region))
+			}
+		}
+
+		if o.AvailableIn("") {
+			t.Errorf("offering %s reports AvailableIn(\"\") = true, want false: no region asked, no availability claimed",
+				text.Quote(o.Name))
+		}
+	})
+
+	// The regions a scoped assessment (--region) reaches are the ones the
+	// offering must survive: mapping.MapIn drops every offering not available in
+	// the region, so a global offering has to be a candidate in each of them. The
+	// file has no region-scoped helper, so this goes through mapping.MapIn
+	// directly, as the domain's own tests do.
+	t.Run("best offering in every declared region", func(t *testing.T) {
+		t.Parallel()
+
+		want := []candidateFit{{Name: dnsZone, Fit: mapping.Direct}}
+
+		for _, region := range wantRegions() {
+			t.Run(region, func(t *testing.T) {
+				t.Parallel()
+
+				got := mapping.MapIn(newResource(t, "res-example", taxonomy.NetworkDNS), cat, region)
+
+				if got.Fit != mapping.Direct {
+					t.Errorf("MapIn(..., %s) fit = %s, want %s: a global offering is a candidate in every declared region",
+						text.Quote(region), text.Quote(string(got.Fit)), text.Quote(string(mapping.Direct)))
+				}
+
+				if diff := cmp.Diff(want, fits(got.Candidates)); diff != "" {
+					t.Errorf("MapIn(..., %s) candidates mismatch (-want +got):\n%s", text.Quote(region), diff)
+				}
+			})
+		}
+	})
+
+	// A zone is never priced (ADR 0048): no inventory field sizes it, so even a
+	// resource that maps direct onto the offering has no estimate, and the
+	// estimate says so rather than pricing it at 0 EUR.
+	t.Run("a zone with a fit is not estimated", func(t *testing.T) {
+		t.Parallel()
+
+		result := mapping.Map(newResource(t, "res-example", taxonomy.NetworkDNS), cat)
+		if result.Fit != mapping.Direct {
+			t.Fatalf("Map() fit = %s, want %s: the offering serves network.dns with no capability missing",
+				text.Quote(string(result.Fit)), text.Quote(string(mapping.Direct)))
+		}
+
+		region := cat.Snapshot().DefaultRegion
+		got := estimate.For(result, region)
+
+		if got.Reason != estimate.NeverPriced {
+			t.Errorf("For() reason = %s, want %s: network.dns is never priced (ADR 0048)",
+				text.Quote(string(got.Reason)), text.Quote(string(estimate.NeverPriced)))
+		}
+
+		if got.Estimated {
+			t.Errorf("For() Estimated = true with monthly %v, want false: a zone is never priced, and a resource that is not estimated is never counted as 0 EUR",
+				got.Monthly)
+		}
+
+		if got.Offering != "" {
+			t.Errorf("For() Offering = %s, want none: the estimate reached no plan and no storage price",
+				text.Quote(got.Offering))
+		}
+	})
 }
 
 // TestValkeyAndMongoDBPlansAndPrices pins PRD #552 milestone 5's prices for the two
