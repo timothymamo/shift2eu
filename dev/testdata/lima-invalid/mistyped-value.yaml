@@ -246,8 +246,11 @@ provision:
       # apt-get call, so a host that never answers fails in 0.25 s per address + Timeout + 3 s, about 20 s for
       # security.ubuntu.com's 11 addresses. A host that accepts and then sends nothing costs 2 x Timeout per
       # attempt and file, its files one after another: 3 suites x 3 attempts x 30 s + 3 s, about 4.5 minutes,
-      # the worst case, well inside Lima's 10-minute boot limit, so provisioning fails with apt's own error in
-      # /var/log/cloud-init-output.log. The name holds no period: apt.conf.d ignores a file whose name has one.
+      # the index fetch's (apt-get update's) worst case, well inside Lima's 10-minute boot limit, so provisioning
+      # fails with apt's own error in /var/log/cloud-init-output.log. apt-get install's .deb downloads have no
+      # such bound: each .deb pays the same 2 x Timeout per attempt, one after another, so a mirror that stalls
+      # mid-install can outlast the boot limit; a dead host still fails fast, its addresses skipped after the
+      # first time-out. The name holds no period: apt.conf.d ignores a file whose name has one.
       mkdir -p "${root}/etc/apt/apt.conf.d"
       printf '%s\n' '// dev/lima.yaml, issues 498 and 794: a stalled or dead mirror fails well inside the 10-minute boot limit.' \
         'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' 'Acquire::Retries "2";' \
@@ -3786,6 +3789,10 @@ provision:
       set -eux -o pipefail
       export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/node/bin:/usr/local/nerdctl/bin:$PATH"
       mkdir -p "$HOME/.local/bin"
+
+      # pi checks ~/.pi/agent/bin before the PATH, so an fd or rg it once downloaded there, unpinned, would keep
+      # shadowing apt's fd-find and ripgrep on a VM that is not rebuilt. Removed at every boot (issue #800).
+      rm -f "${HOME}/.pi/agent/bin/fd" "${HOME}/.pi/agent/bin/rg"
 
       go install "golang.org/x/vuln/cmd/govulncheck@${PARAM_govulncheckVersion}"
 
