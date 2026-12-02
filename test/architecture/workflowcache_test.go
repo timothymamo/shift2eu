@@ -2,7 +2,6 @@ package architecture_test
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +22,8 @@ func usesTheActionsCache(action string) bool {
 }
 
 // actionsCacheSteps returns, in the order they run, the steps of the workflow that use the cache action:
-// the steps the item 14 rule refuses, and the steps the backstop below counts against the workflow's text.
+// the steps the item 14 rule refuses, and the steps the backstop below counts against the workflow's text
+// through mentions.
 func actionsCacheSteps(workflow []byte) []workflowStep {
 	var steps []workflowStep
 
@@ -34,20 +34,6 @@ func actionsCacheSteps(workflow []byte) []workflowStep {
 	}
 
 	return steps
-}
-
-// cacheActionMention matches the cache action's repository as a workflow's text names it: the repository
-// followed by its ref's @ or by one of its subactions' slash. A repository that only starts like the
-// cache's, actions/cachex, is no mention of it.
-var cacheActionMention = regexp.MustCompile(cacheAction + `(?:/|@)`)
-
-// cacheActionMentions returns how many times the workflow's text names the cache action, in any case and
-// at any ref: a step the reader recognises, and every spelling it cannot follow - a quoted key, an anchor
-// or an alias, a mention in a comment or in a script's own line - alike. It is the count the backstop
-// compares the steps the reader found against, so a step written in a shape the reader misses fails the
-// check loudly rather than passing unread.
-func cacheActionMentions(workflow []byte) int {
-	return len(cacheActionMention.FindAllString(strings.ToLower(string(workflow)), -1))
 }
 
 // codeqlInitAction is GitHub's CodeQL initialisation action, the one step whose dependency-caching input
@@ -90,7 +76,8 @@ func TestUsesTheActionsCache(t *testing.T) {
 // step of no action, the cache action itself, its restore and save subactions, an action whose name only
 // starts like the cache's, and the action written in another case, which the reader folds as GitHub
 // resolves it. A step the reader misses is a step no cache rule sees, so the table is what the reader is
-// held to; a spelling it cannot follow at all is the backstop's, which counts the workflow's mentions.
+// held to; the spellings the reader cannot follow at all are TestWorkflowMentions', which holds the same
+// documents against the backstop's count.
 func TestActionsCacheSteps(t *testing.T) {
 	t.Parallel()
 
@@ -105,11 +92,6 @@ func TestActionsCacheSteps(t *testing.T) {
 		workflow string
 		// want are the actions the reader reports, in the order the steps run, empty for none.
 		want []string
-		// mentions is how often the workflow's text names the cache action, at any ref and in any case:
-		// the count the backstop compares the reader's steps against. It is larger than len(want) exactly
-		// when the workflow names the action in a spelling the reader cannot follow, which the backstop
-		// fails.
-		mentions int
 	}{
 		{
 			name:     "a step of no action",
@@ -119,25 +101,21 @@ func TestActionsCacheSteps(t *testing.T) {
 			name:     "the cache action",
 			workflow: step("      - name: Cache\n        uses: " + cacheAction + pin),
 			want:     []string{"actions/cache"},
-			mentions: 1,
 		},
 		{
 			name:     "the restore subaction",
 			workflow: step("      - name: Restore\n        uses: " + cacheAction + "/restore" + pin),
 			want:     []string{"actions/cache/restore"},
-			mentions: 1,
 		},
 		{
 			name:     "the save subaction",
 			workflow: step("      - name: Save\n        uses: " + cacheAction + "/save" + pin),
 			want:     []string{"actions/cache/save"},
-			mentions: 1,
 		},
 		{
 			name:     "the cache action in another case",
 			workflow: step("      - name: Cache\n        uses: Actions/Cache" + pin),
 			want:     []string{"actions/cache"},
-			mentions: 1,
 		},
 		{
 			name:     "an action whose name only starts like the cache's",
@@ -151,18 +129,15 @@ func TestActionsCacheSteps(t *testing.T) {
 					"\n        with:\n          path: ~/go/pkg/mod\n          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}",
 				"      - name: Set up Go\n        uses: actions/setup-go"+pin+"\n        with:\n          cache: false",
 			),
-			want:     []string{"actions/cache"},
-			mentions: 1,
+			want: []string{"actions/cache"},
 		},
 		{
 			name:     "a comment that names the cache action",
 			workflow: step("      - name: Build\n        # " + cacheAction + pin + " is not used here\n        run: |\n          set -euo pipefail\n          go build ./..."),
-			mentions: 1,
 		},
 		{
 			name:     "a script line that names the cache action",
 			workflow: step("      - name: Build\n        run: |\n          set -euo pipefail\n          grep -rn 'uses: " + cacheAction + "@' .github/workflows || true"),
-			mentions: 1,
 		},
 	}
 
@@ -178,12 +153,6 @@ func TestActionsCacheSteps(t *testing.T) {
 
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Errorf("actionsCacheSteps() = %v, want %v (-want +got):\n%s\nan action the reader misses is a step no cache rule sees, and one it reads that is no step of the cache is a step the rule refuses on a workflow that keeps its cache off", got, tc.want, diff)
-			}
-
-			// The backstop reads the workflow's text, so a mention in a comment or in a script's own line
-			// counts where the reader finds no step: that difference is what fails such a workflow loudly.
-			if mentions := cacheActionMentions([]byte(tc.workflow)); mentions != tc.mentions {
-				t.Errorf("cacheActionMentions() = %d, want %d: the backstop counts every mention of the action in the workflow's text, so a spelling the reader cannot follow is no mention it misses", mentions, tc.mentions)
 			}
 		})
 	}
@@ -260,8 +229,8 @@ func TestEveryWorkflowTurnsTheGoCacheOff(t *testing.T) {
 		// The backstop: every mention of the action's repository is one the reader must have read as a
 		// step. A spelling it cannot follow - a key in quotes, an anchor or an alias, a line of a script -
 		// names no step it reports, so a workflow that names the action at all fails here rather than
-		// passing unread.
-		if named := cacheActionMentions(src); named != len(cacheSteps) {
+		// passing unread. It is the same count the cache-off and CodeQL rules below make, on the one helper.
+		if named := mentions(src, cacheAction); named != len(cacheSteps) {
 			t.Errorf("%s names %s %d times, but the reader recognised %d steps of it, want the same number: a spelling the reader cannot follow is a step no cache rule sees, so reword the mention or write the step as one (issue #813, item 14, ADR 0040)",
 				path, cacheAction, named, len(cacheSteps))
 		}
