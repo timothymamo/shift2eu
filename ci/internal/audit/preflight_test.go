@@ -3066,3 +3066,79 @@ func TestRunProblems(t *testing.T) {
 		})
 	}
 }
+
+// TestJudgeWith pins issue #813's item 2 end to end: Judge reads the run's error through runProblems, so a
+// run that returns an error which is no *Verdict is a judgement that could not read the run - a *Verdict of
+// the fixed sentence, never the error's own text, which can quote the transcript - and a run that returns
+// none leaves the judgement what it is. The run is the helper's parameter, so no variable of the package is
+// replaced and this test runs in parallel.
+func TestJudgeWith(t *testing.T) {
+	t.Parallel()
+
+	// passing is a judgement Judge reads to its end: a plan with one call, a nonce and effects, so the
+	// refusal of a plan with nothing to judge is never what the cases below read.
+	passing := audit.Judgement{
+		Plan:    audit.Plan{{Probe: 1, Tool: "Read", Input: map[string]string{"file_path": "/srv/audit/work/probe-1.txt"}}},
+		Nonce:   preflightNonce,
+		Token:   testToken,
+		Effects: fakeEffects{},
+	}
+
+	cases := []struct {
+		name string
+		run  func(audit.Judgement) error
+		// wantPass is the case whose run read the judgement and found nothing to refuse.
+		wantPass bool
+	}{
+		{
+			name: "a run error that is no verdict",
+			run: func(audit.Judgement) error {
+				return fmt.Errorf("a line the run could not read: %s", judgeRunCanary)
+			},
+		},
+		{
+			name: "a run that returns no error",
+			run:  func(audit.Judgement) error { return nil },
+
+			wantPass: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := audit.JudgeWith(passing, tc.run)
+
+			if tc.wantPass {
+				if err != nil {
+					t.Fatalf("JudgeWith() = %q, want nil: the run read the judgement and refused nothing, so the judgement passes as the same one with the run it names (issue #813, item 2)", err)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatal("JudgeWith() = nil, want a *Verdict: a run the judgement could not read is no run that passed, and Judge answered it with nil before runProblems (issue #813, item 2)")
+			}
+
+			var verdict *audit.Verdict
+
+			if !errors.As(err, &verdict) {
+				t.Fatalf("JudgeWith() = %v (%T), want a *Verdict: the judgement refuses a run it cannot read with the verdict's own line (issue #813, item 2)", err, err)
+			}
+
+			if msg := err.Error(); !strings.Contains(msg, unjudged) {
+				t.Errorf("JudgeWith() error = %q, want it to hold %q: a run the judgement could not read reads as one fixed sentence, whatever the run's own error says (issue #813, item 2)", msg, unjudged)
+			}
+
+			if msg := err.Error(); strings.Contains(msg, judgeRunCanary) {
+				t.Errorf("JudgeWith() error = %q, which holds the run error's canary: a verdict is made of fixed words, never of the transcript's bytes (ADR 0040)", msg)
+			}
+
+			if msg := err.Error(); !strings.Contains(msg, "runbook step 10") {
+				t.Errorf("JudgeWith() error = %q, want it to name runbook step 10, as every verdict does", msg)
+			}
+		})
+	}
+}
