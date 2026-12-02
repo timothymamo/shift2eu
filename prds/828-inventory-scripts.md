@@ -1,0 +1,343 @@
+# PRD #828: Inventory scripts per hyperscaler
+
+**Status:** Draft
+**Issue:** #828
+
+## Problem
+
+To assess a source, a platform engineer first builds an inventory. Today the only path is the inventory
+guide (`docs/guide/inventory.md`) and its copy on the site's inventory page (`site/inventory.html`):
+for AWS about 30 separate commands per region (loops, `xargs`, a hand-paged list), for GCP about 25 and
+for Azure about 15, copied one by one into a shell in the right order, followed by
+`jq -n -f docs/guide/inventory/<source>.jq ...` from a clone of the repository or a downloaded program,
+and then `rm -r inventories/<source>`. Every step is a place to go wrong: a command skipped or pasted
+twice, an AWS region forgotten, a variable (`out`, `project`, `subscription`) not set in the shell
+the next command runs in, the jq program missing because the visitor has no clone, the raw output left
+on disk. The commands are correct and tested (the guide's read-only scan, issue #716; the programs'
+fixtures, issue #178), but a first assessment that takes half an hour of copying loses most
+visitors before they see a report.
+
+This matters now because the site is live (PRD #297) and its inventory page is the step between a
+visitor and their first assessment. Live discovery in Go (`shift2eu discover`, the source adapters
+`internal/adapter/source/{aws,azure,gcp}`) is what would remove the step altogether, and the maintainer
+does not plan it (decision 1). A script per source gives most of that ease with today's trust model.
+
+## Outcome
+
+A visitor downloads one script for their source from the site's inventory page or from a release
+archive, reads it if they want to, and runs it in a shell where their provider's CLI is signed in:
+`shift2eu-inventory-aws.sh`, `shift2eu-inventory-gcp.sh` or `shift2eu-inventory-azure.sh`. The script
+checks its tools and the sign-in, says what it collects, runs exactly the guide's read-only commands,
+builds `inventory.json` with the source's jq program embedded in it, deletes the raw output unless asked
+to keep it, and prints where the inventory is and what to review in it before sharing it. The scripts are
+generated from the guide's command blocks, so the guide, the page's copy-paste commands and the scripts
+cannot drift, and a test runs each script against fake CLIs that refuse any call that is not on the
+read-only allow list. Nothing changes in the binary, the inventory format, the taxonomy or any report.
+
+## Scope
+
+| | In scope | Out of scope |
+|---|---|---|
+| Source providers | **AWS**, **GCP**, **Azure**: one script each, running the commands of the guide's *Collect from ...* and *Build the ... inventory* sections | Live discovery in Go (`shift2eu discover`, the source adapters), which is not planned and not filed (decision 1). Any other source |
+| Target providers | None: the scripts produce an inventory, and `assess` is unchanged | Any target change |
+| Taxonomy categories | None new; the scripts classify exactly what the jq programs classify today | Any category or capability change |
+| Inventory | Schema version 2 as the programs write it today | `workload` and `monthlyCost`, still added by hand (guide, *What you add by hand*); a schema version 3 |
+| Shells | bash 3.2 (macOS's `/bin/bash`) and later, on macOS and Linux, with BSD or GNU tools; Windows through WSL or the providers' Cloud Shells | PowerShell; `cmd.exe`; any shell but bash for the scripts themselves (the guide's commands stay POSIX `sh`) |
+| Cloud access | Only the provider's own CLI, signed in through its default credential chain; only the reads the guide lists, plus the few the scripts add (*The script's own reads*) | Any cloud write (CLAUDE.md rule 1); any network access but the CLI's; any credential read, printed or stored by the script (rule 3) |
+| Site | Download and view links per source on `site/inventory.html`, the three scripts as static files of the bundle listed in `manifest.json`, the deploy's headers for them, the privacy and verify wording that lists the bundle's files | A CSP change; a new browser API; a change to `page.js` beyond what the links need (none expected) |
+| Release | The three scripts in every CLI release archive, under `docs/guide/inventory/` beside the jq programs | A separate release asset; signing the scripts apart from the archive's attestation and `checksums.txt` |
+
+### The scripts
+
+| Script | Options (besides `--out`, `--keep-raw`, `--with-optional`, `--help`) | Default when not given |
+|---|---|---|
+| `shift2eu-inventory-aws.sh` | `--region <name>`, repeatable; `--region all` for every region enabled in the account | The CLI's configured region (open question 3) |
+| `shift2eu-inventory-gcp.sh` | `--project <id>` | The CLI's current project (`gcloud config get-value project`, open question 4) |
+| `shift2eu-inventory-azure.sh` | `--subscription <id>` | The CLI's current subscription (`az account show`, as the guide reads it today) |
+
+Common options:
+
+- `--out <dir>`: where the raw output and the inventory go; default `./inventories`. The script writes
+  the raw output to `<dir>/<source>/` (AWS: `<dir>/aws/<region>/`, as the guide does) and the inventory
+  to `<dir>/<source>.inventory.json`, the guide's names, which a clone's `.gitignore` already covers. It
+  refuses to start when `<dir>/<source>/` exists and is not empty, so two runs never merge their output
+  (the jq programs read every file in the directory).
+- `--keep-raw`: keep `<dir>/<source>/` after the build. Without it the script deletes it after a
+  successful build, and also when it stops early (a trap), and says so. It deletes only the directory it
+  created in that run, by a fixed path built from `--out`, never a path it did not create.
+- `--with-optional`: also run the commands the guide marks optional (their comment starts
+  `# Optional`): today AWS's Route 53 routed-record-set count and AWS Config, and GCP's routed-record-set
+  count. Without it the script skips them and names each one it skipped and the capability or rows that
+  then go missing, as the guide does.
+- `--help`: usage, the options, the permissions section of the guide to read (by its URL at the
+  script's release tag), and the promise that every command only lists, describes, gets or queries.
+- An unknown option, a missing value or `--region` beside `--region all` stops the script with exit 2
+  and a one-line message before any CLI call.
+
+### Behaviour
+
+In order, each step printed on stderr in one line before it runs:
+
+1. **Tools.** The CLI (`aws` version 2, `gcloud`, or `az` with the `resource-graph` extension, as *Before
+   you start* asks) and `jq` are on `PATH`; otherwise exit 3, naming what is missing and where the guide
+   says to get it. The script checks the extension with `az extension show --name resource-graph`, a
+   local read.
+2. **Sign-in.** One read that fails when the CLI is not signed in, its output discarded, never printed:
+   `aws sts get-caller-identity`, `gcloud projects describe <project>` (which also checks the project is
+   readable), `az account show`. A failure exits 4 with the CLI's own message and a pointer to the
+   guide's permissions section.
+3. **Collect.** The guide's *Collect from ...* commands, in the guide's order, each one a step named by
+   its comment (or, without one, by the file it writes). AWS runs them once per region, each region in a
+   directory of its own. A command that fails is reported on stderr with its name and the script goes on,
+   as the guide's commands do ("The loops below go on when one call fails"); at the end the script lists
+   every failed step (open question 1).
+4. **Build.** The guide's *Build the ... inventory* command, with `-f` pointing at the embedded program
+   (decision 2), into `<out>/<source>.inventory.json`.
+5. **Clean up.** Delete the raw output unless `--keep-raw` (above).
+6. **Summary.** The inventory's path, its resource count and how many are `unclassified` (a `jq` read
+   of the file just written), the failed steps if any, and the guide's two review reminders: review the
+   file before sharing it, and add `workload` and `monthlyCost` by hand if wanted.
+
+Exit codes: 0 when every step ran and the inventory was built; 1 when the inventory was built but a step
+failed (open question 1); 2 usage; 3 a tool missing; 4 not signed in; 5 the build failed (the raw output
+is then kept, whatever `--keep-raw` says, and the message says where it is).
+
+Rules every script follows, each checked by milestone 1's tests or shellcheck:
+
+- `#!/usr/bin/env bash`, `set -eu`, and no bash 4 feature (no associative arrays, `mapfile`,
+  `readarray`, `${var,,}`, `${var^^}`, `|&`, `&>>`, `coproc`, negative array subscripts); `set -o
+  pipefail` only around the script's own code. The guide's commands run inside functions called in an
+  `if` (decision 3), which is what lets a failed command be reported without `set -e` ending the run.
+- No `eval`, no `source` of anything, no `curl`, `wget`, `nc` or other network tool, no `sudo`. The only
+  programs it runs are the CLI, `jq` and the POSIX utilities the guide's commands already use (`mkdir`,
+  `rm` on the one fixed directory, `xargs`, `printf`, `mktemp`).
+- It never prints, logs or writes a credential, a token or the environment, and never reads a CLI's
+  credential or config file (CLAUDE.md rule 3); the sign-in check discards its output.
+- It writes only under `--out` and one `mktemp -d` directory for the embedded program, which it removes
+  on exit.
+
+### The script's own reads
+
+Beyond the guide's commands, the scripts make these calls, each a read; the guide's permissions sections
+and the read-only scan's allow list (`cloudCLIs`, `test/site/inventory_readonly_test.go`) gain the ones
+they lack:
+
+| CLI | Call | Why | Permission |
+|---|---|---|---|
+| `aws` | `sts get-caller-identity` | The sign-in check | None needed (STS allows every principal) |
+| `aws` | `ec2 describe-regions` | `--region all`: the regions enabled in the account | `ec2:DescribeRegions`, added to the guide's minimal policy |
+| `aws` | `configure get region` | The default region (open question 3) | None: local |
+| `gcloud` | `config get-value project` | The default project | None: local |
+| `gcloud` | `projects describe <project>` | The sign-in and project check | `resourcemanager.projects.get`, in every role the guide lists |
+| `az` | `account show` | The sign-in check and the default subscription | Already in the guide |
+| `az` | `extension show --name resource-graph` | The tool check | None: local |
+
+### Portability
+
+- macOS `/bin/bash` 3.2 and Linux bash 4 and 5; BSD and GNU `xargs`, `mktemp`, `sed` alike. The
+  guide's commands already use `xargs -r`, which BSD `xargs` must accept (open question 5).
+- Windows only through WSL or the providers' Cloud Shells. The page and `--help` say that AWS
+  CloudShell, Google Cloud Shell and Azure Cloud Shell (Bash) have the CLI signed in and `jq` installed,
+  so they are the easy route, for GCP and Azure especially.
+- The read-only and inventory tests run on Linux in CI; milestone 1 also records one run of each
+  script's `--help` and of the fake-CLI test under bash 3.2 (open question 6).
+
+### Site and release
+
+- `site/inventory.html`: each source's section gains, above its collect commands, "Download the script"
+  (a same-origin link with the `download` attribute) and "View it" (the same file, opened as text), and
+  the line that the script runs exactly the commands below. The commands stay below, unchanged, for a
+  visitor who prefers to run them one by one.
+- The three scripts are files of the bundle under their own names (not content-addressed: the visitor
+  saves them by name), listed in `manifest.json` with their SHA-256, so the verify page's steps and the
+  live check (ADR 0043) cover them like every other file. `ci/sitebuild`'s list of files, its `doc.go`,
+  and `ci/sitedeploy`'s headers table gain them: `text/plain; charset=utf-8` and the short cache of the
+  pages, so a browser shows "View it" as text and never runs it. No CSP change: a link and `download`
+  need none, and `page.js` does not change.
+- The privacy page and the verify page say the bundle holds the three scripts, where they list the
+  bundle's files.
+- The release archive: `.goreleaser.yaml`'s `docs/**/*` already ships every file under
+  `docs/guide/inventory/`, so committing the scripts there (decision 3) ships them; milestone 3 checks
+  the archive holds them with their executable mode and says so in the guide.
+
+## Acceptance criteria
+
+Script behaviour (each pinned by the fake-CLI test, `test/e2e`, decision 3):
+
+- [ ] Given fake `aws`, `gcloud` or `az` and a real `jq` on `PATH`, when a script runs with default
+  options, then every CLI call it makes is on the allow list for that CLI (the guide's command paths and
+  the table above), the test fails naming any other, and it writes
+  `<out>/<source>.inventory.json` byte for byte equal both to its golden
+  (`test/e2e/testdata/inventory-scripts/golden/<source>.inventory.golden`) and to what the guide's
+  *Build* command writes, run by the test with the committed `.jq` program, from the raw output the same
+  run kept with `--keep-raw`.
+- [ ] Given the same, when the script ends, then `<out>/<source>/` no longer exists; with `--keep-raw`
+  it holds the same files the guide's commands write.
+- [ ] Given `--with-optional`, then the optional commands run (the fakes record their calls) and the
+  inventory equals the golden built with their output; without it, they do not run and stderr names
+  each one skipped.
+- [ ] Given AWS `--region eu-central-1 --region eu-west-1`, then the collect commands run once per region
+  with `AWS_REGION` set to it, into `<out>/aws/<region>/`; given `--region all`, then
+  `ec2 describe-regions` runs first and every region it returns is collected.
+- [ ] Given GCP `--project p` or Azure `--subscription s`, then every call that names a project or
+  subscription names that one, and none reads the CLI's current one.
+- [ ] Given a fake CLI that fails one collect command, then the script goes on, builds the inventory,
+  names the failed step on stderr and exits 1.
+- [ ] Given no `jq`, or no CLI, on `PATH`, then exit 3 before any CLI call; given a fake whose sign-in
+  read fails, then exit 4 before any collect call.
+- [ ] Given an unknown option, then exit 2 and no CLI call.
+- [ ] Given `<out>/<source>/` exists and is not empty, then the script refuses before any CLI call.
+- [ ] No run of any test above prints a fake credential the fakes put in their environment (a canary
+  value), and none opens a network connection or needs a credential.
+
+Generation and lint:
+
+- [ ] Given the guide, when the generator runs, then it writes the three scripts in
+  `docs/guide/inventory/` byte for byte as committed; a test fails when a committed script is not what
+  the generator writes now, naming the regenerate command.
+- [ ] Given a guide whose *Collect from ...* setup command no longer has the shape the generator expects,
+  or a jq program that holds the embedding's delimiter, then the generator fails naming the heading or
+  the program.
+- [ ] `make lint` runs shellcheck on the three scripts (they are tracked `.sh` files, so `dev/shellcheck.sh`
+  picks them up) with no finding.
+- [ ] The guide's read-only scan (`TestInventoryGuideCommandsAreReadOnly`) reads the three scripts as it
+  reads the programs the guide ships, with a floor per script, and passes.
+
+Site and release:
+
+- [ ] Given the bundle `make site` writes, then it holds the three scripts, byte for byte the committed
+  ones, and `manifest.json` lists each with its SHA-256.
+- [ ] Given `inventory.html`, then each source's section links to its script for download and for
+  viewing, and the browser smoke test (`test/browser`) finds the links and fetches each file with status
+  200 and `Content-Type: text/plain; charset=utf-8` from its local server.
+- [ ] `ci/sitedeploy` uploads each script with `text/plain; charset=utf-8` and the short cache, and the
+  live check fetches and compares it as it does every manifest file.
+- [ ] Given a release archive, then it holds `docs/guide/inventory/shift2eu-inventory-{aws,gcp,azure}.sh`
+  with mode 0755.
+
+## Milestones
+
+Each milestone ships as one PR, in this order.
+
+1. [ ] **Generator, AWS script, its tests and the ADR.** Move the guide reading out of `ci/sitebuild`'s
+   `guide.go` into a library both use (decision 3); the generator `ci/inventoryscripts` and its `make`
+   target; `docs/guide/inventory/shift2eu-inventory-aws.sh`, committed; the currency test; the fake-CLI
+   test for AWS in `test/e2e` against the existing recorded output; the read-only scan reading the
+   script; `ec2:DescribeRegions` in the guide's policy; the ADR (*Decisions*). Accepted when every
+   AWS-related criterion above passes and `make check` and `make test-e2e` pass.
+2. [ ] **GCP and Azure scripts.** The two scripts and their fake-CLI tests; the Azure guide change of
+   open question 2 if taken. Accepted when every criterion above passes for GCP and Azure.
+3. [ ] **Site, manifest, deploy and release.** The links on `site/inventory.html`, the scripts in the
+   bundle and `manifest.json`, `ci/sitedeploy`'s headers, the browser smoke test, the privacy and verify
+   wording, the release archive check, and the guide's *Before you start* and *How the programs work*
+   naming the scripts as the shorter path. Accepted when the site and release criteria pass, `make
+   test-browser` passes, and the site PR review runbook is done.
+
+## Decisions and open questions
+
+### Decisions (the maintainer's, 2026-12-02)
+
+1. **Shell scripts, not a Go binary.** The visitor can read a script before running it, which keeps the
+   page's promise that every command only lists, describes or queries checkable by the visitor. The
+   trust model is today's: the visitor's own `aws`, `gcloud` or `az`, signed in through the CLI's
+   default chain, and `jq`, so credentials never touch this project's code (CLAUDE.md rule 3). The
+   commands already exist and are tested (the read-only scan, issue #716; the programs' fixtures, issue
+   #178). A Go binary pays off only if it calls the cloud APIs itself, which is the live source adapters
+   (`internal/adapter/source/{aws,azure,gcp}`, a `discover` command): out of scope, **not planned and
+   not filed** (the maintainer: highly unlikely any time soon). A Go binary that shells out to the CLIs
+   is rejected: it has the costs of both (a binary to build, sign and trust; the CLIs and their sign-in
+   still needed) and the gains of neither (the visitor cannot read it, and it calls no API itself).
+2. **The jq program is embedded in each script.** One file to download, verify and run, with no clone
+   and no second download. The generator embeds the program byte for byte as a quoted heredoc
+   (`<<'SHIFT2EU_JQ_PROGRAM'`) written to a file in a `mktemp -d` directory the script removes on exit,
+   and runs `jq -n -f` on it, as the guide does: no quoting of the program's single quotes, no
+   difference from the committed `.jq` file. The generator refuses a program holding the delimiter line.
+3. **The scripts are generated from `docs/guide/inventory.md`'s blocks**, the same blocks
+   `ci/sitebuild/guide.go` reads, so the guide stays the one source of truth and the scripts and the
+   page's commands cannot drift. Within that decision this PRD settles:
+   - **Where the generator lives.** A new CI program, `ci/inventoryscripts` (standard library only, a
+     depguard rule of its own beside `site-builder`), run by `make inventory-scripts`. The guide reading
+     (`sectionCommands`, `splitCommands`, the fence and heading rules) moves from `ci/sitebuild`'s
+     package main to a library both import, `ci/internal/inventoryguide`, so the page and the scripts
+     split the guide the same way. Not inside `ci/sitebuild`: the scripts are needed in the release
+     archive and in the repository, not only in the site's bundle, and `ci/sitebuild` constructs
+     adapters, which a script generator has no reason to reach.
+   - **Committed, with a currency test.** The generated scripts are committed under
+     `docs/guide/inventory/`, beside the jq programs, and a test fails when one is not what the generator
+     writes from the current guide and programs. Committing them lets a visitor read them on GitHub (the
+     page's "View it" can also point there at the release tag), ships them in the release archive with no
+     `.goreleaser.yaml` change (`docs/**/*`), and puts them under `dev/shellcheck.sh`, which lints every
+     tracked `.sh` file. `ci/sitebuild` copies the committed files into the bundle; it does not generate.
+   - **How the guide's blocks become a script.** Each collect command becomes one function, `step_<n>`,
+     with its comment as the step's name, called as `if ! step_<n>; then <record the failure>; fi`. A
+     command whose comment starts `# Optional` runs only with `--with-optional`. The first command of
+     each *Collect from ...* section, which sets the guide's variables (`AWS_REGION` and `out`; `project`
+     and `out`; `subscription` and `out`), is replaced by the script's option handling: the generator
+     holds that command's exact text and fails when the guide's changes, so a new variable cannot slip
+     through unset. The *Build* command is used with its `-f` path and its output path replaced by the
+     embedded program's and `--out`'s; the generator holds its shape the same way.
+4. **Regions, projects and subscriptions.** AWS: `--region` repeatable, `--region all` for every enabled
+   region (`aws ec2 describe-regions`, a read), and without `--region` the CLI's configured region. GCP
+   `--project` and Azure `--subscription`, each defaulting to the CLI's current one.
+5. **Shipped in the release archive too**, beside the jq programs it already ships, and on the site.
+
+### Decisions this PRD makes
+
+6. **The ADR.** Milestone 1 writes it: "Generate per-source inventory scripts from the inventory guide"
+   (the next free number), recording decisions 1 to 3, the fake-CLI read-only test, and why not Go.
+7. **Lint: the existing shellcheck.** `make lint` already runs the pinned shellcheck (`dev/lima.yaml`'s
+   `shellcheckVersion` with its `# renovate:` comment, CI's `lint-shell` job, ADR 0022) on every tracked
+   `.sh` file through `dev/shellcheck.sh`. Committed scripts are checked with no new tool, pin or
+   container; a pinned container would be a second shellcheck to keep in step with the first.
+8. **The read-only test lives in `test/e2e`.** It needs `bash` and `jq` and runs each script whole, as
+   `test/e2e/inventory_guide_test.go` runs the jq programs on the recorded output under
+   `test/e2e/testdata/inventory-guide/`. Those files are what the guide's commands *write* (a per-bucket
+   loop merged into `s3-versioning.json`, `jq -s` over the DNSSEC calls), not each call's answer, so the
+   fakes need per-call responses: milestone 1 adds them under `test/e2e/testdata/inventory-scripts/`,
+   sanitised (rule 2) and derived from the existing recorded output where a file is one call's answer,
+   with the answer the CLI gives after its `--query` or `--format`. The fakes are small scripts the test
+   writes to a temporary `PATH` directory: each records its argv to a log, answers from a table of
+   command path (and the arguments that pick a fixture, such as a bucket or a zone) to response, and
+   fails on any call missing from the table. The allow list is the
+   read-only scan's `cloudCLIs` paths, so one list holds both checks; it mirrors forbidigo's
+   `cloud-read-only` rule and `docs/architecture.md`'s Cloud read-only rule. The static scan in
+   `test/site` also reads the scripts, so a write is caught twice: in the text, and when it runs.
+
+### Open questions
+
+1. **A failed collect step: go on, or stop?** The guide's commands go on when one call fails and the
+   guide asks the reader to read stderr; a script that stops at the first failure would refuse to work
+   in an account with one service disabled in one region (OpenSearch Serverless and MSK answer with an
+   error there). **Recommendation:** go on, build the inventory, list every failed step at the end, and
+   exit 1, so a caller can tell "built, but incomplete" from success. Azure's DNSSEC loop keeps its
+   `|| :`, so its expected `NotFound` is no failure.
+2. **Azure `--subscription` for every call.** The guide passes `--subscriptions "$subscription"` only to
+   the Resource Graph query; the other `az` calls (Service Bus, storage, `vm list-sizes`, DNSSEC) use the
+   CLI's current subscription. With `--subscription` other than the current one the script would mix two
+   subscriptions. **Recommendation:** in milestone 2, add `--subscription "$subscription"` to every `az`
+   call in the guide that takes one (the `az rest` URLs already carry the subscription in the resource
+   ID), so the guide and the script read one subscription; never `az account set`, which changes the
+   visitor's CLI state.
+3. **AWS default region.** The CLI's configured region can come from `AWS_REGION`, `AWS_DEFAULT_REGION`
+   or the profile. **Recommendation:** `${AWS_REGION:-${AWS_DEFAULT_REGION:-$(aws configure get region)}}`,
+   and exit 2 with "no region: pass --region" when all are empty; the script then sets `AWS_REGION` for
+   each region, as the guide does.
+4. **GCP default project.** `gcloud config get-value project` reads the active configuration, which
+   `CLOUDSDK_CORE_PROJECT` overrides. **Recommendation:** use it, print the project it chose, and exit 2
+   when it is empty.
+5. **BSD `xargs -r`.** The guide's `xargs -r` relies on BSD `xargs` accepting `-r` as GNU's no-op for
+   empty input. **Recommendation:** milestone 1 checks it on the maintainer's Mac (the macOS release in
+   use) and, if any supported macOS lacks it, changes the guide's commands to guard the empty case,
+   which also fixes the guide for macOS readers.
+6. **Testing bash 3.2.** CI runs Linux only. **Recommendation:** shellcheck with `shell=bash` and a test
+   that refuses the bash 4 constructs listed under *Behaviour* in the generated scripts; one manual run
+   on macOS `/bin/bash` per milestone, recorded in the PR. A CI job on a macOS runner is a follow-up to
+   propose only if the manual runs ever find a difference.
+7. **"View it": the bundle or GitHub?** The bundle's copy is the one the visitor downloads and the
+   manifest covers; GitHub's at the release tag shows history and highlighting. **Recommendation:** "View
+   it" opens the bundle's file (served as text), and the page's existing line under each source keeps
+   linking the guide on GitHub. One file, one digest.
+8. **Cloud Shells.** AWS CloudShell, Google Cloud Shell and Azure Cloud Shell run bash with the CLI and
+   `jq`. **Recommendation:** the page names them as the easy route, and milestone 3 asks the maintainer
+   to run each script once in its Cloud Shell before the release, as the only real-cloud check (agents
+   never run a cloud CLI).
