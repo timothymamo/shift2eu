@@ -1616,6 +1616,10 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 
 	declared := []workflowCurlLoop{{workflow: "test.yml", job: "build", line: loop, repeat: 2}}
 
+	// deepArithmetic is one shell line of 40 substitutions, each holding an arithmetic, inside the arithmetic the
+	// line opens: balanced, and a line bash 5.3.9 reads and runs (auditor finding 2, issue #835).
+	deepArithmetic := "(( " + strings.Repeat("$( (( ", 40) + "1" + strings.Repeat(" )) )", 40) + " ))"
+
 	tests := []struct {
 		name        string
 		workflow    string
@@ -2315,6 +2319,68 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			workflow:    workflowCurlFixture("10", "30", "time -p for x in a b; do "+curl+"; done"),
 			budgetCheck: true,
 			want:        []string{"do:"},
+		},
+		{
+			// Inside the $( ... ) of this arithmetic, "case" is the argument of grep, no case statement: the )
+			// after grep's word closes the substitution and the )) after it closes the arithmetic, on its line,
+			// as bash 5.3.9 reads it. The loop runs the curl before its done twice and the curl after it once,
+			// 600 s of the step's 15 minutes, so nothing is reported (reviewer finding 1, issues #835, #814). A
+			// scan that takes that case for a case statement counts the substitution's ) as a pattern's, closes
+			// neither the substitution nor the arithmetic, and reports the arithmetic never closed.
+			name:        "case as an argument inside arithmetic is no case statement",
+			workflow:    workflowCurlFixture("30", "15", loop, "(( n = $(grep -c case f) ))", curl, "done", curl),
+			loops:       declared,
+			budgetCheck: true,
+		},
+		{
+			// The # of a ${#arr[@]} length sits after a {, no separator a comment can start at, so it starts no
+			// comment: the )) on the line closes the arithmetic, as bash 5.3.9 reads it, and the loop's two
+			// passes plus the curl after it are 600 s of the step's 15 minutes (auditor finding 1, issues #835,
+			// #814). A scan that reads that # as a comment start cuts the line's code at the ${, carries the
+			// unclosed arithmetic over the lines below, and reports it never closed.
+			name:        "length in arithmetic is closed on its line",
+			workflow:    workflowCurlFixture("30", "15", loop, "(( n = ${#arr[@]} ))", curl, "done", curl),
+			loops:       declared,
+			budgetCheck: true,
+		},
+		{
+			// The arithmetic of the first line, inside the two subshells it opens, holds a ${#arr[@]} length
+			// whose )) closes it on that line; the cat <<EOF below opens a real heredoc, whose body writes a
+			// done that is data and closes no loop. bash 5.3.9 runs this body twice, with no heredoc warning,
+			// so the loop holds the curl before true )) twice and the curl after its done once, 600 s of the
+			// step's 7 minutes (auditor finding 1, issues #835, #814). A scan that cuts the first line's code at
+			// the ${ of the length carries that arithmetic over the <<EOF, where a << is a shift and opens no
+			// heredoc: the done after it closes the loop, and the step's 400 s fit its budget, so nothing is
+			// reported.
+			name: "subshells around an arithmetic length keep the heredoc and the loop",
+			workflow: workflowCurlFixture("30", "7",
+				loop, "( ( (( n = ${#arr[@]} ))", "cat <<EOF", "done", "EOF", curl, "true ))", "done", curl),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
+		},
+		{
+			// A done written as the variable of an arithmetic is no loop's close: inside (( ... )) bash 5.3.9
+			// reads done as a name, and the )) after it ends the line's arithmetic. The loop's two passes over
+			// the curl are 400 s, over the step's 5 minutes (reviewer finding 2, issues #835, #814). A scan that
+			// reads that word as a done closes the loop on the arithmetic's line, counts the curl once, and
+			// reports nothing, 200 s of the step's 300.
+			name:        "loop word inside arithmetic closes no loop",
+			workflow:    workflowCurlFixture("10", "5", loop, "(( done = n << 1 ))", curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// One line of 40 substitutions, each holding an arithmetic, inside the arithmetic the line opens:
+			// balanced, and bash 5.3.9 accepts it and runs the loop's body twice. The loop holds the curl twice,
+			// 400 s of the step's 15 minutes, so nothing is reported (auditor finding 2, issues #835, #814). The
+			// row pins that the walk finishes at all: the lookahead on each (( re-read the rest of the line, four
+			// times over per level, so this line alone took longer than any run may (see deepArithmetic).
+			name:        "deeply nested substitutions inside arithmetic are read in time",
+			workflow:    workflowCurlFixture("30", "15", loop, deepArithmetic, curl, "done"),
+			loops:       declared,
+			budgetCheck: true,
 		},
 	}
 
