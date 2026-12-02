@@ -234,8 +234,10 @@ priced.
   The estimate prices what the target bills and says so in the cell: "(billed at 2 nodes: the
   offering runs exactly 2)", "(billed at 3 nodes: the offering's minimum)", "(billed at 2 nodes: the
   offering's maximum; the resource has 3)" or "(billed at 250 GiB: the offering's minimum)". Among tied
-  offerings, one that runs the resource's node count is preferred; the JSON report carries
-  `billedCount` and `billedStorageGiB`
+  offerings, one that runs the resource's node count is preferred, and when the plan is that tied
+  offering's rather than the best offering's the Plan cell names it: "`Production B3-8` (2 vCPU,
+  8 GiB), on `Databases for Valkey Multi-node`". The version 3 JSON report carries `billedCount`,
+  `billedStorageGiB` and the estimate's `offering`
   ([ADR 0055](../adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)).
 - **Monthly estimate** = plan price × `count` × `hoursPerMonth` / 730, plus storage above what the plan
   includes × the offering's per-GiB price. That storage is per node, × `count`, for compute
