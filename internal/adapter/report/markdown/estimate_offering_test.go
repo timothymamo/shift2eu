@@ -39,8 +39,8 @@ func planCellVerdict(best string, e *estimate.Estimate) assessment.Verdict {
 // on another offering than the verdict's best one (ADR 0055): the cell is the
 // plan's name and size followed by ", on `<offering>`", so the reader is not left
 // with a plan beside an offering that does not sell it. A plan the best offering
-// sells leaves the cell as it was, and an estimate that names no plan says
-// nothing.
+// sells, or an estimate that names no offering at all, leaves the cell as it was,
+// and an estimate that names no plan says nothing.
 func TestPlanCellNamesTheEstimatesOffering(t *testing.T) {
 	t.Parallel()
 
@@ -80,6 +80,21 @@ func TestPlanCellNamesTheEstimatesOffering(t *testing.T) {
 				NodeCount:   catalog.NodeCount{Min: 2, Max: 2},
 			},
 			want: "`CACHE-8` (2 vCPU, 8 GiB), on `Example Cache Multi-node`",
+		},
+		{
+			// A hand-built verdict often leaves the estimate's offering empty,
+			// and an empty offering means the plan is the best offering's: the
+			// cell says nothing rather than name an offering it does not know.
+			name: "an estimate with no offering is taken as on the best offering",
+			best: "Example Cache",
+			e: &estimate.Estimate{
+				Estimated: true,
+				Plan: &estimate.Plan{
+					Name: "CACHE-8", VCPUs: 2, MemoryMilliGiB: 8000,
+					Priced: true, Price: estimate.FromAmount(100000),
+				},
+			},
+			want: "`CACHE-8` (2 vCPU, 8 GiB)",
 		},
 		{
 			// The largest plan is taken from every best candidate, ties

@@ -26,10 +26,11 @@ import (
 // best offering: the two-node tier of the best offering, which sells the plan.
 const tiedOffering = "Example Cache Multi-node"
 
-// offeringAssessment is an assessment with three verdicts whose plans the test
-// can place on the best offering or on a tied one (ADR 0055): an estimated cache
-// priced by plan, a cache no plan is large enough for, and an estimated cache on
-// the best offering, which writes no key.
+// offeringAssessment is an assessment with four verdicts whose plans the test
+// can place on the best offering, on a tied one, or on none (ADR 0055): an
+// estimated cache priced by plan, a cache no plan is large enough for, and two
+// estimated caches whose estimate is on the best offering, one naming it and one
+// leaving it empty, which write no key.
 func offeringAssessment() assessment.Assessment {
 	plan := func() *estimate.Plan {
 		return &estimate.Plan{
@@ -66,7 +67,7 @@ func offeringAssessment() assessment.Assessment {
 		Snapshot:       testutil.PricedSnapshot(),
 		Source:         sourceName,
 		EstimateRegion: testutil.PricedDefaultRegion,
-		Summary:        assessment.Summary{Direct: 3, Total: 3},
+		Summary:        assessment.Summary{Direct: 4, Total: 4},
 		Verdicts: []assessment.Verdict{
 			{
 				Resource:     resource("plan-from-tie"),
@@ -79,6 +80,14 @@ func offeringAssessment() assessment.Assessment {
 				Fit:          mapping.Direct,
 				BestOffering: "Example Cache",
 				Estimate:     sizedPlan("Example Cache"),
+			},
+			{
+				// A hand-built verdict often leaves the estimate's offering empty,
+				// which means the plan is the best offering's: no key either.
+				Resource:     resource("plan-with-no-offering"),
+				Fit:          mapping.Direct,
+				BestOffering: "Example Cache",
+				Estimate:     sizedPlan(""),
 			},
 			{
 				Resource:     resource("largest-from-tie"),
@@ -95,7 +104,7 @@ func offeringAssessment() assessment.Assessment {
 				},
 			},
 		},
-		Total: &estimate.Total{Monthly: estimate.FromAmount(600000), Estimated: 2, Resources: 3},
+		Total: &estimate.Total{Monthly: estimate.FromAmount(600000), Estimated: 3, Resources: 4},
 	}
 }
 
@@ -103,8 +112,9 @@ func offeringAssessment() assessment.Assessment {
 // estimate in schemaVersion 3: the offering the estimate is on, written only when
 // it differs from the verdict's best offering, for an estimated resource and for
 // one whose largest plan no plan is large enough for. A plan the best offering
-// sells writes no key, so a reader of an unchanged document finds what it always
-// did, and version 2, which predates the key, writes none of it.
+// sells, or an estimate that names no offering at all, writes no key, so a
+// reader of an unchanged document finds what it always did, and version 2, which
+// predates the key, writes none of it.
 func TestReportEstimateOffering(t *testing.T) {
 	t.Parallel()
 
@@ -147,11 +157,17 @@ func TestReportEstimateOffering(t *testing.T) {
 
 		document := decodeJSON(t, got)
 
-		keys := objectKeysAt(t, document, extend(resourceIndex(t, document, "plan-from-best"), "estimate")...)
+		for _, id := range []string{"plan-from-best", "plan-with-no-offering"} {
+			t.Run(id, func(t *testing.T) {
+				t.Parallel()
 
-		if slices.Contains(keys, "offering") {
-			t.Errorf("the best offering's estimate keys = %q, want no offering: the key is written only when the "+
-				"estimate is on another offering than the best one", keys)
+				keys := objectKeysAt(t, document, extend(resourceIndex(t, document, id), "estimate")...)
+
+				if slices.Contains(keys, "offering") {
+					t.Errorf("%q estimate keys = %q, want no offering: the key is written only when the "+
+						"estimate is on another offering than the best one", id, keys)
+				}
+			})
 		}
 	})
 
