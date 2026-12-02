@@ -102,8 +102,10 @@ In order, each step printed on stderr in one line before it runs:
    failure at the step's own level ends it, one inside a loop lets the loop go on. A step that succeeds
    but writes to stderr is listed at the end as warned, with exit 0.
 4. **Build.** The guide's *Build the ... inventory* command, with `-f` pointing at the embedded program
-   (decision 2), into the temporary directory, then written to `<out>/<source>.inventory.json` once
-   built, after a second check that the path is no link and no directory.
+   (decision 2), into the temporary directory, then, once built, copied to a staged file in `--out`
+   (`mktemp "<out>/.<source>.inventory.json.XXXXXX"`, `0600`) and renamed into
+   `<out>/<source>.inventory.json` with `mv -f`, after a second check that the path is no link and no
+   directory; the EXIT trap removes a staged file left behind.
 5. **Clean up.** Delete the raw output unless `--keep-raw` (above).
 6. **Summary.** The inventory's path, its resource count and how many are `unclassified` (a `jq` read
    of the file just written), the failed steps if any, and the guide's two review reminders: review the
@@ -227,8 +229,9 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
 - [x] Given a fake that makes the build fail (the embedded program exits non-zero), then exit 5, the
   inventory file is not left half-written, and `<out>/<source>/` is kept, with or without `--keep-raw`.
 - [x] Given an inventory path that is a directory, or a `mktemp -d` that fails, then exit 5, a message
-  naming the inventory or saying where the raw output is, and the raw output kept; a successful run
-  leaves no temporary file in `--out`.
+  naming the inventory or saying where the raw output is, and the raw output kept; neither a successful
+  run, nor a failed write, nor a stopped run leaves a staged inventory (`.<source>.inventory.json.*`)
+  anywhere under `--out`.
 - [x] Given a run stopped during the collect steps (`SIGINT` sent by the test to the script's own pid,
   while a fake CLI blocks), then the directory the run created is removed and every other file under
   `--out`, including a sibling the test planted, is left as it was.

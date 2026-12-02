@@ -276,6 +276,7 @@ raw_created=0
 raw_keep=$keep_raw
 created_regions=
 tmp_dir=
+staged=
 
 # remove_raw removes the raw output this run wrote: <out>/aws/ when the run
 # created it, otherwise only the region directories it created there.
@@ -304,6 +305,9 @@ on_exit() {
   fi
   if [ -n "$tmp_dir" ]; then
     rm -r -- "$tmp_dir"
+  fi
+  if [ -n "$staged" ] && [ -f "$staged" ]; then
+    rm -f -- "$staged"
   fi
   exit "$status"
 }
@@ -422,9 +426,12 @@ then
   build_failed "cannot write the embedded aws.jq to $program"
 fi
 
-# Build into the temporary directory, then write the inventory from there: a
-# failed build leaves an earlier inventory as it was, and the inventory's path
-# is checked again just before the write.
+# Build into the temporary directory, then write the inventory from there
+# through a staged file beside it in --out (0600 under umask 077), renamed into
+# place: a failed build or write leaves an earlier inventory as it was, a
+# rename replaces the inventory's path instead of following it, and the path is
+# checked again just before the rename, since mv would move the staged file
+# into a directory. The EXIT trap removes a staged file left behind.
 say "building $inventory with the embedded aws.jq"
 if ! {{BUILD}}; then
   build_failed "the build failed"
@@ -432,9 +439,20 @@ fi
 if [ -L "$inventory" ] || { [ -e "$inventory" ] && [ ! -f "$inventory" ]; }; then
   build_failed "$inventory exists and is no regular file: move it away"
 fi
-if ! cat -- "$built" > "$inventory"; then
-  build_failed "cannot write $inventory"
+if ! staged=$(mktemp "$out_dir/.aws.inventory.json.XXXXXX"); then
+  staged=
+  build_failed "cannot create a staged file for the inventory in $out_dir"
 fi
+if ! cat -- "$built" > "$staged"; then
+  build_failed "cannot write the staged inventory $staged"
+fi
+if [ -L "$inventory" ] || { [ -e "$inventory" ] && [ ! -f "$inventory" ]; }; then
+  build_failed "$inventory exists and is no regular file: move it away"
+fi
+if ! mv -f -- "$staged" "$inventory"; then
+  build_failed "cannot rename $staged to $inventory"
+fi
+staged=
 
 # Clean up.
 if [ "$keep_raw" = 1 ]; then

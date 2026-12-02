@@ -89,12 +89,16 @@ The generator refuses a program holding the delimiter line.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`
-  that fails exits 5 with the raw output kept and named. The inventory is built into that directory and
-  written to `<out>/<source>.inventory.json` only once built, after a second check that the path is no
-  symbolic link and no directory (a directory exits 5); any failure of the build or of that write exits
-  5, keeps the raw output, and says when an earlier run's inventory is still there, unchanged. The
-  write is no rename into place yet: the fake-CLI test's `PATH` offers no `mv`, and adding it is the
-  follow-up that makes the replace atomic.
+  that fails exits 5 with the raw output kept and named. The inventory is built into that directory and,
+  only once built, copied to a staged file beside it in `--out` (`mktemp
+  "<out>/.<source>.inventory.json.XXXXXX"`, `0600`, the template form bash 3.2's BSD `mktemp` takes),
+  then renamed onto `<out>/<source>.inventory.json` with `mv -f`. The rename stays in one file system,
+  so it is atomic: a reader sees the earlier inventory or the new one, never a half-written file, and a
+  symbolic link planted at the path after the start's check is replaced, not followed. Just before the
+  rename the path is checked again to be no symbolic link and no directory (a directory exits 5, since
+  `mv` would move the staged file into it). Any failure of the build, of `mktemp`, of the copy or of the
+  rename exits 5, keeps the raw output, and says when an earlier run's inventory is still there,
+  unchanged; the EXIT trap removes a staged file still there, so no run, stopped or failed, leaves one.
 - **The help's guide link names `main`, not a tag.** A committed script carries no version (it is
   generated from the guide, not at release), so `--help` and the tool messages link the guide on
   `main`; the release archive's copy is the same file.
