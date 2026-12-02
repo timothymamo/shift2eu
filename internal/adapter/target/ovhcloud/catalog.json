@@ -21,7 +21,8 @@
         { "name": "Production B3-16", "vcpus": 4, "memoryGiB": 16, "storageGiB": 640, "prices": [{ "amount": 406.245, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-32", "vcpus": 8, "memoryGiB": 32, "storageGiB": 1280, "prices": [{ "amount": 812.49, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Analytics for Kafka 3-AZ",
@@ -33,7 +34,8 @@
         { "name": "Production B3-16", "vcpus": 4, "memoryGiB": 16, "storageGiB": 640, "prices": [{ "amount": 426.539, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-32", "vcpus": 8, "memoryGiB": 32, "storageGiB": 1280, "prices": [{ "amount": 853.078, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Analytics for OpenSearch",
@@ -50,7 +52,8 @@
         { "name": "Discovery B3-32", "vcpus": 8, "memoryGiB": 32, "storageGiB": 320, "prices": [{ "amount": 500.853, "currency": "EUR", "regions": [] }] },
         { "name": "Discovery B3-64", "vcpus": 16, "memoryGiB": 64, "storageGiB": 640, "prices": [{ "amount": 1001.633, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.292, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.292, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Analytics for OpenSearch Multi-node",
@@ -68,7 +71,8 @@
         { "name": "Production B3-32", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 525.965, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-64", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 1052.003, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Analytics for OpenSearch Multi-node 3-AZ",
@@ -81,7 +85,8 @@
         { "name": "Production B3-32", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "prices": [{ "amount": 556.917, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-64", "vcpus": 16, "memoryGiB": 64, "storageGiB": 0, "prices": [{ "amount": 1113.907, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.365, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Block Storage",
@@ -395,7 +400,8 @@
         { "name": "Discovery B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2290.886, "currency": "EUR", "regions": [] }] },
         { "name": "Discovery B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 4581.699, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.292, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.292, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed MySQL Multi-node",
@@ -416,7 +422,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2605.224, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5210.521, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 2, "max": 2 }
     },
     {
       "name": "Managed MySQL Multi-node 3-AZ",
@@ -431,7 +438,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2758.524, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5516.975, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 2, "max": 2 }
     },
     {
       "name": "Managed MySQL Multi-node Advanced",
@@ -452,7 +460,8 @@
         { "name": "Advanced B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2807.872, "currency": "EUR", "regions": [] }] },
         { "name": "Advanced B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5615.744, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Managed MySQL Multi-node Advanced 3-AZ",
@@ -467,7 +476,8 @@
         { "name": "Advanced B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2973.071, "currency": "EUR", "regions": [] }] },
         { "name": "Advanced B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5946.069, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Managed PostgreSQL",
@@ -487,7 +497,8 @@
         { "name": "Discovery B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2290.886, "currency": "EUR", "regions": [] }] },
         { "name": "Discovery B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 4581.699, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.292, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.292, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 1, "max": 1 }
     },
     {
       "name": "Managed PostgreSQL Multi-node",
@@ -508,7 +519,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2605.224, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5210.521, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 2, "max": 2 }
     },
     {
       "name": "Managed PostgreSQL Multi-node 3-AZ",
@@ -523,7 +535,8 @@
         { "name": "Production B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2758.524, "currency": "EUR", "regions": [] }] },
         { "name": "Production B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5516.975, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 0.876, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 2, "max": 2 }
     },
     {
       "name": "Managed PostgreSQL Multi-node Advanced",
@@ -544,7 +557,8 @@
         { "name": "Advanced B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2807.872, "currency": "EUR", "regions": [] }] },
         { "name": "Advanced B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5615.744, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Managed PostgreSQL Multi-node Advanced 3-AZ",
@@ -559,7 +573,8 @@
         { "name": "Advanced B3-128", "vcpus": 32, "memoryGiB": 128, "storageGiB": 2560, "prices": [{ "amount": 2973.071, "currency": "EUR", "regions": [] }] },
         { "name": "Advanced B3-256", "vcpus": 64, "memoryGiB": 256, "storageGiB": 5120, "prices": [{ "amount": 5946.069, "currency": "EUR", "regions": [] }] }
       ],
-      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }]
+      "storagePrices": [{ "amount": 1.533, "currency": "EUR", "regions": [] }],
+      "nodeCount": { "min": 3, "max": 3 }
     },
     {
       "name": "Managed Private Registry",

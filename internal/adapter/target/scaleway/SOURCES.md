@@ -209,6 +209,12 @@ records where each fact comes from, so the snapshot can be checked and refreshed
 - **Container Registry priced for issue #557 (ADR 0055).** The *Containers* price page of the December
   2026 check gives "Private images | €0.027/GB/month", which the snapshot now records as the offering's
   storage price in every region (*Container Registry*). Nothing else changed, and `retrievedOn` stays.
+- **X3 ranges and Kafka node counts added for issue #817 (ADR 0055).** From the same saved pages of
+  2026-12-01, nothing fetched: the four X3 Instance ranges, every plan, in *Instances*, *Kubernetes
+  Kapsule* and *Kubernetes Kapsule Dedicated*, priced in `fr-par`, `it-mil` and `nl-ams` (the *Instances*
+  price page's data and the availability CSV; *Instances*); and the node counts of the three Kafka
+  offerings (the create page; each Kafka section). No other plan, price, region or capability changed,
+  and `retrievedOn` stays 2026-12-01, the date these pages were read.
 - **Availability page:** <https://www.scaleway.com/en/product-availability-by-region/>, where every
   offering's regions come from, subject to the API check under *Rules applied*. It has one column per
   region (Paris, Amsterdam, Warsaw, Milan). For a zonal product it gives one mark per zone, and for a
@@ -350,9 +356,15 @@ and their storage per GiB and node (ADR 0047).
   **hourly price × 730**, rounded **half up to 4 fractional digits** (ADR 0024). That is also the basis of
   the monthly figure the pages show beside an hourly one: the *Instances* table's "Approx. per month"
   (`POP2-2C-8G`: 0.0735 × 730 = 53.655, shown "~€53.65") and the storage tables' "Approx. per month"
-  (Object Storage Standard Multi-AZ: €0.000022/GB/hour, shown €0.01606/GB/month). No plan price needed
-  rounding: each hourly price × 730 has at most four fractional digits (`PLAY2-PICO`: 0.01428 × 730 =
-  `10.4244`). The storage prices that did are worked out in their sections. The one exception is
+  (Object Storage Standard Multi-AZ: €0.000022/GB/hour, shown €0.01606/GB/month). Most plan prices
+  needed no rounding: their hourly price × 730 has at most four fractional digits (`PLAY2-PICO`: 0.01428
+  × 730 = `10.4244`). Seven BASIC3-X prices did (issue #817, read 2026-12-01): the embedded data gives
+  them six fractional digits, so × 730 has five, rounded half up (`BASIC3-X2C-4G`: 0.039449 × 730 =
+  28.79777, recorded `28.7978`; three of the seven end exactly on a 5, e.g. `BASIC3-X2C-8G`: 0.059225 ×
+  730 = 43.23425, recorded `43.2343`); *Instances* lists them. The page's server-rendered table shows
+  these hourly prices rounded for display (`BASIC3-X2C-4G`: "€0.03945"), and the data's figure is the
+  one recorded, as for every plan. The storage prices that needed rounding are worked out in their
+  sections. The one exception is
   *Container Registry*'s storage price, published per GiB and month and recorded as given (its section).
 - **Monthly figures not used.** Elastic Metal tables show a monthly price far below hourly × 730
   (`EM-A116X-SSD`: €27.99 / MONTH against €0.077 / HOUR, × 730 = `56.21`). It is the monthly billing
@@ -424,9 +436,12 @@ and their storage per GiB and node (ADR 0047).
   `0.00`, recorded for *Kubernetes Kapsule*. The Dedicated control planes cost Dedicated-4 €0.11, Dedicated-8
   €0.18 and Dedicated-16 €0.35 an hour; *Kubernetes Kapsule Dedicated* records the smallest,
   Dedicated-4, 0.11 × 730 = `80.30` a month, as a lower bound (that offering's section).
-- **Plans chosen.** A fully cited subset of the general-purpose sizes a workload is matched against:
-  Instances and Kubernetes nodes, the current Development range PLAY2 and the general-purpose ranges PRO2
-  and POP2 (Linux); Elastic Metal, eight common servers that have one price in all their zones; the
+- **Plans chosen.** A fully cited subset of the sizes a workload is matched against: Instances and
+  Kubernetes nodes, the current Development range PLAY2 and the general-purpose ranges PRO2 and POP2
+  (Linux), and since issue #817 every plan of the four X3 ranges, `BASIC3-X` and `STANDARD3-X`
+  (*General Purpose* on the price page) and `COMPUTE3-X` and `MEMORY3-X` (*Specialized*), because they
+  are the only Instance ranges sold in Milan (*Instances*); the POP2 Specialized ranges stay out
+  (*Left out on purpose*); Elastic Metal, eight common servers that have one price in all their zones; the
   databases, the PLAY2, PRO2 and POP2 node types (the Cost Optimized and Production Optimized tables),
   and since 2026-12-01 the RDB-DEDICATED3 node types of the Production Optimized table, now sold in
   two of the offerings' regions (*Managed Database for PostgreSQL and MySQL*).
@@ -707,14 +722,15 @@ available* (2026-07-01) and *Support for resizing Kafka cluster storage* (2026-1
   nodes or more) and is not listed on this offering, which is the 1-node Single-AZ cluster; the
   replicated Single-AZ cluster is the variant *Clusters for Apache Kafka 3 nodes* (tier-variant rule,
   issue #704).
-- **Node count:** the offering models the create page's "single‑node option", 1 node. **Known limit:**
-  nothing in the snapshot holds a node count, so a multi-node Kafka resource (a 3-broker MSK cluster,
-  say) that does not list `node-high-availability` still maps `direct` to this offering, priced as its
-  count of nodes at the same per-node price as the 3-node variant. All three Kafka offerings are `direct`
-  for such a resource (it asks for no capability any of them lacks); `mapping.Map` orders equal fits by
-  offering name, so this one comes first, and the estimate's cheapest covering plan ties between this
-  offering and *Clusters for Apache Kafka 3 nodes* (the same plans and prices) and is broken by offering
-  name too, so the price is the same either way.
+- **Node count:** the offering models the create page's "single‑node option", 1 node: stored as
+  `nodeCount` `1` to `1` (issue #817, ADR 0055; the saved create page and quickstart, re-read
+  2026-12-01: "Allowed number of nodes: 1 - 30, in multiples of 3 (except for a single‑node option)",
+  "For testing and development: 1 node is sufficient"). A multi-node Kafka resource (a 3-broker MSK
+  cluster, say) that does not list `node-high-availability` still maps `direct` to this offering, as to
+  all three Kafka offerings (it asks for no capability any of them lacks), but this one cannot run its
+  count, so the estimate prices it on *Clusters for Apache Kafka 3 nodes*, the cheapest that runs it.
+  Until issue #817 nothing held the count, and such a resource was priced here at the same per-node
+  price.
 - No `encryption-at-rest`: the concepts page's *TLS certificate* is a credential that "encrypts data in
   transit", and no saved page or file under `pages/clusters-for-kafka/` mentions encryption at rest
   (target rule). An MSK cluster, which always encrypts at rest, is `partial` on Scaleway.
@@ -775,8 +791,10 @@ and three nodes or more. Pages: the saved copies of
   serving data without downtime or data loss." **Scope: node level only**: a Single-AZ cluster is "in a
   single AZ", so no `zone-high-availability`.
 - **Node count:** **3 to 30 nodes, in multiples of 3** (create page: "Allowed number of nodes: 1 - 30,
-  in multiples of 3 (except for a single‑node option)"). The snapshot format cannot hold the bounds, so
-  an inventory count is priced as given; three nodes is the cluster the create page names.
+  in multiples of 3 (except for a single‑node option)"; "use at least 3 nodes" for replication).
+  Stored as `nodeCount` `3` to `30` (issue #817, ADR 0055; the saved create page re-read 2026-12-01):
+  an inventory count below 3 is billed at 3, one above 30 at 30. The multiples of 3 are not modelled
+  (ADR 0055 has no step rule), so a 4-node count is billed at 4.
 - No `encryption-at-rest`, no `snapshots`, no `ipv6`: as the base offering.
 - Regions `fr-par` only: the base offering's single region (tier-variant regions rule: the price page
   prices the Single-AZ node types there, and the node count is a choice on the same create page).
@@ -794,7 +812,8 @@ and three nodes or more. Pages: the saved copies of
 - **Estimate effect.** A Kafka resource with `node-high-availability` is `direct` on this variant and on
   *Clusters for Apache Kafka Multi-AZ*; the estimate takes the cheaper, this variant, about 10 % below
   Multi-AZ (three `BROKERNODE-SHARED-2C-8G` nodes: €332.88 against €365.73 a month). A count below 3
-  is priced as given, below what a replicated cluster costs.
+  is billed at 3 (`nodeCount`, above): until issue #817 it was priced as given, below what a
+  replicated cluster costs.
 
 ### Clusters for Apache Kafka Multi-AZ
 
@@ -828,8 +847,15 @@ pages.
   page's data is "Multi-AZ price (€/hour)" and whose SKUs are node types of their own
   (`/data/kafka/<type>-maz/fr-par`), so it is read as the price of a Multi-AZ node, not an amount added to
   the Single-AZ price. The plan's price is that hourly price × 730, per node; no price needed rounding.
-  The data gives no Multi-AZ price for the Milan-only third generation. The pages give three nodes as
-  today's Multi-AZ cluster; an estimate takes the resource's count.
+  The data gives no Multi-AZ price for the Milan-only third generation.
+- **Node count:** stored as `nodeCount` `3` to `30` (issue #817, ADR 0055; the saved create page
+  re-read 2026-12-01). **The reading:** the create page's node-count step, "Allowed number of nodes: 1 -
+  30, in multiples of 3 (except for a single‑node option)", follows the choice of configuration and
+  applies to both, Single-AZ and Multi-AZ; Multi-AZ excludes only the single-node option ("A single‑node
+  cluster is not compatible with a multi‑AZ configuration."), so 3 to 30. "Currently, the multi-AZ
+  offers replicate three nodes over two Availability Zones" is read as today's minimum, three nodes,
+  not as a fixed count. An inventory count below 3 is billed at 3, one above 30 at 30; the multiples of
+  3 are not modelled (ADR 0055).
 
 | Plan | vCPU | Memory | Multi-AZ EUR/hour | EUR/month (× 730) |
 |---|---|---|---|---|
@@ -1021,11 +1047,29 @@ Category `compute.vm` (virtual machines; Elastic Metal is `compute.baremetal`). 
   **Every other Instance range was checked against the CSV saved on 2026-12-01**, for a range priced
   where the CSV marks it unavailable: none. PLAY2 (`par1`, `par2`, every Amsterdam and Warsaw zone) and
   PRO2 (every Paris, Amsterdam and Warsaw zone) match their price regions, and both are "Not Available"
-  in Milan. So **Instances price no plan in Milan**: the only ranges the CSV marks available there are
-  BASIC3-X, STANDARD3-X, COMPUTE3-X and MEMORY3-X, which are not recorded (*Left out on purpose*). The
-  offering keeps `it-mil` as a region (those ranges and SDK `api/instance/v1`, above), so an estimate
-  in `it-mil` prices no plan: it names the covering plan it would have used and reports it not
-  estimated (no price in it-mil), as for PLAY2 and PRO2 before.
+  in Milan. The only ranges the CSV marks available there are BASIC3-X, STANDARD3-X, COMPUTE3-X and
+  MEMORY3-X, so from issue #806 until issue #817 *Instances* priced no plan in Milan.
+- **The X3 ranges, added for issue #817** (read 2026-12-01 from the maintainer's saved copies of the
+  *Instances* price page and the availability CSV): every plan of `BASIC3-X` (12 plans) and
+  `STANDARD3-X` (10), which the price page files under *General Purpose*, and of `COMPUTE3-X` (11) and
+  `MEMORY3-X` (9), filed under *Specialized* (Compute and Memory Optimized). **Availability:** the CSV
+  (rows `BASIC3-X`, `STANDARD3-X`, `COMPUTE3-X`, `MEMORY3-X`, identical) marks each range "Available" in
+  `par1`, `par2`, `ams1`, `ams2`, `mil1`, `mil2` and `mil3`, and "Not Available" in `par3`, `ams3` and all
+  three Warsaw zones. **Prices:** the page's embedded data gives every X3 type the status
+  `general_availability`, Linux only (no Windows rows), and one hourly price in exactly seven zones,
+  `fr-par-1`, `fr-par-2`, `it-mil-1`, `it-mil-2`, `it-mil-3`, `nl-ams-1` and `nl-ams-2` (SKU form
+  `/instance/server/basic3_x2c_4g/fr-par-1`): no `fr-par-3` row, so no first-zones question, and no
+  Warsaw zone, so the data and the CSV agree. Each price therefore lists `fr-par`, `it-mil` and
+  `nl-ams`, and an estimate in `pl-waw` finds no X3 price. Memory is given in bytes in the data
+  (`4294967296` for `BASIC3-X2C-4G`) and "GB" on the page, recorded as GiB unconverted (*Prices*,
+  *Units*). The monthly amount is the data's hourly price × 730 (*Prices*, *Hourly to monthly*; seven
+  BASIC3-X amounts rounded half up there); each matches the page's approximate monthly figure
+  (`BASIC3-X2C-4G`: "~€28.79 /MONTH"). So **Instances price plans in Milan again**, the X3 ones only: an
+  estimate in `it-mil` picks the cheapest covering X3 plan (a 2 vCPU 4 GiB server: `BASIC3-X2C-4G`,
+  `28.7978`). In Paris and Amsterdam the X3 plans compete with PLAY2, PRO2 and POP2 and win only where
+  they are cheaper (6 vCPU 12 GiB: `BASIC3-X6C-12G`, `98.988`, against `POP2-6C-24G`'s `160.965`), and
+  they cover sizes the older ranges do not (up to 96 vCPU, `COMPUTE3-X96C-192G`, and 384 GB,
+  `MEMORY3-X48C-384G`).
 - **Storage price:** an Instance's root and data volumes are *Block Storage* volumes, billed separately
   from the Instance. The snapshot records the *Block Storage* price for them (*Storage* price page, the
   "Block Storage 5K" row, €0.000130/GB per hour, × 730 = `0.0949` per GiB a month, read 2026-11-13; see
@@ -1052,6 +1096,48 @@ Category `compute.vm` (virtual machines; Elastic Metal is `compute.baremetal`). 
 | `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | `fr-par`, `nl-ams`, `pl-waw` | 1.77 |
 | `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | `fr-par`, `nl-ams`, `pl-waw` | 2.655 |
 | `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | `fr-par`, `nl-ams`, `pl-waw` | 3.525 |
+| `BASIC3-X2C-4G` | 2 | 4 GB | 0.039449 | `28.7978` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X2C-8G` | 2 | 8 GB | 0.059225 | `43.2343` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X4C-8G` | 4 | 8 GB | 0.079001 | `57.6707` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X4C-16G` | 4 | 16 GB | 0.11845 | `86.4685` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X6C-12G` | 6 | 12 GB | 0.1356 | `98.988` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X6C-24G` | 6 | 24 GB | 0.1553 | `113.369` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X8C-16G` | 8 | 16 GB | 0.177675 | `129.7028` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X8C-32G` | 8 | 32 GB | 0.236797 | `172.8618` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X12C-24G` | 12 | 24 GB | 0.2711 | `197.903` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X12C-48G` | 12 | 48 GB | 0.3104 | `226.592` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X16C-32G` | 16 | 32 GB | 0.355247 | `259.3303` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `BASIC3-X16C-64G` | 16 | 64 GB | 0.473285 | `345.4981` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X2C-8G` | 2 | 8 GB | 0.0809 | `59.057` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X4C-16G` | 4 | 16 GB | 0.1617 | `118.041` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X6C-24G` | 6 | 24 GB | 0.2345 | `171.185` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X8C-32G` | 8 | 32 GB | 0.319 | `232.87` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X12C-48G` | 12 | 48 GB | 0.4626 | `337.698` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X16C-64G` | 16 | 64 GB | 0.649 | `473.77` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X24C-96G` | 24 | 96 GB | 0.9411 | `687.003` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X32C-128G` | 32 | 128 GB | 1.298 | `947.54` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X48C-192G` | 48 | 192 GB | 1.947 | `1421.31` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `STANDARD3-X64C-256G` | 64 | 256 GB | 2.585 | `1887.05` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X2C-4G` | 2 | 4 GB | 0.0585 | `42.705` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X4C-8G` | 4 | 8 GB | 0.117 | `85.41` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X6C-12G` | 6 | 12 GB | 0.1756 | `128.188` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X8C-16G` | 8 | 16 GB | 0.2341 | `170.893` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X12C-24G` | 12 | 24 GB | 0.3511 | `256.303` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X16C-32G` | 16 | 32 GB | 0.4682 | `341.786` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X24C-48G` | 24 | 48 GB | 0.7022 | `512.606` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X32C-64G` | 32 | 64 GB | 0.9363 | `683.499` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X48C-96G` | 48 | 96 GB | 1.397 | `1019.81` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X64C-128G` | 64 | 128 GB | 1.8726 | `1366.998` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `COMPUTE3-X96C-192G` | 96 | 192 GB | 2.794 | `2039.62` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X2C-16G` | 2 | 16 GB | 0.1133 | `82.709` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X4C-32G` | 4 | 32 GB | 0.2266 | `165.418` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X6C-48G` | 6 | 48 GB | 0.3399 | `248.127` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X8C-64G` | 8 | 64 GB | 0.4532 | `330.836` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X12C-96G` | 12 | 96 GB | 0.6798 | `496.254` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X16C-128G` | 16 | 128 GB | 0.9064 | `661.672` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X24C-192G` | 24 | 192 GB | 1.3596 | `992.508` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X32C-256G` | 32 | 256 GB | 1.8128 | `1323.344` | `fr-par`, `it-mil`, `nl-ams` | not offered |
+| `MEMORY3-X48C-384G` | 48 | 384 GB | 2.717 | `1983.41` | `fr-par`, `it-mil`, `nl-ams` | not offered |
 
 ### Kubernetes Kapsule
 
@@ -1090,9 +1176,16 @@ control-plane type is chosen when the cluster is created (FAQ).
   no page read lists them, but the *Instances* price page's data offers a "Kapsule" machine image for every
   PLAY2, PRO2 and POP2 type, in the same zones as the type itself. Prices and regions are those of
   *Instances*: PLAY2, PRO2 and POP2 in Paris, Amsterdam and Warsaw. POP2 lost `it-mil` with
-  *Instances* (issue #806: the availability page marks POP2 unavailable in Milan), so no node is priced
-  in Milan; the offering keeps `it-mil`, where the availability page marks Kapsule available (the
-  cluster, not its node types).
+  *Instances* (issue #806: the availability page marks POP2 unavailable in Milan), so from then until
+  issue #817 no node was priced in Milan; the offering keeps `it-mil`, where the availability page
+  marks Kapsule available (the cluster, not its node types).
+  **The X3 nodes (issue #817, read 2026-12-01):** the same inference holds for the four X3 ranges
+  (*Instances*): the *Instances* price page's data offers every X3 type a `Kapsule Noble` machine image
+  in all seven of its zones, and the saved *Containers* price page embeds the node SKUs
+  `/instance/server/<type>/<zone>` of all 42 X3 types in the same seven zones (`fr-par-1`, `fr-par-2`,
+  `it-mil-1` to `it-mil-3`, `nl-ams-1`, `nl-ams-2`), each at one price equal to the *Instances* price.
+  So every X3 plan is a node here at its *Instances* price, in `fr-par`, `it-mil` and `nl-ams`, and a
+  Milan cluster's nodes are priced again, on X3 plans only.
 - **Storage price:** a Kapsule node's root volume and the cluster's persistent volumes are *Block
   Storage* volumes, billed separately from the node, as for *Instances*. The snapshot records the *Block
   Storage* price, `0.0949` per GiB a month (the "Block Storage 5K" row, €0.000130/GB per hour × 730, read
@@ -1119,6 +1212,48 @@ control-plane type is chosen when the cluster is created (FAQ).
 | `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | `fr-par`, `nl-ams`, `pl-waw` |
 | `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | `fr-par`, `nl-ams`, `pl-waw` |
 | `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | `fr-par`, `nl-ams`, `pl-waw` |
+| `BASIC3-X2C-4G` | 2 | 4 GB | 0.039449 | `28.7978` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X2C-8G` | 2 | 8 GB | 0.059225 | `43.2343` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X4C-8G` | 4 | 8 GB | 0.079001 | `57.6707` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X4C-16G` | 4 | 16 GB | 0.11845 | `86.4685` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X6C-12G` | 6 | 12 GB | 0.1356 | `98.988` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X6C-24G` | 6 | 24 GB | 0.1553 | `113.369` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X8C-16G` | 8 | 16 GB | 0.177675 | `129.7028` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X8C-32G` | 8 | 32 GB | 0.236797 | `172.8618` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X12C-24G` | 12 | 24 GB | 0.2711 | `197.903` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X12C-48G` | 12 | 48 GB | 0.3104 | `226.592` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X16C-32G` | 16 | 32 GB | 0.355247 | `259.3303` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X16C-64G` | 16 | 64 GB | 0.473285 | `345.4981` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X2C-8G` | 2 | 8 GB | 0.0809 | `59.057` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X4C-16G` | 4 | 16 GB | 0.1617 | `118.041` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X6C-24G` | 6 | 24 GB | 0.2345 | `171.185` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X8C-32G` | 8 | 32 GB | 0.319 | `232.87` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X12C-48G` | 12 | 48 GB | 0.4626 | `337.698` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X16C-64G` | 16 | 64 GB | 0.649 | `473.77` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X24C-96G` | 24 | 96 GB | 0.9411 | `687.003` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X32C-128G` | 32 | 128 GB | 1.298 | `947.54` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X48C-192G` | 48 | 192 GB | 1.947 | `1421.31` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X64C-256G` | 64 | 256 GB | 2.585 | `1887.05` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X2C-4G` | 2 | 4 GB | 0.0585 | `42.705` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X4C-8G` | 4 | 8 GB | 0.117 | `85.41` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X6C-12G` | 6 | 12 GB | 0.1756 | `128.188` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X8C-16G` | 8 | 16 GB | 0.2341 | `170.893` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X12C-24G` | 12 | 24 GB | 0.3511 | `256.303` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X16C-32G` | 16 | 32 GB | 0.4682 | `341.786` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X24C-48G` | 24 | 48 GB | 0.7022 | `512.606` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X32C-64G` | 32 | 64 GB | 0.9363 | `683.499` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X48C-96G` | 48 | 96 GB | 1.397 | `1019.81` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X64C-128G` | 64 | 128 GB | 1.8726 | `1366.998` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X96C-192G` | 96 | 192 GB | 2.794 | `2039.62` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X2C-16G` | 2 | 16 GB | 0.1133 | `82.709` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X4C-32G` | 4 | 32 GB | 0.2266 | `165.418` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X6C-48G` | 6 | 48 GB | 0.3399 | `248.127` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X8C-64G` | 8 | 64 GB | 0.4532 | `330.836` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X12C-96G` | 12 | 96 GB | 0.6798 | `496.254` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X16C-128G` | 16 | 128 GB | 0.9064 | `661.672` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X24C-192G` | 24 | 192 GB | 1.3596 | `992.508` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X32C-256G` | 32 | 256 GB | 1.8128 | `1323.344` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X48C-384G` | 48 | 384 GB | 2.717 | `1983.41` | `fr-par`, `it-mil`, `nl-ams` |
 
 ### Kubernetes Kapsule Dedicated
 
@@ -1179,8 +1314,10 @@ Dedicated control plane, Dedicated 4, 8 or 16, which share the same availability
   (`/instance/server/<type>/<zone>`), and every recorded POP2 type in those and in `it-mil-1` too. POP2
   had one price with an empty `regions` list until issue #806: the availability page marks POP2
   unavailable in Milan and governs (*Prices*, *Which region, and zones*; *Instances*), so POP2 too is
-  priced in Paris, Amsterdam and Warsaw only, and no node is priced in Milan; the offering keeps
-  `it-mil` for its Dedicated control plane (above).
+  priced in Paris, Amsterdam and Warsaw only. The offering keeps `it-mil` for its Dedicated control
+  plane (above), and since issue #817 its Milan nodes are priced on the four X3 ranges, as for
+  *Kubernetes Kapsule* (the same `Kapsule Noble` image and *Containers* node SKUs, read 2026-12-01):
+  every X3 plan at its *Instances* price in `fr-par`, `it-mil` and `nl-ams`.
 - **Fixed fee per cluster** (the control plane, ADR 0026; *Containers* price page
   <https://www.scaleway.com/en/pricing/containers/>, read 2026-11-13 and again on 2026-11-19 for
   `it-mil`): Dedicated-4 costs €0.11 an hour per cluster, × 730 = 80.30, recorded as `80.30` with an
@@ -1217,6 +1354,48 @@ Dedicated control plane, Dedicated 4, 8 or 16, which share the same availability
 | `POP2-32C-128G` | 32 | 128 GB | 1.18 | `861.40` | `fr-par`, `nl-ams`, `pl-waw` |
 | `POP2-48C-192G` | 48 | 192 GB | 1.77 | `1292.10` | `fr-par`, `nl-ams`, `pl-waw` |
 | `POP2-64C-256G` | 64 | 256 GB | 2.35 | `1715.50` | `fr-par`, `nl-ams`, `pl-waw` |
+| `BASIC3-X2C-4G` | 2 | 4 GB | 0.039449 | `28.7978` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X2C-8G` | 2 | 8 GB | 0.059225 | `43.2343` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X4C-8G` | 4 | 8 GB | 0.079001 | `57.6707` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X4C-16G` | 4 | 16 GB | 0.11845 | `86.4685` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X6C-12G` | 6 | 12 GB | 0.1356 | `98.988` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X6C-24G` | 6 | 24 GB | 0.1553 | `113.369` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X8C-16G` | 8 | 16 GB | 0.177675 | `129.7028` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X8C-32G` | 8 | 32 GB | 0.236797 | `172.8618` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X12C-24G` | 12 | 24 GB | 0.2711 | `197.903` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X12C-48G` | 12 | 48 GB | 0.3104 | `226.592` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X16C-32G` | 16 | 32 GB | 0.355247 | `259.3303` | `fr-par`, `it-mil`, `nl-ams` |
+| `BASIC3-X16C-64G` | 16 | 64 GB | 0.473285 | `345.4981` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X2C-8G` | 2 | 8 GB | 0.0809 | `59.057` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X4C-16G` | 4 | 16 GB | 0.1617 | `118.041` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X6C-24G` | 6 | 24 GB | 0.2345 | `171.185` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X8C-32G` | 8 | 32 GB | 0.319 | `232.87` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X12C-48G` | 12 | 48 GB | 0.4626 | `337.698` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X16C-64G` | 16 | 64 GB | 0.649 | `473.77` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X24C-96G` | 24 | 96 GB | 0.9411 | `687.003` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X32C-128G` | 32 | 128 GB | 1.298 | `947.54` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X48C-192G` | 48 | 192 GB | 1.947 | `1421.31` | `fr-par`, `it-mil`, `nl-ams` |
+| `STANDARD3-X64C-256G` | 64 | 256 GB | 2.585 | `1887.05` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X2C-4G` | 2 | 4 GB | 0.0585 | `42.705` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X4C-8G` | 4 | 8 GB | 0.117 | `85.41` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X6C-12G` | 6 | 12 GB | 0.1756 | `128.188` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X8C-16G` | 8 | 16 GB | 0.2341 | `170.893` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X12C-24G` | 12 | 24 GB | 0.3511 | `256.303` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X16C-32G` | 16 | 32 GB | 0.4682 | `341.786` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X24C-48G` | 24 | 48 GB | 0.7022 | `512.606` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X32C-64G` | 32 | 64 GB | 0.9363 | `683.499` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X48C-96G` | 48 | 96 GB | 1.397 | `1019.81` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X64C-128G` | 64 | 128 GB | 1.8726 | `1366.998` | `fr-par`, `it-mil`, `nl-ams` |
+| `COMPUTE3-X96C-192G` | 96 | 192 GB | 2.794 | `2039.62` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X2C-16G` | 2 | 16 GB | 0.1133 | `82.709` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X4C-32G` | 4 | 32 GB | 0.2266 | `165.418` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X6C-48G` | 6 | 48 GB | 0.3399 | `248.127` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X8C-64G` | 8 | 64 GB | 0.4532 | `330.836` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X12C-96G` | 12 | 96 GB | 0.6798 | `496.254` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X16C-128G` | 16 | 128 GB | 0.9064 | `661.672` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X24C-192G` | 24 | 192 GB | 1.3596 | `992.508` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X32C-256G` | 32 | 256 GB | 1.8128 | `1323.344` | `fr-par`, `it-mil`, `nl-ams` |
+| `MEMORY3-X48C-384G` | 48 | 384 GB | 2.717 | `1983.41` | `fr-par`, `it-mil`, `nl-ams` |
 
 ### Load Balancer
 
@@ -1927,17 +2106,15 @@ Prices and plans left out (PRD #190 milestone 4, read 2026-11-13):
   *Kubernetes Kapsule Dedicated*, Milan).
 - **The `fr-par-3` zone prices** of PRO2 and POP2 Instances and Kubernetes nodes, about 1.5 times the
   other zones' (*Instances*): zones are not modelled, and a region has one price per plan (*Prices*).
-- **Instance and node ranges not recorded:** BASIC2, BASIC3, STANDARD2 and STANDARD3 (General Purpose;
-  the availability CSV writes them `BASIC2-A`, `STANDARD2-A`, `BASIC3-X` and `STANDARD3-X`; the price
-  page prices them in Paris, Amsterdam and Milan, but the CSV of 2026-12-01 marks only `BASIC3-X` and
-  `STANDARD3-X` of these available in Milan, and `BASIC2-A` and `STANDARD2-A` in `par1`, `par2` and
-  `ams1` only), `COMPUTE3-X` and `MEMORY3-X` (as the CSV writes them, marked available in Paris,
-  Amsterdam and Milan), GP1 and the DEV1 and STARDUST1 Development types (earlier generations with
-  local storage), the Specialized ranges (Memory, Compute and Network Optimized: `POP2-HM`, `POP2-HC`,
-  `POP2-HN`), GPU Instances, and the `-WIN` Windows POP2 rows. The four `-X` ranges are the only
-  Instance ranges the CSV of 2026-12-01 marks available in Milan, so *Instances* and the Kubernetes
-  offerings price no plan there (*Instances*, issue #806). They are priced on the page; the snapshot
-  keeps a smaller, fully cited general-purpose set (*Prices*, *Plans chosen*).
+- **Instance and node ranges not recorded:** BASIC2 and STANDARD2 (General Purpose; the availability
+  CSV writes them `BASIC2-A` and `STANDARD2-A` and marks them available in `par1`, `par2` and `ams1`
+  only), GP1 and the DEV1 and STARDUST1 Development types (earlier generations with local storage),
+  the POP2 Specialized ranges (Memory, Compute and Network Optimized: `POP2-HM`, `POP2-HC`, `POP2-HN`),
+  GPU Instances, and the `-WIN` Windows POP2 rows. They are priced on the page; the snapshot keeps a
+  smaller, fully cited set (*Prices*, *Plans chosen*). The four X3 ranges (`BASIC3-X`, `STANDARD3-X`,
+  `COMPUTE3-X`, `MEMORY3-X`) were in this entry until issue #817: they are the only Instance ranges the
+  CSV of 2026-12-01 marks available in Milan, and are now recorded, every plan, in *Instances* and both
+  Kubernetes offerings.
 - **Elastic Metal servers not recorded:** every server other than the eight under *Elastic Metal*. Some
   have different hourly prices in different zones (`EM-A315X-SSD`: €0.1529 in Paris, €0.153 in Amsterdam
   and Warsaw), others are offered in only one or two regions. Elastic Metal monthly billing, with its
