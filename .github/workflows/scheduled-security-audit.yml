@@ -1331,7 +1331,10 @@ jobs:
     name: Model
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 193,
+    # and with the job's 5 minutes of set-up and post steps they stay within its 198 (test/architecture
+    # holds the sum), so a step's own timeout always fires before the job's (issue #836).
+    timeout-minutes: 198
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
@@ -1556,7 +1559,11 @@ jobs:
       # root-owned, read-only files the session cannot rewrite. The step before the upload re-reads them:
       # a file changed or removed fails its digest, an entry added, removed or retyped fails the list, and
       # a node_modules directory on the action's path or in node's global folders, which no digest covers,
-      # is refused in both steps (issue #813, item 10, ADR 0040). The runner's install directory is under
+      # is refused in both steps (issue #813, item 10, ADR 0040). Node's third global folder,
+      # $PREFIX/lib/node, is refused the same way, under either layout: find searches for it as a command
+      # of its own, whose result the refusal's last clause reads, since a glob in the condition left [ with
+      # too many words once the image held two nodes, a status the if reads as false (issue #836). The
+      # runner's install directory is under
       # /home/runner (its node in externals/ or cached/externals/, by image), so the node search reads
       # /home/runner to the depth of either layout; a manifest that misses the action's code or a node is
       # refused, so a path the image moved fails the step instead of leaving the node unchecked. A search
@@ -1586,7 +1593,10 @@ jobs:
           trap - ERR
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
           rm -f "${RUNNER_TEMP}/actions.list"
-          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+          trap unreadable ERR
+          libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"
+          trap - ERR
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi
@@ -1671,7 +1681,12 @@ jobs:
       # The job's one action, its last step, runs only if its code and the runner's node are the ones the
       # step before the session recorded, its tree lists the same entries, and no node_modules directory is
       # on its path or in node's global folders: a mismatch names runbook step 10 and fails the step
-      # (issue #813, item 10). The root-only PATH keeps the checks on /usr/bin's sha256sum and cmp.
+      # (issue #813, item 10). The root-only PATH keeps the checks on /usr/bin's sha256sum and cmp. The
+      # tree is listed and compared through one pipe, so the step writes no file of its own under
+      # $RUNNER_TEMP, which the model session could have written; under pipefail a tree it cannot read
+      # fails the pipeline and so reaches the same runbook line (issue #836). Node's third global folder
+      # is searched as in the record step, its failure handled on its own line, since this step sets no
+      # ERR trap.
       - name: Verify the upload action's digests
         timeout-minutes: 5
         env:
@@ -1682,13 +1697,12 @@ jobs:
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify"
-          if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list; then
+          if ! find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          rm -f "${RUNNER_TEMP}/actions.list.verify"
-          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+          libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)" || { echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"; exit 1; }
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi

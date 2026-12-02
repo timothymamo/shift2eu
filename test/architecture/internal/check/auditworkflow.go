@@ -69,6 +69,10 @@ type auditStep struct {
 	githubToken bool
 	// envNames, when not nil, are the only names its env: may set.
 	envNames []string
+	// minutes, when not 0, is the step's timeout-minutes, exactly: a step
+	// whose short timeout keeps a stalled command from spending the job's
+	// budget (issue #836).
+	minutes int
 	// runs are the commands its script must hold.
 	runs []auditCommand
 	// refuses are the commands its script must not hold, comments aside.
@@ -730,14 +734,47 @@ var (
 		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list", on a line of its own: every entry of the action's tree with its type, in byte order`)
 	recordTreeInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
 		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
-	noModulesCond   = `if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]`
+	// Node's third global folder, $PREFIX/lib/node, is refused with the
+	// others, under either layout the runner image installs its node in,
+	// through the result of a search each step runs as a command of its own:
+	// a glob in the condition left [ with too many words once the image held
+	// two nodes, a status the if reads as false, so the refusal failed open
+	// (issue #836).
+	noModulesCond   = `if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]`
 	noModulesMsg    = "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
 	recordNoModules = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(noModulesCond), noModulesCond, noModulesMsg)
-	verifyTree      = command(wholeLine(`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify"`),
-		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify", on a line of its own: the action's tree listed again as the record step listed it`)
-	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list`),
-		`if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list`,
+	unreadableMsg   = "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"
+	libNodeSearch   = `libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"`
+	// The record step's searches end the step, when they cannot read a
+	// directory, with the step's own line, never set -e's bare exit: an ERR
+	// trap set only around each search runs unreadable(), which writes to
+	// the step's own output on fd 3, since the digests' group sends fd 1 to
+	// the manifest (issue #813, item 10, issue #836).
+	recordFd3        = command(wholeLine(`exec 3>&1`), `exec 3>&1, on a line of its own: the step's own output on fd 3, where the ERR trap's line goes, since the digests' group sends fd 1 to the manifest`)
+	recordUnreadable = command(`(?m)^`+wholeLines(`unreadable() {`, `echo "`+unreadableMsg+`" >&3`, `}`)+`$`,
+		`unreadable() {, echo "`+unreadableMsg+`" >&3 and }, each on a line of its own: the function the ERR trap runs, so a search the step cannot read ends it with the runbook line`)
+	recordDigestsTrapped = command(`(?m)^`+wholeLines(`trap unreadable ERR`, `{`,
+		`find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum`,
+		`find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum`,
+		`} > "${manifest}"`, `trap - ERR`)+`$`,
+		`trap unreadable ERR, the digests' group and trap - ERR, each on a line of its own: the ERR trap around the digests' searches`)
+	recordTreeTrapped = command(`(?m)^`+wholeLines(`trap unreadable ERR`,
+		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"`,
+		`trap - ERR`)+`$`,
+		`trap unreadable ERR, the tree's listing and trap - ERR, each on a line of its own: the ERR trap around the tree's search`)
+	recordLibNode = command(`(?m)^`+wholeLines(`trap unreadable ERR`, libNodeSearch, `trap - ERR`)+`$`,
+		`trap unreadable ERR, `+libNodeSearch+` and trap - ERR, each on a line of its own: the search for node's third global folder, $PREFIX/lib/node (externals/node*/lib/node), whose result the node_modules refusal reads, inside the ERR trap's pair of its own`)
+	// The verify step lists the tree straight into the root-only PATH's cmp,
+	// in one pipe, so it writes no file under $RUNNER_TEMP, which the session
+	// could have written; under pipefail a tree it cannot read fails the
+	// pipeline and so reaches the branch's runbook line (issue #836).
+	verifyTreeCond     = `if ! find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list`
+	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyTreeCond), verifyTreeCond,
 		"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10")
+	verifyTempFile = command(`\$\{?RUNNER_TEMP\b`,
+		`a path under ${RUNNER_TEMP} (such as actions.list.verify), want the tree listed through one pipe into /usr/bin/cmp -s -: the model session could have written a file there that the step then trusts (issue #836)`)
+	verifyLibNode = command(wholeLine(libNodeSearch+` || { echo "`+unreadableMsg+`"; exit 1; }`),
+		libNodeSearch+` || { echo "`+unreadableMsg+`"; exit 1; }, on a line of its own: the search for node's third global folder, $PREFIX/lib/node (externals/node*/lib/node), whose failure names the runbook step, since the step sets no ERR trap`)
 	verifyNoModules = recordNoModules
 	recordCovered   = failureBranch(
 		`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256`),
@@ -977,6 +1014,9 @@ var auditJobs = []auditJob{
 		permissions:      []string{"actions"},
 		downloadsModules: "Download the Go modules",
 		gitStep:          auditFetchStep,
+		// Its steps' timeouts, with the set-up and post steps, stay within the
+		// job's, as the checks job's do (issue #836).
+		stepsWithinJob: true,
 		steps: []auditStep{
 			// No checkout action (issue #627): /usr/bin/git fetches the commit
 			// the run started on, with no credential. The job's one action is
@@ -1041,9 +1081,16 @@ var auditJobs = []auditJob{
 			},
 			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
 			{
-				name:  "Record the upload action's digests",
-				runs:  []auditCommand{recordActionTree, recordNode, recordInstall, recordTree, recordTreeInstall, recordNoModules, recordCovered},
-				order: []auditCommand{recordActionTree, recordNode, recordInstall, recordTree, recordTreeInstall, recordNoModules, recordCovered},
+				name:    "Record the upload action's digests",
+				minutes: 3,
+				runs: []auditCommand{
+					recordFd3, recordUnreadable, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
+					recordTree, recordTreeTrapped, recordTreeInstall, recordLibNode, recordNoModules, recordCovered,
+				},
+				order: []auditCommand{
+					recordFd3, recordUnreadable, recordDigestsTrapped, recordInstall,
+					recordTreeTrapped, recordTreeInstall, recordLibNode, recordNoModules, recordCovered,
+				},
 			},
 			{
 				name: "Stop Docker and remove the runner user's sudo rule",
@@ -1085,10 +1132,11 @@ var auditJobs = []auditJob{
 			// Directly before the upload, the job's last step (issue #813, item
 			// 10): no guardsChecksums, which wants the download steps' form.
 			{
-				name:  "Verify the upload action's digests",
-				env:   []auditRead{auditRootPath},
-				runs:  []auditCommand{verifyDigests, verifyTree, verifyTreeCompared, verifyNoModules},
-				order: []auditCommand{verifyDigests, verifyTree, verifyTreeCompared, verifyNoModules},
+				name:    "Verify the upload action's digests",
+				env:     []auditRead{auditRootPath},
+				runs:    []auditCommand{verifyDigests, verifyTreeCompared, verifyLibNode, verifyNoModules},
+				refuses: []auditCommand{verifyTempFile},
+				order:   []auditCommand{verifyDigests, verifyTreeCompared, verifyLibNode, verifyNoModules},
 			},
 			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},
 		},
@@ -2473,6 +2521,10 @@ func (a *auditReader) step(s auditParsedStep, path string, want *auditStep, down
 
 	if hasUses {
 		a.action(s, uses, path, want)
+	}
+
+	if want != nil && want.minutes != 0 && minutes != want.minutes {
+		a.r.fail("%s: timeout-minutes is %d, want exactly %d: the step's short timeout keeps a stalled command from spending the job's budget (ADR 0040, issue #836)", path, minutes, want.minutes)
 	}
 
 	if hasRun {

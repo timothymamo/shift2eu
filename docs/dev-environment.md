@@ -3230,19 +3230,26 @@ The model job's errors that point here are titled `Audit model`. What each means
   `/home/runner/work/_actions/actions/upload-artifact` gained, lost or retyped an entry (a file added, a
   directory or a link in a file's place) since the step before the session, and the upload did not run.
   As the line above: a possible escape from the sandbox; keep the log, do not re-run before the cause is
-  known, and rotate per this step if the session could have reached a secret.
+  known, and rotate per this step if the session could have reached a secret. The step lists the tree
+  through one pipe into `cmp`, so a tree it could not list (a directory the session made unreadable)
+  ends on this line too: the log's `find` line above it names the path; treat it the same way.
 - `a node_modules directory is on the upload action's path or in the runner's global folders: see
   runbook step 10`: a `node_modules` directory sits between the action's directory and `/`, or
-  `/home/runner/.node_modules` or `/home/runner/.node_libraries` exists, and node would load code from
+  `/home/runner/.node_modules`, `/home/runner/.node_libraries` or node's `lib/node` folder
+  (`externals/node*/lib/node` under `/home/runner`, issue #836) exists, and node would load code from
   it that no digest covers. From the step before the session (the record step), the runner image ships
   one: nothing ran yet, so nothing to rotate; report it, since the check cannot be kept with that image.
   From the step before the upload (the verify step), the session made it: as the line above.
 - `the upload action's tree could not be read: see runbook step 10`: in the step before the session, a
-  search of the action's tree or of `/home/runner` for the runner's node met a directory it could not
-  read, or `sha256sum` a file it could not read. The runner image changed its permissions under
-  `/home/runner`: the step's log names the path above the line; nothing ran yet, so nothing to rotate.
-  Report it; if the path is no part of the runner's install, narrowing the search is a change to the
-  step and to `check.AuditWorkflow`, through a pull request.
+  search of the action's tree or of `/home/runner` for the runner's node or its `lib/node` folder met
+  a directory it could not read, or `sha256sum` a file it could not read. The runner image changed its
+  permissions under `/home/runner`: the step's log names the path above the line; nothing ran yet, so
+  nothing to rotate. Report it; if the path is no part of the runner's install, narrowing the search is
+  a change to the step and to `check.AuditWorkflow`, through a pull request. In the step before the
+  upload (the verify step), the same line means its search of `/home/runner` for node's `lib/node`
+  folder met a directory it could not read after the session ran: as the code line above, a possible
+  escape from the sandbox; keep the log, do not re-run before the cause is known, and rotate per this
+  step if the session could have reached a secret.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid

@@ -2879,7 +2879,7 @@ holds only while no file command from the model step survives: that is the launc
 - every sandboxed Bash command runs under bubblewrap with `--die-with-parent`, so when the CLI's process
   ends, bwrap's own tree is killed (`PR_SET_PDEATHSIG`); a process of the CLI's built-in read-only class,
   which runs without the wrapper, would have to detach itself, which has not been shown possible;
-- the job's end: the model job's `timeout-minutes` (120) and the hosted runner's end of the job, when, to
+- the job's end: the model job's `timeout-minutes` (120; 198 since issue #836) and the hosted runner's end of the job, when, to
   our understanding of actions/runner, it ends the processes that carry the job's `RUNNER_TRACKING_ID`
   and the ephemeral VM is discarded. Not checked on a real runner, and a process can clear that variable,
   so the VM's discard is the bound relied on.
@@ -2940,13 +2940,27 @@ two model-free steps check the code it runs:
   load code no digest covers (`a node_modules directory is on the upload action's path or in the runner's
   global folders`). A search that cannot read a directory ends the step with `the upload action's tree
   could not be read`, never set -e's bare exit, and the step's `timeout-minutes` is 3, so a stalled
-  search cannot spend the session's budget.
+  search cannot spend the session's budget. *Amended 2026-12-02 (issue #836):* node's global folders
+  are three, and the third, `$PREFIX/lib/node` (`externals/node*/lib/node` under either layout), is
+  refused too: the step runs `libnode="$(find /home/runner -maxdepth 6 -path
+  '*/externals/node*/lib/node' -print -quit)"` as a command of its own, inside its own `trap unreadable
+  ERR` / `trap - ERR` pair, and the refusal's last clause is `[ -n "${libnode}" ]`. Not a glob in a
+  `[ -e ... ]` clause: once the runner image holds two nodes the glob expands to two words, `[` fails
+  with status 2, the `if` reads that as false and neither `set -e` nor the ERR trap catches it there,
+  so the refusal would pass; `find` covers any number of nodes and both layouts.
 - `Verify the upload action's digests`, directly before the upload, under the root-only `PATH`:
   `/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`; any mismatch or missing file fails the
   step with `the upload action's code is not the code the job recorded before the model session: see
   runbook step 10`. It then lists the tree again and compares it with `/srv/audit/actions.list` through
   `/usr/bin/cmp -s` (`the upload action's tree is not the tree the job recorded before the model
-  session`), and refuses a `node_modules` directory as the record step does. What is checked: a file
+  session`), and refuses a `node_modules` directory as the record step does. *Amended 2026-12-02 (issue
+  #836):* the tree is listed straight into `/usr/bin/cmp -s - /srv/audit/actions.list` through one pipe
+  (`if ! find ... | LC_ALL=C sort | /usr/bin/cmp -s - ...`), so the step writes no file of its own
+  under `$RUNNER_TEMP`, which the model session could have written; a tree it cannot read fails the
+  pipeline under `pipefail` and so reaches the same runbook-step-10 line, never `set -e`'s bare exit.
+  Its search for node's third global folder is the record step's, with `|| { echo "::error ...the
+  upload action's tree could not be read: see runbook step 10"; exit 1; }` on its line, since the step
+  sets no ERR trap. What is checked: a file
   changed or removed, by its digest; an entry added, removed or retyped (a directory or a link in a
   file's place), by the sorted entry list; and no `node_modules` on the action's path or in node's
   global folders. What is not: the environment the action's node starts with (below), and anything node
@@ -3274,7 +3288,12 @@ four, `contents`, `pull-requests`, `issues` and `security-events`, until the fir
 last); the publish step alone holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
 **Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 120 (its model step 90, around the preflight's 10-minute and
-the audit's 40-minute deadlines), publish 30; every step has its own `timeout-minutes`.
+the audit's 40-minute deadlines), publish 30; every step has its own `timeout-minutes`. *Amended
+2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
+the job's limit, not a step's, could end a step still within its own and skip every later step, the
+encrypt and the upload included. The model job's limit rises to 198, its steps' 193 plus the 5 minutes of
+set-up and post steps, and `check.AuditWorkflow` holds the model job to the checks job's rule: its steps'
+timeouts, with those 5 minutes, stay within the job's, so a step's own timeout always fires first.
 
 **The Actions cache (residual risk).** Anything in the checks job runs as the runner's user and could read
 the Actions runtime token and save cache entries scoped to `main`, which every other workflow on `main`
