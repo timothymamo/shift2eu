@@ -902,6 +902,59 @@ func TestPiEnvDenyListRefusesTheReviewersWrites(t *testing.T) {
 		`printf -v HO""ME /tmp`,
 		`read HO""ME`,
 		`read -r HO\ME`,
+		// gh 2.106's own built-in aliases, in their plain spellings (the final audit's H1 on issue #815): gh ships a
+		// default alias for each of these, so `new` is `create` for a pull request, an issue, a release, a repository,
+		// a gist and an autolink, `co` is `checkout` (and `pr co` the pull request's), and `extensions`, `ext` and
+		// `extension` are the one group. A list that refuses only the spelled-out verb refuses none of them, and every
+		// one of them writes a branch, the working tree, the repository or the maintainer's pull request.
+		"gh pr new --title x --body y",
+		"gh issue new --title x",
+		"gh release new v9.9.9 --target main",
+		"gh repo new evil --public",
+		"gh gist new f",
+		"gh repo autolink new x y",
+		"gh pr co 5",
+		"gh pr -R o/r co 5",
+		"gh extensions install o/r",
+		"gh extensions remove y",
+		"gh ext uninstall y",
+		"gh extension uninstall y",
+		// gh's `skill` group (the final audit's M1 on issue #815): a skill is code gh installs into the reviewer's own
+		// home and runs on its next gh command, or publishes under the account, so `publish`, `install`, `update` and
+		// the group's `skills` and `add` spellings are writes no review needs.
+		"gh skill publish --tag v9.9.9",
+		"gh skill install o/r",
+		"gh skills add o/r",
+		"gh skill update",
+		// `gh copilot` (the final audit's M2 on issue #815): it starts another agent with its own shell and its own
+		// tools, which this list does not hold - `--allow-all-tools` hands it every one of them - so the whole group is
+		// refused, its `suggest` and `explain` reads included.
+		"gh copilot -- -p x --allow-all-tools",
+		"gh copilot suggest x",
+		// A quoted or escaped subcommand word after a git group verb (the final audit's M3 on issue #815): bash removes
+		// the quotes and the backslash before git reads its words, so `git worktree 'add'`, `git remote "add"`,
+		// `git config 'edit'` and the rest are the writes the rows above refuse, spelled with a word the list's
+		// literal text never sees.
+		"git worktree 'add' -b evil ../p",
+		"git remote 'set-url' origin https://example.com/x",
+		`git remote "add" x y`,
+		"git reflog 'delete' HEAD@{1}",
+		"git refs 'migrate' --ref-format=reftable",
+		"git credential 'approve'",
+		"git commit-graph 'write'",
+		"git multi-pack-index 'write'",
+		"git bundle 'unbundle' f",
+		"git config 'edit'",
+		`git worktree \add x`,
+		// gh's discussion and event subscription groups (the final audit's L1 on issue #815): a discussion is an issue
+		// written on the repository, and a subscription is the account's own notification state, so `create`,
+		// `comment` and `edit` write what a review only reads, and `subscription create` and `delete` write the
+		// account. Their `list` reads stay allowed below.
+		"gh discussion create x",
+		"gh discussion comment 1",
+		"gh discussion edit 1",
+		"gh event subscription create x",
+		"gh event subscription delete x",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
@@ -1145,6 +1198,27 @@ func TestPiEnvDenyListAllowsTheReviewersReads(t *testing.T) {
 		"gh api repos/{owner}/{repo}/pulls/1/comments",
 		"git log @{u}..HEAD",
 		"git diff HEAD@{1}",
+		// The reads of the groups the rows above now refuse (the final audit's H1, M1 and L1 on issue #815): gh's own
+		// lists - the pull requests, the issues, the releases, the gists, the aliases' `extension` group under its two
+		// spellings, the discussions and the skills - each print what a review reports on and write nothing, so the
+		// widened alias and group patterns have to leave them alone. `gh release view v1` and `git worktree list` are
+		// the other two rows of that set and are pinned above, once each.
+		"gh pr list",
+		"gh issue list",
+		"gh release list",
+		"gh gist list",
+		"gh extension list",
+		"gh ext list",
+		"gh discussion list",
+		"gh skill list",
+		// git's reads of the group verbs whose writes the rows above refuse (the final audit's M3 on issue #815): a
+		// worktree's listing, a remote's URL, the reflog's entries and the refs' verification write nothing, and each
+		// is how a review names the branch it reviews, so a pattern that reads a quoted word after the group verb
+		// must not take the plain read with it.
+		"git remote -v",
+		"git remote get-url origin",
+		"git reflog show",
+		"git refs verify",
 	}
 
 	// A row repeated in the table above hides which of the two names a behaviour, and a later removal may drop the
