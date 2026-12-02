@@ -1579,11 +1579,14 @@ linters:
               desc: a composition root's test looks up no OS user, whose home directory is where the environment's variables point
         # The e2e tier builds the binary and runs it as a black box, offline,
         # against the fixtures in test/e2e/testdata. It imports only the
-        # standard library, go-cmp and internal/testutil: no adapter,
-        # application, domain or CLI package and no cloud SDK. The glob covers
-        # _test.go files too; it is the only depguard rule that does outside
-        # internal/app. The allow entry for testutil ends in $ and is longer
-        # than the module-wide deny entry, so it wins for that package only.
+        # standard library, go-cmp, internal/testutil and
+        # test/internal/cloudreadonly, the read-only allow list of the cloud
+        # CLIs' command paths it shares with test/site's scan (PRD #828
+        # decision 8): no adapter, application, domain or CLI package and no
+        # cloud SDK. The glob covers _test.go files too; it is the only
+        # depguard rule that does outside internal/app. The allow entries for
+        # testutil and cloudreadonly end in $ and are longer than the
+        # module-wide deny entry, so each wins for that package only.
         e2e-is-black-box:
           list-mode: strict
           files:
@@ -1592,6 +1595,7 @@ linters:
             - $gostd
             - github.com/google/go-cmp
             - github.com/timothymamo/shift2eu/internal/testutil$
+            - github.com/timothymamo/shift2eu/test/internal/cloudreadonly$
           deny:
             - pkg: github.com/timothymamo/shift2eu/
               desc: the e2e tier runs the built binary as a black box; it imports no adapter, application, domain or CLI package
@@ -1982,7 +1986,6 @@ linters:
             - flag$
             - fmt$
             - io$
-            - io/fs$
             - os$
             - path/filepath$
             - slices$

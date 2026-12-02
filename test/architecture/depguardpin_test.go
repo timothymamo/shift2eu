@@ -1037,6 +1037,7 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"$gostd",
 			"github.com/google/go-cmp",
 			"github.com/timothymamo/shift2eu/internal/testutil$",
+			"github.com/timothymamo/shift2eu/test/internal/cloudreadonly$",
 		},
 		Deny: []string{
 			"github.com/timothymamo/shift2eu/",
@@ -1443,7 +1444,6 @@ var pinnedDepguardRules = []check.DepguardRule{
 			"flag$",
 			"fmt$",
 			"io$",
-			"io/fs$",
 			"os$",
 			"path/filepath$",
 			"slices$",

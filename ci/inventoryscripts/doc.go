@@ -7,6 +7,18 @@
 //
 //	go run ./ci/inventoryscripts [-root <module root, default .>]
 //
+// Each collect command after the section's setup command becomes one or more
+// steps, each a function step_<n> named by the command's comment or by the first
+// file under $out it writes, its top-level statements chained with && and called
+// as `if ! step_<n>; then ...; fi`, so a failed step is reported and the run goes
+// on; a statement that starts with the source's CLI, after a command's first,
+// starts a step of its own. A command whose comment starts `# Optional` runs only
+// with --with-optional. The setup command is held by its exact text and the
+// Build command by its shape, and the generator fails, naming the heading, when
+// either changes, when a command holds shell it cannot split, or, naming the
+// program, when a jq program holds the heredoc's delimiter line. It writes
+// nothing unless every script generates. Milestone 1 writes the AWS script.
+//
 // make inventory-scripts runs it. The scripts are committed, and a test fails
 // when one is not what the generator writes from the current guide and
 // programs. It splits the guide through ci/internal/inventoryguide, the library

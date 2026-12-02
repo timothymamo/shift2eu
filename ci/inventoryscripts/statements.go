@@ -1,0 +1,345 @@
+package main
+
+import (
+	"errors"
+	"slices"
+	"strings"
+)
+
+// This file splits one command of the guide, the text a visitor copies at once,
+// into its top-level shell statements: the units a step chains with && (PRD #828
+// decision 3, ADR 0056). It reads only as much shell as the guide writes: quotes,
+// backslash escapes and continuations, ${...} and $(...), subshells, { } groups,
+// the compound commands (if, while, until, for, case) and comments. A statement
+// ends at a line break outside every quote and every nesting, unless the line
+// goes on with a trailing \, | , && or ||. What it cannot read safely (a here
+// document, a backtick substitution, two statements on one line, a comment at a
+// statement's end) it refuses, so a guide change the generator cannot chain fails
+// the generation instead of shipping a script that runs something else.
+
+// The shell words that open and close a compound command, read in command
+// position only.
+var (
+	compoundOpeners = []string{"if", "while", "until", "for", "case", "select"}
+	compoundClosers = []string{"fi", "done", "esac"}
+	// commandStarters keep the next word in command position.
+	commandStarters = []string{"then", "do", "else", "elif", "!", "time"}
+)
+
+// errUnsupported marks guide text the splitter does not read.
+var errUnsupported = errors.New("unsupported shell")
+
+// statement is one top-level shell statement: its lines, as the guide writes
+// them.
+type statement struct {
+	lines []string
+}
+
+// firstWord returns the statement's first word: the first field of its first
+// line.
+func (s statement) firstWord() string {
+	fields := strings.Fields(s.lines[0])
+	if len(fields) == 0 {
+		return ""
+	}
+
+	return fields[0]
+}
+
+// splitter holds the shell state that carries over from one line of a command to
+// the next.
+type splitter struct {
+	inSingle, inDouble bool
+	// nesting counts the open compound commands, { } groups, subshells and
+	// $(...) substitutions.
+	nesting int
+	// commandPosition is whether the next word starts a command.
+	commandPosition bool
+	word            strings.Builder
+	// wordAtCommand is whether the word being read started in command position.
+	wordAtCommand bool
+}
+
+// splitStatements splits a command's code lines (its leading comment lines
+// already taken off) into its top-level statements.
+func splitStatements(code []string) ([]statement, error) {
+	var (
+		statements []statement
+		current    []string
+		state      = splitter{commandPosition: true}
+	)
+
+	for _, line := range code {
+		comment, err := state.readLine(line)
+		if err != nil {
+			return nil, err
+		}
+
+		current = append(current, line)
+
+		if state.inSingle || state.inDouble || state.nesting > 0 || continues(line) {
+			if comment && !state.inSingle && !state.inDouble && state.nesting == 0 {
+				return nil, errors.Join(errUnsupported, errors.New("a comment ends a line the next one continues"))
+			}
+
+			continue
+		}
+
+		if comment {
+			if hasCode(current) {
+				return nil, errors.Join(errUnsupported, errors.New("a comment inside or after a statement: the guide's comments open a command"))
+			}
+
+			continue
+		}
+
+		if strings.TrimSpace(line) == "" && !hasCode(current) {
+			current = nil
+
+			continue
+		}
+
+		statements = append(statements, statement{lines: current})
+		current = nil
+		state.commandPosition = true
+	}
+
+	if state.inSingle || state.inDouble || state.nesting != 0 || len(current) > 0 && hasCode(current) {
+		return nil, errors.Join(errUnsupported, errors.New("a statement is left open at the command's end"))
+	}
+
+	return statements, nil
+}
+
+// hasCode reports whether any of the lines holds more than a comment or white
+// space.
+func hasCode(lines []string) bool {
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// continues reports whether a line goes on with the next one: it ends with a
+// backslash, a pipe, && or ||.
+func continues(line string) bool {
+	trimmed := strings.TrimRight(line, " \t")
+
+	return strings.HasSuffix(trimmed, "\\") || strings.HasSuffix(trimmed, "|") || strings.HasSuffix(trimmed, "&&")
+}
+
+// readLine reads one line into the splitter's state and reports whether the line
+// ends in a comment read outside every quote.
+func (s *splitter) readLine(line string) (comment bool, err error) {
+	for i := 0; i < len(line) && !comment; i++ {
+		c := line[i]
+
+		switch {
+		case s.inSingle:
+			if c == '\'' {
+				s.inSingle = false
+			}
+		case s.inDouble:
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				s.inDouble = false
+			case '`':
+				return false, errors.Join(errUnsupported, errors.New("a backtick substitution"))
+			case '$':
+				i, err = s.dollar(line, i)
+				if err != nil {
+					return false, err
+				}
+			}
+		default:
+			i, comment, err = s.unquoted(line, i)
+			if err != nil {
+				return false, err
+			}
+		}
+	}
+
+	// A line break ends the word being read and, inside a compound command or a
+	// group, starts a command, unless a backslash continues the line.
+	if !s.inSingle && !s.inDouble {
+		s.endWord()
+
+		if s.nesting > 0 && !strings.HasSuffix(strings.TrimRight(line, " \t"), "\\") {
+			s.commandPosition = true
+		}
+	}
+
+	return comment, nil
+}
+
+// unquoted reads the character at i outside every quote and returns the index
+// of the last character it took, and whether the rest of the line is a comment.
+func (s *splitter) unquoted(line string, i int) (int, bool, error) {
+	c := line[i]
+
+	switch c {
+	case '\\':
+		s.addWord(c)
+
+		return i + 1, false, nil
+	case '\'':
+		s.addWord(c)
+		s.inSingle = true
+	case '"':
+		s.addWord(c)
+		s.inDouble = true
+	case '`':
+		return i, false, errors.Join(errUnsupported, errors.New("a backtick substitution"))
+	case '$':
+		s.addWord(c)
+
+		next, err := s.dollar(line, i)
+
+		return next, false, err
+	case '#':
+		if s.word.Len() == 0 {
+			return i, true, nil
+		}
+
+		s.addWord(c)
+	case ' ', '\t':
+		s.endWord()
+	case ';':
+		s.endWord()
+
+		if s.nesting == 0 {
+			return i, false, errors.Join(errUnsupported, errors.New("two statements on one line"))
+		}
+
+		s.commandPosition = true
+	case '|', '&':
+		s.endWord()
+
+		// The & of a redirection (2>&1, >&2) starts no command.
+		if c == '&' && i > 0 && (line[i-1] == '>' || line[i-1] == '<') {
+			break
+		}
+
+		s.commandPosition = true
+	case '<':
+		s.endWord()
+
+		if strings.HasPrefix(line[i:], "<<") {
+			return i, false, errors.Join(errUnsupported, errors.New("a here document"))
+		}
+	case '>':
+		s.endWord()
+	case '(':
+		s.endWord()
+		s.nesting++
+		s.commandPosition = true
+	case ')':
+		s.endWord()
+		s.nesting--
+
+		if s.nesting < 0 {
+			return i, false, errors.Join(errUnsupported, errors.New("a ) with no ( before it"))
+		}
+
+		s.commandPosition = false
+	default:
+		s.addWord(c)
+	}
+
+	return i, false, nil
+}
+
+// dollar reads a $ at i: ${...} to its closing brace, $(...) as one more level
+// of nesting, anything else as part of the word. It returns the index of the
+// last character it took.
+func (s *splitter) dollar(line string, i int) (int, error) {
+	if i+1 >= len(line) {
+		return i, nil
+	}
+
+	switch line[i+1] {
+	case '{':
+		quoted := false
+
+		for j := i + 2; j < len(line); j++ {
+			switch {
+			case line[j] == '"':
+				quoted = !quoted
+			case line[j] == '}' && !quoted:
+				s.word.WriteString(line[i+1 : j+1])
+
+				return j, nil
+			}
+		}
+
+		return i, errors.Join(errUnsupported, errors.New("a ${ left open at the line's end"))
+	case '(':
+		if s.inDouble {
+			return i, errors.Join(errUnsupported, errors.New("a $( inside double quotes"))
+		}
+
+		s.word.WriteByte('(')
+		s.nesting++
+		s.endWord()
+		s.commandPosition = true
+
+		return i + 1, nil
+	}
+
+	return i, nil
+}
+
+// addWord adds a character to the word being read, noting whether the word
+// started in command position.
+func (s *splitter) addWord(c byte) {
+	if s.word.Len() == 0 {
+		s.wordAtCommand = s.commandPosition
+	}
+
+	s.word.WriteByte(c)
+}
+
+// isAssignment reports whether a word is a variable assignment, name=value: an
+// = with no quote or $ before it.
+func isAssignment(word string) bool {
+	name, _, found := strings.Cut(word, "=")
+
+	return found && name != "" && !strings.ContainsAny(name, "\"'$")
+}
+
+// endWord ends the word being read: a compound command's opening or closing word,
+// or a { } group's brace, in command position changes the nesting.
+func (s *splitter) endWord() {
+	if s.word.Len() == 0 {
+		return
+	}
+
+	word := s.word.String()
+	s.word.Reset()
+
+	if !s.wordAtCommand {
+		return
+	}
+
+	switch {
+	case slices.Contains(compoundOpeners, word), word == "{":
+		s.nesting++
+		s.commandPosition = true
+	case slices.Contains(compoundClosers, word), word == "}":
+		s.nesting--
+		s.commandPosition = false
+	case slices.Contains(commandStarters, word):
+		s.commandPosition = true
+	case isAssignment(word):
+		// An assignment before a command leaves the next word in command
+		// position.
+		s.commandPosition = true
+	default:
+		s.commandPosition = false
+	}
+}
