@@ -741,20 +741,17 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 	started := filepath.Join(dir, "fake-started")
 	release := filepath.Join(dir, "fake-release")
 
-	env := awsScriptEnv(t, bin, dir, options.env)
-	env = append(env,
-		"SHIFT2EU_FAKE_AWS_HOLD_KEY=ec2 describe-volumes",
-		"SHIFT2EU_FAKE_AWS_HOLD_STARTED="+started,
-		"SHIFT2EU_FAKE_AWS_HOLD_RELEASE="+release,
-	)
-
 	writePlantedFile(t, filepath.Join(dir, "inventories", "keep.txt"), "keep me\n")
 
 	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
 
 	cmd := exec.CommandContext(ctx, "bash", awsInventoryScriptPath)
 	cmd.Dir = dir
-	cmd.Env = env
+	cmd.Env = append(awsScriptEnv(t, bin, dir, options.env),
+		"SHIFT2EU_FAKE_AWS_HOLD_KEY=ec2 describe-volumes",
+		"SHIFT2EU_FAKE_AWS_HOLD_STARTED="+started,
+		"SHIFT2EU_FAKE_AWS_HOLD_RELEASE="+release,
+	)
 
 	var stdout, stderr bytes.Buffer
 
@@ -948,7 +945,21 @@ func awsScriptEnv(t *testing.T, bin, dir string, extra map[string]string) []stri
 		t.Fatalf("create the run's HOME: %v", err)
 	}
 
-	env := []string{
+	extras := make([]string, 0, len(extra))
+
+	for name, value := range extra {
+		extras = append(extras, name+"="+value)
+	}
+
+	// A map's order is random; sorting the row's own entries keeps a run's
+	// environment the same from one run to the next.
+	sort.Strings(extras)
+
+	// The literal comes first, not a variable holding it: the lint rule that
+	// every e2e command sets a proven non-nil Env (test/lint,
+	// TestE2ETestsSetExecEnv) follows a composite literal into append, not an
+	// identifier.
+	return append([]string{
 		"PATH=" + bin,
 		"HOME=" + home,
 		"LC_ALL=C",
@@ -961,19 +972,7 @@ func awsScriptEnv(t *testing.T, bin, dir string, extra map[string]string) []stri
 		"AWS_ACCESS_KEY_ID=" + scriptCanarySecret,
 		"AWS_SECRET_ACCESS_KEY=" + scriptCanarySecret,
 		"AWS_SESSION_TOKEN=" + scriptCanarySecret,
-	}
-
-	var extras []string
-
-	for name, value := range extra {
-		extras = append(extras, name+"="+value)
-	}
-
-	// A map's order is random; sorting the row's own entries keeps a run's
-	// environment the same from one run to the next.
-	sort.Strings(extras)
-
-	return append(env, extras...)
+	}, extras...)
 }
 
 // withEnv returns env with the entries added, a nil env read as none.

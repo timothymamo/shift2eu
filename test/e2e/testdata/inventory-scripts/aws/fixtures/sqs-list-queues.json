@@ -1,6 +1,6 @@
 {
   "QueueUrls": [
-    "https://sqs.eu-central-1.amazonaws.com/123456789012/shop-orders",
-    "https://sqs.eu-central-1.amazonaws.com/123456789012/shop-orders-dlq"
+    "https://sqs.eu-central-1.example.com/123456789012/shop-orders",
+    "https://sqs.eu-central-1.example.com/123456789012/shop-orders-dlq"
   ]
 }
