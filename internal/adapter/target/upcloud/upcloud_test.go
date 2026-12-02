@@ -1259,13 +1259,155 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			}
 		})
 	}
+
+	// The database tiers take the same key (issue #817): the base offering is the
+	// single-node tier, the multi-node one runs two to three nodes, and a plan
+	// includes no storage, so the 200 GiB is priced once — at 0.1014 a GiB on the
+	// base tier and at the 2-node 0.2028 on the multi-node one.
+	t.Run("database tiers", func(t *testing.T) {
+		t.Parallel()
+
+		databases := []struct {
+			name            string
+			count           int
+			wantOffering    string
+			wantPlanPrice   catalog.Amount
+			wantMonthly     string
+			wantExact       string
+			wantBilledCount int64
+			wantNodeCount   catalog.NodeCount
+			wantPlanPart    string
+			wantStoragePart string
+		}{
+			{
+				// The 1-node tier is what a one-node cluster can buy: 60.8333 of
+				// plan, not the multi-node tier's cheaper 57.7916 a node that only a
+				// 2-node service can buy.
+				name:            "a one-node PostgreSQL cluster is priced at the 1-node tier",
+				count:           1,
+				wantOffering:    "Managed PostgreSQL",
+				wantPlanPrice:   608_333,
+				wantMonthly:     "81.11",
+				wantExact:       "811133/10000",
+				wantNodeCount:   catalog.NodeCount{Min: 1, Max: 1},
+				wantPlanPart:    "608333/10000",
+				wantStoragePart: "507/25",
+			},
+			{
+				// The 1-node tier cannot run two nodes, so the multi-node tier is
+				// the only candidate, and it bills the two: 2 × 57.7916 = 115.5832,
+				// plus the 200 GiB once at the tier's 2-node 0.2028 = 40.56.
+				name:            "a two-node PostgreSQL cluster is billed the multi-node tier's two nodes",
+				count:           2,
+				wantOffering:    "Managed PostgreSQL Multi-node",
+				wantPlanPrice:   577_916,
+				wantMonthly:     "156.14",
+				wantExact:       "195179/1250",
+				wantNodeCount:   catalog.NodeCount{Min: 2, Max: 3},
+				wantPlanPart:    "144479/1250",
+				wantStoragePart: "1014/25",
+			},
+			{
+				// Neither tier runs four nodes, so the tier that runs the most
+				// nodes wins and bills its maximum of three: 3 × 57.7916 = 173.3748,
+				// plus the same 40.56 of storage.
+				name:            "a four-node PostgreSQL cluster is billed the multi-node tier's maximum of three",
+				count:           4,
+				wantOffering:    "Managed PostgreSQL Multi-node",
+				wantPlanPrice:   577_916,
+				wantMonthly:     "213.93",
+				wantExact:       "534837/2500",
+				wantBilledCount: 3,
+				wantNodeCount:   catalog.NodeCount{Min: 2, Max: 3},
+				wantPlanPart:    "433437/2500",
+				wantStoragePart: "1014/25",
+			},
+		}
+
+		for _, tc := range databases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// A plain PostgreSQL cluster needs no capability, so both tiers are
+				// direct candidates and the node counts decide.
+				r := inventory.Resource{
+					ID:       "db-example",
+					RawType:  "AWS::RDS::DBInstance",
+					Category: taxonomy.DatabasePostgreSQL,
+					Region:   "eu-west-1",
+					Size: &inventory.Size{
+						VCPUs:      number(2),
+						MemoryGiB:  number(8),
+						StorageGiB: number(200),
+						Count:      countOf(tc.count),
+					},
+				}
+
+				inv, err := inventory.New("aws", []inventory.Resource{r})
+				if err != nil {
+					t.Fatalf("inventory.New() returned unexpected error: %v", err)
+				}
+
+				got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+				if !got.Estimated {
+					t.Fatalf("For() Estimated = false, reason %s, want an estimate on a PostgreSQL plan",
+						text.Quote(string(got.Reason)))
+				}
+
+				if got.Offering != tc.wantOffering {
+					t.Errorf("For() Offering = %s, want %s: the tier that runs the resource's count, chosen by its billed price",
+						text.Quote(got.Offering), text.Quote(tc.wantOffering))
+				}
+
+				if got.Plan == nil || got.Plan.Name != "rdb.standard.2CPU-8GB" {
+					t.Fatalf("For() Plan = %v, want %s: the cheapest 8 GiB plan of the chosen tier",
+						got.Plan, text.Quote("rdb.standard.2CPU-8GB"))
+				}
+
+				if want := estimate.FromAmount(tc.wantPlanPrice); !got.Plan.Price.Equal(want) {
+					t.Errorf("For() Plan.Price = %s, want %s a month: the plan's price for one node",
+						got.Plan.Price, want)
+				}
+
+				if got.Monthly.String() != tc.wantMonthly {
+					t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+				}
+
+				if got.Monthly.Exact() != tc.wantExact {
+					t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), tc.wantExact)
+				}
+
+				if got.Breakdown.Plan.Exact() != tc.wantPlanPart {
+					t.Errorf("For() Breakdown.Plan.Exact() = %q, want %q", got.Breakdown.Plan.Exact(), tc.wantPlanPart)
+				}
+
+				if got.Breakdown.Storage.Exact() != tc.wantStoragePart {
+					t.Errorf("For() Breakdown.Storage.Exact() = %q, want %q", got.Breakdown.Storage.Exact(), tc.wantStoragePart)
+				}
+
+				if !got.Breakdown.FixedFee.IsZero() {
+					t.Errorf("For() Breakdown.FixedFee = %s, want 0: the offering charges no fixed monthly fee",
+						got.Breakdown.FixedFee)
+				}
+
+				if got.BilledCount != tc.wantBilledCount {
+					t.Errorf("For() BilledCount = %d, want %d", got.BilledCount, tc.wantBilledCount)
+				}
+
+				if got.NodeCount != tc.wantNodeCount {
+					t.Errorf("For() NodeCount = %+v, want %+v", got.NodeCount, tc.wantNodeCount)
+				}
+			})
+		}
+	})
 }
 
 // TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
-// Valkey tier bills one service at, and the fewest GiB the two File Storage
-// offerings bill for. UpCloud's SOURCES.md cites each figure, and no other
-// offering of the snapshot states either key, so a refresh that adds one is
-// caught here before it changes an estimate.
+// Valkey, MySQL, PostgreSQL and OpenSearch tier bills one service at, and the
+// fewest GiB the two File Storage offerings bill for. UpCloud's SOURCES.md cites
+// each figure, and no other offering of the snapshot states either key, so a
+// refresh that adds one is caught here before it changes an estimate.
 func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 	t.Parallel()
 
@@ -1277,6 +1419,15 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 		valkeyMultiNodeName: {count: catalog.NodeCount{Min: 2, Max: 3}},
 		fileStorageName:     {minimum: 250},
 		fileEncryptedName:   {minimum: 250},
+		// Issue #817: the pricing page's plan tables say "Nodes 1" for the base
+		// database tiers, "Nodes 1 - 3" for the multi-node ones, and "Nodes 3 - 15"
+		// for the OpenSearch Business and Premium tiers (SOURCES.md).
+		"Managed MySQL":                 {count: catalog.NodeCount{Min: 1, Max: 1}},
+		"Managed PostgreSQL":            {count: catalog.NodeCount{Min: 1, Max: 1}},
+		"Managed MySQL Multi-node":      {count: catalog.NodeCount{Min: 2, Max: 3}},
+		"Managed PostgreSQL Multi-node": {count: catalog.NodeCount{Min: 2, Max: 3}},
+		managedOpenSearchName:           {count: catalog.NodeCount{Min: 1, Max: 1}},
+		openSearchMultiNodeName:         {count: catalog.NodeCount{Min: 3, Max: 15}},
 	}
 
 	offerings := catalogOf(t).Offerings()
@@ -1415,24 +1566,20 @@ func TestMinimumStorageEstimateThroughEmbeddedCatalog(t *testing.T) {
 	}
 }
 
-// TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog pins what PRD #571
-// milestone 6's two OpenSearch tiers do to an estimate on the embedded snapshot,
-// the way TestNodeCountEstimateThroughEmbeddedCatalog pins the Valkey node counts
-// for ADR 0055. A search cluster that needs no capability is direct on both tiers,
-// so mapping names *Managed OpenSearch* as the best offering (the tie breaks by
-// name), while estimate.For prices the cheapest covering plan among all the tied
-// candidates. Every Business plan's per-node price is below the Development
-// plan of the same memory -- 3 x 4 GiB is 280 EUR a month against 100 EUR for
-// one node, and 3 x 8 GiB is 400 against 150 -- so the estimate always lands on
-// *Managed OpenSearch Multi-node* and charges the count at that per-node price:
-// a three-node cluster is priced within a few percent of UpCloud's own figure,
-// but a one-node cluster, or one that gives no count, is priced at a 3-node
-// tier's per-node price, 11.1% below its Development plan (135.1852 against
-// 152.0833 at 8 GiB). The snapshot keeps the real UpCloud prices rather than
-// dropping the Business plans the Development ones undercut at one node, as
-// decision D6 chose for Valkey; changing that needs the maintainer's decision on
-// issue #558, and this test pins the under-estimate rather than a fix.
-func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
+// TestOpenSearchTierEstimateThroughEmbeddedCatalog pins what PRD #571 milestone
+// 6's two OpenSearch tiers do to an estimate on the embedded snapshot: *Managed
+// OpenSearch* is the one-node Development tier and *Managed OpenSearch
+// Multi-node* the three-to-fifteen-node Business one (ADR 0055, issue #817), so a
+// search cluster that needs no capability is direct on both tiers, mapping names
+// *Managed OpenSearch* as the best offering (the tie breaks by name), and
+// estimate.For prices each tier at the node count it bills. A cluster of one data
+// node, or one that gives no count, is priced on the Development plan UpCloud
+// sells it on — 152.0833 at 8 GiB — and a three-node cluster on the Business plan
+// the 3-node service's EUR 400 a month gives per node, 3 × 135.1852 = 405.5556.
+// Before the counts, the estimate took the Business tier's cheaper per-node price
+// at any count, pricing a single node 11.1% below its Development plan (135.1852
+// against 152.0833); ADR 0055's billed count is what fixes that.
+func TestOpenSearchTierEstimateThroughEmbeddedCatalog(t *testing.T) {
 	t.Parallel()
 
 	cat := catalogOf(t)
@@ -1440,7 +1587,7 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 
 	// The per-node price of `3x2xCPU-8GB-240GB`: the pricing page's EUR 400 a
 	// month for the whole three-node service / 3 x 730 / 720, rounded once, and
-	// the Development `1x2xCPU-8GB-160GB` plan it undercuts.
+	// the Development `1x2xCPU-8GB-160GB` plan of the 1-node tier.
 	const (
 		multiNodePlan   = "3x2xCPU-8GB-240GB"
 		singleNodePlan  = "1x2xCPU-8GB-160GB"
@@ -1448,45 +1595,69 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 		singleNodePrice = catalog.Amount(1_520_833)
 	)
 
-	// The tie is broken by price, not by plan name: the Development plan, which
-	// the tier matching prefers (*Managed OpenSearch* comes first by name), costs
-	// 152.0833 a node against the Business tier's 135.1852. If a refresh flipped
-	// them, the estimates below would move to the Development plan and this test
-	// would read as a wrong expectation rather than a changed tie.
+	// The Development plan is still the dearer of the two per node: if a refresh
+	// flipped the prices, the estimates below would read as wrong expectations
+	// rather than as a changed snapshot.
 	singleNode := offeringNamed(t, cat, managedOpenSearchName)
 
 	if got, ok := singleNode.PlanPrice(singleNodePlan, region); !ok || got != singleNodePrice {
-		t.Fatalf("offering %s lists plan %s at %s in zone %s, want %s: the dearer of the two tied 8 GiB candidates",
+		t.Fatalf("offering %s lists plan %s at %s in zone %s, want %s: the dearer of the two 8 GiB candidates per node",
 			text.Quote(singleNode.Name), text.Quote(singleNodePlan), got, text.Quote(region), singleNodePrice)
 	}
 
+	multiNode := offeringNamed(t, cat, openSearchMultiNodeName)
+
+	if got, ok := multiNode.PlanPrice(multiNodePlan, region); !ok || got != perNodeAmount {
+		t.Fatalf("offering %s lists plan %s at %s in zone %s, want %s: the 3-node service's per-node price",
+			text.Quote(multiNode.Name), text.Quote(multiNodePlan), got, text.Quote(region), perNodeAmount)
+	}
+
 	tests := []struct {
-		name       string
-		count      *int
-		wantAmount catalog.Amount
+		name            string
+		count           *int
+		wantOffering    string
+		wantPlan        string
+		wantPlanPrice   catalog.Amount
+		wantMonthly     string
+		wantExact       string
+		wantNodeCount   catalog.NodeCount
+		wantBilledCount int64
 	}{
 		{
-			// The under-estimate: one data node priced at the per-node price of
-			// the three-node tier, 11.1% below the Development plan UpCloud
-			// would sell a single-node cluster on.
-			name:       "count 1 takes the multi-node per-node price, not the 1-node plan's 152.0833",
-			count:      countOf(1),
-			wantAmount: perNodeAmount,
+			// One data node is what the Development tier sells, at 152.0833, not
+			// the Business tier's cheaper per-node price a 3-node service buys.
+			name:          "a one-node cluster is priced on the 1-node tier's plan",
+			count:         countOf(1),
+			wantOffering:  managedOpenSearchName,
+			wantPlan:      singleNodePlan,
+			wantPlanPrice: singleNodePrice,
+			wantMonthly:   "152.08",
+			wantExact:     "1520833/10000",
+			wantNodeCount: catalog.NodeCount{Min: 1, Max: 1},
 		},
 		{
 			// ADR 0025's rule: a resource that gives no count is taken as one
-			// node, so it is priced as count 1 is, at the per-node price.
-			name:       "no count is taken as 1 and takes the multi-node per-node price",
-			count:      nil,
-			wantAmount: perNodeAmount,
+			// node, so it is priced as count 1 is.
+			name:          "no count is taken as 1 and priced on the 1-node tier's plan",
+			wantOffering:  managedOpenSearchName,
+			wantPlan:      singleNodePlan,
+			wantPlanPrice: singleNodePrice,
+			wantMonthly:   "152.08",
+			wantExact:     "1520833/10000",
+			wantNodeCount: catalog.NodeCount{Min: 1, Max: 1},
 		},
 		{
-			// ADR 0025's rule: the estimate multiplies the per-node price by the
-			// count, so three nodes cost three times it, which is the Business
-			// plan UpCloud sells them on.
-			name:       "count 3 is three times that per-node price",
-			count:      countOf(3),
-			wantAmount: perNodeAmount * 3,
+			// The 1-node tier cannot run three nodes, so the Business tier is the
+			// only candidate, and it bills the three the resource has: 3 ×
+			// 135.1852 = 405.5556.
+			name:          "a three-node cluster is billed three times the multi-node per-node price",
+			count:         countOf(3),
+			wantOffering:  openSearchMultiNodeName,
+			wantPlan:      multiNodePlan,
+			wantPlanPrice: perNodeAmount,
+			wantMonthly:   "405.56",
+			wantExact:     "1013889/2500",
+			wantNodeCount: catalog.NodeCount{Min: 3, Max: 15},
 		},
 	}
 
@@ -1533,26 +1704,34 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 					text.Quote(string(got.Reason)))
 			}
 
-			if got.Offering != openSearchMultiNodeName {
-				t.Errorf("For() Offering = %s, want %s: it holds the cheapest plan of the tied candidates",
-					text.Quote(got.Offering), text.Quote(openSearchMultiNodeName))
+			if got.Offering != tc.wantOffering {
+				t.Errorf("For() Offering = %s, want %s: the tier that runs the resource's count",
+					text.Quote(got.Offering), text.Quote(tc.wantOffering))
 			}
 
-			if got.Plan == nil || got.Plan.Name != multiNodePlan {
-				t.Fatalf("For() Plan = %v, want %s: the cheapest 8 GiB plan of the tied candidates",
-					got.Plan, text.Quote(multiNodePlan))
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s: the cheapest 8 GiB plan of the chosen tier",
+					got.Plan, text.Quote(tc.wantPlan))
 			}
 
-			if want := estimate.FromAmount(perNodeAmount); !got.Plan.Price.Equal(want) {
-				t.Errorf("For() Plan.Price = %s, want %s a month: the per-node price of the three-node service",
-					got.Plan.Price, want)
+			if want := estimate.FromAmount(tc.wantPlanPrice); !got.Plan.Price.Equal(want) {
+				t.Errorf("For() Plan.Price = %s, want %s a month", got.Plan.Price, want)
 			}
 
-			want := estimate.FromAmount(tc.wantAmount)
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
 
-			if !got.Monthly.Equal(want) {
-				t.Errorf("For() Monthly = %s, want %s: the nodes at the multi-node tier's per-node price, not the 1-node plan's",
-					got.Monthly, want)
+			if got.Monthly.Exact() != tc.wantExact {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), tc.wantExact)
+			}
+
+			if got.BilledCount != tc.wantBilledCount {
+				t.Errorf("For() BilledCount = %d, want %d", got.BilledCount, tc.wantBilledCount)
+			}
+
+			if got.NodeCount != tc.wantNodeCount {
+				t.Errorf("For() NodeCount = %+v, want %+v", got.NodeCount, tc.wantNodeCount)
 			}
 
 			// A resource that gives no count is priced as one node, and the
@@ -1563,7 +1742,7 @@ func TestOpenSearchTierTieUnderEstimateThroughEmbeddedCatalog(t *testing.T) {
 
 			// The plan is the whole estimate: it includes the 80 GiB a node the
 			// resource gives, and neither tier charges a fixed monthly fee.
-			if diff := cmp.Diff(estimate.Breakdown{Plan: want}, got.Breakdown); diff != "" {
+			if diff := cmp.Diff(estimate.Breakdown{Plan: got.Monthly}, got.Breakdown); diff != "" {
 				t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
 			}
 		})

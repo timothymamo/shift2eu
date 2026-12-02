@@ -260,6 +260,281 @@ func TestCatalogPlansAndPrices(t *testing.T) {
 	}
 }
 
+// TestX3InstanceRangesAndPrices pins issue #817 item 1: Scaleway's X3 Instance
+// ranges, the four ranges its product availability CSV of 2026-12-01 marks
+// Available in Milan (par1, par2, ams1, ams2 and mil1 to mil3) and Not Available
+// in Warsaw, so they are the only Instance ranges sold in Milan. The snapshot
+// records every plan of BASIC3-X, STANDARD3-X, COMPUTE3-X and MEMORY3-X, in
+// *Instances* and in both Kubernetes offerings, whose worker nodes are Instances
+// plans at the Instances price (SOURCES.md, *Kubernetes Kapsule*): each plan's
+// vCPUs and GiB, the count of plans in each range, and its monthly amount — the
+// price page's hourly price × 730, read from the embedded data, four decimals
+// kept — in fr-par, it-mil and nl-ams, and in none of them in pl-waw.
+func TestX3InstanceRangesAndPrices(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	// offeringNames are the three offerings that sell an X3 Instance: the virtual
+	// machine itself, and both Kubernetes offerings, whose worker nodes are
+	// Instances plans priced as Instances prices them.
+	offeringNames := []string{"Instances", "Kubernetes Kapsule", "Kubernetes Kapsule Dedicated"}
+
+	// ranges are the four X3 ranges and the number of plans each one holds: the
+	// price page's sub-ranges, BASIC3-X and STANDARD3-X under *General Purpose*,
+	// COMPUTE3-X and MEMORY3-X under *Specialized*.
+	ranges := []struct {
+		prefix string
+		want   int
+	}{
+		{prefix: "BASIC3-X", want: 12},
+		{prefix: "STANDARD3-X", want: 10},
+		{prefix: "COMPUTE3-X", want: 11},
+		{prefix: "MEMORY3-X", want: 9},
+	}
+
+	// plans is the price page's X3 table, every plan of the four ranges: its name,
+	// the vCPUs and GiB of a node and its monthly amount, the data's hourly price
+	// × 730 (four decimals kept). Every X3 plan includes no storage.
+	plans := []struct {
+		plan      string
+		vcpus     int64
+		memoryGiB int64
+		amount    catalog.Amount
+	}{
+		{plan: "BASIC3-X2C-4G", vcpus: 2, memoryGiB: 4, amount: 287_978},
+		{plan: "BASIC3-X2C-8G", vcpus: 2, memoryGiB: 8, amount: 432_343},
+		{plan: "BASIC3-X4C-8G", vcpus: 4, memoryGiB: 8, amount: 576_707},
+		{plan: "BASIC3-X4C-16G", vcpus: 4, memoryGiB: 16, amount: 864_685},
+		{plan: "BASIC3-X6C-12G", vcpus: 6, memoryGiB: 12, amount: 989_880},
+		{plan: "BASIC3-X6C-24G", vcpus: 6, memoryGiB: 24, amount: 1_133_690},
+		{plan: "BASIC3-X8C-16G", vcpus: 8, memoryGiB: 16, amount: 1_297_028},
+		{plan: "BASIC3-X8C-32G", vcpus: 8, memoryGiB: 32, amount: 1_728_618},
+		{plan: "BASIC3-X12C-24G", vcpus: 12, memoryGiB: 24, amount: 1_979_030},
+		{plan: "BASIC3-X12C-48G", vcpus: 12, memoryGiB: 48, amount: 2_265_920},
+		{plan: "BASIC3-X16C-32G", vcpus: 16, memoryGiB: 32, amount: 2_593_303},
+		{plan: "BASIC3-X16C-64G", vcpus: 16, memoryGiB: 64, amount: 3_454_981},
+		{plan: "STANDARD3-X2C-8G", vcpus: 2, memoryGiB: 8, amount: 590_570},
+		{plan: "STANDARD3-X4C-16G", vcpus: 4, memoryGiB: 16, amount: 1_180_410},
+		{plan: "STANDARD3-X6C-24G", vcpus: 6, memoryGiB: 24, amount: 1_711_850},
+		{plan: "STANDARD3-X8C-32G", vcpus: 8, memoryGiB: 32, amount: 2_328_700},
+		{plan: "STANDARD3-X12C-48G", vcpus: 12, memoryGiB: 48, amount: 3_376_980},
+		{plan: "STANDARD3-X16C-64G", vcpus: 16, memoryGiB: 64, amount: 4_737_700},
+		{plan: "STANDARD3-X24C-96G", vcpus: 24, memoryGiB: 96, amount: 6_870_030},
+		{plan: "STANDARD3-X32C-128G", vcpus: 32, memoryGiB: 128, amount: 9_475_400},
+		{plan: "STANDARD3-X48C-192G", vcpus: 48, memoryGiB: 192, amount: 14_213_100},
+		{plan: "STANDARD3-X64C-256G", vcpus: 64, memoryGiB: 256, amount: 18_870_500},
+		{plan: "COMPUTE3-X2C-4G", vcpus: 2, memoryGiB: 4, amount: 427_050},
+		{plan: "COMPUTE3-X4C-8G", vcpus: 4, memoryGiB: 8, amount: 854_100},
+		{plan: "COMPUTE3-X6C-12G", vcpus: 6, memoryGiB: 12, amount: 1_281_880},
+		{plan: "COMPUTE3-X8C-16G", vcpus: 8, memoryGiB: 16, amount: 1_708_930},
+		{plan: "COMPUTE3-X12C-24G", vcpus: 12, memoryGiB: 24, amount: 2_563_030},
+		{plan: "COMPUTE3-X16C-32G", vcpus: 16, memoryGiB: 32, amount: 3_417_860},
+		{plan: "COMPUTE3-X24C-48G", vcpus: 24, memoryGiB: 48, amount: 5_126_060},
+		{plan: "COMPUTE3-X32C-64G", vcpus: 32, memoryGiB: 64, amount: 6_834_990},
+		{plan: "COMPUTE3-X48C-96G", vcpus: 48, memoryGiB: 96, amount: 10_198_100},
+		{plan: "COMPUTE3-X64C-128G", vcpus: 64, memoryGiB: 128, amount: 13_669_980},
+		{plan: "COMPUTE3-X96C-192G", vcpus: 96, memoryGiB: 192, amount: 20_396_200},
+		{plan: "MEMORY3-X2C-16G", vcpus: 2, memoryGiB: 16, amount: 827_090},
+		{plan: "MEMORY3-X4C-32G", vcpus: 4, memoryGiB: 32, amount: 1_654_180},
+		{plan: "MEMORY3-X6C-48G", vcpus: 6, memoryGiB: 48, amount: 2_481_270},
+		{plan: "MEMORY3-X8C-64G", vcpus: 8, memoryGiB: 64, amount: 3_308_360},
+		{plan: "MEMORY3-X12C-96G", vcpus: 12, memoryGiB: 96, amount: 4_962_540},
+		{plan: "MEMORY3-X16C-128G", vcpus: 16, memoryGiB: 128, amount: 6_616_720},
+		{plan: "MEMORY3-X24C-192G", vcpus: 24, memoryGiB: 192, amount: 9_925_080},
+		{plan: "MEMORY3-X32C-256G", vcpus: 32, memoryGiB: 256, amount: 13_233_440},
+		{plan: "MEMORY3-X48C-384G", vcpus: 48, memoryGiB: 384, amount: 19_834_100},
+	}
+
+	t.Run("plans and prices", func(t *testing.T) {
+		t.Parallel()
+
+		for _, name := range offeringNames {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				o := offeringNamed(t, cat, name)
+
+				for _, tc := range plans {
+					t.Run(tc.plan, func(t *testing.T) {
+						t.Parallel()
+
+						p := planNamed(t, o, tc.plan)
+
+						if p.VCPUs != tc.vcpus {
+							t.Errorf("offering %s plan %s vCPUs = %d, want %d: the price page's vCPU column",
+								text.Quote(o.Name), text.Quote(p.Name), p.VCPUs, tc.vcpus)
+						}
+
+						if want := tc.memoryGiB * 1_000; p.MemoryMilliGiB != want {
+							t.Errorf("offering %s plan %s memory = %d thousandths of a GiB, want %d: the price page's memory column",
+								text.Quote(o.Name), text.Quote(p.Name), p.MemoryMilliGiB, want)
+						}
+
+						if p.IncludedStorageGiB != 0 {
+							t.Errorf("offering %s plan %s included storage = %d GiB, want 0: an Instance is sold without a local disk",
+								text.Quote(o.Name), text.Quote(p.Name), p.IncludedStorageGiB)
+						}
+
+						// The price data and the availability CSV agree: the range is sold
+						// in Paris, Amsterdam and Milan, and not in Warsaw.
+						want := map[string]string{
+							"fr-par": tc.amount.String(),
+							"it-mil": tc.amount.String(),
+							"nl-ams": tc.amount.String(),
+							"pl-waw": unpricedPlan,
+						}
+
+						if diff := cmp.Diff(want, pricedRegions(o, tc.plan)); diff != "" {
+							t.Errorf("offering %s plan %s by region (-want +got):\n%s",
+								text.Quote(o.Name), text.Quote(p.Name), diff)
+						}
+					})
+				}
+			})
+		}
+	})
+
+	// The plans subtest walks the plans the table names, so a range that lost a
+	// plan would go unnoticed: pin each range's count in each offering.
+	t.Run("counts per range", func(t *testing.T) {
+		t.Parallel()
+
+		for _, name := range offeringNames {
+			o := offeringNamed(t, cat, name)
+
+			for _, r := range ranges {
+				got := 0
+
+				for _, plan := range planNames(o) {
+					if strings.HasPrefix(plan, r.prefix) {
+						got++
+					}
+				}
+
+				if got != r.want {
+					t.Errorf("offering %s lists %d plans of the %s range, want %d: the price page's X3 table",
+						text.Quote(o.Name), got, text.Quote(r.prefix), r.want)
+				}
+			}
+		}
+	})
+}
+
+// TestX3InstanceEstimateThroughEmbeddedCatalog pins issue #817 item 1 where it
+// moves an estimate: the X3 ranges are the only Instance ranges Scaleway sells in
+// Milan, so an Instance there is now priced instead of not estimated, and a size
+// between the old ranges' plans — 6 vCPU and 12 GiB, which none of PLAY2, PRO2 or
+// POP2 sells exactly — is now covered by a cheaper BASIC3-X plan in Paris too.
+// The domain rule and the snapshot data are pinned apart, in
+// internal/domain/estimate and TestX3InstanceRangesAndPrices; this joins the two
+// through the real embedded catalog, mapped and estimated the way an assessment
+// does it.
+func TestX3InstanceEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	tests := []struct {
+		name          string
+		region        string
+		vcpus         float64
+		memoryGiB     float64
+		wantPlan      string
+		wantPlanPrice catalog.Amount
+		wantMonthly   string
+		wantExact     string
+	}{
+		{
+			// The only Instances plans priced in Milan are the X3 ones, and the
+			// 2 vCPU 4 GiB one is the cheapest that covers the size: 28.7978 a
+			// month (0.039449 an hour × 730).
+			name:          "a 2 vCPU 4 GiB instance in Milan is priced on BASIC3-X2C-4G",
+			region:        "it-mil",
+			vcpus:         2,
+			memoryGiB:     4,
+			wantPlan:      "BASIC3-X2C-4G",
+			wantPlanPrice: 287_978,
+			wantMonthly:   "28.80",
+			wantExact:     "143989/5000",
+		},
+		{
+			// 6 vCPU and 12 GiB is between the old ranges' plans: POP2-6C-24G
+			// (160.965) covers it with twice the memory, and BASIC3-X6C-12G does
+			// exactly at 98.988.
+			name:          "a 6 vCPU 12 GiB instance in Paris is priced on BASIC3-X6C-12G",
+			vcpus:         6,
+			memoryGiB:     12,
+			wantPlan:      "BASIC3-X6C-12G",
+			wantPlanPrice: 989_880,
+			wantMonthly:   "98.99",
+			wantExact:     "24747/250",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			region := tc.region
+			if region == "" {
+				region = cat.Snapshot().DefaultRegion
+			}
+
+			r := inventory.Resource{
+				ID:       "vm-example",
+				RawType:  "AWS::EC2::Instance",
+				Category: taxonomy.ComputeVM,
+				Region:   "eu-west-1",
+				Size: &inventory.Size{
+					VCPUs:     number(tc.vcpus),
+					MemoryGiB: number(tc.memoryGiB),
+				},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate on an Instances plan",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != "Instances" {
+				t.Errorf("For() Offering = %s, want %s", text.Quote(got.Offering), text.Quote("Instances"))
+			}
+
+			if got.Plan == nil || got.Plan.Name != tc.wantPlan {
+				t.Fatalf("For() Plan = %v, want %s: the cheapest plan that covers the size in that region",
+					got.Plan, text.Quote(tc.wantPlan))
+			}
+
+			if want := estimate.FromAmount(tc.wantPlanPrice); !got.Plan.Price.Equal(want) {
+				t.Errorf("For() Plan.Price = %s, want %s a month: the price page's hourly price × 730",
+					got.Plan.Price, want)
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if got.Monthly.Exact() != tc.wantExact {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), tc.wantExact)
+			}
+
+			// The plan is the whole estimate: the resource gives no storage size and
+			// an Instance charges no fixed fee.
+			if diff := cmp.Diff(estimate.Breakdown{Plan: got.Monthly}, got.Breakdown); diff != "" {
+				t.Errorf("For() Breakdown mismatch, want the plan alone (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestCatalogFixedFees pins the fixed monthly fee per Kubernetes cluster the
 // snapshot records (ADR 0026). Scaleway's mutualized Kapsule control plane is free:
 // the offering stands for it and carries a fee of 0.00 in every region, which is a
@@ -1068,6 +1343,19 @@ func TestKapsuleDedicatedInMilan(t *testing.T) {
 				"it-mil": unpricedPlan,
 				"nl-ams": "40.953",
 				"pl-waw": "40.953",
+			},
+		},
+		{
+			// The X3 ranges are the only Instance ranges the availability page
+			// marks Available in Milan, so an X3 worker node is the one a Milan
+			// cluster can be priced on (issue #817).
+			name: "an X3 worker node is priced in Milan",
+			plan: "BASIC3-X2C-4G",
+			want: map[string]string{
+				"fr-par": "28.7978",
+				"it-mil": "28.7978",
+				"nl-ams": "28.7978",
+				"pl-waw": unpricedPlan,
 			},
 		},
 	}
@@ -2770,9 +3058,9 @@ func TestCatalogHonoursCancelledContext(t *testing.T) {
 }
 
 // TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
-// Redis and MongoDB tier bills one service at. Scaleway's SOURCES.md cites each
-// figure, and no other offering of the snapshot states either key (it records no
-// minimum billed size at all), so a refresh that adds one is caught here before
+// Redis, MongoDB and Kafka tier bills one service at. Scaleway's SOURCES.md cites
+// each figure, and no other offering of the snapshot states either key (it records
+// no minimum billed size at all), so a refresh that adds one is caught here before
 // it changes an estimate.
 func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 	t.Parallel()
@@ -2782,6 +3070,13 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 		"Managed Database for Redis Cluster": {Min: 3, Max: 6},
 		"Managed MongoDB":                    {Min: 1, Max: 1},
 		"Managed MongoDB Replica Set":        {Min: 3, Max: 3},
+		// Issue #817: the create page's "Allowed number of nodes: 1 - 30, in
+		// multiples of 3 (except for a single-node option)", with the base
+		// offering the single-node option and the two replicated ones at 3 or
+		// more (SOURCES.md).
+		"Clusters for Apache Kafka":          {Min: 1, Max: 1},
+		"Clusters for Apache Kafka 3 nodes":  {Min: 3, Max: 30},
+		"Clusters for Apache Kafka Multi-AZ": {Min: 3, Max: 30},
 	}
 
 	offerings := catalogOf(t).Offerings()
@@ -2793,7 +3088,7 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 
 		if !counted {
 			if o.NodeCount != (catalog.NodeCount{}) {
-				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other Scaleway offering, and its counts beyond these are a follow-up issue",
+				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other Scaleway offering",
 					text.Quote(o.Name), o.NodeCount)
 			}
 		} else {
@@ -2822,10 +3117,12 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 // snapshot the adapter embeds, and answers issue #558's tie: the Standalone Redis
 // and Managed MongoDB tiers bill one node, the Cluster and Replica Set tiers three
 // to six and three, so a cache without sharding or a 1-instance MongoDB cluster
-// can no longer be priced at a multi-node tier's per-node average. The domain rule
-// and the snapshot data are pinned apart, in internal/domain/estimate and
-// TestCatalogNodeCountsAndMinimumStorage; this joins the two through the real
-// embedded catalog, mapped and estimated the way an assessment does it.
+// can no longer be priced at a multi-node tier's per-node average. Issue #817's
+// Kafka counts do the same for a cluster of two brokers, which the replicated
+// tiers bill as three. The domain rule and the snapshot data are pinned apart, in
+// internal/domain/estimate and TestCatalogNodeCountsAndMinimumStorage; this joins
+// the two through the real embedded catalog, mapped and estimated the way an
+// assessment does it.
 func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 	t.Parallel()
 
@@ -2913,6 +3210,44 @@ func TestNodeCountEstimateThroughEmbeddedCatalog(t *testing.T) {
 			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 3},
 			wantPlanPart:    "2636031/10000",
 			wantStoragePart: "993/100",
+		},
+		{
+			// Both replicated tiers run three nodes or more, so a two-broker
+			// cluster that keeps serving through the loss of a node is billed the
+			// 3-node Single-AZ variant's minimum: 3 × 110.96 = 332.88 (issue #817),
+			// not the 2 × 110.96 a count the offering cannot run would give.
+			name:            "a two-broker Kafka cluster with node-high-availability is billed three nodes",
+			category:        taxonomy.MessagingKafka,
+			capabilities:    []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			vcpus:           2,
+			memoryGiB:       8,
+			count:           countOf(2),
+			wantOffering:    "Clusters for Apache Kafka 3 nodes",
+			wantPlan:        "BROKERNODE-SHARED-2C-8G",
+			wantMonthly:     "332.88",
+			wantExact:       "8322/25",
+			wantBilledCount: 3,
+			wantNodeCount:   catalog.NodeCount{Min: 3, Max: 30},
+			wantPlanPart:    "8322/25",
+			wantStoragePart: "0",
+		},
+		{
+			// The single-node offering cannot run three brokers, so the 3-node
+			// Single-AZ variant is the cheapest that runs them all: 3 × 110.96, a
+			// count the offering bills as it is.
+			name:          "a three-broker Kafka cluster is priced on the 3-node variant",
+			category:      taxonomy.MessagingKafka,
+			vcpus:         2,
+			memoryGiB:     8,
+			count:         countOf(3),
+			wantOffering:  "Clusters for Apache Kafka 3 nodes",
+			wantPlan:      "BROKERNODE-SHARED-2C-8G",
+			wantMonthly:   "332.88",
+			wantExact:     "8322/25",
+			wantNodeCount: catalog.NodeCount{Min: 3, Max: 30},
+			wantPlanPart:  "8322/25",
+			// The resource gives no storage size, so there is no storage part.
+			wantStoragePart: "0",
 		},
 	}
 
