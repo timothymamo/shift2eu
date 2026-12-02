@@ -1186,17 +1186,23 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
     the list refuses an alias and an included file, not every setting that names a program. So does
     `XDG_DATA_HOME=`: gh runs its extensions from `$XDG_DATA_HOME/gh/extensions`, so a directory the reviewer
     filled and named there is a program the reviewer wrote, run by its next gh command (the third round leaves
-    it allowed);
-  - spellings built at run time: `eval`, `bash -c` with joined strings, `a=it; g${a} push` (still allowed
-    after the third round: the expansion follows a lone `g`, which is no git word, and the command-position
-    pattern refuses only a word that is an expansion or starts with one), `printf … | sh`. The pieces are words
-    no pattern can join, and the joins are endless;
+    it allowed). The variables that name a program to run are the same case: `GIT_PAGER`, `PAGER`,
+    `GH_PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_EXEC_PATH`, `PATH`, `BROWSER` and `GIT_SSH_COMMAND`, each set to a
+    program or a directory the reviewer wrote, run that program on its next git or gh read;
+  - a command whose text is assembled from a variable's value: `printf '%s' "$c" | sh`, `a=it; g${a} push`
+    (still allowed after the final audit: the expansion follows a lone `g`, which is no git word, and the
+    command-position pattern refuses only a word that is an expansion or starts with one). A command named in
+    the text is refused however it is run, `eval "git push"`, `bash -c 'git push'` and `printf 'git push' | sh`
+    by git's own patterns, and `eval "$cmd"`, `bash -c "$x"` and `x=git; $x push` by the command-position
+    pattern's parameter branch (a parameter as a word `eval`, `bash -c` or the command word reads). What gets
+    past is a value the list never sees: the pieces are words no pattern can join, and the joins are endless;
   - `git fetch` writes objects into `.git` and moves the remote-tracking refs, refspec or not: a review needs
     the branch, so the fetch stays allowed and the list refuses only a fetch into a named ref
     (`<src>:<dst>`).
 
   A pattern list cannot close every spelling of a command: it reads text, bash runs it. The list stays a
-  second layer beside the reviewer's prompt, and `reviewerReason` says it misses spellings built at run time.
+  second layer beside the reviewer's prompt, and `reviewerReason` says a command assembled from a variable's
+  value is beyond any pattern list.
 - **Accepted false refusals, added.** For the reviewer: a quoted or escaped word, or quoted option value,
   before git's or gh's verb (`git -C "$W" log`, `git -c 'x=y' log`, `gh pr -R "o/r" view 1`), and a bash
   line that names `git` or `gh` and then a quoted word as text (`echo "gh" 'x'`); a quoted option or value
@@ -1208,7 +1214,8 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
   command word (`{a,b}x`, `x$'\t'y` as a command).
 - **`reviewerReason`** names the config removals and the files they read, the `.git` and working-tree
   writers, `gh … download`, the agent task and the codespace group, the quoted, escaped, continued and built
-  spellings, and that a spelling built at run time is beyond any pattern list.
+  spellings, and that a command assembled from a variable's value is beyond any pattern list (the final
+  audit's S1: `eval`, `bash -c` and a pipe into `sh` that name the command are refused).
 - **The tab rules** (G3). The thirteen `.claude/settings.json` deny rules that repeated a space rule with a
   tab (`Bash(*systemctl*\t<verb>*)` for the user manager's verbs, and `preset\t`) are gone: Claude Code
   reads every tab in a rule and in the command as one space, so each refused nothing its sibling did not
@@ -1283,6 +1290,71 @@ copy in `dev/lima.yaml`; the rows are in `test/architecture/pienvdeny_test.go`,
   a `make` word, text included (`make test GOFLAGS='-run x'`, `grep -n "make check" Makefile`); and every
   bare `HOME`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR` or `GIT_CONFIG…` name above, as text too
   (`grep -rn HOME docs`).
+- **The final audit** (rows in `pienvdenyreviewer_test.go` and `pienvdeny_test.go`). The audit of the whole
+  branch found expansions that reach a refused verb without a splice after a letter, and one wrong refusal:
+  - *An expansion that opens a git or gh word* (H1). A new pattern refuses, on a `git` or `gh` segment, a word
+    that opens with a `$` (a parameter, a `${…}` or a `$(…)`), bare or behind quotes, before the verb or after
+    it: `git $x push`, `git ${x}push`, `git ${x:-push}`, `git $1push`, `git $(echo push)`, `gh pr ${x}merge 1`,
+    `gh $(echo pr) merge 1`, `git hash-object ${x}-w x`, `gh api x ${x}-XPOST`. Bash expands each before it
+    reads the words, so each is the write the list refuses in its plain spelling. The pattern does not tell a
+    path or a number from a verb, so it refuses them too (accepted false refusals below).
+  - *A backtick substitution* (H2). The same pattern refuses a pair of backticks after the `git` or `gh`
+    word, in any word or straight after it: ``git pu`sh` ``, ``git `echo push` ``, ``gh pr `echo merge` 1``,
+    ``gh api x -`f` a=b``, ``git`echo` push``. A command substitution that only holds the git command
+    (``echo `git rev-parse HEAD` ``) stays allowed: its closing backtick is not followed by a second one.
+  - *A brace expansion in any later word* (H3). A new pattern reads a `git` or `gh` segment from its command
+    word, stepping over each single-quoted string, each double-quoted string without a backslash, each
+    backslash escape and each `{` that opens no expansion as one unit (up to eight), and refuses a brace
+    expansion (`{` followed by `,` or `..` in the same word) outside a quoted string: `gh pr {merge,1}`,
+    `gh {pr,merge,1}`, `git config {--unset,x}`, `git hash-object {-w,x}`, `git diff {--output=x,}`,
+    `gh api x {-XPOST,}`, and `git config ''{--unset,x}` with an empty quote in front. A brace inside a quoted
+    string is text bash does not expand, and stays allowed: `--jq '{title,body}'`, `--format='{%h,%s}'`,
+    `--jq '.[] | {n: .number}'`; so do `git log @{u}` and `HEAD@{1}`. Where it cannot follow the quoting it
+    refuses instead of passing: a double-quoted string holding a backslash, an ANSI-C quote (`$'…'`), more than
+    eight quoted strings or escapes before a brace expansion, and more than 120 unquoted characters after a
+    quoted string followed by one (a segment past 512 characters is refused whole, as before).
+  - *The `&&` read as a redirect* (M1, a bug fixed). The command-position prefix every shared printer pattern,
+    the shared built-word pattern and the reviewer's command-position pattern begin with read a redirect as
+    `[0-9]*[<>&]`, so the second `&` of a `&&` was a redirect and the command behind it was taken for its
+    target: `true && echo {a,b}`, `true && printf $'a\n'`, `go build ./... && ls bin/{a,b}`,
+    `cd /x && echo $HOME`, `true && echo "$x"` and `true && cd "$W"` were refused, for the tester too. The
+    redirect branch now starts with `([0-9]*[<>]|&>)`: a bare `&` starts no redirect, `&>` does, and `2>&1`
+    still reads as one. The change is made in every copy of the prefix, so the printers behind a `&&` are read
+    at the command position, where they belong: `true && {env,}` and `true && $'env'` stay refused, and
+    `true && echo env`, which the old reading refused as `env` behind a redirect, is allowed.
+  - *A configuration name spliced in a variable command* (M2). A new pattern refuses a word of `export`,
+    `readonly`, `declare`, `typeset`, `local` or `env` that holds a quote, a backslash, a brace, a backtick or
+    a `$` before its `=`: `export HO""ME=/tmp`, `export HO''ME=/tmp`, `export HO\ME=/tmp`,
+    `export HO{M,}E=/tmp`, `export XDG_CON""FIG_HOME=/tmp`, `env HO\ME=/tmp git log`, and the forms that
+    take the name from a variable, `export HO${x}ME=/tmp` and `export $x=/tmp`. Bash removes or expands each
+    before the builtin reads the name, and no name is ever spelled that way in a review. `typeset -x HOME=/tmp`
+    and `local HOME=/tmp` were refused already, by the bare-name pattern. `printf -v` and `read` take the name
+    as a word of its own and stay open to the same splice; a follow-up may add them.
+  - *git fsck's abbreviated option* (L1). `git fsck` is refused when `--l` follows it in its segment, so
+    `--lo`, `--los` and `--l`, which git reads as `--lost-found`, are refused with it.
+- **Accepted false refusals, final audit.** For the reviewer: a `$` that opens a word on a `git` or `gh`
+  segment, so a path, a number or a base held in a variable (`git -C $W log`, `gh pr view $N`,
+  `git diff $(git merge-base origin/main HEAD)`), a parameter inside a double-quoted value
+  (`git log --format="%h $x"`, which bash expands too) and a `$` after a space inside a single-quoted value;
+  two backtick substitutions on one line after a `git` or `gh` word; a brace expansion after the verb that is
+  text (`git log --grep x {a,b}`), a double-quoted string holding a backslash before a brace expansion, and a
+  quoted brace behind more than eight quoted strings; a quote, a backslash, a brace, a backtick or a `$`
+  before the `=` of a word of `export`, `readonly`, `declare`, `typeset`, `local` or `env`
+  (`local 'A=b'`); and any `--l…` after `git fsck`. `git log -S"x"` stays refused, like `git log -S'x'`; a
+  follow-up may narrow the splice pattern for a quote after `-S` or `-G`. Each of these writes the path,
+  number, format or word out to pass, which a review can always do.
+- **Measured at the limit, final audit.** Every input of
+  `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (69) and twelve shapes the final audit's patterns
+  read, both lists, Node 26.13.1, the most of three runs at load average 0.3 to 2.6 on 8 CPUs: `git {`
+  133 ms (the brace pattern 80 ms of it), `git ` 117 ms, `git ${` 112 ms, `gh pr {` 103 ms, `git @{u} `
+  93 ms, `git $` 89 ms, `git "` 87 ms, `git '` 87 ms, `git x ` 79 ms, `git a ` 78 ms, `gh co ` 74 ms,
+  `gh cs ` 74 ms, `git -c ` 73 ms, `git "a" ` 70 ms, `git 'a' {` 70 ms, `git 'a' ` 69 ms, `git log 'a' b `
+  68 ms, `git \` 68 ms, `gh pr 'x' ` 64 ms, `;` 55 ms, single quotes 50 ms, `` git ` `` 48 ms, every other
+  input 40 ms or less (`&& ` 39 ms, `export HO""` 14 ms, `git fsck --l` 2 ms). The brace pattern reads up to
+  512 characters from each `git` or `gh` word and then steps back over them, so it is the costliest pattern
+  of both lists on a line of git words; the slowest input is about a seventh of the 1000 ms bound. No group
+  repeat exceeds eight, and no repeat inside a repeated group exceeds 120 (Go's RE2 refuses a nested count
+  above 1000, which is why the brace pattern's runs between quoted strings stop at 120).
 - **Measured at the limit, third round.** Every input of
   `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes` (62) and fifteen shapes the third round's
   patterns read, both lists, Node 26.13.1, the most of three runs at load average 0.7 to 2.2 on 8 CPUs: `;`
