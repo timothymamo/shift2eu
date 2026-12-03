@@ -175,6 +175,11 @@ IMAGE   ?= shift2eu
 # The container CLI make image runs: docker where it is installed, otherwise nerdctl, the rootless runtime
 # of the Lima VM (docs/adr/0017-run-a-rootless-container-runtime-in-the-lima-vm.md).
 DOCKER  ?= $(if $(shell command -v docker 2>/dev/null),docker,nerdctl)
+# The bash make test-bash32 runs the inventory scripts' e2e rows under (issue #848): the official bash image of
+# 3.2.57, the release macOS ships as /bin/bash, pinned by tag and digest. Renovate updates the digest through the
+# comment above it, and its packageRule for bash keeps the tag on 3.2: a newer bash tests nothing macOS runs.
+# renovate: datasource=docker depName=bash
+BASH32_IMAGE := bash:3.2.57@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98e3ca51f053983719
 # The headless Chromium make test-browser runs the site's smoke test in (PRD #297 milestone 2, docs/adr/0036),
 # pinned by tag and digest; Renovate updates both through the comment above it. CI's browser job runs make
 # test-browser too, so this is the one copy of the pin.
@@ -632,6 +637,40 @@ test-integration: ## Integration tests against real cloud APIs (read-only creden
 .PHONY: test-e2e
 test-e2e: ## Build and run the binary end to end against testdata fixtures
 	go test -count=1 -tags=e2e ./test/e2e/...
+
+# The inventory scripts' fake-CLI e2e rows (TestInventoryScriptAWS, -GCP, -Azure) under bash 3.2.57, macOS
+# /bin/bash's release, on Linux (issue #848): CI's bash 5 hides bash 3.2's differences. The pinned bash image
+# ($(BASH32_IMAGE)) is only a source of the binary: one container, with no network, copies its bash, its musl
+# loader and libncursesw into a fresh directory from mktemp -d, and a two-line wrapper named bash runs that bash
+# through that loader. The wrapper's directory goes first on the go test's PATH, the way the maintainer's Mac run
+# puts /bin first: the tests start bash from their own PATH and link it into each run's PATH, so the scripts and
+# the fake CLIs run under bash 3.2, while every other tool (jq, xargs, mktemp, ...) is the host's own, as in make
+# test-e2e, so a failing row differs from make test-e2e by the bash alone. The recipe refuses to test anything
+# when the bash on that PATH is not 3.2.57. Linux only (the copied binaries are Linux ones); on a Mac run the
+# rows with /bin first on PATH. The directory is removed on every exit, an interrupt, a termination and a
+# hang-up included. Outside make test and make check; CI's Test job runs it after make test-e2e.
+.PHONY: test-bash32
+test-bash32: ## Run the inventory scripts' e2e rows under bash 3.2.57 (macOS /bin/bash's release), copied from the pinned bash image (docker or nerdctl; Linux)
+	@[ "$$(uname -s)" = Linux ] || { \
+		echo "test-bash32: Linux only: it runs the Linux bash of $(BASH32_IMAGE); on a Mac run the rows with /bin first on PATH" >&2; exit 1; }
+	@command -v "$(DOCKER)" >/dev/null 2>&1 || { \
+		echo "test-bash32: $(DOCKER) is not installed: it copies bash 3.2 out of $(BASH32_IMAGE)" >&2; exit 1; }
+	@set -eu; \
+	dir=; \
+	trap 'if [ -n "$$dir" ]; then rm -rf "$$dir"; fi' EXIT; \
+	trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	dir=$$(mktemp -d "$${TMPDIR:-/tmp}/shift2eu-test-bash32.XXXXXX"); \
+	mkdir "$$dir/bin" "$$dir/lib"; \
+	$(DOCKER) run --rm --network none -v "$$dir:/out" $(BASH32_IMAGE) \
+		sh -c 'cp -L /usr/local/bin/bash /out/bash && cp -L /lib/ld-musl-*.so.1 /out/ld-musl.so.1 && cp -L /usr/lib/libncursesw.so.6 /out/lib/'; \
+	printf '#!/bin/sh\nexec "%s/ld-musl.so.1" --library-path "%s/lib" --argv0 "%s/bash" "%s/bash" "$$@"\n' \
+		"$$dir" "$$dir" "$$dir" "$$dir" > "$$dir/bin/bash"; \
+	chmod 755 "$$dir/bin/bash"; \
+	version=$$(PATH="$$dir/bin:$$PATH" bash -c 'printf %s "$$BASH_VERSION"'); \
+	if [ "$$version" != '3.2.57(1)-release' ]; then \
+		echo "test-bash32: the bash on the tests' PATH is \"$$version\", want 3.2.57(1)-release" >&2; exit 1; fi; \
+	echo "test-bash32: bash $$version first on PATH"; \
+	PATH="$$dir/bin:$$PATH" go test -count=1 -tags=e2e -run '^TestInventoryScript(AWS|GCP|Azure)$$' ./test/e2e/
 
 # The site's headless-browser smoke test (PRD #297 milestone 2, docs/adr/0036). It does not run make site, and
 # neither creates, reads nor removes bin/site, the bundle make site builds for the release and the deploy: the

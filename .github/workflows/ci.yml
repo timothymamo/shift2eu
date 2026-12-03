@@ -220,6 +220,11 @@ jobs:
         run: make build
       - name: End-to-end tests
         run: make test-e2e
+      # The inventory scripts' rows again under bash 3.2.57, macOS /bin/bash's release (issue #848): the
+      # runner's bash 5 hides bash 3.2's differences. make test-bash32 copies bash out of the Makefile's
+      # pinned bash image with docker, in a container with no network.
+      - name: Inventory scripts under bash 3.2
+        run: make test-bash32
       # make check's infra-check (issue #422): the OpenTofu release infra/tofu.yaml pins, checked by
       # dev/tofu.sh against its linux_amd64 SHA-256 before it runs, and the provider against
       # each applied root's .terraform.lock.hcl (today infra/site's). No credential; the tests mock the

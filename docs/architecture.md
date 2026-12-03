@@ -230,7 +230,9 @@ Arrows are imports. They point inwards only:
   `docs/guide/inventory/shift2eu-inventory-<source>.sh`, from the bash blocks of `docs/guide/inventory.md`
   and the source's jq program, embedded (PRD #828,
   [ADR 0056](adr/0056-generate-per-source-inventory-scripts-from-the-inventory-guide.md)); `make
-  inventory-scripts` runs it, and the scripts are committed with a currency test. It splits the guide
+  inventory-scripts` runs it, and the scripts are committed with a currency test. `test/e2e` runs the
+  scripts against fake CLIs under `make test-e2e`, and `make test-bash32` runs those rows again under bash
+  3.2.57, macOS `/bin/bash`'s release, copied from a bash image pinned by digest (issue #848). It splits the guide
   through **`ci/internal/inventoryguide`**, the library `ci/sitebuild` shares, so the site's inventory page
   and the scripts read the same commands. The generator is held to named standard packages and the
   library (`inventory-scripts-main`, no `os/exec` or `net`); the library to `fmt` and `strings`, reading
