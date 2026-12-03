@@ -115,6 +115,48 @@ func TestBlockersBoxGroupsItsLinesByIssue(t *testing.T) {
 	}
 }
 
+// TestBlockersBoxGroupsNotOfferedInRegionByRegion pins the blockers box's
+// not-offered-in-region group: a resource whose category the catalog serves in
+// another region than the assessment names is none with that reason, so the box
+// heads its group "not offered in <region>:", the region the assessment names,
+// then one bullet per resource, "<resource>: <category>" (PRD #584 milestone 3,
+// 1). The group is keyed by that region, so two resources that run in the same
+// region, and a third that runs in another, share the one heading: what groups
+// them is where the target does not offer their category, not where they run.
+func TestBlockersBoxGroupsNotOfferedInRegionByRegion(t *testing.T) {
+	t.Parallel()
+
+	a := assessment.AssessWith(newInventory(t, sourceName, regionScopedResources()), regionScopedCatalog(t),
+		assessment.Options{Region: regionScopedRegion})
+
+	for _, verdict := range a.Verdicts {
+		if verdict.Fit != mapping.None {
+			t.Fatalf("the verdict for %s is %s, want none: the catalog offers its category in another region only",
+				shortened(verdict.Resource.ID), verdict.Fit)
+		}
+
+		if len(verdict.Reasons) != 1 || verdict.Reasons[0].Code != mapping.NotOfferedInRegion {
+			t.Fatalf("the verdict for %s holds the reasons %v, want the one not-offered-in-region reason",
+				shortened(verdict.Resource.ID), verdict.Reasons)
+		}
+	}
+
+	file := checkPDFStructure(t, renderReport(t, a, analysis.ReportMeta{InventoryName: inventoryFileName}))
+
+	got := lineTexts(sectionLines(t, bodyLines(t, file), "Blockers", "Resource details"))
+
+	want := []string{
+		"not offered in " + regionScopedRegion + ":",
+		"•vm-example-a: compute.vm",
+		"•vm-example-b: compute.vm",
+		"•vm-example-c: compute.vm",
+	}
+
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("the blockers box groups its not-offered-in-region lines differently (-want +got):\n%s", diff)
+	}
+}
+
 // TestRequiredChangesBoxGroupsItsLinesByIssue pins the required-changes box of a
 // report whose resources need changes on two offerings: its issue heading, then one
 // bullet per resource, "<resource>: <capabilities> by <offering>", the capabilities
@@ -761,6 +803,145 @@ func TestResourceDetailBlockLongerThanAPageSplits(t *testing.T) {
 				page+1, shortened(block.id))
 		}
 	}
+}
+
+// TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand pins what a long
+// block's heading draws when it is kept with the lines under it and no longer
+// fits at the foot of a page: the heading moves to the top of the next page, and
+// that page draws it once, on one --surface-2 band, rather than the moved
+// heading and a continued-heading band beside it. The pages the block continues
+// on after that one draw their redrawn band as before (PRD #584 milestone 3,
+// D4).
+//
+// The sweep pads the inventory with short blocks before the long one, which walks
+// its heading down the page one block at a time until a page break moves it, so
+// the sweep covers a range of amounts of room left under the heading. It fails
+// when no step of the sweep reached the case this test is about.
+func TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand(t *testing.T) {
+	t.Parallel()
+
+	long := squash(pdfreport.EscapeValue(longDetailResources()[0].ID))
+
+	moved := 0
+
+	for count := 0; count <= longDetailHeadingSweepCount; count++ {
+		a := assessment.Assess(newInventory(t, sourceName, longDetailAfterShortBlocks(count)), longDetailCatalog(t))
+
+		file := checkPDFStructure(t, renderReport(t, a, analysis.ReportMeta{InventoryName: inventoryFileName}))
+
+		details := sectionLines(t, bodyLines(t, file), "Resource details", bannerEyebrow)
+		blocks := detailBlocks(t, details, a)
+
+		if len(blocks) == 0 {
+			t.Fatalf("Resource details draws no block for the report of %d resource(s): the long block is not listed", count+1)
+		}
+
+		block := blocks[len(blocks)-1]
+		if block.id != long {
+			t.Fatalf("the last block of the report of %d resource(s) is headed %q, want the long block %q",
+				count+1, shortened(block.id), shortened(long))
+		}
+
+		heading := block.lines[0]
+		if start, end := heading.Page, block.lines[len(block.lines)-1].Page; start == end {
+			t.Fatalf("the block of the report of %d resource(s) is drawn on page %d alone, so it is not taller than a page: the fixture is not the long block this test is about",
+				count+1, start+1)
+		}
+
+		// The heading heads its page when the page holds no body line above it:
+		// the page break moved it there from the foot of the page before.
+		head := !slices.ContainsFunc(details, func(line pdfLine) bool {
+			return line.Page == heading.Page && line.Y > heading.Y
+		})
+
+		if !head {
+			continue
+		}
+
+		moved++
+
+		// The moved heading draws the ID alone at the top of its page, on one
+		// band: no continued-heading band is drawn beside it.
+		checkIDHeadsPage(t, file, block, heading.Page, count+1)
+
+		// The pages after it still draw the block's header again.
+		for page := heading.Page + 1; page <= block.lines[len(block.lines)-1].Page; page++ {
+			checkIDHeadsPage(t, file, block, page, count+1)
+		}
+	}
+
+	if moved == 0 {
+		t.Fatalf("no report of the sweep of %d short-block counts moved the long block's heading to the top of a page, so the sweep never reached the case this test is about",
+			longDetailHeadingSweepCount)
+	}
+}
+
+// idLinesOnPage returns how many of the block's lines drawn on page hold its ID:
+// one for the block's heading, and one more for every time the layout draws the
+// heading again on that page.
+func idLinesOnPage(block detailBlock, page int) int {
+	count := 0
+
+	for _, line := range block.lines {
+		if line.Page == page && squash(line.Text) == block.id {
+			count++
+		}
+	}
+
+	return count
+}
+
+// checkIDHeadsPage checks one page of a block headed by its ID: the page's first
+// line is the ID, the page draws it once, and that line lies on one --surface-2
+// band that starts at the page's top edge, where the writer draws the band of a
+// heading that heads its page.
+func checkIDHeadsPage(tb testing.TB, file *testPDF, block detailBlock, page, resources int) {
+	tb.Helper()
+
+	var first pdfLine
+
+	for _, line := range block.lines {
+		if line.Page == page {
+			first = line
+
+			break
+		}
+	}
+
+	if got := squash(first.Text); got != block.id {
+		tb.Errorf("page %d of the block of the report of %d resource(s) begins with the line %q, want its header, the ID %q: a block that continues on a new page draws its header again there (PRD #584 milestone 3, D4)",
+			page+1, resources, shortened(got), shortened(block.id))
+	}
+
+	if got := idLinesOnPage(block, page); got != 1 {
+		tb.Errorf("page %d of the block of the report of %d resource(s) draws the ID %d time(s), want once (PRD #584 milestone 3, D4)",
+			page+1, resources, got)
+	}
+
+	if !lineIsOnABand(file, first) {
+		tb.Errorf("page %d of the block of the report of %d resource(s) draws its header %q outside a --surface-2 band: the ID band is drawn again with it (PRD #584 milestone 3, D4)",
+			page+1, resources, shortened(block.id))
+	}
+
+	if bands := bandsAtTheTopOf(file, page); len(bands) != 1 {
+		tb.Errorf("page %d of the block of the report of %d resource(s) draws %d --surface-2 band(s) from the page's top edge, want one, the band the block's header is drawn on: a heading that heads a page draws its band once, never its own and a second one beside it (PRD #584 milestone 3, D4)",
+			page+1, resources, len(bands))
+	}
+}
+
+// bandsAtTheTopOf returns the --surface-2 bands that span the text width and
+// start at the page's own top edge, where a Resource details heading that heads
+// its page is drawn.
+func bandsAtTheTopOf(file *testPDF, page int) []pdfRule {
+	var bands []pdfRule
+
+	for _, fill := range fillsAcrossTheTextWidth(file, paletteColourOf("--surface-2")) {
+		if fill.Page == page && fill.Rect.Y+fill.Rect.H == pdfreport.BodyTop() {
+			bands = append(bands, fill.Rect)
+		}
+	}
+
+	return bands
 }
 
 // lineIsOnABand reports whether the line lies on a --surface-2 band across the

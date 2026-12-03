@@ -488,6 +488,59 @@ func polishAssessment(tb testing.TB) assessment.Assessment {
 	return assessment.Assess(newInventory(tb, sourceName, polishResources()), testutil.ReportCatalog(tb))
 }
 
+// regionScopedRegion is the region the not-offered-in-region fixture assesses
+// in: no offering of its catalog lists it, so every resource of a category the
+// catalog serves elsewhere is none, with the reason "not offered in
+// <region>" (mapping.MapIn). It is the region the other fixtures' resources run
+// in, so the fixture states one invented region throughout.
+const regionScopedRegion = "eu-west-1"
+
+// regionScopedResources is the inventory of the not-offered-in-region fixture:
+// three compute resources, two of them in the region the assessment names and one
+// in another, so a test sees that the box groups them by the region the
+// assessment names, not by the region each resource runs in.
+func regionScopedResources() []inventory.Resource {
+	return []inventory.Resource{
+		{
+			ID:       "vm-example-a",
+			RawType:  "AWS::EC2::Instance",
+			Category: taxonomy.ComputeVM,
+			Region:   regionScopedRegion,
+		},
+		{
+			ID:       "vm-example-b",
+			RawType:  "AWS::EC2::Instance",
+			Category: taxonomy.ComputeVM,
+			Region:   regionScopedRegion,
+		},
+		{
+			ID:       "vm-example-c",
+			RawType:  "AWS::EC2::Instance",
+			Category: taxonomy.ComputeVM,
+			Region:   "eu-west-2",
+		},
+	}
+}
+
+// regionScopedCatalog returns a catalog whose one offering serves compute.vm in
+// the report fixture's second region only, so a resource assessed in another
+// region is not offered there.
+func regionScopedCatalog(tb testing.TB) catalog.Catalog {
+	tb.Helper()
+
+	cat, err := catalog.New(reportTarget, testutil.PricedSnapshot(), []catalog.Offering{{
+		Name:         "Example Virtual Machines",
+		Categories:   []taxonomy.Category{taxonomy.ComputeVM},
+		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Regions:      []string{testutil.ReportSecondRegion},
+	}})
+	if err != nil {
+		tb.Fatalf("catalog.New() returned unexpected error: %v", err)
+	}
+
+	return cat
+}
+
 // paddedBlockedResources is the inventory of the blockers box's page-break
 // sweep: count compute resources of a direct fit, all in one workload, then three
 // blocked queues, so the box holds a heading, an issue heading and three bullets,
@@ -592,6 +645,33 @@ func longDetailResources() []inventory.Resource {
 		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	}}
 }
+
+// longDetailAfterShortBlocks is the inventory of the long detail block's heading
+// sweep: count unclassified resources, which the long detail catalog serves in no
+// region, so each is a short block of its own, then the long detail block, so a
+// sweep over count walks that block's heading down the page by the height of one
+// short block a step, past a page break.
+func longDetailAfterShortBlocks(count int) []inventory.Resource {
+	resources := make([]inventory.Resource, 0, count+1)
+
+	for i := range count {
+		resources = append(resources, inventory.Resource{
+			ID:       fmt.Sprintf("spare-%04d", i),
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+		})
+	}
+
+	return append(resources, longDetailResources()...)
+}
+
+// longDetailHeadingSweepCount is how many short blocks the long detail block's
+// heading sweep draws before it: one short block moves the long block's heading
+// down the page by about its own height, some 135 pt, so the sweep walks the
+// heading down the page in steps coarser than a point and crosses several page
+// breaks, at a different distance above each page's bottom margin every time.
+const longDetailHeadingSweepCount = 40
 
 // hostileResources is an inventory whose every text field spells PDF syntax:
 // resource IDs, raw types, regions and workloads with unbalanced parentheses, a

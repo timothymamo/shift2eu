@@ -1333,9 +1333,13 @@ func lastBodyLine(tb testing.TB, file *testPDF, lines []pdfLine, at int) pdfLine
 }
 
 // bannerSweepCount is how many resource counts the banner's page-break sweep
-// tries: one more partial resource adds one more block to Resource details, which
-// walks the section's end, and so the banner, through every position above a
-// page's bottom margin.
+// tries: one more partial resource adds one whole detail block to Resource
+// details, about 170 to 180 points of the page, so the sweep walks the section's
+// end, and with it the banner, down the page in steps coarser than every position
+// above the bottom margin. What it guarantees is that some step reaches the
+// overflow case the test asserts: the banner stands on the page after the last
+// body line before it, with more room than nothing and less than the banner's
+// height left under that line, so it moved because it did not fit.
 const bannerSweepCount = 40
 
 // TestSummaryTilesAreTheFitsWithoutATotal pins the summary's tiles in every PDF,
