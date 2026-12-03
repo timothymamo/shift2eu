@@ -778,8 +778,13 @@ var (
 		`a path under ${RUNNER_TEMP} or its literal /home/runner/work/_temp (such as actions.list.verify), want the tree listed through one pipe into /usr/bin/cmp -s -: the model session could have written a file there that the step then trusts (issue #836)`)
 	// Neither step turns a shell option off: the verify step's one pipe fails
 	// a tree it cannot read under pipefail alone, and the record step's ERR
-	// trap runs under set -e alone (issue #836).
-	shellOptionOff = command(`(?m)(?:^|[;&|({!]|[ \t])[ \t]*(?:set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]|shopt[ \t]+-[A-Za-z]*u)`,
+	// trap runs under set -e alone (issue #836). Only a command is read: set
+	// or shopt at a line's start, after a separator, a (, a { or a !, or
+	// after then, do or else, never the words of a message an echo or a
+	// printf quotes; shopt's -u is read in any of its flag words, so -o -u,
+	// -ou, -uo and -qu are all the same refusal (issue #847, item 5). The pins
+	// of both steps' scripts are the first layer, this the second.
+	shellOptionOff = command(`(?m)(?:^|[;&|({!])[ \t]*(?:(?:then|do|else|!)[ \t]+)*(?:set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]|shopt[ \t]+(?:-[A-Za-z]+[ \t]+)*-[A-Za-z]*u)`,
 		`set + (or shopt -u), a shell option turned off after set -euo pipefail: the verify step's one pipe and the record step's ERR trap depend on pipefail and set -e (issue #836)`)
 	// Nothing reassigns libnode after the search: the node_modules refusal's
 	// last clause reads the search's result (issue #836).
@@ -822,15 +827,75 @@ var (
 		"::error title=Audit model::the Claude Code CLI did not install: see runbook step 11")
 )
 
+// recordScript and verifyScript are the record and the verify step's scripts,
+// line by line (issue #847, item 2): a line no deny list reads yet, such as an
+// escaped or evaluated set +e or a libnode bound through getopts or wait -p,
+// is a line the pin refuses all the same. The deny lists stay, as a second
+// layer that names the rule a line breaks.
+var (
+	recordScript = []string{
+		"set -euo pipefail",
+		"exec 3>&1",
+		"unreadable() {",
+		`  echo "` + unreadableMsg + `" >&3`,
+		"}",
+		`manifest="${RUNNER_TEMP}/actions.sha256"`,
+		"trap unreadable ERR",
+		"{",
+		"  find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum",
+		"  find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum",
+		`} > "${manifest}"`,
+		"trap - ERR",
+		`sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256`,
+		`rm -f "${manifest}"`,
+		"trap unreadable ERR",
+		`find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"`,
+		"trap - ERR",
+		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`,
+		`rm -f "${RUNNER_TEMP}/actions.list"`,
+		"trap unreadable ERR",
+		libNodeSearch,
+		"trap - ERR",
+		noModulesCond + "; then",
+		`  echo "` + noModulesMsg + `"`,
+		"  exit 1",
+		"fi",
+		`if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then`,
+		`  echo "::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10"`,
+		"  exit 1",
+		"fi",
+	}
+	verifyScript = []string{
+		"set -euo pipefail",
+		"if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then",
+		`  echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"`,
+		"  exit 1",
+		"fi",
+		verifyTreeCond + "; then",
+		`  echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"`,
+		"  exit 1",
+		"fi",
+		libNodeSearch + ` || { echo "` + unreadableMsg + `"; exit 1; }`,
+		noModulesCond + "; then",
+		`  echo "` + noModulesMsg + `"`,
+		"  exit 1",
+		"fi",
+	}
+)
+
 // notPrefix returns a pattern that matches, at its position, any text that
 // does not start with text: RE2 has no lookahead, so it is the alternatives
-// "the first byte differs, or it matches and the rest is notPrefix", ending
-// at the end of the input as well.
+// "the first rune differs, or it matches and the rest is notPrefix", ending
+// at the end of the input as well. It is built rune by rune, so a non-ASCII
+// rune is never cut in half (issue #847, item 1). It must follow an anchor or
+// another pattern: on its own it matches any string, through its \z at the
+// end of the input.
 func notPrefix(text string) string {
 	pattern := ""
+	runes := []rune(text)
 
-	for i := len(text) - 1; i >= 0; i-- {
-		c := regexp.QuoteMeta(text[i : i+1])
+	for i := len(runes) - 1; i >= 0; i-- {
+		c := regexp.QuoteMeta(string(runes[i]))
 		differs := `[^` + c + `]|\z`
 
 		if pattern == "" {
@@ -1126,6 +1191,7 @@ var auditJobs = []auditJob{
 					recordTree, recordTreeTrapped, recordTreeInstall, recordLibNode, recordNoModules, recordCovered,
 				},
 				refuses: recordStepRefuses,
+				script:  recordScript,
 				order: []auditCommand{
 					recordFd3, recordUnreadable, recordDigestsTrapped, recordInstall,
 					recordTreeTrapped, recordTreeInstall, recordLibNode, recordNoModules, recordCovered,
@@ -1176,6 +1242,7 @@ var auditJobs = []auditJob{
 				runs:    []auditCommand{verifyDigests, verifyTreeCompared, verifyLibNode, verifyNoModules},
 				refuses: append([]auditCommand{verifyTempFile}, recordStepRefuses...),
 				order:   []auditCommand{verifyDigests, verifyTreeCompared, verifyLibNode, verifyNoModules},
+				script:  verifyScript,
 			},
 			{name: "Upload the model's ciphertext", uses: auditUpload, artifact: auditModelArtifact, env: []auditRead{auditRootPath}},
 		},
@@ -2997,7 +3064,7 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 			continue
 		}
 
-		a.r.fail("line %d: %s holds a line its pinned script does not (%q): want exactly %q, so no line a deny list cannot read, such as a shell write to .git/config or .git/hooks, settles anything in the repository the audit copies (ADR 0040, issue #627)", first+i, path, strings.TrimSpace(line), script)
+		a.r.fail("line %d: %s holds a line its pinned script does not (%q): want exactly %q, so no line a deny list cannot read, such as a shell write to .git/config or .git/hooks or a set +e the lists read past, settles anything the step's checks rely on (ADR 0040, issues #627, #847)", first+i, path, strings.TrimSpace(line), script)
 	}
 }
 
@@ -4286,8 +4353,14 @@ func (a *auditReader) checksumGuards(code, path string) {
 }
 
 // lineAt returns the line of text that holds the byte at, trimmed: the text a
-// refusal quotes.
+// refusal quotes. A match that starts on the newline before its line, as a
+// pattern's (?:^|[^A-Za-z0-9_]) can, quotes the line after that newline, the
+// one the match is about (issue #847, item 3).
 func lineAt(text string, at int) string {
+	if at < len(text) && text[at] == '\n' {
+		at++
+	}
+
 	start := strings.LastIndexByte(text[:at], '\n') + 1
 
 	end := strings.IndexByte(text[at:], '\n')
