@@ -304,14 +304,22 @@ DOT_AGENT_DECK_INBOX_WATCHER_BACKOFF_MS
 #   SHIFT2EU_PI_ROLE=<role>  the role word (tester or reviewer); the installed refusal applies the list's
 #                         reviewerPatterns when it is reviewer (issue #784). A value in the pane's environment
 #                         is never copied: env -i drops it and the wrapper sets its own.
+#   PI_OFFLINE=1          starts pi offline (issue #819): pi 1.7.0 then skips its tool downloads (fd and rg
+#                         into ~/.pi/agent/bin; dev/lima.yaml installs both from apt, issue #800), its own
+#                         version check against pi's site, the model catalog refresh, its package update checks and the
+#                         bug-report upload. The roles need none of them: deepseek-flash is in pi's bundled
+#                         catalog, pi bumps come through Renovate, and extensions and skills load by path
+#                         under --no-extensions. DeepSeek API calls are unaffected. The cost: a model added
+#                         after the pinned pi release is seen only after a Renovate pi bump. Never on the
+#                         allow list, so a pane's PI_OFFLINE=0 cannot turn any of it back on.
 # Left out on purpose: GH_TOKEN and every other GitHub token variable; ANTHROPIC_API_KEY,
 # CLAUDE_CODE_OAUTH_TOKEN and every other agent's key; OTEL_* and DOT_AGENT_DECK_PI_TELEMETRY, because
 # OTEL_EXPORTER_OTLP_HEADERS carries the telemetry backend's API key (the pi panes export no telemetry
 # of pi's own); and no Go variable, since dev/lima.yaml sets none (Go's defaults under HOME apply).
 
 # allowlisted <run|exec> <command> [<argument>...] runs the command under `env -i` and the allow list alone.
-# Inside the function the positional parameters become: the NAME=value assignments, the marker and the role,
-# then the command and its arguments, each unchanged.
+# Inside the function the positional parameters become: the NAME=value assignments, the marker, the role and
+# PI_OFFLINE=1, then the command and its arguments, each unchanged.
 allowlisted() {
   mode=$1
   shift
@@ -325,7 +333,7 @@ allowlisted() {
       set -- "$@" "${name}=${value}"
     fi
   done
-  set -- "$@" "SHIFT2EU_PI_TESTER=1" "SHIFT2EU_PI_ROLE=${role}"
+  set -- "$@" "SHIFT2EU_PI_TESTER=1" "SHIFT2EU_PI_ROLE=${role}" "PI_OFFLINE=1"
   while [ "${count}" -gt 0 ]; do
     set -- "$@" "$1"
     shift

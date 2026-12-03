@@ -8,10 +8,18 @@
 #
 # Everything the agents need is installed here, so nothing about the agent
 # toolchain has to be installed on the host. See docs/dev-environment.md.
-minimumLimaVersion: 2.0.0
 
+# 2.1.2: the first Lima release whose templates/_images holds ubuntu-26.04.yaml, the image template the base
+# names (2.1.0 and 2.1.1 ship none).
+minimumLimaVersion: 2.1.2
+
+# The base names the Ubuntu release the apt budget (the apt step's time-outs and the install's download bound)
+# were measured on, not the floating ubuntu-lts, so the release never moves under those values unseen (issues
+# #794, #819 V3). Moving it means re-measuring that budget and updating measuredUbuntuRelease in
+# test/devenv/limaapt_test.go, whose TestLimaBaseNamesTheMeasuredUbuntuRelease fails until then. A Lima template
+# name, not a version Renovate can track, so it carries no renovate comment.
 base:
-  - template:_images/ubuntu-lts
+  - template:_images/ubuntu-26.04
 
 vmType: vz
 cpus: 4
@@ -247,10 +255,19 @@ provision:
       # security.ubuntu.com's 11 addresses. A host that accepts and then sends nothing costs 2 x Timeout per
       # attempt and file, its files one after another: 3 suites x 3 attempts x 30 s + 3 s, about 4.5 minutes,
       # the index fetch's (apt-get update's) worst case, well inside Lima's 10-minute boot limit, so provisioning
-      # fails with apt's own error in /var/log/cloud-init-output.log. apt-get install's .deb downloads have no
-      # such bound: each .deb pays the same 2 x Timeout per attempt, one after another, so a mirror that stalls
-      # mid-install can outlast the boot limit; a dead host still fails fast, its addresses skipped after the
-      # first time-out. The name holds no period: apt.conf.d ignores a file whose name has one.
+      # fails with apt's own error in /var/log/cloud-init-output.log. These values do not bound apt-get install's
+      # .deb downloads: each .deb pays the same 2 x Timeout per attempt, one after another, so a mirror that
+      # stalls mid-install could outlast the boot limit. The next step bounds them itself (issue #819 V1): it
+      # fetches the .deb files with `timeout --kill-after=15 180 apt-get install --download-only`, then unpacks
+      # them with `apt-get install --no-download` and no time-out, so dpkg is never killed mid-install. apt's
+      # share of the boot is then 273 s for the index fetch + 180 s for the download + 15 s of kill-after; with
+      # an assumed 120 s for the rest of the boot that is 588 s, inside Lima's 600 (test/devenv/limaapt_test.go,
+      # TestAPTBootBudgetWithTheInstallDownload). The 120 s is an assumption, not a bound: the provisioning's
+      # later curl downloads (Go, Node, golangci-lint, ...) run `curl -fsSL` with no --max-time and are not
+      # bounded yet (a follow-up). A slow but working mirror that needs more than 180 s for the download now
+      # fails the step too (exit 124, or 137 when the kill-after's SIGKILL ended it); the next boot resumes the
+      # partial files from /var/cache/apt/archives/partial. All values were measured on the Ubuntu release the
+      # base names (issue #794). The name holds no period: apt.conf.d ignores a file whose name has one.
       mkdir -p "${root}/etc/apt/apt.conf.d"
       printf '%s\n' '// dev/lima.yaml, issues 498 and 794: a stalled or dead mirror fails well inside the 10-minute boot limit.' \
         'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' 'Acquire::Retries "2";' \
@@ -388,7 +405,16 @@ provision:
         # --error-on=any (issue #794): a failed index fetch otherwise exits 0 and the VM comes up without, say, the
         # security index; with it the step fails with apt's own E: lines in /var/log/cloud-init-output.log.
         apt-get update --error-on=any
-        apt-get install -y --no-install-recommends ${pkgs}
+        # Issue #819 V1: the download runs under its own 180-second bound, SIGKILLed 15 s later if it ignores the
+        # SIGTERM (the boot budget in the apt step's comment above), and the unpack under none, so a stalled
+        # mirror fails the step with timeout's status, 124 when the SIGTERM ended the download and 137 when the
+        # kill-after's SIGKILL did, while dpkg is never killed halfway through a package. A slow but working
+        # mirror that needs more than 180 s fails it the same way; the next boot resumes the partial downloads
+        # from /var/cache/apt/archives/partial. The || branch says which bound ran out and which mirrors it
+        # fetched from, and keeps timeout's status (issue #819 V2). It names the mirrors by the URIs lines the
+        # step above wrote from the params, as that step alone reads the params itself (issue #498).
+        timeout --kill-after=15 180 apt-get install -y --no-install-recommends --download-only ${pkgs} || { rc=$?; echo >&2 "dev/lima.yaml: apt-get install's download failed or did not finish within its 180-second bound (issue #819, exit ${rc}); it fetched from the mirrors of /etc/apt/sources.list.d/ubuntu.sources, $(grep -h '^URIs:' /etc/apt/sources.list.d/ubuntu.sources | tr '\n' ' ')- pick faster ones with the ubuntuMirror and ubuntuSecurityMirror params (docs/dev-environment.md, The Ubuntu mirror)"; exit "${rc}"; }
+        apt-get install -y --no-install-recommends --no-download ${pkgs}
       fi
       ln -sfn /usr/bin/fdfind /usr/local/bin/fd
       # gh comes from its release below; Ubuntu's older package goes, so there is one gh on the PATH.
@@ -894,14 +920,22 @@ provision:
       #   SHIFT2EU_PI_ROLE=<role>  the role word (tester or reviewer); the installed refusal applies the list's
       #                         reviewerPatterns when it is reviewer (issue #784). A value in the pane's environment
       #                         is never copied: env -i drops it and the wrapper sets its own.
+      #   PI_OFFLINE=1          starts pi offline (issue #819): pi 1.7.0 then skips its tool downloads (fd and rg
+      #                         into ~/.pi/agent/bin; dev/lima.yaml installs both from apt, issue #800), its own
+      #                         version check against pi's site, the model catalog refresh, its package update checks and the
+      #                         bug-report upload. The roles need none of them: deepseek-flash is in pi's bundled
+      #                         catalog, pi bumps come through Renovate, and extensions and skills load by path
+      #                         under --no-extensions. DeepSeek API calls are unaffected. The cost: a model added
+      #                         after the pinned pi release is seen only after a Renovate pi bump. Never on the
+      #                         allow list, so a pane's PI_OFFLINE=0 cannot turn any of it back on.
       # Left out on purpose: GH_TOKEN and every other GitHub token variable; ANTHROPIC_API_KEY,
       # CLAUDE_CODE_OAUTH_TOKEN and every other agent's key; OTEL_* and DOT_AGENT_DECK_PI_TELEMETRY, because
       # OTEL_EXPORTER_OTLP_HEADERS carries the telemetry backend's API key (the pi panes export no telemetry
       # of pi's own); and no Go variable, since dev/lima.yaml sets none (Go's defaults under HOME apply).
 
       # allowlisted <run|exec> <command> [<argument>...] runs the command under `env -i` and the allow list alone.
-      # Inside the function the positional parameters become: the NAME=value assignments, the marker and the role,
-      # then the command and its arguments, each unchanged.
+      # Inside the function the positional parameters become: the NAME=value assignments, the marker, the role and
+      # PI_OFFLINE=1, then the command and its arguments, each unchanged.
       allowlisted() {
         mode=$1
         shift
@@ -915,7 +949,7 @@ provision:
             set -- "$@" "${name}=${value}"
           fi
         done
-        set -- "$@" "SHIFT2EU_PI_TESTER=1" "SHIFT2EU_PI_ROLE=${role}"
+        set -- "$@" "SHIFT2EU_PI_TESTER=1" "SHIFT2EU_PI_ROLE=${role}" "PI_OFFLINE=1"
         while [ "${count}" -gt 0 ]; do
           set -- "$@" "$1"
           shift

@@ -508,6 +508,128 @@ func TestProjectClaudeSettingsDenyNoTabDuplicate(t *testing.T) {
 	}
 }
 
+// TestProjectClaudeSettingsRefusesTheRemovedTabForms pins the safety of the cleanup above (issue #830, the AI
+// reviewer's point on PR #827): that change removed the thirteen tab rules of the systemd user manager's verbs,
+// which is safe only if the space-written rule left in the file refuses the tab form as well. Claude Code's Bash
+// matcher normalises every tab, and every run of two or more spaces or tabs, to one space - in the rule and in the
+// command alike - for the wildcard rules every row below is (claudeCollapseWhitespace; ADR 0044 records that the
+// CLI's prefix branch normalises its pattern too, read from the pinned 2.1.334, but no row below depends on it) - so
+// each removed rule's tab command is the command its space-written sibling refuses. A row here is one such pair: the
+// tab form a tab rule used to spell, and the exact rule of the file that has to refuse it now. The rows pass as the
+// file stands; they exist so that a later narrowing of one of those rules, or a Claude Code release that reads a tab
+// differently, fails here instead of letting the form through unseen.
+func TestProjectClaudeSettingsRefusesTheRemovedTabForms(t *testing.T) {
+	t.Parallel()
+
+	data := readRepositoryFile(t, claudeProjectSettingsPath)
+
+	doc, err := decodeJSONDocument(data)
+	if err != nil {
+		t.Fatalf("%s: %v", claudeProjectSettingsPath, err)
+	}
+
+	_, deny := projectPermissionRules(t, doc)
+
+	cases := []struct {
+		name    string
+		rule    string
+		command string
+	}{
+		{
+			name:    "set-environment",
+			rule:    "Bash(*systemctl* set-environment*)",
+			command: "systemctl --user\tset-environment A=b",
+		},
+		{
+			name:    "unset-environment",
+			rule:    "Bash(*systemctl* unset-environment*)",
+			command: "systemctl --user\tunset-environment FOO",
+		},
+		{
+			name:    "import-environment",
+			rule:    "Bash(*systemctl* import-environment*)",
+			command: "systemctl --user\timport-environment A",
+		},
+		{
+			name:    "edit",
+			rule:    "Bash(*systemctl* edit*)",
+			command: "systemctl --user\tedit x.service",
+		},
+		{
+			name:    "daemon-reload",
+			rule:    "Bash(*systemctl* daemon-reload*)",
+			command: "systemctl --user\tdaemon-reload",
+		},
+		{
+			name:    "daemon-reexec",
+			rule:    "Bash(*systemctl* daemon-reexec*)",
+			command: "systemctl --user\tdaemon-reexec",
+		},
+		{
+			name:    "link",
+			rule:    "Bash(*systemctl* link*)",
+			command: "systemctl --user\tlink /tmp/foo.service",
+		},
+		{
+			name:    "enable",
+			rule:    "Bash(*systemctl* enable*)",
+			command: "systemctl --user\tenable /tmp/foo.service",
+		},
+		{
+			name:    "reenable",
+			rule:    "Bash(*systemctl* reenable*)",
+			command: "systemctl --user\treenable foo.service",
+		},
+		{
+			name:    "add-wants",
+			rule:    "Bash(*systemctl* add-wants*)",
+			command: "systemctl --user\tadd-wants default.target foo.service",
+		},
+		{
+			name:    "add-requires",
+			rule:    "Bash(*systemctl* add-requires*)",
+			command: "systemctl --user\tadd-requires default.target foo.service",
+		},
+		{
+			name:    "preset",
+			rule:    "Bash(*systemctl* preset *)",
+			command: "systemctl --user\tpreset\tx.service",
+		},
+		{
+			name:    "mask",
+			rule:    "Bash(*systemctl* mask*)",
+			command: "systemctl --user\tmask foo.service",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// A row whose command holds no tab pins nothing about the tab forms: the removed rule and the one that
+			// has to stand in for it would be the same spelling, and the row would pass whatever the matcher did.
+			if !strings.Contains(tc.command, "\t") {
+				t.Fatalf("the row %q's command %q holds no tab, so it is no tab form and pins nothing about issue #830", tc.name, tc.command)
+			}
+
+			if _, ok := deny[tc.rule]; !ok {
+				t.Fatalf("%s: permissions.deny holds no %q, the rule the file has to keep for the tab form %q: Claude Code reads a tab as one space, so this space-written rule is what refuses that form once issue #815 removed the tab rule that spelled it, and without it the form is refused by nothing (issue #830)",
+					claudeProjectSettingsPath, tc.rule, tc.command)
+			}
+
+			content, ok := claudeBashRuleContent(tc.rule)
+			if !ok {
+				t.Fatalf("%q is no Bash rule, so the row pins no refusal at all (issue #830)", tc.rule)
+			}
+
+			if !claudeBashRuleMatches(content, tc.command) {
+				t.Errorf("the deny rule %q of %s does not refuse the command %q, whose words a tab separates: Claude Code normalises every tab, and every run of two or more spaces or tabs, to one space in the rule and in the command before it matches them, so the rule left for the tab form issue #815 removed the tab rule for has to refuse it - and does not, which leaves the user manager's environment reachable (issue #830)",
+					tc.rule, claudeProjectSettingsPath, tc.command)
+			}
+		})
+	}
+}
+
 // claudeProjectDenyList returns permissions.deny of the document as the list of rules the file writes, in the file's
 // order and with a repeat kept: projectPermissionRules reads the same list as a set, which is what the tables above
 // need, and a test about the file's own redundancy - a rule written twice, or once with a tab and once with a space
@@ -1170,7 +1292,8 @@ func claudeBashRuleContent(rule string) (string, bool) {
 
 // claudeBashRuleMatches reports whether a `Bash` rule's content matches the whole command, as Claude Code reads it.
 // The content and the command are normalised first, then the content goes through two unescape steps before the
-// wildcard matcher sees it (the audit's M1 on issue #777). The normalisation is the CLI's own: the content is
+// wildcard matcher sees it (the audit's M1 on issue #777). The normalisation is the CLI's own, `bcn` on the pinned
+// Claude Code 2.1.334 (see claudeCollapseWhitespace, and issue #830 for re-checking it at a pin bump): the content is
 // trimmed, and every tab and every run of two or more spaces or tabs is one space, in the content and in the command
 // alike, which is why the file's tab rules of issue #754 are the same rules as their space-written siblings. The
 // rule's own escapes are then removed - `\(` is `(`, `\)` is `)`, and `\\` is a single backslash - and the matcher
@@ -1282,6 +1405,12 @@ func claudeBashRuleMatches(content, command string) bool {
 // space, as the CLI normalises a rule's content and the command before it matches them (the audit's M1 on issue
 // #777). A single space stays one, which is why a rule of the file's space-written form reaches the tab-separated
 // spelling of the same command.
+//
+// This mirrors the pinned Claude Code 2.1.334 (.github/claude-code.yaml): its helper `bcn` is
+// `e.replace(/[ \t]{2,}|\t/g, " ")`, and the Bash wrapper `Ywe` applies it through `Nee(...,!0)` to the content of a
+// wildcard (`*`) and a prefix (`:*`) rule and to the command - never to an exact rule, which holds no `*`. It must be
+// re-checked at each Claude Code pin bump: a release that stops normalising, or narrows it to runs of two or more,
+// makes every space rule stop refusing the tab form its removed tab sibling used to refuse (issue #830).
 func claudeCollapseWhitespace(s string) string {
 	var collapsed strings.Builder
 

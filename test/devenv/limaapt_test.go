@@ -16,13 +16,24 @@
 //     alone must still not take the security updates with it. It is read as PARAM_ubuntuSecurityMirror by the same
 //     step, and make vm-up passes it to limactl from UBUNTU_SECURITY_MIRROR, validated as UBUNTU_MIRROR is. With
 //     both params at their defaults neither URI moves.
-//   - the drop-in's values are the ones issue #794 measured on Ubuntu 26.04's apt 3.2 - the release Lima's floating
-//     `_images/ubuntu-lts` base (dev/lima.yaml:14) gave at that measurement, so a bump of that base means measuring
-//     them again - a 15-second transfer time-out for http and https and 2 retries. `apt-get update`'s index fetch is
-//     then bounded by about 4.5 minutes in the worst case, inside half of Lima's 600-second boot limit; the
-//     install's .deb downloads are not bounded by these values, which is a follow-up, and the step's `apt-get
-//     update` carries `--error-on=any`, so an index it could not fetch fails the step with apt's own error instead
-//     of leaving the VM up without, say, the security index.
+//   - the drop-in's values are the ones issue #794 measured on Ubuntu 26.04's apt 3.2 - a 15-second transfer
+//     time-out for http and https and 2 retries. `apt-get update`'s index fetch is then bounded by about 4.5
+//     minutes in the worst case, inside half of Lima's 600-second boot limit, and the step's `apt-get update`
+//     carries `--error-on=any`, so an index it could not fetch fails the step with apt's own error instead of
+//     leaving the VM up without, say, the security index. The base names that measured release's own Lima image
+//     template (`template:_images/ubuntu-26.04`, issue #819 V3) instead of the floating `template:_images/ubuntu-lts`
+//     it was created from before, so the release can no longer move unseen under these values:
+//     TestLimaBaseNamesTheMeasuredUbuntuRelease fails instead, and the values are measured again against the apt the
+//     new release brings (issue #794).
+//   - the install's .deb downloads are bounded by the step itself (issue #819 V1): the drop-in's values bound the
+//     index fetch only, while every .deb of an install pays them one after another, so a mirror that stalls
+//     mid-download could outlast the boot. The step fetches them with
+//     `timeout --kill-after=15 180 apt-get install --download-only`, whose kill-after also ends a download that
+//     ignores SIGTERM, and then unpacks them with `apt-get install --no-download` and no time-out around it, so dpkg
+//     is never killed mid-install. A download that runs out of either bound then fails the step with its own message,
+//     naming the 180 seconds and the ubuntuMirror param, and timeout's status. apt's share of the boot is then the
+//     index fetch's 273 seconds, the download bound's 180 and the kill-after's 15, and with an assumed 120 seconds for
+//     the rest of the boot the boot's worst case is 588 seconds, inside Lima's 600.
 //
 // The rewrite's behaviour is pinned by running the step in limaaptstep_test.go, which needs the step to prefix the
 // files it writes with SHIFT2EU_APT_ROOT, as the swap step of issue #294 does with SHIFT2EU_SWAP_ROOT: this file
@@ -105,6 +116,37 @@ const (
 	// aptRetryBackoffCap is the wait apt's retry back-off stops growing at: retry i waits min(2^i, 30) seconds
 	// (issue #794, measured against apt 3.2), so the exponential part ends after the fifth retry.
 	aptRetryBackoffCap = 30 * time.Second
+	// limaBootLimitSeconds is how long Lima waits for the VM to come up before it fails the boot with its generic
+	// probe timeout (issue #498): the whole budget below is judged against it.
+	limaBootLimitSeconds = 600
+	// aptInstallDownloadTimeoutSeconds is N of issue #819 V1: the seconds the step's
+	// `timeout --kill-after=<kill-after> N apt-get install --download-only` may spend fetching the packages' .deb files.
+	// issue #794's drop-in bounds `apt-get update`'s index fetch, at 273 seconds in the worst case, but every .deb of an
+	// install pays the same time-outs one after another, so a mirror that stalls mid-download is bounded by nothing.
+	aptInstallDownloadTimeoutSeconds = 180
+	// aptInstallDownloadKillAfterSeconds is the grace period that download's `timeout` grants after SIGTERM (issue
+	// #819): without one, a curl or a mirror that ignores the signal keeps the download running past its 180 seconds,
+	// which is no hard bound at all. It is one more second of the budget rather than part of the 180.
+	aptInstallDownloadKillAfterSeconds = 15
+	// aptBootMarginSeconds is what the boot is assumed to cost beside apt's worst cases, not what anything measured:
+	// the steps after the install - the gh, pi and dot-agent-deck downloads, the tool builds, whose own curl calls
+	// the provisioning bounds nowhere yet (a follow-up issue) - so that apt's share of the boot (the index fetch, the
+	// download bound and its kill-after) plus this margin stays under limaBootLimitSeconds.
+	aptBootMarginSeconds = 120
+	// aptDownloadOnlyFlag and aptNoDownloadFlag are the two halves of a bounded install (issue #819 V1): the first
+	// fetches every .deb under `timeout` with a kill-after, the second unpacks and configures them with no time-out
+	// around it, so dpkg is never killed halfway through a package.
+	aptDownloadOnlyFlag = "--download-only"
+	aptNoDownloadFlag   = "--no-download"
+	// measuredUbuntuRelease is the Ubuntu release the apt drop-in's values were measured on (issue #794: 15-second
+	// transfer time-outs and 2 retries against apt 3.2). dev/lima.yaml's base names that release's own Lima image
+	// template, so an offline test sees the release move under the budget instead of a floating `ubuntu-lts`
+	// hiding it (issue #819 V3).
+	measuredUbuntuRelease = "26.04"
+	// limaBaseImagePrefix is what an entry of the template's base: list that pins a release begins with: Lima's
+	// image template of a versioned Ubuntu, `template:_images/ubuntu-<release>`. The floating one is
+	// `template:_images/ubuntu-lts`, which names no release this repository measured anything on.
+	limaBaseImagePrefix = "template:_images/ubuntu-"
 )
 
 // aptAcquireOptions are the options the drop-in must set: a transfer timeout for each protocol apt fetches over,
@@ -920,8 +962,9 @@ func TestAPTDropinStatement(t *testing.T) {
 //
 // The rows are the values issue #498 shipped, the ones issue #794 chose, and the ones a later change may be tempted
 // by: the stalled archive host alone must fit the budget, and a time-out of 20 seconds or more cannot. Every number
-// here comes from apt 3.2 on Ubuntu 26.04, the release Lima's floating `_images/ubuntu-lts` base (dev/lima.yaml:14)
-// gave when issue #794 measured it: a bump of that base means measuring these formulas against the apt it brings.
+// here comes from apt 3.2 on Ubuntu 26.04, the release dev/lima.yaml's base names (issue #819 V3
+// pins that the base stays on it): a base on another release means measuring these formulas against the apt it
+// brings, and TestLimaBaseNamesTheMeasuredUbuntuRelease fails until the constant in this file names that release.
 func TestAPTMirrorFailureBudget(t *testing.T) {
 	t.Parallel()
 
@@ -1716,4 +1759,690 @@ func TestMakeVMCreatePassesTheUbuntuMirrorsToVMUp(t *testing.T) {
 		t.Errorf("make vm-create %s=%s does not hand the security mirror to its make vm-up: the VM is created from dev/lima.yaml's default security mirror, %s, and a maintainer whose network cannot reach security.ubuntu.com cannot provision it at all (issue #790)",
 			ubuntuSecurityMirrorVar, securityMirror, ubuntuSecurityMirrorDefault)
 	}
+}
+
+// aptInstallCall is one `apt-get install` of dev/lima.yaml's provisioning: the command that wraps it, the words of
+// the apt-get command itself, and where it stands in the order Lima runs the steps.
+type aptInstallCall struct {
+	place provisionLine
+	wrap  []string // the words before apt-get on its simple command, such as {"timeout", "180"}
+	words []string // apt-get and its arguments, the download flag of issue #819 V1 included
+}
+
+// aptInstallCalls returns every `apt-get install` of the provisioning, in the order Lima runs them: the calls whose
+// subcommand is install, whatever wrapper and flags precede the apt-get word of their simple command.
+func aptInstallCalls(scripts []provisionScript) []aptInstallCall {
+	var calls []aptInstallCall
+
+	for _, line := range provisionLines(scripts) {
+		for _, words := range commandWords(line.text) {
+			at := slices.Index(words, "apt-get")
+			if at < 0 || aptGetSubcommand(words[at:]) != "install" {
+				continue
+			}
+
+			calls = append(calls, aptInstallCall{place: line, wrap: words[:at], words: words[at:]})
+		}
+	}
+
+	return calls
+}
+
+// firstInstallWith returns the first `apt-get install` of the calls whose download flag is flag, and whether there is
+// one: a call that carries neither flag of issue #819 V1 is neither half.
+func firstInstallWith(calls []aptInstallCall, flag string) (aptInstallCall, bool) {
+	for _, call := range calls {
+		if aptInstallDownloadFlag(call.words) == flag {
+			return call, true
+		}
+	}
+
+	return aptInstallCall{}, false
+}
+
+// aptInstallDownloadFlag returns the download flag an `apt-get install` call carries - aptDownloadOnlyFlag for the
+// half that fetches the .deb files, aptNoDownloadFlag for the one that unpacks them - and the empty string for a call
+// that carries neither, which is a call whose download nothing bounds (issue #819 V1).
+func aptInstallDownloadFlag(words []string) string {
+	switch {
+	case slices.Contains(words, aptDownloadOnlyFlag):
+		return aptDownloadOnlyFlag
+	case slices.Contains(words, aptNoDownloadFlag):
+		return aptNoDownloadFlag
+	}
+
+	return ""
+}
+
+// aptInstallRequest is what an `apt-get install` call asks apt for, with the download flag of issue #819 V1 dropped:
+// the flags and the packages of the call, so the two halves of a bounded install can be compared as the one set of
+// packages they install.
+func aptInstallRequest(words []string) []string {
+	var request []string
+
+	for _, word := range words[1:] {
+		if word == aptDownloadOnlyFlag || word == aptNoDownloadFlag {
+			continue
+		}
+
+		request = append(request, word)
+	}
+
+	return request
+}
+
+// timeoutBound is what the `timeout` wrapping an `apt-get install` allows (issue #819 V1): the seconds it gives the
+// command before SIGTERM, and the kill-after grace period it grants before SIGKILL.
+type timeoutBound struct {
+	seconds   int // the duration timeout gives its command, 0 for a timeout this reader cannot read
+	killAfter int // the --kill-after the same timeout gives it, 0 when it carries none
+}
+
+// parseTimeoutBound returns what the `timeout` of wrap allows - {"timeout", "--kill-after=15", "180"} is 180 seconds
+// with a 15-second kill-after, and {"timeout", "-k", "15", "180"} the same - and a zero timeoutBound for a call that
+// no `timeout` wraps, or whose duration or kill-after is not whole seconds this reader can compare to the budget.
+func parseTimeoutBound(wrap []string) timeoutBound {
+	bound := timeoutBound{}
+
+	if len(wrap) < 2 || wrap[0] != "timeout" {
+		return bound
+	}
+
+	for i := 1; i < len(wrap); i++ {
+		word := wrap[i]
+
+		switch {
+		case word == "-k" || word == "--kill-after":
+			if i+1 == len(wrap) {
+				return timeoutBound{}
+			}
+
+			bound.killAfter = timeoutOptionSeconds(wrap[i+1])
+			i++
+		case strings.HasPrefix(word, "--kill-after="):
+			bound.killAfter = timeoutOptionSeconds(strings.TrimPrefix(word, "--kill-after="))
+		case strings.HasPrefix(word, "-k") && len(word) > len("-k"):
+			bound.killAfter = timeoutOptionSeconds(strings.TrimPrefix(word, "-k"))
+		case strings.HasPrefix(word, "-"):
+			// Another option, such as --preserve-status or --foreground: it takes no duration this budget counts.
+		default:
+			bound.seconds = timeoutOptionSeconds(word)
+		}
+	}
+
+	return bound
+}
+
+// timeoutOptionSeconds reads a `timeout` duration as a whole number of seconds, and 0 for anything else: this
+// reader compares the template's values to constants of whole seconds, so a suffix such as `3m` is no value it reads.
+func timeoutOptionSeconds(word string) int {
+	seconds, err := strconv.Atoi(word)
+	if err != nil {
+		return 0
+	}
+
+	return seconds
+}
+
+// timeoutSeconds returns the seconds the `timeout` of wrap gives its command - {"timeout", "--kill-after=15", "180"} is
+// 180 - and 0 for a call that no `timeout` wraps, or one whose duration is not whole seconds this reader can compare
+// to the budget. The grace period the same `timeout` grants is timeoutKillAfterSeconds.
+func timeoutSeconds(wrap []string) int {
+	return parseTimeoutBound(wrap).seconds
+}
+
+// timeoutKillAfterSeconds returns the grace period the `timeout` of wrap grants after SIGTERM - 15 for
+// {"timeout", "--kill-after=15", "180"}, and for {"timeout", "-k", "15", "180"} - and 0 for a `timeout` that carries
+// none, or whose value is not whole seconds.
+func timeoutKillAfterSeconds(wrap []string) int {
+	return parseTimeoutBound(wrap).killAfter
+}
+
+// aptDownloadFailureBranch returns the shell text of the `||` branch that follows an `apt-get install` on its line -
+// what the step runs when that call fails - and the empty string for a line that holds no `||`. The branch is what a
+// timed-out download says before the step stops (issue #819 V2).
+func aptDownloadFailureBranch(line string) string {
+	if hash := shellCommentStart(line); hash >= 0 {
+		line = line[:hash]
+	}
+
+	at := strings.Index(line, "||")
+	if at < 0 {
+		return ""
+	}
+
+	return strings.TrimSpace(line[at+len("||"):])
+}
+
+// aptFailureStatusWord matches the one word that captures a failed command's status, the `rc=$?` of the shell, whose
+// `$` and `?` are both literal characters of the word.
+var aptFailureStatusWord = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=\$\?$`)
+
+// aptFailureStatus returns the name of the variable a `||` branch captures the failed command's status in - the `rc` of
+// `rc=$?` - and the empty string for a branch that captures none, whose exit can then only be a status it chose itself.
+// The word is read on its own, as the shell reads it, because the `&` of a `>&2` on the same line is no separator it
+// must cross.
+func aptFailureStatus(branch string) string {
+	for _, field := range strings.FieldsFunc(branch, func(r rune) bool { return strings.ContainsRune("; \t", r) }) {
+		if match := aptFailureStatusWord.FindStringSubmatch(field); match != nil {
+			return match[1]
+		}
+	}
+
+	return ""
+}
+
+// aptFailureExitsWith reports whether the branch text ends the step with the status the branch captured in name: the
+// `exit "${rc}"` of issue #819's download, in the spellings the shell accepts. A branch that captures no status -
+// name is empty - exits with a status it chose, so no spelling of an empty variable (`exit ${}`, `exit $`) counts as
+// one: those match unrelated text in a branch that never captured a status.
+func aptFailureExitsWith(branch, name string) bool {
+	if name == "" {
+		return false
+	}
+
+	for _, word := range []string{`"${` + name + `}"`, `${` + name + `}`, `"$` + name + `"`, `$` + name} {
+		if strings.Contains(branch, "exit "+word) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// TestAPTDownloadWrapperAndFailureBranch pins what the checks of TestLimaProvisioningBoundsTheInstallDownload read from
+// an `apt-get install` line: the words of the download stop at its `||`, the kill-after of the `timeout` in front of
+// them, and the branch after it the message and the status a timed-out download leaves. The rows below are fixtures
+// that hold the words the template now writes - both params, the sources file and the captured status - so they pin the
+// readers against a form the template actually holds (issue #819 V1 and V2). The branch names both the ubuntuMirror and
+// the ubuntuSecurityMirror params - the grep prints every `URIs:` line of the file, and those lines do not say which
+// param each mirror came from - and the sources file itself, never ${PARAM_ubuntuMirror} or
+// ${PARAM_ubuntuSecurityMirror}: only the mirror step may read those params, so the one-script rule of issue #498 keeps
+// them out of the download's message.
+func TestAPTDownloadWrapperAndFailureBranch(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name          string
+		line          string
+		wantSeconds   int    // the duration the `timeout` gives the download, 0 for none this reader reads
+		wantKillAfter int    // the kill-after that `timeout` grants, 0 for none
+		wantBranch    bool   // whether the line holds a `||` branch at all
+		wantStatus    string // the variable the branch captures the download's status in, empty for none
+		wantExits     bool   // whether the branch exits with that status
+	}{
+		{
+			name: "the-form-issue-819-asks-for",
+			line: `timeout --kill-after=15 180 apt-get install -y --no-install-recommends --download-only ${pkgs} || { rc=$?; echo >&2 "issue #819: the 180-second download bound ran out (exit ${rc}); it fetched from the ubuntuMirror and ubuntuSecurityMirror params' mirrors, $(grep -h '^URIs:' /etc/apt/sources.list.d/ubuntu.sources | tr '\n' ' ')- pick a faster one with those params"; exit "${rc}"; }`,
+
+			wantSeconds: aptInstallDownloadTimeoutSeconds, wantKillAfter: aptInstallDownloadKillAfterSeconds,
+			wantBranch: true, wantStatus: "rc", wantExits: true,
+		},
+		{
+			name: "the-k-spelling-of-the-kill-after",
+			line: `timeout -k 15 180 apt-get install -y --download-only ${pkgs} || { rc=$?; echo >&2 "ran out on the ubuntuMirror and ubuntuSecurityMirror params' mirrors"; exit "${rc}"; }`,
+
+			wantSeconds: aptInstallDownloadTimeoutSeconds, wantKillAfter: aptInstallDownloadKillAfterSeconds,
+			wantBranch: true, wantStatus: "rc", wantExits: true,
+		},
+		{
+			name: "a-download-with-no-kill-after-and-no-branch",
+			line: `timeout 180 apt-get install -y --no-install-recommends --download-only ${pkgs}`,
+
+			wantSeconds: aptInstallDownloadTimeoutSeconds, wantKillAfter: 0,
+		},
+		{
+			name: "a-branch-that-exits-zero",
+			line: `timeout --kill-after=15 180 apt-get install --download-only ${pkgs} || { rc=$?; echo >&2 "ran out"; exit 0; }`,
+
+			wantSeconds: aptInstallDownloadTimeoutSeconds, wantKillAfter: aptInstallDownloadKillAfterSeconds,
+			wantBranch: true, wantStatus: "rc", wantExits: false,
+		},
+		{
+			name: "a-branch-that-captures-no-status",
+			line: `timeout --kill-after=15 180 apt-get install --download-only ${pkgs} || { echo >&2 "ran out"; exit 1; }`,
+
+			wantSeconds: aptInstallDownloadTimeoutSeconds, wantKillAfter: aptInstallDownloadKillAfterSeconds,
+			wantBranch: true, wantStatus: "", wantExits: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			calls := aptInstallCalls([]provisionScript{{script: []string{tc.line}}})
+			if len(calls) != 1 {
+				t.Fatalf("aptInstallCalls(%q) = %d calls, want 1: a line that runs one `apt-get install`, whatever follows it, is one call (issue #819 V1)", tc.line, len(calls))
+			}
+
+			call := calls[0]
+
+			if seconds := timeoutSeconds(call.wrap); seconds != tc.wantSeconds {
+				t.Errorf("timeoutSeconds(%q) = %d, want %d: the download's bound is read from the `timeout` in front of its apt-get (issue #819 V1)", call.wrap, seconds, tc.wantSeconds)
+			}
+
+			if killAfter := timeoutKillAfterSeconds(call.wrap); killAfter != tc.wantKillAfter {
+				t.Errorf("timeoutKillAfterSeconds(%q) = %d, want %d: the kill-after is read from the same `timeout`, in the --kill-after=15 and the -k 15 spelling alike (issue #819 V1)", call.wrap, killAfter, tc.wantKillAfter)
+			}
+
+			// The download's own words stop at the `||`: the branch's commands are no part of them, so the packages and
+			// the flags of the two halves of the install stay comparable.
+			if len(call.words) == 0 || call.words[len(call.words)-1] != "${pkgs}" {
+				t.Errorf("aptInstallCalls(%q) reads the download's words as %q, want them to end with %q: the words of the download are those before its `||` (issue #819 V1)", tc.line, call.words, "${pkgs}")
+			}
+
+			if slices.Contains(call.words, "echo") || slices.Contains(call.words, "exit") {
+				t.Errorf("aptInstallCalls(%q) reads %q into the download's words: the `||` branch is the failure's message, not part of the command that is wrapped and compared (issue #819 V1)", tc.line, call.words)
+			}
+
+			branch := aptDownloadFailureBranch(tc.line)
+			if hasBranch := branch != ""; hasBranch != tc.wantBranch {
+				t.Errorf("aptDownloadFailureBranch(%q) = %q, want a branch: %t: only the `||` after the download is its failure branch (issue #819 V2)", tc.line, branch, tc.wantBranch)
+			}
+
+			if status := aptFailureStatus(branch); status != tc.wantStatus {
+				t.Errorf("aptFailureStatus(%q) = %q, want %q: the branch's captured status is the `rc` of `rc=$?` (issue #819 V2)", branch, status, tc.wantStatus)
+			}
+
+			if exits := aptFailureExitsWith(branch, tc.wantStatus); exits != tc.wantExits {
+				t.Errorf("aptFailureExitsWith(%q, %q) = %t, want %t: the branch exits with the status it captured, never with one it chose (issue #819 V2)", branch, tc.wantStatus, exits, tc.wantExits)
+			}
+		})
+	}
+}
+
+// TestLimaProvisioningBoundsTheInstallDownload pins issue #819 V1: issue #794's drop-in bounds `apt-get update`'s index
+// fetch, but not a mirror that stalls while `apt-get install` downloads its .deb files, where every .deb pays the
+// same time-outs one after another, so a stalled mirror outlasts Lima's 600-second boot limit and the maintainer sees
+// the generic probe timeout of issue #498 again. The step installs its packages in two calls: a
+// `timeout --kill-after=15 180 apt-get install --download-only` that fetches every .deb under a bound of its own, and
+// then an `apt-get install --no-download` that unpacks and configures them with no time-out around it, because a
+// time-out around the unpack would kill dpkg halfway through a package. A download that runs out of its bound fails
+// the step with its own message rather than timeout's bare status (issue #819 V2).
+func TestLimaProvisioningBoundsTheInstallDownload(t *testing.T) {
+	t.Parallel()
+
+	scripts := provisionScripts(t, readRepoFile(t, limaTemplateRepoPath))
+	calls := aptInstallCalls(scripts)
+
+	if len(calls) == 0 {
+		t.Fatalf("%s's provisioning runs no `apt-get install`, so this test pins nothing: the system step installs the VM's packages with apt-get (issues #498 and #819 V1)", limaTemplateRepoPath)
+	}
+
+	download, hasDownload := firstInstallWith(calls, aptDownloadOnlyFlag)
+	unpack, hasUnpack := firstInstallWith(calls, aptNoDownloadFlag)
+
+	t.Run("no-install-downloads-unbounded", func(t *testing.T) {
+		t.Parallel()
+
+		for _, call := range calls {
+			if aptInstallDownloadFlag(call.words) != "" {
+				continue
+			}
+
+			t.Errorf("%s's `%s`, at %s, carries neither %s nor %s: that call fetches its .deb files with no bound of its own, so a mirror that stalls mid-download keeps it waiting until Lima's %d-second boot limit fails the boot with nothing in it saying which mirror stalled (issue #819 V1). Fetch the packages first with `timeout %d apt-get install %s ...` and then unpack them with `apt-get install %s ...`",
+				limaTemplateRepoPath, strings.Join(call.words, " "), describePlace(scripts, call.place), aptDownloadOnlyFlag, aptNoDownloadFlag,
+				limaBootLimitSeconds, aptInstallDownloadTimeoutSeconds, aptDownloadOnlyFlag, aptNoDownloadFlag)
+		}
+	})
+
+	t.Run("the-download-runs-under-the-time-out", func(t *testing.T) {
+		t.Parallel()
+
+		if !hasDownload {
+			t.Fatalf("%s's provisioning runs no `apt-get install %s`, so nothing bounds the .deb download: the drop-in's time-outs bound `apt-get update`'s index fetch, while every .deb of an install pays them one after another, and a mirror that stalls mid-install outlasts Lima's %d-second boot limit (issue #819 V1)",
+				limaTemplateRepoPath, aptDownloadOnlyFlag, limaBootLimitSeconds)
+		}
+
+		seconds := timeoutSeconds(download.wrap)
+		switch {
+		case seconds == 0:
+			t.Errorf("%s's `%s`, at %s, is wrapped in no `timeout`: without one the download's bound is the drop-in's time-outs alone, which a stalled mirror pays once per .deb, so the install of the step's packages is as unbounded as it was before issue #819 V1. Wrap it as `timeout %d apt-get install %s ...`",
+				limaTemplateRepoPath, strings.Join(download.words, " "), describePlace(scripts, download.place), aptInstallDownloadTimeoutSeconds, aptDownloadOnlyFlag)
+		case seconds != aptInstallDownloadTimeoutSeconds:
+			t.Errorf("%s's `%s`, at %s, is wrapped in `timeout %d`, want `timeout %d`: the budget of TestAPTBootBudgetWithTheInstallDownload is computed from that N (%s = %s s, inside Lima's %d), so a different bound is argued there first (issue #819 V1)",
+				limaTemplateRepoPath, strings.Join(download.words, " "), describePlace(scripts, download.place), seconds, aptInstallDownloadTimeoutSeconds,
+				aptSolutionBudget().describe(), aptSeconds(aptSolutionBudget().total()), limaBootLimitSeconds)
+		}
+	})
+
+	t.Run("the-download-is-killed-after-its-time-out", func(t *testing.T) {
+		t.Parallel()
+
+		if !hasDownload {
+			t.Fatalf("%s's provisioning runs no `apt-get install %s`, so nothing bounds the .deb download and no kill-after has a bound to follow: the subtest above reports the missing bound (issue #819 V1)",
+				limaTemplateRepoPath, aptDownloadOnlyFlag)
+		}
+
+		killAfter := timeoutKillAfterSeconds(download.wrap)
+		switch {
+		case killAfter == 0:
+			t.Errorf("%s's `%s`, at %s, is wrapped in `timeout %d` with no --kill-after: a download that ignores SIGTERM keeps running past its bound, so the bound is no hard one and a stalled mirror still outlasts Lima's %d-second boot limit. Wrap it as `timeout --kill-after=%d %d apt-get install %s ...`, so timeout's SIGKILL ends the download %d seconds after its %d (issue #819 V1)",
+				limaTemplateRepoPath, strings.Join(download.words, " "), describePlace(scripts, download.place), timeoutSeconds(download.wrap),
+				limaBootLimitSeconds, aptInstallDownloadKillAfterSeconds, aptInstallDownloadTimeoutSeconds, aptDownloadOnlyFlag,
+				aptInstallDownloadKillAfterSeconds, aptInstallDownloadTimeoutSeconds)
+		case killAfter != aptInstallDownloadKillAfterSeconds:
+			t.Errorf("%s's `%s`, at %s, grants a `--kill-after` of %d seconds, want %d: the budget of TestAPTBootBudgetWithTheInstallDownload adds the kill-after to the download's bound (%s = %s s, inside Lima's %d), so a different grace period is argued there first (issue #819 V1)",
+				limaTemplateRepoPath, strings.Join(download.words, " "), describePlace(scripts, download.place), killAfter, aptInstallDownloadKillAfterSeconds,
+				aptSolutionBudget().describe(), aptSeconds(aptSolutionBudget().total()), limaBootLimitSeconds)
+		}
+	})
+
+	t.Run("a-failed-download-says-which-bound-and-mirror", func(t *testing.T) {
+		t.Parallel()
+
+		if !hasDownload {
+			t.Fatalf("%s's provisioning runs no `apt-get install %s`, so no download fails and there is no failure message to pin (issue #819 V1)",
+				limaTemplateRepoPath, aptDownloadOnlyFlag)
+		}
+
+		line := scripts[download.place.step].script[download.place.line]
+		place := describePlace(scripts, download.place)
+		branch := aptDownloadFailureBranch(line)
+
+		if branch == "" {
+			t.Errorf("%s's download, at %s, is followed by no `||` branch, so a download that runs out of its bound ends the step with timeout's status alone: cloud-init-output.log then says neither that it was the download, nor its %d-second bound, nor which mirror the %s and %s params named. Follow it with `|| { rc=$?; echo >&2 \"...the %d-second download bound of issue #819 (exit ${rc})...the %s and %s params' mirrors, $(grep -h '^URIs:' %s | tr '\\n' ' ')...\"; exit \"${rc}\"; }`: name both params, because that grep prints every `URIs:` line of the file and those lines do not say which param each mirror came from, and let the sources file, not ${%s} or ${%s}, say which mirror each holds, because the mirror step is the one script that may read those params - Lima refuses a param no script names, and a second reader would break the one-script rule of issue #498 - so this step has only that file to say which mirror it fetched from (issues #498 and #819 V2)",
+				limaTemplateRepoPath, place, aptInstallDownloadTimeoutSeconds, ubuntuMirrorParam, ubuntuSecurityMirrorParam,
+				aptInstallDownloadTimeoutSeconds, ubuntuMirrorParam, ubuntuSecurityMirrorParam, ubuntuSourcesPath,
+				ubuntuMirrorEnv, ubuntuSecurityMirrorEnv)
+
+			return
+		}
+
+		if !strings.Contains(branch, ">&2") {
+			t.Errorf("%s's download failure branch, at %s, writes nothing to stderr (`%s`): the message a maintainer reads in cloud-init-output.log is the step's stderr, so a branch that prints only to stdout says nothing where the failure is looked for (issue #819 V2)",
+				limaTemplateRepoPath, place, branch)
+		}
+
+		if !strings.Contains(branch, strconv.Itoa(aptInstallDownloadTimeoutSeconds)) {
+			t.Errorf("%s's download failure branch, at %s, names no %d-second bound (`%s`): the branch is there to say which bound ran out, so it names the download's own %d seconds rather than leaving the maintainer to read timeout's status (issue #819 V2)",
+				limaTemplateRepoPath, place, aptInstallDownloadTimeoutSeconds, branch, aptInstallDownloadTimeoutSeconds)
+		}
+
+		// The grep prints every `URIs:` line of the file, and those lines do not say which param each mirror came from,
+		// so the message names both params - a maintainer picks one or the other mirror - and the sources file, this
+		// step's only witness of which mirror it fetched from (the one-script rule of issue #498, reviewer #8).
+		var missing []string
+
+		for _, name := range []string{ubuntuMirrorParam, ubuntuSecurityMirrorParam, ubuntuSourcesPath} {
+			if !strings.Contains(branch, name) {
+				missing = append(missing, name)
+			}
+		}
+
+		if len(missing) > 0 {
+			t.Errorf("%s's download failure branch, at %s, does not name %s (`%s`): the maintainer's first question after a timed-out download is which mirror it fetched from, so the branch names both params the maintainer picks the mirrors with - %s and %s, since the grep prints every `URIs:` line of the file and none of them says which param its mirror came from - and the sources file, %s, whose URIs are this step's only witness of which mirror it fetched from. It cannot print ${%s} or ${%s} itself: the mirror step is the one script that may read those params (the one-script rule of issue #498) (issues #498 and #819 V2)",
+				limaTemplateRepoPath, place, missing, branch, ubuntuMirrorParam, ubuntuSecurityMirrorParam, ubuntuSourcesPath, ubuntuMirrorEnv, ubuntuSecurityMirrorEnv)
+		}
+
+		status := aptFailureStatus(branch)
+		if status == "" {
+			t.Errorf("%s's download failure branch, at %s, captures no status (`%s`): a branch that exits a status of its own hides timeout's, so a killed download and a failed one look the same. Capture it first, as `rc=$?`, and exit it (issue #819 V2)",
+				limaTemplateRepoPath, place, branch)
+
+			return
+		}
+
+		if !aptFailureExitsWith(branch, status) {
+			t.Errorf("%s's download failure branch, at %s, does not exit with the status it captured in %s (`%s`): the step must still fail when the download does, with timeout's status - 124 when SIGTERM ended it, 137 when the kill-after's SIGKILL did - and not with one the branch chose (issue #819 V2)",
+				limaTemplateRepoPath, place, status, branch)
+		}
+	})
+
+	t.Run("the-unpack-runs-under-no-time-out", func(t *testing.T) {
+		t.Parallel()
+
+		if !hasUnpack {
+			t.Fatalf("%s's provisioning runs no `apt-get install %s`, so the download and the unpack are one call, which a time-out around it would kill mid-install: after `timeout %d apt-get install %s ...` the packages must be unpacked with `apt-get install %s ...` and no time-out around it, or a slow dpkg leaves them half configured (issue #819 V1)",
+				limaTemplateRepoPath, aptNoDownloadFlag, aptInstallDownloadTimeoutSeconds, aptDownloadOnlyFlag, aptNoDownloadFlag)
+		}
+
+		if seconds := timeoutSeconds(unpack.wrap); seconds > 0 {
+			t.Errorf("%s's `%s`, at %s, is wrapped in `timeout %d`: a time-out around the unpack kills dpkg with nothing to resume from - a package left half configured, and the VM's next boot runs the step again on a dpkg nobody asked to interrupt, while a killed download is simply fetched again. Only the download runs under `timeout` (issue #819 V1)",
+				limaTemplateRepoPath, strings.Join(unpack.words, " "), describePlace(scripts, unpack.place), seconds)
+		} else if len(unpack.wrap) > 0 {
+			t.Errorf("%s's `%s`, at %s, is wrapped in `%s`: the unpack runs dpkg, which must run bare - a wrapper that ends it halfway through a package leaves that package half configured, and the step's next run finds a dpkg nobody asked to interrupt - so no word belongs in front of the unpack's apt-get, `timeout` included. Only the download runs wrapped (issue #819 V1)",
+				limaTemplateRepoPath, strings.Join(unpack.words, " "), describePlace(scripts, unpack.place), strings.Join(unpack.wrap, " "))
+		}
+	})
+
+	t.Run("the-download-comes-first-and-installs-the-same", func(t *testing.T) {
+		t.Parallel()
+
+		if !hasDownload || !hasUnpack {
+			t.Fatalf("%s's provisioning does not run both `apt-get install %s` and `apt-get install %s`, which the subtests above report: this one pins their order and their packages (issue #819 V1)",
+				limaTemplateRepoPath, aptDownloadOnlyFlag, aptNoDownloadFlag)
+		}
+
+		if !before(download.place, unpack.place) {
+			t.Errorf("%s's `%s`, at %s, comes after its `%s`, at %s: the unpack runs before anything is downloaded, so apt fetches the .deb files itself with no bound of its own - the very call issue #819 V1 splits (issue #819 V1)",
+				limaTemplateRepoPath, strings.Join(download.words, " "), describePlace(scripts, download.place), strings.Join(unpack.words, " "), describePlace(scripts, unpack.place))
+		}
+
+		if diff := cmp.Diff(aptInstallRequest(download.words), aptInstallRequest(unpack.words)); diff != "" {
+			t.Errorf("%s's two halves of the install differ in the flags and the packages they name (-%s +%s): the download must fetch what the unpack installs, so the packages and their flags are the same on both calls (issue #819 V1):\n%s",
+				limaTemplateRepoPath, aptDownloadOnlyFlag, aptNoDownloadFlag, diff)
+		}
+	})
+}
+
+// aptBootBudget is what the VM's boot costs in the worst case: issue #794's bound on `apt-get update`'s index fetch,
+// issue #819 V1's bound on the install's download and its kill-after, and the margin the rest of the boot is assumed
+// to get.
+type aptBootBudget struct {
+	values    aptTimeouts // the drop-in's values, whose worst failure is the index fetch's bound
+	download  int         // N: the seconds `timeout` gives `apt-get install --download-only`
+	killAfter int         // the grace period that `timeout` grants after SIGTERM before SIGKILL
+	margin    int         // the seconds the rest of the boot is assumed to cost
+}
+
+// aptSolutionBudget is the budget the template is judged by: issue #794's measured values, issue #819 V1's download
+// bound and kill-after, and the assumed margin for the rest of the boot. TestAPTBootBudgetWithTheInstallDownload judges
+// the template's own values by the same arithmetic.
+func aptSolutionBudget() aptBootBudget {
+	return aptBootBudget{
+		values:    aptTimeouts{http: aptTimeoutSeconds, https: aptTimeoutSeconds, retries: aptRetries},
+		download:  aptInstallDownloadTimeoutSeconds,
+		killAfter: aptInstallDownloadKillAfterSeconds,
+		margin:    aptBootMarginSeconds,
+	}
+}
+
+// total is the boot's worst case: the dearest failure of a failed index fetch - the stalled archive host's three
+// index files, 273 s at issue #794's values - then the download's bound and its kill-after, then the rest of the
+// boot's margin.
+func (b aptBootBudget) total() time.Duration {
+	return aptWorstCase(b.values).cost + time.Duration(b.download)*time.Second + time.Duration(b.killAfter)*time.Second +
+		time.Duration(b.margin)*time.Second
+}
+
+// describe renders a budget for a failure message.
+func (b aptBootBudget) describe() string {
+	worst := aptWorstCase(b.values)
+
+	return "the index fetch's " + aptSeconds(worst.cost) + " s (" + worst.name + " at " + strconv.Itoa(b.values.timeout()) +
+		"-second time-outs and " + strconv.Itoa(b.values.retries) + " retries) + the download bound's " + strconv.Itoa(b.download) +
+		" s + the kill-after's " + strconv.Itoa(b.killAfter) + " s + the rest of the boot's assumed " + strconv.Itoa(b.margin) + " s"
+}
+
+// TestAPTBootBudgetWithTheInstallDownload pins the arithmetic issue #819 V1 adds to issue #794's: the index fetch's
+// bound, the install's download bound, its kill-after and an assumed margin for the rest of the boot, one after
+// another, must stay under Lima's 600-second boot limit. At issue #794's values (15 seconds, 2 retries) the stalled
+// archive host costs 273 seconds, the download's bound is 180 and its kill-after 15, and the margin is 120, so apt's
+// share of the boot plus the margin is 588 seconds - 12 under the limit. The later curl downloads of the provisioning
+// are not bounded at all, so the margin is an assumption, not a measurement (a follow-up issue). The table also pins
+// where the boundary lies, so a later change of any of the four is argued here first, and the last subtest judges the
+// template itself by the same arithmetic.
+func TestAPTBootBudgetWithTheInstallDownload(t *testing.T) {
+	t.Parallel()
+
+	measured := aptTimeouts{http: aptTimeoutSeconds, https: aptTimeoutSeconds, retries: aptRetries}
+
+	cases := []struct {
+		name       string
+		budget     aptBootBudget
+		wantTotal  string // the sum, in seconds
+		wantWithin bool   // whether the sum stays under limaBootLimitSeconds
+	}{
+		{
+			name:       "the-values-of-issue-819",
+			budget:     aptSolutionBudget(),
+			wantTotal:  "588",
+			wantWithin: true,
+		},
+		{
+			name:       "the-largest-download-bound-that-fits",
+			budget:     aptBootBudget{values: measured, download: 191, killAfter: aptInstallDownloadKillAfterSeconds, margin: aptBootMarginSeconds},
+			wantTotal:  "599",
+			wantWithin: true,
+		},
+		{
+			name:       "one-second-more-does-not",
+			budget:     aptBootBudget{values: measured, download: 192, killAfter: aptInstallDownloadKillAfterSeconds, margin: aptBootMarginSeconds},
+			wantTotal:  "600",
+			wantWithin: false,
+		},
+		{
+			name:       "a-download-bound-a-minute-too-long",
+			budget:     aptBootBudget{values: measured, download: aptInstallDownloadTimeoutSeconds + 60, killAfter: aptInstallDownloadKillAfterSeconds, margin: aptBootMarginSeconds},
+			wantTotal:  "648",
+			wantWithin: false,
+		},
+		{
+			name:       "no-margin-for-the-rest-of-the-boot",
+			budget:     aptBootBudget{values: measured, download: aptInstallDownloadTimeoutSeconds, killAfter: aptInstallDownloadKillAfterSeconds, margin: 0},
+			wantTotal:  "468",
+			wantWithin: true,
+		},
+		{
+			name:       "the-shortest-time-out-the-floor-allows",
+			budget:     aptBootBudget{values: aptTimeouts{http: aptTimeoutFloorSeconds, https: aptTimeoutFloorSeconds, retries: aptRetries}, download: aptInstallDownloadTimeoutSeconds, killAfter: aptInstallDownloadKillAfterSeconds, margin: aptBootMarginSeconds},
+			wantTotal:  "498",
+			wantWithin: true,
+		},
+		{
+			name:       "the-values-of-issue-498",
+			budget:     aptBootBudget{values: aptTimeouts{http: 30, https: 30, retries: 5}, download: aptInstallDownloadTimeoutSeconds, killAfter: aptInstallDownloadKillAfterSeconds, margin: aptBootMarginSeconds},
+			wantTotal:  "1426",
+			wantWithin: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			total := tc.budget.total()
+
+			if got := aptSeconds(total); got != tc.wantTotal {
+				t.Errorf("the boot's worst case for %s is %s s, want %s s: the sum is the index fetch's bound + the download's + the rest of the boot's, and a row that changes means the budget the template is judged by changed with it (issue #819 V1)",
+					tc.budget.describe(), got, tc.wantTotal)
+			}
+
+			if within := total < limaBootLimitSeconds*time.Second; within != tc.wantWithin {
+				t.Errorf("the boot's worst case for %s is %s s, which is under Lima's %d-second boot limit: %t, want %t. Past the limit make vm-create fails with the generic probe timeout of issue #498, saying neither which mirror stalled nor that the download was the reason (issue #819 V1)",
+					tc.budget.describe(), aptSeconds(total), limaBootLimitSeconds, within, tc.wantWithin)
+			}
+		})
+	}
+
+	t.Run("the-template-fits-the-boot-budget", func(t *testing.T) {
+		t.Parallel()
+
+		scripts := provisionScripts(t, readRepoFile(t, limaTemplateRepoPath))
+
+		dropin, ok := firstLine(scripts, aptTimeoutsDropin)
+		if !ok {
+			t.Fatalf("%s never names %s, so the budget has no index-fetch bound to add (issue #794)", limaTemplateRepoPath, aptTimeoutsDropin)
+		}
+
+		values, valuesOK := aptDropinValues(t, scripts[dropin.step].text())
+		if !valuesOK {
+			t.Fatalf("%s's drop-in %s sets no values this test can judge, which aptDropinValues reported (issue #794)", limaTemplateRepoPath, aptTimeoutsDropin)
+		}
+
+		download, killAfter := 0, 0
+
+		for _, call := range aptInstallCalls(scripts) {
+			if aptInstallDownloadFlag(call.words) == aptDownloadOnlyFlag && timeoutSeconds(call.wrap) > 0 {
+				download, killAfter = timeoutSeconds(call.wrap), timeoutKillAfterSeconds(call.wrap)
+
+				break
+			}
+		}
+
+		if download == 0 {
+			t.Fatalf("%s's `apt-get install` of the step's packages is wrapped in no `timeout <N> ... %s`, so the .deb download has no bound of its own and the boot's worst case has no N to add: the index fetch's bound plus however long a stalled mirror keeps the install waiting, which is unbounded (issue #819 V1)",
+				limaTemplateRepoPath, aptDownloadOnlyFlag)
+		}
+
+		if killAfter == 0 {
+			// No failure of its own: TestLimaProvisioningBoundsTheInstallDownload requires the kill-after, and the sum
+			// below adds the grace period the template actually grants, which is none until that test is met.
+			t.Logf("%s's `timeout <N> ... %s` grants no --kill-after, so the sum below adds none (issue #819 V1)", limaTemplateRepoPath, aptDownloadOnlyFlag)
+		}
+
+		budget := aptBootBudget{values: values, download: download, killAfter: killAfter, margin: aptBootMarginSeconds}
+
+		if total := budget.total(); total >= limaBootLimitSeconds*time.Second {
+			t.Errorf("%s's boot costs up to %s s in the worst case, want under %d s: %s. Lima fails the boot past %d seconds with the generic probe timeout of issue #498, so the values of issues #794 and #819 V1 do not fit together and one of them is measured again (issue #819 V1)",
+				limaTemplateRepoPath, aptSeconds(total), limaBootLimitSeconds, budget.describe(), limaBootLimitSeconds)
+		}
+	})
+}
+
+// limaBaseTemplates returns the entries of dev/lima.yaml's top-level base: list, in the order the template names them:
+// Lima's image templates, such as template:_images/ubuntu-26.04 (issue #819 V3).
+func limaBaseTemplates(t *testing.T, template string) []string {
+	t.Helper()
+
+	lines := strings.Split(template, "\n")
+
+	start := slices.Index(lines, "base:")
+	if start < 0 {
+		t.Fatalf("%s has no top-level base: list, so nothing says which Ubuntu release the VM runs and the apt budget cannot be pinned to one (issue #819 V3)", limaTemplateRepoPath)
+	}
+
+	var entries []string
+
+	for _, line := range lines[start+1:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		if !strings.HasPrefix(line, "  - ") {
+			break
+		}
+
+		entries = append(entries, strings.TrimSpace(strings.TrimPrefix(line, "  - ")))
+	}
+
+	if len(entries) == 0 {
+		t.Fatalf("%s's base: block names no entry, so the VM has no Ubuntu image at all (issue #819 V3)", limaTemplateRepoPath)
+	}
+
+	return entries
+}
+
+// TestLimaBaseNamesTheMeasuredUbuntuRelease pins issue #819 V3: the drop-in's values and the install's download bound
+// were measured on Ubuntu 26.04's apt 3.2 (issue #794), and the template's base was the floating
+// `template:_images/ubuntu-lts`, which moves to another release without any offline test seeing it. The base names
+// that release's own image template instead, and nothing else: Lima merges every base entry into the VM it boots, so a
+// second, floating entry would put another Ubuntu beside the measured one. A move is then a test failure that says
+// what to do about it: re-measure the budget on the release the base names and update measuredUbuntuRelease.
+func TestLimaBaseNamesTheMeasuredUbuntuRelease(t *testing.T) {
+	t.Parallel()
+
+	entries := limaBaseTemplates(t, readRepoFile(t, limaTemplateRepoPath))
+	want := []string{limaBaseImagePrefix + measuredUbuntuRelease}
+
+	if slices.Equal(entries, want) {
+		return
+	}
+
+	t.Errorf("%s's base list is [%s], want exactly [%s]: the VM must run the Ubuntu %s the apt budget was measured on and no other, since Lima merges every base entry into the one VM, so an extra floating template such as %s would put a release nothing was measured against beside the measured one. If the base moved off the measured release, re-measure the apt budget (issue #819 V3, issue #794) and update the measuredUbuntuRelease constant in this file to the release the base names: the drop-in's values (%d-second transfer time-outs and %d retries), the install's %d-second download bound and its %d-second kill-after are what issue #819 V1's budget adds up, and an apt that is not the one they were measured against can fail a stalled mirror for longer or for less",
+		limaTemplateRepoPath, strings.Join(entries, ", "), strings.Join(want, ", "), measuredUbuntuRelease, limaBaseImagePrefix+"ubuntu-lts",
+		aptTimeoutSeconds, aptRetries, aptInstallDownloadTimeoutSeconds, aptInstallDownloadKillAfterSeconds)
 }
