@@ -103,11 +103,16 @@ In order, each step printed on stderr in one line before it runs:
    failure at a pipeline's head, in a `{ ...; }` group or in any iteration of a loop fails the step; a
    failure at the step's own level ends it, one inside a loop lets the loop go on. That holds for every
    loop, wherever it stands: a loop in a pipeline runs in the pipeline's subshell, and a loop that stands
-   as a statement of its own runs in a subshell the generator adds around it; the step's statements are
-   not chained with `&&`, which would keep bash from running the trap inside every element but the last
-   (issue #848). A failure the guide's commands handle (`if ! x=$(...)`, `|| :`) fails no step, under
-   bash 3.2 as under bash 5 (issue #848, ADR 0056). A step that succeeds but writes to stderr is listed
-   at the end as warned, with exit 0.
+   as a statement of its own runs in a subshell the generator adds around it and ends with `:`, so its
+   own status is 0 (not `|| :`, which would keep bash from running the trap inside the loop), so the step's later statements still run; the generator refuses a loop anywhere
+   else (inside an `if`, a `{ ...; }` group, a `case` or a helper function), which would run at the
+   step's own level; the step's statements are not chained with `&&`, which would keep bash from running
+   the trap inside every element but the last (issue #848). A failure the guide's commands handle
+   (`if ! x=$(...)`, `|| :`) fails no step, under bash 3.2 as under bash 5 (issue #848, ADR 0056): only
+   an assignment in command position is marked, and the generator refuses a substitution assigned
+   through `local`, `export`, `declare`, `readonly` or `typeset`, whose own status hides the
+   substitution's. Steps run with noclobber, so no `>` writes into a file or through a link that is
+   already there. A step that succeeds but writes to stderr is listed at the end as warned, with exit 0.
 4. **Build.** The guide's *Build the ... inventory* command, with `-f` pointing at the embedded program
    (decision 2), into the temporary directory, then, once built, copied to a staged file in `--out`
    (`mktemp "<out>/.<source>.inventory.json.XXXXXX"`, `0600`) and renamed into
@@ -226,6 +231,15 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
   read fails, then exit 4 before any collect call.
 - [x] Given an unknown option, then exit 2 and no CLI call.
 - [x] Given `<out>/<source>/` exists and is not empty, then the script refuses before any CLI call.
+- [x] Given `<out>/<source>/` exists, empty, and group- or other-writable (or not the visitor's), then
+  exit 2 before any CLI call, naming the path and why; given a link planted at a raw file's path before
+  the first step, then that step fails (the steps run with noclobber) and the link's target is left as
+  it was.
+- [x] Given Azure `--subscription` holding a control character, then exit 2 before any CLI call; given
+  an `az account show` answer holding one, then exit 4 before any collect call.
+- [x] Given an Azure account list holding an ID that is no resource ID (not `/subscriptions/...`, or
+  holding `?`, `#`, `@` or white space), then no `az rest` call is made with it, the step warns naming
+  it, and the other IDs are still asked for.
 - [x] Given `--out ''`, `--out /` or `--out -x`, then exit 2 before any CLI call, and nothing on disk
   changes.
 - [x] Given a `--out` that is a symbolic link (to a directory the test planted), or a `<out>/<source>`
@@ -355,7 +369,9 @@ Each milestone ships as one PR, in this order.
      with its comment as the step's name, called as `if ! step_<n>; then <record the failure>; fi`.
      Within a step, its commands are chained with `&&`: `set -e` does not apply inside a function
      called from `if`, so without the chain a step's later commands would run after an earlier one
-     failed (ADR 0056). A
+     failed (ADR 0056). Superseded during the work: each step is run by `run_step`, whose ERR trap
+     ends the step at its first failed statement, and its statements are no longer chained with `&&`
+     (issue #848, decision 14, ADR 0056). A
      command whose comment starts `# Optional` runs only with `--with-optional`. The first command of
      each *Collect from ...* section, which sets the guide's variables (`AWS_REGION` and `out`; `project`
      and `out`; `subscription` and `out`), is replaced by the script's option handling: the generator
@@ -430,8 +446,13 @@ Each milestone ships as one PR, in this order.
     assigns to a variable opens with `in_assignment`, which notes its level so the trap marks nothing
     there (the assignment's own status carries the failure, and the trap sees it there when the guide
     does not handle it); the step's statements are no longer chained with `&&`; and a loop that stands as
-    a statement runs in a subshell of its own, so every loop goes on after a failed call. The manual
-    macOS run stays, as the one check on a real Mac.
+    a statement runs in a subshell of its own, ended with `:`, so every loop goes on after a failed call
+    and so does the step. The review of that fix narrowed it: only an assignment in command position is
+    marked, read with the statement's quotes, a substitution assigned through `local`, `export`,
+    `declare`, `readonly` or `typeset` is refused, and so is a loop that would run at the step's own
+    level (inside an `if`, a `{ ...; }` group, a `case` or a helper function), so "every loop goes on"
+    holds for every loop the generator accepts. The manual macOS run stays, as the one check on a real
+    Mac.
 15. **"View it" opens the bundle's copy.** The bundle's copy is the one the visitor downloads and the
     manifest covers; GitHub's at the release tag shows history and highlighting. "View it" opens the
     bundle's file (served as text), and the page's existing line under each source keeps linking the

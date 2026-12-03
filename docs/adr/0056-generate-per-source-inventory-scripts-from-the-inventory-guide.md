@@ -70,11 +70,23 @@ The generator refuses a program holding the delimiter line.
   while one that fails deeper, inside a loop the guide writes, only marks the step failed and the loop
   goes on, as the guide says its loops do. That holds for every loop, wherever it stands in the step: a
   loop in a pipeline runs in the pipeline's subshell, and the generator runs a loop that stands as a
-  statement of its own in a subshell it adds around it (and refuses a step whose later statement reads
-  a variable such a loop assigns, since the value would not reach it). A failure the guide's commands
-  handle fails no step, under bash 3.2 as under bash 5: every command substitution a step assigns to a
-  variable (`x=$(...)`, `x="$(...)"`) opens with `in_assignment`, which notes the substitution's level,
-  and the trap marks nothing at that level. The assignment's own status carries the substitution's
+  statement of its own in a subshell it adds around it, ended with `:` (`( <loop>; : )` over lines), so
+  the subshell's own status, which under bash 5 is a failed last call's, is 0 and the step's later
+  statements still run. Not `( ... ) || :`: bash runs no ERR trap inside a command on the left of `||`,
+  a subshell included, so no failed call in the loop would be marked (it refuses a step whose later statement reads a variable such a loop assigns, since the value
+  would not reach it). Every other loop the generator refuses, naming where it stands: one inside an
+  `if`, a `{ ...; }` group, a `case` or one of the guide's helper functions (or after `&&` at a
+  statement's top level) runs at the step's own level, where the trap's exit would end the step at the
+  first failing iteration; so "every loop goes on" holds for every loop the generator accepts. A
+  failure the guide's commands handle fails no step, under bash 3.2 as under bash 5: every command
+  substitution an assignment in command position assigns (`x=$(...)`, `x="$(...)"` as a command's first
+  word: a statement's, or after `if`, `!`, `then`, `do`, `;`, `|`, `&&` or a line break inside a
+  compound command) opens with `in_assignment`, which notes the substitution's level, and the trap marks
+  nothing at that level. The generator reads the statement's quotes as its splitter does, so a
+  substitution an argument holds (`echo a=$(...)`, which the trap marks at the step's level) and text in
+  single quotes, the CLI's own, are left as the guide writes them; and it refuses a substitution
+  assigned through `local`, `export`, `declare`, `readonly` or `typeset`, whose own status, not the
+  substitution's, is the statement's, so a failure inside it would go unmarked. The assignment's own status carries the substitution's
   failure, so the trap still sees it one level up when the guide does not handle it; bash 3.2 runs an
   ERR trap inherited through `set -E` inside a substitution even where the guide handles it (`if !
   page=$(...)`), bash 5 does not, and without `in_assignment` a step whose guide line only warned was
@@ -125,7 +137,21 @@ The generator refuses a program holding the delimiter line.
   project (GCP) is read by one (`aws configure get region`, `gcloud config get-value project`), so a
   run that finds none exits 2 and leaves an empty `--out` behind. When `<out>/<source>` existed empty
   before the run, it is kept: AWS removes the region directories it created there and names them, and
-  GCP and Azure, which write their raw files into `<out>/<source>` itself, keep them and say so.
+  GCP and Azure, which write their raw files into `<out>/<source>` itself, keep them and say so. Such a
+  directory is accepted only when the visitor owns it (`[ -O ]`) and neither its group nor others can
+  write to it (its `ls -ld` mode), else exit 2 before any CLI call: under a shared `--out` such as
+  `/tmp`, another local user could have made it and could plant a file or a link where a step writes.
+  The steps also run with noclobber (`set -C` in `run_step`'s subshell), so no `>` of the guide's opens
+  a file that is already there: a file or a link planted at a raw file's path fails that step instead of
+  being written to or through (no guide command writes one file twice in a run; `>>` is unaffected).
+  Outside the steps the script's own `>` writes only files it has just made (`mktemp`).
+- **Values the clouds and the visitor hand the script.** The Azure script refuses a `--subscription`
+  holding a control character (exit 2) and an `az account show` answer holding one (exit 4), since
+  `say` prints the subscription and a line break or a terminal escape in it would forge a line of the
+  script's output. The guide's Azure loops that put a resource ID into an `az rest` URL
+  (`https://management.azure.com${id}/...`) skip, with a line on stderr naming it, so the step warns, an
+  ID that does not start with `/subscriptions/` or holds `?`, `#`, `@` or white space, and ask for the
+  others all the same.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`
