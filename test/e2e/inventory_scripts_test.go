@@ -107,7 +107,8 @@ const (
 // inventory through a temporary file beside it and renames it into place, which
 // replaces a symlink planted at the inventory path instead of following it
 // (auditor 1). ls is the script's own too: it reads the mode of a pre-existing
-// <out>/<source> with ls -ld (auditor 1, ADR 0056).
+// <out>/<source> with ls -ldn, and the ACL behind macOS's @ with ls -lde
+// (auditor 1, ADR 0056).
 var awsScriptTools = []string{
 	"bash", "cat", "awk", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
 	// A few POSIX utilities a script may use for its own messages and paths;
@@ -984,6 +985,70 @@ func TestInventoryScriptAWS(t *testing.T) {
 		wantWritableRefusal(t, run, "inventories")
 	})
 
+	t.Run("a --out swapped for a symlink between the check and mkdir is refused before any CLI call", func(t *testing.T) {
+		// A --out that does not exist yet was never checked, so another local
+		// user could make it a symbolic link, to a directory the visitor owns,
+		// between the script's `[ -L ]` and its mkdir -p: mkdir -p follows the
+		// link and succeeds, and ls -ldn lists a link's own mode string, which
+		// begins with l, not the directory's. `[ -O ]` follows the link too, so
+		// the re-check after mkdir -p has to refuse the link itself, before any
+		// CLI call (S1).
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mkdir": fakeMkdirPlantingALinkAt("inventories", "inventories-target")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantLinkRefusal(t, run, "inventories")
+	})
+
+	t.Run("a pre-existing --out whose mode ls -ldn cannot read is refused before any CLI call", func(t *testing.T) {
+		// ls -ldn is how the script reads a path's mode, so a call that fails
+		// leaves it no way to tell whether another local user could write
+		// there: it refuses the --out rather than going on (S5).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSFailingMode("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantUnreadableRefusal(t, run, "mode", "ls -ldn", "inventories")
+	})
+
+	t.Run("a pre-existing --out whose ACL ls -lde cannot read is refused before any CLI call", func(t *testing.T) {
+		// macOS marks an ACL with @ after the mode bits and keeps its entries out
+		// of the mode line, so only ls -lde tells an attribute from an ACL: an
+		// -lde that fails leaves the script unable to tell, and it refuses the
+		// --out rather than going on (S5).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACLFailingExtended("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantUnreadableRefusal(t, run, "ACL", "ls -lde", "inventories")
+	})
+
 	t.Run("clean-up removes a symlink inside the raw output and leaves its target", func(t *testing.T) {
 		run := runAWSScript(t, scriptRunOptions{
 			env:           awsRegionEnv(awsRegion),
@@ -1230,11 +1295,11 @@ func TestInventoryScriptAWS(t *testing.T) {
 		// value holding a control character is refused instead, its message names
 		// where the value came from and never the value, and the exit status the
 		// check already had stays (A4b, round 2; reviewer 3). A C1 control character
-		// (U+0080-U+009F) is no control character to [[:cntrl:]], whatever the
-		// locale: under LC_ALL=C it is bytes the C locale marks no class for, and
-		// under a UTF-8 locale the code point is no control to the charset either.
-		// The script refuses it all the same, so no C1 escape reaches the terminal
-		// through a message (reviewer 5).
+		// (U+0080-U+009F) is bytes no character class of the C locale marks, and the
+		// harness runs the scripts under that locale (LC_ALL=C, LANG=C): glibc's
+		// UTF-8 locales do match those code points with [[:cntrl:]], so the
+		// byte-level branch is what refuses them here, and no C1 escape reaches the
+		// terminal through a message (reviewer 5, auditor nit).
 		const (
 			forgedLine = "say: the region is fine"
 			// c1Forged is what a value holding U+009B, the C1 CSI, carries after it: a
@@ -2656,6 +2721,61 @@ exec @REAL@ "$@"
 `, path, os.Getuid(), os.Getgid(), entries)
 }
 
+// fakeLSFailingMode is the fake ls of the row where ls -ldn fails on path: for
+// the numeric call on path it exits 1, and every other call is the machine's ls
+// (S5).
+func fakeLSFailingMode(path string) string {
+	return fmt.Sprintf(`path=
+numeric=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ] && [ "$numeric" = 1 ]; then
+  exit 1
+fi
+exec @REAL@ "$@"
+`, path)
+}
+
+// fakeLSClaimingMacACLFailingExtended is the fake ls of the row where an @ in
+// the mode string sends the script to ls -lde and that call fails: for path it
+// prints drwx------@ for ls -ldn and exits 1 for ls -lde, and every other call
+// is the machine's ls (S5).
+func fakeLSClaimingMacACLFailingExtended(path string) string {
+	return fmt.Sprintf(`path=
+numeric=0
+extended=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *e*) extended=1 ;; esac
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ]; then
+  if [ "$extended" = 1 ]; then
+    exit 1
+  fi
+  if [ "$numeric" = 1 ]; then
+    printf 'drwx------@ 2 %d %d 64 Jan  1 00:00 %%s\n' "$path"
+  else
+    printf 'drwx------@ 2 user group 64 Jan  1 00:00 %%s\n' "$path"
+  fi
+  exit 0
+fi
+exec @REAL@ "$@"
+`, path, os.Getuid(), os.Getgid())
+}
+
 // fakeMkdirMakingTheOutFirst is the fake mkdir of the row where another local
 // user makes --out between the script's check and its mkdir -p: for
 // `mkdir -p -- path` it makes path mode 0777 first, the race's result, then runs
@@ -2666,6 +2786,21 @@ func fakeMkdirMakingTheOutFirst(path string) string {
 fi
 exec @REAL@ "$@"
 `, path, path)
+}
+
+// fakeMkdirPlantingALinkAt is the fake mkdir of the row where another local
+// user makes --out a symbolic link between the script's check and its mkdir
+// -p: for `mkdir -p -- path` it makes target mode 0700 first, links path to it,
+// then runs the machine's mkdir, which follows the link and succeeds, and every
+// other call is the machine's mkdir (S1). Both paths are relative to the run's
+// working directory.
+func fakeMkdirPlantingALinkAt(path, target string) string {
+	return fmt.Sprintf(`if [ "$*" = '-p -- %s' ]; then
+  @REAL@ -m 0700 -- '%s'
+  ln -s -- '%s' '%s'
+fi
+exec @REAL@ "$@"
+`, path, target, target, path)
 }
 
 // fakeMvPlantingADirectory is the fake mv of the row where a directory stands at
@@ -3080,6 +3215,40 @@ func wantWritableRefusal(t *testing.T, run scriptRunBase, path string) {
 	for _, word := range []string{"group", "writ"} {
 		if !strings.Contains(lower, word) {
 			t.Errorf("stderr = %q, want it saying the directory is group- or other-writable, because another local user could plant a file the run writes into (it lacks %q; A1)", out.stderr, word)
+		}
+	}
+}
+
+// wantLinkRefusal holds a refused run's stderr to the refusal of a path that is
+// a symbolic link: it names the path and calls it a link, because ls -ldn's
+// mode string leads with l and `[ -O ]` follows the link, so a check that read
+// only those two would take a link for the directory it points at (S1).
+func wantLinkRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the path the run refuses because it is a symbolic link (S1)", out.stderr, path)
+	}
+
+	if !strings.Contains(strings.ToLower(out.stderr), "link") {
+		t.Errorf("stderr = %q, want it saying %s is a symbolic link: another local user could swap it in after the check and mkdir -p would follow it, so the mode the re-check reads is the link's own (S1)", out.stderr, path)
+	}
+}
+
+// wantUnreadableRefusal holds a refused run's stderr to the refusal of a path
+// whose listing the script could not read: it names the path, what it could not
+// read and the ls call that failed, because without that listing it cannot tell
+// whether another local user could write there (S5).
+func wantUnreadableRefusal(t *testing.T, run scriptRunBase, what, tool, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	for _, want := range []string{"cannot read the " + what + " of", path, "with " + tool} {
+		if !strings.Contains(out.stderr, want) {
+			t.Errorf("stderr = %q, want it holding %q: a listing that failed leaves the %s of %s unread, so the run refuses the path instead of going on (S5)", out.stderr, want, what, path)
 		}
 	}
 }

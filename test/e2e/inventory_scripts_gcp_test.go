@@ -57,7 +57,7 @@ const (
 // directory of symlinks to exactly these, minus the ones its row leaves out, so
 // a row that takes a tool away is not at the mercy of where the machine keeps
 // it. ls is the script's own: it reads the mode of a pre-existing <out>/<source>
-// with ls -ld (auditor 1, ADR 0056).
+// with ls -ldn, and the ACL behind macOS's @ with ls -lde (auditor 1, ADR 0056).
 var gcpScriptTools = []string{
 	"bash", "cat", "awk", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
 	"basename", "dirname", "env", "grep", "head", "sed", "sort", "tr",
