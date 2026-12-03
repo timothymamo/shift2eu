@@ -4725,7 +4725,7 @@ func auditRemoving(t *testing.T, doc, line string) string {
 // if, neither set -e nor the ERR trap catches, so the refusal fails open (issue #836). The accepted shape
 // refuses each node's own $PREFIX/lib/node instead (issue #847).
 const auditModelLibNodeGlobBranch = "            if [ -e /home/runner/*/externals/node*/lib/node ]; then\n" +
-	"              echo \"::error title=Audit model::the node global folder check found ${node%/bin/node}/lib/node, the third global folder of the runner node ${node}: see runbook step 10\"\n" +
+	"              echo \"::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10\"\n" +
 	"              exit 1\n" +
 	"            fi\n"
 
@@ -5302,8 +5302,8 @@ const (
 )
 
 // auditModelRootSearch is the search both steps find the runner root R with, as the shipped workflow
-// writes it: /home/runner to depth 5, the session's workspace pruned and the payload pattern anchored at
-// the runner's own bin/Runner.Worker, so that the root is the one directory under /home/runner whose
+// writes it: /home/runner to depth 5, the run's checkout and unpacked actions under work/ pruned and the
+// payload pattern anchored at the runner's own bin/Runner.Worker, so that the root is the one directory under /home/runner whose
 // bin/Runner.Worker the search prints, and no decoy under work/ or a -maxdepth 6 search of the whole tree
 // stands in for it (issue #847).
 const auditModelRootSearch = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
@@ -5321,10 +5321,21 @@ const (
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelRootManyBranch = "          if [ \"${workers}\" != \"${workers%%\"${nl}\"*}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//\"${nl}\"/ }: see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/ }: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelRunnerRootLine = "          runner=\"${workers%/bin/Runner.Worker}\"\n"
+	// The verify step's two root refusals name the count it found and the root /srv/audit/node.paths
+	// records, never a root the step found, which the session could have put in place after the record
+	// step ran (issue #847's audit finding M1).
+	auditModelVerifyRootNoneBranch = "          if [ -z \"${workers}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1, the root /srv/audit/node.paths records: ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditModelVerifyRootManyBranch = "          if [ \"${workers}\" != \"${workers%%\"${nl}\"*}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1, the root /srv/audit/node.paths records: ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
 )
 
 // The node checks both steps run, node by node, before any node is digested or compared (issue #847):
@@ -5334,11 +5345,12 @@ const (
 // the release's own bin/npm, bin/npx and bin/corepack links are never examined.
 const (
 	auditModelNode24Branch = "          if [ ! -f \"${runner}/externals/node24/bin/node\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner node check found no regular file at ${runner}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
+	auditModelNodeShownLine  = "            shown=\"${node//[[:cntrl:]]/?}\"\n"
 	auditModelNodeLinkBranch = "              if [ -L \"${part}\" ]; then\n" +
-		"                echo \"::error title=Audit model::the link check found a link at ${part}, on the path of the runner node ${node}: see runbook step 10\"\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"              fi\n"
 	// auditModelNodeAloneLinkBranch is the link refusal as a step that reads a node and no component above
@@ -5346,32 +5358,31 @@ const (
 	// global folder, out of the path the step read, so the accepted shape walks every component up to
 	// /home/runner (issue #847).
 	auditModelNodeAloneLinkBranch = "              if [ -L \"${node}\" ]; then\n" +
-		"                echo \"::error title=Audit model::the link check found a link at ${part}, on the path of the runner node ${node}: see runbook step 10\"\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"              fi\n"
 	auditModelNodeRegularBranch = "            if [ ! -f \"${node}\" ]; then\n" +
-		"              echo \"::error title=Audit model::the runner node check found ${node}, which is no regular file: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	auditModelNodeRealPathBranch = "            if [ \"$(readlink -f \"${node}\")\" != \"${node}\" ]; then\n" +
-		"              echo \"::error title=Audit model::the link check found that the runner node ${node} is not its own real path: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	auditModelLibLinkBranch = "              if [ -L \"${part}\" ]; then\n" +
-		"                echo \"::error title=Audit model::the link check found a link at ${part}, beside the runner node ${node}: see runbook step 10\"\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10\"\n" +
 		"                exit 1\n" +
 		"              fi\n"
 	auditModelLibNodeBranch = "            if [ -e \"${node%/bin/node}/lib/node\" ]; then\n" +
-		"              echo \"::error title=Audit model::the node global folder check found ${node%/bin/node}/lib/node, the third global folder of the runner node ${node}: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 
-	// auditModelNodeChecks is every node check the two steps run, whole: node24's requirement and the
-	// loop over R/externals/node*/bin/node the others sit in.
-	auditModelNodeChecks = auditModelNode24Branch +
-		"          nodes=()\n" +
-		"          for node in \"${runner}\"/externals/node*/bin/node; do\n" +
-		"            part=\"${node}\"\n" +
+	// auditModelNodeBody is every check both steps' loops run on one node, whole, from its own part down
+	// to its third global folder: each refusal names the node by shown, its path with its control
+	// characters replaced by ?, so a name holding a newline cannot start a workflow command of its own
+	// (issue #847).
+	auditModelNodeBody = "            part=\"${node}\"\n" +
 		"            while :; do\n" +
 		auditModelNodeLinkBranch +
 		"              case \"${part}\" in\n" +
@@ -5384,8 +5395,25 @@ const (
 		"            for part in \"${node%/bin/node}/lib\" \"${node%/bin/node}/lib/node\"; do\n" +
 		auditModelLibLinkBranch +
 		"            done\n" +
-		auditModelLibNodeBranch +
+		auditModelLibNodeBranch
+
+	// auditModelRecordNodeChecks is every node check the record step runs, whole: node24's requirement and
+	// the loop over R/externals/node*/bin/node the others sit in, each accepted node joining the set the
+	// step digests and records.
+	auditModelRecordNodeChecks = auditModelNode24Branch +
+		"          nodes=()\n" +
+		"          for node in \"${runner}\"/externals/node*/bin/node; do\n" +
+		auditModelNodeShownLine +
+		auditModelNodeBody +
 		"            nodes+=(\"${node}\")\n" +
+		"          done\n"
+
+	// auditModelVerifyNodeChecks is the verify step's loop over the node set it found, whose every node
+	// node.paths records by then: it takes no node of its own and joins none to the set, so a refusal
+	// inside it names a recorded path alone (issue #847's audit finding M1).
+	auditModelVerifyNodeChecks = "          for node in \"${nodes[@]}\"; do\n" +
+		auditModelNodeShownLine +
+		auditModelNodeBody +
 		"          done\n"
 )
 
@@ -5394,17 +5422,19 @@ const (
 const auditModelVerifyRootLine = "          " + auditModelRootSearch + " || { echo \"" + auditModelRootUnreadableMsg + "\"; exit 1; }\n"
 
 // The verify step's three readings of what the record step installed (issue #847): the root and the node
-// set are read back from /srv/audit/node.paths, the root the step re-locates must be the recorded one, and
-// the node set it recomputes must be the recorded list, before any digest is read.
+// set are read back from /srv/audit/node.paths first, before the step finds a root of its own, the root it
+// re-locates must be the recorded one, and the node set it finds must be the recorded list, before any
+// node is checked or any digest is read; the node set's refusal names counts alone, never a path it found.
 const (
 	auditModelRecordedRead       = "          recorded=\"$(cat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10\"; exit 1; }\n"
 	auditModelRootRecordedBranch = "          if [ \"${runner}\" != \"${recorded%%\"${nl}\"*}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found ${runner} where /srv/audit/node.paths records ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
+	auditModelNodesFound    = "          nodes=(\"${runner}\"/externals/node*/bin/node)\n"
 	auditModelFoundLine     = "          found=\"$(printf '%s\\n' \"${runner}\" \"${nodes[@]}\")\"\n"
 	auditModelNodeSetBranch = "          if [ \"${found}\" != \"${recorded}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the node set check found ${found//\"${nl}\"/ } where /srv/audit/node.paths records ${recorded//\"${nl}\"/ }: see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\\n' \"${recorded}\" | wc -l) - 1)): see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelVerifyDigestsBranch = "          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
@@ -5414,23 +5444,25 @@ const (
 )
 
 // auditModelTreeLine is the record step's list of the upload action's tree, every entry of it - a file, a
-// directory, a link or a device node alike - sorted in the byte order LC_ALL=C pins, and
-// auditModelTreeInstall installs that list root-owned with mode 0444 under /srv/audit, where the session
-// cannot rewrite it. A digest covers a file's bytes and nothing else, so a file the session added, or a
-// directory it put in place of one, is a change only the entry list shows (issue #813, item 10, the round's
-// audit L1 and review S3).
+// directory, a link with the target it points at, or a device node alike - sorted in the byte order
+// LC_ALL=C pins, and auditModelTreeInstall installs that list root-owned with mode 0444 under /srv/audit,
+// where the session cannot rewrite it. A digest covers a file's bytes and nothing else, so a file the
+// session added, a directory it put in place of one, or a link it retargeted under the same name, is a
+// change only the entry list shows (issue #813, item 10, the round's audit L1 and review S3, issue #847).
 const (
-	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list\"\n"
+	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list\"\n"
 	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
 
 // auditModelListCompareBranch is the verify step's listing of the tree through one pipe into the
 // root-only PATH's /usr/bin/cmp -s, against the list the record step installed: never the bare word the
 // shell resolves through PATH, and never a file of the verify step's own under $RUNNER_TEMP, which the
-// model session could have written after the record step ran. The tree's path is quoted, as it is in the
-// record step (issue #847). A tree the session changed or added to fails the step before the action's
-// code runs (issue #813, item 10, issue #836).
-const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p\\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
+// model session could have written after the record step ran. The list holds each entry's type, its path
+// and, for a link, the target it points at, and it is compared before any digest is read: a FIFO in a
+// file's place would stop sha256sum at its open, so the compare that reads no file's bytes runs first. The
+// tree's path is quoted, as it is in the record step (issue #847). A tree the session changed, added to or
+// retargeted fails the step before the action's code runs (issue #813, item 10, issues #836 and #847).
+const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
 	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
@@ -5470,7 +5502,7 @@ const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/
 // node of the set, taken by its own path: a manifest that names neither is the check that silently covers
 // less (issue #847).
 const auditModelCoveredBranch = "          if ! awk -v want=\"/home/runner/work/_actions/actions/upload-artifact/\" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then\n" +
-	"            echo \"::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find \"/home/runner/work/_actions/actions/upload-artifact\" -mindepth 1 -printf '%p ')see runbook step 10\"\n" +
+	"            echo \"::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find \"/home/runner/work/_actions/actions/upload-artifact\" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
@@ -5479,7 +5511,7 @@ const auditModelCoveredBranch = "          if ! awk -v want=\"/home/runner/work/
 // a digest line is a node the manifest does not cover, and the loop says which one (issue #847).
 const (
 	auditModelNodeCoveredBranch = "            if ! awk -v want=\"${node}\" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then\n" +
-		"              echo \"::error title=Audit model::the manifest check found no digest of the runner node ${node}: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	auditModelNodeCoveredLoop = "          for node in \"${nodes[@]}\"; do\n" +
@@ -5516,7 +5548,7 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	auditModelRootNoneBranch +
 	auditModelRootManyBranch +
 	auditModelRunnerRootLine +
-	auditModelNodeChecks +
+	auditModelRecordNodeChecks +
 	auditModelRecordDigests +
 	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
 	"          rm -f \"${manifest}\"\n" +
@@ -5540,14 +5572,16 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 	"            echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\" >&3\n" +
 	"          }\n"
 
-// auditModelVerifyBlock is the verify step, whole: it re-locates the runner root R, reads the root and the
-// node set the record step installed, requires the root it found to be the recorded one, runs the node
-// checks again over every R/externals/node*/bin/node, requires the node set it recomputes to be the
-// recorded list, then runs the root-only PATH's /usr/bin/sha256sum --check --strict against the manifest,
-// lists the tree and compares the list with the one the record step installed through the root-only PATH's
-// /usr/bin/cmp -s in one pipe that leaves no file of the step's own under $RUNNER_TEMP, and re-checks the
-// node_modules refusal, each branch naming runbook step 10, so the run fails before the action's code runs
-// at all (issues #836, #847).
+// auditModelVerifyBlock is the verify step, whole: it reads the root and the node set the record step
+// installed, re-locates the runner root R, requires the root it found to be the recorded one, runs the node
+// checks again over every R/externals/node*/bin/node, and requires the node set it found to be the recorded
+// list before it names any node, then lists the tree and compares the list with the one the record step
+// installed through the root-only PATH's /usr/bin/cmp -s in one pipe that leaves no file of the step's own
+// under $RUNNER_TEMP, runs the root-only PATH's /usr/bin/sha256sum --check --strict against the manifest,
+// and re-checks the node_modules refusal, each branch naming runbook step 10, so the run fails before the
+// action's code runs at all. No refusal it draws after the model session names a path the session could
+// have chosen: each names a literal, a count, or a path the step has already required to be the one the
+// root-owned /srv/audit/node.paths records (issues #836, #847).
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
@@ -5555,17 +5589,19 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"        run: |\n" +
 	"          set -euo pipefail\n" +
 	"          nl=$'\\n'\n" +
-	auditModelVerifyRootLine +
-	auditModelRootNoneBranch +
-	auditModelRootManyBranch +
-	auditModelRunnerRootLine +
 	auditModelRecordedRead +
+	auditModelVerifyRootLine +
+	auditModelVerifyRootNoneBranch +
+	auditModelVerifyRootManyBranch +
+	auditModelRunnerRootLine +
 	auditModelRootRecordedBranch +
-	auditModelNodeChecks +
+	auditModelNode24Branch +
+	auditModelNodesFound +
 	auditModelFoundLine +
 	auditModelNodeSetBranch +
-	auditModelVerifyDigestsBranch +
+	auditModelVerifyNodeChecks +
 	auditModelListCompareBranch +
+	auditModelVerifyDigestsBranch +
 	auditModelNoModulesBranch
 
 // auditWithoutLastLine returns the step block without its script's last line: a step that stops one line
@@ -5773,7 +5809,7 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 			line: "          workers=\"$(find \"/home/runner\" -maxdepth 1 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
 		},
 		{
-			name: "the narrowed root of the session's workspace",
+			name: "the narrowed root of the run's checkout and unpacked actions under work/",
 			line: "          workers=\"$(find \"/home/runner/work\" -maxdepth 5 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
 		},
 	} {

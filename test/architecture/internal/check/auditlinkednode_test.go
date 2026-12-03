@@ -24,7 +24,8 @@ import (
 // time, so the test holds what the workflow does and not what a pin says about it.
 //
 // The tree is the layout the hosted runner installs, actions-runner/cached/2.338.2/: the runner root R is
-// seven directories below /home/runner, and its nodes are at R/externals/node*/bin/node, four of them -
+// three directories below /home/runner, its bin/Runner.Worker at depth 5 and a node,
+// R/externals/node*/bin/node, at depth 7, so R is four directories above a node; its nodes are four -
 // node20 and node24 with the release's six npm, npx and corepack links and the nested lib/node_modules
 // directories those point into, and node20_alpine and node24_alpine with no lib/ at all. A -maxdepth 6
 // search of /home/runner never reaches them, so the record step found no node, its digest guard refused
