@@ -2549,6 +2549,23 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
 		},
 		{
+			// Bash 5.3.9 reads "time -p --" as the time keyword with both of its options before the command, so
+			// the case is a statement there and its pattern's ) closes nothing of the arithmetic: the ) after the
+			// fi closes the arithmetic as no )), the << true stays the arithmetic's shift, and the loop the row
+			// writes below stands, its curl running twice, 400 s over the step's 300 (issue #846). With x, set as
+			// the rows above set it, not the a the case matches, that case runs no branch and the if's then writes
+			// the 2 the arithmetic shifts by the true set to 0. A scan that read only the last option word before
+			// the case, finding no time right before it, counts no case there: it takes the ) after the fi for the
+			// pattern's close, reads the << true as a heredoc that ends at the true below and swallows the loop
+			// opener and its curl, and reports nothing at all, where the row wants the loop's 400 s of the step's
+			// 300.
+			name:        "case after a time -p -- inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if time -p -- case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
 			// The same for a while's condition that a ! negates (issue #846), with x and true set as the rows
 			// above set them: with x not the a the case matches, the ! makes that 0 into a 1, the while's body
 			// does not run, and the substitution writes the 2 the echo after the loop prints.
