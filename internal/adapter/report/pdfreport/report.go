@@ -385,9 +385,11 @@ type issueGroup struct {
 }
 
 // issueLine is one bullet of an issue group: the resource's ID, which orders
-// the bullets, and the bullet's text.
+// the bullets, its place among the group's bullets as they were added, which
+// orders bullets of the same ID, and the bullet's text.
 type issueLine struct {
 	id   string
+	seq  int
 	segs []seg
 }
 
@@ -412,6 +414,7 @@ type groupSet struct {
 func (s *groupSet) add(rank int, key string, heading []seg, line issueLine) {
 	for _, g := range s.groups {
 		if g.rank == rank && g.key == key {
+			line.seq = len(g.lines)
 			g.lines = append(g.lines, line)
 
 			return
@@ -421,24 +424,48 @@ func (s *groupSet) add(rank int, key string, heading []seg, line issueLine) {
 	s.groups = append(s.groups, &issueGroup{rank: rank, key: key, heading: heading, lines: []issueLine{line}})
 }
 
-// sorted returns the groups by rank and key, each one's bullets in ID order:
-// the same for every order of the same inventory.
+// sorted returns the groups by rank and key, each one's bullets in ID order,
+// bullets of the same ID in the order they were added: the same for every
+// order of the same inventory.
+//
+// It sorts pointers with slices.SortFunc, whose instantiation for pointer
+// element types the module already links, rather than structs with
+// slices.SortStableFunc, which would link two more sorts into the WebAssembly
+// module (about 18 KB). Both orders are total, so the result is what a stable
+// sort gives: no two groups share a rank and key, and bullets of the same ID
+// keep the order they were added in by their seq.
 func (s *groupSet) sorted() []issueGroup {
-	out := make([]issueGroup, 0, len(s.groups))
-	for _, g := range s.groups {
-		lines := slices.Clone(g.lines)
-		slices.SortStableFunc(lines, func(a, b issueLine) int { return strings.Compare(a.id, b.id) })
-
-		out = append(out, issueGroup{rank: g.rank, key: g.key, heading: g.heading, lines: lines})
-	}
-
-	slices.SortStableFunc(out, func(a, b issueGroup) int {
+	groups := slices.Clone(s.groups)
+	slices.SortFunc(groups, func(a, b *issueGroup) int {
 		if a.rank != b.rank {
 			return a.rank - b.rank
 		}
 
 		return strings.Compare(a.key, b.key)
 	})
+
+	out := make([]issueGroup, 0, len(groups))
+	for _, g := range groups {
+		ptrs := make([]*issueLine, len(g.lines))
+		for i := range g.lines {
+			ptrs[i] = &g.lines[i]
+		}
+
+		slices.SortFunc(ptrs, func(a, b *issueLine) int {
+			if c := strings.Compare(a.id, b.id); c != 0 {
+				return c
+			}
+
+			return a.seq - b.seq
+		})
+
+		lines := make([]issueLine, 0, len(ptrs))
+		for _, p := range ptrs {
+			lines = append(lines, *p)
+		}
+
+		out = append(out, issueGroup{rank: g.rank, key: g.key, heading: g.heading, lines: lines})
+	}
 
 	return out
 }
