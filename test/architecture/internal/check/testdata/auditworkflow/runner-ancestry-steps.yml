@@ -3,8 +3,8 @@
 # Runner.Worker that executes the step, through the step shell's process ancestry, instead of being searched
 # for under /home/runner, and the other cached runner versions the hosted image keeps are ignored.
 #
-# The coder copies these two blocks into .github/workflows/scheduled-security-audit.yml and into
-# testdata/auditworkflow/valid.yml in place of the two steps that stand there, word for word: the pins in
+# The two blocks stand word for word in .github/workflows/scheduled-security-audit.yml and in
+# testdata/auditworkflow/valid.yml: the pins in
 # test/architecture/internal/check/auditworkflow.go and the behaviour tests in
 # test/architecture/internal/check/auditlinkednode_test.go read them line by line.
 #
