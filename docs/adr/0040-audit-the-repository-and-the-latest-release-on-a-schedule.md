@@ -3134,9 +3134,14 @@ two model-free steps check the code it runs:
   no search of the tree can say which one runs the job, and "exactly one" refused every run. **The
   binding.** Both steps walk up from the step shell's parent (`$PPID`), at most ten processes, to the
   first whose `/proc/<pid>/exe` ends in `/bin/Runner.Worker`, reading each parent's pid from
-  `/proc/<pid>/stat` after the comm's last `) `, so a comm that holds `) ` moves no field. The worker
+  `/proc/<pid>/stat` after the comm's last `) `, so a comm that holds `) ` moves no field. The walk
+  accepts the first `Runner.Worker` among those ten, not only `$PPID`: the step shell is expected to be
+  a direct child of `Runner.Worker`, but requiring `$PPID` would fail the audit closed if the runner ever
+  interposed a process; the session controls no step's ancestry, so a grand-ancestor cannot be the
+  session's; and the bound keeps the walk finite. The worker
   must be `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker`, `<version>` one path
-  component; R is that `<version>` directory; and no component from `/home/runner` down to R is a link.
+  component that is no `.` or `..` and holds no control character, and a regular file; R is that
+  `<version>` directory; and no component from `/home/runner` down to R is a link.
   Each refusal is one `::error title=Audit model::` line ending `see runbook step 10`: no
   `Runner.Worker` among the ancestors (a gone or unreadable process ends the walk, which fails
   closed), one at another place, a link on its path, and, as before, no regular
@@ -3144,8 +3149,10 @@ two model-free steps check the code it runs:
   second version is no refusal, and a session cannot offer one, since the kernel, not the tree, names
   the executing worker. The verify step binds R the same way and still requires it to be
   `node.paths`' first line, so a verify step another worker runs is refused. `/proc/<pid>/exe` is the
-  worker's real path at the time of reading, so a link the image puts on the way shows as a worker at
-  another place (or, if it is swapped in after the exec, as a link the walk down from R refuses); the
+  worker's real path at the time of reading, so a link present when the walk runs, at `actions-runner`,
+  `cached` or `<version>`, shows as a worker at another place, the place refusal: the link walk down
+  from R cannot fire for it, and no behaviour case reaches that branch; it is kept, belt and braces, for
+  a component swapped in after the exe path was read. The
   session can rename the directories on that path, so the verify step's binding refusals name the root
   `node.paths` records and never the path it found (issue #847's audit finding M1); the record step,
   before the session, names it, control characters as `?`. The ERR trap pair no longer wraps the root

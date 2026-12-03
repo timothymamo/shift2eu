@@ -3242,9 +3242,12 @@ The model job's errors that point here are titled `Audit model`. What each means
     `the runner root check found the step's Runner.Worker at <path>, want
     /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached` (the
     verify step's line says `found no executing Runner.Worker at ...` and names no path): the image
-    runs its worker from another place. `the runner root check found a link at <path>, on the path of
-    the step's Runner.Worker` (the verify step's line names no path): `actions-runner`, `cached` or the
-    version directory is a link. From the record step, each means the image changed its layout: report
+    runs its worker from another place, a version directory named `.` or `..` or holding a control
+    character, or a worker that is no regular file; a link at `actions-runner`, `cached` or the version
+    directory also shows as this line, since `/proc/<pid>/exe` is already the worker's real path. `the
+    runner root check found a link at <path>, on the path of the step's Runner.Worker` (the verify
+    step's line names no path): one of those directories was swapped for a link after the worker's
+    path was read. From the record step, each means the image changed its layout: report
     it with the line, and do not work around it (no search, no pick of one root). From the verify step
     each also ends `the root /srv/audit/node.paths records: <R0>`. `the runner root check found a root
     other than the one /srv/audit/node.paths records, <R0>` (verify step): the worker that runs the
