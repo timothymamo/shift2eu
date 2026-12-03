@@ -41,7 +41,14 @@
 //     FAIL naming it apart from the ten-minute timeout, R4 checks the
 //     container_endpoint it reads and names the second pass when it is
 //     empty, and infra/site/outputs.tf's container_endpoint reads "" while
-//     the container is absent (issue #567).
+//     the container is absent (issue #567);
+//   - every archive .goreleaser.yaml builds ships the three inventory scripts
+//     under docs/guide/inventory/ with the executable mode git records, and
+//     the file sets no mode override that would drop it, so a visitor who
+//     downloads a script can run it (PRD #828 milestone 3);
+//   - docs/site-runbook.md's R12 fourth block never copies back an inventory
+//     script $GOOD does not list once it is not served, so a rerun leaves the
+//     removal the maintainer made in place (PRD #828 milestone 3).
 //
 // make test, and so make check, run it. The link checker is
 // test/internal/mdlink.

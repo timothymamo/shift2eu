@@ -119,8 +119,8 @@ func wantUploadOrder(b *bundle) []string {
 // and so change with a release. The three inventory scripts are not: they go up
 // with the assets, before the manifest that lists them, so the manifest never
 // lists a file that answers 404. The trade-off is that a deploy that fails
-// between the scripts and manifest.json leaves the live pages serving the new
-// scripts over the old manifest until a rerun uploads them again.
+// between the scripts and manifest.json leaves the site serving the new scripts
+// under the old manifest until a rerun uploads them again.
 func uploadedAfterManifest(name string) bool {
 	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE"
 }
