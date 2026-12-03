@@ -297,8 +297,8 @@ const (
 	auditNoCredentials    = "          persist-credentials: false\n"
 	auditArtifactUpload   = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
 	auditChecksIf         = "    timeout-minutes: 355\n    if: ${{ " + auditGuard + " }}\n"
-	auditModelIf          = "    timeout-minutes: 198\n    if: ${{ " + auditGuard + " }}\n"
-	auditPublishIf        = "    timeout-minutes: 30\n    if: ${{ " + auditGuard + " }}\n"
+	auditModelIf          = "    timeout-minutes: 205\n    if: ${{ " + auditGuard + " }}\n"
+	auditPublishIf        = "    timeout-minutes: 90\n    if: ${{ " + auditGuard + " }}\n"
 	// auditChecksPermissions is the checks job's permissions block, whose comment
 	// no other job shares: the five read scopes rows 6 to 15 read GitHub with
 	// (PR 5c, issue #660). No packages scope, because the image is pulled
@@ -1894,17 +1894,17 @@ func TestAuditWorkflow(t *testing.T) {
 		},
 		{
 			name:     "another guard in the model job",
-			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 198\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditModelIf, "    timeout-minutes: 205\n    if: ${{ github.ref == 'refs/heads/main' }}\n"),
 			wantIn:   "guard",
 		},
 		{
 			name:     "another guard in the publish job",
-			workflow: mutate(t, acceptedWorkflow, auditPublishIf, "    timeout-minutes: 30\n    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}\n"),
+			workflow: mutate(t, acceptedWorkflow, auditPublishIf, "    timeout-minutes: 90\n    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}\n"),
 			wantIn:   "guard",
 		},
 		{
 			name:     "no guard in the publish job",
-			workflow: mutate(t, acceptedWorkflow, auditPublishIf, "    timeout-minutes: 30\n"),
+			workflow: mutate(t, acceptedWorkflow, auditPublishIf, "    timeout-minutes: 90\n"),
 			wantIn:   "guard",
 		},
 		{
@@ -5335,6 +5335,21 @@ const auditModelRecordLibNode = "          trap unreadable ERR\n" +
 	"          libnode=\"$(" + auditModelLibNodeSearch + ")\"\n" +
 	"          trap - ERR\n"
 
+// auditModelRecordLinkedNode is the record step's fourth search and its refusal, in one piece, as the
+// shipped step writes them: a node under the runner's externals/ that is no regular file, a symlink among
+// them, decides node's PREFIX, so $PREFIX/lib/node - node's third global folder, which the node_modules
+// refusal below reads - would lie outside the path the step searched and no digest of the action's tree
+// would cover it. The search is a command of its own inside a trap unreadable ERR / trap - ERR pair, so it
+// takes the step's other searches' shape, and the refusal names runbook step 10 like the rest (issue #847,
+// item 4).
+const auditModelRecordLinkedNode = "          trap unreadable ERR\n" +
+	"          linkednode=\"$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' ! -type f -print -quit)\"\n" +
+	"          trap - ERR\n" +
+	"          if [ -n \"${linkednode}\" ]; then\n" +
+	"            echo \"::error title=Audit model::a node on the runner is not a regular file, so node's global folders could lie outside the searched path: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
 // auditModelVerifyLibNode is the verify step's search for node's third global folder, whole, with the
 // handler its own line carries: the verify step sets no ERR trap, so the search's failure is handled where
 // it happens, with the step's ::error line and exit 1, so that a directory the find cannot read fails the
@@ -5366,12 +5381,14 @@ const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/r
 // and of the runner's node binaries, the tree's every entry, both installed root-owned with mode 0444 under
 // /srv/audit, which the session cannot write either; its refusal of a node_modules directory on the
 // action's path or in the runner's global folders, node's third one included, through the result of the
-// search it runs first, and of a manifest that names neither the action's code nor a node; its short
-// timeout-minutes, so a stalled search cannot spend the session's budget; and its ERR trap around the
-// searches, its own output on fd 3 and its own ::error line, so that a tree the step cannot read ends it
-// with that line, never with set -e's bare exit (issue #813, item 10, issue #836).
+// search it runs first, its refusal of a node on the runner that is no regular file (issue #847, item 4),
+// and of a manifest that names neither the action's code nor a node; its timeout-minutes, five for the
+// four searches so that a cold first run is no wait and a stalled search cannot spend the session's
+// budget; and its ERR trap around the searches, its own output on fd 3 and its own ::error line, so that
+// a tree the step cannot read ends it with that line, never with set -e's bare exit (issue #813, item 10,
+// issues #836 and #847).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
-	"        timeout-minutes: 3\n" +
+	"        timeout-minutes: 5\n" +
 	"        run: |\n" +
 	"          set -euo pipefail\n" +
 	auditModelRecordTrapLines +
@@ -5390,6 +5407,7 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	auditModelTreeInstall +
 	"          rm -f \"${RUNNER_TEMP}/actions.list\"\n" +
 	auditModelRecordLibNode +
+	auditModelRecordLinkedNode +
 	auditModelNoModulesBranch +
 	auditModelCoveredBranch
 
@@ -5749,17 +5767,17 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 				"with set -e's bare exit instead of the runbook line the maintainer recovers from",
 		},
 		{
-			name:    "a record step whose timeout-minutes is 1 in place of the shipped 3",
-			block:   mutate(t, auditModelRecordBlock, "        timeout-minutes: 3\n", "        timeout-minutes: 1\n"),
+			name:    "a record step whose timeout-minutes is 1 in place of the shipped 5",
+			block:   mutate(t, auditModelRecordBlock, "        timeout-minutes: 5\n", "        timeout-minutes: 1\n"),
 			wantAny: []string{"timeout-minutes"},
-			what: "the record step with a timeout-minutes of its own that is not the shipped 3: the short timeout " +
-				"is what keeps a stalled search from spending the session's budget (ADR 0040)",
+			what: "the record step with a timeout-minutes of its own that is not the shipped 5: the timeout " +
+				"covers the step's four searches and keeps a stalled one from spending the session's budget (ADR 0040)",
 		},
 		{
-			name:    "a record step whose timeout-minutes is 5 in place of the shipped 3",
-			block:   mutate(t, auditModelRecordBlock, "        timeout-minutes: 3\n", "        timeout-minutes: 5\n"),
+			name:    "a record step whose timeout-minutes is 7 in place of the shipped 5",
+			block:   mutate(t, auditModelRecordBlock, "        timeout-minutes: 5\n", "        timeout-minutes: 7\n"),
 			wantAny: []string{"timeout-minutes"},
-			what: "the record step with a timeout-minutes of 5, which is no 3 and puts the job's steps' own " +
+			what: "the record step with a timeout-minutes of 7, which is no 5 and puts the job's steps' own " +
 				"timeouts past the job's",
 		},
 	} {
@@ -5974,7 +5992,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	// own timeout-minutes, with the 5 minutes of set-up and post steps, stay within the job's, so that a
 	// step's own timeout fires before the job's and no later step is skipped. The case raises one of the
 	// job's steps to 359 minutes, the longest timeout a step may carry, so that its steps are past the job's
-	// own whatever the accepted shape's publish job declares: the shape itself declares 30 minutes for steps
+	// own whatever the accepted shape's publish job declares: the shape itself declares 90 minutes for steps
 	// that add up to 80, which the pin of the job's own timeout-minutes raises with the rule.
 	t.Run("a publish job whose steps are past its own timeout is refused", func(t *testing.T) {
 		t.Parallel()
@@ -6073,6 +6091,25 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			})
 		}
 	}
+
+	// The record step's fourth search and its refusal (issue #847, item 4): a node on the runner that is no
+	// regular file, a symlink among them, decides node's PREFIX, so $PREFIX/lib/node - node's third global
+	// folder, which the node_modules refusal reads - would lie outside the path the step searched. The shipped
+	// step refuses it; a step without that block is no step the pin accepts, since the pin holds the shipped
+	// lines exactly, so the refusal is also what the step's pin holds.
+	t.Run("a record step without the refusal of a node that is no regular file is refused", func(t *testing.T) {
+		t.Parallel()
+
+		block := auditRemoving(t, auditModelRecordBlock, auditModelRecordLinkedNode)
+		doc := mutate(t, acceptedWorkflow, auditModelRecordBlock, block)
+
+		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{
+			"holds a line its pinned script does not",
+			`step "` + auditModelRecordStep + `"`,
+		}, "the record step that runs on over a node under the runner's externals/ which is no regular file, "+
+			"so node's PREFIX may put $PREFIX/lib/node, the global folder the node_modules refusal reads, outside "+
+			"the path the step searched")
+	})
 
 	// The two branches of the steps' deny lists no case named (issue #847, item 3): a libnode bound by
 	// something other than an assignment, which is libNodeBound, and a shell option turned off by shopt's -u
