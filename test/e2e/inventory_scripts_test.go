@@ -80,6 +80,10 @@ const (
 	// scriptWaitTimeout bounds a wait for the fake's marker or for a signalled
 	// script to exit.
 	scriptWaitTimeout = 30 * time.Second
+	// awsPrintedStepNote is the line the row's step prints to its own stdout:
+	// run_step must leave a step's stdout alone, since it captures the step's
+	// stderr only (issue #845 item 1).
+	awsPrintedStepNote = "a note the step prints to its own stdout"
 )
 
 // awsScriptTools are the programs the script and the fake run: the script's own
@@ -285,6 +289,10 @@ type scriptRunOptions struct {
 	// symlink inside this run's raw directory to a file outside --out.
 	symlinkKey    string
 	symlinkTarget string
+	// script, when set, is the script the row runs instead of the committed one:
+	// the committed script with one line added, for the row whose step prints to
+	// its stdout, which no guide command does (awsScriptWithPrintingStep).
+	script string
 	// dir is the run's working directory; "" gives it a fresh one.
 	dir string
 	// plant prepares the working directory before the run, for the rows that
@@ -593,16 +601,21 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
-	t.Run("--out '', / and -x are refused before any CLI call and change nothing", func(t *testing.T) {
+	t.Run("--out '', / and -x, and a --out that resolves to the root, are refused before any CLI call and change nothing", func(t *testing.T) {
 		tests := []struct {
 			name string
 			args []string
+			// wantRootMessage marks the --out values that resolve to the root
+			// directory without being spelled `/`: the refusal names the root, so
+			// the row says why the run stops and holds on a runner that may write
+			// /, where the mkdir under it would succeed (issue #845 item 2).
+			wantRootMessage bool
 		}{
 			{name: "an empty --out", args: []string{"--out", ""}},
 			{name: "/ as --out", args: []string{"--out", "/"}},
 			{name: "a --out that starts with -", args: []string{"--out", "-x"}},
-			{name: "/./ as --out", args: []string{"--out", "/./"}},
-			{name: "/x/../.. as --out", args: []string{"--out", "/x/../.."}},
+			{name: "/./ as --out", args: []string{"--out", "/./"}, wantRootMessage: true},
+			{name: "/x/../.. as --out", args: []string{"--out", "/x/../.."}, wantRootMessage: true},
 		}
 
 		for _, tc := range tests {
@@ -613,6 +626,10 @@ func TestInventoryScriptAWS(t *testing.T) {
 				wantNoCalls(t, run)
 
 				wantDirectoryEmpty(t, run.dir)
+
+				if tc.wantRootMessage {
+					wantRootRefusal(t, run, tc.args[1])
+				}
 
 				if tc.args[1] == "/" {
 					if _, err := os.Stat("/aws"); !errors.Is(err, os.ErrNotExist) {
@@ -1072,6 +1089,24 @@ func TestInventoryScriptAWS(t *testing.T) {
 		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
 	})
 
+	t.Run("a step that prints to its stdout is not warned and prints nothing to stderr", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{script: awsScriptWithPrintingStep(t), env: awsRegionEnv(awsRegion)})
+
+		wantExit(t, run, 0)
+
+		if !hasCall(run.calls, "ec2 describe-instances") {
+			t.Errorf("the printing step made no `aws ec2 describe-instances`, want the step run and its own output collected\ncalls = %v", callStrings(run.calls))
+		}
+
+		if strings.Contains(run.stderr, "warned") {
+			t.Errorf("stderr names a step as warned, want no warning: a step that succeeds and prints to its stdout has warned of nothing, and run_step captures a step's stderr only (issue #845 item 1)\nstderr = %q", run.stderr)
+		}
+
+		if strings.Contains(run.stderr, awsPrintedStepNote) {
+			t.Errorf("stderr = %q, want no %q: a step's stdout is not a warning and never the run's stderr (issue #845 item 1)", run.stderr, awsPrintedStepNote)
+		}
+	})
+
 	t.Run("a step whose guide line warns is named in the end-of-run summary", func(t *testing.T) {
 		run := runAWSScript(t, scriptRunOptions{env: awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "opensearchserverless list-collections")})
 
@@ -1248,7 +1283,16 @@ func runAWSScript(t *testing.T, options scriptRunOptions) scriptRun {
 	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
 	defer cancel()
 
-	args := append([]string{awsInventoryScriptAbs(t)}, options.args...)
+	script := awsInventoryScriptAbs(t)
+	if options.script != "" {
+		script = filepath.Join(dir, "row-script.sh")
+
+		if err := os.WriteFile(script, []byte(options.script), 0o600); err != nil {
+			t.Fatalf("write the row's script: %v", err)
+		}
+	}
+
+	args := append([]string{script}, options.args...)
 
 	cmd := exec.CommandContext(ctx, "bash", args...)
 	cmd.Dir = dir
@@ -1647,6 +1691,64 @@ func wantFileNames(t *testing.T, dir string, want []string) {
 
 	if !slices.Equal(got, want) {
 		t.Errorf("%s holds %v, want the files the guide's commands write, %v", dir, got, want)
+	}
+}
+
+// awsScriptWithPrintingStep returns the committed script with one line added to
+// its first collect step's body: the step prints a note to its own stdout, so the
+// row can watch what run_step does with a step that prints. No guide command
+// prints to stdout — each writes its output to a raw file — so a line of the
+// row's own is the only way the fake-CLI test reaches that branch. Every other
+// byte is the committed script's.
+func awsScriptWithPrintingStep(t *testing.T) string {
+	t.Helper()
+
+	data, err := os.ReadFile(awsInventoryScriptPath)
+	if err != nil {
+		t.Fatalf("read the AWS inventory script %s: %v: `make inventory-scripts` generates it from docs/guide/inventory.md and docs/guide/inventory/aws.jq",
+			awsInventoryScriptPath, err)
+	}
+
+	lines := strings.Split(string(data), "\n")
+
+	// The first collect step's function, `step_<n>() {`: not `step_skipped`,
+	// the prelude's own function, which runs outside run_step.
+	at := slices.IndexFunc(lines, func(line string) bool {
+		number, ok := strings.CutSuffix(line, "() {")
+		if !ok {
+			return false
+		}
+
+		digits, ok := strings.CutPrefix(number, "step_")
+
+		return ok && digits != "" && strings.Trim(digits, "0123456789") == ""
+	})
+	if at < 0 {
+		t.Fatalf("%s holds no `step_<n>() {` line, want its first collect step's function: the row adds a step that prints to its stdout", awsInventoryScriptPath)
+	}
+
+	return strings.Join(slices.Insert(lines, at+1, `printf '%s\n' "`+awsPrintedStepNote+`"`), "\n")
+}
+
+// wantRootRefusal holds a refused run's stderr to the refusal's own message
+// saying the root is refused, so the row does not pass only because a mkdir
+// under / failed: no --out that resolves to the root directory creates anything
+// there (issue #845 item 2).
+func wantRootRefusal(t *testing.T, run scriptRun, out string) {
+	t.Helper()
+
+	stderr := strings.ToLower(run.stderr)
+	missing := make([]string, 0, 2)
+
+	for _, word := range []string{"root", "refus"} {
+		if !strings.Contains(stderr, word) {
+			missing = append(missing, word)
+		}
+	}
+
+	if len(missing) > 0 {
+		t.Errorf("stderr = %q, want it saying `--out %s` is refused because it resolves to the root directory: the message names the root and the refusal (it lacks %v), so the row holds even where the runner may write / (issue #845 item 2)",
+			run.stderr, out, missing)
 	}
 }
 
