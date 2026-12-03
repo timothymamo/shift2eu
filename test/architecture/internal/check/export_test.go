@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 )
@@ -42,6 +43,42 @@ func ShellOptionOff(line string) bool {
 // findings).
 func LineAt(text string, at int) string {
 	return lineAt(text, at)
+}
+
+// LinkedNodeSearch is linkedNodeSearch, for the behaviour test that runs the
+// record and verify steps' search against the tree the runner release ships
+// (issue #847's audit finding H1): the release's own externals/node*/bin/{npm,
+// npx,corepack} are links, which a pin of the search's text cannot see.
+func LinkedNodeSearch() string {
+	return linkedNodeSearch
+}
+
+// RecordAndVerifyStepWants returns the want texts of the record and verify
+// steps' rules, by the name the test knows each by, for the cases that must be
+// refused by the rule itself and not by the pin's quote of the step's line
+// (issue #847's review findings, N3): the quote holds the line's words, which a
+// fragment of a rule's wording can pass for, where the whole want text names
+// the command and what it is for.
+func RecordAndVerifyStepWants() map[string]string {
+	return map[string]string{
+		"exec 3>&1":            recordFd3.want,
+		"unreadable":           recordUnreadable.want,
+		"digests trapped":      recordDigestsTrapped.want,
+		"libnode searched":     recordLibNode.want,
+		"libnode verified":     verifyLibNode.want,
+		"node_modules refused": recordNoModules.want,
+		"tree compared":        verifyTreeCompared.want,
+		"no temp file":         verifyTempFile.want,
+	}
+}
+
+// TimeoutMinutesWant is the sentence the step's timeout-minutes refusal states
+// for a minute count m against the want w, for the cases whose timeout the pin's
+// quote of the changed line would otherwise settle (issue #847's review
+// findings, N3): the check states it inline, so the test builds it from the same
+// three parts.
+func TimeoutMinutesWant(m, w int) string {
+	return fmt.Sprintf("timeout-minutes is %d, want exactly %d", m, w)
 }
 
 // stringMatcher is the methods guardedRegexp guards, which regexp.Regexp has
