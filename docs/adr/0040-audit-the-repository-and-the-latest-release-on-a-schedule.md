@@ -2957,9 +2957,9 @@ two model-free steps check the code it runs:
   '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o
   -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path
   '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`, one line in the step, in its own `trap
-  unreadable ERR` / `trap - ERR` pair, then `a node on the runner or a
-  directory on its path is a link or no regular file, so node's global folders could lie outside the
-  searched path: see runbook step 10`). Node derives `$PREFIX` from its own real path, so a symlinked
+  unreadable ERR` / `trap - ERR` pair, then `the runner's externals
+  directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so
+  node's global folders could lie outside the searched path: see runbook step 10`). Node derives `$PREFIX` from its own real path, so a symlinked
   `bin/node` would move `$PREFIX/lib/node` to wherever the link points, out of the path the third-folder
   search reads, and the manifest's `-type f` search would skip the link without a word; a symlinked
   `externals`, `node*` or `bin` directory hides the node from that search altogether, since `find`

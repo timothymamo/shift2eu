@@ -3249,8 +3249,8 @@ The model job's errors that point here are titled `Audit model`. What each means
   it that no digest covers. From the step before the session (the record step), the runner image ships
   one: nothing ran yet, so nothing to rotate; report it, since the check cannot be kept with that image.
   From the step before the upload (the verify step), the session made it: as the line above.
-- `a node on the runner or a directory on its path is a link or no regular file, so node's global folders
-  could lie outside the searched path: see runbook step 10`: an `externals` directory under
+- `the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node
+  is no regular file, so node's global folders could lie outside the searched path: see runbook step 10`: an `externals` directory under
   `/home/runner`, or its `node*` directory, `bin`, `bin/node`, `lib` or `lib/node`, is a symlink, or an
   `externals/node*/bin/node` is no regular file, so node's `$PREFIX`, which it derives from its real
   path, could put its `lib/node` folder outside the path the steps searched, and a linked directory

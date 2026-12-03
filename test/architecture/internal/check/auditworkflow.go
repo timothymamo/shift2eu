@@ -750,7 +750,7 @@ var (
 	// would follow it) and a bin/node that is no regular file (issue #847,
 	// item 4 and its review findings).
 	linkedNodeSearch = `linkednode="$(find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`
-	linkedNodeMsg    = "::error title=Audit model::a node on the runner or a directory on its path is a link or no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
+	linkedNodeMsg    = "::error title=Audit model::the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
 	// The record step's searches end the step, when they cannot read a
 	// directory, with the step's own line, never set -e's bare exit: an ERR
 	// trap set only around each search runs unreadable(), which writes to
