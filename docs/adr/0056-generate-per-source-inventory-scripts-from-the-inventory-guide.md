@@ -145,10 +145,12 @@ The generator refuses a program holding the delimiter line.
   else exit 2 before any CLI call: under a shared `--out`, another local user could have made it and
   could plant a file or a link where a step writes. A `--out` that is there before the run is held to
   the same owner, mode and ACL checks, except that a sticky one (the mode string's 10th character `t`
-  or `T`, as `/tmp`'s) may be group- or other-writable: whoever can write to a non-sticky `--out` could
-  rename the visitor's `<out>/<source>` away mid-run and put a directory of their own there, while in a
-  sticky one only an entry's owner can rename it. The owner check still holds for a sticky `--out`, so
-  `--out /tmp` itself, root's, is refused: a directory of the visitor's own under it is not. The
+  or `T`, as `/tmp`'s) is held to the ACL check alone, whoever owns it: whoever can write to a
+  non-sticky `--out` could rename the visitor's `<out>/<source>` away mid-run and put a directory of
+  their own there, while in a sticky one only that entry's owner (the visitor, who creates it `0700`),
+  the directory's owner or root can rename or remove it. The sticky directory's owner is trusted, as
+  root is for `/tmp`, so `--out /tmp` itself is accepted. No test covers a sticky `--out` another user
+  owns: that would need a root-owned sticky directory besides the real `/tmp`. The
   scripts check `--out` and `<out>/<source>`, not
   every ancestor: whoever owns `--out`'s parent can still rename `--out` itself, a residual the visitor
   avoids by choosing a `--out` under a directory of their own. The steps also run with noclobber

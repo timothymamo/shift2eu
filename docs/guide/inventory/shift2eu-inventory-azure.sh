@@ -90,24 +90,31 @@ dir_is_empty() {
 
 # private_dir refuses the pre-existing directory $1, named $2 in the messages,
 # when another local user could write to it: one that is not yours, one whose
-# mode lets the group or others write, unless $3 is 1 and it is sticky (the
-# 10th character of its mode string t or T, as /tmp's), where only an entry's
-# own owner can rename that entry, and one with an ACL, which macOS keeps out
-# of the mode bits and ls -ld marks with a + after them (the 11th character).
-# $4 says what such a user could do, for the messages.
+# mode lets the group or others write, and one with an ACL, which macOS keeps
+# out of the mode bits and ls -ld marks with a + after them (the 11th
+# character). When $3 is 1 and it is sticky (the 10th character of its mode
+# string t or T, as /tmp's), whoever owns it and whatever its mode, only the
+# ACL check holds: in a sticky directory only an entry's own owner, the
+# directory's owner or root can rename that entry, and the directory's owner
+# (root for /tmp) is trusted. $4 says what such a user could do, for the
+# messages.
 private_dir() {
-  if [ ! -O "$1" ]; then
-    usage_error "$2 is not yours: $4, so move it away or pass another --out"
-  fi
   if ! dir_mode=$(ls -ld -- "$1"); then
     usage_error "cannot read the mode of $2 with ls -ld"
   fi
-  case $dir_mode in
-    ?????w* | ????????w*)
-      case $3$dir_mode in
-        1?????????[tT]*) ;;
-        1*) usage_error "$2 is group- or other-writable and not sticky: $4, so move it away or pass another --out" ;;
-        *) usage_error "$2 is group- or other-writable: $4, so move it away or pass another --out" ;;
+  case $3$dir_mode in
+    1?????????[tT]*) ;;
+    *)
+      if [ ! -O "$1" ]; then
+        usage_error "$2 is not yours: $4, so move it away or pass another --out"
+      fi
+      case $dir_mode in
+        ?????w* | ????????w*)
+          case $3 in
+            1) usage_error "$2 is group- or other-writable and not sticky: $4, so move it away or pass another --out" ;;
+            *) usage_error "$2 is group- or other-writable: $4, so move it away or pass another --out" ;;
+          esac
+          ;;
       esac
       ;;
   esac
@@ -346,7 +353,7 @@ query="Resources
 | project id, name, type, kind, location, zones, sku, properties"
 page=1
 token=""
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
 (
 while :; do
   if [ -z "$token" ]; then
@@ -544,8 +551,8 @@ if resolves_to_root "$out_dir"; then
 fi
 # A --out that is there already is yours alone: whoever can write to it could
 # rename the raw output's directory in it away mid-run and put one of their own
-# in its place. A sticky one, such as /tmp, is safe from that: there only an
-# entry's own owner can rename it.
+# in its place. A sticky one, such as /tmp, whoever owns it, is safe from that:
+# there only an entry's own owner, the directory's owner or root can rename it.
 if [ -d "$out_dir" ]; then
   private_dir "$out_dir" "--out $out_dir" 1 "another local user could swap the raw output's directory in it for one of their own while this run writes into it"
 fi

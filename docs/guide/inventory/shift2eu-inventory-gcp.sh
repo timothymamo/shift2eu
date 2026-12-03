@@ -84,24 +84,31 @@ dir_is_empty() {
 
 # private_dir refuses the pre-existing directory $1, named $2 in the messages,
 # when another local user could write to it: one that is not yours, one whose
-# mode lets the group or others write, unless $3 is 1 and it is sticky (the
-# 10th character of its mode string t or T, as /tmp's), where only an entry's
-# own owner can rename that entry, and one with an ACL, which macOS keeps out
-# of the mode bits and ls -ld marks with a + after them (the 11th character).
-# $4 says what such a user could do, for the messages.
+# mode lets the group or others write, and one with an ACL, which macOS keeps
+# out of the mode bits and ls -ld marks with a + after them (the 11th
+# character). When $3 is 1 and it is sticky (the 10th character of its mode
+# string t or T, as /tmp's), whoever owns it and whatever its mode, only the
+# ACL check holds: in a sticky directory only an entry's own owner, the
+# directory's owner or root can rename that entry, and the directory's owner
+# (root for /tmp) is trusted. $4 says what such a user could do, for the
+# messages.
 private_dir() {
-  if [ ! -O "$1" ]; then
-    usage_error "$2 is not yours: $4, so move it away or pass another --out"
-  fi
   if ! dir_mode=$(ls -ld -- "$1"); then
     usage_error "cannot read the mode of $2 with ls -ld"
   fi
-  case $dir_mode in
-    ?????w* | ????????w*)
-      case $3$dir_mode in
-        1?????????[tT]*) ;;
-        1*) usage_error "$2 is group- or other-writable and not sticky: $4, so move it away or pass another --out" ;;
-        *) usage_error "$2 is group- or other-writable: $4, so move it away or pass another --out" ;;
+  case $3$dir_mode in
+    1?????????[tT]*) ;;
+    *)
+      if [ ! -O "$1" ]; then
+        usage_error "$2 is not yours: $4, so move it away or pass another --out"
+      fi
+      case $dir_mode in
+        ?????w* | ????????w*)
+          case $3 in
+            1) usage_error "$2 is group- or other-writable and not sticky: $4, so move it away or pass another --out" ;;
+            *) usage_error "$2 is group- or other-writable: $4, so move it away or pass another --out" ;;
+          esac
+          ;;
       esac
       ;;
   esac
@@ -389,7 +396,7 @@ jq -r '.[] | select(.visibility == "public") | "\(.id) \(.name)"' "$out/dns-mana
 # Memorystore, per region: the regions come from the asset listing, and each
 # list runs only in a region that holds its asset type.
 step_18() {
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
 (
 for region in $(jq -r '[.[] | select(.assetType | test("^(redis|memorystore)\\.googleapis\\.com/")) | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
   if has redis.googleapis.com/Instance "$region"; then
@@ -429,7 +436,7 @@ fi
 # merged into one list (an empty one when there is none): only each cluster's name
 # and capacity, never its bootstrap address or network access.
 step_20() {
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
 (
 for region in $(jq -r '[.[] | select(.assetType == "managedkafka.googleapis.com/Cluster") | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
   gcloud managed-kafka clusters list --project="$project" --location="$region" --quiet \
@@ -441,7 +448,7 @@ done | jq -s 'add // []' > "$out/managed-kafka-clusters.json"
 
 # The Cloud Run service each 2nd gen function runs on, per region with functions.
 step_21() {
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
 (
 for region in $(jq -r '[.[] | select(.assetType == "cloudfunctions.googleapis.com/Function") | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
   gcloud functions list --project="$project" --v2 --regions="$region" --quiet \
@@ -533,8 +540,8 @@ if resolves_to_root "$out_dir"; then
 fi
 # A --out that is there already is yours alone: whoever can write to it could
 # rename the raw output's directory in it away mid-run and put one of their own
-# in its place. A sticky one, such as /tmp, is safe from that: there only an
-# entry's own owner can rename it.
+# in its place. A sticky one, such as /tmp, whoever owns it, is safe from that:
+# there only an entry's own owner, the directory's owner or root can rename it.
 if [ -d "$out_dir" ]; then
   private_dir "$out_dir" "--out $out_dir" 1 "another local user could swap the raw output's directory in it for one of their own while this run writes into it"
 fi

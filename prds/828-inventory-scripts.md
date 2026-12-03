@@ -238,8 +238,9 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
   the first step, then that step fails (the steps run with noclobber) and the link's target is left as
   it was. Each of the modes 0777, 0770 and 0707 is refused.
 - [x] Given a pre-existing `--out` that another local user could write to (mode 0777 or 0770, not
-  sticky; or not the visitor's), then exit 2 before any CLI call, naming the path and why; given a
-  sticky one (mode 1777), then the run goes on and writes the inventory.
+  sticky; or not the visitor's and not sticky), then exit 2 before any CLI call, naming the path and
+  why; given a sticky one (mode 1777, whoever owns it, so `--out /tmp` too: its owner, root for
+  `/tmp`, is trusted), then the run goes on and writes the inventory.
 - [x] Given a pre-existing `--out` or `<out>/<source>/` whose `ls -ld` mode string carries an ACL (a
   `+` as its 11th character), then exit 2 before any CLI call, naming the path and the ACL.
 - [x] Given Azure `--subscription` holding a control character, then exit 2 before any CLI call; given
