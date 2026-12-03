@@ -730,10 +730,11 @@ func workflowStrictCommandStart(text string, at int, separators string) bool {
 }
 
 // workflowCaseStarts reports whether the case word at `at` of a line's code, inside a $( ... ) inside arithmetic,
-// starts a case statement: at a strict command start (workflowStrictCommandStart), after the ) at ender, which
-// closed a case pattern or a substitution, or after an if, elif, while or until that itself starts one, with only
-// whitespace between. Each of these starts a command, so a case there opens a statement whose pattern's ) closes
-// nothing of the substitution (issue #846).
+// starts a case statement: at a strict command start (workflowStrictCommandStart), right after the ) at ender,
+// which closed a case pattern, or after a then, else, do, time, !, if, elif, while or until that itself starts a
+// command by this same rule, with only whitespace between. A case there opens a statement whose pattern's ) closes
+// nothing of the substitution. After a substitution's ) a case is an argument of the same command and opens none
+// (issue #846).
 func workflowCaseStarts(code string, at, ender int) bool {
 	if workflowStrictCommandStart(code, at, workflowCodeSeparators) {
 		return true
@@ -745,7 +746,7 @@ func workflowCaseStarts(code string, at, ender int) bool {
 		return true
 	}
 
-	for _, word := range []string{"if", "elif", "while", "until"} {
+	for _, word := range []string{"then", "else", "do", "time", "!", "if", "elif", "while", "until"} {
 		start := len(before) - len(word)
 		if !strings.HasSuffix(before, word) {
 			continue
@@ -812,8 +813,8 @@ func workflowWordAt(code string, at int, word string) bool {
 // arithmetic is a $( ... ) read as a region of its own (issue #835): elsewhere its << opens a heredoc all the
 // same, and workflowShellCode carries it across lines. Inside such a substitution, a case and an esac count only
 // at a strict command start (workflowStrictCommandStart), as the loop words do, so a "grep -c case" opens no case
-// statement; a case also counts after an if, elif, while or until, and after a case pattern's or a substitution's
-// ) (workflowCaseStarts, issue #846).
+// statement; a case also counts after a ! or a time and after an if, elif, while or until that starts a command,
+// and right after a case pattern's ), never after a substitution's (workflowCaseStarts, issue #846).
 //
 // A ) that closes no bracket of an arithmetic and no )) means bash reads that (( as nested subshells: the second
 // result is false.
@@ -832,7 +833,7 @@ func (w *workflowNester) walk(from int, open []workflowNest, untilClosed bool, h
 		line   = w.line
 		nests  = slices.Clone(open)
 		closed = true
-		ender  = -1 // the place of the last ) inside a substitution that ended a case pattern or a substitution
+		ender  = -1 // the place of the last ) inside a substitution that ended a case pattern
 	)
 
 	for at := from; at < len(code); at++ {
@@ -921,7 +922,6 @@ func (w *workflowNester) walk(from int, open []workflowNest, untilClosed bool, h
 				ender = at
 			default:
 				nests = nests[:n-1]
-				ender = at
 			}
 		case workflowWordAt(code, at, "case") && workflowCaseStarts(code, at, ender):
 			top.cases++
@@ -1709,9 +1709,10 @@ func workflowSitePlace(site workflowCurlSite) string {
 // Among them sit the cases that pin how the scan reads arithmetic (issue #835): a shift, bare or by a number, on
 // the first line of an arithmetic whose )) sits on a later line, which opens no heredoc and ends none at its word;
 // a case pattern inside a $( ... ) inside arithmetic, with and without its parentheses, which closes no bracket of
-// it, also for a case written after an if, elif, while or until, or after a case pattern's or a substitution's )
-// there (issue #846); an arithmetic the script never closes and a carried one a later line ends with a single ), the two shapes
-// the scan reports rather than reads; a heredoc inside a substitution inside arithmetic, whose done is data; a
+// it, also for a case written after an if, elif, while or until, a ! or a time, or after a case pattern's ) there,
+// while a case after a substitution's ) is that command's argument and opens none (issue #846); an arithmetic the
+// script never closes and a carried one a later line ends with a single ), the two shapes the scan reports rather
+// than reads; a heredoc inside a substitution inside arithmetic, whose done is data; a
 // case that is grep's argument there, no case statement; a ${#arr[@]} length, whose # starts no comment, on its
 // own and inside the subshells around a heredoc whose done is data; a done that names an arithmetic's variable,
 // no loop's close; and 40 substitutions nested inside one arithmetic, which the walk reads in time.

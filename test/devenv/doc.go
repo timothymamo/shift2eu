@@ -104,14 +104,14 @@
 //     arithmetic, and no $( ... ) inside it, is the innermost region open
 //     there is reported, not carried. A $( ... ) inside arithmetic is read as
 //     one unit, whose case and esac count only at a command start, as a done
-//     does, and a case also after an if, elif, while or until and after a
-//     case pattern's or a substitution's ")" (issue #846), so its case
+//     does, and a case also after a ! or a time, after an if, elif, while or
+//     until, and right after a case pattern's ")", never after a
+//     substitution's, where it is an argument (issue #846), so its case
 //     patterns' ")" close nothing of it and "grep -c case" opens no case; a
-//     << in it opens a heredoc. Each
-//     (( is decided once per line, so deep nesting reads in time. A heredoc a
-//     script never ends is reported, and so are an arithmetic it never closes
-//     and one a later line ends with a ) and no )), which bash would have read
-//     as subshells.
+//     << in it opens a heredoc. Each (( is decided once per line, so deep
+//     nesting reads in time. A heredoc a script never ends is reported, and so
+//     are an arithmetic it never closes and one a later line ends with a ) and
+//     no )), which bash would have read as subshells.
 //   - Only a literal block (run: |, |-, |+, or nothing but a comment on its
 //     key's line) is read line by line. A curl or
 //     a timeout command in a run: value YAML folds into one line - a command
