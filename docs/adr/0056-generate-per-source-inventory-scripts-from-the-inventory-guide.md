@@ -164,7 +164,10 @@ The generator refuses a program holding the delimiter line.
   mode string that starts with `l` first, since `mkdir -p` and `[ -O ]` follow a link and macOS's
   `lrwxr-xr-x` would pass the mode test. The scripts check `--out` and `<out>/<source>`, not every
   ancestor: whoever owns `--out`'s parent can still rename `--out` itself, a residual the visitor
-  avoids by choosing a `--out` under a directory of their own. The steps also run with noclobber
+  avoids by choosing a `--out` under a directory of their own. A residual of the same class, recorded
+  and not changed: a `--out` whose last component is `.` or `..` (`--out foo/.`, say) has its link and
+  mode checks applied to the directory it resolves to, so a link another user swaps in at `foo` after
+  the check is not refused; it needs an unusual `--out` the visitor types. The steps also run with noclobber
   (`set -C` in `run_step`'s subshell), so no `>` of the guide's opens a regular file, a link or a directory
   that is already there: one planted at a raw file's path fails that step instead of being written to or
   through (no guide command writes one file twice in a run; `>>` is unaffected). Noclobber does not stop
@@ -189,7 +192,9 @@ The generator refuses a program holding the delimiter line.
   Resource Manager path), `\`, white space or a control character, and ask for the others all the same.
   Two residuals are left out of scope: a lone C1 byte, `0x80`-`0x9F` not part of a UTF-8 sequence,
   passes `has_control`, and a few refusals still echo the value they refuse (`--region <value> is no
-  region name`, `unknown option: <value>`, the `--out` and `TMPDIR` path messages). This matters only
+  region name`, `unknown option: <value>`, the `--out` and `TMPDIR` path messages). The second is
+  reachable only through the first: `has_control` runs before every echo, so an echoed value can carry
+  no control character but a lone C1 byte. This matters only
   on an 8-bit terminal, where `0x9B` is CSI, and the values are the visitor's own options, environment
   or CLI configuration.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
