@@ -10,7 +10,8 @@
 # examples/<source>/inventory.json, with their directories, and exactly the jq programs
 # docs/guide/inventory.md builds an inventory with (issue #178): docs/guide/inventory/<source>.jq for
 # aws, azure and gcp, and exactly the committed inventory scripts beside them (PRD #828):
-# docs/guide/inventory/shift2eu-inventory-aws.sh. Any other entry fails the run, so a stray file under
+# docs/guide/inventory/shift2eu-inventory-aws.sh, docs/guide/inventory/shift2eu-inventory-gcp.sh and
+# docs/guide/inventory/shift2eu-inventory-azure.sh. Any other entry fails the run, so a stray file under
 # docs/ (a .jq file there that is not one of the three), or any file under examples/ that is not a known
 # sample (a real inventory committed as examples/<name>/inventory.json), never ships unnoticed. Each
 # archive must hold every sample, jq program and inventory script too. Every entry must be a regular
@@ -167,9 +168,12 @@ for source in aws azure gcp; do
 done
 # The committed inventory scripts make inventory-scripts writes from docs/guide/inventory.md (PRD #828,
 # decision 5), which the release archive ships beside the jq programs: every archive must hold each of
-# them. Milestone 1 has the AWS script only; a new source's script is added here as well as under
-# docs/guide/inventory/.
-guide_scripts=(docs/guide/inventory/shift2eu-inventory-aws.sh)
+# them. Milestones 1 and 2 have the AWS, GCP and Azure scripts; a new source's script is added here as
+# well as under docs/guide/inventory/.
+guide_scripts=()
+for source in aws gcp azure; do
+  guide_scripts+=("docs/guide/inventory/shift2eu-inventory-${source}.sh")
+done
 # The allow list beyond the Markdown pages, one exact path a line, for grep -f: a file, not a process
 # substitution, whose status $? would never see.
 allowed="${work}/allowed-files"
