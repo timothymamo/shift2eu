@@ -172,7 +172,11 @@
 // retrieval date and default region for estimates, the regions, "Estimates:
 // on" or "Estimates: off", the inventory file and the source) and the contact
 // banner. The words follow the Markdown report's, amounts included
-// ("€2,500.00").
+// ("€2,500.00"), with the exceptions of PRD #584 milestone 3 (D3, PDF only):
+// the blockers and required-changes boxes and a workload card's blockers group
+// their resources by issue, and a required-changes bullet reads
+// "<resource>: <capabilities> by <offering>" where the Markdown report keeps
+// "(not offered by <offering>)".
 //
 // A comparison report is: the title naming every target, the header facts with
 // one catalog and one region line per target, then one section per target,

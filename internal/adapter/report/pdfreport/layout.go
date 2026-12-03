@@ -435,10 +435,13 @@ func (d *document) newPage() {
 // such count leaves room, the whole chain moves, or, when it already starts
 // its page, the block alone starts the next page.
 //
-// The move assumes onNewPage is nil whenever headings are pending: a table
-// sets it only after drawing its header row (a body line, which ends the
-// chain) and clears it when the table ends; no heading is drawn inside a
-// table, so nothing newPage draws lands above the moved chain.
+// The move assumes that whenever headings are pending onNewPage is nil or
+// draws nothing while d.kept.active: a table sets it only after drawing its
+// header row (a body line, which ends the chain) and clears it when the table
+// ends, and no heading is drawn inside a table; writeVerdictDetails sets it
+// while its resource heading is still a pending chain, and its hook draws the
+// continued heading only once d.kept is no longer active. So nothing newPage
+// draws lands above the moved chain.
 func (d *document) ensure(height int) {
 	if d.atTop || d.y-height >= d.bottom {
 		return

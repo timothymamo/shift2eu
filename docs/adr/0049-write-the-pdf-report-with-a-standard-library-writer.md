@@ -266,8 +266,8 @@ tagged PDF; the maintainer decided both finally in milestone 3.
 - **Compression: none, final (decided by the maintainer).** Measured on 2026-12-03 with the milestone-3
   layout: a 500-resource inventory (the AWS example's resources repeated) against Scaleway gives a PDF of
   1,608,785 bytes uncompressed and about 80 KB through `gzip -9` (a stand-in for FlateDecode streams,
-  which would compress about as well); the largest golden, `report-long`, is 59,566 bytes (7,166
-  gzipped). `compress/zlib` would make a large report some twenty times smaller, but:
+  which would compress about as well); the largest golden, `comparison-hostile`, is 144,145 bytes,
+  and the large inventory's, `report-long`, 59,566 (7,166 gzipped). `compress/zlib` would make a large report some twenty times smaller, but:
   - the file would no longer be printable ASCII, so the goldens would no longer diff as text and the
     printable-ASCII invariant would weaken to "every byte outside a compressed stream";
   - the bytes would depend on the Go release's deflate output, so a toolchain bump could churn every
@@ -287,7 +287,10 @@ PDF-only; the Markdown, JSON and HTML reports are unchanged.
 
 - The blockers box, the required-changes box and a workload card's blockers group their resources by
   issue: a heading line per issue ("not classified:", "no offering:", "not offered:", ...) in a fixed
-  order, then one bullet per resource in ID order.
+  order, then one bullet per resource in ID order. The PDF's words therefore differ from the Markdown
+  report's here alone (D3): its boxes group by issue where Markdown lists per resource, and its
+  required-changes bullet reads "<resource>: <capabilities> by <offering>" where Markdown keeps "(not
+  offered by <offering>)".
 - *Resource details* starts a new page and lists only the resources of a partial or a none fit, after
   the line "N direct resources are not listed: they move as they are".
 - In a comparison, each target after the first starts a new page.

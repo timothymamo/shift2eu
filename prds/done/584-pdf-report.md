@@ -273,6 +273,10 @@ tile row, a *Resource details* block's ID band and the banner.
 - The banner, a summary tile row and a workload card are never split: when one does not fit in the space
   left, it moves whole to the next page. A workload card taller than a page's body, which only a
   hostile inventory makes, continues as a box does.
+- *Amended 2026-12-03 (milestone 3, points 8 and 9, D4):* a box (blockers, required changes, workload
+  card) or a *Resource details* block that fits a whole page but not the rest of the current one starts
+  on the next page; a longer one splits as above, a *Resource details* block with its ID band drawn
+  again on each page it continues on.
 - A badge stays on its line, beside its word.
 
 ### Single-target report
@@ -285,16 +289,19 @@ then add the detail sections. With the layout of today's reports:
 | Title block: "Migration assessment: <target>", then the header facts (inventory file, source, catalog snapshot URL and retrieval date, region line) | Title and header lines | h2 title and header line | Nothing |
 | Summary: the resources per fit, "of N resources" each, with no total tile (decision 13, F2); with estimates on, the monthly total | `## Summary` | Summary boxes | Nothing |
 | Resources: one table row per resource, in the assessment's order: ID, category, fit, best offering with its tie note, then, with estimates on, the plan and the monthly estimate cell as the Markdown report words it | `## Resources` (also raw type, relations and reasons) | Resources table | Raw type, relations and reasons move to *Resource details*, so the table fits A4 portrait |
-| Required changes | `## Required changes` | In one box with Blockers | Nothing |
-| Blockers, the "affected by a blocker on" notes included | `## Blockers` | In one box | Nothing |
-| Workloads, only when the assessment shows workloads: per workload its fit counts, with estimates on its total and the source's cost per currency, and its blockers | `## Workloads` | Workload boxes (no source cost) | Nothing beyond the Markdown report |
+| Required changes | `## Required changes` | In one box with Blockers | Nothing. *Amended 2026-12-03 (milestone 3, point 2, D3): grouped by issue under "not offered:", one bullet per resource, "<resource>: <capabilities> by <offering>"* |
+| Blockers, the "affected by a blocker on" notes included | `## Blockers` | In one box | Nothing. *Amended 2026-12-03 (milestone 3, point 1, D3): grouped by issue, a heading line per issue, then one bullet per resource in ID order* |
+| Workloads, only when the assessment shows workloads: per workload its fit counts, with estimates on its total and the source's cost per currency, and its blockers | `## Workloads` | Workload boxes (no source cost) | Nothing beyond the Markdown report. *Amended 2026-12-03 (milestone 3, point 3, D3): a card's blockers grouped by issue, as the blockers box* |
 | Cost estimate, only with estimates on: total, basis, region, hours basis, billing caps, source cost | `## Cost estimate` | Total and one line | Nothing beyond the Markdown report |
-| **Resource details** (new): one block per resource, in the assessment's order | Not shown | Not shown | See below |
+| **Resource details** (new): one block per resource, in the assessment's order. *Amended 2026-12-03 (milestone 3, point 6, D2): one block per resource of a partial or a none fit, after the line counting the direct ones*; it starts a new page (point 4) | Not shown | Not shown | See below |
 | **Contact banner** (milestone 1b), at the page's foot after Cost estimate, Resource details and About this report (milestone 3, D1, superseding decision 17) | Not shown | The site's "Planning a migration?" band, after the report | The banner's plain text on a filled box (*Look*) |
 | **How this report is worked out** (new), on a new page (decision 14, F3) | Not shown | Not shown | See below |
 | **About this report** (new) | Header lines only | Header line only | See below |
 
-**Resource details.** One block per resource, headed by its ID. Each block holds:
+**Resource details.** One block per resource, headed by its ID. *Amended 2026-12-03 (milestone 3, point
+6, D2): one block per resource of a partial or a none fit, after the line counting the direct ones; the
+section starts a new page (point 4), and a block that fits a whole page but not the rest of the current
+one starts on the next (point 8, D4).* Each block holds:
 
 - the raw type, category and region the inventory gives;
 - the fit and the best offering, with the tie note;
