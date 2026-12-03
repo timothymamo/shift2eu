@@ -213,10 +213,10 @@ const (
 type auditTreeDrift struct {
 	name string
 	kind auditTreeDriftKind
-	// at is the path the mutation changes, with the tree's paths as {root}, {R}, {externals}, {node24},
-	// {node20alpine}, {action}, {movedR} and {node22}: apply expands at before it moves a link drift's path
-	// aside, so {away}, the directory the path moves to, is no placeholder at may hold (issue #853's final
-	// review).
+	// at is the path the mutation changes, with the tree's paths as {root}, {actions-runner}, {cached},
+	// {R}, {externals}, {node24}, {node20alpine}, {action}, {movedR} and {node22}: apply expands at before it
+	// moves a link drift's path aside, so {away}, the directory the path moves to, cannot appear in at
+	// (issue #853's final review).
 	at string
 	// target is the path the drifts that write a link or rename a path give it, with the tree's placeholders.
 	target string
@@ -239,15 +239,17 @@ type auditTreeDrift struct {
 	verifyChecks []string
 	// paths are the paths one of which must appear in the step's output, and in the refusal's own
 	// ::error line where refusalLine is set; none is expected when it is empty. They hold the tree's
-	// placeholders and, for the link drifts, the {away} directory apply moved the path to, which the refusal
-	// then names (issue #853's final review). A path the step prints with a control character replaced by ? -
-	// the record step renders every name it refuses that way, so a name holding a newline starts no second
-	// workflow command - is written with the ? in place of the character (issue #853's review finding B).
+	// placeholders and, for the four root-path link drifts whose refusal is the binding's place branch - the
+	// link at {actions-runner}, at {cached}, at {R} and at {root} - the {away} directory apply moved the path
+	// to, which the refusal then names (issue #853's final review). A path the step prints with a control
+	// character replaced by ? - the record step renders every name it refuses that way, so a name holding a
+	// newline starts no second workflow command - is written with the ? in place of the character (issue
+	// #853's review finding B).
 	paths []string
 	// verifyPaths replaces paths for the verify step where the step must name no session-controlled path
 	// but the one the root-owned node.paths records (issue #847's audit finding M1): a nil slice keeps
-	// paths, an empty one expects no path at all. It holds the tree's placeholders and the link drifts'
-	// {away} directory, as paths do (issue #853's final review).
+	// paths, an empty one expects no path at all. Those same four root-path link drifts hold the recorded root
+	// {R} here, where paths holds the {away} directory their refusal names (issue #853's final review).
 	verifyPaths []string
 	// refusalLine is whether the ::error line itself must name one of paths: it is unset for the drifts
 	// whose first refusal is /usr/bin/sha256sum's own line, which names the path it cannot read.
@@ -1673,25 +1675,188 @@ func (tree *auditRunnerTree) walkBound(t *testing.T) int {
 	return bound
 }
 
-// stepWalkBound returns the number of ancestors the step's own `for _ in 1 2 ... N; do` line climbs, and
-// fails the case where the step holds no such line: the bound is read from the step the cases run, never
-// written out a second time (issue #853's final review).
+// stepWalkBound returns the number of ancestors the step's own walk climbs, and fails the case where the
+// step holds no walk to read that bound from: the bound is read from the step the cases run, never written
+// out a second time (issue #853's final review).
 func (tree *auditRunnerTree) stepWalkBound(t *testing.T, name string) int {
 	t.Helper()
 
-	for _, line := range tree.stepCode(t, name) {
-		if bound, ok := auditStepWalkCount(line); ok {
-			return bound
+	bound, why := auditStepWalkParse(tree.stepCode(t, name))
+	if why != "" {
+		t.Fatalf("the step %q holds no walk the case can read the bound of: %s: the case puts its shell below more live frames than the bound the step's walk climbs, or the walk leaves an ancestry that ends inside them (issue #853's final review)", name, why)
+	}
+
+	return bound
+}
+
+// auditStepWalkParse returns the number of ancestors the walk in code climbs, and "" where code holds no
+// walk the case can read that bound from, with a sentence saying what it misses instead. The walk is
+// anchored where the step starts it, at its own pid="${PPID}": code holds that line exactly once, the line
+// right after it is the walk's `for _ in 1 2 ... N; do` line, and the walk's body - the lines up to the
+// `done` that closes it - holds exactly one `read -r _ pid _`, the line that climbs one ancestor. Reading
+// the step's first `for _ in 1 2 ... N; do` instead took any other loop of the step for the walk, and took
+// the line's count for a count of ancestors the walk climbs (issue #853's final review).
+func auditStepWalkParse(code []string) (int, string) {
+	start := -1
+
+	for i, line := range code {
+		if strings.TrimSpace(line) != `pid="${PPID}"` {
+			continue
+		}
+
+		if start >= 0 {
+			return 0, "the step holds pid=\"${PPID}\" more than once, so which of the two walks it climbs its ancestors with is not the one the bound is read from"
+		}
+
+		start = i
+	}
+
+	if start < 0 {
+		return 0, "the step holds no pid=\"${PPID}\", the line the walk starts at, so it holds no walk of its ancestors"
+	}
+
+	if start+1 == len(code) {
+		return 0, "the step ends at its pid=\"${PPID}\", want the walk's `for _ in 1 2 ... N; do` line right after it"
+	}
+
+	bound, ok := auditStepWalkCount(code[start+1])
+	if !ok {
+		return 0, "the line after the step's pid=\"${PPID}\" is " + strconv.Quote(code[start+1]) + ", want the walk's `for _ in 1 2 ... N; do` line"
+	}
+
+	climbs, closed := 0, false
+
+	for _, line := range code[start+2:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "done" {
+			closed = true
+
+			break
+		}
+
+		if strings.HasPrefix(trimmed, "read -r _ pid _") {
+			climbs++
 		}
 	}
 
-	t.Fatalf("the step %q holds no walk of the `for _ in 1 2 ... N; do` shape, so the case cannot tell how many ancestors the step climbs: the case puts its shell below more live frames than that bound (issue #853)", name)
+	if !closed {
+		return 0, "the walk the step's pid=\"${PPID}\" starts is closed by no `done`, so its body is not readable"
+	}
 
-	return 0
+	if climbs != 1 {
+		return 0, "the walk's body holds " + strconv.Itoa(climbs) + " `read -r _ pid _` lines, want exactly one: one iteration climbs one ancestor, so the for line's count is the number of ancestors the walk climbs"
+	}
+
+	return bound, ""
+}
+
+// TestAuditStepWalkParse pins the derivation of the bound from the step's own code (issue #853's final
+// review): the parse starts at the step's pid="${PPID}" rather than at its first `for _ in 1 2 ... N; do`,
+// reads the walk's count from the one line right after it, holds that body to one `read -r _ pid _` per
+// iteration, and fails with a sentence naming what the code misses rather than with a bound of its own.
+func TestAuditStepWalkParse(t *testing.T) {
+	t.Parallel()
+
+	walk := []string{
+		`worker=""`,
+		`pid="${PPID}"`,
+		"for _ in 1 2 3; do",
+		`  exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""`,
+		`  stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break`,
+		`  read -r _ pid _ <<< "${stat##*) }" || break`,
+		"done",
+	}
+
+	tests := []struct {
+		name    string
+		code    []string
+		want    int
+		wantWhy string
+	}{
+		{
+			name: "the walk the step binds the runner root with",
+			code: walk,
+			want: 3,
+		},
+		{
+			name: "a for loop of the step's own above the walk",
+			code: slices.Concat([]string{"for _ in 1 2 3 4 5 6 7; do", "  echo probe", "done"}, walk),
+			want: 3,
+		},
+		{
+			name:    "no pid=\"${PPID}\"",
+			code:    slices.Concat(walk[:1], walk[2:]),
+			wantWhy: "no pid=\"${PPID}\"",
+		},
+		{
+			name:    "pid=\"${PPID}\" twice",
+			code:    slices.Concat(walk, []string{`pid="${PPID}"`, "for _ in 1 2 3 4 5 6 7 8 9 10; do", "done"}),
+			wantWhy: "more than once",
+		},
+		{
+			name:    "the line after pid=\"${PPID}\" is no walk",
+			code:    []string{`pid="${PPID}"`, "n=3"},
+			wantWhy: `"n=3"`,
+		},
+		{
+			name:    "pid=\"${PPID}\" ends the step",
+			code:    []string{`pid="${PPID}"`},
+			wantWhy: "ends at its pid=\"${PPID}\"",
+		},
+		{
+			name:    "a body that climbs two ancestors per iteration",
+			code:    slices.Concat(walk[:5], []string{`  read -r _ pid _ <<< "${stat##*) }" || break`, walk[5], walk[6]}),
+			wantWhy: "2 `read -r _ pid _` lines",
+		},
+		{
+			name:    "a body that climbs no ancestor",
+			code:    slices.Concat(walk[:5], walk[6:]),
+			wantWhy: "0 `read -r _ pid _` lines",
+		},
+		{
+			name:    "a walk the step never closes",
+			code:    walk[:6],
+			wantWhy: "closed by no `done`",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			bound, why := auditStepWalkParse(tc.code)
+
+			if tc.wantWhy != "" {
+				if why == "" {
+					t.Fatalf("auditStepWalkParse(%q) = %d, no sentence, want no bound and a sentence saying what the code misses: a case that reads its ancestry from a walk the step does not climb puts too few frames above its shell, so the walk reaches the process that runs the test (issue #853's final review)", tc.code, bound)
+				}
+
+				if !strings.Contains(why, tc.wantWhy) {
+					t.Errorf("auditStepWalkParse(%q) misses the walk with %q, want a sentence holding %q (issue #853's final review)", tc.code, why, tc.wantWhy)
+				}
+
+				if bound != 0 {
+					t.Errorf("auditStepWalkParse(%q) = %d, want 0 where it reads no walk: a bound the code does not hold would size the case's ancestry from a walk that is not there (issue #853's final review)", tc.code, bound)
+				}
+
+				return
+			}
+
+			if why != "" {
+				t.Fatalf("auditStepWalkParse(%q) = %q, want the walk's bound and no sentence: the step's own walk is what the case sizes its ancestry from (issue #853's final review)", tc.code, why)
+			}
+
+			if bound != tc.want {
+				t.Errorf("auditStepWalkParse(%q) = %d, want %d, the count the walk's own for line holds (issue #853's final review)", tc.code, bound, tc.want)
+			}
+		})
+	}
 }
 
 // auditStepWalkCount returns the count the line "for _ in 1 2 ... N; do" climbs and true, and 0 and false
-// for any other line: the words after in are 1 to N in order, and their number is the bound.
+// for any other line: the words after in are 1 to N in order, their number is the bound, and one iteration
+// climbs one ancestor, so that count is the number of ancestors the walk climbs (issue #853's final
+// review).
 func auditStepWalkCount(line string) (int, bool) {
 	words := strings.Fields(line)
 	if len(words) < 5 || words[0] != "for" || words[1] != "_" || words[2] != "in" || words[len(words)-1] != "do" {
