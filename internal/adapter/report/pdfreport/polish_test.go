@@ -322,17 +322,26 @@ func TestComparisonStartsEachTargetsSummaryOnANewPage(t *testing.T) {
 }
 
 // directCountLine is the line Resource details holds in place of the direct
-// resources it does not list, exactly as the triage words it: "N direct resources
-// are not listed: they move as they are", with N the number of direct resources,
-// in the plural at every count (PRD #584 milestone 3, D2).
+// resources it does not list, exactly as the triage words it, agreeing in number
+// with N, the number of direct resources: "1 direct resource is not listed: it
+// moves as it is" for one, and "N direct resources are not listed: they move as
+// they are" at every other count, the empty inventory's zero included (PRD #584
+// milestone 3, D2).
 func directCountLine(direct int) string {
+	if direct == 1 {
+		return "1 direct resource is not listed: it moves as it is"
+	}
+
 	return fmt.Sprintf("%d direct resources are not listed: they move as they are", direct)
 }
 
 // TestResourceDetailsListsOnlyPartialAndNone pins that Resource details lists a
 // block only for the resources of a partial or a none fit, at every inventory size,
 // and that its section starts with the one line naming how many direct resources it
-// leaves out, which move as they are (PRD #584 milestone 3, D2 and 6).
+// leaves out, which move as they are, in the number that count agrees with: the
+// empty inventory names none, a lone direct resource is a resource that is not
+// listed and moves as it is, and the fixtures of two and of many direct resources
+// keep the plural (PRD #584 milestone 3, D2 and 6).
 func TestResourceDetailsListsOnlyPartialAndNone(t *testing.T) {
 	t.Parallel()
 
@@ -383,7 +392,7 @@ func TestResourceDetailsListsOnlyPartialAndNone(t *testing.T) {
 			countLines := 0
 
 			for _, line := range details {
-				if strings.Contains(squash(line.Text), "are not listed") {
+				if strings.Contains(squash(line.Text), "not listed") {
 					countLines++
 				}
 			}
