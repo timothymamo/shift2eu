@@ -105,10 +105,19 @@ log="${SHIFT2EU_FAKE_AZ_LOG:?}"
 table="${SHIFT2EU_FAKE_AZ_TABLE:?}"
 fixtures="${SHIFT2EU_FAKE_AZ_FIXTURES:?}"
 
+# log_arg writes one argument as one arg line: a backslash is written twice and
+# a newline as \n, so an argument the guide passes over several lines (a
+# Resource Graph --query) is one line of the log too, and every line of the log
+# is one kind and one value separated by a tab.
+log_arg() {
+  value=${1//\\/\\\\}
+  printf 'arg\t%s\n' "${value//$'\n'/\\n}"
+}
+
 {
-  printf 'call\n'
+  printf 'call\t%s\n' ''
   for arg in "$@"; do
-    printf 'arg\t%s\n' "$arg"
+    log_arg "$arg"
   done
 } >> "$log"
 
@@ -315,6 +324,12 @@ func TestInventoryScriptAzure(t *testing.T) {
 		wantExit(t, run, 0)
 
 		assertCallsAllowed(t, run.azCalls)
+
+		// The rows below read the calls the fake logged, and the allow list above
+		// passes over an empty list: the default run makes the guide's every
+		// collect call, so a log the parser reads as nothing fails here rather than
+		// letting those checks pass vacantly.
+		wantCallsRecorded(t, run.azCalls, 15)
 
 		// The CLI's current subscription is read once, as the guide reads it, and
 		// printed, and every collect call names it (PRD #828, The scripts).
@@ -793,9 +808,14 @@ func TestInventoryScriptAzure(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
+				// az writes vm list-sizes' answer into vm-sizes.json as it is, and
+				// azure.jq reads that file: an answer that is not JSON fails the build
+				// itself (exit 5). An answer the guide's own pipeline filters and loops
+				// over first (a namespace list feeding `while read`) never reaches a
+				// file the program reads, so it fails the step instead.
 				run := runAzureScript(t, scriptRunOptions{
 					args:           tc.args,
-					overrideKey:    "servicebus namespace list",
+					overrideKey:    "vm list-sizes",
 					overrideStdout: "this is not JSON",
 				})
 
@@ -1183,7 +1203,9 @@ func azureScriptEnv(t *testing.T, bin, dir string, extra map[string]string) []st
 }
 
 // readFakeAZCalls reads the fake's log: one `call` line, then one `arg` line per
-// argument. A missing log is a run that made no call.
+// argument. A missing log is a run that made no call. Every line has to be one of
+// those two, tab-separated (parseFakeCallLog), so a call the fake logged another
+// way fails here rather than leaving a row to pass over an empty list.
 func readFakeAZCalls(t *testing.T, path string) []azCall {
 	t.Helper()
 
@@ -1196,29 +1218,9 @@ func readFakeAZCalls(t *testing.T, path string) []azCall {
 		t.Fatalf("read the fake's call log: %v", err)
 	}
 
-	var (
-		calls   []azCall
-		current *azCall
-	)
-
-	for _, line := range strings.Split(string(data), "\n") {
-		kind, value, ok := strings.Cut(line, "\t")
-		if !ok {
-			continue
-		}
-
-		switch kind {
-		case "call":
-			calls = append(calls, azCall{})
-			current = &calls[len(calls)-1]
-		case "arg":
-			if current != nil {
-				current.args = append(current.args, value)
-			}
-		}
-	}
-
-	return calls
+	return parseFakeCallLog(t, "az", string(data), func(call *azCall, arg string) {
+		call.args = append(call.args, arg)
+	})
 }
 
 // readAZInventory reads the inventory a run wrote and fails when it wrote none.

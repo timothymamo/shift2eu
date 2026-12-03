@@ -1,5 +1,5 @@
 {
-  "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/stshopassets/blobServices/default",
+  "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/exampleassets/blobServices/default",
   "type": "Microsoft.Storage/storageAccounts/blobServices",
   "isVersioningEnabled": true
 }

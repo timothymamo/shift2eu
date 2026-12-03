@@ -215,6 +215,16 @@
       "region": "westeurope"
     },
     {
+      "id": "exampleassets",
+      "rawType": "Microsoft.Storage/storageAccounts",
+      "category": "storage.object",
+      "region": "westeurope",
+      "capabilities": [
+        "encryption-at-rest",
+        "object-versioning"
+      ]
+    },
+    {
       "id": "fs-shop-archive",
       "rawType": "Microsoft.FileShares/fileShares",
       "category": "storage.file",
@@ -676,16 +686,6 @@
       "rawType": "Microsoft.Search/searchServices",
       "category": "unclassified",
       "region": "westeurope"
-    },
-    {
-      "id": "stshopassets",
-      "rawType": "Microsoft.Storage/storageAccounts",
-      "category": "storage.object",
-      "region": "westeurope",
-      "capabilities": [
-        "encryption-at-rest",
-        "object-versioning"
-      ]
     },
     {
       "id": "tm-shop",

@@ -1149,6 +1149,9 @@ func TestInventoryGuideAzureDNSSECBlock(t *testing.T) {
 						block:    block,
 						fakes:    map[string]func(callLog string) []byte{"az": fakeAZDNSSECProgram},
 						files:    map[string]string{"graph-1.json": scenario.page},
+						// The guide names the subscription on every az call (PRD #828
+						// decision 10), so the block reads it from the shell.
+						env: []string{"subscription=" + azureSubscription},
 					})
 
 					assertAzureDNSSECRun(t, shellName, run, scenario)
@@ -1194,6 +1197,7 @@ func assertAzureDNSSECRun(t *testing.T, shellName string, run guideBlockRun, sce
 		}{
 			{"--zone-name", wantZone.zone, "the public zone of the page, read out of it: a loop that read the line wrong asks about a zone that does not exist, and the zone loses its signed state"},
 			{"--resource-group", wantZone.group, "the zone's resource group, which the DNSSEC call needs beside the zone's name: a group name may start with a `-`, which the CLI reads as an option when the flag and its value are two words, so the call fails and the loop's `|| :` hides it (audit finding, PRD #581, milestone 4)"},
+			{"--subscription", azureSubscription, "the subscription the run chose: the guide names it on every az call, so a call without it reads whichever subscription the CLI is set to (PRD #828 decision 10)"},
 			{"--output", "json", "the JSON output the program reads the provisioning state from"},
 		} {
 			if got, ok := passedFlag(call, want.name); !ok || got != want.value {
@@ -1305,6 +1309,7 @@ func inventoryGuideAzureDNSSECBlock(t *testing.T) string {
 		`"$zone"`,
 		"--resource-group",
 		"--zone-name",
+		"--subscription",
 	} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("%s lines %d-%d hold no %q, so they are not the Azure DNSSEC block this test runs: the loop reads the public zones of the Resource Graph pages, takes each zone's group and name quoted, and writes %s\n%s",

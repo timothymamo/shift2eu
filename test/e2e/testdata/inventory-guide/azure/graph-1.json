@@ -234,8 +234,8 @@
       }
     },
     {
-      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/stshopassets",
-      "name": "stshopassets",
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/exampleassets",
+      "name": "exampleassets",
       "type": "microsoft.storage/storageaccounts",
       "kind": "StorageV2",
       "location": "westeurope",
@@ -243,8 +243,8 @@
       "properties": null
     },
     {
-      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/stshopfiles",
-      "name": "stshopfiles",
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/examplefiles",
+      "name": "examplefiles",
       "type": "microsoft.storage/storageaccounts",
       "kind": "FileStorage",
       "location": "westeurope",

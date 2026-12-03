@@ -108,10 +108,19 @@ log="${SHIFT2EU_FAKE_GCLOUD_LOG:?}"
 table="${SHIFT2EU_FAKE_GCLOUD_TABLE:?}"
 fixtures="${SHIFT2EU_FAKE_GCLOUD_FIXTURES:?}"
 
+# log_arg writes one argument as one arg line: a backslash is written twice and
+# a newline as \n, so an argument the guide passes over several lines is one
+# line of the log too, and every line of the log is one kind and one value
+# separated by a tab.
+log_arg() {
+  value=${1//\\/\\\\}
+  printf 'arg\t%s\n' "${value//$'\n'/\\n}"
+}
+
 {
-  printf 'call\n'
+  printf 'call\t%s\n' ''
   for arg in "$@"; do
-    printf 'arg\t%s\n' "$arg"
+    log_arg "$arg"
   done
 } >> "$log"
 
@@ -258,6 +267,12 @@ func TestInventoryScriptGCP(t *testing.T) {
 		wantExit(t, run, 0)
 
 		assertCallsAllowed(t, run.gcloudCalls)
+
+		// The rows below read the calls the fake logged, and the allow list above
+		// passes over an empty list: the default run makes the guide's every
+		// collect call, so a log the parser reads as nothing fails here rather than
+		// letting those checks pass vacantly.
+		wantCallsRecorded(t, run.gcloudCalls, 20)
 
 		// The CLI's current project is read once and printed, as decision 12
 		// says, and every collect call names it.
@@ -1179,7 +1194,10 @@ func gcpScriptEnv(t *testing.T, bin, dir string, extra map[string]string) []stri
 }
 
 // readFakeGCloudCalls reads the fake's log: one `call` line, then one `arg` line
-// per argument. A missing log is a run that made no call.
+// per argument. A missing log is a run that made no call. Every line has to be
+// one of those two, tab-separated, and an `arg` line has to follow a `call`
+// line: a line the fake writes any other way is a call the rows would not see,
+// so it fails here rather than leaving a row to pass over an empty list.
 func readFakeGCloudCalls(t *testing.T, path string) []gcpCall {
 	t.Helper()
 
@@ -1192,29 +1210,54 @@ func readFakeGCloudCalls(t *testing.T, path string) []gcpCall {
 		t.Fatalf("read the fake's call log: %v", err)
 	}
 
-	var (
-		calls   []gcpCall
-		current *gcpCall
-	)
+	return parseFakeCallLog(t, "gcloud", string(data), func(call *gcpCall, arg string) {
+		call.args = append(call.args, arg)
+	})
+}
 
-	for _, line := range strings.Split(string(data), "\n") {
-		kind, value, ok := strings.Cut(line, "\t")
-		if !ok {
-			continue
-		}
+// TestFakeCallLogKeepsTheArgumentsTheFakeWasGiven pins the log format the fakes
+// write and the parser reads: an argument the guide passes over several lines is
+// one `arg` line, its newline written as \n and its backslash twice, and the
+// parser puts back the argument the fake was given. A row that compares an
+// argument (the read-only allow list does) would read a value cut short at the
+// first line otherwise, and no row would see it.
+func TestFakeCallLogKeepsTheArgumentsTheFakeWasGiven(t *testing.T) {
+	t.Parallel()
 
-		switch kind {
-		case "call":
-			calls = append(calls, gcpCall{})
-			current = &calls[len(calls)-1]
-		case "arg":
-			if current != nil {
-				current.args = append(current.args, value)
-			}
-		}
+	tests := []struct {
+		name string
+		line string
+		want string
+	}{
+		{name: "an argument of one line", line: "arg\t--query", want: "--query"},
+		{
+			name: "a newline written as \\n",
+			line: "arg\tresources\\n| where type =~ 'x'",
+			want: "resources\n| where type =~ 'x'",
+		},
+		{name: "a backslash written twice", line: "arg\tC:\\\\dir", want: "C:\\dir"},
+		{name: "a backslash before an n, written twice", line: "arg\tback\\\\nslash", want: "back\\nslash"},
 	}
 
-	return calls
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			calls := parseFakeCallLog(t, "gcloud", "call\t\n"+tc.line+"\n", func(call *gcpCall, arg string) {
+				call.args = append(call.args, arg)
+			})
+
+			if len(calls) != 1 || len(calls[0].args) != 1 {
+				t.Fatalf("the log %q reads as %d calls with %v arguments, want one call with one argument",
+					tc.line, len(calls), calls)
+			}
+
+			if got := calls[0].args[0]; got != tc.want {
+				t.Errorf("the logged argument %q reads as %q, want %q: the argument the fake was given, whole",
+					tc.line, got, tc.want)
+			}
+		})
+	}
 }
 
 // readGCPInventory reads the inventory a run wrote and fails when it wrote none.
