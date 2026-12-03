@@ -5466,6 +5466,18 @@ const (
 	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
 
+// auditModelTreeLinkBranch is the record step's refusal of a link anywhere in the upload action's tree: the
+// list of the tree's entries writes an entry's type, path and a link's target as blank-separated fields, so a
+// recorded link `/A/a b -> c` and a replacement `/A/a -> b c` print the same entry, and splitting the fields
+// into records of their own leaves sort -z to sort them apart. The pinned action ships no symlink, so the
+// record step refuses every link before the model session runs, one ::error line naming each link's path with
+// its control characters as ?, and the verify step's %y refuses a link the session adds afterwards (issue
+// #847, round 4).
+const auditModelTreeLinkBranch = "          if [ -n \"${links}\" ]; then\n" +
+	"            echo \"::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]]/?}: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
 // auditModelListCompareBranch is the verify step's listing of the tree through one pipe into the
 // root-only PATH's /usr/bin/cmp -s, against the list the record step installed: never the bare word the
 // shell resolves through PATH, and never a file of the verify step's own under $RUNNER_TEMP, which the
@@ -5789,7 +5801,11 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Run("a verify step whose sha256sum is resolved through PATH is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := mutate(t, acceptedWorkflow, "if ! timeout 60 /usr/bin/sha256sum --check", "if ! timeout 60 sha256sum --check")
+		// The digest check's line is the accepted shape's, whichever bound it runs under: the case takes the
+		// root-only /usr/bin off the check itself, so the timeout's own spelling (issue #847's round 4) is no
+		// part of what the case rewrites.
+		doc := auditLineRewritten(t, acceptedWorkflow, "--strict /srv/audit/actions.sha256",
+			func(line string) string { return strings.Replace(line, "/usr/bin/sha256sum", "sha256sum", 1) })
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/sha256sum"},
 			"the verify step's sha256sum by the bare word the shell resolves through PATH")
@@ -6591,15 +6607,18 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		}
 	}
 
-	// Issue #847's last review and audit findings (round 3). The verify step runs after the model session, so
-	// both of its finds send their own stderr to /dev/null: find's own "Permission denied" line names a path
-	// the session chose, which no verify refusal may print. The digest check carries a timeout of 60 seconds, so
-	// a manifest whose read stalls ends the step on the check's own line. And both steps list the action's tree
-	// in NUL-terminated entries, so a path or a link target that holds a newline cannot print two lines that are
-	// two entries' lines of the recorded list. Each case turns the accepted shape's own line into the shape it
-	// refuses, and a line the accepted shape still writes the refused way comes back unchanged: the case then
-	// holds the accepted shape itself as a shape the check must refuse (issue #847's audit finding N2 and its
-	// review finding 6).
+	// Issue #847's last review and audit findings (rounds 3 and 4). The verify step runs after the model session,
+	// so both of its finds send their own stderr to /dev/null: find's own "Permission denied" line names a path
+	// the session chose, which no verify refusal may print. The digest check runs under the root-only PATH's
+	// /usr/bin/timeout, so no PATH entry the session can write decides what runs, and under --kill-after=5, so a
+	// check whose read stalls is killed rather than left to its parent's timeout alone, with a 60 second bound,
+	// so a manifest whose read stalls ends the step on the check's own line. And both steps list the action's
+	// tree in NUL-terminated entries, so a path or a link target that holds a newline cannot print two lines
+	// that are two entries' lines of the recorded list. Each case turns the accepted shape's own line into the
+	// shape it refuses, and a line the accepted shape still writes the refused way comes back unchanged: the
+	// case then holds the accepted shape itself as a shape the check must refuse (issue #847's audit finding N2
+	// and its review findings 6, S2 and S3). Each case wants the whole want text of the rule it removes, never a
+	// token the pin's quote of the step's line already holds (issue #847's review finding S2).
 	for _, tc := range []struct {
 		name string
 		doc  string
@@ -6609,7 +6628,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a verify step whose root search lets find's own stderr into the log",
 			doc:  auditLineRewritten(t, acceptedWorkflow, "the runner root check could not read /home/runner", auditWithoutStderrRedirect),
-			want: "2>/dev/null",
+			want: wants["verify root"],
 			what: "the verify step whose root search runs its find without 2>/dev/null, so find's own \"Permission " +
 				"denied\" line, which names a directory the model session left under /home/runner, reaches the step's " +
 				"output",
@@ -6617,7 +6636,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a verify step whose tree compare lets find's own stderr into the log",
 			doc:  auditLineRewritten(t, acceptedWorkflow, "/usr/bin/cmp -s - /srv/audit/actions.list", auditWithoutStderrRedirect),
-			want: "2>/dev/null",
+			want: wants["tree compared"],
 			what: "the verify step whose tree compare runs its find without 2>/dev/null, so find's own \"Permission " +
 				"denied\" line, which names a directory the model session left in the action's tree, reaches the step's " +
 				"output",
@@ -6625,24 +6644,38 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a verify step whose digest check runs unbounded",
 			doc:  auditLineRewritten(t, acceptedWorkflow, "--strict /srv/audit/actions.sha256", auditWithoutTimeout60),
-			want: "timeout 60",
-			what: "the verify step whose /usr/bin/sha256sum --check --strict runs without timeout 60, so a manifest " +
-				"whose read stalls spends the step's whole timeout-minutes rather than the check's own 60 seconds",
+			want: wants["digests"],
+			what: "the verify step whose /usr/bin/sha256sum --check --strict runs without the 60 second bound, so a " +
+				"manifest whose read stalls spends the step's whole timeout-minutes rather than the check's own 60 " +
+				"seconds",
+		},
+		{
+			name: "a verify step whose digest check's timeout is resolved through PATH",
+			doc:  auditLineRewritten(t, acceptedWorkflow, "--strict /srv/audit/actions.sha256", auditTimeoutThroughPath),
+			want: wants["digests"],
+			what: "the verify step whose digest check runs the bare word timeout, which the shell resolves through a " +
+				"PATH the model session could have written, in place of the root-only PATH's /usr/bin/timeout",
+		},
+		{
+			name: "a verify step whose digest check runs without --kill-after",
+			doc:  auditLineRewritten(t, acceptedWorkflow, "--strict /srv/audit/actions.sha256", auditWithoutKillAfter),
+			want: wants["digests"],
+			what: "the verify step whose timeout runs without --kill-after=5, so a check that keeps running after " +
+				"timeout's signal waits on its parent's kill alone instead of the 5 seconds the step allows it",
 		},
 		{
 			name: "a record step whose tree list is newline-terminated",
 			doc:  auditLineRewritten(t, acceptedWorkflow, `> "${RUNNER_TEMP}/actions.list"`, auditNewlineTerminatedList),
-			want: "sort -z",
+			want: wants["record tree"],
 			what: "the record step that lists the action's tree in newline-terminated entries, where a path or a " +
 				"link target holding a newline prints two lines that stand in for two entries' lines of the list",
 		},
 		{
 			name: "a verify step whose tree list is newline-terminated",
 			doc:  auditLineRewritten(t, acceptedWorkflow, "/usr/bin/cmp -s - /srv/audit/actions.list", auditNewlineTerminatedList),
-			want: "sort -z",
-			what: "the verify step that lists the action's tree in newline-terminated entries, where a link the " +
-				"session retargeted to a target holding a newline reproduces the recorded list's lines and the compare " +
-				"passes over the change",
+			want: wants["tree compared"],
+			what: "the verify step that lists the action's tree in newline-terminated entries, where a path or a " +
+				"link target holding a newline prints two lines that stand in for two recorded entries' lines",
 		},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
@@ -6651,6 +6684,23 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), []string{tc.want}, tc.what)
 		})
 	}
+
+	// The record step's tree check refuses a link anywhere in the upload action's tree (issue #847, round 4): a
+	// recorded link and another link whose fields move along the blanks print the same entry, so the record's
+	// list cannot tell them apart, and the pinned action ships no symlink at all. The case takes the refusal out
+	// of the accepted shape, so the step searches for links and refuses none, and wants the tree rule's whole
+	// want text, which the pin's quote of one line never holds.
+	t.Run("a record step whose tree check accepts a link is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := auditRemoving(t, acceptedWorkflow, auditModelTreeLinkBranch)
+
+		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+			[]string{wants["action link refused"]},
+			"the record step that searches the upload action's tree for links and refuses none, where a link's "+
+				"target is the session's to choose and an entry list of blank-separated fields prints two links whose "+
+				"names and targets hold blanks as the same entry")
+	})
 }
 
 // TestNotPrefixTakesRunes pins issue #847's item 1: notPrefix builds its pattern from the text's runes, so a
@@ -6913,10 +6963,11 @@ func TestAuditWorkflowRefusesTheDigestsBeforeTheTreeCompare(t *testing.T) {
 		"the verify step that reads the manifest's digests before it compares the tree's list: /usr/bin/sha256sum --check opens every file the manifest names, so a FIFO in the action's tree stops the step at the open and the tree compare, which reads no file's bytes, never runs (issue #847's audit finding L1)")
 }
 
-// auditDigestsBeforeTree returns the accepted workflow with the verify step's digests branch before its
-// tree compare branch, whichever order the accepted shape writes them in, for the case that holds the
-// order issue #847's audit finding L1 asks for: the tree compare reads no file's bytes, so it runs before
-// the digests. The two branches must be adjacent, as every accepted shape writes them.
+// auditDigestsBeforeTree returns the accepted workflow with the verify step's digests branch moved before
+// its tree compare branch, for the case that holds the order issue #847's audit finding L1 asks for: the
+// tree compare reads no file's bytes, so it runs before the digests. The accepted shape must compare the
+// tree first - a shape that writes the digests first is the test's own failure, which this helper reports,
+// not an order it rewrites - and the two branches must be adjacent, as every accepted shape writes them.
 func auditDigestsBeforeTree(t *testing.T, doc string) string {
 	t.Helper()
 
@@ -6978,11 +7029,17 @@ func auditWithoutStderrRedirect(line string) string {
 	return line
 }
 
-// auditWithoutTimeout60 returns line with the timeout 60 the verify step's digest check carries taken out: the
-// check that spends the step's whole timeout-minutes on a manifest whose read stalls (issue #847's review
-// findings).
+// auditWithoutTimeout60 returns line with the bound the verify step's digest check carries taken out: the
+// check that spends the step's whole timeout-minutes on a manifest whose read stalls. The bound as issue
+// #847's round 4 asks for it is /usr/bin/timeout --kill-after=5 60; the shape before it was the bare word
+// timeout 60, which the accepted shape still writes while the bound is missing (issue #847's review findings).
 func auditWithoutTimeout60(line string) string {
-	for _, bounded := range []string{"timeout 60 ", "timeout 60s "} {
+	for _, bounded := range []string{
+		"/usr/bin/timeout --kill-after=5 60 ",
+		"timeout --kill-after=5 60 ",
+		"timeout 60s ",
+		"timeout 60 ",
+	} {
 		if strings.Contains(line, bounded) {
 			return strings.Replace(line, bounded, "", 1)
 		}
@@ -6991,10 +7048,26 @@ func auditWithoutTimeout60(line string) string {
 	return line
 }
 
+// auditTimeoutThroughPath returns line with the digest check's timeout resolved through the step's PATH, the
+// bare word the shell searches for, in place of the root-only PATH's /usr/bin/timeout: a word the model
+// session could have put ahead of the root-only /usr/bin one. A line the accepted shape still writes as the
+// bare word comes back unchanged, so the case holds the accepted shape itself (issue #847, round 4).
+func auditTimeoutThroughPath(line string) string {
+	return strings.Replace(line, "/usr/bin/timeout --kill-after=5 60 ", "timeout --kill-after=5 60 ", 1)
+}
+
+// auditWithoutKillAfter returns line with the --kill-after=5 the verify step's timeout carries taken out: the
+// shape in which a check that keeps running after timeout's signal is left to the signal alone. A line the
+// accepted shape writes without the flag comes back unchanged, so the case holds the accepted shape itself
+// (issue #847, round 4).
+func auditWithoutKillAfter(line string) string {
+	return strings.Replace(line, "--kill-after=5 ", "", 1)
+}
+
 // auditNewlineTerminatedList returns line with the action's tree listed in newline-terminated entries in place
-// of NUL-terminated ones: the shape in which a path or a link target holding a newline prints two lines, so a
-// session that retargets one link reproduces two entries' lines of the recorded list and the compare passes
-// over the change (issue #847's audit finding N2).
+// of NUL-terminated ones: the shape in which a path or a link target holding a newline prints two lines that
+// stand in for two entries' lines of the list, where sort -z keeps each of them one entry (issue #847's audit
+// finding N2, and round 4's link refusal, which leaves the session's own links the entries that hold them).
 func auditNewlineTerminatedList(line string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(line, `%l\0`, `%l\n`), "sort -z", "sort")
 }

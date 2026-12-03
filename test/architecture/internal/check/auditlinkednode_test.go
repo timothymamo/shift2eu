@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -167,11 +169,9 @@ const (
 	// recorded.
 	auditDriftMovedRoot
 	// auditDriftSymlinkAt puts a symlink to target at a path that holds nothing, as a session that plants
-	// node's third global folder as a link, or a node's path as one, would.
+	// node's third global folder as a link, a node's path as one, or a link of its own in the upload
+	// action's tree, would.
 	auditDriftSymlinkAt
-	// auditDriftRetargetLink points an existing symlink at another target, the same name and still a link,
-	// as a session that retargets a link in the upload action's tree would.
-	auditDriftRetargetLink
 )
 
 // auditTreeDrift is one case of TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust: the
@@ -182,7 +182,7 @@ type auditTreeDrift struct {
 	// at is the path the mutation changes, with the tree's paths as {root}, {R}, {externals}, {node24},
 	// {node20alpine}, {action}, {second}, {movedR} and {node22}.
 	at string
-	// target is the symlink's target, with the tree's placeholders, for the two drifts that write a link.
+	// target is the symlink's target, with the tree's placeholders, for the drifts that write a link.
 	target string
 	// record is whether the record step must refuse the drift it meets before it runs.
 	record bool
@@ -191,8 +191,8 @@ type auditTreeDrift struct {
 	verify bool
 	// checks are the check phrases one of which the refusal must name, as the steps print them: "the runner
 	// root check", "the runner node check", "the link check", "the node global folder check", "the
-	// manifest check", "the node set check" and the tree compare's sentence, never a bare word a step's
-	// prose happens to hold.
+	// manifest check", "the node set check", the record step's tree check and the tree compare's sentence,
+	// never a bare word a step's prose happens to hold.
 	checks []string
 	// paths are the paths one of which must appear in the step's output, and in the refusal's own
 	// ::error line where refusalLine is set; none is expected when it is empty.
@@ -211,8 +211,9 @@ type auditTreeDrift struct {
 // refuses a link at any component from /home/runner down to a node, a node that is no regular file, node's
 // third global folder, a second runner root, a missing node24 and a manifest that misses the action's code;
 // and the verify step refuses the same drifts when the session leaves them between the two steps, a node
-// added or removed, and a root that moved. Every refusal is an ::error title=Audit model:: line that names
-// the check and the path, never a file's bytes and never an environment's value (the design's S4).
+// added or removed, a root that moved, and a link added to the upload action's tree. Every refusal is an
+// ::error title=Audit model:: line that names the check and the path, never a file's bytes and never an
+// environment's value (the design's S4).
 func TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust(t *testing.T) {
 	t.Parallel()
 
@@ -255,7 +256,8 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust(t *testing.
 // auditRunnerTreeDrifts are the trees the steps cannot trust, one per case (issue #847's design, items 2 to
 // 6): a link at any component of the path from /home/runner down to a node, a node that is no regular file,
 // node's third global folder, two runner roots, a node set that misses node24, a manifest that misses the
-// upload action's code, a node added or removed between the two steps, and a root that moved.
+// upload action's code, a node added or removed between the two steps, a root that moved, and a link the
+// session added to the upload action's tree.
 var auditRunnerTreeDrifts = []auditTreeDrift{
 	{
 		name:   "a link at /home/runner's actions-runner directory",
@@ -463,11 +465,33 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		paths:       []string{"{root}"},
 		refusalLine: true,
 	},
+	// The record step refuses a link anywhere in the upload action's tree, so the tree it installed holds
+	// none; the verify step's compare refuses a link the session adds after it, whatever its name or target
+	// holds - a space, which no field-separated entry list keeps apart from the entry around it, or a
+	// newline, which only NUL-terminated entries keep in one entry (issue #847, round 4).
 	{
-		name:   "a link in the upload action's tree retargeted between the two steps",
-		kind:   auditDriftRetargetLink,
+		name:   "a link the session added to the upload action's tree",
+		kind:   auditDriftSymlinkAt,
 		at:     "{action}/dist/upload/link.js",
-		target: "other.js",
+		target: "helper.js",
+		record: false,
+		verify: true,
+		checks: auditRefusalTree,
+	},
+	{
+		name:   "a link the session added whose name holds a space",
+		kind:   auditDriftSymlinkAt,
+		at:     "{action}/dist/upload/a b.js",
+		target: "helper.js",
+		record: false,
+		verify: true,
+		checks: auditRefusalTree,
+	},
+	{
+		name:   "a link the session added whose target holds a newline",
+		kind:   auditDriftSymlinkAt,
+		at:     "{action}/dist/upload/link.js",
+		target: "helper.js\nl {action}/dist/upload/second.js other.js",
 		record: false,
 		verify: true,
 		checks: auditRefusalTree,
@@ -708,48 +732,120 @@ func TestAuditVerifyStepComparesTheTreeBeforeTheDigests(t *testing.T) {
 	}
 }
 
-// TestAuditVerifyStepRefusesALinkRetargetedToATargetThatHoldsANewline pins issue #847's audit finding N2: a
-// list of the tree's entries that ends each entry with a newline is a list a path or a link target holding a
-// newline can reproduce. The record step lists two links, and the session replaces both with one link whose
-// target holds the second entry's own line, so the newline-delimited list reads the same bytes before and after
-// the session and the compare passes over a tree the session changed; NUL-terminated entries, sorted with
-// sort -z, keep the two apart. The case is no row of TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannot
-// Trust because its tree holds a second link before the record step runs, which a drift the case applies after
-// the record step cannot add (issue #847's audit finding N2).
-func TestAuditVerifyStepRefusesALinkRetargetedToATargetThatHoldsANewline(t *testing.T) {
+// TestAuditRecordStepRefusesALinkInTheUploadActionsTree pins issue #847's round-4 decision: a digest covers a
+// file's bytes alone, and a tree's entry list writes an entry's type, its path and a link's target as blank-
+// separated fields, so a recorded link `/A/a b -> c` and a replacement `/A/a -> b c` print the same entry and no
+// list of the tree can tell a link from another link with the spaces moved along it. Splitting the fields into
+// records of their own does not work either, since sort -z would sort them apart. The pinned
+// actions/upload-artifact ships no symlink at all, so the record step, before the model session, refuses any
+// link in the action's tree with its own ::error line, one line of text whichever name the link holds, and the
+// verify step's %y refuses a link the session adds afterwards (issue #847, round 4).
+func TestAuditRecordStepRefusesALinkInTheUploadActionsTree(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// file is the link's name in the action's dist/upload directory, and want is how the refusal
+		// line renders the link's path: every control character of it as ?.
+		file string
+		want string
+	}{
+		{
+			name: "a link beside the action's files",
+			file: "link.js",
+			want: "link.js",
+		},
+		{
+			// The name's space is what a field-separated entry list cannot keep apart from the entry
+			// around it, so a link whose name holds one is the case the round's decision covers.
+			name: "a link whose name holds a space",
+			file: "a b.js",
+			want: "a b.js",
+		},
+		{
+			name: "a link whose name holds a newline",
+			file: "a\nb.js",
+			want: "a?b.js",
+		},
+	} {
+		t.Run("the record step refuses "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+
+			link := filepath.Join(tree.action, "dist", "upload", tc.file)
+			auditStepSymlink(t, link, "helper.js")
+
+			out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep))
+			if err == nil {
+				t.Fatalf("the record step passed over the upload action's tree with a link at %q, want it to refuse: a link's target is the session's to choose, and an entry list of blank-separated fields prints two links whose names and targets hold blanks as the same entry, so the record step's tree check refuses every link before the session runs (issue #847, round 4)", link)
+			}
+
+			lines := auditStepCommandLines(out)
+
+			if len(lines) != 1 {
+				t.Fatalf("the record step's output holds %d lines that start with %q (%q), want exactly one: the tree check's refusal is one ::error line that names the link by its path, its control characters rendered as ?, so a link's name cannot start a second workflow command (issue #847, round 4)", len(lines), "::", lines)
+			}
+
+			if !strings.Contains(lines[0], "::error title=Audit model::") {
+				t.Fatalf("the record step failed with %v, output %q, whose one :: line is no ::error title=Audit model:: line: every refusal of either step is that line (issue #847)", err, out)
+			}
+
+			if !strings.Contains(lines[0], "the upload action's tree check") {
+				t.Errorf("the record step's refusal line %q names no %q: the refusal names the tree check it is about, not the manifest or the runner checks the step ran before it (issue #847, round 4)", lines[0], "the upload action's tree check")
+			}
+
+			want := filepath.Join(tree.action, "dist", "upload", tc.want)
+
+			if !strings.Contains(lines[0], want) {
+				t.Errorf("the record step's refusal line %q names no %q: the tree check names the link's path, with each control character of it as ?, so the maintainer reads which link the action's tree holds (issue #847, round 4)", lines[0], want)
+			}
+		})
+	}
+}
+
+// TestAuditRecordStepRefusesATreeItCannotRead pins issue #847's round-4 review finding S3: the record step runs
+// before the model session and sets no PATH of its own, so it keeps find's own stderr - find's "Permission
+// denied" line names a path the step's searches could not read, which is the maintainer's to repair - and its
+// ERR trap's ::error line is what ends the step, never set -e's bare exit. The directory's mode is restored
+// when the case ends, so no mode 000 entry outlives the test (issue #847).
+func TestAuditRecordStepRefusesATreeItCannotRead(t *testing.T) {
 	t.Parallel()
 
 	tree := newAuditRunnerTree(t)
 
-	// The second link's line, `l <path> <target>`, is what the retarget link's own target holds after its first
-	// line, so a newline-terminated list prints exactly the two lines the record step recorded.
-	second := filepath.Join(tree.action, "dist", "upload", "second.js")
-	auditStepSymlink(t, second, "other.js")
+	locked := filepath.Join(tree.action, "dist", "locked")
+	auditStepUnreadableDir(t, locked)
 
-	record := tree.stepCode(t, auditModelRecordStep)
-	verify := tree.stepCode(t, auditModelVerifyStep)
-
-	if out, err := tree.run(t, record); err != nil {
-		t.Fatalf("the record step over the tree with two links in the upload action's tree failed: %v, output %q: the case retargets one link after the record step passed, so the tree it recorded is the one the runner installs (issue #847)", err, out)
-	}
-
-	link := filepath.Join(tree.action, "dist", "upload", "link.js")
-
-	auditStepRemove(t, second)
-
-	if err := os.Remove(link); err != nil {
-		t.Fatalf("os.Remove(%q) = %v, want the link the case retargets (issue #847)", link, err)
-	}
-
-	auditStepSymlink(t, link, "helper.js\nl "+second+" other.js")
-
-	out, err := tree.run(t, verify)
+	out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep))
 	if err == nil {
-		t.Fatalf("the verify step passed over the upload action's tree with a link retargeted to a target that holds a newline, which a newline-terminated list prints as the two recorded link lines, want it to refuse: the tree's entries are NUL-terminated and sorted with sort -z, so the retargeted link is one entry the recorded list does not hold (issue #847's audit finding N2)")
+		t.Fatalf("the record step passed over the upload action's tree with the unreadable directory %q in it, want it to fail: find's own status, under pipefail, reaches the step's ERR trap, which ends the step with its own ::error line (issue #847)", locked)
 	}
 
-	if !auditHoldsOneOf(out, auditRefusalTree) {
-		t.Errorf("the verify step failed with %v, output %q, which names none of %v: the link's entry is the tree's, so the compare of the tree's list is the check that refuses it (issue #847's audit finding N2)", err, out, auditRefusalTree)
+	if !strings.Contains(out, "::error title=Audit model::") {
+		t.Fatalf("the record step failed with %v, output %q, which holds no ::error title=Audit model:: line: every refusal of either step is that line, so a failed run is read as a refused check rather than set -e's bare exit (issue #847)", err, out)
+	}
+
+	if !strings.Contains(out, "the upload action's tree could not be read") {
+		t.Errorf("the record step's output %q names no %q: the ERR trap around the step's searches ends it with the runbook line the maintainer recovers from (issue #847's round-4 review finding S3)", out, "the upload action's tree could not be read")
+	}
+
+	// The record step runs before the model session, so it keeps find's own stderr: the line names the
+	// directory the step could not read, and it is find's line, never one of the step's own ::error lines.
+	var named []string
+
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, locked) {
+			named = append(named, line)
+		}
+	}
+
+	if len(named) == 0 {
+		t.Fatalf("the record step's output %q names no %q: the step keeps find's own stderr, whose line names the directory the read failed on, for the maintainer to repair (issue #847's round-4 review finding S3)", out, locked)
+	}
+
+	if strings.HasPrefix(named[0], "::") {
+		t.Errorf("the line naming %q is the workflow command %q, want find's own stderr: a path under /home/runner the model session left may not reach a :: line after the session, but the record step runs before it and keeps find's line as it is (issue #847's round-4 review finding S3)", locked, named[0])
 	}
 }
 
@@ -862,12 +958,6 @@ func (d auditTreeDrift) apply(t *testing.T, tree *auditRunnerTree) {
 			t.Fatalf("os.Rename(%q, %q) = %v, want the runner root moved, as a session that reshaped the image would leave it (issue #847)", tree.runner, at, err)
 		}
 	case auditDriftSymlinkAt:
-		auditStepSymlink(t, at, tree.expand(d.target))
-	case auditDriftRetargetLink:
-		if err := os.Remove(at); err != nil {
-			t.Fatalf("os.Remove(%q) = %v, want the link the case retargets (issue #847)", at, err)
-		}
-
 		auditStepSymlink(t, at, tree.expand(d.target))
 	}
 }
@@ -1026,12 +1116,10 @@ func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 
 	auditStepFile(t, filepath.Join(tree.action, "action.yml"), auditStepActionCanary+"\n")
 	auditStepFile(t, filepath.Join(tree.action, "dist", "upload", "index.js"), auditStepActionCanary+"\n")
-	// A link inside the action's tree, with two files for it to point at: a list of the tree's entries' types
-	// and paths alone records the link and not its target, so only a list that records the target shows one
-	// retargeted between the two steps (issue #847's review finding 3).
+	// No link in the action's tree: the record step refuses one wherever it sits, by its own path, before the
+	// session runs, so the tree it records holds none and every link a case reads is one the session added
+	// (issue #847, round 4). The file the cases' links point at is a regular file of the tree.
 	auditStepFile(t, filepath.Join(tree.action, "dist", "upload", "helper.js"), "helper\n")
-	auditStepFile(t, filepath.Join(tree.action, "dist", "upload", "other.js"), "other\n")
-	auditStepSymlink(t, filepath.Join(tree.action, "dist", "upload", "link.js"), "helper.js")
 
 	return tree
 }
@@ -1400,6 +1488,26 @@ func auditStepUnreadableDir(t *testing.T, path string) {
 			t.Errorf("os.Chmod(%q, 0o750) = %v, want the directory readable again, so no mode 000 entry outlives the case (issue #847)", path, err)
 		}
 	})
+
+	auditStepRequireUnreadable(t, path)
+}
+
+// auditStepRequireUnreadable skips the case unless a read of path fails: a test run as root opens a mode 000
+// directory like any other, so the case would hold a tree the step reads and fail on a refusal no step owes
+// it, rather than on the one it is about (issue #847's round-4 audit nit).
+func auditStepRequireUnreadable(t *testing.T, path string) {
+	t.Helper()
+
+	dir, err := os.Open(path)
+	if err != nil {
+		return
+	}
+
+	defer func() { _ = dir.Close() }()
+
+	if _, err := dir.ReadDir(1); err == nil || errors.Is(err, io.EOF) {
+		t.Skipf("%q is readable with mode 000, as it is for root, so the case holds no directory the step cannot read (issue #847's round-4 audit nit)", path)
+	}
 }
 
 // auditStepFIFO makes path a FIFO, skipping the case on a machine that makes none.
