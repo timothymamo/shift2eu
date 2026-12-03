@@ -583,10 +583,9 @@ func TestDeployFollowsNoStoreRedirect(t *testing.T) {
 // TestDeployRefusesAnInvalidConfigurationOrBundle pins doc.go's validation: each
 // configuration and each bundle it names is refused before any request, with an
 // error wrapping ErrInvalidConfig or ErrInvalidBundle, so neither the object
-// store nor the live page is contacted. A case that names the refusal in mind
-// holds the error to it: an incomplete bundle fails the completeness check, and
-// its message names the file the bundle is missing, so the refusal is that check
-// and not another one on the way (PRD #828 milestone 3).
+// store nor the live page is contacted. A case that sets `wantErr` pins which
+// check refuses the bundle: an incomplete bundle fails the completeness check,
+// and its message names the file the bundle is missing (PRD #828 milestone 3).
 func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 	t.Parallel()
 
