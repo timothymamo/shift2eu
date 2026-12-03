@@ -392,7 +392,9 @@ fi
 # place: a failed build or write leaves an earlier inventory as it was, a
 # rename replaces the inventory's path instead of following it, and the path is
 # checked again just before the rename, since mv would move the staged file
-# into a directory. The EXIT trap removes a staged file left behind.
+# into a directory, and once more after it, for a directory or a link to one
+# planted in between: the staged file the rename moved into it is removed. The
+# EXIT trap removes a staged file left behind.
 say "building $inventory with the embedded {{KEY}}.jq"
 if ! {{BUILD}}; then
   build_failed "the build failed"
@@ -412,6 +414,13 @@ if [ -L "$inventory" ] || { [ -e "$inventory" ] && [ ! -f "$inventory" ]; }; the
 fi
 if ! mv -f -- "$staged" "$inventory"; then
   build_failed "cannot rename $staged to $inventory"
+fi
+if [ -L "$inventory" ] || [ ! -f "$inventory" ]; then
+  moved="$inventory/${staged##*/}"
+  if [ -f "$moved" ] && [ ! -L "$moved" ]; then
+    rm -f -- "$moved"
+  fi
+  build_failed "$inventory is no regular file after the rename (a directory or a link was put there meanwhile): move it away"
 fi
 staged=
 
