@@ -298,7 +298,7 @@ func (d *document) measure(draw func(m *document)) int {
 }
 
 // keepWhole draws a block that moves whole to the next page when it does not
-// fit in the space left: the banner, a tile row and a workload card. A block
+// fit in the space left: a workload card. A block
 // taller than a page's body starts on a new page and continues as a box does.
 func (d *document) keepWhole(draw func(m *document)) {
 	d.ensure(d.measure(draw))
@@ -540,10 +540,20 @@ const (
 	bannerAddressBelow = 5
 )
 
+// bannerSpace is the least room the banner keeps between the section it
+// follows and its own top, in points.
+const bannerSpace = 12
+
 // banner draws the contact banner across the text width: a --mast fill with a
 // 3 pt --gold rule along its top, the eyebrow, the heading and the text, and
-// the address in a --gold box. It is plain text on filled boxes, with no link,
-// and moves whole to the next page when it does not fit in the space left.
+// the address in a --gold box. It is plain text on filled boxes, with no link.
+//
+// It stands at the foot of the page the section before it ends on, its bottom
+// edge on the body's bottom margin, however much room that leaves above it; no
+// page break is forced before it. When the rest of the page is too short for
+// it, it stands at the foot of the next page instead, never split. Nothing
+// follows it on its page: what comes next starts the page after (PRD #584
+// milestone 3, D1).
 func (d *document) banner() {
 	inner := d.width - 2*bannerPad
 	heading := layoutSegs(inner, words(helveticaBold, bannerHeadingSize, bannerHeading))
@@ -552,10 +562,11 @@ func (d *document) banner() {
 	height := 2*bannerPad + bannerEyebrowLead + bannerGap + len(heading)*bannerHeadingLead + bannerGap +
 		len(text)*bannerTextLead + bannerGap + bannerAddressBox
 
-	d.space(12)
-	d.ensure(height)
+	if !d.atTop && d.y-bannerSpace-height < d.bottom {
+		d.newPage()
+	}
 
-	top := d.y
+	top := d.bottom + height
 	left := d.left + bannerPad
 
 	d.addShape(fillRect(d.left, top-height, d.width, height, mastColour))
@@ -589,7 +600,9 @@ func (d *document) banner() {
 		text: bannerAddress, colour: goldInkColour,
 	})
 
-	d.y = top - height
+	// The page is full: the next line or freshPage starts a new one.
+	d.y = d.bottom
+	d.atTop = false
 }
 
 // tileLabel returns the label of the estimate's tile.

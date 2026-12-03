@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/timothymamo/shift2eu/internal/app/analysis"
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
@@ -54,6 +55,7 @@ func (r *Reporter) Report(ctx context.Context, w io.Writer, a assessment.Assessm
 		d.freshPage()
 		writeHow(d, hasEstimates(a))
 		writeAbout(d, r.versionLine, meta, a.Source, []assessment.Assessment{a})
+		d.banner()
 	})
 	if err != nil {
 		return fmt.Errorf("render pdf report: %w", err)
@@ -200,7 +202,9 @@ func regionLine(size int, a assessment.Assessment) []seg {
 }
 
 // writeBody writes a's sections from Summary to Cost estimate at the heading
-// level given. noted says whether the report has written the global note yet.
+// level given, and with estimates on the contact banner after Cost estimate
+// (PRD #584 milestone 3, D1). noted says whether the report has written the
+// global note yet.
 func writeBody(d *document, a assessment.Assessment, level int, noted *bool) {
 	writeSummary(d, a, level)
 	writeResources(d, a, level, noted)
@@ -213,6 +217,7 @@ func writeBody(d *document, a assessment.Assessment, level int, noted *bool) {
 
 	if hasEstimates(a) {
 		writeCostEstimate(d, a, level)
+		d.banner()
 	}
 }
 
@@ -315,11 +320,12 @@ func writeGlobalNote(d *document, verdicts []assessment.Verdict, noted *bool) {
 // none writes "None." for an empty list.
 func none(d *document) { d.body(words(helvetica, bodySize, "None.")) }
 
-// writeRequiredChanges writes, in the required-changes box, one item per
-// partial verdict with required changes: the capabilities its best offering
-// lacks, and that offering.
+// writeRequiredChanges writes the required-changes box grouped by issue (PRD
+// #584 milestone 3): the heading "not offered:", then one bullet per partial
+// verdict with required changes, in ID order, "<resource>: <capabilities> by
+// <offering>", the capabilities its best offering lacks and that offering.
 func writeRequiredChanges(d *document, verdicts []assessment.Verdict, level int) {
-	var items []func(*document)
+	group := issueGroup{heading: []seg{words(helvetica, bodySize, "not offered:")}}
 
 	for _, v := range verdicts {
 		listed := v.ChangesToList()
@@ -329,10 +335,14 @@ func writeRequiredChanges(d *document, verdicts []assessment.Verdict, level int)
 
 		segs := []seg{value(bodySize, v.Resource.ID), words(helvetica, bodySize, ": ")}
 		segs = append(segs, valueList(bodySize, capabilityNames(listed))...)
-		segs = append(segs, words(helvetica, bodySize, " (not offered by "), value(bodySize, v.BestOffering))
+		segs = append(segs, words(helvetica, bodySize, " by "), value(bodySize, v.BestOffering))
 		segs = append(segs, globalMark(bodySize, v.BestOfferingGlobal())...)
-		segs = append(segs, words(helvetica, bodySize, ")"))
-		items = append(items, func(d *document) { d.item(0, segs...) })
+		group.lines = append(group.lines, issueLine{id: v.Resource.ID, segs: segs})
+	}
+
+	var items []func(*document)
+	if len(group.lines) > 0 {
+		items = groupItems([]issueGroup{group}, 0)
 	}
 
 	d.noticeBox(infoBox, level, accentColour, false, "Required changes", items)
@@ -348,12 +358,158 @@ func (d *document) noticeBox(style boxStyle, level int, ink colour, warn bool, t
 
 	d.space(10)
 
-	// The heading and the first item move to the next page together when they
-	// do not both fit, so the heading never ends a page; the rest continues
-	// on as many pages as it takes.
 	heading := []seg{words(helveticaBold, headingSize(level), text)}
-	d.ensure(d.measure(func(m *document) { m.drawBox(style, heading, level, ink, warn, items[:1]) }))
+
+	// A box that fits a whole page but not the rest of this one starts the
+	// next page (PRD #584 milestone 3, D4). A box taller than a page asks only
+	// for its heading and first item, so the heading never ends a page, and
+	// continues on as many pages as it takes.
+	whole := d.measure(func(m *document) { m.drawBox(style, heading, level, ink, warn, items) })
+	if whole <= d.top-d.bottom {
+		d.ensure(whole)
+	} else {
+		d.ensure(d.measure(func(m *document) { m.drawBox(style, heading, level, ink, warn, items[:1]) }))
+	}
+
 	d.drawBox(style, heading, level, ink, warn, items)
+}
+
+// issueGroup is one issue of a grouped box (PRD #584 milestone 3): its heading
+// line, such as "not classified:", and one bullet per resource it concerns.
+// rank and key order the groups: by rank, then by key.
+type issueGroup struct {
+	rank    int
+	key     string
+	heading []seg
+	lines   []issueLine
+}
+
+// issueLine is one bullet of an issue group: the resource's ID, which orders
+// the bullets, and the bullet's text.
+type issueLine struct {
+	id   string
+	segs []seg
+}
+
+// The ranks of the issues a blocker names, in the order their groups are
+// drawn: not classified, no offering, not offered in a region, any other
+// reason, then the notes of resources affected by a blocker on another.
+const (
+	rankNotClassified = iota
+	rankNoOffering
+	rankNotOfferedInRegion
+	rankOtherReason
+	rankAffected
+)
+
+// groupSet collects issue groups by rank and key.
+type groupSet struct {
+	groups []*issueGroup
+}
+
+// add adds a bullet to the group of rank and key, made with heading when it is
+// the group's first.
+func (s *groupSet) add(rank int, key string, heading []seg, line issueLine) {
+	for _, g := range s.groups {
+		if g.rank == rank && g.key == key {
+			g.lines = append(g.lines, line)
+
+			return
+		}
+	}
+
+	s.groups = append(s.groups, &issueGroup{rank: rank, key: key, heading: heading, lines: []issueLine{line}})
+}
+
+// sorted returns the groups by rank and key, each one's bullets in ID order:
+// the same for every order of the same inventory.
+func (s *groupSet) sorted() []issueGroup {
+	out := make([]issueGroup, 0, len(s.groups))
+	for _, g := range s.groups {
+		lines := slices.Clone(g.lines)
+		slices.SortStableFunc(lines, func(a, b issueLine) int { return strings.Compare(a.id, b.id) })
+
+		out = append(out, issueGroup{rank: g.rank, key: g.key, heading: g.heading, lines: lines})
+	}
+
+	slices.SortStableFunc(out, func(a, b issueGroup) int {
+		if a.rank != b.rank {
+			return a.rank - b.rank
+		}
+
+		return strings.Compare(a.key, b.key)
+	})
+
+	return out
+}
+
+// addBlocker adds a blocker to its issue's group: "not classified:" with the
+// resource alone, "no offering:" with "<resource>: <category>", "not offered
+// in <region>:" with "<resource>: <category>", and any other reason under its
+// own sentence with the resource alone.
+func (s *groupSet) addBlocker(b assessment.Blocker) {
+	id := value(bodySize, b.ResourceID)
+	withCategory := []seg{id, words(helvetica, bodySize, ": "), value(bodySize, string(b.Reason.Category))}
+
+	switch b.Reason.Code {
+	case mapping.NotClassified:
+		s.add(rankNotClassified, "", []seg{words(helvetica, bodySize, "not classified:")},
+			issueLine{id: b.ResourceID, segs: []seg{id}})
+	case mapping.NoOffering:
+		s.add(rankNoOffering, "", []seg{words(helvetica, bodySize, "no offering:")},
+			issueLine{id: b.ResourceID, segs: withCategory})
+	case mapping.NotOfferedInRegion:
+		s.add(rankNotOfferedInRegion, b.Reason.Region, []seg{
+			words(helvetica, bodySize, "not offered in "), value(bodySize, b.Reason.Region),
+			words(helvetica, bodySize, ":"),
+		}, issueLine{id: b.ResourceID, segs: withCategory})
+	default:
+		s.add(rankOtherReason, b.Reason.String(),
+			append(reasonSegs(bodySize, b.Reason), words(helvetica, bodySize, ":")),
+			issueLine{id: b.ResourceID, segs: []seg{id}})
+	}
+}
+
+// blockerGroups returns blockers grouped by issue.
+func blockerGroups(blockers []assessment.Blocker) []issueGroup {
+	var s groupSet
+	for _, b := range blockers {
+		s.addBlocker(b)
+	}
+
+	return s.sorted()
+}
+
+// groupItems returns the items that draw groups: each group's heading line at
+// indent with its first bullet, then one item per further bullet, the bullets
+// indented one step more. A group's heading line and first bullet after the
+// first group move to the next page together when they do not both fit; the
+// first group's are kept with the box's heading by the box itself.
+func groupItems(groups []issueGroup, indent int) []func(*document) {
+	var items []func(*document)
+
+	for i, g := range groups {
+		first := g.lines[0]
+
+		items = append(items, func(d *document) {
+			draw := func(d *document) {
+				d.paragraph(indent, bodySize, bodyLeading, g.heading...)
+				d.item(indent+bulletIndent, first.segs...)
+			}
+
+			if i > 0 {
+				d.ensure(d.measure(draw))
+			}
+
+			draw(d)
+		})
+
+		for _, line := range g.lines[1:] {
+			items = append(items, func(d *document) { d.item(indent+bulletIndent, line.segs...) })
+		}
+	}
+
+	return items
 }
 
 // capabilityNames returns capabilities as strings.
@@ -366,39 +522,33 @@ func capabilityNames[C ~string](capabilities []C) []string {
 	return out
 }
 
-// writeBlockers writes one item per blocker, then one per "affected by a
-// blocker on" note, or "None.".
+// writeBlockers writes the blockers box grouped by issue (PRD #584 milestone
+// 3): one heading line per issue, then one bullet per resource it blocks, then
+// one group per resource that others are affected by a blocker on, "affected
+// by a blocker on <resource>:", with a bullet per affected resource; or
+// "None.".
 func writeBlockers(d *document, blockers []assessment.Blocker, verdicts []assessment.Verdict, level int) {
 	var items []func(*document)
 
 	if len(blockers) > 0 {
-		items = blockerItems(blockers, 0)
+		var s groupSet
+		for _, b := range blockers {
+			s.addBlocker(b)
+		}
 
 		for _, v := range verdicts {
 			for _, id := range v.AffectedBy {
-				items = append(items, func(d *document) {
-					d.item(0, value(bodySize, v.Resource.ID), words(helvetica, bodySize, ": affected by a blocker on "),
-						value(bodySize, id))
-				})
+				s.add(rankAffected, id, []seg{
+					words(helvetica, bodySize, "affected by a blocker on "), value(bodySize, id),
+					words(helvetica, bodySize, ":"),
+				}, issueLine{id: v.Resource.ID, segs: []seg{value(bodySize, v.Resource.ID)}})
 			}
 		}
+
+		items = groupItems(s.sorted(), 0)
 	}
 
 	d.noticeBox(warnBox, level, warnInkColour, true, "Blockers", items)
-}
-
-// blockerItems returns one item per blocker, "ID: reason".
-func blockerItems(blockers []assessment.Blocker, indent int) []func(*document) {
-	items := make([]func(*document), 0, len(blockers))
-
-	for _, b := range blockers {
-		items = append(items, func(d *document) {
-			d.item(indent, append([]seg{value(bodySize, b.ResourceID), words(helvetica, bodySize, ": ")},
-				reasonSegs(bodySize, b.Reason)...)...)
-		})
-	}
-
-	return items
 }
 
 // writeWorkloads writes one subsection per workload group, "No workload" last:
@@ -436,7 +586,7 @@ func writeWorkloads(d *document, a assessment.Assessment, level int) {
 			items = append(items, func(d *document) { d.body(words(helvetica, bodySize, "Blockers: none")) })
 		} else {
 			items = append(items, func(d *document) { d.body(words(helvetica, bodySize, "Blockers:")) })
-			items = append(items, blockerItems(w.Blockers, bulletIndent)...)
+			items = append(items, groupItems(blockerGroups(w.Blockers), bulletIndent)...)
 		}
 
 		// A workload card moves whole to the next page when it does not fit in
