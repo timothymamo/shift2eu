@@ -2950,15 +2950,26 @@ two model-free steps check the code it runs:
   `[ -e ... ]` clause: once the runner image holds two nodes the glob expands to two words, `[` fails
   with status 2, the `if` reads that as false and neither `set -e` nor the ERR trap catches it there,
   so the refusal would pass; `find` covers any number of nodes and both layouts. *Amended 2026-12-03
-  (issue #847, item 4):* the step also refuses a node under the runner's `externals/` that is no
-  regular file (`linkednode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' !
-  -type f -print -quit)"`, in its own `trap unreadable ERR` / `trap - ERR` pair, then `a node on the
-  runner is not a regular file, so node's global folders could lie outside the searched path: see
-  runbook step 10`). Node derives `$PREFIX` from its own real path, so a symlinked `bin/node` would move
-  `$PREFIX/lib/node` to wherever the link points, out of the path the third-folder search reads, and
-  the manifest's `-type f` search would skip the link without a word. `find` without `-L` follows no
-  symlinked directory, so the other components of a path it finds are real directories, and a
-  `bin/node` that is a regular file there leaves `$PREFIX` where the search looked. With that fourth
+  (issue #847, item 4 and its review findings):* the step also refuses a symlink at or under any
+  `externals` directory under `/home/runner` - the directory itself, `node*`, `bin`, `bin/node`, `lib`
+  or `lib/node` - and a `bin/node` that is no regular file (`linkednode="$(find /home/runner -maxdepth
+  6 -path '*/externals*' \( -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print
+  -quit)"`, in its own `trap unreadable ERR` / `trap - ERR` pair, then `a node on the runner or a
+  directory on its path is a link or no regular file, so node's global folders could lie outside the
+  searched path: see runbook step 10`). Node derives `$PREFIX` from its own real path, so a symlinked
+  `bin/node` would move `$PREFIX/lib/node` to wherever the link points, out of the path the third-folder
+  search reads, and the manifest's `-type f` search would skip the link without a word; a symlinked
+  `externals`, `node*` or `bin` directory hides the node from that search altogether, since `find`
+  without `-L` does not descend into it, and a symlinked `lib` or `lib/node` puts the third folder where
+  no search reads. The `-type l` alternative finds each of them, before the session (this step) and
+  again after it (the verify step, below), so a link the session left between the two is refused before
+  the action's code runs. **Residual:** a symlinked ancestor above `externals` (such as `cached` in the
+  `cached/externals/` layout, or the runner's install directory) is not refused: `find` does not descend
+  into it, so the node below it is neither digested nor searched. Before the session the manifest's
+  refusal of a manifest without a node fails the step all the same; after it, a session that swapped
+  such an ancestor for a link to a copy of the tree, the node's bytes kept and a `lib/node` added, would
+  pass the verify step's searches, which do not descend into the link. That takes an escape from the
+  sandbox's write rules, the case this whole check is the second layer against. With that fourth
   search the step's `timeout-minutes` is 5, not 3: four searches of `/home/runner` on a cold first
   run need more than three minutes' room, and five still keep a stalled one from spending the
   session's budget (the model job's limit rises with it, Time budget below).
@@ -2968,7 +2979,13 @@ two model-free steps check the code it runs:
   `getopts` or `wait -p`, is refused as a line the pinned script does not hold. The deny lists stay as
   the second layer, which names the rule a line breaks; `shellOptionOff` reads a `set +`/`shopt -u`
   only in command position, so the same words in an echoed message are no refusal, and the refusal of a
-  rebound `libnode` builds its pattern from runes and always follows an anchor.
+  rebound `libnode` builds its pattern from runes and always follows an anchor. *Review findings:* the
+  pin also refuses a step that ends before its pinned script does (`ends before its pinned script's
+  line`), and each refusal names the pinned line it wanted at that position (`want "<line>"`, or `the
+  pinned script ends before it` for a line past the pin's end), never the whole script. Command position
+  for `shellOptionOff` now also covers the words a shell reads a command after (`if`, `elif`, `while`,
+  `until`, `time` and its `-p`, `command`, `builtin`, `eval`, `exec`, `env`), a backtick, a case arm's
+  `)`, a leading backslash (`\set`) and the start of a `trap`'s quoted string.
 - `Verify the upload action's digests`, directly before the upload, under the root-only `PATH`:
   `/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`; any mismatch or missing file fails the
   step with `the upload action's code is not the code the job recorded before the model session: see
@@ -2981,7 +2998,10 @@ two model-free steps check the code it runs:
   pipeline under `pipefail` and so reaches the same runbook-step-10 line, never `set -e`'s bare exit.
   Its search for node's third global folder is the record step's, with `|| { echo "::error ...the
   upload action's tree could not be read: see runbook step 10"; exit 1; }` on its line, since the step
-  sets no ERR trap. `check.AuditWorkflow` refuses, in this step, a path under `$RUNNER_TEMP` in
+  sets no ERR trap. *Amended 2026-12-03 (issue #847's review findings):* it runs the record step's
+  search for a link at or under `externals` or a `bin/node` that is no regular file again, its failure
+  handled on its line the same way, and refuses what it finds with the record step's line, since the
+  session could have made such a link between the two steps. `check.AuditWorkflow` refuses, in this step, a path under `$RUNNER_TEMP` in
   either spelling, the variable or its literal `/home/runner/work/_temp`, and, in this step and the
   record step, a `set +` line (or `shopt -u`), which would turn off the `pipefail` the one pipe and
   the `set -e` the ERR trap depend on, and any assignment of `libnode` but the pinned search, which

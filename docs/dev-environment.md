@@ -3249,12 +3249,16 @@ The model job's errors that point here are titled `Audit model`. What each means
   it that no digest covers. From the step before the session (the record step), the runner image ships
   one: nothing ran yet, so nothing to rotate; report it, since the check cannot be kept with that image.
   From the step before the upload (the verify step), the session made it: as the line above.
-- `a node on the runner is not a regular file, so node's global folders could lie outside the searched
-  path: see runbook step 10`: in the step before the session (the record step), an
-  `externals/node*/bin/node` under `/home/runner` is a symlink or another non-regular file, so node's
-  `$PREFIX`, which it derives from its real path, could put its `lib/node` folder outside the path the
-  step searched (issue #847). Nothing ran yet, so nothing to rotate; report it, since the check cannot be
-  kept with that image.
+- `a node on the runner or a directory on its path is a link or no regular file, so node's global folders
+  could lie outside the searched path: see runbook step 10`: a symlink sits at or under an `externals`
+  directory under `/home/runner` (the directory itself, `node*`, `bin`, `bin/node`, `lib` or
+  `lib/node`), or an `externals/node*/bin/node` is no regular file, so node's `$PREFIX`, which it derives
+  from its real path, could put its `lib/node` folder outside the path the steps searched, and a linked
+  directory hides the node from the digest search (issue #847). From the step before the session (the
+  record step), the runner image ships it: nothing ran yet, so nothing to rotate; report it, since the
+  check cannot be kept with that image. From the step before the upload (the verify step), the session
+  made it: treat it as the digest line above (a possible escape from the sandbox; keep the log, do not
+  re-run before the cause is known, rotate if the session could have reached a secret).
 - `the upload action's tree could not be read: see runbook step 10`: in the step before the session, a
   search of the action's tree or of `/home/runner` for the runner's node or its `lib/node` folder met
   a directory it could not read, or `sha256sum` a file it could not read. The runner image changed its

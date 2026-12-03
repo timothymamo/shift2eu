@@ -745,6 +745,12 @@ var (
 	recordNoModules = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(noModulesCond), noModulesCond, noModulesMsg)
 	unreadableMsg   = "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"
 	libNodeSearch   = `libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"`
+	// Both steps refuse a link at or under any externals directory (its own
+	// -type l alternative, so a linked directory is found where a path test
+	// would follow it) and a bin/node that is no regular file (issue #847,
+	// item 4 and its review findings).
+	linkedNodeSearch = `linkednode="$(find /home/runner -maxdepth 6 -path '*/externals*' \( -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`
+	linkedNodeMsg    = "::error title=Audit model::a node on the runner or a directory on its path is a link or no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
 	// The record step's searches end the step, when they cannot read a
 	// directory, with the step's own line, never set -e's bare exit: an ERR
 	// trap set only around each search runs unreadable(), which writes to
@@ -779,12 +785,18 @@ var (
 	// Neither step turns a shell option off: the verify step's one pipe fails
 	// a tree it cannot read under pipefail alone, and the record step's ERR
 	// trap runs under set -e alone (issue #836). Only a command is read: set
-	// or shopt at a line's start, after a separator, a (, a { or a !, or
-	// after then, do or else, never the words of a message an echo or a
-	// printf quotes; shopt's -u is read in any of its flag words, so -o -u,
-	// -ou, -uo and -qu are all the same refusal (issue #847, item 5). The pins
-	// of both steps' scripts are the first layer, this the second.
-	shellOptionOff = command(`(?m)(?:^|[;&|({!])[ \t]*(?:(?:then|do|else|!)[ \t]+)*(?:set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]|shopt[ \t]+(?:-[A-Za-z]+[ \t]+)*-[A-Za-z]*u)`,
+	// or shopt, a backslash before it or not, at a line's start, after a
+	// separator, a (, a {, a !, a backtick or a case arm's ), at the start of
+	// a trap's quoted string, or after any run of the words a shell reads a
+	// command after - then, do, else, if, elif, while, until, time and its
+	// -p, command, builtin, eval, exec and env - never the words of a message
+	// an echo or a printf quotes; shopt's -u is read in any of its flag words,
+	// so -o -u, -ou, -uo and -qu are all the same refusal (issue #847, item 5
+	// and its review findings). The pins of both steps' scripts are the first
+	// layer, this the second.
+	shellOptionOff = command(`(?m)(?:^|[;&|({!)`+"`"+`]|trap[ \t]+['"])[ \t]*`+
+		`(?:(?:then|do|else|!|if|elif|while|until|time(?:[ \t]+-p)?|command|builtin|eval|exec|env)[ \t]+)*\\?`+
+		`(?:set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]|shopt[ \t]+(?:-[A-Za-z]+[ \t]+)*-[A-Za-z]*u)`,
 		`set + (or shopt -u), a shell option turned off after set -euo pipefail: the verify step's one pipe and the record step's ERR trap depend on pipefail and set -e (issue #836)`)
 	// Nothing reassigns libnode after the search: the node_modules refusal's
 	// last clause reads the search's result (issue #836).
@@ -856,14 +868,16 @@ var (
 		"trap unreadable ERR",
 		libNodeSearch,
 		"trap - ERR",
-		// A node on the runner that is no regular file, a symlink among
-		// them, moves node's PREFIX and with it $PREFIX/lib/node out of the
-		// path the step searched (issue #847, item 4).
+		// A link at or under any externals directory, or a node there that
+		// is no regular file, moves node's PREFIX and with it
+		// $PREFIX/lib/node out of the path the step searched, and a linked
+		// directory hides the node from the digest search (issue #847, item
+		// 4 and its review findings).
 		"trap unreadable ERR",
-		`linkednode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' ! -type f -print -quit)"`,
+		linkedNodeSearch,
 		"trap - ERR",
 		`if [ -n "${linkednode}" ]; then`,
-		`  echo "::error title=Audit model::a node on the runner is not a regular file, so node's global folders could lie outside the searched path: see runbook step 10"`,
+		`  echo "` + linkedNodeMsg + `"`,
 		"  exit 1",
 		"fi",
 		noModulesCond + "; then",
@@ -886,6 +900,13 @@ var (
 		"  exit 1",
 		"fi",
 		libNodeSearch + ` || { echo "` + unreadableMsg + `"; exit 1; }`,
+		// The session could have left a link between the two steps, so the
+		// verify step searches for one again (issue #847's review findings).
+		linkedNodeSearch + ` || { echo "` + unreadableMsg + `"; exit 1; }`,
+		`if [ -n "${linkednode}" ]; then`,
+		`  echo "` + linkedNodeMsg + `"`,
+		"  exit 1",
+		"fi",
 		noModulesCond + "; then",
 		`  echo "` + noModulesMsg + `"`,
 		"  exit 1",
@@ -3064,20 +3085,29 @@ func (a *auditReader) run(e yamlread.Entry, path string, want *auditStep, env []
 }
 
 // pinnedScript refuses every line of a step's script that is not the line its
-// pinned script holds at the same place, first is the script's first line's
-// number. A line the script lacks is left to runs, which names the command.
+// pinned script holds at the same place, and a script that ends before its
+// pin does; first is the script's first line's number. Each refusal names the
+// pinned line it wanted, never the whole script (issue #847's review
+// findings), so no line a deny list cannot read, such as a shell write to
+// .git/config or .git/hooks or a set +e the lists read past, settles anything
+// the step's checks rely on (ADR 0040, issues #627, #847).
 func (a *auditReader) pinnedScript(first int, path string, lines, script []string) {
+	// The YAML reader's final newline leaves one empty last line.
+	if n := len(lines); n > 0 && lines[n-1] == "" {
+		lines = lines[:n-1]
+	}
+
 	for i, line := range lines {
-		if i < len(script) && line == script[i] {
-			continue
+		switch {
+		case i >= len(script):
+			a.r.fail("line %d: %s holds a line its pinned script does not (%q): the pinned script ends before it (ADR 0040, issue #847)", first+i, path, strings.TrimSpace(line))
+		case line != script[i]:
+			a.r.fail("line %d: %s holds a line its pinned script does not (%q): want %q (ADR 0040, issue #847)", first+i, path, strings.TrimSpace(line), strings.TrimSpace(script[i]))
 		}
+	}
 
-		// The YAML reader's final newline leaves one empty last line.
-		if i == len(lines)-1 && line == "" {
-			continue
-		}
-
-		a.r.fail("line %d: %s holds a line its pinned script does not (%q): want exactly %q, so no line a deny list cannot read, such as a shell write to .git/config or .git/hooks or a set +e the lists read past, settles anything the step's checks rely on (ADR 0040, issues #627, #847)", first+i, path, strings.TrimSpace(line), script)
+	if len(lines) < len(script) {
+		a.r.fail("line %d: %s ends before its pinned script's line %q: a step that stops short drops the checks its pin holds after it (ADR 0040, issue #847)", first+len(lines), path, strings.TrimSpace(script[len(lines)]))
 	}
 }
 
