@@ -815,8 +815,14 @@ func TestResourceDetailBlockLongerThanAPageSplits(t *testing.T) {
 //
 // The sweep pads the inventory with short blocks before the long one, which walks
 // its heading down the page one block at a time until a page break moves it, so
-// the sweep covers a range of amounts of room left under the heading. It fails
-// when no step of the sweep reached the case this test is about.
+// the sweep covers a range of amounts of room left under the heading. A step
+// counts as reaching the case only when the heading was pushed onto its page for
+// want of room: the page before it left more room under its last line than
+// nothing and less than the heading and the block's first chunk need, so the
+// heading could not have been drawn there. A heading that merely starts a page
+// because the page before it was full, or because Resource details draws its
+// heading on a page of its own, is not such a step. The test fails when no step
+// of the sweep reached the case this test is about.
 func TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand(t *testing.T) {
 	t.Parallel()
 
@@ -849,7 +855,7 @@ func TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand(t *testing.T) 
 		}
 
 		// The heading heads its page when the page holds no body line above it:
-		// the page break moved it there from the foot of the page before.
+		// the page break put it there from the foot of the page before.
 		head := !slices.ContainsFunc(details, func(line pdfLine) bool {
 			return line.Page == heading.Page && line.Y > heading.Y
 		})
@@ -857,8 +863,6 @@ func TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand(t *testing.T) 
 		if !head {
 			continue
 		}
-
-		moved++
 
 		// The moved heading draws the ID alone at the top of its page, on one
 		// band: no continued-heading band is drawn beside it.
@@ -868,12 +872,57 @@ func TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand(t *testing.T) 
 		for page := heading.Page + 1; page <= block.lines[len(block.lines)-1].Page; page++ {
 			checkIDHeadsPage(t, file, block, page, count+1)
 		}
+
+		// Heading its page is not yet the case this test is about: the heading
+		// must have left the page before because its room ran out, not because
+		// that page was full anyway.
+		if !headingMovedForWantOfRoom(t, file, details, block) {
+			continue
+		}
+
+		moved++
 	}
 
 	if moved == 0 {
-		t.Fatalf("no report of the sweep of %d short-block counts moved the long block's heading to the top of a page, so the sweep never reached the case this test is about",
+		t.Fatalf("no report of the sweep of %d short-block counts moved the long block's heading to the top of a page for want of room, leaving more room than nothing under the page's last line and less than the heading and the block's first chunk need, so the sweep never reached the case this test is about",
 			longDetailHeadingSweepCount)
 	}
+}
+
+// headingMovedForWantOfRoom reports whether a block's heading that heads its page
+// left the page before because that page's room ran out, and not because the page
+// was full or because the section began there anyway: the heading follows the last
+// line of the block before it on the page before, that line leaves room down to
+// the body's foot, and the room it leaves is less than the heading's own band and
+// the block's first chunk need, so the heading could not have been drawn under it.
+// The heading's band is the one it heads its page with, measured on that page; the
+// block's first chunk is the room the writer keeps under a heading for the block
+// that follows it.
+//
+// details are Resource details' lines and block is the last of its blocks, so the
+// heading's index in details is what the blocks before it leave.
+func headingMovedForWantOfRoom(tb testing.TB, file *testPDF, details []pdfLine, block detailBlock) bool {
+	tb.Helper()
+
+	heading := block.lines[0]
+	at := len(details) - len(block.lines)
+
+	// A heading with no line of the section before it opens the section's first
+	// block: no block on the page before could have kept it.
+	if at == 0 || details[at-1].Page+1 != heading.Page {
+		return false
+	}
+
+	bands := bandsAtTheTopOf(file, heading.Page)
+	if len(bands) != 1 {
+		// checkIDHeadsPage reports the bands the heading's page draws; with no
+		// one band to measure, the heading's own height is unknown here.
+		return false
+	}
+
+	room := details[at-1].Y - pdfreport.BodyBottom()
+
+	return room > 0 && room < bands[0].H+pdfreport.KeepWithHeading()
 }
 
 // idLinesOnPage returns how many of the block's lines drawn on page hold its ID:
