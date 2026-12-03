@@ -549,6 +549,26 @@ func TestAuditRecordAndVerifyStepsPrintOnlyTrustedPaths(t *testing.T) {
 			recorded: true,
 			refuse:   canary,
 		},
+		{
+			name: "a directory the session left unreadable under /home/runner",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepUnreadableDir(t, filepath.Join(tree.root, "xZZ"+canary))
+			},
+			checks: auditRefusalRoot,
+			refuse: canary,
+		},
+		{
+			name: "a directory the session left unreadable in the upload action's tree",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepUnreadableDir(t, filepath.Join(tree.action, "dist", "xZZ"+canary))
+			},
+			checks: auditRefusalTree,
+			refuse: canary,
+		},
 	} {
 		t.Run("the verify step keeps "+tc.name+" out of its refusal", func(t *testing.T) {
 			t.Parallel()
@@ -619,6 +639,42 @@ func TestAuditRecordAndVerifyStepsPrintOnlyTrustedPaths(t *testing.T) {
 			t.Errorf("the record step's output %q holds no ::error title=Audit model:: line: every refusal of either step is that line (issue #847)", out)
 		}
 	})
+
+	// A second root whose directory name holds a newline is what the record step's own refusal of more than one
+	// root must render as one line of text: it names the paths it found, and no name's control character may
+	// stand in the log as itself, where it would start a second workflow command. The rendering is the one every
+	// other refusal of the two steps uses, ? (issue #847's review finding 6).
+	t.Run("the record step renders a second root's name that holds a newline as ?", func(t *testing.T) {
+		t.Parallel()
+
+		tree := newAuditRunnerTree(t)
+
+		second := filepath.Join(tree.root, "decoy"+canary+"\nname")
+		auditStepFile(t, filepath.Join(second, "bin", "Runner.Worker"), "second runner worker\n")
+
+		record := tree.stepCode(t, auditModelRecordStep)
+
+		out, err := tree.run(t, record)
+		if err == nil {
+			t.Fatalf("the record step passed over two bin/Runner.Worker files, one under a directory whose name holds a newline, want it to refuse: its root check wants one root at depth 5 or less, work pruned (issue #847)")
+		}
+
+		lines := auditStepCommandLines(out)
+
+		if len(lines) != 1 {
+			t.Errorf("the record step's output holds %d lines that start with %q (%q), want exactly one: the paths its refusal names carry their control characters neutralised, so a name holding a newline is one line of text and no second workflow command (issue #847's review finding 6)", len(lines), "::", lines)
+		}
+
+		if len(lines) == 0 {
+			t.Fatalf("the record step failed with %v, output %q, which holds no :: line: every refusal of either step is an ::error title=Audit model:: line (issue #847)", err, out)
+		}
+
+		// Every control character the root check names is a ?, so the refusal holds the second root's path with
+		// its own newline replaced, one line of text.
+		if want := strings.ReplaceAll(second, "\n", "?"); !strings.Contains(lines[0], want) {
+			t.Errorf("the record step's refusal line %q names no %q: the root check's refusal renders every control character of the paths it found as ?, as every other refusal of the two steps does, where a blank leaves the name reading as two (issue #847's review finding 6)", lines[0], want)
+		}
+	})
 }
 
 // TestAuditVerifyStepComparesTheTreeBeforeTheDigests pins issue #847's audit finding L1: the tree's entry
@@ -649,6 +705,51 @@ func TestAuditVerifyStepComparesTheTreeBeforeTheDigests(t *testing.T) {
 		// Before the compare runs first the digest waits on the FIFO's open and the step's own limit ends
 		// it with that child still waiting: a writer's open lets the child read EOF and exit.
 		auditStepReleaseFIFO(t, action)
+	}
+}
+
+// TestAuditVerifyStepRefusesALinkRetargetedToATargetThatHoldsANewline pins issue #847's audit finding N2: a
+// list of the tree's entries that ends each entry with a newline is a list a path or a link target holding a
+// newline can reproduce. The record step lists two links, and the session replaces both with one link whose
+// target holds the second entry's own line, so the newline-delimited list reads the same bytes before and after
+// the session and the compare passes over a tree the session changed; NUL-terminated entries, sorted with
+// sort -z, keep the two apart. The case is no row of TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannot
+// Trust because its tree holds a second link before the record step runs, which a drift the case applies after
+// the record step cannot add (issue #847's audit finding N2).
+func TestAuditVerifyStepRefusesALinkRetargetedToATargetThatHoldsANewline(t *testing.T) {
+	t.Parallel()
+
+	tree := newAuditRunnerTree(t)
+
+	// The second link's line, `l <path> <target>`, is what the retarget link's own target holds after its first
+	// line, so a newline-terminated list prints exactly the two lines the record step recorded.
+	second := filepath.Join(tree.action, "dist", "upload", "second.js")
+	auditStepSymlink(t, second, "other.js")
+
+	record := tree.stepCode(t, auditModelRecordStep)
+	verify := tree.stepCode(t, auditModelVerifyStep)
+
+	if out, err := tree.run(t, record); err != nil {
+		t.Fatalf("the record step over the tree with two links in the upload action's tree failed: %v, output %q: the case retargets one link after the record step passed, so the tree it recorded is the one the runner installs (issue #847)", err, out)
+	}
+
+	link := filepath.Join(tree.action, "dist", "upload", "link.js")
+
+	auditStepRemove(t, second)
+
+	if err := os.Remove(link); err != nil {
+		t.Fatalf("os.Remove(%q) = %v, want the link the case retargets (issue #847)", link, err)
+	}
+
+	auditStepSymlink(t, link, "helper.js\nl "+second+" other.js")
+
+	out, err := tree.run(t, verify)
+	if err == nil {
+		t.Fatalf("the verify step passed over the upload action's tree with a link retargeted to a target that holds a newline, which a newline-terminated list prints as the two recorded link lines, want it to refuse: the tree's entries are NUL-terminated and sorted with sort -z, so the retargeted link is one entry the recorded list does not hold (issue #847's audit finding N2)")
+	}
+
+	if !auditHoldsOneOf(out, auditRefusalTree) {
+		t.Errorf("the verify step failed with %v, output %q, which names none of %v: the link's entry is the tree's, so the compare of the tree's list is the check that refuses it (issue #847's audit finding N2)", err, out, auditRefusalTree)
 	}
 }
 
@@ -1279,6 +1380,26 @@ func auditStepRemove(t *testing.T, path string) {
 	if err := os.RemoveAll(path); err != nil {
 		t.Fatalf("os.RemoveAll(%q) = %v, want the path removed", path, err)
 	}
+}
+
+// auditStepUnreadableDir makes path a directory the step cannot read, as a model session that left one in
+// place would, and restores its mode when the test ends: a mode 000 directory the test left behind is a
+// directory no later run of the suite can clean up (issue #847).
+func auditStepUnreadableDir(t *testing.T, path string) {
+	t.Helper()
+
+	auditStepDir(t, path)
+
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Fatalf("os.Chmod(%q, 0) = %v, want a directory the step cannot read (issue #847)", path, err)
+	}
+
+	t.Cleanup(func() {
+		//nolint:gosec // G302: the mode is the one auditStepDir makes, restored on a directory of the test's own tree
+		if err := os.Chmod(path, 0o750); err != nil {
+			t.Errorf("os.Chmod(%q, 0o750) = %v, want the directory readable again, so no mode 000 entry outlives the case (issue #847)", path, err)
+		}
+	})
 }
 
 // auditStepFIFO makes path a FIFO, skipping the case on a machine that makes none.
