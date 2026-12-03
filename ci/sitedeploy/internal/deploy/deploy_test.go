@@ -845,6 +845,30 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 			},
 		},
 		{
+			name: "a bundle without the AWS inventory script",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				withoutInventoryScript(t, dc, inventoryScriptNames[0])
+			},
+		},
+		{
+			name: "a bundle without the GCP inventory script",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				withoutInventoryScript(t, dc, inventoryScriptNames[1])
+			},
+		},
+		{
+			name: "a bundle without the Azure inventory script",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				withoutInventoryScript(t, dc, inventoryScriptNames[2])
+			},
+		},
+		{
 			name: "a manifest that is not JSON",
 			mutate: func(t *testing.T, dc *deployCase) {
 				t.Helper()
@@ -952,6 +976,19 @@ func TestDeployHoldsTheBundleToTheSitesPages(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withoutInventoryScript removes one inventory script from the bundle and
+// rewrites the manifest over what is left, so Deploy meets a bundle that is
+// complete except for that script: a complete bundle holds all three, because
+// the inventory page links each one and a visitor who follows a link must not
+// meet a 404 (PRD #828 milestone 3).
+func withoutInventoryScript(t *testing.T, dc *deployCase, name string) {
+	t.Helper()
+
+	delete(dc.bundle.files, name)
+	dc.bundle.manifest = manifestOf(t, dc.bundle.version, dc.bundle.files)
+	dc.useBundle(t)
 }
 
 // withManifestPath hands Deploy a manifest naming one path of the test's
