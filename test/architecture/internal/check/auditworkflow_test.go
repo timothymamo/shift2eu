@@ -4622,6 +4622,15 @@ func auditRequireRefusal(t *testing.T, messages, wantAny []string, what string) 
 func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what string) {
 	t.Helper()
 
+	// Every message holds the empty string, so a want text that is empty passes for any new refusal at all:
+	// the case cannot fail, which is no case. A want text read from a map by a mistyped key reads "" (issue
+	// #847's review finding S3).
+	for _, want := range wantAny {
+		if want == "" {
+			t.Fatalf("%s: wantAny holds an empty string, so the case cannot fail: name the want text the rule states, and check the wants map's key (issue #847's review finding S3)", what)
+		}
+	}
+
 	fresh := auditFreshNewMessages(t, accepted, got, wantAny, what)
 	joined := strings.Join(fresh, "\n")
 
@@ -5365,10 +5374,11 @@ const auditModelRecordLibNode = "          trap unreadable ERR\n" +
 // directory is found where a path test would follow it), and a node under externals/ that is no regular
 // file. The -path tests are not anchored level by level, so the search also prints a link one level down
 // from a named component, such as a symlinked externals/node20/lib/bin or externals/node_modules: an
-// over-match that fails closed. What keeps the runner release out is -maxdepth 6, which stops the walk
-// above the release's own bin/npm, bin/npx and bin/corepack under externals/node*/lib/node_modules/**/bin -
-// links into lib/node_modules that move no PREFIX - so a search that refused any link under externals/
-// would refuse every scheduled run (audit H1, review B1 and N3, review S2).
+// over-match that fails closed. The runner release's own bin/npm, bin/npx and bin/corepack, links into
+// lib/node_modules that move no PREFIX, match none of the -path tests, so the search walks them and does
+// not refuse them, and -maxdepth 6 keeps the release's deeper lib/node_modules/**/bin and lib entries out
+// of reach of the loose bin and lib tests; a search that refused any link under externals/ would refuse
+// every scheduled run (audit H1, review B1 and N3, review S2).
 const auditModelLinkedNodeSearch = "find /home/runner -maxdepth 6 \\( \\( -path '*/externals' -o \\( -path '*/externals/node*' ! -path '*/externals/node*/*' \\) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \\) -type l -o \\( -path '*/externals/node*/bin/node' ! -type f \\) \\) -print -quit"
 
 // auditModelLinkedNodeMessage is the ::error line both steps refuse a node or a directory on its path that

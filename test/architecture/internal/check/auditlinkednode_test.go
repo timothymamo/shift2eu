@@ -270,8 +270,9 @@ func linkedNodeDir(t *testing.T, path string) {
 	}
 }
 
-// linkedNodeFIFO makes path a FIFO, skipping the case on a machine that makes none: find reads a FIFO as a
-// node that is no regular file, like a directory, and the temporary tree takes it away with the rest.
+// linkedNodeFIFO makes path a FIFO, skipping the case on a machine that has no mkfifo and failing when it
+// runs and makes none: find reads a FIFO as a node that is no regular file, like a directory, and the
+// temporary tree takes it away with the rest.
 func linkedNodeFIFO(t *testing.T, path string) {
 	t.Helper()
 
@@ -283,7 +284,7 @@ func linkedNodeFIFO(t *testing.T, path string) {
 	}
 
 	if out, err := exec.CommandContext(t.Context(), mkfifo, path).CombinedOutput(); err != nil {
-		t.Skipf("%s %q = %v, %q, want a FIFO the tree holds (issue #847's audit finding N1)", mkfifo, path, err, out)
+		t.Fatalf("%s %q = %v, %q, want a FIFO the tree holds (issue #847's audit finding N1)", mkfifo, path, err, out)
 	}
 }
 
