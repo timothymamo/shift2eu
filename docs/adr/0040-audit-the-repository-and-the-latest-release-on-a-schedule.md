@@ -1592,7 +1592,7 @@ removes sudo, and never under `$RUNNER_TEMP` or the workspace (both under `/home
 | `/srv/audit/bin/audit-exec` | the wrapper, built from `ci/auditexec`, owned by root, mode 0555 | Bash runs it, nothing else |
 | `/srv/audit/tools` | the model job's own programs, `age`, `auditrun` and `auditpublish`, exactly these three, each owned by root with mode 0555, in a root-owned directory of mode 0555 (*added 2026-11-26, issue #614's finding M1; in this table and in `CheckLayout` since 2026-12-01, issue #627*): the job runs each by its path here, before and after the model session; `CheckLayout` refuses the directory with a write bit, a missing or fourth entry, or an entry that is no regular file or has a write bit, and the hardening step's `stat` holds the owners | no rule names it; the launcher itself runs from here |
 | `/srv/audit/actions.sha256` | the sha256 manifest of the upload action's unpacked code and of the runner's node binaries (*added 2026-12-02, issue #813, item 10*), `root:root 0444`: written by the record step before the session, read by the verify step directly before the upload | no rule names it and no tool reaches it; the session cannot rewrite it |
-| `/srv/audit/actions.list` | the sorted list of the upload action's tree, every entry with its type (*added 2026-12-02, issue #813, item 10*), `root:root 0444`: written by the record step before the session, compared by the verify step | as `actions.sha256` |
+| `/srv/audit/actions.list` | the sorted list of the upload action's tree, every entry with its type (*added 2026-12-02, issue #813, item 10*); since issue #847, every entry's type, path and, for a link, its target, NUL-terminated and sorted with `LC_ALL=C sort -z`, and written only for a tree that holds no link, `root:root 0444`: written by the record step before the session, compared by the verify step | as `actions.sha256` |
 
 The working directory is `/srv/audit/cwd-preflight` for the preflight's session and
 `/srv/audit/cwd-audit` for the audit's (`/srv/audit/work` until issue #615, then a shared
@@ -2936,8 +2936,7 @@ two model-free steps check the code it runs:
   node, so a path the image moved fails the run instead of leaving the node unchecked. *Amended
   2026-12-02 (issue #813, item 10, round 3; the round's audit L1 and review S3):* a digest covers a
   file's bytes alone, so the step also lists the action's tree, every entry with its type
-  (`find ... -printf '%y %p\n' | LC_ALL=C sort`; *amended, issue #847:* `-printf '%y %p %l\0' | LC_ALL=C
-  sort -z`, NUL-terminated entries with a link's target, below), installed `root:root 0444` at `/srv/audit/actions.list`,
+  (`find ... -printf '%y %p\n' | LC_ALL=C sort`), installed `root:root 0444` at `/srv/audit/actions.list`,
   and refuses a `node_modules` directory on the action's path (from its directory up to `/`) or in node's
   global folders (`/home/runner/.node_modules`, `/home/runner/.node_libraries`), from which node would
   load code no digest covers (`a node_modules directory is on the upload action's path or in the runner's
@@ -2990,6 +2989,17 @@ two model-free steps check the code it runs:
   minutes still keep a stalled one from spending the session's budget (the model job's limit rises
   with it, Time budget below). The two `-print -quit` searches stay apart, since the third folder's
   result feeds the `node_modules` refusal, while the links' result feeds a refusal of its own.
+  *Amended 2026-12-03 (issue #847):* the tree's list is `find ... -printf '%y %p %l\0' | LC_ALL=C sort
+  -z`: every entry's type, path and, for a link, its target, NUL-terminated and sorted in byte order
+  (the `node.paths` item below says why). A blank still separates an entry's path from its link target,
+  so two links whose names and targets hold blanks can print the same entry; the step therefore refuses
+  every link in the action's tree (`links="$(find ... -type l -print)"`, inside the listing's `trap
+  unreadable ERR` / `trap - ERR` pair, then `the upload action's tree check found a link at <paths>: see
+  runbook step 10`, control characters as `?`), before it installs the list. The pinned
+  `actions/upload-artifact` ships no link (none of its 76 tree entries has mode 120000), so the refusal
+  costs nothing today; a later version that ships one fails every run until a maintainer has reviewed
+  it, which is the intent. The verify step needs no refusal of its own: a link the session adds prints
+  an `l` entry the recorded list does not hold.
 - *Amended 2026-12-03 (issue #847, items 1 to 3 and 5):* `check.AuditWorkflow` pins the record and the
   verify step's scripts **line by line** (`recordScript`, `verifyScript`): a line no deny list names yet,
   such as `\set +e`, `eval "set +e"`, `shopt -o -u pipefail`, `libnode[0]=""`, a quoted `printf -v`,
@@ -3085,9 +3095,13 @@ two model-free steps check the code it runs:
     `find`s, its root search (inside the `$(...)`, so its status still reaches the refusal) and its
     tree compare (before the first `|`), send their own stderr to `/dev/null`: find's `Permission
     denied` line names a path the session chose, so the step's refusal line alone names the check. The
-    record step keeps its stderr, since it runs before the session. The digest check runs as `timeout 60
-    /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`, so a FIFO swapped in after the tree
-    compare costs a bounded wait and the check's own line, well inside the step's 5 minutes. The record
+    record step keeps its stderr, since it runs before the session. The digest check runs as `/usr/bin/timeout
+    --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`, so a FIFO swapped
+    in after the tree compare costs a bounded wait and the check's own line, well inside the step's 5
+    minutes: `timeout` is named by its absolute path, as `sha256sum` and `cmp` are, so no `PATH` lookup
+    decides which one runs, and `--kill-after=5` sends SIGKILL 5 seconds after the SIGTERM, so a
+    `sha256sum` that ignores SIGTERM still ends within 65 seconds. The record step also refuses every
+    link in the action's tree (above), as two links can print the same entry. The record
     step's refusal of several roots renders their control characters as `?`, as every other refusal
     does.
   - **Diagnosable errors.** Every refusal of either step is one `::error title=Audit model::` line that

@@ -757,8 +757,8 @@ var (
 	// S3). The record step lists the tree and installs the list beside the
 	// manifest; the verify step lists it again and compares the two through
 	// the root-only PATH's /usr/bin/cmp; both refuse a node_modules directory.
-	recordTree = command(wholeLine(actionTreeList),
-		actionTreeList+`, on a line of its own: every entry of the action's tree with its type and a link's target, NUL-terminated and sorted with sort -z in byte order, since a path or a link target holding a newline prints two lines that stand in for two entries' lines (issue #847)`)
+	recordTree = command(`(?m)^`+wholeLines(slices.Concat([]string{actionLinksFind, actionTreeList, `trap - ERR`}, scriptBranch("", actionLinkCond, actionLinkMsg))...)+`$`,
+		actionLinksFind+` and `+actionTreeList+`, then after trap - ERR `+actionLinkCond+`; then, echo "`+actionLinkMsg+`", exit 1 and fi, each on a line of its own: every entry of the action's tree with its type and a link's target, NUL-terminated and sorted with sort -z in byte order, since a path or a link target holding a newline prints two lines that stand in for two entries' lines, and any link in the tree refused, since a blank separates a path from its link target and two links whose names and targets hold blanks print the same entry (issue #847)`)
 	recordTreeInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
 		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
 	// Node's third global folder, $PREFIX/lib/node, is refused by each node's
@@ -779,8 +779,8 @@ var (
 		`unreadable() {, echo "`+unreadableMsg+`" >&3 and }, each on a line of its own: the function the ERR trap runs, so a search the step cannot read ends it with the runbook line`)
 	recordDigestsTrapped = command(`(?m)^`+wholeLines(`trap unreadable ERR`, `{`, actionDigests, nodeDigests, `} > "${manifest}"`, `trap - ERR`)+`$`,
 		`trap unreadable ERR, the digests' group and trap - ERR, each on a line of its own: the ERR trap around the digests' searches`)
-	recordTreeTrapped = command(`(?m)^`+wholeLines(`trap unreadable ERR`, actionTreeList, `trap - ERR`)+`$`,
-		`trap unreadable ERR, the tree's listing and trap - ERR, each on a line of its own: the ERR trap around the tree's search`)
+	recordTreeTrapped = command(`(?m)^`+wholeLines(`trap unreadable ERR`, actionLinksFind, actionTreeList, `trap - ERR`)+`$`,
+		`trap unreadable ERR, the tree's link search, its listing and trap - ERR, each on a line of its own: the ERR trap around the tree's searches`)
 	// Node's third global folder, $PREFIX/lib/node, is refused node by node,
 	// by its path under the runner root, in both steps (issues #836, #847).
 	recordLibNode = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(globalFolderCond), globalFolderCond, globalFolderMsg)
@@ -851,12 +851,13 @@ var (
 	recordStepRefuses = []auditCommand{shellOptionOff}
 	verifyNoModules   = recordNoModules
 	// The digest check is bounded: a FIFO swapped in after the tree compare
-	// costs 60 seconds and the check's own line, never the step's whole
-	// timeout-minutes (issue #847's review findings).
-	verifyDigestsCond = `if ! timeout 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`
+	// costs 60 seconds, 65 if sha256sum ignores SIGTERM, and the check's own
+	// line, never the step's whole timeout-minutes; timeout is named by its
+	// absolute path, as sha256sum and cmp are (issue #847's review findings).
+	verifyDigestsCond = `if ! /usr/bin/timeout --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`
 	verifyDigestsMsg  = "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
 	verifyDigests     = because(failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyDigestsCond), verifyDigestsCond, verifyDigestsMsg),
-		`the digest check bounded by timeout 60, so a file whose read stalls, such as a FIFO swapped in after the tree compare, ends the step on the check's own line (issue #847)`)
+		`the digest check bounded by timeout 60, run as /usr/bin/timeout --kill-after=5, so a file whose read stalls, such as a FIFO swapped in after the tree compare, ends the step on the check's own line even if sha256sum ignores SIGTERM, and no PATH lookup decides which timeout runs (issue #847)`)
 	// The launcher prints one constant class, so an expired or revoked token,
 	// the usage limit, a failed preflight and a managed-settings path read
 	// alike here: the step's line names what the maintainer recovers from.
@@ -906,7 +907,15 @@ const (
 	// in for two entries' lines of the recorded list (issue #847's audit
 	// finding N2).
 	actionTreeList = `find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"`
-	nodePathsWrite = `printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"`
+	// A blank separates an entry's path from its link target, so two links
+	// whose names and targets hold blanks can print the same entry: the
+	// record step refuses every link in the action's tree, which the pinned
+	// action ships none of, and the verify step's %y refuses one added later
+	// (issue #847, round 4).
+	actionLinksFind = `links="$(find "/home/runner/work/_actions/actions/upload-artifact" -type l -print)"`
+	actionLinkCond  = `if [ -n "${links}" ]`
+	actionLinkMsg   = `::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]]/?}: see runbook step 10`
+	nodePathsWrite  = `printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"`
 	// nodePathsInstall is the record step's one line that names
 	// /srv/audit/node.paths.
 	nodePathsInstall = `sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths`
@@ -1069,8 +1078,12 @@ var (
 			nodePathsInstall,
 			`rm -f "${RUNNER_TEMP}/node.paths"`,
 			"trap unreadable ERR",
+			actionLinksFind,
 			actionTreeList,
 			"trap - ERR",
+		},
+		scriptBranch("", actionLinkCond, actionLinkMsg),
+		[]string{
 			`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`,
 			`rm -f "${RUNNER_TEMP}/actions.list"`,
 		},

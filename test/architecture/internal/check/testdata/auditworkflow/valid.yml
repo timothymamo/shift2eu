@@ -1478,8 +1478,13 @@ jobs:
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
           rm -f "${RUNNER_TEMP}/node.paths"
           trap unreadable ERR
+          links="$(find "/home/runner/work/_actions/actions/upload-artifact" -type l -print)"
           find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"
           trap - ERR
+          if [ -n "${links}" ]; then
+            echo "::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]]/?}: see runbook step 10"
+            exit 1
+          fi
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
           rm -f "${RUNNER_TEMP}/actions.list"
           if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
@@ -1632,7 +1637,7 @@ jobs:
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          if ! timeout 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+          if ! /usr/bin/timeout --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi

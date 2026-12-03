@@ -3266,8 +3266,9 @@ The model job's errors that point here are titled `Audit model`. What each means
   file changed or removed, by its digest; an entry of the action's tree added, removed or retyped, by
   the sorted entry list (next entry); and no `node_modules` directory on the action's path or in node's
   global folders (the entry after it). The verify step stops its `sha256sum --check` after 60 seconds
-  (`timeout 60`), so a file whose read stalls (a FIFO swapped in after the tree compare) ends on this
-  line within a minute, never on the step's own timeout.
+  (`/usr/bin/timeout --kill-after=5 60`, which kills it 5 seconds later if it ignores the stop), so a
+  file whose read stalls (a FIFO swapped in after the tree compare) ends on this line within 65
+  seconds, never on the step's own timeout.
 - `the upload action's tree is not the tree the job recorded before the model session: see runbook
   step 10`: the action's tree under `/home/runner/work/_actions/actions/upload-artifact` gained, lost
   or retyped an entry (a file added, a directory, a link or a FIFO in a file's place) or a link in it
@@ -3281,6 +3282,15 @@ The model job's errors that point here are titled `Audit model`. What each means
   ends on this line too. The verify step sends its `find`s' own messages to `/dev/null`, since they
   would name a path the session chose, so the refusal line alone names the check, with no `find` line
   above it; treat it the same way.
+- `the upload action's tree check found a link at <paths>: see runbook step 10`: in the step before
+  the session (the record step), the upload action's tree under
+  `/home/runner/work/_actions/actions/upload-artifact` holds a symlink (control characters in its path
+  shown as `?`). The pinned action ships none; the step refuses every link, since a blank separates an
+  entry's path from its link target in the recorded list and two links could print the same entry.
+  Nothing ran yet, so nothing to rotate. A new action version (a Renovate bump of
+  `actions/upload-artifact`) that ships a link fails every run: report it, and do not work around it
+  (no exception for the link, no change to the list's format) without a reviewed change to the step,
+  `check.AuditWorkflow` and ADR 0040, through a pull request.
 - `a node_modules directory is on the upload action's path or in the runner's global folders: see
   runbook step 10`: a `node_modules` directory sits between the action's directory and `/`, or
   `/home/runner/.node_modules` or `/home/runner/.node_libraries` exists, and node would load code from
