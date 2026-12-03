@@ -499,12 +499,16 @@ func (s *groupSet) addBlocker(b assessment.Blocker) {
 }
 
 // reasonKey returns the group key of a reason that keeps its own sentence: the
-// sentence, then every part's kind and text, each after a NUL. The parts decide
-// the heading reasonSegs draws, so two reasons share a key exactly when they
-// draw the same heading, whatever order they are added in: the same sentence
-// split into other parts (an offering named "a does not offer b", or an unknown
-// code spelling a known reason's sentence) is a group of its own. The sentence
-// comes first, so groups sort by their sentence as they read.
+// sentence, then for every part a NUL, its kind, a NUL, its text's length in
+// bytes, a colon and its text. The parts decide the heading reasonSegs draws, so
+// two reasons share a key exactly when they draw the same heading, whatever
+// order they are added in: the same sentence split into other parts (an
+// offering named "a does not offer b", or an unknown code spelling a known
+// reason's sentence) is a group of its own. The length prefix keeps the key
+// injective whatever bytes a part's text holds, a NUL included: the parts after
+// the sentence parse one way only, since a kind holds no NUL and the length
+// says where the text ends. The sentence comes first, so groups sort by their
+// sentence as they read.
 func reasonKey(r mapping.Reason) string {
 	var b strings.Builder
 
@@ -514,6 +518,8 @@ func reasonKey(r mapping.Reason) string {
 		b.WriteByte(0)
 		b.WriteString(string(p.Kind))
 		b.WriteByte(0)
+		b.WriteString(strconv.Itoa(len(p.Text)))
+		b.WriteByte(':')
 		b.WriteString(p.Text)
 	}
 
