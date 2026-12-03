@@ -4635,19 +4635,23 @@ func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what 
 }
 
 // auditRequireNewRefusalOf fails unless got draws a message accepted does not that holds every string of
-// want: the case's rule and the step and line it names, so a case cannot pass for another rule's refusal
-// of the same line (issue #847, item 2).
+// want in one message: the case's rule and the step and line it names, so a case cannot pass for another
+// rule's refusal of the same line, nor for two refusals of which one names the step and the other the line
+// (issue #847, item 2 and its review findings).
 func auditRequireNewRefusalOf(t *testing.T, accepted, got, want []string, what string) {
 	t.Helper()
 
 	fresh := auditFreshNewMessages(t, accepted, got, want, what)
-	joined := strings.Join(fresh, "\n")
 
-	for _, w := range want {
-		if !strings.Contains(joined, w) {
-			t.Errorf("AuditWorkflow() = %q, want a message holding %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, w, what)
+	for _, m := range fresh {
+		if slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(m, w) }) {
+			continue
 		}
+
+		return
 	}
+
+	t.Errorf("AuditWorkflow() = %q, want one message holding every one of %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, want, what)
 }
 
 // auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line
@@ -5335,18 +5339,57 @@ const auditModelRecordLibNode = "          trap unreadable ERR\n" +
 	"          libnode=\"$(" + auditModelLibNodeSearch + ")\"\n" +
 	"          trap - ERR\n"
 
-// auditModelRecordLinkedNode is the record step's fourth search and its refusal, in one piece, as the
-// shipped step writes them: a node under the runner's externals/ that is no regular file, a symlink among
-// them, decides node's PREFIX, so $PREFIX/lib/node - node's third global folder, which the node_modules
-// refusal below reads - would lie outside the path the step searched and no digest of the action's tree
-// would cover it. The search is a command of its own inside a trap unreadable ERR / trap - ERR pair, so it
-// takes the step's other searches' shape, and the refusal names runbook step 10 like the rest (issue #847,
-// item 4).
+// auditModelLinkedNodeSearch is the search both steps run for a node on the runner, or a directory on its
+// path, that is a link or no regular file (issue #847's review findings). A node derives its PREFIX from its
+// real path, so a symlinked externals/, externals/node*/, bin/, bin/node, lib or lib/node moves the node
+// and $PREFIX/lib/node - node's third global folder, which the node_modules refusal below reads - out of
+// the path the digest searches read, where no digest of the action's tree covers them. One find answers
+// both questions: any link anywhere under externals/ (its own -type l alternative, so a symlinked
+// directory is found too, where a path test would follow it), and a node under externals/ that is no
+// regular file.
+const auditModelLinkedNodeSearch = "find /home/runner -maxdepth 6 -path '*/externals*' \\( -type l -o \\( -path '*/externals/node*/bin/node' ! -type f \\) \\) -print -quit"
+
+// auditModelLinkedNodeMessage is the ::error line both steps refuse a node or a directory on its path that
+// is a link or no regular file with, naming runbook step 10 like the step's other refusals (issue #847's
+// review findings).
+const auditModelLinkedNodeMessage = "::error title=Audit model::a node on the runner or a directory on its path is a link or no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
+
+// auditModelRecordLinkedNode is the record step's fifth search and its refusal, in one piece, as the
+// shipped step writes them: a node under the runner's externals/, or a directory on its path, that is a
+// link or no regular file decides node's PREFIX, so $PREFIX/lib/node - node's third global folder, which
+// the node_modules refusal below reads - would lie outside the path the step searched and no digest of the
+// action's tree would cover it. The search is a command of its own inside a trap unreadable ERR / trap -
+// ERR pair, so it takes the step's other searches' shape, and the refusal names runbook step 10 like the
+// rest (issue #847, item 4 and the review findings).
 const auditModelRecordLinkedNode = "          trap unreadable ERR\n" +
+	"          linkednode=\"$(" + auditModelLinkedNodeSearch + ")\"\n" +
+	"          trap - ERR\n" +
+	"          if [ -n \"${linkednode}\" ]; then\n" +
+	"            echo \"" + auditModelLinkedNodeMessage + "\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
+// auditModelRecordLinkedNodeOld is the record step's search and refusal before issue #847's review findings:
+// the node-only form, -path '*/externals/node*/bin/node' ! -type f, which finds a node that is no regular
+// file but no symlinked externals/, externals/node*/, bin/, bin/node, lib or lib/node, so a symlinked
+// directory still hides the node and its global folders from the searches. A step that keeps the old form
+// is no step the pin accepts.
+const auditModelRecordLinkedNodeOld = "          trap unreadable ERR\n" +
 	"          linkednode=\"$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' ! -type f -print -quit)\"\n" +
 	"          trap - ERR\n" +
 	"          if [ -n \"${linkednode}\" ]; then\n" +
 	"            echo \"::error title=Audit model::a node on the runner is not a regular file, so node's global folders could lie outside the searched path: see runbook step 10\"\n" +
+	"            exit 1\n" +
+	"          fi\n"
+
+// auditModelVerifyLinkedNode is the verify step's search for a node, or a directory on its path, that is a
+// link or no regular file, whole, with the handler its own line carries: the verify step sets no ERR trap,
+// so the search's failure is handled where it happens, with the step's ::error line and exit 1. The refusal
+// is the record step's own block, since a node the session moved is no node the record step's search saw
+// (issue #847's review findings).
+const auditModelVerifyLinkedNode = "          linkednode=\"$(" + auditModelLinkedNodeSearch + ")\" || { echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\"; exit 1; }\n" +
+	"          if [ -n \"${linkednode}\" ]; then\n" +
+	"            echo \"" + auditModelLinkedNodeMessage + "\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
@@ -5423,9 +5466,10 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 // auditModelVerifyBlock is the verify step, whole: it runs the root-only PATH's /usr/bin/sha256sum --check
 // --strict against the manifest the record step installed, lists the tree and compares the list with the
 // one the record step installed through the root-only PATH's /usr/bin/cmp -s, in one pipe that leaves no
-// file of the step's own under $RUNNER_TEMP, and re-checks the node_modules refusal through the result of a
-// search of its own, each branch naming runbook step 10, so the run fails before the action's code runs at
-// all (issue #836).
+// file of the step's own under $RUNNER_TEMP, re-checks the node_modules refusal through the result of a
+// search of its own, and refuses a node, or a directory on its path, that is a link or no regular file
+// (issue #847's review findings), each branch naming runbook step 10, so the run fails before the action's
+// code runs at all (issue #836).
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
@@ -5438,7 +5482,23 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"          fi\n" +
 	auditModelListCompareBranch +
 	auditModelVerifyLibNode +
+	auditModelVerifyLinkedNode +
 	auditModelNoModulesBranch
+
+// auditWithoutLastFi returns the step block without its script's last line, the fi that closes the step's
+// last refusal: a step that stops one line before the pinned script's end, which the pin refuses with the
+// pinned line it never reached (issue #847's review findings).
+func auditWithoutLastFi(t *testing.T, block string) string {
+	t.Helper()
+
+	const fi = "          fi\n"
+
+	if !strings.HasSuffix(block, fi) {
+		t.Fatalf("the step's block ends %q, want the fi that closes its last refusal (issue #847)", block[len(block)-len(fi):])
+	}
+
+	return strings.TrimSuffix(block, fi)
+}
 
 // auditModelVerifyListFile is the verify step's list of the tree written to a file of the step's own under
 // $RUNNER_TEMP, which the accepted shape's one pipe into /usr/bin/cmp -s does not write: the model session
@@ -5475,15 +5535,21 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 
 	// afterTheModelStep is the accepted workflow with step inserted right after the step that runs the
 	// model session: auditModelResultHead is the step after it, so the case's step is the one no action may
-	// follow.
-	afterTheModelStep := func(step string) string {
+	// follow. It takes the case's own t, so a mutation whose anchor the fixture lacks fails that case alone
+	// rather than ending the test from another goroutine, which the test binary reads as a panic.
+	afterTheModelStep := func(t *testing.T, step string) string {
+		t.Helper()
+
 		return mutate(t, acceptedWorkflow, auditModelResultHead, step+auditModelResultHead)
 	}
 
 	// moved is the accepted workflow with step taken out of its place and put back before head. Each
-	// mutation fails the test when its anchor is missing from the fixture, so a case whose step the fixture
-	// no longer holds is loud rather than silently read as the accepted shape.
-	moved := func(head, step string) string {
+	// mutation fails the case when its anchor is missing from the fixture, so a case whose step the fixture
+	// no longer holds is loud rather than silently read as the accepted shape. It takes the case's own t, as
+	// afterTheModelStep does.
+	moved := func(t *testing.T, head, step string) string {
+		t.Helper()
+
 		return mutate(t, mutate(t, acceptedWorkflow, step, ""), head, step+head)
 	}
 
@@ -5498,7 +5564,7 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Run("an action step after the model step is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := afterTheModelStep("      - name: Keep the result\n        timeout-minutes: 5\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n")
+		doc := afterTheModelStep(t, "      - name: Keep the result\n        timeout-minutes: 5\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"Keep the result"},
 			"an action step between the model step and the encrypt step")
@@ -5526,7 +5592,7 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Run("a verify step not directly before the upload is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := moved(auditModelResultHead, auditModelVerifyBlock)
+		doc := moved(t, auditModelResultHead, auditModelVerifyBlock)
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{`after "` + auditModelVerifyStep + `"`},
 			"the verify step before the encrypt step, with the upload two steps further on")
@@ -5535,7 +5601,7 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Run("a manifest step after the sudo removal is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := moved("      - name: Run the audit in Claude Code's sandbox\n", auditModelRecordBlock)
+		doc := moved(t, "      - name: Run the audit in Claude Code's sandbox\n", auditModelRecordBlock)
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{`after "Stop Docker and remove the runner user's sudo rule"`},
 			"the record step after the step that removes the runner user's sudo rule, where sudo no longer works")
@@ -5723,12 +5789,18 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
 	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
 
-	// recordStep and verifyStep return the accepted workflow with the step's block replaced by block.
-	recordStep := func(block string) string {
+	// recordStep and verifyStep return the accepted workflow with the step's block replaced by block. Each takes
+	// the case's own t, so a mutation the fixture no longer holds fails that case alone rather than ending the
+	// test from a subtest's goroutine, which the test binary reads as a panic.
+	recordStep := func(t *testing.T, block string) string {
+		t.Helper()
+
 		return mutate(t, acceptedWorkflow, auditModelRecordBlock, block)
 	}
 
-	verifyStep := func(block string) string {
+	verifyStep := func(t *testing.T, block string) string {
+		t.Helper()
+
 		return mutate(t, acceptedWorkflow, auditModelVerifyBlock, block)
 	}
 
@@ -5784,7 +5856,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			t.Parallel()
 
-			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(recordStep(tc.block))), tc.wantAny, tc.what)
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(recordStep(t, tc.block))), tc.wantAny, tc.what)
 		})
 	}
 
@@ -5809,7 +5881,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	}{
 		{
 			name: "a record step without the search of node's third global folder",
-			doc: recordStep(auditRemoving(t, auditModelRecordBlock,
+			doc: recordStep(t, auditRemoving(t, auditModelRecordBlock,
 				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
 			wantAny: []string{"libnode", "externals/node*/lib/node"},
 			what: "the record step that runs no search for $PREFIX/lib/node, node's third global folder, so the " +
@@ -5817,7 +5889,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		},
 		{
 			name: "a record step whose search of node's third global folder sits outside a trap unreadable ERR pair",
-			doc: recordStep(mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
 				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
 			wantAny: []string{"trap unreadable ERR", "ERR trap"},
 			what: "the record step whose search for $PREFIX/lib/node runs outside the trap unreadable ERR / " +
@@ -5826,13 +5898,13 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		},
 		{
 			name:    "a record step without the clause that reads the search of node's third global folder",
-			doc:     recordStep(mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withoutNodeLib)),
+			doc:     recordStep(t, mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withoutNodeLib)),
 			wantAny: []string{"libnode", "externals/node*/lib/node"},
 			what:    "the record step that " + libNodeMissing,
 		},
 		{
 			name:    "a record step with the old glob in place of the clause that reads the search of node's third global folder",
-			doc:     recordStep(mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withNodeLibGlob)),
+			doc:     recordStep(t, mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withNodeLibGlob)),
 			wantAny: []string{"libnode", "externals/node*/lib/node"},
 			what: "the record step whose node_modules refusal reads the glob " +
 				"/home/runner/*/externals/node*/lib/node again, which leaves [ with too many words and so passes " +
@@ -5840,7 +5912,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		},
 		{
 			name: "a verify step without the search of node's third global folder",
-			doc: verifyStep(auditRemoving(t, auditModelVerifyBlock,
+			doc: verifyStep(t, auditRemoving(t, auditModelVerifyBlock,
 				"          libnode=\"$("+auditModelLibNodeSearch+")\" || { echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\"; exit 1; }\n")),
 			wantAny: []string{"libnode", "externals/node*/lib/node"},
 			what: "the verify step that runs no search for $PREFIX/lib/node, node's third global folder, so the " +
@@ -5848,7 +5920,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		},
 		{
 			name: "a verify step whose search of node's third global folder has no handler for its failure",
-			doc: verifyStep(mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
+			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
 				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
 			wantAny: []string{"libnode", "could not be read"},
 			what: "the verify step whose search for $PREFIX/lib/node carries no handler of its own - the step sets " +
@@ -5856,13 +5928,13 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		},
 		{
 			name:    "a verify step without the clause that reads the search of node's third global folder",
-			doc:     verifyStep(mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withoutNodeLib)),
+			doc:     verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withoutNodeLib)),
 			wantAny: []string{"libnode", "externals/node*/lib/node"},
 			what:    "the verify step that " + libNodeMissing,
 		},
 		{
 			name:    "a verify step with the old glob in place of the clause that reads the search of node's third global folder",
-			doc:     verifyStep(mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withNodeLibGlob)),
+			doc:     verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withNodeLibGlob)),
 			wantAny: []string{"libnode", "externals/node*/lib/node"},
 			what: "the verify step whose node_modules refusal reads the glob " +
 				"/home/runner/*/externals/node*/lib/node again, which leaves [ with too many words and so passes " +
@@ -5881,7 +5953,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	t.Run("a verify step that writes its tree's list under $RUNNER_TEMP is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelListCompareBranch,
+		doc := verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelListCompareBranch,
 			auditModelVerifyListFile+auditModelListCompareBranch))
 
 		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
@@ -5893,7 +5965,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	t.Run("a verify step without the piped cmp -s is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelListCompareBranch, ""))
+		doc := verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelListCompareBranch, ""))
 
 		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/cmp"},
 			"the verify step whose tree is not listed straight into the root-only PATH's "+
@@ -5908,7 +5980,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	t.Run("a verify step that writes its tree's list to the literal $RUNNER_TEMP path is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := verifyStep(mutate(t, auditModelVerifyBlock, auditModelListCompareBranch,
+		doc := verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelListCompareBranch,
 			auditModelVerifyListFileLiteral+auditModelListCompareBranch))
 
 		auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)),
@@ -5927,19 +5999,23 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	}{
 		{
 			name: "a verify step that turns pipefail off with set +o pipefail",
-			doc: verifyStep(mutate(t, auditModelVerifyBlock, "          set -euo pipefail\n",
+			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, "          set -euo pipefail\n",
 				"          set -euo pipefail\n          set +o pipefail\n")),
 		},
 		{
 			name: "a record step that turns set -e off with set +e",
-			doc: recordStep(mutate(t, auditModelRecordBlock, "          set -euo pipefail\n",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, "          set -euo pipefail\n",
 				"          set -euo pipefail\n          set +e\n")),
 		},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			t.Parallel()
 
-			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)), []string{"set +"},
+			// The rule's own words, not the pin's quote of the line: the pin refuses the added line too, so a
+			// case that asked for the line alone would pass on the pin's message and say nothing about the
+			// deny list the rule is (issue #847's review findings).
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)),
+				[]string{"a shell option turned off after set -euo pipefail"},
 				"the step whose script turns a shell option off after set -euo pipefail, so that a search it "+
 					"cannot read passes as no change at all")
 		})
@@ -5955,19 +6031,22 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	}{
 		{
 			name: "a record step that reassigns libnode after its search",
-			doc: recordStep(mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
 				auditModelRecordLibNode+"          libnode=\"\"\n")),
 		},
 		{
 			name: "a verify step that reassigns libnode after its search",
-			doc: verifyStep(mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
+			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
 				auditModelVerifyLibNode+"          libnode=\"\"\n")),
 		},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			t.Parallel()
 
-			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)), []string{"libnode"},
+			// The rule's own words, not the pin's quote of the line: the variable's name alone is the pin's
+			// quote of the added line as much as the rule's message (issue #847's review findings).
+			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)),
+				[]string{"a libnode assignment other than the pinned"},
 				"the step that reassigns libnode after the search of node's third global folder, so the "+
 					"node_modules refusal's last clause reads no result and a lib/node directory the session planted "+
 					"passes")
@@ -6092,24 +6171,217 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		}
 	}
 
-	// The record step's fourth search and its refusal (issue #847, item 4): a node on the runner that is no
-	// regular file, a symlink among them, decides node's PREFIX, so $PREFIX/lib/node - node's third global
-	// folder, which the node_modules refusal reads - would lie outside the path the step searched. The shipped
-	// step refuses it; a step without that block is no step the pin accepts, since the pin holds the shipped
-	// lines exactly, so the refusal is also what the step's pin holds.
-	t.Run("a record step without the refusal of a node that is no regular file is refused", func(t *testing.T) {
-		t.Parallel()
+	// The steps' search for a node, or a directory on its path, that is a link or no regular file (issue
+	// #847's review findings): a node derives its PREFIX from its real path, so a symlinked externals/,
+	// externals/node*/, bin/, bin/node, lib or lib/node moves the node and $PREFIX/lib/node - node's third
+	// global folder, which the node_modules refusal reads - out of the path the digest searches read, and a
+	// symlinked directory hides the node from the digest search altogether. The record step runs the search
+	// and refuses what it finds; the verify step runs it again, so a link the session left between the two
+	// steps is refused before the action's code runs. A step that keeps the older node-only form, or that
+	// runs no such search, is no step the pin accepts, since the pin holds the shipped lines exactly.
+	for _, tc := range []struct {
+		name string
+		ref  string
+		step string
+		// block is the step's block, derived from the shipped one, ref.
+		block string
+		what  string
+	}{
+		{
+			name:  "a record step without the search and refusal of a node, or a directory on its path, that is a link or no regular file",
+			ref:   auditModelRecordBlock,
+			step:  auditModelRecordStep,
+			block: auditRemoving(t, auditModelRecordBlock, auditModelRecordLinkedNode),
+			what: "the record step that runs no search for a node, or a directory on its path, that is a link or " +
+				"no regular file, so a symlinked externals/ or bin/ hides the node and $PREFIX/lib/node, the global " +
+				"folder the node_modules refusal reads, from the step's digests",
+		},
+		{
+			name:  "a record step whose search for a node or a directory on its path is the older node-only form",
+			ref:   auditModelRecordBlock,
+			step:  auditModelRecordStep,
+			block: mutate(t, auditModelRecordBlock, auditModelRecordLinkedNode, auditModelRecordLinkedNodeOld),
+			what: "the record step that searches for a node that is no regular file alone, in place of the search " +
+				"that also finds a symlinked externals/, externals/node*/, bin/, lib or lib/node: a symlinked " +
+				"directory hides the node from the digest search, so node's global folders could lie outside the " +
+				"path the step read",
+		},
+		{
+			name:  "a verify step without the search and refusal of a node, or a directory on its path, that is a link or no regular file",
+			ref:   auditModelVerifyBlock,
+			step:  auditModelVerifyStep,
+			block: auditRemoving(t, auditModelVerifyBlock, auditModelVerifyLinkedNode),
+			what: "the verify step in the shape it had before the review findings: the model session could replace " +
+				"a node, or a directory on its path, with a link between the record step and this one, and the step " +
+				"then compares the digests and the tree of a node the session chose",
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
 
-		block := auditRemoving(t, auditModelRecordBlock, auditModelRecordLinkedNode)
-		doc := mutate(t, acceptedWorkflow, auditModelRecordBlock, block)
+			doc := mutate(t, acceptedWorkflow, tc.ref, tc.block)
 
-		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{
-			"holds a line its pinned script does not",
-			`step "` + auditModelRecordStep + `"`,
-		}, "the record step that runs on over a node under the runner's externals/ which is no regular file, "+
-			"so node's PREFIX may put $PREFIX/lib/node, the global folder the node_modules refusal reads, outside "+
-			"the path the step searched")
-	})
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{
+				"holds a line its pinned script does not",
+				`step "` + tc.step + `"`,
+			}, tc.what)
+		})
+	}
+
+	// The pin's two other refusals of a step's script (issue #847's review findings): a step that is a strict
+	// prefix of its pinned script, its last fi dropped, which the pin used to read as no line of its own to
+	// refuse, and a line past the pin's end, which is no line the pinned script holds at any position.
+	for _, tc := range []struct {
+		name string
+		ref  string
+		step string
+		// block is the step's block, derived from the shipped one, ref.
+		block string
+		want  []string
+		what  string
+	}{
+		{
+			name:  "a record step that stops before its pinned script ends",
+			ref:   auditModelRecordBlock,
+			step:  auditModelRecordStep,
+			block: auditWithoutLastFi(t, auditModelRecordBlock),
+			want:  []string{"ends before its pinned script's line"},
+			what: "the record step whose script stops one line short of the shipped one, its last fi dropped, so " +
+				"its last refusal closes nowhere and a branch it was pinned to hold is gone: no line of the step " +
+				"differs from its pin, so only the pin's own end can refuse it",
+		},
+		{
+			name:  "a verify step that stops before its pinned script ends",
+			ref:   auditModelVerifyBlock,
+			step:  auditModelVerifyStep,
+			block: auditWithoutLastFi(t, auditModelVerifyBlock),
+			want:  []string{"ends before its pinned script's line"},
+			what: "the verify step whose script stops one line short of the shipped one, its last fi dropped, so " +
+				"the node_modules refusal it ends with closes nowhere: the step is a strict prefix of its pin",
+		},
+		{
+			name:  "a record step with a line past the end of its pinned script",
+			ref:   auditModelRecordBlock,
+			step:  auditModelRecordStep,
+			block: auditModelRecordBlock + "          echo hi\n",
+			want:  []string{"the pinned script ends before it", "holds a line its pinned script does not"},
+			what: "the record step with one line more than the shipped script, past its last: the pinned script " +
+				"holds no line at that position, so the extra line is no line the step's pin accepts",
+		},
+		{
+			name:  "a verify step with a line past the end of its pinned script",
+			ref:   auditModelVerifyBlock,
+			step:  auditModelVerifyStep,
+			block: auditModelVerifyBlock + "          echo hi\n",
+			want:  []string{"the pinned script ends before it", "holds a line its pinned script does not"},
+			what: "the verify step with one line more than the shipped script, past its last: the pinned script " +
+				"holds no line at that position, so the extra line is no line the step's pin accepts",
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, tc.ref, tc.block)
+			want := append(slices.Clone(tc.want), `step "`+tc.step+`"`)
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), want, tc.what)
+		})
+	}
+
+	// A differing line's refusal names the pinned line it wanted, never the whole pinned script (issue #847's
+	// review findings): a step that comments out set -euo pipefail is told the line the pin holds there, which
+	// is what the maintainer puts back, where the whole script's dump named nothing to change.
+	for _, tc := range []struct {
+		name string
+		ref  string
+		step string
+		what string
+	}{
+		{
+			name: "a record step whose set -euo pipefail line differs",
+			ref:  auditModelRecordBlock,
+			step: auditModelRecordStep,
+			what: "the record step that turns the shell's options on with a line of its own, in place of set -euo " +
+				"pipefail: the refusal names the pinned line at that position, set -euo pipefail, which is the line " +
+				"the maintainer puts back",
+		},
+		{
+			name: "a verify step whose set -euo pipefail line differs",
+			ref:  auditModelVerifyBlock,
+			step: auditModelVerifyStep,
+			what: "the verify step that turns the shell's options on with a line of its own, in place of set -euo " +
+				"pipefail: the refusal names the pinned line at that position, set -euo pipefail",
+		},
+	} {
+		t.Run(tc.name+" is refused by the line's own name", func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, tc.ref,
+				mutate(t, tc.ref, "          set -euo pipefail\n", "          set -euxo pipefail\n"))
+			got := check.AuditWorkflow([]byte(doc))
+			want := []string{"holds a line its pinned script does not", `want "set -euo pipefail"`, `step "` + tc.step + `"`}
+
+			auditRequireNewRefusalOf(t, accepted, got, want, tc.what)
+
+			for _, m := range auditFreshNewMessages(t, accepted, got, want, tc.what) {
+				if strings.Contains(m, "want exactly") {
+					t.Errorf("AuditWorkflow() = %q, a message naming the whole pinned script (\"want exactly\") rather than the line it wanted: a differing line's refusal names the pinned line at that position, which is what the maintainer puts back (issue #847's review findings)", m)
+				}
+			}
+		})
+	}
+
+	// The pin refuses these three lines of a step's script too, each of them a line the shipped script does
+	// not hold: a blank line, a comment line that spells a set +e out, and set -euo pipefail with a trailing
+	// space. No deny list reads any of them - a comment is no command, and the trailing space leaves the same
+	// command - so the pin is what refuses them, as it refuses any line the shipped script does not hold.
+	for _, tc := range []struct {
+		name string
+		// line replaces set -euo pipefail in the step's script.
+		line string
+		what string
+	}{
+		{
+			name: "a blank line",
+			line: "          set -euo pipefail\n\n",
+			what: "the step with a blank line of its own in its script, which no rule reads at all and the pin " +
+				"refuses because the step's script is the shipped one exactly",
+		},
+		{
+			name: "a comment line that spells set +e out",
+			line: "          set -euo pipefail\n          # set +e\n",
+			what: "the step with a comment line that spells set +e out, which the deny list must not read - a " +
+				"comment is no command - and the pin refuses all the same, so a commented-out line is no line that " +
+				"settles anything",
+		},
+		{
+			name: "set -euo pipefail with a trailing space",
+			line: "          set -euo pipefail \n",
+			what: "the step whose set -euo pipefail line holds a trailing space, which the shell reads as the same " +
+				"command and the pin refuses because the step's script is the shipped one exactly",
+		},
+	} {
+		for _, step := range []struct {
+			name string
+			ref  string
+			step string
+		}{
+			{name: "record", ref: auditModelRecordBlock, step: auditModelRecordStep},
+			{name: "verify", ref: auditModelVerifyBlock, step: auditModelVerifyStep},
+		} {
+			t.Run("a "+step.name+" step with "+tc.name+" is refused", func(t *testing.T) {
+				t.Parallel()
+
+				doc := mutate(t, acceptedWorkflow, step.ref,
+					mutate(t, step.ref, "          set -euo pipefail\n", tc.line))
+
+				auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{
+					"holds a line its pinned script does not",
+					`step "` + step.step + `"`,
+				}, tc.what)
+			})
+		}
+	}
 
 	// The two branches of the steps' deny lists no case named (issue #847, item 3): a libnode bound by
 	// something other than an assignment, which is libNodeBound, and a shell option turned off by shopt's -u
@@ -6241,7 +6513,10 @@ func TestNotPrefixTakesRunes(t *testing.T) {
 
 // TestShellOptionOffNamesTheCommands pins issue #847's item 5: the refusal of a turned-off shell option
 // matches the command a step runs, never the words of a message it echoes, so a line that says what the
-// step must not do is no line that turns set -e or pipefail off.
+// step must not do is no line that turns set -e or pipefail off. The command it matches sits after any of
+// the words a shell reads a command after - if, elif, while, until, time and its -p flag, command, builtin,
+// eval, exec and env - after a case arm's ), after a backslash that escapes nothing, and inside a trap's
+// quoted string, which is a command the shell runs (issue #847's review findings).
 func TestShellOptionOffNamesTheCommands(t *testing.T) {
 	t.Parallel()
 
@@ -6253,19 +6528,115 @@ func TestShellOptionOffNamesTheCommands(t *testing.T) {
 		{name: "set +e", line: `set +e`, want: true},
 		{name: "set +e after another command", line: `x; set +e`, want: true},
 		{name: "set +e inside a then branch", line: `if true; then set +e; fi`, want: true},
+		{name: "set +e after if", line: `if set +e`, want: true},
+		{name: "set +e after elif", line: `elif set +e`, want: true},
+		{name: "set +e after while", line: `while set +e`, want: true},
+		{name: "set +e after until", line: `until set +e`, want: true},
+		{name: "set +e after time", line: `time set +e`, want: true},
+		{name: "set +e after time -p", line: `time -p set +e`, want: true},
+		{name: "set +e after command", line: `command set +e`, want: true},
+		{name: "set +e after builtin", line: `builtin set +e`, want: true},
+		{name: "set +e after eval", line: `eval set +e`, want: true},
+		{name: "set +e after exec", line: `exec set +e`, want: true},
+		{name: "set +e after env", line: `env set +e`, want: true},
+		{name: "set +e inside a command substitution", line: `$(set +e)`, want: true},
+		{name: "set +e inside backticks", line: "`set +e`", want: true},
+		{name: "set +e in a case arm", line: `case x in x) set +e;; esac`, want: true},
+		{name: "set +e after a backslash", line: `\set +e`, want: true},
+		{name: "set +e in a trap", line: `trap 'set +e' ERR`, want: true},
 		{name: "shopt -u -o pipefail", line: `shopt -u -o pipefail`, want: true},
 		{name: "shopt -o -u pipefail", line: `shopt -o -u pipefail`, want: true},
+		{name: "shopt -u pipefail after command", line: `command shopt -u pipefail`, want: true},
 		{name: "set +e in an echoed message", line: `echo "do not use set +e here" >&2`, want: false},
 		{name: "set +e quoted in an echoed message", line: `echo "set +e"`, want: false},
 		{name: "set +o pipefail in an echoed message", line: `echo "never run set +o pipefail" >&2`, want: false},
 		{name: "set +e in a printf argument", line: `printf '%s\n' 'set +e'`, want: false},
 		{name: "set +e in a printf format", line: `printf 'never run set +e\n'`, want: false},
+		{name: "shopt -u pipefail in an echoed message", line: `echo "never run shopt -u pipefail"`, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			if got := check.ShellOptionOff(tc.line); got != tc.want {
 				t.Errorf("ShellOptionOff(%q) = %t, want %t: the refusal names a shell option a command of the step turns off, never the words of a message the step echoes (issue #847, item 5)", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLineAtQuotesTheMatchsLine pins issue #847's review findings: lineAt returns the line the match is about,
+// trimmed - the line a refusal quotes - and a match that starts on the newline before its line, as a
+// pattern's (?:^|[^A-Za-z0-9_]) can, quotes the line after that newline rather than the blank text between
+// the two.
+func TestLineAtQuotesTheMatchsLine(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		text string
+		at   int
+		want string
+	}{
+		{
+			name: "a match at a line's start",
+			text: "first\nsecond\nthird",
+			at:   len("first\n"),
+			want: "second",
+		},
+		{
+			name: "a match on the newline before a line",
+			text: "first\nsecond\nthird",
+			at:   len("first"),
+			want: "second",
+		},
+		{
+			name: "a match in the middle of a line",
+			text: "first\nsecond\nthird",
+			at:   len("first\nsec"),
+			want: "second",
+		},
+		{
+			name: "a match after the last newline",
+			text: "first\nsecond\nthird",
+			at:   len("first\nsecond\nthi"),
+			want: "third",
+		},
+		{
+			name: "a match at the end of the text",
+			text: "first\nsecond",
+			at:   len("first\nsecond"),
+			want: "second",
+		},
+		{
+			name: "a blank line",
+			text: "first\n\nthird",
+			at:   len("first"),
+			want: "",
+		},
+		{
+			name: "a line of spaces only",
+			text: "first\n   \nthird",
+			at:   len("first\n "),
+			want: "",
+		},
+		{
+			name: "a line whose ends are spaces",
+			text: "first\n  second  \nthird",
+			at:   len("first\n  sec"),
+			want: "second",
+		},
+		{
+			name: "a text of one line",
+			text: "only",
+			at:   0,
+			want: "only",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := check.LineAt(tc.text, tc.at); got != tc.want {
+				t.Errorf("LineAt(%q, %d) = %q, want %q: the refusal quotes the line the match is about, trimmed, and a match on the newline before a line quotes the line after it (issue #847's review findings)", tc.text, tc.at, got, tc.want)
 			}
 		})
 	}

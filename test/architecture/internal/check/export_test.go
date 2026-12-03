@@ -37,6 +37,13 @@ func ShellOptionOff(line string) bool {
 	return shellOptionOff.re.MatchString(line)
 }
 
+// LineAt is lineAt, for the test that holds a refusal's quote to the line the
+// match is about rather than to the newline before it (issue #847's review
+// findings).
+func LineAt(text string, at int) string {
+	return lineAt(text, at)
+}
+
 // stringMatcher is the methods guardedRegexp guards, which regexp.Regexp has
 // too.
 type stringMatcher interface {
