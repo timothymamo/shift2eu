@@ -1,0 +1,42 @@
+{
+  "DomainStatusList": [
+    {
+      "DomainName": "shop-cold-logs",
+      "ARN": "arn:aws:es:eu-central-1:123456789012:domain/shop-cold-logs",
+      "EngineVersion": "OpenSearch_2.11",
+      "ClusterConfig": {
+        "InstanceType": "r6g.large.search",
+        "InstanceCount": 1,
+        "ZoneAwarenessEnabled": false,
+        "MultiAZWithStandbyEnabled": false
+      },
+      "EBSOptions": {
+        "EBSEnabled": false,
+        "VolumeSize": 100
+      },
+      "EncryptionAtRestOptions": {
+        "Enabled": true
+      },
+      "Deleted": false
+    },
+    {
+      "DomainName": "shop-old-search",
+      "ARN": "arn:aws:es:eu-central-1:123456789012:domain/shop-old-search",
+      "EngineVersion": "OpenSearch_2.11",
+      "ClusterConfig": {
+        "InstanceType": "r6g.large.search",
+        "InstanceCount": 1,
+        "ZoneAwarenessEnabled": false,
+        "MultiAZWithStandbyEnabled": false
+      },
+      "EBSOptions": {
+        "EBSEnabled": true,
+        "VolumeSize": 50
+      },
+      "EncryptionAtRestOptions": {
+        "Enabled": true
+      },
+      "Deleted": true
+    }
+  ]
+}

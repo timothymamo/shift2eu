@@ -1,0 +1,10 @@
+{
+  "Regions": [
+    {
+      "RegionName": "eu-central-1"
+    },
+    {
+      "RegionName": "eu-west-1"
+    }
+  ]
+}

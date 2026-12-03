@@ -1,0 +1,10 @@
+{
+  "Listeners": [
+    {
+      "ListenerArn": "arn:aws:elasticloadbalancing:eu-central-1:123456789012:listener/app/shop-alb/0123456789abcdef/0123456789abcdef",
+      "LoadBalancerArn": "arn:aws:elasticloadbalancing:eu-central-1:123456789012:loadbalancer/app/shop-alb/0123456789abcdef",
+      "Protocol": "HTTP",
+      "Port": 80
+    }
+  ]
+}

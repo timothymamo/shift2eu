@@ -19,6 +19,11 @@ import (
 // directly too (run: .github/scripts/release-please-dry-run.sh), and it was
 // committed as 100644 (issue #142).
 //
+// The inventory scripts under docs/guide/inventory/ are run directly too: a
+// visitor downloads one and runs it, and the release archive ships it, so a
+// 100644 commit would ship a file that fails with Permission denied (PRD #828,
+// N11).
+//
 // The mode is read from the index with git ls-files -s, so the test does not
 // depend on what the checkout's file system keeps.
 func TestScriptsRunDirectlyAreExecutable(t *testing.T) {
@@ -26,7 +31,7 @@ func TestScriptsRunDirectlyAreExecutable(t *testing.T) {
 
 	// dirs are the directories, slash-separated relative to the repository
 	// root, whose scripts something runs directly.
-	dirs := []string{"dev", ".github/scripts"}
+	dirs := []string{"dev", ".github/scripts", "docs/guide/inventory"}
 
 	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {

@@ -1,0 +1,10 @@
+{
+  "Listeners": [
+    {
+      "ListenerArn": "arn:aws:elasticloadbalancing:eu-central-1:123456789012:listener/app/k8s-shop-ingress/0123456789abcdef/0123456789abcdef",
+      "LoadBalancerArn": "arn:aws:elasticloadbalancing:eu-central-1:123456789012:loadbalancer/app/k8s-shop-ingress/0123456789abcdef",
+      "Protocol": "HTTPS",
+      "Port": 443
+    }
+  ]
+}

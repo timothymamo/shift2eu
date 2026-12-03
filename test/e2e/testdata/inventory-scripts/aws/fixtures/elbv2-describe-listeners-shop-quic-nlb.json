@@ -1,0 +1,10 @@
+{
+  "Listeners": [
+    {
+      "ListenerArn": "arn:aws:elasticloadbalancing:eu-central-1:123456789012:listener/net/shop-quic-nlb/0123456789abcdef/0123456789abcdef",
+      "LoadBalancerArn": "arn:aws:elasticloadbalancing:eu-central-1:123456789012:loadbalancer/net/shop-quic-nlb/0123456789abcdef",
+      "Protocol": "TCP_QUIC",
+      "Port": 443
+    }
+  ]
+}

@@ -524,6 +524,13 @@ site-programs: ## Build ci/sitedeploy and ci/sitecheck into bin/ as the release 
 	CGO_ENABLED=0 go build -trimpath -o bin/sitedeploy ./ci/sitedeploy
 	CGO_ENABLED=0 go build -trimpath -o bin/sitecheck ./ci/sitecheck
 
+# The per-source inventory scripts (PRD #828, ADR 0056): ci/inventoryscripts generates
+# docs/guide/inventory/shift2eu-inventory-<source>.sh from the bash blocks of docs/guide/inventory.md and the
+# source's jq program, embedded. The scripts are committed; a test fails when one is not what this writes.
+.PHONY: inventory-scripts
+inventory-scripts: ## Regenerate docs/guide/inventory/shift2eu-inventory-<source>.sh from the inventory guide (PRD #828)
+	go run ./ci/inventoryscripts
+
 .PHONY: image
 image: ## Build the local container image shift2eu:<version>, shift2eu:dev and shift2eu:latest from git, as make build (docker or nerdctl; PLATFORMS=linux/amd64,linux/arm64 for both; tags are local, nothing is pushed)
 	$(DOCKER) build \

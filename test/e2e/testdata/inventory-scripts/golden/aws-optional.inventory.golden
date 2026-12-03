@@ -1,0 +1,694 @@
+{
+  "schemaVersion": 2,
+  "source": "aws",
+  "resources": [
+    {
+      "id": "E0123456789ABC",
+      "rawType": "AWS::CloudFront::Distribution",
+      "category": "unclassified"
+    },
+    {
+      "id": "blog.example.com.",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "network.dns"
+    },
+    {
+      "id": "example.com.",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "network.dns",
+      "capabilities": [
+        "dnssec"
+      ]
+    },
+    {
+      "id": "fs-shop-onezone",
+      "rawType": "AWS::EFS::FileSystem",
+      "category": "storage.file",
+      "region": "eu-central-1",
+      "size": {
+        "storageGiB": 1
+      }
+    },
+    {
+      "id": "fs-shop-regional",
+      "rawType": "AWS::EFS::FileSystem",
+      "category": "storage.file",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "zone-high-availability"
+      ],
+      "size": {
+        "storageGiB": 5
+      }
+    },
+    {
+      "id": "i-0123456789abcdef0",
+      "rawType": "AWS::EC2::Instance",
+      "category": "compute.vm",
+      "region": "eu-central-1",
+      "capabilities": [
+        "ipv6",
+        "snapshots"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 8
+      }
+    },
+    {
+      "id": "i-0123456789abcdef1",
+      "rawType": "AWS::EC2::Instance",
+      "category": "compute.vm",
+      "region": "eu-central-1",
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 8
+      }
+    },
+    {
+      "id": "i-0123456789abcdef6",
+      "rawType": "AWS::EC2::Instance",
+      "category": "compute.baremetal",
+      "region": "eu-central-1",
+      "size": {
+        "vcpus": 96,
+        "memoryGiB": 384
+      }
+    },
+    {
+      "id": "i-0123456789abcdef7",
+      "rawType": "AWS::EC2::Instance",
+      "category": "compute.baremetal",
+      "region": "eu-central-1",
+      "size": {
+        "vcpus": 96,
+        "memoryGiB": 192
+      }
+    },
+    {
+      "id": "internal.example.com.",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "unclassified"
+    },
+    {
+      "id": "rslvr-in-0123456789abcdef0",
+      "rawType": "AWS::Route53Resolver::ResolverEndpoint",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-alb",
+      "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "category": "network.loadbalancer",
+      "region": "eu-central-1",
+      "capabilities": [
+        "ipv6",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-alerts",
+      "rawType": "AWS::SNS::Topic",
+      "category": "messaging.topic",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "shop-analytics-redis",
+      "rawType": "AWS::ElastiCache::CacheCluster",
+      "category": "cache.redis",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest"
+      ],
+      "size": {
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-api",
+      "rawType": "AWS::AppRunner::Service",
+      "category": "serverless.container",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-api-health",
+      "rawType": "AWS::Route53::HealthCheck",
+      "category": "unclassified"
+    },
+    {
+      "id": "shop-api.example.com.",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "network.dns",
+      "capabilities": [
+        "dns-routing"
+      ]
+    },
+    {
+      "id": "shop-archive",
+      "rawType": "AWS::OpenSearchServerless::Collection",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots"
+      ]
+    },
+    {
+      "id": "shop-assets-example",
+      "rawType": "AWS::S3::Bucket",
+      "category": "storage.object",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "object-versioning"
+      ]
+    },
+    {
+      "id": "shop-aurora-1",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "point-in-time-restore"
+      ]
+    },
+    {
+      "id": "shop-aurora-2",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "point-in-time-restore"
+      ]
+    },
+    {
+      "id": "shop-cart-redis",
+      "rawType": "AWS::ElastiCache::ReplicationGroup",
+      "category": "cache.redis",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability"
+      ],
+      "size": {
+        "count": 2
+      }
+    },
+    {
+      "id": "shop-carts",
+      "rawType": "AWS::DynamoDB::Table",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-classic",
+      "rawType": "AWS::ElasticLoadBalancing::LoadBalancer",
+      "category": "network.loadbalancer",
+      "region": "eu-central-1",
+      "capabilities": [
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-cold-logs",
+      "rawType": "AWS::OpenSearchService::Domain",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 16,
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-db",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "point-in-time-restore",
+        "read-replicas",
+        "zone-high-availability"
+      ],
+      "size": {
+        "storageGiB": 50
+      }
+    },
+    {
+      "id": "shop-db-cluster-writer",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "point-in-time-restore",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-db-replica",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest"
+      ],
+      "size": {
+        "storageGiB": 50,
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-docs",
+      "rawType": "AWS::DocDB::DBCluster",
+      "category": "database.mongodb",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "point-in-time-restore",
+        "read-replicas",
+        "zone-high-availability"
+      ],
+      "size": {
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-docs-dev",
+      "rawType": "AWS::DocDB::DBCluster",
+      "category": "database.mongodb",
+      "region": "eu-central-1",
+      "capabilities": [
+        "node-high-availability",
+        "read-replicas"
+      ],
+      "size": {
+        "count": 2
+      }
+    },
+    {
+      "id": "shop-edge-memcached",
+      "rawType": "AWS::ElastiCache::ServerlessCache",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-edge-valkey",
+      "rawType": "AWS::ElastiCache::ServerlessCache",
+      "category": "cache.redis",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "sharding",
+        "snapshots",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-eks",
+      "rawType": "AWS::EKS::Cluster",
+      "category": "kubernetes.managed",
+      "region": "eu-central-1",
+      "capabilities": [
+        "autoscaling",
+        "node-high-availability"
+      ],
+      "size": {
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-events",
+      "rawType": "AWS::SNS::Topic",
+      "category": "messaging.topic",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-events-connect",
+      "rawType": "AWS::KafkaConnect::Connector",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-events-kafka",
+      "rawType": "AWS::MSK::Cluster",
+      "category": "messaging.kafka",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 8,
+        "storageGiB": 100,
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-events-kafka-serverless",
+      "rawType": "AWS::MSK::ServerlessCluster",
+      "category": "messaging.kafka",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-images",
+      "rawType": "AWS::ECR::Repository",
+      "category": "registry.container",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "shop-inspection-gwlb",
+      "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-legacy-mysql",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.mysql",
+      "region": "eu-central-1",
+      "capabilities": [
+        "point-in-time-restore"
+      ],
+      "size": {
+        "storageGiB": 20,
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-legacy-search",
+      "rawType": "AWS::OpenSearchService::Domain",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-logs",
+      "rawType": "AWS::OpenSearchService::Domain",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "snapshots"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 16,
+        "storageGiB": 50,
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-logs-example",
+      "rawType": "AWS::S3::Bucket",
+      "category": "storage.object",
+      "region": "eu-west-1",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "shop-metrics",
+      "rawType": "AWS::OpenSearchService::Domain",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "storageGiB": 100,
+        "count": 2
+      }
+    },
+    {
+      "id": "shop-mirror",
+      "rawType": "AWS::OpenSearchService::Domain",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 16,
+        "storageGiB": 50,
+        "count": 2
+      }
+    },
+    {
+      "id": "shop-nlb",
+      "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "category": "network.loadbalancer",
+      "region": "eu-central-1",
+      "capabilities": [
+        "udp",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-orders (AWS::Lambda::Function, eu-central-1)",
+      "rawType": "AWS::Lambda::Function",
+      "category": "serverless.function",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-orders (AWS::SQS::Queue, eu-central-1)",
+      "rawType": "AWS::SQS::Queue",
+      "category": "messaging.queue",
+      "region": "eu-central-1",
+      "capabilities": [
+        "dead-letter-queue",
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "shop-orders-dlq",
+      "rawType": "AWS::SQS::Queue",
+      "category": "messaging.queue",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-orders-redis",
+      "rawType": "AWS::ElastiCache::ReplicationGroup",
+      "category": "cache.redis",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "sharding",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "count": 4
+      }
+    },
+    {
+      "id": "shop-preview-redis",
+      "rawType": "AWS::ElastiCache::CacheCluster",
+      "category": "cache.redis",
+      "region": "eu-central-1",
+      "size": {
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-public-gallery",
+      "rawType": "AWS::ECR::PublicRepository",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-quic-nlb",
+      "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "category": "network.loadbalancer",
+      "region": "eu-central-1",
+      "capabilities": [
+        "udp"
+      ]
+    },
+    {
+      "id": "shop-reports-mariadb",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-reports-memcached",
+      "rawType": "AWS::ElastiCache::CacheCluster",
+      "category": "unclassified",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-search",
+      "rawType": "AWS::OpenSearchService::Domain",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 16,
+        "storageGiB": 100,
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-search-redis",
+      "rawType": "AWS::ElastiCache::ReplicationGroup",
+      "category": "cache.redis",
+      "region": "eu-central-1",
+      "capabilities": [
+        "sharding"
+      ],
+      "size": {
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-sessions-valkey",
+      "rawType": "AWS::ElastiCache::ReplicationGroup",
+      "category": "cache.redis",
+      "region": "eu-central-1",
+      "capabilities": [
+        "sharding"
+      ],
+      "size": {
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-streams-kafka",
+      "rawType": "AWS::MSK::Cluster",
+      "category": "messaging.kafka",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-tcp-nlb",
+      "rawType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "category": "network.loadbalancer",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-thumbnailer",
+      "rawType": "AWS::Lambda::Function",
+      "category": "serverless.function",
+      "region": "eu-central-1"
+    },
+    {
+      "id": "shop-thumbnails",
+      "rawType": "AWS::OpenSearchServerless::Collection",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots"
+      ]
+    },
+    {
+      "id": "shop-vectors",
+      "rawType": "AWS::OpenSearchServerless::Collection",
+      "category": "search.opensearch",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "snapshots",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-web-asg",
+      "rawType": "AWS::AutoScaling::AutoScalingGroup",
+      "category": "compute.vm",
+      "region": "eu-central-1",
+      "capabilities": [
+        "autoscaling",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop.example.com. (Z0000000000000000PRIV)",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "unclassified"
+    },
+    {
+      "id": "shop.example.com. (Z0123456789ABCDEFGHIJ)",
+      "rawType": "AWS::Route53::HostedZone",
+      "category": "network.dns"
+    },
+    {
+      "id": "vol-0123456789abcdef0",
+      "rawType": "AWS::EC2::Volume",
+      "category": "storage.block",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots"
+      ],
+      "size": {
+        "storageGiB": 100
+      }
+    },
+    {
+      "id": "vol-0123456789abcdef1",
+      "rawType": "AWS::EC2::Volume",
+      "category": "storage.block",
+      "region": "eu-central-1",
+      "size": {
+        "storageGiB": 100
+      }
+    },
+    {
+      "id": "vol-0123456789abcdef6",
+      "rawType": "AWS::EC2::Volume",
+      "category": "storage.block",
+      "region": "eu-central-1",
+      "capabilities": [
+        "encryption-at-rest"
+      ],
+      "size": {
+        "storageGiB": 100
+      }
+    }
+  ]
+}

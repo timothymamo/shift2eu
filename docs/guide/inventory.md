@@ -272,6 +272,7 @@ only the calls this page makes:
         "ec2:DescribeInstanceTypes",
         "ec2:DescribeVolumes",
         "ec2:DescribeSnapshots",
+        "ec2:DescribeRegions",
         "autoscaling:DescribeAutoScalingGroups",
         "s3:ListAllMyBuckets",
         "s3:GetBucketVersioning",
@@ -307,6 +308,9 @@ only the calls this page makes:
   ]
 }
 ```
+
+`ec2:DescribeRegions` lists the regions enabled in the account: the AWS inventory script's
+`--region all` uses it, and the commands below do not.
 
 The search and Kafka actions read only how a domain, collection or cluster is set up. The policy
 grants no data-plane action (no `es:ESHttp*`, `aoss:APIAccessAll` or `kafka-cluster:*`, which would

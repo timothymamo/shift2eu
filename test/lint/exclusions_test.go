@@ -31,6 +31,7 @@ var forbidigoTags = []string{
 	aiReviewerEnvTag,
 	aiReviewerOneProcessTag,
 	siteBuilderEnvTag,
+	inventoryScriptsEnvTag,
 	claudeCodePinEnvTag,
 	siteCheckEnvTag,
 	auditExecEnvTag,
@@ -106,6 +107,10 @@ const auditExecChdirMsg = "tests-no-process-state: a test changes no environment
 // siteBuilderEnvTag is the tag of the site builder's environment group (PRD
 // #297 milestone 2).
 const siteBuilderEnvTag = "site-builder-env"
+
+// inventoryScriptsEnvTag is the tag of the environment group of the inventory
+// scripts' generator and its guide library (PRD #828, ADR 0056).
+const inventoryScriptsEnvTag = "inventory-scripts-env"
 
 // claudeCodePinEnvTag is the tag of the Claude Code pin check's environment
 // group (issue #276).
@@ -258,6 +263,13 @@ func TestForbidigoExclusionsDropOneGroup(t *testing.T) {
 		// _test.go files included.
 		siteBuilderEnvTag: {
 			{"path-except": `^ci/sitebuild/`, "text": groupText(siteBuilderEnvTag)},
+		},
+		// The inventory scripts' generator and its guide library (PRD #828):
+		// one rule for every path outside ci/inventoryscripts/ and
+		// ci/internal/inventoryguide/, so the group holds there and nowhere
+		// else, _test.go files included.
+		inventoryScriptsEnvTag: {
+			{"path-except": `^ci/(?:inventoryscripts|internal/inventoryguide)/`, "text": groupText(inventoryScriptsEnvTag)},
 		},
 		// The Claude Code pin check (issue #276): one rule for every path
 		// outside ci/claudecodepin/, so the group holds there and nowhere else,
