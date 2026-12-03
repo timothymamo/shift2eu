@@ -2339,6 +2339,72 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
 		},
 		{
+			// Inside the arithmetic's $( ... ), an if starts its case statement: the case is no command's first word,
+			// where the substitution's case words are read, so the a) is no pattern's close to the scan: it closes
+			// the substitution, the ) after the fi closes the arithmetic as no )), and the << true then reads as a
+			// heredoc whose body holds the loop opener and its curl, up to the true line, so the loop is never seen
+			// and the curl counts once, 200 s of the step's 300 (issue #846). With x set, bash 5.3.9 reads the line
+			// as arithmetic and runs the loop twice: 400 s of that step, and the row wants those 400 s.
+			name:        "case after an if inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "(( n = $(if case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for the case an elif holds (issue #846).
+			name:        "case after an elif inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "(( n = $(if true; then echo 1; elif case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for the case a while's condition holds (issue #846), which bash 5.3.9 reads as arithmetic
+			// with x set. The loop the scan reads on the raw line writes its case's "false;;" before its "; do",
+			// which that reading cannot pair, so it reports the opener as one it would count one pass of: a report
+			// of its own, over and above the curl the loop of the row's script holds twice.
+			name:        "case after a while inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "(( n = $(while case $x in a) false;; esac; do echo 2; break; done; echo 2) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for the case an until's condition holds (issue #846), which bash 5.3.9 reads as arithmetic
+			// with x set, with the report the raw line's loop reading makes of that opener, as the row above notes.
+			name:        "case after an until inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "(( n = $(until case $x in a) true;; esac; do echo 2; break; done; echo 2) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A case statement written after a case pattern's ")" starts no command either: the scan reads the
+			// inner case as none, so the b) that closes its pattern closes the substitution, and the << true after
+			// the outer esac opens a false heredoc that swallows the loop opener and its curl (issue #846). With x
+			// and y set, bash 5.3.9 reads the line as arithmetic and runs the loop twice: 400 s of the step's 300.
+			name:        "case after a case pattern inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "(( n = $(case $x in a) case $y in b) echo 3;; esac;; c) echo 4;; esac) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A case statement after a substitution's ")" inside such a $( ... ) starts no command by that rule
+			// either, so the a) of its pattern closes the outer substitution, the arithmetic ends in a ) that is
+			// no )), and the << true reads as a false heredoc over the loop opener and its curl (issue #846,
+			// pre-existing). Bash reads no case statement after that ")" here either, so the row pins the scan's
+			// reading of the case, and not a script a shell runs: read as one, its pattern's ) closes nothing of the
+			// substitution, the << true stays the arithmetic's shift, and the loop's two passes are 400 s of the
+			// step's 300, which the row wants.
+			name:        "case after a substitution inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "(( n = $($(x) case $x in a) echo 1;; esac) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
 			// An arithmetic the script never closes carries over every line after it, where a << would read as a
 			// shift and the rest of the script as arithmetic the scan cannot read: the script's end is reported
 			// rather than the lines there passed over (issue #835). A scan that carries no arithmetic past the line
