@@ -1,17 +1,23 @@
 # 0049. Write the PDF report with a standard-library writer, the core fonts and visible escapes
 
-- Status: Accepted. Records PRD #584 milestone 1. The answers to compression and tagged PDF (below) are
-  interim, for milestones 1 and 2; milestone 3 amends this ADR with the final decisions.
+- Status: Accepted. Records PRD #584 milestone 1. The answers to compression and tagged PDF (below) were
+  interim, for milestones 1 and 2; *amended 2026-12-03 (PRD #584 milestone 3)*, they are final: no
+  compression, and no tagged PDF, filed as issue #831 (*Final answers*, below).
   *Amended 2026-11-28 (PRD #584 milestone 1b):* the content streams gain colour and path operators for
   the PDF's styling and the contact banner (*Drawing: the operator set*, below).
   *Amended 2026-11-29 (PRD #584 milestone 1b, maintainer's review):* the comparison PDF is laid out
   section by section per target, the contact banner follows *Resource details*, and *How this report is
   worked out* starts a new page (*The file*, *Layout*, below).
+  *Amended 2026-12-03 (PRD #584 milestone 3, the maintainer's polish round):* the boxes group their
+  resources by issue, *Resource details* starts a new page and lists only the partial and none
+  resources, each comparison target starts a new page, blocks and boxes that fit a page are not split,
+  and the contact banner stands at the foot of the page after each Cost estimate, each Resource details
+  and About this report, superseding the PRD's decision 17 (*Layout*, below).
 - Date: 2026-11-26
 
 ## Context
 
-PRD #584 ([prds/584-pdf-report.md](../../prds/584-pdf-report.md)) gives the assessment a document people
+PRD #584 ([prds/done/584-pdf-report.md](../../prds/done/584-pdf-report.md)) gives the assessment a document people
 can keep, attach to a ticket or hand to a manager or an auditor. Today there are three reporters:
 Markdown, for people but shown as source text in most tools; the versioned JSON report
 ([ADR 0018](0018-version-the-json-report-format-for-the-cli-and-the-api.md)), for scripts; and the
@@ -83,12 +89,14 @@ The file it writes:
   blockers on every target), though the Markdown and JSON comparisons keep theirs. *Amended 2026-11-29
   (PRD #584 milestone 1b, maintainer's review, decisions 12 to 17):* before, a comparison opened with a
   *Comparison* section of combined tables, the summary had a total tile, and the banner stood after Cost
-  estimate (in a comparison, after the *Comparison* section).
+  estimate (in a comparison, after the *Comparison* section). *Amended 2026-12-03 (PRD #584 milestone
+  3):* the banner now follows each Cost estimate, each Resource details and About this report, at the
+  foot of its page, and each comparison target starts a new page (*Layout after the polish round*).
 - **Tables** that repeat their header row on a new page, keep a row on one page unless it is taller than
   a page (then split at a line), and never end a page with a section heading.
 - **Cross-reference entries of exactly 20 bytes**, each ending in a space and a line feed, the one
   two-byte end of line ISO 32000-1 (7.5.4) allows within the file's byte set.
-- **Uncompressed content streams** (interim, below).
+- **Uncompressed content streams** (final since milestone 3, below).
 
 The exact operator set and the layout's margins and spacing are the writer's; its tests pin the operator
 table it uses, and no graphics state dictionary, XObject or inline image is in it.
@@ -250,16 +258,50 @@ crashing. A unit test pins that a layout that would write a negative number retu
   Firefox's built-in viewers, macOS Preview and Adobe Acrobat Reader. A pinned `qpdf --check` in CI is
   a follow-up, filed only if the maintainer wants it.
 
-### Interim answers (milestone 3 decides)
+### Final answers (milestone 3)
 
-- **Compression: none in milestones 1 and 2.** `compress/zlib` would make a large report several times
-  smaller, but the file would no longer be ASCII, the goldens would depend on the Go release's deflate
-  output, and the module would link `compress/flate`. Milestone 3 measures the PDF of a large inventory
-  and decides; if it compresses, the printable-ASCII rule becomes "every byte outside a compressed
-  stream is printable ASCII".
-- **Tagged PDF: none in milestones 1 and 2.** A structure tree (PDF/UA) is substantial work for a
+*Amended 2026-12-03 (PRD #584 milestone 3):* milestones 1 and 2 held interim answers to compression and
+tagged PDF; the maintainer decided both finally in milestone 3.
+
+- **Compression: none, final (decided by the maintainer).** Measured on 2026-12-03 with the milestone-3
+  layout: a 500-resource inventory (the AWS example's resources repeated) against Scaleway gives a PDF of
+  1,608,785 bytes uncompressed and about 80 KB through `gzip -9` (a stand-in for FlateDecode streams,
+  which would compress about as well); the largest golden, `report-long`, is 59,566 bytes (7,166
+  gzipped). `compress/zlib` would make a large report some twenty times smaller, but:
+  - the file would no longer be printable ASCII, so the goldens would no longer diff as text and the
+    printable-ASCII invariant would weaken to "every byte outside a compressed stream";
+  - the bytes would depend on the Go release's deflate output, so a toolchain bump could churn every
+    golden and the reproducibility argument would rest on the toolchain;
+  - the module would link `compress/flate`, which it does not today.
+
+  A report of several hundred resources stays a download of a megabyte or two, made and saved locally,
+  which no budget limits; the costs above outweigh that.
+- **Tagged PDF: not done; filed as issue #831.** A structure tree (PDF/UA) is substantial work for a
   standard-library writer. The page's HTML report stays the accessible view, under PRD #297's
-  accessibility criteria. Milestone 3 weighs tagging, or files it.
+  accessibility criteria.
+
+### Layout after the polish round (milestone 3)
+
+*Amended 2026-12-03 (PRD #584 milestone 3, the maintainer's feedback and decisions D1 to D4):* all
+PDF-only; the Markdown, JSON and HTML reports are unchanged.
+
+- The blockers box, the required-changes box and a workload card's blockers group their resources by
+  issue: a heading line per issue ("not classified:", "no offering:", "not offered:", ...) in a fixed
+  order, then one bullet per resource in ID order.
+- *Resource details* starts a new page and lists only the resources of a partial or a none fit, after
+  the line "N direct resources are not listed: they move as they are".
+- In a comparison, each target after the first starts a new page.
+- The contact banner follows each Cost estimate, each Resource details (per target) and About this
+  report, at the foot of the page its section ends on, never split and with no page break forced before
+  it; when the rest of the page is too short, it stands at the foot of the next page, and the next
+  section starts on the page after (D1). This supersedes the PRD's decision 17, which placed it once per
+  PDF after Resource details.
+- A Resource details block or a box that fits a whole page but not the rest of the current one starts
+  on the next page; a longer one splits as before, a Resource details block with its ID band drawn again
+  at the top of each page it continues on (D4).
+
+None of this adds an operator, a font or an object type: the trust argument and the invariants are
+unchanged.
 
 ## Alternatives considered
 
@@ -297,8 +339,8 @@ crashing. A unit test pins that a layout that would write a negative number retu
 - Non-Latin text shows as escapes such as `Ж`, which a reader must decode; *How this report is
   worked out* explains them.
 - The PDF names the inventory's file name, which a user who passes the PDF on may want to rename first.
-- The PDF is not accessible to screen readers until milestone 3 decides on tagging; the page's HTML
-  report is the accessible view meanwhile.
+- The PDF is not accessible to screen readers: it is not tagged (issue #831, milestone 3's final
+  answer); the page's HTML report is the accessible view.
 - *Amended 2026-11-28 (PRD #584 milestone 1b):* the operator table the tests pin grows from eleven
   operators to the sixteen above, each a fixed operand shape; every new one draws paths or sets a
   DeviceRGB colour, and none reaches a resource, so the trust argument is unchanged. The goldens grow by
@@ -306,4 +348,5 @@ crashing. A unit test pins that a layout that would write a negative number retu
   `pdfreport` before milestone 2, so its size does not change in 1b.
 - Milestone 1 updates CLAUDE.md, `docs/architecture.md`, the CLI guide, depguard and its pin, and
   `test/architecture`. Milestone 2 amends ADRs 0018, 0035, 0036, 0040 and 0043, and ADR 0015 for the
-  commit stamp. Milestone 3 amends this ADR's interim answers.
+  commit stamp. Milestone 3 amends this ADR's interim answers (*Final answers*) and records its layout
+  changes.
