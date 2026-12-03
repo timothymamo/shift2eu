@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/timothymamo/shift2eu/test/internal/cloudreadonly"
 )
 
 // This file holds the guide-wide read-only check of the inventory guide (issue
@@ -220,44 +222,8 @@ var cloudCLIs = []cloudCLI{{
 	// only with the operations listed here, so `aws ec2 describe-instances` is a
 	// read and `aws ec2 create-tags` is not, and neither is a read of a secret
 	// (`secretsmanager get-secret-value`, `ecr get-login-password`).
-	reference: "https://awscli.amazonaws.com/v2/documentation/api/latest/reference/index.html",
-	readCommands: []string{
-		"autoscaling describe-auto-scaling-groups",
-		"configservice select-resource-config",
-		"ec2 describe-instance-types",
-		"ec2 describe-instances",
-		"ec2 describe-snapshots",
-		"ec2 describe-volumes",
-		"efs describe-file-systems",
-		"eks describe-cluster",
-		"eks describe-nodegroup",
-		"eks list-clusters",
-		"eks list-nodegroups",
-		"elb describe-load-balancers",
-		"elasticache describe-cache-clusters",
-		"elasticache describe-replication-groups",
-		"elasticache describe-serverless-caches",
-		"elbv2 describe-listeners",
-		"elbv2 describe-load-balancers",
-		"elbv2 describe-tags",
-		"elbv2 describe-target-groups",
-		"kafka list-clusters-v2",
-		"lambda list-functions",
-		"opensearch describe-domains",
-		"opensearch list-domain-names",
-		"opensearchserverless batch-get-collection",
-		"opensearchserverless list-collections",
-		"rds describe-db-instances",
-		"route53 get-dnssec",
-		"route53 list-hosted-zones",
-		"route53 list-resource-record-sets",
-		"s3api get-bucket-versioning",
-		"s3api list-buckets",
-		"sns get-topic-attributes",
-		"sns list-topics",
-		"sqs get-queue-attributes",
-		"sqs list-queues",
-	},
+	reference:    "https://awscli.amazonaws.com/v2/documentation/api/latest/reference/index.html",
+	readCommands: cloudreadonly.Commands("aws"),
 	// --endpoint-url sends the request to a host of the caller's choosing,
 	// --no-verify-ssl and --ca-bundle turn off the check that the answer comes from
 	// AWS, and --cli-input-json and --cli-input-yaml read the call's parameters from
@@ -313,20 +279,8 @@ var cloudCLIs = []cloudCLI{{
 	// the management endpoint, and no command that returns an account's keys or a
 	// vault's secret is a read (`storage account keys list`, `keyvault secret
 	// show`).
-	reference: "https://learn.microsoft.com/en-us/cli/azure/reference-index",
-	readCommands: []string{
-		"account show",
-		"graph query",
-		"network dns dnssec-config show",
-		azREST,
-		"servicebus namespace list",
-		"servicebus queue list",
-		"servicebus topic list",
-		"servicebus topic subscription list",
-		"storage account blob-service-properties show",
-		"storage account list",
-		"vm list-sizes",
-	},
+	reference:    "https://learn.microsoft.com/en-us/cli/azure/reference-index",
+	readCommands: cloudreadonly.Commands("az"),
 	// `az rest --resource` addresses Microsoft Graph with the visitor's
 	// management token, and --headers and --body carry a request of the caller's
 	// choosing: no read passes any of them. --body's short alias -b is refused
@@ -395,34 +349,8 @@ var cloudCLIs = []cloudCLI{{
 	name: "gcloud",
 	// The gcloud reference: every command the guide runs is a `list`, and
 	// `asset search-all-resources` is its Cloud Asset Inventory read.
-	reference: "https://cloud.google.com/sdk/gcloud/reference",
-	readCommands: []string{
-		"artifacts repositories list",
-		"asset search-all-resources",
-		"compute backend-services list",
-		"compute disks list",
-		"compute forwarding-rules list",
-		"compute instance-groups managed list",
-		"compute instances list",
-		"compute machine-types list",
-		"compute snapshots list",
-		"compute target-http-proxies list",
-		"compute target-https-proxies list",
-		"compute target-pools list",
-		"compute url-maps list",
-		"container clusters list",
-		"dns managed-zones list",
-		"dns record-sets list",
-		"filestore instances list",
-		"functions list",
-		"managed-kafka clusters list",
-		"memorystore instances list",
-		"pubsub subscriptions list",
-		"redis clusters list",
-		"redis instances list",
-		"sql instances list",
-		"storage buckets list",
-	},
+	reference:    "https://cloud.google.com/sdk/gcloud/reference",
+	readCommands: cloudreadonly.Commands("gcloud"),
 	// --impersonate-service-account makes the call as a service account the
 	// visitor may not own a read of, --flags-file reads the flags from a file the
 	// check does not read, --access-token-file takes the token from a file, and
@@ -945,6 +873,40 @@ func TestInventoryGuideCommandsAreReadOnly(t *testing.T) {
 		if found < floor.atLeast {
 			t.Errorf("%s holds %d reads, want at least %d: a program the guide ships names commands too, and a scan that stopped reading them would pass every check over an empty list",
 				floor.program, found, floor.atLeast)
+		}
+	}
+
+	// A floor per inventory script (PRD #828 decision 8): a script runs the
+	// guide's collect commands and the calls of the guide's *The script's own
+	// reads* table, so a scan that read it as no command at all must fail. The
+	// AWS script runs the guide's 28 collect calls and its three own reads today,
+	// and the floor is below that, so a command may move without failing here
+	// while a splitter that broke fails at once.
+	scriptFloors := []struct {
+		script  string
+		atLeast int
+	}{
+		{script: guideProgramsDirectory + "shift2eu-inventory-aws.sh", atLeast: 24},
+	}
+
+	for _, floor := range scriptFloors {
+		found := -1
+
+		for _, program := range programs {
+			if program.path == floor.script {
+				found = totalReads(program.scan.accepted)
+			}
+		}
+
+		if found < 0 {
+			t.Errorf("the guide ships no %s, want it read here: `make inventory-scripts` writes it, and test/site's read-only scan reads the scripts it ships as it reads their jq programs", floor.script)
+
+			continue
+		}
+
+		if found < floor.atLeast {
+			t.Errorf("%s holds %d reads, want at least %d: a script runs the guide's collect commands and the guide's script-only reads, and a scan that stopped reading them would pass every check over an empty list",
+				floor.script, found, floor.atLeast)
 		}
 	}
 }
@@ -2553,17 +2515,19 @@ func leadingWord(text string) string {
 	return fields[0]
 }
 
-// shippedProgram is one program in the guide's programs directory, with its field
-// scan and its path relative to the repository root.
+// shippedProgram is one program or script in the guide's programs directory,
+// with its field scan and its path relative to the repository root.
 type shippedProgram struct {
 	path string
 	scan fieldScan
 }
 
-// shippedPrograms returns the programs the guide ships, each scanned for cloud CLI
-// names. It fails the test for a file beside them that is no `.jq` program: a
-// script added there — a shell helper, for example — holds commands this check must
-// read, so it has to be read here on purpose rather than skipped.
+// shippedPrograms returns the programs and scripts the guide ships, each
+// scanned for cloud CLI names. The inventory scripts (PRD #828) run the guide's
+// own commands, so they are read here as the programs are; the scan refuses no
+// script whose commands are reads. It fails the test for any other file beside
+// them: a script added there holds commands this check must read, so it has to
+// be read here on purpose rather than skipped.
 func shippedPrograms(t *testing.T) []shippedProgram {
 	t.Helper()
 
@@ -2577,8 +2541,10 @@ func shippedPrograms(t *testing.T) []shippedProgram {
 	for _, match := range matches {
 		name := filepath.Base(match)
 
-		if filepath.Ext(name) != ".jq" {
-			t.Errorf("%s holds %s, which is no .jq program: a script beside the programs holds cloud CLI commands this check does not read, so extend shippedPrograms to read it", guideProgramsDirectory, name)
+		switch filepath.Ext(name) {
+		case ".jq", ".sh":
+		default:
+			t.Errorf("%s holds %s, which is neither a .jq program nor a .sh inventory script: a script beside the programs holds cloud CLI commands this check does not read, so extend shippedPrograms to read it", guideProgramsDirectory, name)
 
 			continue
 		}

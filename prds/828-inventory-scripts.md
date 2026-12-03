@@ -1,6 +1,7 @@
 # PRD #828: Inventory scripts per hyperscaler
 
-**Status:** Draft
+**Status:** In progress: milestone 1 done (generator, AWS script, its tests, ADR 0056), pending the two
+manual Mac checks (BSD `xargs -r`, macOS `/bin/bash` 3.2 run); milestone 2 (GCP and Azure scripts) next
 **Issue:** #828
 
 ## Problem
@@ -75,8 +76,8 @@ Common options:
   `# Optional`): today AWS's Route 53 routed-record-set count and AWS Config, and GCP's routed-record-set
   count. Without it the script skips them and names each one it skipped and the capability or rows that
   then go missing, as the guide does.
-- `--help`: usage, the options, the permissions section of the guide to read (by its URL at the
-  script's release tag), and the promise that every command only lists, describes, gets or queries.
+- `--help`: usage, the options, the permissions section of the guide to read (by its URL on `main`: a
+  committed script carries no version, ADR 0056), and the promise that every command only lists, describes, gets or queries.
 - An unknown option, a missing value or `--region` beside `--region all` stops the script with exit 2
   and a one-line message before any CLI call.
 
@@ -96,24 +97,33 @@ In order, each step printed on stderr in one line before it runs:
    its comment (or, without one, by the file it writes). AWS runs them once per region, each region in a
    directory of its own. A command that fails is reported on stderr with its name and the script goes on,
    as the guide's commands do ("The loops below go on when one call fails"); at the end the script lists
-   every failed step (decision 9).
+   every failed step (decision 9). Each step runs with `pipefail` and an ERR trap (ADR 0056), so a
+   failure at a pipeline's head, in a `{ ...; }` group or in any iteration of a loop fails the step; a
+   failure at the step's own level ends it, one inside a loop lets the loop go on. A step that succeeds
+   but writes to stderr is listed at the end as warned, with exit 0.
 4. **Build.** The guide's *Build the ... inventory* command, with `-f` pointing at the embedded program
-   (decision 2), into `<out>/<source>.inventory.json`.
+   (decision 2), into the temporary directory, then, once built, copied to a staged file in `--out`
+   (`mktemp "<out>/.<source>.inventory.json.XXXXXX"`, `0600`) and renamed into
+   `<out>/<source>.inventory.json` with `mv -f`, after a second check that the path is no link and no
+   directory; the EXIT trap removes a staged file left behind.
 5. **Clean up.** Delete the raw output unless `--keep-raw` (above).
 6. **Summary.** The inventory's path, its resource count and how many are `unclassified` (a `jq` read
    of the file just written), the failed steps if any, and the guide's two review reminders: review the
    file before sharing it, and add `workload` and `monthlyCost` by hand if wanted.
 
 Exit codes: 0 when every step ran and the inventory was built; 1 when the inventory was built but a step
-failed (decision 9); 2 usage; 3 a tool missing; 4 not signed in; 5 the build failed (the raw output
-is then kept, whatever `--keep-raw` says, and the message says where it is).
+failed (decision 9); 2 usage; 3 a tool missing; 4 the CLI's reads failed (the sign-in, or the regions
+read for `--region all`); 5 the build or the inventory's write failed, the temporary directory included
+(the raw output is then kept, whatever `--keep-raw` says, the message says where it is, and an earlier
+run's inventory is left as it was and named).
 
 Rules every script follows, each checked by milestone 1's tests or shellcheck:
 
-- `#!/usr/bin/env bash`, `set -eu`, and no bash 4 feature (no associative arrays, `mapfile`,
-  `readarray`, `${var,,}`, `${var^^}`, `|&`, `&>>`, `coproc`, negative array subscripts); `set -o
-  pipefail` only around the script's own code. The guide's commands run inside functions called in an
-  `if` (decision 3), which is what lets a failed command be reported without `set -e` ending the run.
+- `#!/usr/bin/env bash`, `set -eu`, `set -o pipefail`, `umask 077` (what it writes is the visitor's
+  alone: directories `0700`, files `0600`), and no bash 4 feature (no associative arrays, `mapfile`,
+  `readarray`, `${var,,}`, `${var^^}`, `|&`, `&>>`, `coproc`, negative array subscripts). The guide's
+  commands run inside functions, each run by `run_step` in a subshell with `pipefail` and an ERR trap
+  (decision 3, ADR 0056), which is what lets a failed command be reported without ending the run.
 - No `eval`, no `source` of anything, no `curl`, `wget`, `nc` or other network tool, no `sudo`. The only
   programs it runs are the CLI, `jq` and the POSIX utilities the guide's commands already use (`mkdir`,
   `rm` on the one fixed directory, `xargs`, `printf`, `mktemp`).
@@ -169,58 +179,80 @@ they lack:
 
 ## Acceptance criteria
 
-Script behaviour (each pinned by the fake-CLI test, `test/e2e`, decision 3):
+Script behaviour (each pinned by the fake-CLI test, `test/e2e`, decision 3). A ticked criterion is met
+for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to the same ones.
 
-- [ ] Given fake `aws`, `gcloud` or `az` and a real `jq` on `PATH`, when a script runs with default
+- [x] Given fake `aws`, `gcloud` or `az` and a real `jq` on `PATH`, when a script runs with default
   options, then every CLI call it makes is on the allow list for that CLI (the guide's command paths and
   the table above), the test fails naming any other, and it writes
   `<out>/<source>.inventory.json` byte for byte equal both to its golden
   (`test/e2e/testdata/inventory-scripts/golden/<source>.inventory.golden`) and to what the guide's
   *Build* command writes, run by the test with the committed `.jq` program, from the raw output the same
   run kept with `--keep-raw`.
-- [ ] Given the same, when the script ends, then `<out>/<source>/` no longer exists; with `--keep-raw`
+- [x] Given the same, when the script ends, then `<out>/<source>/` no longer exists; with `--keep-raw`
   it holds the same files the guide's commands write.
-- [ ] Given `--with-optional`, then the optional commands run (the fakes record their calls) and the
+- [x] Given `--with-optional`, then the optional commands run (the fakes record their calls) and the
   inventory equals the golden built with their output; without it, they do not run and stderr names
   each one skipped.
-- [ ] Given AWS `--region eu-central-1 --region eu-west-1`, then the collect commands run once per region
+- [x] Given AWS `--region eu-central-1 --region eu-west-1`, then the collect commands run once per region
   with `AWS_REGION` set to it, into `<out>/aws/<region>/`; given `--region all`, then
   `ec2 describe-regions` runs first and every region it returns is collected.
 - [ ] Given GCP `--project p` or Azure `--subscription s`, then every call that names a project or
   subscription names that one, and none reads the CLI's current one.
-- [ ] Given a fake CLI that fails one collect command, then the script goes on, builds the inventory,
+- [x] Given a fake CLI that fails one collect command, then the script goes on, builds the inventory,
   names the failed step on stderr and exits 1 (decision 9).
-- [ ] Given no `jq`, or no CLI, on `PATH`, then exit 3 before any CLI call; given a fake whose sign-in
+- [x] Given a fake CLI that fails the first command of a multi-command collect step, then the step's
+  later commands do not run, the step is named on stderr as failed, and the script exits 1.
+- [x] Given a fake CLI that fails a call at a pipeline's head, in a `{ ...; }` group, or in a loop's
+  iteration that is not the last, then the step is named on stderr as failed, the group's later
+  commands do not run, the inventory is built and the script exits 1 (ADR 0056, `run_step`).
+- [x] Given a fake whose paged list fails, so the guide's own line warns, then the step is named as
+  warned in the end-of-run summary and the script exits 0.
+- [x] Given `--region` with a value that starts with `-` (`--region --all`, `--region -`), then exit 2
+  and no CLI call.
+- [x] Given a `--keep-raw` run, then `<out>/<source>/` and its region directories are `0700` and every
+  file there and the inventory `0600` (`umask 077`).
+- [x] Given no `jq`, or no CLI, on `PATH`, then exit 3 before any CLI call; given a fake whose sign-in
   read fails, then exit 4 before any collect call.
-- [ ] Given an unknown option, then exit 2 and no CLI call.
-- [ ] Given `<out>/<source>/` exists and is not empty, then the script refuses before any CLI call.
-- [ ] Given `--out ''`, `--out /` or `--out -x`, then exit 2 before any CLI call, and nothing on disk
+- [x] Given an unknown option, then exit 2 and no CLI call.
+- [x] Given `<out>/<source>/` exists and is not empty, then the script refuses before any CLI call.
+- [x] Given `--out ''`, `--out /` or `--out -x`, then exit 2 before any CLI call, and nothing on disk
   changes.
-- [ ] Given a `--out` that is a symbolic link (to a directory the test planted), or a `<out>/<source>`
+- [x] Given a `--out` that is a symbolic link (to a directory the test planted), or a `<out>/<source>`
   that is one, then exit 2 before any CLI call, and nothing on disk changes, the link's target
   included. Given a run whose raw output directory holds a symbolic link to a file outside `--out` (a
   fake that writes one), then the clean-up removes the link and leaves its target as it was. Each is a
   row of the fake-CLI test.
-- [ ] Given a fake that makes the build fail (the embedded program exits non-zero), then exit 5, the
+- [x] Given a `--out` whose `mkdir` fails (its parent is a regular file), then exit 2 before any CLI call
+  and nothing is removed; a `--out` whose parent is a symbolic link to a directory is accepted (macOS
+  `/tmp` is one).
+- [x] Given a fake that makes the build fail (the embedded program exits non-zero), then exit 5, the
   inventory file is not left half-written, and `<out>/<source>/` is kept, with or without `--keep-raw`.
-- [ ] Given a run stopped during the collect steps (`SIGINT` sent by the test to the script's own pid,
+- [x] Given an inventory path that is a directory, or a `mktemp -d` that fails, then exit 5, a message
+  naming the inventory or saying where the raw output is, and the raw output kept; neither a successful
+  run, nor a failed write, nor a stopped run leaves a staged inventory (`.<source>.inventory.json.*`)
+  anywhere under `--out`.
+- [x] Given a run stopped during the collect steps (`SIGINT` sent by the test to the script's own pid,
   while a fake CLI blocks), then the directory the run created is removed and every other file under
   `--out`, including a sibling the test planted, is left as it was.
-- [ ] No run of any test above prints a fake credential the fakes put in their environment (a canary
+- [x] No run of any test above prints a fake credential the fakes put in their environment (a canary
   value), and none opens a network connection or needs a credential.
 
 Generation and lint:
 
 - [ ] Given the guide, when the generator runs, then it writes the three scripts in
   `docs/guide/inventory/` byte for byte as committed; a test fails when a committed script is not what
-  the generator writes now, naming the regenerate command.
-- [ ] Given a guide whose *Collect from ...* setup command no longer has the shape the generator expects,
+  the generator writes now, naming the regenerate command. (AWS: met in milestone 1.)
+- [x] Given a guide whose *Collect from ...* setup command no longer has the shape the generator expects,
   or a jq program that holds the embedding's delimiter, then the generator fails naming the heading or
   the program.
+- [x] Given a guide command the splitter cannot chain (a single `&`, a here document, two statements on
+  one line) or one with no statement, then the generator fails naming the heading; a `case` with its
+  patterns' `)` and `;;` splits as one statement; `-h` and `--help` exit 0.
 - [ ] `make lint` runs shellcheck on the three scripts (they are tracked `.sh` files, so `dev/shellcheck.sh`
-  picks them up) with no finding.
+  picks them up) with no finding. (AWS: met in milestone 1.)
 - [ ] The guide's read-only scan (`TestInventoryGuideCommandsAreReadOnly`) reads the three scripts as it
-  reads the programs the guide ships, with a floor per script, and passes.
+  reads the programs the guide ships, with a floor per script, and passes. (AWS: met in milestone 1.)
 
 Site and release:
 
@@ -238,7 +270,12 @@ Site and release:
 
 Each milestone ships as one PR, in this order.
 
-1. [ ] **Generator, AWS script, its tests and the ADR.** Move the guide reading out of `ci/sitebuild`'s
+1. [x] **Generator, AWS script, its tests and the ADR.** Done, pending the two manual Mac checks
+   below, which stay open:
+   - [ ] the BSD `xargs -r` check on the maintainer's Mac (decision 13);
+   - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14).
+
+    Move the guide reading out of `ci/sitebuild`'s
    `guide.go` into a library both use (decision 3); the generator `ci/inventoryscripts` and its `make`
    target; `docs/guide/inventory/shift2eu-inventory-aws.sh`, committed; the currency test; the fake-CLI
    test for AWS in `test/e2e` against the existing recorded output; the read-only scan reading the
@@ -297,7 +334,10 @@ Each milestone ships as one PR, in this order.
      `.goreleaser.yaml` change (`docs/**/*`), and puts them under `dev/shellcheck.sh`, which lints every
      tracked `.sh` file. `ci/sitebuild` copies the committed files into the bundle; it does not generate.
    - **How the guide's blocks become a script.** Each collect command becomes one function, `step_<n>`,
-     with its comment as the step's name, called as `if ! step_<n>; then <record the failure>; fi`. A
+     with its comment as the step's name, called as `if ! step_<n>; then <record the failure>; fi`.
+     Within a step, its commands are chained with `&&`: `set -e` does not apply inside a function
+     called from `if`, so without the chain a step's later commands would run after an earlier one
+     failed (ADR 0056). A
      command whose comment starts `# Optional` runs only with `--with-optional`. The first command of
      each *Collect from ...* section, which sets the guide's variables (`AWS_REGION` and `out`; `project`
      and `out`; `subscription` and `out`), is replaced by the script's option handling: the generator
