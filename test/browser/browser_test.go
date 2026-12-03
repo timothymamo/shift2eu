@@ -426,8 +426,12 @@ func (s *site) lookup(name string) ([]byte, string, bool) {
 // contentTypeOf names a bundle file's type by its extension: the pages, the
 // stylesheet and the scripts must be served as what they are, or the browser
 // refuses to run a script it was told is not JavaScript. The inventory scripts
-// are served as text (PRD #828 milestone 3): ci/sitedeploy uploads them with
-// text/plain; charset=utf-8, so a browser shows one as text and never runs it.
+// are served as text (PRD #828 milestone 3): this local origin's text/plain
+// charset=utf-8 for a .sh file is a stand-in for what ci/sitedeploy uploads a
+// script with, so a browser shows one as text and never runs it. It pins the
+// page's behaviour, not the deploy's header:
+// ci/sitedeploy/internal/deploy/deploy_test.go's wantHeaders row for the
+// inventory scripts is where the header the deploy really PUTs is held.
 func contentTypeOf(name string) string {
 	switch filepath.Ext(name) {
 	case ".html":

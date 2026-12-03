@@ -170,9 +170,11 @@ type pageLink struct {
 // download attribute so a browser saves the file, and once without it so the
 // browser shows the script as text, and both links name the one file the bundle
 // holds at its root. Each file answers, from the origin the page was served from,
-// with status 200 and Content-Type text/plain; charset=utf-8: the type
-// ci/sitedeploy uploads the scripts with, which is what makes "View it" show a
-// script and never run it.
+// with status 200 and Content-Type text/plain; charset=utf-8: the local origin's
+// type for a .sh file is a stand-in for what ci/sitedeploy uploads a script with,
+// which is what makes "View it" show a script and never run it. The type the
+// deploy really PUTs is pinned where it is made, in
+// ci/sitedeploy/internal/deploy/deploy_test.go's wantHeaders, not here.
 func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tparallel // the cases read one page of one origin: the browser tab is shared
 	t.Parallel()
 
@@ -249,7 +251,7 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 			}
 
 			if served, wantType := response.Header.Get("Content-Type"), "text/plain; charset=utf-8"; served != wantType {
-				t.Errorf("the origin serves %s with Content-Type %q, want %q: a browser shows the script as text and never runs it, and that type is the one ci/sitedeploy uploads the script with",
+				t.Errorf("the origin serves %s with Content-Type %q, want %q: a browser shows a script it is told is text and never runs it, and the local origin's .sh type stands in for the one ci/sitedeploy uploads the script with, which deploy_test.go's wantHeaders pins",
 					source.script, served, wantType)
 			}
 
