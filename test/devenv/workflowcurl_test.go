@@ -2442,6 +2442,24 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
 		},
 		{
+			// The ) of a parenthesised pattern, the (a) of this case, closes no bracket of the substitution, but the
+			// scan counts that ( against the substitution's depth and keeps no pattern's close for it - ender is set
+			// only by a ) that reaches no bracket at depth 0 - and a ) is no command start either: the case written
+			// after it, as the body of that pattern's branch, counts no case (reviewer finding, issue #846). The b)
+			// after that case's own pattern then stands for a pattern's close, the esac after it closes the case the
+			// scan did count, the c) after the outer pattern closes the substitution, and the ) after the outer esac
+			// closes no )): the << true reads as a heredoc that swallows the loop opener and its curl, which counts
+			// once, 200 s of the step's 300. Bash 5.3.9 reads the line as arithmetic and runs the loop below twice:
+			// with x the c of the outer case's second branch, its echo 4 is what the substitution writes and what the
+			// arithmetic shifts by the true set to 0, and y, no b, runs no echo 3 in the inner case, so the step
+			// holds 400 s, which the row wants.
+			name:        "case after a parenthesised case pattern inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=c", "y=1", "true=0", "(( n = $(case $x in (a) case $y in b) echo 3;; esac;; c) echo 4;; esac) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
 			// After a substitution's ")" bash reads a case as the argument of the command around it, no statement
 			// (issue #846): its pattern's ) closes nothing, so the ) after the substitution is the substitution's
 			// own close, the << true stays the arithmetic's shift, and the loop the row writes below stands, its
@@ -2480,6 +2498,31 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// 400 s, which the row wants.
 			name:        "case after a time inside arithmetic opens no heredoc",
 			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if time case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for a case written after "time -p": the option word leaves no time right before the case, so
+			// the scan reads neither a time nor a command start there and counts no case, the ) after the fi closes
+			// the arithmetic as no )), and the << true reads as the heredoc of the rows above, which swallows the
+			// loop opener and its curl and counts the curl once, 200 s of the step's 300 (auditor finding, issue
+			// #846). Bash 5.3.9 takes the -p and times the if's condition through it, reading the line as arithmetic:
+			// with x, set as the rows above set it, not the a the case matches, that case runs no branch and the
+			// if's then writes the 2 the arithmetic shifts by the true set to 0, so the loop below runs twice, 400 s,
+			// which the row wants.
+			name:        "case after a time -p inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if time -p case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for "time --", the other way bash 5.3.9 takes an option word of its own before the case: the
+			// scan reads no time right before the case there either, so the heredoc and the curl it counts once are
+			// the row above's, and the row wants the loop's 400 s of the step's 300 (issue #846).
+			name:        "case after a time -- inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if time -- case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
@@ -2593,9 +2636,11 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// comment: the )) on the line closes the arithmetic, as bash 5.3.9 reads it, and the loop's two
 			// passes plus the curl after it are 600 s of the step's 15 minutes (auditor finding 1, issues #835,
 			// #814). A scan that reads that # as a comment start cuts the line's code at the ${, carries the
-			// unclosed arithmetic over the lines below, and reports it never closed.
+			// unclosed arithmetic over the lines below, and reports it never closed. arr holds one element, so the
+			// length is 1 and the arithmetic is a status 0: an empty arr would make its 0 a status 1, which the
+			// fixture's "set -euo pipefail" ends the script at, before the loop and its curl run at all.
 			name:        "length in arithmetic is closed on its line",
-			workflow:    workflowCurlFixture("30", "15", "arr=()", loop, "(( n = ${#arr[@]} ))", curl, "done", curl),
+			workflow:    workflowCurlFixture("30", "15", "arr=(a)", loop, "(( n = ${#arr[@]} ))", curl, "done", curl),
 			loops:       declared,
 			budgetCheck: true,
 		},
@@ -2607,10 +2652,11 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// step's 7 minutes (auditor finding 1, issues #835, #814). A scan that cuts the first line's code at
 			// the ${ of the length carries that arithmetic over the <<EOF, where a << is a shift and opens no
 			// heredoc: the done after it closes the loop, and the step's 400 s fit its budget, so nothing is
-			// reported.
+			// reported. arr holds one element, so the length is 1 and the arithmetic a status 0; an empty arr's 0
+			// is a status 1, which the fixture's "set -euo pipefail" ends the script at, that first line alone.
 			name: "subshells around an arithmetic length keep the heredoc and the loop",
 			workflow: workflowCurlFixture("30", "7",
-				"arr=()", loop, "( ( (( n = ${#arr[@]} ))", "cat <<EOF", "done", "EOF", curl, "true ))", "done", curl),
+				"arr=(a)", loop, "( ( (( n = ${#arr[@]} ))", "cat <<EOF", "done", "EOF", curl, "true ))", "done", curl),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
