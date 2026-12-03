@@ -728,15 +728,17 @@ var (
 	recordNodePaths = command(`(?m)^`+wholeLines(nodePathsWrite, nodePathsInstall, `rm -f "${RUNNER_TEMP}/node.paths"`)+`$`,
 		nodePathsWrite+`, `+nodePathsInstall+` and rm -f "${RUNNER_TEMP}/node.paths", each on a line of its own: the runner root on the first line and each node after it, root-owned with mode 0444 in /srv/audit, where the session cannot rewrite them (issue #847)`)
 	// The runner root is the one directory under /home/runner whose
-	// bin/Runner.Worker is at depth 5 or less, work pruned so the session's
-	// workspace holds no second one, found by a search that follows no link
-	// (issue #847).
+	// bin/Runner.Worker is at depth 5 or less, work pruned so the run's
+	// checkout and unpacked actions under work/ hold no second one, found by
+	// a search that follows no link (issue #847).
 	recordRoot = command(`(?m)^`+wholeLines(`trap unreadable ERR`, rootSearch, `trap - ERR`)+`$`,
 		`trap unreadable ERR, `+rootSearch+` and trap - ERR, each on a line of its own: the runner root found by its bin/Runner.Worker, inside the ERR trap's pair of its own (issue #847)`)
 	verifyRoot = command(wholeLine(rootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }`),
 		rootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }, on a line of its own: the runner root found again by its bin/Runner.Worker, whose failure names the runbook step, since the step sets no ERR trap (issue #847)`)
-	rootNone = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootNoneCond), rootNoneCond, rootNoneMsg)
-	rootMany = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootManyCond), rootManyCond, rootManyMsg)
+	rootNone       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootNoneCond), rootNoneCond, rootNoneMsg)
+	rootMany       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootManyCond), rootManyCond, rootManyMsg)
+	verifyRootNone = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootNoneCond), rootNoneCond, verifyRootNoneMsg)
+	verifyRootMany = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootManyCond), rootManyCond, verifyRootManyMsg)
 	// Every node is checked before it is digested: node24, the one the
 	// upload action runs on, is there; no component from /home/runner down
 	// to a node, nor its lib or lib/node, is a link; each node is a regular
@@ -747,16 +749,16 @@ var (
 	nodeRegular     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeRegularCond), nodeRegularCond, nodeRegularMsg)
 	nodeRealPath    = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeRealPathCond), nodeRealPathCond, nodeRealPathMsg)
 	nodeLibLink     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, libLinkMsg)
-	// A digest covers a file's bytes alone: a file the session added, or a
-	// directory or link it put in place of one, is a change only the tree's
-	// sorted entry list shows, and node loads code from a node_modules
+	// A digest covers a file's bytes alone: a file the session added, a
+	// directory or link it put in place of one, or a link it retargeted, is a
+	// change only the tree's sorted entry list shows, and node loads code from a node_modules
 	// directory on the action's path or in the runner's global folders, which
 	// no digest of the action's tree covers (the round's audit L1 and review
 	// S3). The record step lists the tree and installs the list beside the
 	// manifest; the verify step lists it again and compares the two through
 	// the root-only PATH's /usr/bin/cmp; both refuse a node_modules directory.
 	recordTree = command(wholeLine(actionTreeList),
-		actionTreeList+`, on a line of its own: every entry of the action's tree with its type, in byte order`)
+		actionTreeList+`, on a line of its own: every entry of the action's tree with its type and a link's target, in byte order`)
 	recordTreeInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
 		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
 	// Node's third global folder, $PREFIX/lib/node, is refused by each node's
@@ -795,13 +797,23 @@ var (
 	verifyRecordedRead = command(wholeLine(recordedRead), recordedRead+`, on a line of its own: the runner root and node set the record step installed (issue #847)`)
 	verifyRootRecorded = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootRecordedCond), rootRecordedCond, rootRecordedMsg)
 	verifyNodeSet      = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeSetCond), nodeSetCond, nodeSetMsg)
+	// The verify step finds its node set by the glob alone and compares it
+	// with node.paths before it checks any node, so each node a later
+	// refusal names is a recorded one (issue #847's audit finding M1).
+	verifyNodesFound = command(`(?m)^`+wholeLines(nodesFound, nodeSetFound)+`$`,
+		nodesFound+` and `+nodeSetFound+`, each on a line of its own: the node set found under the recorded root, compared with node.paths before any node is checked (issue #847's audit finding M1)`)
 	// The verify step lists the tree straight into the root-only PATH's cmp,
 	// in one pipe, so it writes no file under $RUNNER_TEMP, which the session
 	// could have written; under pipefail a tree it cannot read fails the
 	// pipeline and so reaches the branch's runbook line (issue #836).
-	verifyTreeCond     = `if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list`
-	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyTreeCond), verifyTreeCond,
-		"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10")
+	// The list holds each entry's type, path and, for a link, its target, so
+	// a link retargeted under the same name is a change it shows. The compare
+	// reads no file's bytes, so it runs before /usr/bin/sha256sum --check,
+	// which a FIFO in a file's place would stop at its open (issue #847's
+	// audit finding L1 and review finding 3).
+	verifyTreeCond     = `if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list`
+	verifyTreeMsg      = "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
+	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyTreeCond), verifyTreeCond, verifyTreeMsg)
 	// The literal path is what $RUNNER_TEMP holds on GitHub-hosted runners, so
 	// a step that spells it out writes the same file the session could have
 	// written (issue #836).
@@ -826,11 +838,15 @@ var (
 		`(?:(?:then|do|else|!|if|elif|while|until|time(?:[ \t]+(?:-p|--))*|command(?:[ \t]+-p)?|builtin|eval|exec|env|[A-Za-z_][A-Za-z0-9_]*=[^ \t\n;&|'"]*)[ \t]+|eval[ \t]+['"])*\\?`+
 		`(?:set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]|shopt[ \t]+(?:-[A-Za-z]+[ \t]+)*-[A-Za-z]*u)`,
 		`set + (or shopt -u), a shell option turned off after set -euo pipefail: the verify step's one pipe and the record step's ERR trap depend on pipefail and set -e (issue #836)`)
+	// This deny list names a rule a line breaks; the exact pin of both steps'
+	// scripts (pinnedScript, recordScript and verifyScript) is the only guard
+	// against a later line that rebinds workers, runner, nodes, shown, found
+	// or recorded after its check, which no rule here reads.
 	recordStepRefuses = []auditCommand{shellOptionOff}
 	verifyNoModules   = recordNoModules
-	verifyDigests     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(`if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`),
-		`if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`,
-		"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10")
+	verifyDigestsCond = `if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`
+	verifyDigestsMsg  = "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
+	verifyDigests     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyDigestsCond), verifyDigestsCond, verifyDigestsMsg)
 	// The launcher prints one constant class, so an expired or revoked token,
 	// the usage limit, a failed preflight and a managed-settings path read
 	// alike here: the step's line names what the maintainer recovers from.
@@ -857,18 +873,25 @@ var (
 
 // The record and verify steps' shell, the words both pin (issue #847). The
 // runner root R is the directory whose bin/Runner.Worker the root search
-// finds: on the hosted image actions-runner/cached/<version>, seven
-// directories above a node, which the old -maxdepth 6 search of /home/runner
-// never reached. The root search reads /home/runner to depth 5, prunes work,
-// where the session's workspace could hold a decoy, and follows no link, so a
+// finds: on the hosted image actions-runner/cached/<version>, at depth 3 of
+// /home/runner, so its bin/Runner.Worker is at depth 5 and a node,
+// R/externals/node24/bin/node, at depth 7, R four directories above it; the
+// old -maxdepth 6 search of /home/runner never reached a node. The root search
+// reads /home/runner to depth 5, prunes work, where the run's checkout and
+// unpacked actions under work/ could hold a decoy, and follows no link, so a
 // linked actions-runner, cached or version directory leaves no root. Every
-// path is quoted, and every refusal is one ::error line that names its check
-// and the path or paths it found or missed, never a file's bytes or an
-// environment's value.
+// path is quoted, and every refusal is one ::error line that names its check,
+// never a file's bytes or an environment's value. The record step, before
+// the model session, names the paths it found, each with its control
+// characters replaced by ?, so a name holding a newline cannot start a second
+// workflow command; the verify step, after it, names only counts and the
+// paths the root-owned /srv/audit/node.paths records, or paths built from
+// them, since every path it finds may be the session's (issue #847's audit
+// finding M1).
 const (
 	actionDigests  = `find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | sort -z | xargs -0 -r sha256sum`
 	nodeDigests    = `sha256sum -- "${nodes[@]}"`
-	actionTreeList = `find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"`
+	actionTreeList = `find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"`
 	nodePathsWrite = `printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"`
 	// nodePathsInstall is the record step's one line that names
 	// /srv/audit/node.paths.
@@ -878,28 +901,36 @@ const (
 	rootNoneCond      = `if [ -z "${workers}" ]`
 	rootNoneMsg       = "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10"
 	rootManyCond      = `if [ "${workers}" != "${workers%%"${nl}"*}" ]`
-	rootManyMsg       = `::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//"${nl}"/ }: see runbook step 10`
+	rootManyMsg       = `::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/ }: see runbook step 10`
 	runnerRoot        = `runner="${workers%/bin/Runner.Worker}"`
 	node24Cond        = `if [ ! -f "${runner}/externals/node24/bin/node" ]`
-	node24Msg         = "::error title=Audit model::the runner node check found no regular file at ${runner}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+	node24Msg         = "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+	nodeShown         = `shown="${node//[[:cntrl:]]/?}"`
 	componentLinkCond = `if [ -L "${part}" ]`
-	componentLinkMsg  = "::error title=Audit model::the link check found a link at ${part}, on the path of the runner node ${node}: see runbook step 10"
-	libLinkMsg        = "::error title=Audit model::the link check found a link at ${part}, beside the runner node ${node}: see runbook step 10"
+	componentLinkMsg  = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
+	libLinkMsg        = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
 	nodeRegularCond   = `if [ ! -f "${node}" ]`
-	nodeRegularMsg    = "::error title=Audit model::the runner node check found ${node}, which is no regular file: see runbook step 10"
+	nodeRegularMsg    = "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
 	nodeRealPathCond  = `if [ "$(readlink -f "${node}")" != "${node}" ]`
-	nodeRealPathMsg   = "::error title=Audit model::the link check found that the runner node ${node} is not its own real path: see runbook step 10"
+	nodeRealPathMsg   = "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
 	globalFolderCond  = `if [ -e "${node%/bin/node}/lib/node" ]`
-	globalFolderMsg   = "::error title=Audit model::the node global folder check found ${node%/bin/node}/lib/node, the third global folder of the runner node ${node}: see runbook step 10"
+	globalFolderMsg   = "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
 	actionCoveredCond = `if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	actionCoveredMsg  = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ')see runbook step 10`
+	actionCoveredMsg  = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10`
 	nodeCoveredCond   = `if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	nodeCoveredMsg    = "::error title=Audit model::the manifest check found no digest of the runner node ${node}: see runbook step 10"
+	nodeCoveredMsg    = "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
 	recordedRead      = `recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`
+	// The verify step's root refusals name the count it found and the root
+	// node.paths records, never a root it found (issue #847's audit finding
+	// M1).
+	verifyRootNoneMsg = `::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
+	verifyRootManyMsg = `::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
 	rootRecordedCond  = `if [ "${runner}" != "${recorded%%"${nl}"*}" ]`
-	rootRecordedMsg   = `::error title=Audit model::the runner root check found ${runner} where /srv/audit/node.paths records ${recorded%%"${nl}"*}: see runbook step 10`
+	rootRecordedMsg   = `::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10`
+	nodesFound        = `nodes=("${runner}"/externals/node*/bin/node)`
+	nodeSetFound      = `found="$(printf '%s\n' "${runner}" "${nodes[@]}")"`
 	nodeSetCond       = `if [ "${found}" != "${recorded}" ]`
-	nodeSetMsg        = `::error title=Audit model::the node set check found ${found//"${nl}"/ } where /srv/audit/node.paths records ${recorded//"${nl}"/ }: see runbook step 10`
+	nodeSetMsg        = `::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10`
 )
 
 // scriptBranch returns a refusal's lines at indent: cond's then, its echo of
@@ -913,23 +944,23 @@ func scriptBranch(indent, cond, msg string) []string {
 	}
 }
 
-// rootLines are the lines both steps find the runner root with after their
-// search: the refusal of none and of more than one bin/Runner.Worker, then R.
-func rootLines() []string {
-	return slices.Concat(scriptBranch("", rootNoneCond, rootNoneMsg), scriptBranch("", rootManyCond, rootManyMsg), []string{runnerRoot})
+// rootLines are the lines a step finds the runner root with after its
+// search: the refusal of none and of more than one bin/Runner.Worker, by the
+// step's own two messages, then R.
+func rootLines(noneMsg, manyMsg string) []string {
+	return slices.Concat(scriptBranch("", rootNoneCond, noneMsg), scriptBranch("", rootManyCond, manyMsg), []string{runnerRoot})
 }
 
-// nodeLines are the node checks both steps run before any node is digested
-// or compared: node24 is there, and every R/externals/node*/bin/node has no
-// link from /home/runner down to it nor at its lib or lib/node, is a regular
-// file and its own real path, and has no third global folder (issue #847).
+// nodeCheckLines are the checks both steps run on each node, the body of
+// their loop over the nodes, before any node is digested: no link from
+// /home/runner down to it nor at its lib or lib/node, a regular file that is
+// its own real path, and no third global folder (issue #847). Each refusal
+// names the node by shown, its path with its control characters replaced.
 // The release's bin/npm, npx and corepack links are never examined.
-func nodeLines() []string {
+func nodeCheckLines() []string {
 	return slices.Concat(
-		scriptBranch("", node24Cond, node24Msg),
 		[]string{
-			"nodes=()",
-			`for node in "${runner}"/externals/node*/bin/node; do`,
+			"  " + nodeShown,
 			`  part="${node}"`,
 			"  while :; do",
 		},
@@ -947,10 +978,40 @@ func nodeLines() []string {
 		scriptBranch("    ", componentLinkCond, libLinkMsg),
 		[]string{"  done"},
 		scriptBranch("  ", globalFolderCond, globalFolderMsg),
+	)
+}
+
+// recordNodeLines are the record step's node lines: node24 is there, and
+// every R/externals/node*/bin/node passes the node checks and joins the
+// node set it digests and records.
+func recordNodeLines() []string {
+	return slices.Concat(
+		scriptBranch("", node24Cond, node24Msg),
+		[]string{
+			"nodes=()",
+			`for node in "${runner}"/externals/node*/bin/node; do`,
+		},
+		nodeCheckLines(),
 		[]string{
 			`  nodes+=("${node}")`,
 			"done",
 		},
+	)
+}
+
+// verifyNodeLines are the verify step's node lines: node24 is there, the node
+// set it finds is node.paths' list exactly, refused by its count alone, and
+// only then does each node, now a path node.paths records, pass the node
+// checks, so every path a refusal names is a recorded one (issue #847's audit
+// finding M1).
+func verifyNodeLines() []string {
+	return slices.Concat(
+		scriptBranch("", node24Cond, node24Msg),
+		[]string{nodesFound, nodeSetFound},
+		scriptBranch("", nodeSetCond, nodeSetMsg),
+		[]string{`for node in "${nodes[@]}"; do`},
+		nodeCheckLines(),
+		[]string{"done"},
 	)
 }
 
@@ -972,8 +1033,8 @@ var (
 			rootSearch,
 			"trap - ERR",
 		},
-		rootLines(),
-		nodeLines(),
+		rootLines(rootNoneMsg, rootManyMsg),
+		recordNodeLines(),
 		[]string{
 			"trap unreadable ERR",
 			"{",
@@ -1002,18 +1063,14 @@ var (
 		[]string{
 			"set -euo pipefail",
 			`nl=$'\n'`,
+			recordedRead,
 			rootSearch + ` || { echo "` + rootUnreadableMsg + `"; exit 1; }`,
 		},
-		rootLines(),
-		[]string{recordedRead},
+		rootLines(verifyRootNoneMsg, verifyRootManyMsg),
 		scriptBranch("", rootRecordedCond, rootRecordedMsg),
-		nodeLines(),
-		[]string{`found="$(printf '%s\n' "${runner}" "${nodes[@]}")"`},
-		scriptBranch("", nodeSetCond, nodeSetMsg),
-		scriptBranch("", "if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256",
-			"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"),
-		scriptBranch("", verifyTreeCond,
-			"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"),
+		verifyNodeLines(),
+		scriptBranch("", verifyTreeCond, verifyTreeMsg),
+		scriptBranch("", verifyDigestsCond, verifyDigestsMsg),
 		scriptBranch("", noModulesCond, noModulesMsg),
 	)
 )
@@ -1377,13 +1434,18 @@ var auditJobs = []auditJob{
 				name: "Verify the upload action's digests",
 				env:  []auditRead{auditRootPath},
 				runs: []auditCommand{
-					verifyRoot, rootNone, rootMany, verifyRecordedRead, verifyRootRecorded, node24Required, nodeLinkRefused, nodeRegular,
-					nodeRealPath, nodeLibLink, verifyLibNode, verifyNodeSet, verifyDigests, verifyTreeCompared, verifyNoModules,
+					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootMany, verifyRootRecorded, node24Required, verifyNodesFound,
+					verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, nodeLibLink, verifyLibNode, verifyTreeCompared,
+					verifyDigests, verifyNoModules,
 				},
 				refuses: append([]auditCommand{verifyTempFile}, recordStepRefuses...),
+				// node.paths is read first, so the root refusals can name the
+				// recorded root; the node set is compared before any node is
+				// checked, and the tree before the digests (issue #847's audit
+				// findings M1 and L1).
 				order: []auditCommand{
-					verifyRoot, rootNone, rootMany, verifyRecordedRead, verifyRootRecorded, node24Required, nodeLinkRefused,
-					nodeRegular, nodeRealPath, verifyLibNode, verifyNodeSet, verifyDigests, verifyTreeCompared, verifyNoModules,
+					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootMany, verifyRootRecorded, node24Required, verifyNodesFound,
+					verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, verifyLibNode, verifyTreeCompared, verifyDigests, verifyNoModules,
 				},
 				script: verifyScript,
 			},

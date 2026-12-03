@@ -3223,15 +3223,22 @@ The model job's errors that point here are titled `Audit model`. What each means
   install directory, the runner root, by its `bin/Runner.Worker` (on the hosted image
   `/home/runner/actions-runner/cached/<version>`), check each `externals/node*/bin/node` under it and
   record the root and the nodes in `/srv/audit/node.paths` (ADR 0040, issue #847). Each refusal names
-  its check and the paths it found or missed. From the record step nothing ran yet, so nothing to
-  rotate: the runner image changed; report it with the line, since the check cannot be kept with that
-  image. From the verify step, the session changed the tree between the two steps: treat it as the
-  digest line below (a possible escape from the sandbox; keep the log, do not re-run before the cause
-  is known, rotate if the session could have reached a secret). The lines:
+  its check. The record step names the paths it found or missed, with control characters shown as
+  `?`; the verify step, after the session, names only counts and the paths `node.paths` records, never
+  a path the session could have left, so read the tree's state from the counts and the recorded paths.
+  From the record step nothing ran yet, so nothing to rotate: the runner image changed; report it with
+  the line, since the check cannot be kept with that image. From the verify step, the session changed
+  the tree between the two steps: treat it as the digest line below (a possible escape from the
+  sandbox; keep the log, do not re-run before the cause is known, rotate if the session could have
+  reached a secret). The lines:
   - `the runner root check found <n> bin/Runner.Worker files in /home/runner at depth 5 or less ...,
     want 1`: no root (a link on the way to it is not followed, so a linked `actions-runner`, `cached`
-    or version directory leaves none), or several, whose paths the line lists. `the runner root check
-    found <R> where /srv/audit/node.paths records <R0>` (verify step): the root moved.
+    or version directory leaves none), or several. From the record step the line lists the roots
+    found; from the verify step it ends `want 1, the root /srv/audit/node.paths records: <R0>` and
+    lists none. Several roots found by the record step mean the image caches a second runner version
+    or changed its layout: report it, and do not work around it (no narrower search, no pick of one
+    root). `the runner root check found a root other than the one /srv/audit/node.paths records, <R0>`
+    (verify step): the root moved.
   - `the runner node check found no regular file at <R>/externals/node24/bin/node`: the node the
     upload action runs on is missing, a link to nothing or no file. `the runner node check found <N>,
     which is no regular file`: a directory, a FIFO or a device in a node's place.
@@ -3245,8 +3252,9 @@ The model job's errors that point here are titled `Audit model`. What each means
   - `the manifest check found no digest of the upload action's code under ...` (the line lists the
     action directory's entries) or `... of the runner node <N>`: `/srv/audit/actions.sha256` misses
     the action's code or a node the checks accepted.
-  - `the node set check found <list> where /srv/audit/node.paths records <list>` (verify step): a node
-    was added or removed between the two steps.
+  - `the node set check found <n> runner nodes where /srv/audit/node.paths records <m>` (verify step):
+    a node was added, removed or renamed between the two steps (equal counts mean one was renamed or
+    swapped). The line names no node, since the found ones may be the session's.
   - `the runner root check could not read /home/runner` or `the node set check could not read
     /srv/audit/node.paths` (verify step): as the tree line below.
 - `the upload action's code is not the code the job recorded before the model session: see runbook
@@ -3259,9 +3267,11 @@ The model job's errors that point here are titled `Audit model`. What each means
   the sorted entry list (next entry); and no `node_modules` directory on the action's path or in node's
   global folders (the entry after it).
 - `the upload action's tree is not the tree the job recorded before the model session: see runbook
-  step 10`: every file still has its digest, but the action's tree under
-  `/home/runner/work/_actions/actions/upload-artifact` gained, lost or retyped an entry (a file added, a
-  directory or a link in a file's place) since the step before the session, and the upload did not run.
+  step 10`: the action's tree under `/home/runner/work/_actions/actions/upload-artifact` gained, lost
+  or retyped an entry (a file added, a directory, a link or a FIFO in a file's place) or a link in it
+  points elsewhere since the step before the session, and the upload did not run. The step compares
+  the tree, which reads no file's bytes, before the digests, so this line can come where the digests
+  too would differ.
   As the line above: a possible escape from the sandbox; keep the log, do not re-run before the cause is
   known, and rotate per this step if the session could have reached a secret. The step lists the tree
   through one pipe into `cmp`, so a tree it could not list (a directory the session made unreadable)
