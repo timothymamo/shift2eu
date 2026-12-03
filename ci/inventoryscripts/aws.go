@@ -245,10 +245,11 @@ if [ "$all_regions" = 1 ]; then
     say "aws ec2 describe-regions failed: the guide's policy grants ec2:DescribeRegions, see $guide#aws-permissions"
     exit 4
   fi
-  # A name holding a control character is refused while it is still JSON:
-  # once jq -r prints it, a line break in it reads as two names.
+  # A name holding a control character (C0, DEL or C1, U+0080-U+009F) is
+  # refused while it is still JSON: once jq -r prints it, a line break in it
+  # reads as two names.
   if ! regions_control=$(printf '%s\n' "$regions_json" |
-    jq '[.Regions[].RegionName | strings | explode | any(. < 32 or . == 127)] | any'); then
+    jq '[.Regions[].RegionName | strings | explode | any(. < 32 or . == 127 or (. > 127 and . < 160))] | any'); then
     say "aws ec2 describe-regions failed: its answer is no list of regions"
     exit 4
   fi
@@ -266,7 +267,7 @@ if [ "$all_regions" = 1 ]; then
   fi
   for region in $regions; do
     if ! region_name "$region"; then
-      say "aws ec2 describe-regions named $region, which is no region name"
+      say "aws ec2 describe-regions named a region that is no region name"
       exit 4
     fi
   done

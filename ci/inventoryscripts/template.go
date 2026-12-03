@@ -86,10 +86,14 @@ usage_error() {
 # from an option, the environment or a CLI is checked with it before any
 # message echoes it: say prints what it is given, so a line break or a
 # terminal escape in a value would forge a line of the script's own output.
-# The refusal names where the value came from, never the value.
+# The refusal names where the value came from, never the value. The C1
+# controls, U+0080-U+009F, are matched by their UTF-8 bytes (0xC2, then 0x80 to
+# 0x9F), which no character class marks in every locale: a terminal takes
+# U+009B as the start of an escape sequence.
 has_control() {
   case $1 in
     *[[:cntrl:]]*) return 0 ;;
+    *$'\xc2'[$'\x80'-$'\x9f']*) return 0 ;;
   esac
   return 1
 }
@@ -106,19 +110,32 @@ dir_is_empty() {
 # private_dir refuses the pre-existing directory $1, named $2 in the messages,
 # when another local user could write to it: one that is not yours, one whose
 # mode lets the group or others write, and one with an ACL, which macOS keeps
-# out of the mode bits and ls -ld marks with a + after them (the 11th
-# character). When $3 is 1 and it is sticky (the 10th character of its mode
-# string t or T, as /tmp's), whoever owns it and whatever its mode, only the
-# ACL check holds: in a sticky directory only an entry's own owner, the
-# directory's owner or root can rename that entry, and the directory's owner
-# (root for /tmp) is trusted. $4 says what such a user could do, for the
-# messages.
+# out of the mode bits. When $3 is 1 and it is sticky (the 10th character of its
+# mode string t or T, as /tmp's), its mode may let others write, but it must be
+# yours or root's (the numeric owner ls -ldn prints third): in a sticky
+# directory an entry's own owner, the directory's owner and root can rename
+# that entry, so a sticky directory another user owns lets them swap what this
+# run writes there. ls -ld marks an ACL with a + after the mode bits (the 11th
+# character); macOS marks extended attributes with an @ there instead, hiding
+# the +, so behind an @ ls -lde is read, which prints an ACL's entries after the
+# mode line: more than that line is an ACL. $4 says what such a user could do,
+# for the messages.
 private_dir() {
-  if ! dir_mode=$(ls -ld -- "$1"); then
-    usage_error "cannot read the mode of $2 with ls -ld"
+  if ! dir_mode=$(ls -ldn -- "$1"); then
+    usage_error "cannot read the mode of $2 with ls -ldn"
   fi
   case $3$dir_mode in
-    1?????????[tT]*) ;;
+    1?????????[tT]*)
+      # The third field: skip the mode and the link count, and their blanks.
+      dir_owner=${dir_mode#*[[:blank:]]}
+      dir_owner=${dir_owner#"${dir_owner%%[![:blank:]]*}"}
+      dir_owner=${dir_owner#*[[:blank:]]}
+      dir_owner=${dir_owner#"${dir_owner%%[![:blank:]]*}"}
+      dir_owner=${dir_owner%%[[:blank:]]*}
+      if [ "$dir_owner" != "$UID" ] && [ "$dir_owner" != 0 ]; then
+        usage_error "$2 is sticky and not yours: whoever owns it can rename what this run writes there; $4, so move it away or pass another --out"
+      fi
+      ;;
     *)
       if [ ! -O "$1" ]; then
         usage_error "$2 is not yours: $4, so move it away or pass another --out"
@@ -136,6 +153,18 @@ private_dir() {
   case $dir_mode in
     ??????????+*)
       usage_error "$2 has an ACL (the + after its mode in ls -ld), which can let another local user write to it: $4, so move it away or pass another --out"
+      ;;
+    ??????????@*)
+      # A command substitution drops the trailing line break, so a line break
+      # left in the listing means a line after the mode line.
+      if ! dir_acl=$(ls -lde -- "$1"); then
+        usage_error "cannot read the ACL of $2 with ls -lde"
+      fi
+      case $dir_acl in
+        *$'\n'*)
+          usage_error "$2 has an ACL (the entries ls -lde prints after its mode line), which can let another local user write to it: $4, so move it away or pass another --out"
+          ;;
+      esac
       ;;
   esac
 }
@@ -330,8 +359,9 @@ if resolves_to_root "$out_dir"; then
 fi
 # A --out that is there already is yours alone: whoever can write to it could
 # rename the raw output's directory in it away mid-run and put one of their own
-# in its place. A sticky one, such as /tmp, whoever owns it, is safe from that:
-# there only an entry's own owner, the directory's owner or root can rename it.
+# in its place. A sticky one is safe from that only when it is yours or root's,
+# as /tmp is on Linux: there an entry's own owner, the directory's owner and
+# root can rename it. It is checked again once mkdir -p has made it.
 if [ -d "$out_dir" ]; then
   private_dir "$out_dir" "--out $out_dir" 1 "another local user could swap the raw output's directory in it for one of their own while this run writes into it"
 fi
@@ -359,12 +389,15 @@ fi
 
 `
 
-// sharedOutDirectory creates --out.
+// sharedOutDirectory creates --out and checks it again.
 const sharedOutDirectory = `# The output directories: <out>/{{KEY}}/ is created without -p, and only a
-# directory this run created is ever removed.
+# directory this run created is ever removed. --out is checked again once it is
+# there, whoever made it: another local user could have made it between the
+# check above and mkdir -p.
 if ! mkdir -p -- "$out_dir"; then
   usage_error "cannot create --out $out_dir"
 fi
+private_dir "$out_dir" "--out $out_dir" 1 "another local user could swap the raw output's directory in it for one of their own while this run writes into it"
 
 `
 
