@@ -90,6 +90,13 @@ const (
 	// run_step must leave a step's stdout alone, since it captures the step's
 	// stderr only (issue #845 item 1).
 	awsPrintedStepNote = "a note the step prints to its own stdout"
+	// renameArgsFile and renameReleaseFile name the files the fake mv of a run
+	// that holds the rename writes, relative to the run's working directory: the
+	// arguments of the rename the script is about to make, staged file and
+	// inventory path, and the release the test writes once it has signalled the
+	// script (issue #845 item 7).
+	renameArgsFile    = "fake-mv-args"
+	renameReleaseFile = "fake-mv-release"
 )
 
 // awsScriptTools are the programs the script and the fake run: the script's own
@@ -315,6 +322,19 @@ type scriptRunOptions struct {
 	// the committed script with one line added, for the row whose step prints to
 	// its stdout, which no guide command does (awsScriptWithPrintingStep).
 	script string
+	// toolWrappers replaces a tool on the run's PATH with a script of the row's
+	// own, keyed by the tool's name: @REAL@ in the script is the machine's own
+	// tool, which the run's PATH holds only through this file. The rows that
+	// need a tool to act as the script runs it use it: the fake mv that plants a
+	// directory or a link at the inventory's path before the rename, the one that
+	// holds the run at the rename, and the fake jq that fails one read inside a
+	// loop (issues #845 and #848).
+	toolWrappers map[string]string
+	// holdAtRename makes the run's PATH hold a fake mv that waits at the
+	// inventory's rename, so a row signals the script with the staged file in
+	// --out: the script's trap then has that file to remove, which the row would
+	// not see with a signal during a collect call (issue #845 item 7).
+	holdAtRename bool
 	// dir is the run's working directory; "" gives it a fresh one.
 	dir string
 	// plant prepares the working directory before the run, for the rows that
@@ -835,30 +855,39 @@ func TestInventoryScriptAWS(t *testing.T) {
 			step   string
 			args   []string
 			notRun [][]string
+			// ran is the call the row's failing pipeline head names, which the run
+			// has to have made: an empty call log would leave every notRun check
+			// above passing vacuously, so each row holds the log it reads first
+			// (issue #845 item 7).
+			ran string
 		}{
 			{
 				name:   "sns list-topics",
 				fail:   "sns list-topics",
 				step:   "sns-topics.json",
 				notRun: [][]string{{"sns get-topic-attributes"}},
+				ran:    "sns list-topics",
 			},
 			{
 				name:   "sqs list-queues",
 				fail:   "sqs list-queues",
 				step:   "sqs-queues.json",
 				notRun: [][]string{{"sqs get-queue-attributes"}},
+				ran:    "sqs list-queues",
 			},
 			{
 				name:   "eks list-clusters",
 				fail:   "eks list-clusters",
 				step:   "eks.json",
 				notRun: [][]string{{"eks describe-cluster"}, {"eks list-nodegroups"}},
+				ran:    "eks list-clusters",
 			},
 			{
 				name:   "the first batched ec2 describe-instance-types call",
 				fail:   "ec2 describe-instance-types|c7i.metal-24xl,m5.large,m5.metal",
 				step:   "instance types",
 				notRun: [][]string{{"ec2 describe-instance-types", "r6g.large"}},
+				ran:    "ec2 describe-instance-types",
 			},
 			{
 				name: "s3api get-bucket-versioning on a bucket that is not the last",
@@ -891,6 +920,10 @@ func TestInventoryScriptAWS(t *testing.T) {
 				})
 
 				wantExit(t, run, 1)
+
+				if tc.ran != "" && !hasCall(run.calls, tc.ran) {
+					t.Errorf("the run made no `aws %s`, the call the row's pipeline head names, want it made and logged: the row reads the fake's call log, and a log it read as nothing would leave its notRun checks passing vacuously (issue #845 item 7)\ncalls = %v", tc.ran, callStrings(run.calls))
+				}
 
 				if !strings.Contains(run.stderr, tc.step) {
 					t.Errorf("stderr does not name the failed step %q, want a failing call at the head of a pipeline reported like any other failed step (PRD #828 decision 9)\nstderr = %q", tc.step, run.stderr)
@@ -1169,23 +1202,132 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
-	t.Run("SIGINT removes the directory the run created and leaves its sibling", func(t *testing.T) {
-		run := startAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion)})
+	t.Run("an unhandled failure inside a loop of an earlier && command fails the step", func(t *testing.T) {
+		// The OpenSearch Serverless pagination loop is no final element of its
+		// step's && chain (`f=... && : > "$f" && token= && while ...; done && jq
+		// ... | xargs ...`), and bash suppresses the ERR trap for a command of such
+		// an element. The loop's own unguarded read of the token it collected fails
+		// in its first iteration, and the loop ends with the pages it has: the step
+		// has to report that failure wherever the loop sits in its chain (issue
+		// #848). So that the failure is the only thing it reports, the row overrides
+		// the answer of the batch call those pages name alone, which the table
+		// records for both pages' five collections in one batch.
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{
+				"jq": fakeJQFailingOneRead("fake jq: the read of the page next token failed", "-r", ".nextToken // empty"),
+			},
+			overrideKey:    "opensearchserverless batch-get-collection",
+			overrideStdout: "{}",
+		})
+
+		wantExit(t, run, 1)
+
+		// The control: the run reached the loop's read, so the failure the row
+		// marks is the one it made, not a call the fake never answered.
+		if !hasCall(run.calls, "opensearchserverless list-collections") {
+			t.Errorf("the run made no `aws opensearchserverless list-collections`, want the pagination loop's own call made before its read failed (issue #848)\ncalls = %v", callStrings(run.calls))
+		}
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "opensearchserverless-collections.json") {
+			t.Errorf("the end-of-run summary does not name the step whose loop failed, want opensearchserverless-collections.json listed: an unguarded failure inside a loop that is no final && element still fails the step (issue #848)\nsummary = %q", summary)
+		}
+
+		if !strings.Contains(strings.ToLower(summary), "failed") {
+			t.Errorf("the end-of-run summary names the step but as no failure, want the failure list: an unguarded failure inside the loop marks the step failed wherever the loop sits in its && chain (issue #848)\nsummary = %q", summary)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+	})
+
+	t.Run("a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "aws.inventory.json")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mv": fakeMvPlantingADirectory(inventory)},
+		})
+
+		wantFailedInventoryWrite(t, run, "aws", inventory, filepath.Join(run.dir, inventory))
+
+		// A failed write keeps the raw output, so the visitor can collect again
+		// (ADR 0056).
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("a link to a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "aws.inventory.json")
+		planted := filepath.Join("inventories", "planted-directory")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mv": fakeMvPlantingALink(inventory, planted)},
+		})
+
+		wantFailedInventoryWrite(t, run, "aws", inventory, filepath.Join(run.dir, planted))
+
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("mv removed from PATH fails the write, removes the staged file and writes no inventory", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion), omitTools: []string{"mv"}})
+
+		wantExit(t, run, 5)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists after a rename that could not run, want no inventory written", filepath.Join(run.outDir(), "aws.inventory.json"))
+		}
+
+		if !strings.Contains(run.stderr, filepath.Join("inventories", "aws.inventory.json")) {
+			t.Errorf("stderr = %q, want it naming %s, the inventory the rename did not write (issue #845 item 4)", run.stderr, filepath.Join("inventories", "aws.inventory.json"))
+		}
+
+		wantNoStagedInventory(t, run.outDir(), "aws")
+
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("SIGINT at the rename removes the staged inventory and the directory the run created, and leaves its sibling", func(t *testing.T) {
+		run := startAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion), holdAtRename: true})
 
 		signalAWSScript(t, run)
 	})
 }
 
-// startAWSScript starts a run that waits at one collect call, so the test can
-// signal the script's own pid while the fake blocks.
+// startAWSScript starts a run that holds, so the test can signal the script's
+// own pid: at one collect call while the fake blocks, or, with holdAtRename, at
+// the moment the inventory is renamed, with the staged file in --out.
 func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 	t.Helper()
 
 	dir := t.TempDir()
+
+	options.dir = dir
+
+	if options.holdAtRename {
+		options.toolWrappers = withToolWrapper(options.toolWrappers, "mv",
+			fakeMvHoldingTheRename(filepath.Join(dir, renameArgsFile), filepath.Join(dir, renameReleaseFile)))
+	}
+
 	bin := writeFakeAWS(t, options)
 
 	started := filepath.Join(dir, "fake-started")
 	release := filepath.Join(dir, "fake-release")
+	hold := []string{
+		"SHIFT2EU_FAKE_AWS_HOLD_KEY=ec2 describe-volumes",
+		"SHIFT2EU_FAKE_AWS_HOLD_STARTED=" + started,
+		"SHIFT2EU_FAKE_AWS_HOLD_RELEASE=" + release,
+	}
+
+	if options.holdAtRename {
+		started = filepath.Join(dir, renameArgsFile)
+		release = filepath.Join(dir, renameReleaseFile)
+		hold = nil
+	}
 
 	writePlantedFile(t, filepath.Join(dir, "inventories", "keep.txt"), "keep me\n")
 
@@ -1193,11 +1335,7 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 
 	cmd := exec.CommandContext(ctx, "bash", awsInventoryScriptAbs(t))
 	cmd.Dir = dir
-	cmd.Env = append(awsScriptEnv(t, bin, dir, options.env),
-		"SHIFT2EU_FAKE_AWS_HOLD_KEY=ec2 describe-volumes",
-		"SHIFT2EU_FAKE_AWS_HOLD_STARTED="+started,
-		"SHIFT2EU_FAKE_AWS_HOLD_RELEASE="+release,
-	)
+	cmd.Env = append(awsScriptEnv(t, bin, dir, options.env), hold...)
 
 	var stdout, stderr bytes.Buffer
 
@@ -1223,13 +1361,18 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 
 	waitForPath(t, started, "the fake's hold marker")
 
+	if options.holdAtRename {
+		run.staged = stagedAtTheRename(t, dir, started)
+	}
+
 	return run
 }
 
 // signalledRun is a run the test interrupted: its process, the markers the fake
 // waits on, the raw directory the script creates and the log its fake answers
 // into — the two things the clean-up check reads, whichever source's script ran
-// — and its streams.
+// — and its streams. staged is the staged inventory the run reached the rename
+// with, for a run started at the rename (issue #845 item 7).
 type signalledRun struct {
 	cmd      *exec.Cmd
 	cancel   context.CancelFunc
@@ -1238,6 +1381,7 @@ type signalledRun struct {
 	callsLog string
 	started  string
 	release  string
+	staged   string
 	stdout   *bytes.Buffer
 	stderr   *bytes.Buffer
 	waitErr  error
@@ -1416,6 +1560,12 @@ func writeFakeAWS(t *testing.T, options scriptRunOptions) string {
 		path, err := exec.LookPath(tool)
 		if err != nil {
 			t.Fatalf("%s is not on PATH; the AWS inventory script and its fake need it: %v", tool, err)
+		}
+
+		if body, ok := options.toolWrappers[tool]; ok {
+			writeToolWrapper(t, filepath.Join(bin, tool), path, body)
+
+			continue
 		}
 
 		plantSymlink(t, filepath.Join(bin, tool), path)
@@ -1814,6 +1964,242 @@ func plantSymlink(t *testing.T, link, target string) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatalf("plant the symlink %s -> %s: %v", link, target, err)
 	}
+}
+
+// withToolWrapper returns wrappers with the tool's script added, a nil map read
+// as none.
+func withToolWrapper(wrappers map[string]string, tool, body string) map[string]string {
+	out := make(map[string]string, len(wrappers)+1)
+	for name, script := range wrappers {
+		out[name] = script
+	}
+
+	out[tool] = body
+
+	return out
+}
+
+// writeToolWrapper writes a script in a tool's place on the run's PATH, for the
+// rows that need a tool to act as the script runs it: @REAL@ in body is the
+// machine's own tool, which the run's PATH holds only through this file.
+func writeToolWrapper(t *testing.T, path, real, body string) {
+	t.Helper()
+
+	script := "#!/usr/bin/env bash\n" + strings.ReplaceAll(body, "@REAL@", real)
+
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil { //nolint:gosec // a test fake run by the test, not user input
+		t.Fatalf("write the fake %s: %v", filepath.Base(path), err)
+	}
+}
+
+// fakeMvPlantingADirectory is the fake mv of the row where a directory stands at
+// the inventory's path in the instant between the script's last check and its
+// rename: the machine's mv moves the staged file into it, so the row sees what
+// the script makes of an inventory that is no regular file after the rename
+// (issue #845 item 3). The path is relative to the run's working directory.
+func fakeMvPlantingADirectory(inventory string) string {
+	return fmt.Sprintf("mkdir -p -- '%s'\nexec @REAL@ \"$@\"\n", inventory)
+}
+
+// fakeMvPlantingALink is the same with a symbolic link to a directory, which the
+// machine's mv follows the same way: the link names its target from the run's
+// working directory, so it resolves wherever the run's own --out is (issue #845
+// item 3).
+func fakeMvPlantingALink(inventory, target string) string {
+	return fmt.Sprintf("mkdir -p -- '%s'\nln -s \"$(pwd)/%s\" '%s'\nexec @REAL@ \"$@\"\n", target, target, inventory)
+}
+
+// fakeMvHoldingTheRename is the fake mv of the SIGINT rows: it writes its own
+// arguments, so the test learns which staged file the script is about to rename,
+// and waits for the test's release without renaming, so the script's EXIT trap
+// is the only thing that removes that file (issue #845 item 7).
+func fakeMvHoldingTheRename(argsPath, releasePath string) string {
+	return fmt.Sprintf(`{
+  for arg in "$@"; do
+    printf 'arg\t%%s\n' "$arg"
+  done
+} > '%s'
+waited=0
+while [ ! -e '%s' ]; do
+  sleep 0.05
+  waited=$((waited + 1))
+  if [ "$waited" -ge 600 ]; then
+    exit 1
+  fi
+done
+exit 0
+`, argsPath, releasePath)
+}
+
+// fakeJQFailingOneRead is the fake jq of the row where one read inside a loop
+// fails unguarded: the read whose arguments are exactly wanted fails with note on
+// stderr, and every other call is the machine's jq (issue #848). Neither the
+// arguments nor the note may hold a single quote, which a script written this
+// way cannot carry.
+func fakeJQFailingOneRead(note string, wanted ...string) string {
+	checks := make([]string, 0, len(wanted))
+
+	for i, arg := range wanted {
+		checks = append(checks, fmt.Sprintf("  [ \"$%d\" = '%s' ] || other=1", i+1, arg))
+	}
+
+	return fmt.Sprintf(`other=0
+[ "$#" = %d ] || other=1
+%s
+if [ "$other" = 0 ]; then
+  printf '%%s\n' '%s' >&2
+  exit 2
+fi
+exec @REAL@ "$@"
+`, len(wanted), strings.Join(checks, "\n"), note)
+}
+
+// stagedAtTheRename waits for the fake mv's arguments and holds the staged file
+// to being there, so a row's clean-up check has a file it would see if the
+// script left it behind: the run rewrites --out/<source>.inventory.json from it
+// (issue #845 item 7). The fake records the paths the script gave it, which are
+// relative to the run's own working directory, dir.
+func stagedAtTheRename(t *testing.T, dir, argsPath string) string {
+	t.Helper()
+
+	staged, inventory := waitForFakeMvArgs(t, argsPath)
+
+	if !filepath.IsAbs(staged) {
+		staged = filepath.Join(dir, staged)
+	}
+
+	info, err := os.Stat(staged)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("the run reached the rename with no staged inventory at %s (%v), want the file it is about to rename into %s there: the row holds the trap's clean-up of that file (issue #845 item 7)", staged, err, inventory)
+	}
+
+	return staged
+}
+
+// waitForFakeMvArgs waits, bounded, for the fake mv to write its arguments and
+// returns the staged file and the inventory path of the rename.
+func waitForFakeMvArgs(t *testing.T, path string) (string, string) {
+	t.Helper()
+
+	deadline := time.Now().Add(scriptWaitTimeout)
+
+	for {
+		if data, err := os.ReadFile(path); err == nil {
+			if staged, inventory, ok := mvArgs(string(data)); ok {
+				return staged, inventory
+			}
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("waited %s for the fake mv's arguments at %s, want the staged file and the inventory path the run renames: the run never reached the rename", scriptWaitTimeout, path)
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// mvArgs returns the staged file and the inventory path from the fake mv's
+// arguments, the last two: the script renames with `mv -f -- <staged>
+// <inventory>`. ok is false while the file holds no such pair.
+func mvArgs(data string) (staged, inventory string, ok bool) {
+	var args []string
+
+	for _, line := range strings.Split(data, "\n") {
+		kind, value, found := strings.Cut(line, "\t")
+		if found && kind == "arg" {
+			args = append(args, value)
+		}
+	}
+
+	if len(args) < 2 {
+		return "", "", false
+	}
+
+	return args[len(args)-2], args[len(args)-1], true
+}
+
+// wantFailedInventoryWrite holds a run whose inventory could not be written at
+// its path to ADR 0056's exit 5: the path named on stderr, nothing staged left
+// anywhere under the run's directory, and the planted directory empty, since the
+// run removes the staged file the rename moved inside it (issue #845 item 3).
+func wantFailedInventoryWrite(t *testing.T, run scriptRunBase, source, inventory, planted string) {
+	t.Helper()
+
+	wantExit(t, run, 5)
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, inventory) {
+		t.Errorf("stderr = %q, want it naming %s, the inventory path that holds no regular file after the rename: a failed write says which inventory it did not write (issue #845 item 3)", out.stderr, inventory)
+	}
+
+	wantNoStagedInventory(t, out.dir, source)
+
+	entries, err := os.ReadDir(planted)
+	if err != nil {
+		t.Fatalf("read the planted directory %s: %v", planted, err)
+	}
+
+	if len(entries) > 0 {
+		var names []string
+
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+
+		slices.Sort(names)
+
+		t.Errorf("%s holds %v after the run, want it empty: the run removes the staged inventory the rename moved into it (issue #845 item 3)", planted, names)
+	}
+}
+
+// wantNothingRemovedSaid holds a run that removed no file to saying so: its
+// deletion message names nothing rather than an empty list, ends no sentence on a
+// dangling ':' or ',', and names the raw directory the run kept (issue #845 item
+// 7).
+func wantNothingRemovedSaid(t *testing.T, run scriptRunBase, raw string) {
+	t.Helper()
+
+	for _, line := range strings.Split(run.base().stderr, "\n") {
+		_, said, ok := strings.Cut(line, "deleted ")
+		if !ok {
+			continue
+		}
+
+		text := strings.TrimSpace(said)
+
+		if !strings.HasPrefix(strings.ToLower(text), "nothing") {
+			t.Errorf("the run's deletion message says `deleted %s`, want `deleted nothing` and why: the run removed no file, so the message lists none and names nothing it did not remove (issue #845 item 7)", text)
+		}
+
+		if strings.HasSuffix(text, ":") || strings.HasSuffix(text, ",") {
+			t.Errorf("the run's deletion message ends %q, want the sentence whole: an empty list leaves no dangling ':' or ',' (issue #845 item 7)", text)
+		}
+
+		if !strings.Contains(text, raw) {
+			t.Errorf("the run's deletion message %q does not name %s, the raw directory it kept (issue #845 item 7)", text, raw)
+		}
+
+		return
+	}
+
+	t.Errorf("stderr holds no `deleted ` line after a run that removed no file, want it saying so (issue #845 item 7)\nstderr = %q", run.base().stderr)
+}
+
+// summaryAfterBuilding returns the part of stderr from the end-of-run summary:
+// the lines after the run's last `building <inventory>` line, where a step's own
+// lines above cannot satisfy a row that reads the summary.
+func summaryAfterBuilding(t *testing.T, stderr string) string {
+	t.Helper()
+
+	const building = "building "
+
+	at := strings.LastIndex(stderr, building)
+	if at < 0 {
+		t.Fatalf("stderr holds no %q line, want the end-of-run summary after it\nstderr = %q", building, stderr)
+	}
+
+	return stderr[at:]
 }
 
 // writePlantedFile writes a file the row plants, creating its directories.

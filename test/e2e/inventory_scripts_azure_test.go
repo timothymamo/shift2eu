@@ -877,6 +877,51 @@ func TestInventoryScriptAzure(t *testing.T) {
 		wantNoStagedInventory(t, run.outDir(), "azure")
 	})
 
+	t.Run("a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "azure.inventory.json")
+
+		run := runAzureScript(t, scriptRunOptions{
+			toolWrappers: map[string]string{"mv": fakeMvPlantingADirectory(inventory)},
+		})
+
+		wantFailedInventoryWrite(t, run, "azure", inventory, filepath.Join(run.dir, inventory))
+
+		// A failed write keeps the raw output, so the visitor can collect again
+		// (ADR 0056).
+		wantFileNames(t, filepath.Join(run.outDir(), "azure"), slices.Clone(azureRawFiles))
+	})
+
+	t.Run("a link to a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "azure.inventory.json")
+		planted := filepath.Join("inventories", "planted-directory")
+
+		run := runAzureScript(t, scriptRunOptions{
+			toolWrappers: map[string]string{"mv": fakeMvPlantingALink(inventory, planted)},
+		})
+
+		wantFailedInventoryWrite(t, run, "azure", inventory, filepath.Join(run.dir, planted))
+
+		wantFileNames(t, filepath.Join(run.outDir(), "azure"), slices.Clone(azureRawFiles))
+	})
+
+	t.Run("mv removed from PATH fails the write, removes the staged file and writes no inventory", func(t *testing.T) {
+		run := runAzureScript(t, scriptRunOptions{omitTools: []string{"mv"}})
+
+		wantExit(t, run, 5)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "azure.inventory.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists after a rename that could not run, want no inventory written", filepath.Join(run.outDir(), "azure.inventory.json"))
+		}
+
+		if !strings.Contains(run.stderr, filepath.Join("inventories", "azure.inventory.json")) {
+			t.Errorf("stderr = %q, want it naming %s, the inventory the rename did not write (issue #845 item 4)", run.stderr, filepath.Join("inventories", "azure.inventory.json"))
+		}
+
+		wantNoStagedInventory(t, run.outDir(), "azure")
+
+		wantFileNames(t, filepath.Join(run.outDir(), "azure"), slices.Clone(azureRawFiles))
+	})
+
 	t.Run("a symlinked inventory is refused and its target unchanged", func(t *testing.T) {
 		run := runAzureScript(t, scriptRunOptions{
 			plant: func(t *testing.T, dir string) {
@@ -978,10 +1023,15 @@ func TestInventoryScriptAzure(t *testing.T) {
 		if info, err := os.Stat(filepath.Join(run.outDir(), "azure")); err != nil || !info.IsDir() {
 			t.Errorf("<out>/azure is gone after the run (%v), want the directory the run did not create kept (PRD #828, --out and the clean-up)", err)
 		}
+
+		// The run removed no file, so its message says so whole: the earlier
+		// directory is kept with what the run wrote into it, and the message names
+		// it rather than leaving an empty list or a dangling ':' (issue #845 item 7).
+		wantNothingRemovedSaid(t, run, filepath.Join("inventories", "azure"))
 	})
 
-	t.Run("SIGINT removes the directory the run created and leaves its sibling", func(t *testing.T) {
-		run := startAzureScript(t, scriptRunOptions{})
+	t.Run("SIGINT at the rename removes the staged inventory and the directory the run created, and leaves its sibling", func(t *testing.T) {
+		run := startAzureScript(t, scriptRunOptions{holdAtRename: true})
 
 		stopScriptAndHoldCleanUp(t, run, "azure", func(t *testing.T) {
 			t.Helper()
@@ -991,16 +1041,36 @@ func TestInventoryScriptAzure(t *testing.T) {
 	})
 }
 
-// startAzureScript starts a run that waits at one collect call, so the test can
-// signal the script's own pid while the fake blocks.
+// startAzureScript starts a run that holds, so the test can signal the script's
+// own pid: at one collect call while the fake blocks, or, with holdAtRename, at
+// the moment the inventory is renamed, with the staged file in --out.
 func startAzureScript(t *testing.T, options scriptRunOptions) *signalledRun {
 	t.Helper()
 
 	dir := t.TempDir()
+
+	options.dir = dir
+
+	if options.holdAtRename {
+		options.toolWrappers = withToolWrapper(options.toolWrappers, "mv",
+			fakeMvHoldingTheRename(filepath.Join(dir, renameArgsFile), filepath.Join(dir, renameReleaseFile)))
+	}
+
 	bin := writeFakeAZ(t, options)
 
 	started := filepath.Join(dir, "fake-started")
 	release := filepath.Join(dir, "fake-release")
+	hold := []string{
+		"SHIFT2EU_FAKE_AZ_HOLD_KEY=graph query|page-1",
+		"SHIFT2EU_FAKE_AZ_HOLD_STARTED=" + started,
+		"SHIFT2EU_FAKE_AZ_HOLD_RELEASE=" + release,
+	}
+
+	if options.holdAtRename {
+		started = filepath.Join(dir, renameArgsFile)
+		release = filepath.Join(dir, renameReleaseFile)
+		hold = nil
+	}
 
 	writePlantedFile(t, filepath.Join(dir, "inventories", "keep.txt"), "keep me\n")
 
@@ -1008,11 +1078,7 @@ func startAzureScript(t *testing.T, options scriptRunOptions) *signalledRun {
 
 	cmd := exec.CommandContext(ctx, "bash", azureInventoryScriptAbs(t))
 	cmd.Dir = dir
-	cmd.Env = append(azureScriptEnv(t, bin, dir, options.env),
-		"SHIFT2EU_FAKE_AZ_HOLD_KEY=graph query|page-1",
-		"SHIFT2EU_FAKE_AZ_HOLD_STARTED="+started,
-		"SHIFT2EU_FAKE_AZ_HOLD_RELEASE="+release,
-	)
+	cmd.Env = append(azureScriptEnv(t, bin, dir, options.env), hold...)
 
 	var stdout, stderr bytes.Buffer
 
@@ -1037,6 +1103,10 @@ func startAzureScript(t *testing.T, options scriptRunOptions) *signalledRun {
 	}
 
 	waitForPath(t, started, "the fake's hold marker")
+
+	if options.holdAtRename {
+		run.staged = stagedAtTheRename(t, dir, started)
+	}
 
 	return run
 }
@@ -1135,6 +1205,12 @@ func writeFakeAZ(t *testing.T, options scriptRunOptions) string {
 		path, err := exec.LookPath(tool)
 		if err != nil {
 			t.Fatalf("%s is not on PATH; the Azure inventory script and its fake need it: %v", tool, err)
+		}
+
+		if body, ok := options.toolWrappers[tool]; ok {
+			writeToolWrapper(t, filepath.Join(bin, tool), path, body)
+
+			continue
 		}
 
 		plantSymlink(t, filepath.Join(bin, tool), path)

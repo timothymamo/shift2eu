@@ -538,6 +538,39 @@ func TestInventoryScriptGCP(t *testing.T) {
 		}
 	})
 
+	t.Run("a failure the guide handles in a command substitution warns the step and does not fail it", func(t *testing.T) {
+		// The record-set count's line is `if routed_types=$(gcloud dns record-sets
+		// list ...)`: the guide handles the failure itself, so the step warns and the
+		// run ends 0 under every bash, bash 3.2's inherited ERR trap inside the
+		// substitution included (issue #848).
+		run := runGCPScript(t, scriptRunOptions{
+			args: []string{"--with-optional"},
+			env:  map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "dns record-sets list|shop-zone"},
+		})
+
+		wantExit(t, run, 0)
+
+		// The control: the loop asked the other public zone after the handled
+		// failure, so the guard let the step go on instead of leaving it unrun.
+		if !hasCallArgs(run.gcloudCalls, "dns record-sets list", "--zone=blog-zone") {
+			t.Errorf("the run made no `gcloud dns record-sets list --zone=blog-zone` after the handled failure, want the loop to go on to its next zone\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "dns-routing") {
+			t.Errorf("the end-of-run summary does not name the step whose guide line handles the failure, want it listed (its name names dns-routing)\nsummary = %q", summary)
+		}
+
+		if !strings.Contains(strings.ToLower(summary), "warn") {
+			t.Errorf("the end-of-run summary names the step but as no warning, want the warning list: the guide's own line handles the failure, so the step warns and the run ends 0 (issue #848)\nsummary = %q", summary)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a handled failure (%v), want it built and the exit status to say nothing failed", err)
+		}
+	})
+
 	t.Run("a step whose call warns is named in the end-of-run summary and the run exits 0", func(t *testing.T) {
 		run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_WARN_KEY": "compute snapshots list"}})
 
@@ -867,6 +900,51 @@ func TestInventoryScriptGCP(t *testing.T) {
 		wantNoStagedInventory(t, run.outDir(), "gcp")
 	})
 
+	t.Run("a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "gcp.inventory.json")
+
+		run := runGCPScript(t, scriptRunOptions{
+			toolWrappers: map[string]string{"mv": fakeMvPlantingADirectory(inventory)},
+		})
+
+		wantFailedInventoryWrite(t, run, "gcp", inventory, filepath.Join(run.dir, inventory))
+
+		// A failed write keeps the raw output, so the visitor can collect again
+		// (ADR 0056).
+		wantFileNames(t, filepath.Join(run.outDir(), "gcp"), slices.Clone(gcpRawFiles))
+	})
+
+	t.Run("a link to a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "gcp.inventory.json")
+		planted := filepath.Join("inventories", "planted-directory")
+
+		run := runGCPScript(t, scriptRunOptions{
+			toolWrappers: map[string]string{"mv": fakeMvPlantingALink(inventory, planted)},
+		})
+
+		wantFailedInventoryWrite(t, run, "gcp", inventory, filepath.Join(run.dir, planted))
+
+		wantFileNames(t, filepath.Join(run.outDir(), "gcp"), slices.Clone(gcpRawFiles))
+	})
+
+	t.Run("mv removed from PATH fails the write, removes the staged file and writes no inventory", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{omitTools: []string{"mv"}})
+
+		wantExit(t, run, 5)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists after a rename that could not run, want no inventory written", filepath.Join(run.outDir(), "gcp.inventory.json"))
+		}
+
+		if !strings.Contains(run.stderr, filepath.Join("inventories", "gcp.inventory.json")) {
+			t.Errorf("stderr = %q, want it naming %s, the inventory the rename did not write (issue #845 item 4)", run.stderr, filepath.Join("inventories", "gcp.inventory.json"))
+		}
+
+		wantNoStagedInventory(t, run.outDir(), "gcp")
+
+		wantFileNames(t, filepath.Join(run.outDir(), "gcp"), slices.Clone(gcpRawFiles))
+	})
+
 	t.Run("a symlinked inventory is refused and its target unchanged", func(t *testing.T) {
 		run := runGCPScript(t, scriptRunOptions{
 			plant: func(t *testing.T, dir string) {
@@ -968,10 +1046,15 @@ func TestInventoryScriptGCP(t *testing.T) {
 		if info, err := os.Stat(filepath.Join(run.outDir(), "gcp")); err != nil || !info.IsDir() {
 			t.Errorf("<out>/gcp is gone after the run (%v), want the directory the run did not create kept (PRD #828, --out and the clean-up)", err)
 		}
+
+		// The run removed no file, so its message says so whole: the earlier
+		// directory is kept with what the run wrote into it, and the message names
+		// it rather than leaving an empty list or a dangling ':' (issue #845 item 7).
+		wantNothingRemovedSaid(t, run, filepath.Join("inventories", "gcp"))
 	})
 
-	t.Run("SIGINT removes the directory the run created and leaves its sibling", func(t *testing.T) {
-		run := startGCPScript(t, scriptRunOptions{})
+	t.Run("SIGINT at the rename removes the staged inventory and the directory the run created, and leaves its sibling", func(t *testing.T) {
+		run := startGCPScript(t, scriptRunOptions{holdAtRename: true})
 
 		stopScriptAndHoldCleanUp(t, run, "gcp", func(t *testing.T) {
 			t.Helper()
@@ -981,16 +1064,36 @@ func TestInventoryScriptGCP(t *testing.T) {
 	})
 }
 
-// startGCPScript starts a run that waits at one collect call, so the test can
-// signal the script's own pid while the fake blocks.
+// startGCPScript starts a run that holds, so the test can signal the script's
+// own pid: at one collect call while the fake blocks, or, with holdAtRename, at
+// the moment the inventory is renamed, with the staged file in --out.
 func startGCPScript(t *testing.T, options scriptRunOptions) *signalledRun {
 	t.Helper()
 
 	dir := t.TempDir()
+
+	options.dir = dir
+
+	if options.holdAtRename {
+		options.toolWrappers = withToolWrapper(options.toolWrappers, "mv",
+			fakeMvHoldingTheRename(filepath.Join(dir, renameArgsFile), filepath.Join(dir, renameReleaseFile)))
+	}
+
 	bin := writeFakeGCloud(t, options)
 
 	started := filepath.Join(dir, "fake-started")
 	release := filepath.Join(dir, "fake-release")
+	hold := []string{
+		"SHIFT2EU_FAKE_GCLOUD_HOLD_KEY=compute disks list",
+		"SHIFT2EU_FAKE_GCLOUD_HOLD_STARTED=" + started,
+		"SHIFT2EU_FAKE_GCLOUD_HOLD_RELEASE=" + release,
+	}
+
+	if options.holdAtRename {
+		started = filepath.Join(dir, renameArgsFile)
+		release = filepath.Join(dir, renameReleaseFile)
+		hold = nil
+	}
 
 	writePlantedFile(t, filepath.Join(dir, "inventories", "keep.txt"), "keep me\n")
 
@@ -998,11 +1101,7 @@ func startGCPScript(t *testing.T, options scriptRunOptions) *signalledRun {
 
 	cmd := exec.CommandContext(ctx, "bash", gcpInventoryScriptAbs(t))
 	cmd.Dir = dir
-	cmd.Env = append(gcpScriptEnv(t, bin, dir, options.env),
-		"SHIFT2EU_FAKE_GCLOUD_HOLD_KEY=compute disks list",
-		"SHIFT2EU_FAKE_GCLOUD_HOLD_STARTED="+started,
-		"SHIFT2EU_FAKE_GCLOUD_HOLD_RELEASE="+release,
-	)
+	cmd.Env = append(gcpScriptEnv(t, bin, dir, options.env), hold...)
 
 	var stdout, stderr bytes.Buffer
 
@@ -1027,6 +1126,10 @@ func startGCPScript(t *testing.T, options scriptRunOptions) *signalledRun {
 	}
 
 	waitForPath(t, started, "the fake's hold marker")
+
+	if options.holdAtRename {
+		run.staged = stagedAtTheRename(t, dir, started)
+	}
 
 	return run
 }
@@ -1126,6 +1229,12 @@ func writeFakeGCloud(t *testing.T, options scriptRunOptions) string {
 		path, err := exec.LookPath(tool)
 		if err != nil {
 			t.Fatalf("%s is not on PATH; the GCP inventory script and its fake need it: %v", tool, err)
+		}
+
+		if body, ok := options.toolWrappers[tool]; ok {
+			writeToolWrapper(t, filepath.Join(bin, tool), path, body)
+
+			continue
 		}
 
 		plantSymlink(t, filepath.Join(bin, tool), path)
