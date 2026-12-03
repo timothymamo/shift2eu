@@ -31,10 +31,14 @@ type generator struct {
 	template   string
 }
 
-// generators are the sources the generator writes a script for (PRD #828
-// milestone 1: AWS).
+// generators are the sources the generator writes a script for: AWS (PRD #828
+// milestone 1), GCP and Azure (milestone 2).
 func generators() []generator {
-	return []generator{{key: "aws", cli: "aws", setup: awsSetup, buildInput: awsBuildInput, template: awsTemplate}}
+	return []generator{
+		{key: "aws", cli: "aws", setup: awsSetup, buildInput: awsBuildInput, template: awsTemplate()},
+		{key: "gcp", cli: "gcloud", setup: gcpSetup, buildInput: gcpBuildInput, template: gcpTemplate()},
+		{key: "azure", cli: "az", setup: azureSetup, buildInput: azureBuildInput, template: azureTemplate()},
+	}
 }
 
 func main() {
@@ -169,7 +173,7 @@ func generate(g generator, source inventoryguide.Source, guide []string, program
 			inventoryguide.File, source.Collect, g.setup, collect[0])
 	}
 
-	steps, err := collectSteps(source.Collect, g.cli, collect[1:])
+	steps, definitions, err := collectCommands(source.Collect, g.cli, collect[1:])
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +192,10 @@ func generate(g generator, source inventoryguide.Source, guide []string, program
 		return nil, err
 	}
 
-	var stepFunctions, skipped, calls bytes.Buffer
+	var stepFunctions, helpers, skipped, calls bytes.Buffer
 
 	writeStepFunctions(&stepFunctions, steps)
+	writeDefinitions(&helpers, definitions)
 	writeSkippedOptional(&skipped, steps)
 	writeStepCalls(&calls, steps)
 
@@ -200,6 +205,7 @@ func generate(g generator, source inventoryguide.Source, guide []string, program
 
 	script := strings.NewReplacer(
 		"{{STEPS}}", stepFunctions.String(),
+		"{{DEFINITIONS}}", helpers.String(),
 		"{{SKIPPED}}", skipped.String(),
 		"{{CALLS}}", calls.String(),
 		"{{BUILD}}", build,

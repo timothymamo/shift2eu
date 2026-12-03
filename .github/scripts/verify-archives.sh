@@ -10,12 +10,14 @@
 # examples/<source>/inventory.json, with their directories, and exactly the jq programs
 # docs/guide/inventory.md builds an inventory with (issue #178): docs/guide/inventory/<source>.jq for
 # aws, azure and gcp, and exactly the committed inventory scripts beside them (PRD #828):
-# docs/guide/inventory/shift2eu-inventory-aws.sh. Any other entry fails the run, so a stray file under
+# docs/guide/inventory/shift2eu-inventory-aws.sh, docs/guide/inventory/shift2eu-inventory-gcp.sh and
+# docs/guide/inventory/shift2eu-inventory-azure.sh. Any other entry fails the run, so a stray file under
 # docs/ (a .jq file there that is not one of the three), or any file under examples/ that is not a known
 # sample (a real inventory committed as examples/<name>/inventory.json), never ships unnoticed. Each
-# archive must hold every sample, jq program and inventory script too. Every entry must be a regular file or a directory: a symbolic
-# link, hard link or device fails the run too. Every built platform has one archive, and checksums.txt
-# lists and matches every archive and must pass sha256sum -c in dist/ as a whole.
+# archive must hold every sample, jq program and inventory script too. Every entry must be a regular
+# file or a directory: a symbolic link, hard link or device fails the run too. Every built platform has
+# one archive, and checksums.txt lists and matches every archive and must pass sha256sum -c in dist/ as
+# a whole.
 # It then mirrors release.yml's hand-over of the archives to attest-archives (issues #156 and #163): the
 # files its patterns pick must pass sha256sum -c checksums.txt, and the subjects they attest must be
 # exactly the archives and checksums.txt, which must also be exactly what GoReleaser would upload to the
@@ -37,8 +39,9 @@ for tool in goreleaser jq; do
   command -v "${tool}" >/dev/null || { echo "${tool} is not on PATH" >&2; exit 1; }
 done
 
-# The site's bundle .goreleaser.yaml's checksum and release extra_files take (./bin/shift2eu-site_*.tar.gz):
-# exactly one, or checksums.txt would list another bundle, or none, than the one checked below.
+# The site's bundle .goreleaser.yaml's checksum and release extra_files take
+# (./bin/shift2eu-site_*.tar.gz): exactly one, or checksums.txt would list another bundle, or none,
+# than the one checked below.
 shopt -s nullglob
 site_bundles=(bin/shift2eu-site_*.tar.gz)
 shopt -u nullglob
@@ -106,12 +109,12 @@ sift() {
 }
 
 # check_archive archive own: the archive holds exactly one binary, own (or own.exe), at its root, and
-# otherwise only the root files (root_files: LICENSE, NOTICE, README.md, SECURITY.md), Markdown pages under
-# docs/, the inventory guide's jq programs (guide_programs), its inventory scripts (guide_scripts) and
-# the samples (with their directories, sample_dirs), each a regular file or a directory. No other binary
-# is on that list, so an archive holding one fails too. It must hold every root file, sample, jq program
-# and inventory script. Under examples/ it may
-# hold only the samples: one list, so a file there that is not a known sample fails the run.
+# otherwise only the root files (root_files: LICENSE, NOTICE, README.md, SECURITY.md), Markdown pages
+# under docs/, the inventory guide's jq programs (guide_programs), its inventory scripts (guide_scripts)
+# and the samples (with their directories, sample_dirs), each a regular file or a directory. No other
+# binary is on that list, so an archive holding one fails too. It must hold every root file, sample, jq
+# program and inventory script. Under examples/ it may hold only the samples: one list, so a file there
+# that is not a known sample fails the run.
 check_archive() {
   local archive="$1" own="$2" list long special owns stray sample
   list="$(entries "${archive}")" || { problem "${archive}: cannot list its entries"; return; }
@@ -165,9 +168,12 @@ for source in aws azure gcp; do
 done
 # The committed inventory scripts make inventory-scripts writes from docs/guide/inventory.md (PRD #828,
 # decision 5), which the release archive ships beside the jq programs: every archive must hold each of
-# them. Milestone 1 has the AWS script only; a new source's script is added here as well as under
-# docs/guide/inventory/.
-guide_scripts=(docs/guide/inventory/shift2eu-inventory-aws.sh)
+# them. Milestones 1 and 2 have the AWS, GCP and Azure scripts; a new source's script is added here as
+# well as under docs/guide/inventory/.
+guide_scripts=()
+for source in aws gcp azure; do
+  guide_scripts+=("docs/guide/inventory/shift2eu-inventory-${source}.sh")
+done
 # The allow list beyond the Markdown pages, one exact path a line, for grep -f: a file, not a process
 # substitution, whose status $? would never see.
 allowed="${work}/allowed-files"
@@ -209,11 +215,11 @@ grep -qxF "${site_line}" "${dist}/checksums.txt" ||
 
 # The release's hand-over of the archives (issues #156 and #163), on this snapshot: release.yml's
 # goreleaser job uploads the files its patterns match, dist/shift2eu_*.tar.gz, dist/shift2eu_*.zip and
-# dist/checksums.txt, as the workflow
-# artifact archives; attest-archives downloads it, runs sha256sum -c checksums.txt in it and attests
-# every file the same patterns match, directories descended into, as actions/upload-artifact and
-# actions/attest-build-provenance both expand them. A bare dist/shift2eu_* would also match
-# GoReleaser's build directories (dist/shift2eu_linux_amd64_v1/ ...) and hand on their binaries.
+# dist/checksums.txt, as the workflow artifact archives; attest-archives downloads it, runs sha256sum
+# -c checksums.txt in it and attests every file the same patterns match, directories descended into, as
+# actions/upload-artifact and actions/attest-build-provenance both expand them. A bare dist/shift2eu_*
+# would also match GoReleaser's build directories (dist/shift2eu_linux_amd64_v1/ ...) and hand on their
+# binaries.
 # The artifact must pass sha256sum -c, so checksums.txt may list nothing the patterns leave out, and the
 # subjects must be exactly the files checksums.txt lists (the archives and the site's bundle, which
 # attest-archives downloads beside them from the site job's artifact) and checksums.txt itself: a file

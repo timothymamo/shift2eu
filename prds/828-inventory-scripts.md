@@ -1,7 +1,8 @@
 # PRD #828: Inventory scripts per hyperscaler
 
 **Status:** In progress: milestone 1 done (generator, AWS script, its tests, ADR 0056), pending the two
-manual Mac checks (BSD `xargs -r`, macOS `/bin/bash` 3.2 run); milestone 2 (GCP and Azure scripts) next
+manual Mac checks (BSD `xargs -r`, macOS `/bin/bash` 3.2 run); milestone 2 (GCP and Azure scripts, the
+guide's `--subscription` on every `az` call) in progress, pending its manual macOS `/bin/bash` 3.2 run
 **Issue:** #828
 
 ## Problem
@@ -67,7 +68,8 @@ Common options:
   successful build, and also when it stops early (a trap), and says so. It deletes only the directory it
   created in that run: it creates `<dir>/<source>` with `mkdir` without `-p` on that last component
   (the parents with `mkdir -p`), records that it did, and the trap and the clean-up remove it only when
-  that record is set, never a path it did not create. It refuses an empty `--out`, `/`, and a value
+  that record is set, never a path it did not create. It refuses an empty `--out`, `/`, a value that
+  resolves to the root directory (`/./`, `/x/../..`: for that reason, before any `mkdir`), and a value
   that starts with `-`, before any CLI call. It also refuses, with exit 2 before any CLI call, a
   `--out` that is a symbolic link, and a `<dir>/<source>` that exists as one. Its `rm -r` never
   follows a symbolic link: it names the directory it created, not a path through a link, and `rm -r`
@@ -99,13 +101,26 @@ In order, each step printed on stderr in one line before it runs:
    as the guide's commands do ("The loops below go on when one call fails"); at the end the script lists
    every failed step (decision 9). Each step runs with `pipefail` and an ERR trap (ADR 0056), so a
    failure at a pipeline's head, in a `{ ...; }` group or in any iteration of a loop fails the step; a
-   failure at the step's own level ends it, one inside a loop lets the loop go on. A step that succeeds
-   but writes to stderr is listed at the end as warned, with exit 0.
+   failure at the step's own level ends it, one inside a loop lets the loop go on. That holds for every
+   loop, wherever it stands: a loop in a pipeline runs in the pipeline's subshell, and a loop that stands
+   as a statement of its own runs in a subshell the generator adds around it and ends with `:`, so its
+   own status is 0 and the step's later statements still run (not `|| :`, which would keep bash from
+   running the trap inside the loop); the generator refuses a loop anywhere else (inside an `if`, a
+   `{ ...; }` group, a `case` or a helper function), which would run at the step's own level; the step's
+   statements are not chained with `&&`, which would keep bash from running the trap inside every
+   element but the last (issue #848). A failure the guide's commands handle
+   (`if ! x=$(...)`, `|| :`) fails no step, under bash 3.2 as under bash 5 (issue #848, ADR 0056): only
+   an assignment in command position is marked, and the generator refuses a substitution assigned
+   through `local`, `export`, `declare`, `readonly` or `typeset`, whose own status hides the
+   substitution's. Steps run with noclobber, so no `>` writes into a file or through a link that is
+   already there. A step that succeeds but writes to stderr is listed at the end as warned, with exit 0.
 4. **Build.** The guide's *Build the ... inventory* command, with `-f` pointing at the embedded program
    (decision 2), into the temporary directory, then, once built, copied to a staged file in `--out`
    (`mktemp "<out>/.<source>.inventory.json.XXXXXX"`, `0600`) and renamed into
    `<out>/<source>.inventory.json` with `mv -f`, after a second check that the path is no link and no
-   directory; the EXIT trap removes a staged file left behind.
+   directory, and checked once more after the rename to hold a regular file: a directory or a link to
+   one planted in between fails the write with exit 5, the staged file the rename moved into it is
+   removed and the raw output kept (issue #845); the EXIT trap removes a staged file left behind.
 5. **Clean up.** Delete the raw output unless `--keep-raw` (above).
 6. **Summary.** The inventory's path, its resource count and how many are `unclassified` (a `jq` read
    of the file just written), the failed steps if any, and the guide's two review reminders: review the
@@ -125,8 +140,12 @@ Rules every script follows, each checked by milestone 1's tests or shellcheck:
   commands run inside functions, each run by `run_step` in a subshell with `pipefail` and an ERR trap
   (decision 3, ADR 0056), which is what lets a failed command be reported without ending the run.
 - No `eval`, no `source` of anything, no `curl`, `wget`, `nc` or other network tool, no `sudo`. The only
-  programs it runs are the CLI, `jq` and the POSIX utilities the guide's commands already use (`mkdir`,
-  `rm` on the one fixed directory, `xargs`, `printf`, `mktemp`).
+  programs it runs are the CLI, `jq` and POSIX utilities: `mkdir`, `rm` (only on what the run created:
+  `<out>/<source>/` when it created it, its temporary directory and its staged inventory), `xargs`,
+  `printf`, `mktemp`, `cat` (the embedded program and the staged copy), `ls` (`ls -ldn`, the mode and
+  numeric owner of `--out` and of a pre-existing `<out>/<source>/`, and `ls -lde`, the ACL behind a
+  macOS `@`) and `mv` (the rename). The visitor's effective uid is bash's own `$EUID`, so no `id` is
+  run.
 - It never prints, logs or writes a credential, a token or the environment, and never reads a CLI's
   credential or config file (CLAUDE.md rule 3); the sign-in check discards its output.
 - It writes only under `--out` and one `mktemp -d` directory for the embedded program, which it removes
@@ -197,7 +216,7 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
 - [x] Given AWS `--region eu-central-1 --region eu-west-1`, then the collect commands run once per region
   with `AWS_REGION` set to it, into `<out>/aws/<region>/`; given `--region all`, then
   `ec2 describe-regions` runs first and every region it returns is collected.
-- [ ] Given GCP `--project p` or Azure `--subscription s`, then every call that names a project or
+- [x] Given GCP `--project p` or Azure `--subscription s`, then every call that names a project or
   subscription names that one, and none reads the CLI's current one.
 - [x] Given a fake CLI that fails one collect command, then the script goes on, builds the inventory,
   names the failed step on stderr and exits 1 (decision 9).
@@ -216,6 +235,42 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
   read fails, then exit 4 before any collect call.
 - [x] Given an unknown option, then exit 2 and no CLI call.
 - [x] Given `<out>/<source>/` exists and is not empty, then the script refuses before any CLI call.
+- [x] Given `<out>/<source>/` exists, empty, and group- or other-writable (or not the visitor's), then
+  exit 2 before any CLI call, naming the path and why; given a link planted at a raw file's path before
+  the first step, then that step fails (the steps run with noclobber) and the link's target is left as
+  it was. Each of the modes 0777, 0770 and 0707 is refused.
+- [x] Given a pre-existing `--out` that another local user could write to (mode 0777 or 0770, not
+  sticky; or not the visitor's and not sticky), then exit 2 before any CLI call, naming the path and
+  why; given a sticky one (mode 1777) the visitor or root owns, then the run goes on and writes the
+  inventory; given a sticky one another user owns (`ls -ldn`'s numeric owner neither the visitor's
+  effective uid, `$EUID`, nor 0), then exit 2 before any CLI call, naming the path and saying it is not
+  yours: in a sticky directory its owner, root and an entry's owner may rename that entry. On Linux
+  `--out /tmp` is accepted (root's, sticky, no ACL); on macOS `/tmp` is a link to `/private/tmp`, and
+  a `--out` that is itself a link is refused, so pass a directory under it, `--out /tmp/<name>` (a link
+  among the parents is allowed; accepted unless it carries an ACL).
+- [x] Given a `--out` another local user makes, writable by others or a symbolic link, between the
+  script's check and its `mkdir -p`, then the check after `mkdir -p` exits 2 before any CLI call,
+  naming the path.
+- [x] Given a pre-existing `--out` or `<out>/<source>/` whose `ls -ldn` mode string carries an ACL (a
+  `+` as its 11th character, or an `@` there, macOS's mark that hides the `+`, with an `ls -lde`
+  listing of more than the mode line), then exit 2 before any CLI call, naming the path and the ACL;
+  an `@` whose `ls -lde` listing is the mode line alone (an extended attribute) is accepted.
+- [x] Given Azure `--subscription` holding a control character, then exit 2 before any CLI call; given
+  an `az account show` answer holding one, then exit 4 before any collect call.
+- [x] Given AWS `--region` or `AWS_REGION` holding a control character, or an `aws configure get
+  region` answer holding one, then exit 2; given a region `aws ec2 describe-regions` names holding
+  one, then exit 4 before any collect call; given GCP `--project` holding one, then exit 2 before any
+  CLI call, and given a `gcloud config get-value project` answer holding one, then exit 2 before any
+  collect call. Each message says `control character` and names where the value came from, never the
+  value, so no forged line reaches stderr. A control character is a C0 one, DEL or a C1 one
+  (U+0080-U+009F, matched by its UTF-8 bytes in any locale). Given a region `aws ec2 describe-regions`
+  names that holds none but is no region name, then exit 4, saying `no region name` without the value.
+- [x] Given `--out`, `TMPDIR` or an unknown option holding a control character, then exit 2 before any
+  CLI call, the message naming where the value came from, never the value.
+- [x] Given an Azure account list holding an ID that is no resource ID (not `/subscriptions/...`, or
+  holding `?`, `#`, `@`, `%`, `\`, white space or a control character), then no `az rest` call is made
+  with it, the step warns with a line that names no ID (`skipped an id that is no resource ID`), no
+  control byte reaches stderr, and the other IDs are still asked for.
 - [x] Given `--out ''`, `--out /` or `--out -x`, then exit 2 before any CLI call, and nothing on disk
   changes.
 - [x] Given a `--out` that is a symbolic link (to a directory the test planted), or a `<out>/<source>`
@@ -228,7 +283,8 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
   `/tmp` is one).
 - [x] Given a fake that makes the build fail (the embedded program exits non-zero), then exit 5, the
   inventory file is not left half-written, and `<out>/<source>/` is kept, with or without `--keep-raw`.
-- [x] Given an inventory path that is a directory, or a `mktemp -d` that fails, then exit 5, a message
+- [x] Given an inventory path that is a directory, a directory or a link to one planted there just
+  before the rename, or a `mktemp -d` that fails, then exit 5, a message
   naming the inventory or saying where the raw output is, and the raw output kept; neither a successful
   run, nor a failed write, nor a stopped run leaves a staged inventory (`.<source>.inventory.json.*`)
   anywhere under `--out`.
@@ -240,19 +296,21 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
 
 Generation and lint:
 
-- [ ] Given the guide, when the generator runs, then it writes the three scripts in
+- [x] Given the guide, when the generator runs, then it writes the three scripts in
   `docs/guide/inventory/` byte for byte as committed; a test fails when a committed script is not what
-  the generator writes now, naming the regenerate command. (AWS: met in milestone 1.)
+  the generator writes now, naming the regenerate command. (AWS: met in milestone 1; GCP and Azure:
+  milestone 2.)
 - [x] Given a guide whose *Collect from ...* setup command no longer has the shape the generator expects,
   or a jq program that holds the embedding's delimiter, then the generator fails naming the heading or
   the program.
 - [x] Given a guide command the splitter cannot chain (a single `&`, a here document, two statements on
   one line) or one with no statement, then the generator fails naming the heading; a `case` with its
   patterns' `)` and `;;` splits as one statement; `-h` and `--help` exit 0.
-- [ ] `make lint` runs shellcheck on the three scripts (they are tracked `.sh` files, so `dev/shellcheck.sh`
-  picks them up) with no finding. (AWS: met in milestone 1.)
-- [ ] The guide's read-only scan (`TestInventoryGuideCommandsAreReadOnly`) reads the three scripts as it
-  reads the programs the guide ships, with a floor per script, and passes. (AWS: met in milestone 1.)
+- [x] `make lint` runs shellcheck on the three scripts (they are tracked `.sh` files, so `dev/shellcheck.sh`
+  picks them up) with no finding. (AWS: met in milestone 1; GCP and Azure: milestone 2.)
+- [x] The guide's read-only scan (`TestInventoryGuideCommandsAreReadOnly`) reads the three scripts as it
+  reads the programs the guide ships, with a floor per script, and passes. (AWS: met in milestone 1;
+  GCP and Azure: milestone 2.)
 
 Site and release:
 
@@ -287,9 +345,14 @@ Each milestone ships as one PR, in this order.
    package exactly. The BSD `xargs -r` check on the maintainer's Mac (decision 13) and the manual
    macOS `/bin/bash` run (decision 14), both recorded in the PR. Accepted when every AWS-related
    criterion above passes and `make check` and `make test-e2e` pass.
-2. [ ] **GCP and Azure scripts.** The two scripts and their fake-CLI tests; the guide's
-   `--subscription "$subscription"` on every `az` call that takes one (decision 10); the manual macOS
-   `/bin/bash` run (decision 14). Accepted when every criterion above passes for GCP and Azure.
+2. [x] **GCP and Azure scripts.** Done, pending the manual Mac check below, which stays open:
+   - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14).
+
+   The two scripts and their fake-CLI tests; the guide's `--subscription "$subscription"` on every `az`
+   call that takes one (decision 10); `make test-bash32` in CI and the fix of issue #848 it found
+   (decision 14); the checks of issue #845; the manual macOS `/bin/bash` run (decision 14). Accepted
+   when every criterion above passes for GCP and Azure and `make check`, `make test-e2e` and `make
+   test-bash32` pass.
 3. [ ] **Site, manifest, deploy and release.** The links on `site/inventory.html`, the scripts in the
    bundle and `manifest.json`, `ci/sitedeploy`'s headers, the browser smoke test, the privacy and verify
    wording, the release archive check, and the guide's *Before you start* and *How the programs work*
@@ -337,7 +400,9 @@ Each milestone ships as one PR, in this order.
      with its comment as the step's name, called as `if ! step_<n>; then <record the failure>; fi`.
      Within a step, its commands are chained with `&&`: `set -e` does not apply inside a function
      called from `if`, so without the chain a step's later commands would run after an earlier one
-     failed (ADR 0056). A
+     failed (ADR 0056). Superseded during the work: each step is run by `run_step`, whose ERR trap
+     ends the step at its first failed statement, and its statements are no longer chained with `&&`
+     (issue #848, decision 14, ADR 0056). A
      command whose comment starts `# Optional` runs only with `--with-optional`. The first command of
      each *Collect from ...* section, which sets the guide's variables (`AWS_REGION` and `out`; `project`
      and `out`; `subscription` and `out`), is replaced by the script's option handling: the generator
@@ -402,7 +467,23 @@ Each milestone ships as one PR, in this order.
 14. **Testing bash 3.2.** CI runs Linux only. Shellcheck with `shell=bash`, a test that refuses the
     bash 4 constructs listed under *Behaviour* in the generated scripts, and one manual run on macOS
     `/bin/bash` per milestone, recorded in the PR. A CI job on a macOS runner is a follow-up to propose
-    only if the manual runs ever find a difference.
+    only if the manual runs ever find a difference. Milestone 2 adds `make test-bash32`, a step of CI's
+    Test job: the fake-CLI rows of the three scripts under bash 3.2.57, the release macOS ships as
+    `/bin/bash`, copied from a pinned image, on Linux. It found issue #848: under bash 3.2 an ERR trap
+    inherited through `set -E` runs inside a command substitution whose last command fails even when the
+    guide handles the substitution (`if ! page=$(...)`), so a step whose guide line only warned was
+    marked failed; and, under both bashes, no ERR trap runs for a failure inside a loop or a group that is
+    an element of a `&&` chain other than its last. The fix (ADR 0056): every substitution a step
+    assigns to a variable opens with `in_assignment`, which notes its level so the trap marks nothing
+    there (the assignment's own status carries the failure, and the trap sees it there when the guide
+    does not handle it); the step's statements are no longer chained with `&&`; and a loop that stands as
+    a statement runs in a subshell of its own, ended with `:`, so every loop goes on after a failed call
+    and so does the step. The review of that fix narrowed it: only an assignment in command position is
+    marked, read with the statement's quotes, a substitution assigned through `local`, `export`,
+    `declare`, `readonly` or `typeset` is refused, and so is a loop that would run at the step's own
+    level (inside an `if`, a `{ ...; }` group, a `case` or a helper function), so "every loop goes on"
+    holds for every loop the generator accepts. The manual macOS run stays, as the one check on a real
+    Mac.
 15. **"View it" opens the bundle's copy.** The bundle's copy is the one the visitor downloads and the
     manifest covers; GitHub's at the release tag shows history and highlighting. "View it" opens the
     bundle's file (served as text), and the page's existing line under each source keeps linking the

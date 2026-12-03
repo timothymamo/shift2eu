@@ -154,9 +154,9 @@ var armNamePatterns = func() []*regexp.Regexp {
 // sample's: the shape a sample storage account has (example and generic words
 // run together, exampledata) or the one a sample bucket has (example- and
 // generic words, example-data), as these types allow hyphens. Both are matched
-// case-insensitively. The inventory guide's synthetic shop names (psql-shop,
-// sb-shop) are no sample's shape: realDataAllowList excuses each in the guide's
-// files that write it.
+// case-insensitively. The inventory guide's synthetic shop names (psql-shop)
+// are no sample's shape: realDataAllowList excuses it in the guide's file that
+// writes it.
 func sampleARMName(name string) bool {
 	return sampleStorageAccount(name) || sampleBucket(name)
 }

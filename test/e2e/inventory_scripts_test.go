@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/timothymamo/shift2eu/internal/testutil"
-	"github.com/timothymamo/shift2eu/test/internal/cloudreadonly"
 )
 
 // This file runs the AWS inventory script, docs/guide/inventory/shift2eu-inventory-aws.sh,
@@ -59,6 +58,13 @@ import (
 // run may print the canary credential the test puts in the fakes' environment,
 // need a real credential, open a connection or depend on the clock beyond the
 // bounded waits below.
+//
+// The harness this file defines is source-neutral where it can be, and the GCP
+// and Azure rows of PRD #828 milestone 2 use it too (inventory_scripts_gcp_test.go,
+// inventory_scripts_azure_test.go): the run options and outcome, the checked
+// exit statuses, the planted files and links, the modes, the clean-up, the
+// canary scan and the call checks in inventory_scripts_calls_test.go. A new
+// source's test adds its fake, its table and its rows, not a second harness.
 
 const (
 	// awsInventoryScriptPath is the script under test, relative to this package.
@@ -80,6 +86,17 @@ const (
 	// scriptWaitTimeout bounds a wait for the fake's marker or for a signalled
 	// script to exit.
 	scriptWaitTimeout = 30 * time.Second
+	// awsPrintedStepNote is the line the row's step prints to its own stdout:
+	// run_step must leave a step's stdout alone, since it captures the step's
+	// stderr only (issue #845 item 1).
+	awsPrintedStepNote = "a note the step prints to its own stdout"
+	// renameArgsFile and renameReleaseFile name the files the fake mv of a run
+	// that holds the rename writes, relative to the run's working directory: the
+	// arguments of the rename the script is about to make, staged file and
+	// inventory path, and the release the test writes once it has signalled the
+	// script (issue #845 item 7).
+	renameArgsFile    = "fake-mv-args"
+	renameReleaseFile = "fake-mv-release"
 )
 
 // awsScriptTools are the programs the script and the fake run: the script's own
@@ -89,9 +106,11 @@ const (
 // it. mv is a local rename, not a network or privilege tool: the run writes the
 // inventory through a temporary file beside it and renames it into place, which
 // replaces a symlink planted at the inventory path instead of following it
-// (auditor 1).
+// (auditor 1). ls is the script's own too: it reads the mode of a pre-existing
+// <out>/<source> with ls -ldn, and the ACL behind macOS's @ with ls -lde
+// (auditor 1, ADR 0056).
 var awsScriptTools = []string{
-	"bash", "cat", "awk", "jq", "ln", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
+	"bash", "cat", "awk", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
 	// A few POSIX utilities a script may use for its own messages and paths;
 	// offering them changes no row, since a row that takes a tool away is the
 	// row that leaves it out of this list.
@@ -266,6 +285,18 @@ func (c awsCall) String() string {
 	return strings.Join(c.args, " ")
 }
 
+// cli is the CLI the fake stands in for.
+func (c awsCall) cli() string { return "aws" }
+
+// arguments are the call's arguments, the CLI's own name left out.
+func (c awsCall) arguments() []string { return c.args }
+
+// logLine names the call as the fake's log holds it: the region the run's
+// environment named, then the call.
+func (c awsCall) logLine() string {
+	return fmt.Sprintf("AWS_REGION=%s aws %s", c.region, c.String())
+}
+
 // scriptRunOptions is what one run of the script gets beyond the fakes: its
 // arguments, the environment entries its row adds, the tools its row leaves off
 // PATH, the call its fake fails, overrides, holds or plants a symlink before,
@@ -277,6 +308,10 @@ type scriptRunOptions struct {
 	omitTools []string
 	// noAWS leaves the fake aws off the run's PATH.
 	noAWS bool
+	// noGCloud leaves the fake gcloud off the run's PATH.
+	noGCloud bool
+	// noAZ leaves the fake az off the run's PATH.
+	noAZ bool
 	// overrideStdout, with overrideKey, is the call whose answer the fake prints
 	// instead of its fixture.
 	overrideKey    string
@@ -285,6 +320,23 @@ type scriptRunOptions struct {
 	// symlink inside this run's raw directory to a file outside --out.
 	symlinkKey    string
 	symlinkTarget string
+	// script, when set, is the script the row runs instead of the committed one:
+	// the committed script with one line added, for the row whose step prints to
+	// its stdout, which no guide command does (awsScriptWithPrintingStep).
+	script string
+	// toolWrappers replaces a tool on the run's PATH with a script of the row's
+	// own, keyed by the tool's name: @REAL@ in the script is the machine's own
+	// tool, which the run's PATH holds only through this file. The rows that
+	// need a tool to act as the script runs it use it: the fake mv that plants a
+	// directory or a link at the inventory's path before the rename, the one that
+	// holds the run at the rename, and the fake jq that fails one read inside a
+	// loop (issues #845 and #848).
+	toolWrappers map[string]string
+	// holdAtRename makes the run's PATH hold a fake mv that waits at the
+	// inventory's rename, so a row signals the script with the staged file in
+	// --out: the script's trap then has that file to remove, which the row would
+	// not see with a signal during a collect call (issue #845 item 7).
+	holdAtRename bool
 	// dir is the run's working directory; "" gives it a fresh one.
 	dir string
 	// plant prepares the working directory before the run, for the rows that
@@ -292,13 +344,30 @@ type scriptRunOptions struct {
 	plant func(t *testing.T, dir string)
 }
 
-// scriptRun is what one run did: its streams, its exit status, the directory it
-// ran in and the calls the fake answered.
-type scriptRun struct {
+// scriptRunOutcome is what a run of an inventory script did, whichever source
+// it collects: its streams, its exit status and the directory it ran in. The
+// run records of every source embed it, so the checks that read nothing but
+// those serve each source's rows alike (PRD #828 milestone 2 adds the GCP rows
+// in inventory_scripts_gcp_test.go and the Azure rows in
+// inventory_scripts_azure_test.go).
+type scriptRunOutcome struct {
 	stdout, stderr string
 	exit           int
 	dir            string
-	calls          []awsCall
+}
+
+// base returns the run's outcome, for the checks that read only it.
+func (r scriptRunOutcome) base() scriptRunOutcome { return r }
+
+// scriptRunBase is a source's run record, read through its outcome alone.
+type scriptRunBase interface{ base() scriptRunOutcome }
+
+// scriptRun is what one AWS run did: its outcome and the calls the fake
+// answered.
+type scriptRun struct {
+	scriptRunOutcome
+
+	calls []awsCall
 }
 
 // requireAWSInventoryScript fails the test when the committed script is
@@ -339,6 +408,12 @@ func TestInventoryScriptAWS(t *testing.T) {
 		wantExit(t, run, 0)
 
 		assertCallsAllowed(t, run.calls)
+
+		// The rows below read the calls the fake logged, and the allow list above
+		// passes over an empty list: the default run makes the guide's every collect
+		// call, so a log the parser reads as nothing fails here rather than letting
+		// those checks pass vacantly (N-d).
+		wantCallsRecorded(t, run.calls, 30)
 
 		inventory := readInventory(t, run)
 
@@ -505,7 +580,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 
 		if hasCall(run.calls, "s3api get-bucket-versioning") {
-			t.Errorf("the step's later command ran after its first command failed, want the step's commands chained with && and skipped after the first failure\ncalls = %v", callStrings(run.calls))
+			t.Errorf("the step's later command ran after its first command failed, want the step's later commands skipped: run_step's ERR trap ends the step at its first failed statement\ncalls = %v", callStrings(run.calls))
 		}
 
 		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
@@ -593,16 +668,21 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
-	t.Run("--out '', / and -x are refused before any CLI call and change nothing", func(t *testing.T) {
+	t.Run("--out '', / and -x, and a --out that resolves to the root, are refused before any CLI call and change nothing", func(t *testing.T) {
 		tests := []struct {
 			name string
 			args []string
+			// wantRootMessage marks the --out values that resolve to the root
+			// directory without being spelled `/`: the refusal names the root, so
+			// the row says why the run stops and holds on a runner that may write
+			// /, where the mkdir under it would succeed (issue #845 item 2).
+			wantRootMessage bool
 		}{
 			{name: "an empty --out", args: []string{"--out", ""}},
 			{name: "/ as --out", args: []string{"--out", "/"}},
 			{name: "a --out that starts with -", args: []string{"--out", "-x"}},
-			{name: "/./ as --out", args: []string{"--out", "/./"}},
-			{name: "/x/../.. as --out", args: []string{"--out", "/x/../.."}},
+			{name: "/./ as --out", args: []string{"--out", "/./"}, wantRootMessage: true},
+			{name: "/x/../.. as --out", args: []string{"--out", "/x/../.."}, wantRootMessage: true},
 		}
 
 		for _, tc := range tests {
@@ -613,6 +693,10 @@ func TestInventoryScriptAWS(t *testing.T) {
 				wantNoCalls(t, run)
 
 				wantDirectoryEmpty(t, run.dir)
+
+				if tc.wantRootMessage {
+					wantRootRefusal(t, run, tc.args[1])
+				}
 
 				if tc.args[1] == "/" {
 					if _, err := os.Stat("/aws"); !errors.Is(err, os.ErrNotExist) {
@@ -712,6 +796,259 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
+	t.Run("a pre-existing --out that another local user could write to is refused before any CLI call", func(t *testing.T) {
+		// --out itself is checked too, not only <out>/aws: whoever can write to
+		// --out can rename the visitor's <out>/aws away mid-run and put a directory
+		// of their own there, so the run would write through a link to a FIFO they
+		// own or read forged files back from the build. A --out another local user
+		// can write to is refused before any CLI call, 0777 for group and other and
+		// 0770 for the group alone (M1, round 2). A directory the test's own user
+		// owns is the only shape a row can plant, so the not-owned half of the
+		// refusal cannot be reached without root.
+		for _, tc := range []struct {
+			name string
+			mode fs.FileMode
+		}{
+			{name: "group and other", mode: 0o777},
+			{name: "the group alone", mode: 0o770},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{
+					env: awsRegionEnv(awsRegion),
+					plant: func(t *testing.T, dir string) {
+						t.Helper()
+
+						openToOtherUsers(t, filepath.Join(dir, "inventories"), tc.mode)
+					},
+				})
+
+				wantExit(t, run, 2)
+				wantNoCalls(t, run)
+
+				wantWritableRefusal(t, run, "inventories")
+			})
+		}
+	})
+
+	t.Run("a pre-existing --out whose mode string shows an ACL is refused before any CLI call", func(t *testing.T) {
+		// The ACL half of the --out check: an ACL out of the mode bits lets another
+		// local user write to a directory whose mode lets the owner alone do so, and
+		// the refusal of the marker comes before any CLI call (L1, round 2).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingACL("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantACLRefusal(t, run, "inventories")
+	})
+
+	t.Run("a pre-existing --out whose mode string shows @ and an ACL entry under ls -lde is refused before any CLI call", func(t *testing.T) {
+		// macOS prints @ after the mode bits for a directory with extended
+		// attributes or an ACL, and keeps an ACL's entries out of ls -ld: only
+		// ls -lde prints them, after the mode line. A directory whose -lde output
+		// holds more than that line has an ACL, so it is refused like the + marker
+		// (L1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL("inventories", true)},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantACLRefusal(t, run, "inventories")
+	})
+
+	t.Run("a pre-existing --out whose mode string shows @ but whose ls -lde output is one line is accepted", func(t *testing.T) {
+		// On macOS @ marks an extended attribute as well as an ACL, so @ alone is no
+		// refusal: a directory whose ls -lde output is the mode line alone has an
+		// attribute and no ACL, and the run goes on (L1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL("inventories", false)},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory into an --out whose @ marks an attribute alone (%v), want it accepted: only an ACL after the mode line is refused (L1, round 3)", err)
+		}
+	})
+
+	t.Run("a pre-existing --out that is sticky is accepted", func(t *testing.T) {
+		// A sticky world-writable --out such as /tmp itself is safe: inside it only
+		// a directory's own owner can rename it, so the visitor's <out>/aws stays
+		// theirs and the run goes on (M1, round 2).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, "inventories"), 0o777|fs.ModeSticky)
+			},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory into the sticky --out (%v), want it accepted: only a directory's own owner can rename <out>/aws inside a sticky directory, so a world-writable --out there is no hole (M1)", err)
+		}
+	})
+
+	t.Run("a sticky --out owned by another user is refused before any CLI call", func(t *testing.T) {
+		// A sticky directory only lets an entry's owner, the directory's owner or
+		// root rename that entry, so a sticky --out another local user owns is not
+		// safe: as its owner they can rename the visitor's <out>/aws away mid-run and
+		// put a directory of their own there. The real directory here is the
+		// visitor's, so the refusal can only come from the owner ls -ldn reports: the
+		// fake ls answers a numeric owner of 1234 for it (M1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, "inventories"), 0o777|fs.ModeSticky)
+			},
+			toolWrappers: map[string]string{"ls": fakeLSStickyOwnedBy("inventories", "1234")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantNotYoursRefusal(t, run, "inventories")
+	})
+
+	t.Run("a sticky --out owned by root is accepted", func(t *testing.T) {
+		// /tmp itself is root's and sticky, and the owner's being root is what makes
+		// it safe, so ls -ldn's numeric owner 0 is accepted and the run goes on
+		// (M1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, "inventories"), 0o777|fs.ModeSticky)
+			},
+			toolWrappers: map[string]string{"ls": fakeLSStickyOwnedBy("inventories", "0")},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory into a sticky --out owned by root (%v), want it accepted: root is trusted as /tmp's owner is (M1, round 3)", err)
+		}
+	})
+
+	t.Run("a --out another local user makes between the check and mkdir is refused before any CLI call", func(t *testing.T) {
+		// A --out that does not exist yet was never checked, so another local user
+		// could make it, world-writable, between the script's `[ -d ]` and its
+		// mkdir -p. The fake mkdir makes it 0777 first, the race's result, and the
+		// check after mkdir -p refuses it before any CLI call (L1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mkdir": fakeMkdirMakingTheOutFirst("inventories")},
+		})
+
+		t.Cleanup(func() {
+			if err := os.Chmod(filepath.Join(run.dir, "inventories"), 0o700); err != nil && !errors.Is(err, os.ErrNotExist) { //nolint:gosec // restoring the user's own bits, so the run's temporary directory is removable
+				t.Errorf("restore the user's own bits on the --out the fake mkdir made: %v", err)
+			}
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantWritableRefusal(t, run, "inventories")
+	})
+
+	t.Run("a --out swapped for a symlink between the check and mkdir is refused before any CLI call", func(t *testing.T) {
+		// A --out that does not exist yet was never checked, so another local
+		// user could make it a symbolic link, to a directory the visitor owns,
+		// between the script's `[ -L ]` and its mkdir -p: mkdir -p follows the
+		// link and succeeds, and ls -ldn lists a link's own mode string, which
+		// begins with l, not the directory's. `[ -O ]` follows the link too, so
+		// the re-check after mkdir -p has to refuse the link itself, before any
+		// CLI call (S1).
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mkdir": fakeMkdirPlantingALinkAt("inventories", "inventories-target")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantLinkRefusal(t, run, "inventories")
+	})
+
+	t.Run("a pre-existing --out whose mode ls -ldn cannot read is refused before any CLI call", func(t *testing.T) {
+		// ls -ldn is how the script reads a path's mode, so a call that fails
+		// leaves it no way to tell whether another local user could write
+		// there: it refuses the --out rather than going on (S5).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSFailingMode("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantUnreadableRefusal(t, run, "mode", "ls -ldn", "inventories")
+	})
+
+	t.Run("a pre-existing --out whose ACL ls -lde cannot read is refused before any CLI call", func(t *testing.T) {
+		// macOS marks an ACL with @ after the mode bits and keeps its entries out
+		// of the mode line, so only ls -lde tells an attribute from an ACL: an
+		// -lde that fails leaves the script unable to tell, and it refuses the
+		// --out rather than going on (S5).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACLFailingExtended("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantUnreadableRefusal(t, run, "ACL", "ls -lde", "inventories")
+	})
+
 	t.Run("clean-up removes a symlink inside the raw output and leaves its target", func(t *testing.T) {
 		run := runAWSScript(t, scriptRunOptions{
 			env:           awsRegionEnv(awsRegion),
@@ -767,7 +1104,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 					t.Errorf("stderr = %q, want it saying where the raw output is kept after a failed build (PRD #828, exit 5)", run.stderr)
 				}
 
-				wantNoStagedInventory(t, run.outDir())
+				wantNoStagedInventory(t, run.outDir(), "aws")
 			})
 		}
 	})
@@ -779,30 +1116,39 @@ func TestInventoryScriptAWS(t *testing.T) {
 			step   string
 			args   []string
 			notRun [][]string
+			// ran is the call the row's failing pipeline head names, which the run
+			// has to have made: an empty call log would leave every notRun check
+			// above passing vacuously, so each row holds the log it reads first
+			// (issue #845 item 7).
+			ran string
 		}{
 			{
 				name:   "sns list-topics",
 				fail:   "sns list-topics",
 				step:   "sns-topics.json",
 				notRun: [][]string{{"sns get-topic-attributes"}},
+				ran:    "sns list-topics",
 			},
 			{
 				name:   "sqs list-queues",
 				fail:   "sqs list-queues",
 				step:   "sqs-queues.json",
 				notRun: [][]string{{"sqs get-queue-attributes"}},
+				ran:    "sqs list-queues",
 			},
 			{
 				name:   "eks list-clusters",
 				fail:   "eks list-clusters",
 				step:   "eks.json",
 				notRun: [][]string{{"eks describe-cluster"}, {"eks list-nodegroups"}},
+				ran:    "eks list-clusters",
 			},
 			{
 				name:   "the first batched ec2 describe-instance-types call",
 				fail:   "ec2 describe-instance-types|c7i.metal-24xl,m5.large,m5.metal",
 				step:   "instance types",
 				notRun: [][]string{{"ec2 describe-instance-types", "r6g.large"}},
+				ran:    "ec2 describe-instance-types",
 			},
 			{
 				name: "s3api get-bucket-versioning on a bucket that is not the last",
@@ -835,6 +1181,10 @@ func TestInventoryScriptAWS(t *testing.T) {
 				})
 
 				wantExit(t, run, 1)
+
+				if tc.ran != "" && !hasCall(run.calls, tc.ran) {
+					t.Errorf("the run made no `aws %s`, the call the row's pipeline head names, want it made and logged: the row reads the fake's call log, and a log it read as nothing would leave its notRun checks passing vacuously (issue #845 item 7)\ncalls = %v", tc.ran, callStrings(run.calls))
+				}
 
 				if !strings.Contains(run.stderr, tc.step) {
 					t.Errorf("stderr does not name the failed step %q, want a failing call at the head of a pipeline reported like any other failed step (PRD #828 decision 9)\nstderr = %q", tc.step, run.stderr)
@@ -894,6 +1244,206 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
+	t.Run("a --out, a TMPDIR or an unknown option that holds a control character is refused and the value is never printed", func(t *testing.T) {
+		// say prints the value it was given on stderr, so a line break in one of
+		// these values forges a line of the script's own output: --out, the TMPDIR
+		// the temporary directory is made under, and an option the script does not
+		// know are refused before any CLI call, the refusal names where the value
+		// came from and never the value (reviewer 3).
+		const forged = "forged line"
+
+		tests := []struct {
+			name string
+			args []string
+			env  map[string]string
+			// what names where the value came from, as the refusal does.
+			what string
+		}{
+			{
+				name: "the --out option",
+				args: []string{"--out", "inv\n" + forged},
+				env:  awsRegionEnv(awsRegion),
+				what: "--out",
+			},
+			{
+				name: "TMPDIR",
+				env:  withEnv(awsRegionEnv(awsRegion), "TMPDIR", "/tmp\n"+forged),
+				what: "TMPDIR",
+			},
+			{
+				name: "an unknown option",
+				args: []string{"--bogus\n" + forged},
+				env:  awsRegionEnv(awsRegion),
+				what: "an unknown option",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{args: tc.args, env: tc.env})
+
+				wantExit(t, run, 2)
+				wantNoCalls(t, run)
+				wantControlCharacter(t, run, tc.what, forged)
+			})
+		}
+	})
+
+	t.Run("a region value that holds a control character is refused and the value is never printed", func(t *testing.T) {
+		// The script prints the region it was given, so a line break or a terminal
+		// escape in one of the values it reads forges a line of its own output. A
+		// value holding a control character is refused instead, its message names
+		// where the value came from and never the value, and the exit status the
+		// check already had stays (A4b, round 2; reviewer 3). A C1 control character
+		// (U+0080-U+009F) is bytes no character class of the C locale marks, and the
+		// harness runs the scripts under that locale (LC_ALL=C, LANG=C): glibc's
+		// UTF-8 locales do match those code points with [[:cntrl:]], so the
+		// byte-level branch is what refuses them here, and no C1 escape reaches the
+		// terminal through a message (reviewer 5, auditor nit).
+		const (
+			forgedLine = "say: the region is fine"
+			// c1Forged is what a value holding U+009B, the C1 CSI, carries after it: a
+			// terminal reads that byte as the start of a control sequence, so neither
+			// the byte nor the text after it is plain text of the script's own.
+			c1Forged = "forged line"
+			// c1ForgedName is c1Forged for an answer's region name, with no space in
+			// it: the script splits the names it reads on spaces, so a space would cut
+			// the text into two words, and the row would pass over an echo of it
+			// without noticing.
+			c1ForgedName = "forged-name"
+		)
+
+		tests := []struct {
+			name           string
+			args           []string
+			env            map[string]string
+			overrideKey    string
+			overrideStdout string
+			wantExit       int
+			// ran is the call whose answer holds the control character, which the row
+			// holds the run to making: a row that reads no calls would pass the
+			// checks above without the value ever reaching the message. An empty ran
+			// is a refusal before any CLI call.
+			ran  string
+			what string
+			// forged is the text the value would add to stderr, which the refusal may
+			// never hold; empty is forgedLine.
+			forged string
+		}{
+			{
+				name:     "the --region option",
+				args:     []string{"--region", awsRegion + "\n" + forgedLine},
+				env:      awsRegionEnv(awsRegion),
+				wantExit: 2,
+				what:     "--region",
+			},
+			{
+				name:     "the --region option holding U+009B, the C1 CSI",
+				args:     []string{"--region", "\u009b" + c1Forged},
+				env:      awsRegionEnv(awsRegion),
+				wantExit: 2,
+				what:     "--region",
+				forged:   c1Forged,
+			},
+			{
+				name:     "AWS_REGION",
+				env:      awsRegionEnv(awsRegion + "\n" + forgedLine),
+				wantExit: 2,
+				what:     "AWS_REGION",
+			},
+			{
+				name:           "the region aws configure get region answers",
+				env:            awsRegionEnv(""),
+				overrideKey:    "configure get region",
+				overrideStdout: awsRegion + "\n" + forgedLine,
+				wantExit:       2,
+				ran:            "configure get region",
+				what:           "aws configure get region",
+			},
+			{
+				name:           "a region aws ec2 describe-regions names",
+				args:           []string{"--region", "all"},
+				env:            awsRegionEnv(awsRegion),
+				overrideKey:    "ec2 describe-regions",
+				overrideStdout: `{"Regions":[{"RegionName":"` + awsRegion + `\n` + forgedLine + `"}]}`,
+				wantExit:       4,
+				ran:            "ec2 describe-regions",
+				what:           "aws ec2 describe-regions",
+			},
+			{
+				name:           "a region aws ec2 describe-regions names holding U+009B, the C1 CSI",
+				args:           []string{"--region", "all"},
+				env:            awsRegionEnv(awsRegion),
+				overrideKey:    "ec2 describe-regions",
+				overrideStdout: `{"Regions":[{"RegionName":"` + awsRegion + `\u009b` + c1ForgedName + `"}]}`,
+				wantExit:       4,
+				ran:            "ec2 describe-regions",
+				what:           "aws ec2 describe-regions",
+				forged:         c1ForgedName,
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{
+					args:           tc.args,
+					env:            tc.env,
+					overrideKey:    tc.overrideKey,
+					overrideStdout: tc.overrideStdout,
+				})
+
+				wantExit(t, run, tc.wantExit)
+
+				forged := tc.forged
+				if forged == "" {
+					forged = forgedLine
+				}
+
+				wantControlCharacter(t, run, tc.what, forged)
+
+				if tc.ran != "" {
+					if !hasCall(run.calls, tc.ran) {
+						t.Errorf("the run made no `aws %s`, the call whose answer holds the forged line, want it made and its answer refused\ncalls = %v",
+							tc.ran, callStrings(run.calls))
+					}
+
+					return
+				}
+
+				wantNoCalls(t, run)
+			})
+		}
+	})
+
+	t.Run("a describe-regions name that is no region name is refused and the name is never printed", func(t *testing.T) {
+		// The name is the CLI's own answer, so a value that is no region name must
+		// not reach a message: the run would print whatever the answer holds, a C1
+		// escape or any other text, as a line of the script's own output (reviewer
+		// 5). The run stops with the exit status the check already had.
+		const name = "EU_WEST"
+
+		run := runAWSScript(t, scriptRunOptions{
+			args:           []string{"--region", "all"},
+			env:            awsRegionEnv(awsRegion),
+			overrideKey:    "ec2 describe-regions",
+			overrideStdout: `{"Regions":[{"RegionName":"` + name + `"}]}`,
+		})
+
+		wantExit(t, run, 4)
+
+		if !hasCall(run.calls, "ec2 describe-regions") {
+			t.Errorf("the run made no `aws ec2 describe-regions`, the call whose answer names %s, want it made and its answer refused\ncalls = %v", name, callStrings(run.calls))
+		}
+
+		if !strings.Contains(run.stderr, "no region name") {
+			t.Errorf("stderr = %q, want it saying the name aws ec2 describe-regions answered is no region name, so the run says why it stopped (reviewer 5)", run.stderr)
+		}
+
+		if strings.Contains(run.stderr, name) {
+			t.Errorf("stderr = %q, want no %q, want it saying that a name is no region name and never printing the name: the refusal names where the value came from and never the value (reviewer 5)", run.stderr, name)
+		}
+	})
+
 	t.Run("a symlinked inventory is refused and its target unchanged", func(t *testing.T) {
 		run := runAWSScript(t, scriptRunOptions{
 			env: awsRegionEnv(awsRegion),
@@ -945,7 +1495,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 			t.Errorf("%s holds %v, want only %v: the inventory is written through a temporary file in --out and renamed into place, so no `.aws.inventory.json.*` or `*.part` file is left behind (auditor 1)", run.outDir(), names, want)
 		}
 
-		wantNoStagedInventory(t, run.outDir())
+		wantNoStagedInventory(t, run.outDir(), "aws")
 	})
 
 	t.Run("an inventory path that is a directory fails the build with exit 5 and keeps the raw output", func(t *testing.T) {
@@ -968,7 +1518,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 
 		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
 
-		wantNoStagedInventory(t, run.outDir())
+		wantNoStagedInventory(t, run.outDir(), "aws")
 	})
 
 	t.Run("a --keep-raw run keeps its output private to the user", func(t *testing.T) {
@@ -1072,6 +1622,24 @@ func TestInventoryScriptAWS(t *testing.T) {
 		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
 	})
 
+	t.Run("a step that prints to its stdout is not warned and prints nothing to stderr", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{script: awsScriptWithPrintingStep(t), env: awsRegionEnv(awsRegion)})
+
+		wantExit(t, run, 0)
+
+		if !hasCall(run.calls, "ec2 describe-instances") {
+			t.Errorf("the printing step made no `aws ec2 describe-instances`, want the step run and its own output collected\ncalls = %v", callStrings(run.calls))
+		}
+
+		if strings.Contains(run.stderr, "warned") {
+			t.Errorf("stderr names a step as warned, want no warning: a step that succeeds and prints to its stdout has warned of nothing, and run_step captures a step's stderr only (issue #845 item 1)\nstderr = %q", run.stderr)
+		}
+
+		if strings.Contains(run.stderr, awsPrintedStepNote) {
+			t.Errorf("stderr = %q, want no %q: a step's stdout is not a warning and never the run's stderr (issue #845 item 1)", run.stderr, awsPrintedStepNote)
+		}
+	})
+
 	t.Run("a step whose guide line warns is named in the end-of-run summary", func(t *testing.T) {
 		run := runAWSScript(t, scriptRunOptions{env: awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "opensearchserverless list-collections")})
 
@@ -1095,23 +1663,308 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
-	t.Run("SIGINT removes the directory the run created and leaves its sibling", func(t *testing.T) {
+	t.Run("an unhandled failure inside a loop of a step fails the step", func(t *testing.T) {
+		// The OpenSearch Serverless pagination loop stands as a statement of its
+		// own, so the generator runs it in a subshell of its own, and run_step's
+		// ERR trap marks the step there while the loop goes on (ADR 0056). The
+		// loop's own unguarded read of the token it collected fails in its first
+		// iteration, and the loop ends with the pages it has: the step has to
+		// report that failure (issue #848). So that the failure is the only thing
+		// it reports, the row overrides the answer of the batch call those pages
+		// name alone, which the table records for both pages' five collections in
+		// one batch.
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{
+				"jq": fakeJQFailingOneRead("fake jq: the read of the page next token failed", "-r", ".nextToken // empty"),
+			},
+			overrideKey:    "opensearchserverless batch-get-collection",
+			overrideStdout: "{}",
+		})
+
+		wantExit(t, run, 1)
+
+		// The control: the run reached the loop's read, so the failure the row
+		// marks is the one it made, not a call the fake never answered.
+		if !hasCall(run.calls, "opensearchserverless list-collections") {
+			t.Errorf("the run made no `aws opensearchserverless list-collections`, want the pagination loop's own call made before its read failed (issue #848)\ncalls = %v", callStrings(run.calls))
+		}
+
+		// The control for the subshell's status: the loop leaves through `break`,
+		// which is status 0, so this statement runs whether or not the wrapped loop's
+		// own status is ignored — and the row pins what a mark inside a loop does
+		// not do, end the step (issue #848). The `:` line before the subshell's ) is
+		// what keeps a wrapped loop that ends by its own condition from failing the
+		// step under bash 5, and TestWriteStepFunctions' rows pin it byte for byte:
+		// no loop of the guide ends that way with a failing last call, so no fake-CLI
+		// row can reach it (reviewer 1, round 2).
+		if !hasCall(run.calls, "opensearchserverless batch-get-collection") {
+			t.Errorf("the step made no `aws opensearchserverless batch-get-collection` after its loop failed, want the mark the loop's failed read made to end no step: the statement after the wrapped loop runs on both bashes (issue #848)\ncalls = %v", callStrings(run.calls))
+		}
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "opensearchserverless-collections.json") {
+			t.Errorf("the end-of-run summary does not name the step whose loop failed, want opensearchserverless-collections.json listed: an unguarded failure inside a loop that runs in a subshell of its own still fails the step (issue #848)\nsummary = %q", summary)
+		}
+
+		if !strings.Contains(strings.ToLower(summary), "failed") {
+			t.Errorf("the end-of-run summary names the step but as no failure, want the failure list: an unguarded failure inside the loop marks the step failed (issue #848)\nsummary = %q", summary)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+	})
+
+	t.Run("a pre-existing empty <out>/aws that another user could write to is refused before any CLI call", func(t *testing.T) {
+		// A directory the test's own user owns is the only shape a row can plant,
+		// so the not-owned half of the refusal cannot be reached without root (A1).
+		// Each mode is one more way in for another local user: group and other
+		// (0777), the group alone (0770) and other alone (0707), and each is
+		// refused (A1, round 2).
+		planted := filepath.Join("inventories", "aws")
+
+		for _, tc := range []struct {
+			name string
+			mode fs.FileMode
+		}{
+			{name: "group and other", mode: 0o777},
+			{name: "the group alone", mode: 0o770},
+			{name: "other alone", mode: 0o707},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{
+					env: awsRegionEnv(awsRegion),
+					plant: func(t *testing.T, dir string) {
+						t.Helper()
+
+						openToOtherUsers(t, filepath.Join(dir, planted), tc.mode)
+					},
+				})
+
+				wantExit(t, run, 2)
+				wantNoCalls(t, run)
+
+				wantWritableRefusal(t, run, planted)
+			})
+		}
+	})
+
+	t.Run("a pre-existing empty <out>/aws whose mode string shows an ACL is refused before any CLI call", func(t *testing.T) {
+		// macOS keeps an ACL out of the mode bits: the mode of drwx------+ lets the
+		// owner alone write by its permission bits, and an entry the ACL adds lets
+		// another local user write there all the same, so the marker is refused
+		// (L1, round 2).
+		planted := filepath.Join("inventories", "aws")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, planted), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing <out>/aws: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingACL(planted)},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantACLRefusal(t, run, planted)
+	})
+
+	t.Run("a pre-existing empty <out>/aws whose mode string shows @ and an ACL entry under ls -lde is refused before any CLI call", func(t *testing.T) {
+		// The macOS @ half of the <out>/aws check: @ can mark an ACL, which only
+		// ls -lde prints, and a directory whose -lde output holds more than the mode
+		// line has one, so it is refused (L1, round 3).
+		planted := filepath.Join("inventories", "aws")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, planted), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing <out>/aws: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL(planted, true)},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantACLRefusal(t, run, planted)
+	})
+
+	t.Run("a pre-existing empty <out>/aws whose mode string shows @ but whose ls -lde output is one line is accepted", func(t *testing.T) {
+		// @ alone is an extended attribute on macOS, not an ACL: a <out>/aws whose
+		// ls -lde output is the mode line alone is the visitor's alone, so the run
+		// writes into it (L1, round 3).
+		planted := filepath.Join("inventories", "aws")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, planted), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing <out>/aws: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL(planted, false)},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory with a pre-existing <out>/aws whose @ marks an attribute alone (%v), want it accepted: only an ACL after the mode line is refused (L1, round 3)", err)
+		}
+	})
+
+	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
+		// The steps run with noclobber, so no `>` opens a file that already exists:
+		// a link planted at the path of a file a step writes with `>` fails that step
+		// instead of writing through the link and over the file it names (A1).
+		//
+		// AWS collects into a directory per region that the run creates immediately
+		// before the region's first step, so no CLI call runs between that directory
+		// and the step's own redirect. The row plants the link at the file of the
+		// first later step whose own first write is a redirect of its own, step_3's
+		// `: > "$f"`, during step_2's call. The canary holds `[]`, a value the
+		// program reads as nothing, so the build still succeeds and the run reports
+		// the failed step (exit 1).
+		const canary = "canary.json"
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: withEnv(awsRegionEnv(awsRegion),
+				"SHIFT2EU_FAKE_AWS_SYMLINK_KEY", "opensearch list-domain-names",
+				"SHIFT2EU_FAKE_AWS_SYMLINK_PATH", filepath.Join("inventories", "aws", awsRegion, "opensearchserverless-collections.json"),
+				// Relative to the link's own directory, --out/aws/<region>.
+				"SHIFT2EU_FAKE_AWS_SYMLINK_TARGET", "../../../"+canary),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, canary), "[]\n")
+			},
+		})
+
+		wantExit(t, run, 1)
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "opensearchserverless-collections.json") {
+			t.Errorf("the end-of-run summary does not name opensearchserverless-collections.json as a failed step, want it listed: the link planted at its path made its `>` fail, and a step never writes through a link (A1)\nsummary = %q", summary)
+		}
+
+		got, err := os.ReadFile(filepath.Join(run.dir, canary))
+		if err != nil {
+			t.Fatalf("read the planted canary: %v", err)
+		}
+
+		if string(got) != "[]\n" {
+			t.Errorf("the planted canary = %q, want it unchanged: a step's `>` follows a link planted at the file it writes, so with noclobber it fails instead of writing through it (A1)", got)
+		}
+	})
+
+	t.Run("a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "aws.inventory.json")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mv": fakeMvPlantingADirectory(inventory)},
+		})
+
+		wantFailedInventoryWrite(t, run, "aws", inventory, filepath.Join(run.dir, inventory))
+		wantMvRaceProven(t, run)
+
+		// A failed write keeps the raw output, so the visitor can collect again
+		// (ADR 0056).
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("a link to a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
+		inventory := filepath.Join("inventories", "aws.inventory.json")
+		planted := filepath.Join("inventories", "planted-directory")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mv": fakeMvPlantingALink(inventory, planted)},
+		})
+
+		wantFailedInventoryWrite(t, run, "aws", inventory, filepath.Join(run.dir, planted))
+		wantMvRaceProven(t, run)
+
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("mv removed from PATH fails the write, removes the staged file and writes no inventory", func(t *testing.T) {
+		run := runAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion), omitTools: []string{"mv"}})
+
+		wantExit(t, run, 5)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists after a rename that could not run, want no inventory written", filepath.Join(run.outDir(), "aws.inventory.json"))
+		}
+
+		if !strings.Contains(run.stderr, filepath.Join("inventories", "aws.inventory.json")) {
+			t.Errorf("stderr = %q, want it naming %s, the inventory the rename did not write (issue #845 item 4)", run.stderr, filepath.Join("inventories", "aws.inventory.json"))
+		}
+
+		wantNoStagedInventory(t, run.outDir(), "aws")
+
+		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
+	})
+
+	t.Run("SIGINT at the rename removes the staged inventory and the directory the run created, and leaves its sibling", func(t *testing.T) {
+		run := startAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion), holdAtRename: true})
+
+		signalAWSScript(t, run)
+	})
+
+	t.Run("SIGINT during a collect call removes the directory the run created and leaves its sibling", func(t *testing.T) {
+		// The trap reaches the signal with no staged inventory at all, the path the
+		// row above never takes: this run holds at its first collect call, with the
+		// raw directory made and nothing staged (N-b).
 		run := startAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion)})
 
 		signalAWSScript(t, run)
 	})
 }
 
-// startAWSScript starts a run that waits at one collect call, so the test can
-// signal the script's own pid while the fake blocks.
+// startAWSScript starts a run that holds, so the test can signal the script's
+// own pid: at one collect call while the fake blocks, or, with holdAtRename, at
+// the moment the inventory is renamed, with the staged file in --out.
 func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 	t.Helper()
 
 	dir := t.TempDir()
+
+	options.dir = dir
+
+	if options.holdAtRename {
+		options.toolWrappers = withToolWrapper(options.toolWrappers, "mv",
+			fakeMvHoldingTheRename(filepath.Join(dir, renameArgsFile), filepath.Join(dir, renameReleaseFile)))
+	}
+
 	bin := writeFakeAWS(t, options)
 
 	started := filepath.Join(dir, "fake-started")
 	release := filepath.Join(dir, "fake-release")
+	hold := []string{
+		"SHIFT2EU_FAKE_AWS_HOLD_KEY=ec2 describe-volumes",
+		"SHIFT2EU_FAKE_AWS_HOLD_STARTED=" + started,
+		"SHIFT2EU_FAKE_AWS_HOLD_RELEASE=" + release,
+	}
+
+	if options.holdAtRename {
+		started = filepath.Join(dir, renameArgsFile)
+		release = filepath.Join(dir, renameReleaseFile)
+		hold = nil
+	}
 
 	writePlantedFile(t, filepath.Join(dir, "inventories", "keep.txt"), "keep me\n")
 
@@ -1119,11 +1972,7 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 
 	cmd := exec.CommandContext(ctx, "bash", awsInventoryScriptAbs(t))
 	cmd.Dir = dir
-	cmd.Env = append(awsScriptEnv(t, bin, dir, options.env),
-		"SHIFT2EU_FAKE_AWS_HOLD_KEY=ec2 describe-volumes",
-		"SHIFT2EU_FAKE_AWS_HOLD_STARTED="+started,
-		"SHIFT2EU_FAKE_AWS_HOLD_RELEASE="+release,
-	)
+	cmd.Env = append(awsScriptEnv(t, bin, dir, options.env), hold...)
 
 	var stdout, stderr bytes.Buffer
 
@@ -1135,31 +1984,65 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 		t.Fatalf("start the AWS inventory script: %v", err)
 	}
 
-	run := &signalledRun{cmd: cmd, cancel: cancel, dir: dir, started: started, release: release, stdout: &stdout, stderr: &stderr}
+	run := &signalledRun{
+		cmd:      cmd,
+		cancel:   cancel,
+		dir:      dir,
+		raw:      filepath.Join(dir, "inventories", "aws"),
+		callsLog: filepath.Join(dir, "aws-calls.log"),
+		started:  started,
+		release:  release,
+		stdout:   &stdout,
+		stderr:   &stderr,
+	}
 
 	waitForPath(t, started, "the fake's hold marker")
+
+	if options.holdAtRename {
+		run.staged = stagedAtTheRename(t, dir, started)
+	}
 
 	return run
 }
 
 // signalledRun is a run the test interrupted: its process, the markers the fake
-// waits on, and its streams.
+// waits on, the raw directory the script creates and the log its fake answers
+// into — the two things the clean-up check reads, whichever source's script ran
+// — and its streams. staged is the staged inventory the run reached the rename
+// with, for a run started at the rename (issue #845 item 7).
 type signalledRun struct {
 	cmd      *exec.Cmd
 	cancel   context.CancelFunc
 	dir      string
+	raw      string
+	callsLog string
 	started  string
 	release  string
+	staged   string
 	stdout   *bytes.Buffer
 	stderr   *bytes.Buffer
 	waitErr  error
 	finished bool
 }
 
-// signalAWSScript sends SIGINT to the script's own pid, releases the fake, waits
-// for the script to exit and holds the clean-up to the PRD: the directory the
-// run created is removed and every other file under --out is left as it was.
+// signalAWSScript sends SIGINT to the AWS script's own pid and holds its
+// clean-up to the PRD, with the AWS fake's calls on the read-only allow list.
 func signalAWSScript(t *testing.T, run *signalledRun) {
+	t.Helper()
+
+	stopScriptAndHoldCleanUp(t, run, "aws", func(t *testing.T) {
+		t.Helper()
+
+		assertCallsAllowed(t, readFakeCalls(t, run.callsLog))
+	})
+}
+
+// stopScriptAndHoldCleanUp sends SIGINT to the script's own pid, releases the
+// fake, waits for the script to exit and holds the clean-up to the PRD: the
+// directory the run created is removed and every other file under --out is left
+// as it was. verifyCalls holds the calls the fake answered, in the source's own
+// terms.
+func stopScriptAndHoldCleanUp(t *testing.T, run *signalledRun, source string, verifyCalls func(t *testing.T)) {
 	t.Helper()
 
 	defer run.cancel()
@@ -1184,7 +2067,7 @@ func signalAWSScript(t *testing.T, run *signalledRun) {
 		t.Fatalf("the script did not exit within %s after SIGINT, want its trap to clean up and stop", scriptWaitTimeout)
 	}
 
-	raw := filepath.Join(run.dir, "inventories", "aws")
+	raw := run.raw
 	if _, err := os.Stat(raw); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s still exists after SIGINT, want the directory the run created removed by its trap", raw)
 	}
@@ -1201,9 +2084,18 @@ func signalAWSScript(t *testing.T, run *signalledRun) {
 		t.Errorf("the planted sibling under --out is gone (%v), want every other file under --out left as it was", err)
 	}
 
-	wantNoStagedInventory(t, filepath.Join(run.dir, "inventories"))
+	wantNoStagedInventory(t, filepath.Join(run.dir, "inventories"), source)
 
-	assertCallsAllowed(t, readFakeCalls(t, filepath.Join(run.dir, "aws-calls.log")))
+	// A run started at the rename has the staged inventory in --out when the signal
+	// arrives: the trap removes it on its way out. A run signalled during a collect
+	// call has none, and its trap meets an empty $staged (issue #845 item 7).
+	if run.staged != "" {
+		if _, err := os.Stat(run.staged); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the staged inventory %s the run reached the rename with still exists after SIGINT, want the trap to remove it (issue #845 item 7)", run.staged)
+		}
+	}
+
+	verifyCalls(t)
 	assertNoCanaryInRun(t, run.dir)
 
 	if strings.Contains(run.stdout.String(), scriptCanarySecret) || strings.Contains(run.stderr.String(), scriptCanarySecret) {
@@ -1248,7 +2140,16 @@ func runAWSScript(t *testing.T, options scriptRunOptions) scriptRun {
 	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
 	defer cancel()
 
-	args := append([]string{awsInventoryScriptAbs(t)}, options.args...)
+	script := awsInventoryScriptAbs(t)
+	if options.script != "" {
+		script = filepath.Join(dir, "row-script.sh")
+
+		if err := os.WriteFile(script, []byte(options.script), 0o600); err != nil {
+			t.Fatalf("write the row's script: %v", err)
+		}
+	}
+
+	args := append([]string{script}, options.args...)
 
 	cmd := exec.CommandContext(ctx, "bash", args...)
 	cmd.Dir = dir
@@ -1262,11 +2163,13 @@ func runAWSScript(t *testing.T, options scriptRunOptions) scriptRun {
 	err := cmd.Run()
 
 	run := scriptRun{
-		stdout: stdout.String(),
-		stderr: stderr.String(),
-		exit:   exitStatus(t, err),
-		dir:    dir,
-		calls:  readFakeCalls(t, filepath.Join(dir, "aws-calls.log")),
+		scriptRunOutcome: scriptRunOutcome{
+			stdout: stdout.String(),
+			stderr: stderr.String(),
+			exit:   exitStatus(t, err),
+			dir:    dir,
+		},
+		calls: readFakeCalls(t, filepath.Join(dir, "aws-calls.log")),
 	}
 
 	assertCallsAllowed(t, run.calls)
@@ -1303,6 +2206,12 @@ func writeFakeAWS(t *testing.T, options scriptRunOptions) string {
 		path, err := exec.LookPath(tool)
 		if err != nil {
 			t.Fatalf("%s is not on PATH; the AWS inventory script and its fake need it: %v", tool, err)
+		}
+
+		if body, ok := options.toolWrappers[tool]; ok {
+			writeToolWrapper(t, filepath.Join(bin, tool), path, body)
+
+			continue
 		}
 
 		plantSymlink(t, filepath.Join(bin, tool), path)
@@ -1416,18 +2325,20 @@ func exitStatus(t *testing.T, err error) int {
 
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
-		t.Fatalf("run the AWS inventory script: %v", err)
+		t.Fatalf("run the inventory script: %v", err)
 	}
 
 	return exitErr.ExitCode()
 }
 
 // wantExit holds a run's exit status to want.
-func wantExit(t *testing.T, run scriptRun, want int) {
+func wantExit(t *testing.T, run scriptRunBase, want int) {
 	t.Helper()
 
-	if run.exit != want {
-		t.Errorf("the script exited %d, want %d\nstdout = %q\nstderr = %q", run.exit, want, run.stdout, run.stderr)
+	out := run.base()
+
+	if out.exit != want {
+		t.Errorf("the script exited %d, want %d\nstdout = %q\nstderr = %q", out.exit, want, out.stdout, out.stderr)
 	}
 }
 
@@ -1439,31 +2350,6 @@ func wantNoCalls(t *testing.T, run scriptRun) {
 	if len(run.calls) > 0 {
 		t.Errorf("the run made CLI calls before it stopped, want none\ncalls = %v", callStrings(run.calls))
 	}
-}
-
-// assertCallsAllowed holds every call of a run to the shared read-only allow
-// list, naming the call that is not on it (CLAUDE.md rule 1).
-func assertCallsAllowed(t *testing.T, calls []awsCall) {
-	t.Helper()
-
-	for _, call := range calls {
-		if _, ok := cloudreadonly.Allowed("aws", call.args); !ok {
-			t.Errorf("the script ran `aws %s`, which is not on the read-only allow list (test/internal/cloudreadonly): the fake answers only a read, and a script that names another command is no read the guide may run (CLAUDE.md rule 1)",
-				call.String())
-		}
-	}
-}
-
-// callIndex returns the position of the first call whose command path is path,
-// and -1 for a run that made none.
-func callIndex(calls []awsCall, path string) int {
-	for i, call := range calls {
-		if strings.HasPrefix(call.String(), path+" ") || call.String() == path {
-			return i
-		}
-	}
-
-	return -1
 }
 
 // firstCollectIndex returns the position of the run's first command that names
@@ -1489,17 +2375,6 @@ func firstCollectIndex(calls []awsCall) int {
 	return -1
 }
 
-// hasCall reports whether the run made a call whose command path is path.
-func hasCall(calls []awsCall, path string) bool {
-	for _, call := range calls {
-		if strings.HasPrefix(call.String(), path+" ") || call.String() == path {
-			return true
-		}
-	}
-
-	return false
-}
-
 // hasCallInRegion reports whether the run made a call whose command path is
 // path with AWS_REGION set to region.
 func hasCallInRegion(calls []awsCall, path, region string) bool {
@@ -1510,17 +2385,6 @@ func hasCallInRegion(calls []awsCall, path, region string) bool {
 	}
 
 	return false
-}
-
-// callStrings returns the calls as a reader names them, for a failure message.
-func callStrings(calls []awsCall) []string {
-	out := make([]string, len(calls))
-
-	for i, call := range calls {
-		out[i] = fmt.Sprintf("AWS_REGION=%s aws %s", call.region, call.String())
-	}
-
-	return out
 }
 
 // readFakeCalls reads the fake's log: one `call` line with AWS_REGION, then one
@@ -1596,13 +2460,17 @@ func buildGuideInventory(t *testing.T, jq, outDir string) []byte {
 
 // wantNoStagedInventory holds a directory under --out, --out itself included,
 // to holding no file a run stages the inventory in: the temporary file mktemp
-// makes beside the inventory (`.aws.inventory.json.XXXXXX`) and any `*.part`
-// name, anywhere below it, since a rename onto a path that is a directory moves
-// the staged file inside that directory. The run renames the staged file into
-// place, or removes it when the write fails, so a staged file is left only by a
-// run that does neither (auditor 1).
-func wantNoStagedInventory(t *testing.T, dir string) {
+// makes beside the inventory (`.aws.inventory.json.XXXXXX` for the AWS script,
+// `.gcp.inventory.json.XXXXXX` for the GCP one, `.azure.inventory.json.XXXXXX`
+// for the Azure one) and any `*.part` name, anywhere
+// below it, since a rename onto a path that is a directory moves the staged
+// file inside that directory. The run renames the staged file into place, or
+// removes it when the write fails, so a staged file is left only by a run that
+// does neither (auditor 1).
+func wantNoStagedInventory(t *testing.T, dir, source string) {
 	t.Helper()
+
+	staged := "." + source + ".inventory.json."
 
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -1614,9 +2482,9 @@ func wantNoStagedInventory(t *testing.T, dir string) {
 		}
 
 		name := entry.Name()
-		if strings.HasPrefix(name, ".aws.inventory.json.") || strings.HasSuffix(name, ".part") {
-			t.Errorf("%s holds the staged inventory %q, want no `.aws.inventory.json.*` or `*.part` file: the run writes the inventory through a temporary file beside it and renames it into place, and removes the staged file when the write fails (auditor 1)",
-				filepath.Dir(path), name)
+		if strings.HasPrefix(name, staged) || strings.HasSuffix(name, ".part") {
+			t.Errorf("%s holds the staged inventory %q, want no `%s*` or `*.part` file: the run writes the inventory through a temporary file beside it and renames it into place, and removes the staged file when the write fails (auditor 1)",
+				filepath.Dir(path), name, staged)
 		}
 
 		return nil
@@ -1647,6 +2515,65 @@ func wantFileNames(t *testing.T, dir string, want []string) {
 
 	if !slices.Equal(got, want) {
 		t.Errorf("%s holds %v, want the files the guide's commands write, %v", dir, got, want)
+	}
+}
+
+// awsScriptWithPrintingStep returns the committed script with one line added to
+// its first collect step's body: the step prints a note to its own stdout, so the
+// row can watch what run_step does with a step that prints. No guide command
+// prints to stdout — each writes its output to a raw file — so a line of the
+// row's own is the only way the fake-CLI test reaches that branch. Every other
+// byte is the committed script's.
+func awsScriptWithPrintingStep(t *testing.T) string {
+	t.Helper()
+
+	data, err := os.ReadFile(awsInventoryScriptPath)
+	if err != nil {
+		t.Fatalf("read the AWS inventory script %s: %v: `make inventory-scripts` generates it from docs/guide/inventory.md and docs/guide/inventory/aws.jq",
+			awsInventoryScriptPath, err)
+	}
+
+	lines := strings.Split(string(data), "\n")
+
+	// The first collect step's function, `step_<n>() {`: not `step_skipped`,
+	// the prelude's own function, which runs outside run_step.
+	at := slices.IndexFunc(lines, func(line string) bool {
+		number, ok := strings.CutSuffix(line, "() {")
+		if !ok {
+			return false
+		}
+
+		digits, ok := strings.CutPrefix(number, "step_")
+
+		return ok && digits != "" && strings.Trim(digits, "0123456789") == ""
+	})
+	if at < 0 {
+		t.Fatalf("%s holds no `step_<n>() {` line, want its first collect step's function: the row adds a step that prints to its stdout", awsInventoryScriptPath)
+	}
+
+	return strings.Join(slices.Insert(lines, at+1, `printf '%s\n' "`+awsPrintedStepNote+`"`), "\n")
+}
+
+// wantRootRefusal holds a refused run's stderr to the refusal's own message
+// saying the root is refused, so the row does not pass only because a mkdir
+// under / failed: no --out that resolves to the root directory creates anything
+// there (issue #845 item 2).
+func wantRootRefusal(t *testing.T, run scriptRunBase, out string) {
+	t.Helper()
+
+	said := run.base()
+	stderr := strings.ToLower(said.stderr)
+	missing := make([]string, 0, 2)
+
+	for _, word := range []string{"root", "refus"} {
+		if !strings.Contains(stderr, word) {
+			missing = append(missing, word)
+		}
+	}
+
+	if len(missing) > 0 {
+		t.Errorf("stderr = %q, want it saying `--out %s` is refused because it resolves to the root directory: the message names the root and the refusal (it lacks %v), so the row holds even where the runner may write / (issue #845 item 2)",
+			said.stderr, out, missing)
 	}
 }
 
@@ -1683,6 +2610,476 @@ func plantSymlink(t *testing.T, link, target string) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatalf("plant the symlink %s -> %s: %v", link, target, err)
 	}
+}
+
+// withToolWrapper returns wrappers with the tool's script added, a nil map read
+// as none.
+func withToolWrapper(wrappers map[string]string, tool, body string) map[string]string {
+	out := make(map[string]string, len(wrappers)+1)
+	for name, script := range wrappers {
+		out[name] = script
+	}
+
+	out[tool] = body
+
+	return out
+}
+
+// writeToolWrapper writes a script in a tool's place on the run's PATH, for the
+// rows that need a tool to act as the script runs it: @REAL@ in body is the
+// machine's own tool, which the run's PATH holds only through this file.
+func writeToolWrapper(t *testing.T, path, real, body string) {
+	t.Helper()
+
+	script := "#!/usr/bin/env bash\n" + strings.ReplaceAll(body, "@REAL@", real)
+
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil { //nolint:gosec // a test fake run by the test, not user input
+		t.Fatalf("write the fake %s: %v", filepath.Base(path), err)
+	}
+}
+
+// fakeLSClaimingACL is the fake ls of the rows where a path's mode string
+// carries an ACL: for path it prints the mode a macOS ACL leaves after the
+// permission bits, and every other call is the machine's ls (L1, round 2).
+func fakeLSClaimingACL(path string) string {
+	return `mode='drwx------+ 2 user group 64 Jan  1 00:00 '
+for arg in "$@"; do
+  if [ "$arg" = '` + path + `' ]; then
+    printf '%s%s\n' "$mode" "$arg"
+    exit 0
+  fi
+done
+exec @REAL@ "$@"
+`
+}
+
+// fakeLSStickyOwnedBy is the fake ls of the sticky --out rows: for path it
+// prints a sticky 1777 mode string, with owner owner in the third field when
+// ls -ldn asks for the numeric owner and a name when plain ls -ld asks; a call
+// for any other path is the machine's ls (M1, round 3).
+func fakeLSStickyOwnedBy(path, owner string) string {
+	return fmt.Sprintf(`path=
+numeric=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ]; then
+  if [ "$numeric" = 1 ]; then
+    printf 'drwxrwxrwt 2 %s %s 64 Jan  1 00:00 %%s\n' "$path"
+  else
+    printf 'drwxrwxrwt 2 user group 64 Jan  1 00:00 %%s\n' "$path"
+  fi
+  exit 0
+fi
+exec @REAL@ "$@"
+`, path, owner, owner)
+}
+
+// fakeLSClaimingMacACL is the fake ls of the macOS @ rows: macOS prints @ after
+// the mode bits for a directory with extended attributes or an ACL, and prints
+// an ACL's entries only with ls -lde, after the mode line. For path it prints
+// drwx------@ for ls -ld and ls -ldn and, for ls -lde, that line followed by one
+// ACL entry when acl is set; a call for any other path is the machine's ls
+// (L1, round 3).
+func fakeLSClaimingMacACL(path string, acl bool) string {
+	entries := "0"
+	if acl {
+		entries = "1"
+	}
+
+	return fmt.Sprintf(`path=
+numeric=0
+extended=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *e*) extended=1 ;; esac
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ]; then
+  if [ "$numeric" = 1 ]; then
+    printf 'drwx------@ 2 %d %d 64 Jan  1 00:00 %%s\n' "$path"
+  else
+    printf 'drwx------@ 2 user group 64 Jan  1 00:00 %%s\n' "$path"
+  fi
+  if [ "$extended" = 1 ] && [ '%s' = 1 ]; then
+    printf ' 0: group:everyone allow add_file,delete_child\n'
+  fi
+  exit 0
+fi
+exec @REAL@ "$@"
+`, path, os.Getuid(), os.Getgid(), entries)
+}
+
+// fakeLSFailingMode is the fake ls of the row where ls -ldn fails on path: for
+// the numeric call on path it exits 1, and every other call is the machine's ls
+// (S5).
+func fakeLSFailingMode(path string) string {
+	return fmt.Sprintf(`path=
+numeric=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ] && [ "$numeric" = 1 ]; then
+  exit 1
+fi
+exec @REAL@ "$@"
+`, path)
+}
+
+// fakeLSClaimingMacACLFailingExtended is the fake ls of the row where an @ in
+// the mode string sends the script to ls -lde and that call fails: for path it
+// prints drwx------@ for ls -ldn and exits 1 for ls -lde, and every other call
+// is the machine's ls (S5).
+func fakeLSClaimingMacACLFailingExtended(path string) string {
+	return fmt.Sprintf(`path=
+numeric=0
+extended=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *e*) extended=1 ;; esac
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ]; then
+  if [ "$extended" = 1 ]; then
+    exit 1
+  fi
+  if [ "$numeric" = 1 ]; then
+    printf 'drwx------@ 2 %d %d 64 Jan  1 00:00 %%s\n' "$path"
+  else
+    printf 'drwx------@ 2 user group 64 Jan  1 00:00 %%s\n' "$path"
+  fi
+  exit 0
+fi
+exec @REAL@ "$@"
+`, path, os.Getuid(), os.Getgid())
+}
+
+// fakeMkdirMakingTheOutFirst is the fake mkdir of the row where another local
+// user makes --out between the script's check and its mkdir -p: for
+// `mkdir -p -- path` it makes path mode 0777 first, the race's result, then runs
+// the machine's mkdir, and every other call is the machine's mkdir (L1, round 3).
+func fakeMkdirMakingTheOutFirst(path string) string {
+	return fmt.Sprintf(`if [ "$*" = '-p -- %s' ]; then
+  @REAL@ -m 0777 -- '%s'
+fi
+exec @REAL@ "$@"
+`, path, path)
+}
+
+// fakeMkdirPlantingALinkAt is the fake mkdir of the row where another local
+// user makes --out a symbolic link between the script's check and its mkdir
+// -p: for `mkdir -p -- path` it makes target mode 0700 first, links path to it,
+// then runs the machine's mkdir, which follows the link and succeeds, and every
+// other call is the machine's mkdir (S1). Both paths are relative to the run's
+// working directory.
+func fakeMkdirPlantingALinkAt(path, target string) string {
+	return fmt.Sprintf(`if [ "$*" = '-p -- %s' ]; then
+  @REAL@ -m 0700 -- '%s'
+  ln -s -- '%s' '%s'
+fi
+exec @REAL@ "$@"
+`, path, target, target, path)
+}
+
+// fakeMvPlantingADirectory is the fake mv of the row where a directory stands at
+// the inventory's path in the instant between the script's last check and its
+// rename: the machine's mv moves the staged file into it, so the row sees what
+// the script makes of an inventory that is no regular file after the rename
+// (issue #845 item 3). The path is relative to the run's working directory.
+func fakeMvPlantingADirectory(inventory string) string {
+	return fakeMvPlanting(fmt.Sprintf("mkdir -p -- '%s'", inventory))
+}
+
+// fakeMvPlantingALink is the same with a symbolic link to a directory, which the
+// machine's mv follows the same way: the link names its target from the run's
+// working directory, so it resolves wherever the run's own --out is (issue #845
+// item 3).
+func fakeMvPlantingALink(inventory, target string) string {
+	return fakeMvPlanting(fmt.Sprintf("mkdir -p -- '%s'\nln -s \"$(pwd)/%s\" '%s'", target, target, inventory))
+}
+
+// mvRaceRecordFile names the file the fake mv of a rename-race row writes,
+// relative to the run's working directory, as `status<TAB><the real mv's exit
+// status>` and `moved<TAB>1|0` (A2).
+const mvRaceRecordFile = "fake-mv-record"
+
+// fakeMvPlanting is the fake mv around the plant: it runs the machine's mv and
+// writes the two things the row reads back — the status the real mv returned and
+// whether the file it moved away sits inside the directory at the inventory's
+// path straight after it. Only a rename that succeeded and followed the plant
+// leaves it there, so the row proves the race the script's check after the
+// rename catches instead of passing on a rename that failed (A2).
+func fakeMvPlanting(plant string) string {
+	return fmt.Sprintf(`%s
+staged=
+dest=
+for arg in "$@"; do
+  staged=$dest
+  dest=$arg
+done
+@REAL@ "$@"
+status=$?
+moved=0
+if [ -e "$dest/${staged##*/}" ]; then
+  moved=1
+fi
+printf 'status\t%%s\nmoved\t%%s\n' "$status" "$moved" > '%s'
+exit "$status"
+`, plant, mvRaceRecordFile)
+}
+
+// wantMvRaceProven holds a rename-race row to the race it plants: the machine's
+// mv returned 0, and the file it moved away was inside the directory standing at
+// the inventory's path straight after it. A row that skipped this passes just as
+// well when the rename itself failed, which is no race at all (A2).
+func wantMvRaceProven(t *testing.T, run scriptRunBase) {
+	t.Helper()
+
+	out := run.base()
+
+	data, err := os.ReadFile(filepath.Join(out.dir, mvRaceRecordFile))
+	if err != nil {
+		t.Fatalf("read the fake mv's record (%v), want the machine's mv status and where the staged file landed: the row proves the race the script's check sees (A2)", err)
+	}
+
+	fields := map[string]string{}
+
+	for _, line := range strings.Split(string(data), "\n") {
+		if kind, value, ok := strings.Cut(line, "\t"); ok {
+			fields[kind] = value
+		}
+	}
+
+	if got := fields["status"]; got != "0" {
+		t.Errorf("the machine's mv returned %q, want 0: the row's failed write has to come from the script's own check after a rename that succeeded, not from a mv that failed (A2)", got)
+	}
+
+	if got := fields["moved"]; got != "1" {
+		t.Errorf("the staged file is not inside the directory planted at the inventory's path after the mv (moved = %q), want it there: the race the script's check after the rename catches never happened (A2)", got)
+	}
+}
+
+// fakeMvHoldingTheRename is the fake mv of the SIGINT rows: it writes its own
+// arguments, so the test learns which staged file the script is about to rename,
+// and waits for the test's release without renaming, so the script's EXIT trap
+// is the only thing that removes that file (issue #845 item 7).
+func fakeMvHoldingTheRename(argsPath, releasePath string) string {
+	return fmt.Sprintf(`{
+  for arg in "$@"; do
+    printf 'arg\t%%s\n' "$arg"
+  done
+} > '%s'
+waited=0
+while [ ! -e '%s' ]; do
+  sleep 0.05
+  waited=$((waited + 1))
+  if [ "$waited" -ge 600 ]; then
+    exit 1
+  fi
+done
+exit 0
+`, argsPath, releasePath)
+}
+
+// fakeJQFailingOneRead is the fake jq of the row where one read inside a loop
+// fails unguarded: the read whose arguments are exactly wanted fails with note on
+// stderr, and every other call is the machine's jq (issue #848). Neither the
+// arguments nor the note may hold a single quote, which a script written this
+// way cannot carry.
+func fakeJQFailingOneRead(note string, wanted ...string) string {
+	checks := make([]string, 0, len(wanted))
+
+	for i, arg := range wanted {
+		checks = append(checks, fmt.Sprintf("  [ \"$%d\" = '%s' ] || other=1", i+1, arg))
+	}
+
+	return fmt.Sprintf(`other=0
+[ "$#" = %d ] || other=1
+%s
+if [ "$other" = 0 ]; then
+  printf '%%s\n' '%s' >&2
+  exit 2
+fi
+exec @REAL@ "$@"
+`, len(wanted), strings.Join(checks, "\n"), note)
+}
+
+// stagedAtTheRename waits for the fake mv's arguments and holds the staged file
+// to being there, so a row's clean-up check has a file it would see if the
+// script left it behind: the run rewrites --out/<source>.inventory.json from it
+// (issue #845 item 7). The fake records the paths the script gave it, which are
+// relative to the run's own working directory, dir.
+func stagedAtTheRename(t *testing.T, dir, argsPath string) string {
+	t.Helper()
+
+	staged, inventory := waitForFakeMvArgs(t, argsPath)
+
+	if !filepath.IsAbs(staged) {
+		staged = filepath.Join(dir, staged)
+	}
+
+	info, err := os.Stat(staged)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("the run reached the rename with no staged inventory at %s (%v), want the file it is about to rename into %s there: the row holds the trap's clean-up of that file (issue #845 item 7)", staged, err, inventory)
+	}
+
+	return staged
+}
+
+// waitForFakeMvArgs waits, bounded, for the fake mv to write its arguments and
+// returns the staged file and the inventory path of the rename.
+func waitForFakeMvArgs(t *testing.T, path string) (string, string) {
+	t.Helper()
+
+	deadline := time.Now().Add(scriptWaitTimeout)
+
+	for {
+		if data, err := os.ReadFile(path); err == nil {
+			if staged, inventory, ok := mvArgs(string(data)); ok {
+				return staged, inventory
+			}
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("waited %s for the fake mv's arguments at %s, want the staged file and the inventory path the run renames: the run never reached the rename", scriptWaitTimeout, path)
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// mvArgs returns the staged file and the inventory path from the fake mv's
+// arguments, the last two: the script renames with `mv -f -- <staged>
+// <inventory>`. ok is false while the file holds no such pair.
+func mvArgs(data string) (staged, inventory string, ok bool) {
+	var args []string
+
+	for _, line := range strings.Split(data, "\n") {
+		kind, value, found := strings.Cut(line, "\t")
+		if found && kind == "arg" {
+			args = append(args, value)
+		}
+	}
+
+	if len(args) < 2 {
+		return "", "", false
+	}
+
+	return args[len(args)-2], args[len(args)-1], true
+}
+
+// wantFailedInventoryWrite holds a run whose inventory could not be written at
+// its path to ADR 0056's exit 5: the path named on stderr, the script's own
+// message for the after-rename check, nothing staged left anywhere under the
+// run's directory, and the planted directory empty, since the run removes the
+// staged file the rename moved inside it (issue #845 item 3). The message is
+// what tells the race apart from a rename that failed: only a rename that
+// succeeded reaches the check after it (A2).
+func wantFailedInventoryWrite(t *testing.T, run scriptRunBase, source, inventory, planted string) {
+	t.Helper()
+
+	wantExit(t, run, 5)
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, inventory) {
+		t.Errorf("stderr = %q, want it naming %s, the inventory path that holds no regular file after the rename: a failed write says which inventory it did not write (issue #845 item 3)", out.stderr, inventory)
+	}
+
+	if !strings.Contains(out.stderr, "no regular file after the rename") {
+		t.Errorf("stderr = %q, want the script's own message for the check it makes after the rename, %q: the row holds the race, so a run that failed the rename itself or skipped the check would pass it otherwise (A2)",
+			out.stderr, "no regular file after the rename")
+	}
+
+	wantNoStagedInventory(t, out.dir, source)
+
+	entries, err := os.ReadDir(planted)
+	if err != nil {
+		t.Fatalf("read the planted directory %s: %v", planted, err)
+	}
+
+	if len(entries) > 0 {
+		var names []string
+
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+
+		slices.Sort(names)
+
+		t.Errorf("%s holds %v after the run, want it empty: the run removes the staged inventory the rename moved into it (issue #845 item 3)", planted, names)
+	}
+}
+
+// wantNothingRemovedSaid holds a run that removed no file to saying so: its
+// deletion message names nothing rather than an empty list, ends no sentence on a
+// dangling ':' or ',', and names the raw directory the run kept (issue #845 item
+// 7).
+func wantNothingRemovedSaid(t *testing.T, run scriptRunBase, raw string) {
+	t.Helper()
+
+	for _, line := range strings.Split(run.base().stderr, "\n") {
+		_, said, ok := strings.Cut(line, "deleted ")
+		if !ok {
+			continue
+		}
+
+		text := strings.TrimSpace(said)
+
+		if !strings.HasPrefix(strings.ToLower(text), "nothing") {
+			t.Errorf("the run's deletion message says `deleted %s`, want `deleted nothing` and why: the run removed no file, so the message lists none and names nothing it did not remove (issue #845 item 7)", text)
+		}
+
+		if strings.HasSuffix(text, ":") || strings.HasSuffix(text, ",") {
+			t.Errorf("the run's deletion message ends %q, want the sentence whole: an empty list leaves no dangling ':' or ',' (issue #845 item 7)", text)
+		}
+
+		if !strings.Contains(text, raw) {
+			t.Errorf("the run's deletion message %q does not name %s, the raw directory it kept (issue #845 item 7)", text, raw)
+		}
+
+		return
+	}
+
+	t.Errorf("stderr holds no `deleted ` line after a run that removed no file, want it saying so (issue #845 item 7)\nstderr = %q", run.base().stderr)
+}
+
+// summaryAfterBuilding returns the part of stderr from the end-of-run summary:
+// the lines after the run's last `building <inventory>` line, where a step's own
+// lines above cannot satisfy a row that reads the summary.
+func summaryAfterBuilding(t *testing.T, stderr string) string {
+	t.Helper()
+
+	const building = "building "
+
+	at := strings.LastIndex(stderr, building)
+	if at < 0 {
+		t.Fatalf("stderr holds no %q line, want the end-of-run summary after it\nstderr = %q", building, stderr)
+	}
+
+	return stderr[at:]
 }
 
 // writePlantedFile writes a file the row plants, creating its directories.
@@ -1742,32 +3139,6 @@ func firstBytesDifference(want, got []byte) string {
 	return "the two are equal"
 }
 
-// hasCallArgs reports whether the run made a call whose command path is path
-// and whose arguments hold every one of args.
-func hasCallArgs(calls []awsCall, path string, args ...string) bool {
-	for _, call := range calls {
-		if call.String() != path && !strings.HasPrefix(call.String(), path+" ") {
-			continue
-		}
-
-		holds := true
-
-		for _, want := range args {
-			if !slices.Contains(call.args, want) {
-				holds = false
-
-				break
-			}
-		}
-
-		if holds {
-			return true
-		}
-	}
-
-	return false
-}
-
 // assertNoCollect holds a run to reaching no collect call and to leaving --out
 // empty: a region an account answers with is a path component, so a bad one
 // must stop the run before anything is collected.
@@ -1799,6 +3170,153 @@ func assertNoCollect(t *testing.T, run scriptRun) {
 		}
 
 		t.Errorf("%s holds %v, want nothing: a refused region creates nothing outside --out", run.outDir(), names)
+	}
+}
+
+// openToOtherUsers creates dir, empty, with a mode another local user can write
+// through, as a directory they pre-created in a shared --out would be left, and
+// restores the user's own bits on clean-up so the run's temporary directory can
+// be removed (A1). 0o777 is write for group and other, 0o770 for the group alone
+// and 0o707 for other alone; 0o777|fs.ModeSticky is a sticky world-writable
+// directory such as /tmp, where only a directory's own owner can rename it (A1,
+// round 2).
+func openToOtherUsers(t *testing.T, dir string, mode fs.FileMode) {
+	t.Helper()
+
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatalf("create the planted %s: %v", dir, err)
+	}
+
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatalf("make the planted %s mode %v: %v", dir, mode, err)
+	}
+
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // restoring the user's own bits, so the run's temporary directory is removable
+			t.Errorf("restore the user's own bits on %s: %v", dir, err)
+		}
+	})
+}
+
+// wantWritableRefusal holds a refused run's stderr to the refusal of a
+// pre-existing <out>/<source> another local user could write into: it names the
+// path and says the directory is group- or other-writable, which is why the run
+// will not write there (A1).
+func wantWritableRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+	lower := strings.ToLower(out.stderr)
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the directory the run refuses to write into (A1)", out.stderr, path)
+	}
+
+	for _, word := range []string{"group", "writ"} {
+		if !strings.Contains(lower, word) {
+			t.Errorf("stderr = %q, want it saying the directory is group- or other-writable, because another local user could plant a file the run writes into (it lacks %q; A1)", out.stderr, word)
+		}
+	}
+}
+
+// wantLinkRefusal holds a refused run's stderr to the refusal of a path that is
+// a symbolic link: it names the path and calls it a link, because ls -ldn's
+// mode string leads with l and `[ -O ]` follows the link, so a check that read
+// only those two would take a link for the directory it points at (S1).
+func wantLinkRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the path the run refuses because it is a symbolic link (S1)", out.stderr, path)
+	}
+
+	if !strings.Contains(strings.ToLower(out.stderr), "link") {
+		t.Errorf("stderr = %q, want it saying %s is a symbolic link: another local user could swap it in after the check and mkdir -p would follow it, so the mode the re-check reads is the link's own (S1)", out.stderr, path)
+	}
+}
+
+// wantUnreadableRefusal holds a refused run's stderr to the refusal of a path
+// whose listing the script could not read: it names the path, what it could not
+// read and the ls call that failed, because without that listing it cannot tell
+// whether another local user could write there (S5).
+func wantUnreadableRefusal(t *testing.T, run scriptRunBase, what, tool, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	for _, want := range []string{"cannot read the " + what + " of", path, "with " + tool} {
+		if !strings.Contains(out.stderr, want) {
+			t.Errorf("stderr = %q, want it holding %q: a listing that failed leaves the %s of %s unread, so the run refuses the path instead of going on (S5)", out.stderr, want, what, path)
+		}
+	}
+}
+
+// isControlByte reports whether r is a control character a message may not hold:
+// every byte below 0x20 except the tab that separates a message's own columns and
+// the line feed that ends its lines, and 0x7f. A cloud value's terminal escape or
+// carriage return reaching stderr moves the reader's cursor over the script's own
+// line, or forges another (L2, round 2).
+func isControlByte(r rune) bool {
+	return r < 0x20 && r != '\t' && r != '\n' || r == 0x7f
+}
+
+// wantACLRefusal holds a refused run's stderr to the refusal of a path whose mode
+// string carries an ACL: macOS keeps an ACL's entries out of the mode bits, so
+// drwx------+ is a directory whose mode lets the owner alone write and whose ACL
+// lets another local user add a file there, and the marker is refused instead
+// (L1, round 2).
+func wantACLRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the directory whose mode string carries an ACL (L1)", out.stderr, path)
+	}
+
+	if !strings.Contains(out.stderr, "ACL") {
+		t.Errorf("stderr = %q, want it saying %s has an ACL: a mode of drwx------+ hides an entry that lets another local user write there, so the marker is refused (L1)", out.stderr, path)
+	}
+}
+
+// wantNotYoursRefusal holds a refused run's stderr to the refusal of a path the
+// visitor does not own: it names the path and says it is not theirs, because the
+// directory's owner could rename what this run writes in it (M1, round 3).
+func wantNotYoursRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the path the run refuses because it is not the visitor's (M1, round 3)", out.stderr, path)
+	}
+
+	if !strings.Contains(out.stderr, "not yours") {
+		t.Errorf("stderr = %q, want it saying %s is not yours: a sticky directory its owner can rename the visitor's entries in, and any other directory its owner can write to, so the run refuses it (M1, round 3)", out.stderr, path)
+	}
+}
+
+// wantControlCharacter holds a refused run's stderr to the refusal of a value
+// that holds a control character: say prints the value it was given on stderr, so
+// a newline or a terminal escape in it forges a line of the script's own output,
+// and the run refuses the value instead of printing it (A4b). what names where
+// the value came from and forged is the line the value would add to stderr, which
+// the message may never hold.
+func wantControlCharacter(t *testing.T, run scriptRunBase, what, forged string) {
+	t.Helper()
+
+	out := run.base()
+
+	if !strings.Contains(strings.ToLower(out.stderr), "control character") {
+		t.Errorf("stderr = %q, want it saying the value from %s holds a control character: the script prints that value on stderr, so a newline or a terminal escape in it forges a line of the script's own output (A4b)",
+			out.stderr, what)
+	}
+
+	if strings.Contains(out.stderr, forged) {
+		t.Errorf("stderr = %q, want no %q: the refusal names where the value came from and never the value itself, so a line break in it forges no line of the script's own output (A4b)",
+			out.stderr, forged)
 	}
 }
 

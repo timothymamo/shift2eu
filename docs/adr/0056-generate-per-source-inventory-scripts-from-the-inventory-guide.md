@@ -68,24 +68,135 @@ The generator refuses a program holding the delimiter line.
   failed call at a pipeline's head fails the step, and an ERR trap (`set -E`): a command that fails at
   the step's own level ends the step, so its later commands never run, `{ ...; }` groups included,
   while one that fails deeper, inside a loop the guide writes, only marks the step failed and the loop
-  goes on, as the guide says its loops do. The step fails on either; it warns, named in the end-of-run
+  goes on, as the guide says its loops do. That holds for every loop, wherever it stands in the step: a
+  loop in a pipeline runs in the pipeline's subshell, and the generator runs a loop that stands as a
+  statement of its own in a subshell it adds around it, ended with `:` (`( <loop>; : )` over lines), so
+  the subshell's own status, which under bash 5 is a failed last call's, is 0 and the step's later
+  statements still run (it refuses a step whose later statement reads a variable such a loop assigns,
+  since the value would not reach it). Not `( ... ) || :`: bash runs no ERR trap inside a command on the
+  left of `||`, a subshell included, and no failed call in the loop would be marked. Every other loop
+  the generator refuses, naming where it stands: one inside an `if`, a `{ ...; }` group, a `case` or one
+  of the guide's helper functions (or after `&&` at a statement's top level) runs at the step's own
+  level, where the trap's exit would end the step at the first failing iteration; "every loop goes on"
+  thus holds for every loop the generator accepts. A
+  failure the guide's commands handle fails no step, under bash 3.2 as under bash 5: every command
+  substitution an assignment in command position assigns (`x=$(...)`, `x="$(...)"` as a command's first
+  word: a statement's, or after `if`, `!`, `then`, `do`, `;`, `|`, `&&` or a line break inside a
+  compound command) opens with `in_assignment`, which notes the substitution's level, and the trap marks
+  nothing at that level. The generator reads the statement's quotes as its splitter does, so a
+  substitution an argument holds (`echo a=$(...)`, which the trap marks at the step's level) and text in
+  single quotes, the CLI's own, are left as the guide writes them; and it refuses a substitution
+  assigned through `local`, `export`, `declare`, `readonly` or `typeset`, whose own status, not the
+  substitution's, is the statement's, so a failure inside it would go unmarked. The assignment's own status carries the substitution's
+  failure, so the trap still sees it one level up when the guide does not handle it; bash 3.2 runs an
+  ERR trap inherited through `set -E` inside a substitution even where the guide handles it (`if !
+  page=$(...)`), bash 5 does not, and without `in_assignment` a step whose guide line only warned was
+  failed under macOS's `/bin/bash` alone (issue #848, found by `make test-bash32`, a step of CI's Test
+  job that runs the fake-CLI rows under bash 3.2.57). The step fails on either; it warns, named in the end-of-run
   summary with exit 0, when it succeeds but writes to stderr, as the guide's paged list does when what
-  it collected may be incomplete. A step's stderr is shown once it ends. The script itself keeps
-  `pipefail` on throughout. The commands of one step are still chained with `&&` in the generated
-  function, so the text reads as what it does. A command whose comment starts `# Optional` runs only
+  it collected may be incomplete. `run_step` captures a step's stderr only, shown once the step ends;
+  what a step prints to its stdout goes to the script's stdout and is never a warning (issue #845). The script itself keeps
+  `pipefail` on throughout. The statements of one step stand one after the other in the generated
+  function, not chained with `&&`: the trap's exit at the step's level already runs a statement only
+  when the ones before it succeeded, and bash runs no ERR trap for a command inside an element of a
+  `&&` chain other than its last, so a failure in a loop or a group there went unmarked under both
+  bashes (issue #848). A command whose comment starts `# Optional` runs only
   with `--with-optional`. The first command of each
   *Collect from ...* section, which sets the guide's variables, is replaced by the script's option
   handling; the generator holds that command's exact text and fails when the guide's changes, so a new
   variable cannot slip through unset. The *Build* command keeps its shape, with its `-f` path and its
-  output path replaced by the embedded program's and `--out`'s.
+  output path replaced by the embedded program's and `--out`'s. Since a step runs in a subshell, shell
+  state the guide carries from one command to the next has to stay in one shell (milestone 2, GCP): a
+  command that only assigns a variable (`types="$(jq ...)"`) and a command that reads a variable an
+  earlier command assigned run in that earlier command's step, chained after it, and the generator
+  refuses one whose step is not the one just before it; a command that only defines functions
+  (GCP's `has() { ...; }`) makes no step and is defined once, at the script's top level, before the
+  steps run.
+- **One template, three sources.** The scripts share their text but for what their sources do
+  differently: the help, the option naming what is collected (AWS `--region`, GCP `--project`, Azure
+  `--subscription`), the tool check, the sign-in and the collect loop (AWS's per region, GCP's and
+  Azure's once). GCP's project defaults to `gcloud config get-value project`, printed, and an empty one
+  exits 2 (decision 12); the sign-in, `gcloud projects describe <project>`, also proves the project
+  readable. Azure's subscription defaults to `az account show --query id --output tsv`, the guide's own
+  read, which is then the sign-in; with `--subscription` the sign-in is a plain `az account show`, its
+  answer discarded, so the CLI's current subscription is never read. The guide passes
+  `--subscription "$subscription"` to every `az` call that takes one (decision 10), so the script
+  never runs `az account set`. Azure's tool check adds `az extension show --name resource-graph`, a
+  local read, made after `--out` is in place, as every CLI call is.
 - **`--out` and the clean-up.** The script creates `<out>/<source>` with `mkdir` without `-p` on that last
   component and removes only a directory it created in that run. A `--out` whose `mkdir` fails (its
   parent is a regular file, say) exits 2 before any CLI call and removes nothing. A `--out` that is
   itself a symbolic link is refused, but a symbolic link among the *parents* of `--out` is allowed:
-  macOS's `/tmp` is one. `--out`'s `mkdir -p` comes before any CLI call, and the configured region is
-  read by one (`aws configure get region`), so a run that finds no region exits 2 and leaves an empty
-  `--out` behind. When `<out>/<source>` existed empty before the run, it is kept, and the message names
-  the region directories the run removed from it.
+  macOS's `/tmp` is one. A `--out` that resolves to the root directory (`/./`, `/x/../..`, `//`, a
+  relative path climbing to it, or a path through a link to `/`) is refused with exit 2 for that
+  reason, before any `mkdir` and any CLI call (issue #845). The script resolves it as `mkdir -p` would,
+  creating nothing: from the working directory's `pwd -P` for a relative path, each component that
+  exists as a directory followed with `cd -P`, a component that does not exist yet appended as written,
+  and `..` taking one component off the path built so far. A purely lexical check would miss a link
+  to `/` among the components, and a `cd -P` of the whole path cannot follow components that do not
+  exist yet. `--out`'s `mkdir -p` comes before any CLI call, and the configured region (AWS) or
+  project (GCP) is read by one (`aws configure get region`, `gcloud config get-value project`), so a
+  run that finds none exits 2 and leaves an empty `--out` behind. When `<out>/<source>` existed empty
+  before the run, it is kept: AWS removes the region directories it created there and names them, and
+  GCP and Azure, which write their raw files into `<out>/<source>` itself, keep them and say so. Such a
+  directory is accepted only when the visitor owns it (`[ -O ]`), neither its group nor others can write
+  to it (its `ls -ldn` mode) and it has no ACL, else exit 2 before any CLI call: under a shared
+  `--out`, another local user could have made it and could plant a file or a link where a step writes.
+  An ACL is a `+` as the 11th character of that mode string (macOS keeps an ACL's entries out of the
+  mode bits, so `drwx------+` can still let another user add a file), or, when that character is an
+  `@` (macOS marks extended attributes there and then hides the `+`, so `@` stands for `@+` too), an
+  `ls -lde` listing of more than the mode line, since `ls -lde` prints an ACL's entries after it; an
+  `@` whose listing is the mode line alone is an attribute, no ACL, and is accepted. A `--out` is held
+  to the same owner, mode and ACL checks, except that a sticky one (the mode string's 10th character
+  `t` or `T`) may be writable by others but must be owned by the visitor's effective uid or by root
+  (the numeric owner `ls -ldn` prints, compared with bash's `$EUID`, the uid `[ -O ]` and the writes
+  use): whoever can write to a non-sticky `--out` could rename the visitor's `<out>/<source>` away
+  mid-run and put a directory of their own there, and in a sticky one that entry's owner (the visitor,
+  who creates it `0700`), the directory's owner and root can rename or remove it, so a sticky `--out`
+  another user owns (a `/tmp/shift2eu` of mode 1777 they made, say) would let them do the same. On
+  Linux `--out /tmp` is accepted (root's, sticky, no ACL); on macOS `/tmp` is a link to
+  `/private/tmp`, and a `--out` that is itself a link is refused, so the visitor passes a directory
+  under it, `--out /tmp/<name>` (a link among the parents is allowed), accepted unless it carries an
+  ACL. The fake-CLI test covers a sticky `--out` another user owns with a fake `ls` that answers
+  another numeric owner for `ls -ldn`. `--out` is checked before `mkdir -p` when it is there, and once
+  more after `mkdir -p`, whoever made it, before any CLI call: another local user could make it,
+  writable by others, or a symbolic link, between the first check and `mkdir -p`. The check refuses a
+  mode string that starts with `l` first, since `mkdir -p` and `[ -O ]` follow a link and macOS's
+  `lrwxr-xr-x` would pass the mode test. The scripts check `--out` and `<out>/<source>`, not every
+  ancestor: whoever owns `--out`'s parent can still rename `--out` itself, a residual the visitor
+  avoids by choosing a `--out` under a directory of their own. A residual of the same class, recorded
+  and not changed: a `--out` whose last component is `.` or `..` (`--out foo/.`, say) has its link and
+  mode checks applied to the directory it resolves to, so a link another user swaps in at `foo` after
+  the check is not refused; it needs an unusual `--out` the visitor types. The steps also run with noclobber
+  (`set -C` in `run_step`'s subshell), so no `>` of the guide's opens a regular file, a link or a directory
+  that is already there: one planted at a raw file's path fails that step instead of being written to or
+  through (no guide command writes one file twice in a run; `>>` is unaffected). Noclobber does not stop
+  a FIFO or a device, which is why the directories themselves must be the visitor's alone. Outside the
+  steps the script's own `>` writes only files it has just made (`mktemp`).
+- **Values the clouds and the visitor hand the script.** `say` prints what it is given, so a line break
+  or a terminal escape in a value would forge a line of the script's output. Every value a message
+  echoes that comes from an option, the environment or a CLI is checked with the shared `has_control`
+  first, and one holding a control character is refused with a message naming where it came from, never
+  the value, keeping the check's exit status. A control character is a C0 one or DEL (`[[:cntrl:]]`) or
+  a C1 one, U+0080-U+009F (U+009B starts a terminal escape), which `has_control` matches by its UTF-8
+  bytes, `0xC2` then `0x80`-`0x9F`, since no character class marks them in every locale. The values:
+  `--out`, `TMPDIR` and an unknown option (exit 2); AWS
+  `--region`, `AWS_REGION`, `AWS_DEFAULT_REGION` and the `aws configure get region` answer (exit 2) and
+  a region `aws ec2 describe-regions` names, checked in its JSON, by code point (below 32, 127, or 128
+  to 159), before `jq -r` splits it into lines (exit 4); a name it answers that holds no control
+  character but is no region name is refused (exit 4) without naming the value either; GCP `--project` and the `gcloud config get-value project` answer (exit 2); Azure
+  `--subscription` (exit 2) and the `az account show` answer (exit 4). The guide's Azure loops that put
+  a resource ID into an `az rest` URL (`https://management.azure.com${id}/...`) skip, with a line on
+  stderr that names no ID (`skipped an id that is no resource ID`), so the step warns, an ID that does
+  not start with `/subscriptions/` or holds `?`, `#`, `@`, `%` (percent-decoding could change the
+  Resource Manager path), `\`, white space or a control character, and ask for the others all the same.
+  Two residuals are left out of scope: a lone C1 byte, `0x80`-`0x9F` not part of a UTF-8 sequence,
+  passes `has_control`, and a few refusals still echo the value they refuse (`--region <value> is no
+  region name`, `unknown option: <value>`, the `--out` and `TMPDIR` path messages). The second is
+  reachable only through the first: `has_control` runs before every echo, so an echoed value can carry
+  no control character but a lone C1 byte. This matters only
+  on an 8-bit terminal, where `0x9B` is CSI, and the values are the visitor's own options, environment
+  or CLI configuration.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`
@@ -96,7 +207,10 @@ The generator refuses a program holding the delimiter line.
   so it is atomic: a reader sees the earlier inventory or the new one, never a half-written file, and a
   symbolic link planted at the path after the start's check is replaced, not followed. Just before the
   rename the path is checked again to be no symbolic link and no directory (a directory exits 5, since
-  `mv` would move the staged file into it). Any failure of the build, of `mktemp`, of the copy or of the
+  `mv` would move the staged file into it), and just after it once more to hold a regular file: a
+  directory, or a link to one, planted between the check and the rename got the staged file moved into
+  it, so the run removes that file, names the inventory's path and exits 5 with the raw output kept
+  (issue #845). Any failure of the build, of `mktemp`, of the copy or of the
   rename exits 5, keeps the raw output, and says when an earlier run's inventory is still there,
   unchanged; the EXIT trap removes a staged file still there, so no run, stopped or failed, leaves one.
 - **The help's guide link names `main`, not a tag.** A committed script carries no version (it is
@@ -139,12 +253,24 @@ reads the scripts too, so a write is caught twice: in the text, and when it runs
 - **`set -e` inside each step's subshell.** It ends a step on its first failure, but it is inherited by
   the loops' pipeline subshells too, so a failed call would end the loop and lose the other buckets,
   load balancers or zones, against the guide's "the loops below go on when one call fails".
+- **A step's statements chained with `&&`.** The first rounds chained them, so the text read as what it
+  did; but bash runs no ERR trap inside an element of a `&&` chain other than its last, so a failure in
+  a loop there was never marked (issue #848). The trap's exit already ends the step at its first failed
+  statement.
+- **Ignoring every trap firing below the step's level, or every one inside a substitution.** The first
+  loses a failed call in a pipeline's loop, which the guide's loops go on after; the second loses a
+  failed word list (`for region in $(jq ...)`), whose status no command carries. Only a substitution
+  that is an assignment's value has its failure carried by the assignment's status, so only that one
+  opens with `in_assignment`.
 
 ## Consequences
 
 - One script per source to download and run, reading only what the guide reads, plus the few reads the
-  scripts add (the sign-in check, `aws ec2 describe-regions` for `--region all`, local configuration
-  reads); the guide's minimal AWS policy gains `ec2:DescribeRegions`.
+  scripts add (the sign-in checks, `aws ec2 describe-regions` for `--region all`, local configuration
+  reads); the guide's minimal AWS policy gains `ec2:DescribeRegions`, and its GCP and Azure
+  permissions sections name the scripts' own reads.
+- The guide's Azure commands name the subscription on every call, so a reader who sets
+  `subscription` to another one than the CLI's collects that one alone.
 - A change to the guide or a jq program is followed by `make inventory-scripts` in the same commit, or the
   currency test fails. A change that breaks the shapes the generator holds (a setup command, the *Build*
   command, a program holding the heredoc delimiter) fails the generator, naming the heading or program.

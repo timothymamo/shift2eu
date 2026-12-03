@@ -1132,6 +1132,11 @@ func inventoryGuides() []inventoryGuideCase {
 			// unknown" for it (PRD #571, *Estimates*).
 			unsized: []string{
 				"shop-reports-sqlserver", "valkey-archive", "shop-legacy-events",
+				// The second region the script's Memorystore row fails in asks for, so
+				// the row's control is a call the loop makes after the failed one: the
+				// asset listing holds its instance and no recorded instances list
+				// answers for it, so it has no size (PRD #828, milestone 2).
+				"cache-sessions",
 				// network.dns takes no size field: a zone is billed by the zone, not by
 				// a node or a GiB, and no recorded call gives one (PRD #581).
 				"shop-zone", "blog-zone", "internal-zone", "4567890123456789012",
@@ -1515,7 +1520,7 @@ func inventoryGuides() []inventoryGuideCase {
 				"kubernetes",
 				"vmss-shop-web_0abc_OsDisk_1",
 				"vmss-shop-web_0abc_DataDisk_0",
-				"stshopfiles",
+				"examplefiles",
 				"default",
 				"amr-shop-session/default",
 				// One cluster per state, in the casing the fixture records it: Deleting,
@@ -2314,6 +2319,75 @@ func TestInventoryGuideGCPCloudDNSClassifiesTheJoinedZone(t *testing.T) {
 		})
 		assertAbsent(t, "gcp", doc, []string{"shop-zone", "blog-zone"})
 	})
+}
+
+// TestInventoryGuideGCPInstanceWithoutAMachineTypeIsUnsized pins what the
+// recorded fixtures cannot about gcp.jq's instance sizing (PRD #828 milestone 2):
+// an instance the asset listing names is sized from its machine type, and the
+// guide's own instructions say a failed `gcloud compute instances list` stops
+// nothing else - so an instance that call did not describe, or whose machine type
+// `gcloud compute machine-types list` did not answer, has no size at all. The
+// program used to index the machine types with the null machine type of an
+// undescribed instance (`$machinetypes[$d.machineType | key]`), which jq refuses
+// with "Cannot index object with null": the whole build failed, and the
+// inventory held nothing, not even the resources the other calls collected.
+//
+// The inputs stand for what the guide's commands leave when the instance list
+// fails (an empty file, and a machine-types file it writes as an empty list) and
+// when the machine-types answer names no type of that instance, which the
+// recorded output never shows.
+func TestInventoryGuideGCPInstanceWithoutAMachineTypeIsUnsized(t *testing.T) {
+	t.Parallel()
+
+	// One instance of the asset listing, in the shape the guide's --format keeps:
+	// the asset row is the resource, and the instance list only gives it its
+	// machine type.
+	const assets = `[
+  {"name": "//compute.googleapis.com/projects/example-project/zones/europe-west1-b/instances/shop-vm", "assetType": "compute.googleapis.com/Instance", "location": "europe-west1-b"}
+]`
+
+	tests := []struct {
+		name      string
+		instances string
+		types     string
+	}{
+		{
+			name: "the instance list is empty after a failed call",
+			// The failed call's redirect leaves the file empty, and the guide then
+			// writes an empty machine-type list: neither file describes the
+			// instance the asset listing names.
+			instances: ``,
+			types:     `[]`,
+		},
+		{
+			name: "the instance list gives no machine type the machine-type list names",
+			instances: `[
+  {"kind": "compute#instance", "selfLink": "https://www.googleapis.com/compute/v1/projects/example-project/zones/europe-west1-b/instances/shop-vm", "machineType": "https://www.googleapis.com/compute/v1/projects/example-project/zones/europe-west1-b/machineTypes/n1-standard-4", "metadata": {"items": []}, "networkInterfaces": []}
+]`,
+			types: `[]`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := decodeInventory(t, runInventoryGuideOnBuiltInputs(t, "gcp", map[string]string{
+				"assets.json":                assets,
+				"compute-instances.json":     tc.instances,
+				"compute-machine-types.json": tc.types,
+			}))
+
+			// The instance is still an inventory resource - a failed list loses the
+			// details, never the resource - and it is unsized rather than sized from
+			// a machine type no call gave.
+			assertPresent(t, "gcp", doc, []resourceFact{{
+				id: "shop-vm", rawType: "compute.googleapis.com/Instance",
+				category: "compute.vm", region: "europe-west1", capabilities: []string{},
+			}})
+			assertUnsized(t, "gcp", doc, []string{"shop-vm"})
+		})
+	}
 }
 
 // TestInventoryGuideDomainNamesListEveryDomainOnRecord pins what the guide's two

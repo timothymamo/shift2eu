@@ -352,10 +352,10 @@ func TestPlantedRealDataFailsTheFixtureCheck(t *testing.T) {
 			want:    []string{"flexibleServers/psql-shop"},
 		},
 		{
-			// The same for the guide's Service Bus namespace, at a guide path
-			// rather than a testdata one: the excuse follows the file, not the
-			// kind of path.
-			name:    "guide Service Bus namespace outside the guide's fixtures",
+			// A Service Bus namespace of the shop's own shape at a guide path
+			// rather than a testdata one: the check reads the guide pages too, and a
+			// namespace is a name Azure makes globally unique there as anywhere.
+			name:    "shop Service Bus namespace at a guide path",
 			path:    "docs/guide/planted-arm-shop-sb.md",
 			content: "/subscriptions/" + dummyGUID + "/resourceGroups/rg-acme/providers/Microsoft.ServiceBus/namespaces/sb-shop",
 			want:    []string{"namespaces/sb-shop"},

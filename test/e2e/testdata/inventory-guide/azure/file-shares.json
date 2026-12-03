@@ -1,6 +1,6 @@
 [
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/stshopfiles/fileServices/default/shares/shop-media",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/examplefiles/fileServices/default/shares/shop-media",
     "name": "shop-media",
     "type": "Microsoft.Storage/storageAccounts/fileServices/shares",
     "properties": {
@@ -10,7 +10,7 @@
     }
   },
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/stshopfiles/fileServices/default/shares/shop-media",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/examplefiles/fileServices/default/shares/shop-media",
     "name": "shop-media",
     "type": "Microsoft.Storage/storageAccounts/fileServices/shares",
     "properties": {
@@ -20,7 +20,7 @@
     }
   },
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/stshopfiles/fileServices/default/shares/shop-reports",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/examplefiles/fileServices/default/shares/shop-reports",
     "name": "shop-reports",
     "type": "Microsoft.Storage/storageAccounts/fileServices/shares",
     "properties": {

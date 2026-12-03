@@ -119,8 +119,8 @@
       "properties": null
     },
     {
-      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/sb-shop",
-      "name": "sb-shop",
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/example-data",
+      "name": "example-data",
       "type": "microsoft.servicebus/namespaces",
       "kind": "",
       "location": "westeurope",

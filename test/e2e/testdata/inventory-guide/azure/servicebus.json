@@ -1,30 +1,30 @@
 [
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/sb-shop/queues/sb-shop-orders",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/example-data/queues/sb-shop-orders",
     "name": "sb-shop-orders",
     "type": "Microsoft.ServiceBus/Namespaces/Queues"
   },
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/sb-shop/queues/sb-shop-invoices",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/example-data/queues/sb-shop-invoices",
     "name": "sb-shop-invoices",
     "type": "Microsoft.ServiceBus/Namespaces/Queues"
   }
 ]
 [
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/sb-shop/topics/sb-shop-order-events",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/example-data/topics/sb-shop-order-events",
     "name": "sb-shop-order-events",
     "type": "Microsoft.ServiceBus/Namespaces/Topics"
   }
 ]
 [
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/sb-shop/topics/sb-shop-order-events/subscriptions/billing",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/example-data/topics/sb-shop-order-events/subscriptions/billing",
     "name": "billing",
     "type": "Microsoft.ServiceBus/Namespaces/Topics/Subscriptions"
   },
   {
-    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/sb-shop/topics/sb-shop-order-events/subscriptions/shipping",
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/example-data/topics/sb-shop-order-events/subscriptions/shipping",
     "name": "shipping",
     "type": "Microsoft.ServiceBus/Namespaces/Topics/Subscriptions"
   }

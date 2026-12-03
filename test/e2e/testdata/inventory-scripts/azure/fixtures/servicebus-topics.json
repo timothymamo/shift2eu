@@ -1,0 +1,7 @@
+[
+  {
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.ServiceBus/namespaces/example-data/topics/sb-shop-order-events",
+    "name": "sb-shop-order-events",
+    "type": "Microsoft.ServiceBus/Namespaces/Topics"
+  }
+]

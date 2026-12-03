@@ -63,6 +63,22 @@ usage_error() {
   exit 2
 }
 
+# has_control reports whether its argument holds a control character. A value
+# from an option, the environment or a CLI is checked with it before any
+# message echoes it: say prints what it is given, so a line break or a
+# terminal escape in a value would forge a line of the script's own output.
+# The refusal names where the value came from, never the value. The C1
+# controls, U+0080-U+009F, are matched by their UTF-8 bytes (0xC2, then 0x80 to
+# 0x9F), which no character class marks in every locale: a terminal takes
+# U+009B as the start of an escape sequence.
+has_control() {
+  case $1 in
+    *[[:cntrl:]]*) return 0 ;;
+    *$'\xc2'[$'\x80'-$'\x9f']*) return 0 ;;
+  esac
+  return 1
+}
+
 # dir_is_empty reports whether a directory holds no entry, hidden ones included.
 dir_is_empty() {
   for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
@@ -72,12 +88,137 @@ dir_is_empty() {
   done
 }
 
+# private_dir refuses the pre-existing directory $1, named $2 in the messages,
+# when another local user could write to it: one that is not yours, one whose
+# mode lets the group or others write, and one with an ACL, which macOS keeps
+# out of the mode bits. First it refuses $1 when it is a symbolic link (its mode
+# string in ls -ldn starts with l): one swapped in after an earlier [ -L ] check
+# would be followed by mkdir -p and by [ -O ]. When $3 is 1 and it is sticky
+# (the 10th character of its mode string t or T, as /tmp's), its mode may let
+# others write, but it must be owned by your effective uid or by root (the
+# numeric owner ls -ldn prints third, against $EUID, the uid [ -O ] and the
+# writes use): in a sticky directory an entry's own owner, the directory's owner
+# and root can rename that entry, so a sticky directory another user owns lets
+# them swap what this run writes there. ls -ldn marks an ACL with a + after the
+# mode bits (the 11th
+# character); macOS marks extended attributes with an @ there instead, hiding
+# the +, so behind an @ ls -lde is read, which prints an ACL's entries after the
+# mode line: more than that line is an ACL. $4 says what such a user could do,
+# for the messages.
+private_dir() {
+  if ! dir_mode=$(ls -ldn -- "$1"); then
+    usage_error "cannot read the mode of $2 with ls -ldn"
+  fi
+  case $dir_mode in
+    l*)
+      usage_error "$2 is a symbolic link: another local user could swap it in after the check, and the run would follow it; move it away, or pass the directory it points to as --out"
+      ;;
+  esac
+  case $3$dir_mode in
+    1?????????[tT]*)
+      # The third field: skip the mode and the link count, and their blanks.
+      dir_owner=${dir_mode#*[[:blank:]]}
+      dir_owner=${dir_owner#"${dir_owner%%[![:blank:]]*}"}
+      dir_owner=${dir_owner#*[[:blank:]]}
+      dir_owner=${dir_owner#"${dir_owner%%[![:blank:]]*}"}
+      dir_owner=${dir_owner%%[[:blank:]]*}
+      if [ "$dir_owner" != "$EUID" ] && [ "$dir_owner" != 0 ]; then
+        usage_error "$2 is sticky and not yours: whoever owns it can rename what this run writes there; $4, so move it away or pass another --out"
+      fi
+      ;;
+    *)
+      if [ ! -O "$1" ]; then
+        usage_error "$2 is not yours: $4, so move it away or pass another --out"
+      fi
+      case $dir_mode in
+        ?????w* | ????????w*)
+          case $3 in
+            1) usage_error "$2 is group- or other-writable and not sticky: $4, so move it away or pass another --out" ;;
+            *) usage_error "$2 is group- or other-writable: $4, so move it away or pass another --out" ;;
+          esac
+          ;;
+      esac
+      ;;
+  esac
+  case $dir_mode in
+    ??????????+*)
+      usage_error "$2 has an ACL (the + after its mode in ls -ldn), which can let another local user write to it: $4, so move it away or pass another --out"
+      ;;
+    ??????????@*)
+      # A command substitution drops the trailing line break, so a line break
+      # left in the listing means a line after the mode line.
+      if ! dir_acl=$(ls -lde -- "$1"); then
+        usage_error "cannot read the ACL of $2 with ls -lde"
+      fi
+      case $dir_acl in
+        *$'\n'*)
+          usage_error "$2 has an ACL (the entries ls -lde prints after its mode line), which can let another local user write to it: $4, so move it away or pass another --out"
+          ;;
+      esac
+      ;;
+  esac
+}
+
 # region_name reports whether its argument is a region's name: never empty,
 # never an option.
 region_name() {
   case $1 in
     '' | -* | *[!a-z0-9-]*) return 1 ;;
   esac
+}
+
+# resolves_to_root reports whether the directory path $1 resolves to the root
+# directory, the way mkdir -p and the kernel resolve it, and creates nothing: a
+# relative path starts at the working directory's physical path, a component
+# that exists as a directory is followed through cd -P, so a symbolic link
+# counts as where it points, and a component that does not exist yet is
+# appended as written, since mkdir -p would create it as a real directory. ..
+# then goes up one component of the path built so far, which is physical up to
+# there; . and empty components are skipped.
+resolves_to_root() {
+  case $1 in
+    /*) root_path=/ ;;
+    *)
+      if ! root_path=$(pwd -P); then
+        return 1
+      fi
+      ;;
+  esac
+  root_rest=$1
+  while [ -n "$root_rest" ]; do
+    case $root_rest in
+      */*)
+        root_part=${root_rest%%/*}
+        root_rest=${root_rest#*/}
+        ;;
+      *)
+        root_part=$root_rest
+        root_rest=
+        ;;
+    esac
+    case $root_part in
+      '' | .) ;;
+      ..)
+        root_path=${root_path%/*}
+        if [ -z "$root_path" ]; then
+          root_path=/
+        fi
+        ;;
+      *)
+        if [ "$root_path" = / ]; then
+          root_next="/$root_part"
+        else
+          root_next="$root_path/$root_part"
+        fi
+        if [ -d "$root_next" ] && root_resolved=$(cd -P -- "$root_next" 2> /dev/null && pwd -P); then
+          root_path=$root_resolved
+        else
+          root_path=$root_next
+        fi
+        ;;
+    esac
+  done
+  [ "$root_path" = / ]
 }
 
 failed=
@@ -91,23 +232,46 @@ step_skipped() {
 # command of the step fails, at any depth: a loop's failed call too.
 step_mark='shift2eu-inventory: a command of this step failed'
 
+# in_assignment opens each command substitution whose output a step assigns to
+# a variable (x=$(...)): it notes the substitution's level, where run_step's ERR
+# trap then marks nothing. The assignment's own status carries the
+# substitution's failure, and the trap sees it there unless the guide handles
+# it (if ! x=$(...)); bash 3.2 runs the trap inside the substitution even then,
+# bash 5 does not, so without this a handled failure failed the step under
+# macOS's /bin/bash alone (issue #848).
+in_assignment() {
+  assignment_level=$BASH_SUBSHELL
+}
+
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
 # a subshell with pipefail, so a failed call at a pipeline's head fails it, and
 # an ERR trap: a command that fails at the step's own level ends the step, so
 # its later commands never run, and one that fails deeper, in a loop the guide
-# writes, is marked and the loop goes on, as the guide says its loops do. The
-# step fails when it ends with a failure or a mark; it warns when it succeeds
-# but writes to stderr, which the guide's commands do when what they collected
-# may be incomplete. Its stderr is shown once it ends.
+# writes, is marked and the loop goes on, as the guide says its loops do. Every
+# loop runs deeper: a pipeline's loop in the pipeline's subshell, and a loop
+# that stands as a statement of its own in a subshell the generator adds, whose
+# status is ignored; the generator refuses a loop anywhere else. The step runs
+# with noclobber (set -C), so no > of the guide's opens a regular file, a link
+# or a directory that is already there: one planted in <out> fails the step
+# instead of being written through (noclobber does not stop a FIFO or a device,
+# which is why <out> and --out must be yours alone). The step fails when it
+# ends with a failure or a mark; it warns when it succeeds but writes to
+# stderr, which the guide's commands do when what they collected may be
+# incomplete. Its stderr is shown once it ends. Only its stderr is captured: fd
+# 3 is the script's stdout, opened outside the substitution, so what the step
+# prints to its stdout goes there and never counts as a warning.
 run_step() {
   say "$AWS_REGION: $2"
   set +e
-  step_err=$({ (
-    set -E -o pipefail
-    step_level=$BASH_SUBSHELL
-    trap 'printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi' ERR
-    "$1"
-  ) 2>&1 1>&3 3>&-; } 3>&1)
+  {
+    step_err=$( (
+      set -C -E -o pipefail
+      step_level=$BASH_SUBSHELL
+      assignment_level=
+      trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
+      "$1"
+    ) 2>&1 1>&3 3>&-)
+  } 3>&1
   step_status=$?
   set -e
   case $step_err in
@@ -132,8 +296,11 @@ run_step() {
 
 # The collect steps: the commands of the guide's "Collect from AWS" section,
 # in its order, one function each, run once per region with AWS_REGION and out
-# set, each by run_step. A step's commands are chained with &&, so it reads as
-# what it does: a later command runs only after the earlier ones succeeded.
+# set, each by run_step. A step's statements are not chained with &&: run_step's
+# ERR trap ends the step at its first failed statement, so a later statement
+# runs only after the earlier ones succeeded. A loop runs in a subshell whose
+# status is ignored, so a failed call in it marks the step, and the loop and the
+# step go on.
 
 # Writes ec2-instances.json.
 # shellcheck disable=SC2016 # a JMESPath literal in a single-quoted --query, for the CLI, not the shell
@@ -149,7 +316,7 @@ aws ec2 describe-instances --output json --query '{Reservations: Reservations[].
 # Writes opensearch-domain-names.json.
 step_2() {
 aws opensearch list-domain-names --output json \
-  --query '{DomainNames: DomainNames[].{DomainName: DomainName}}' > "$out/opensearch-domain-names.json" &&
+  --query '{DomainNames: DomainNames[].{DomainName: DomainName}}' > "$out/opensearch-domain-names.json"
 jq -r '.DomainNames[].DomainName' "$out/opensearch-domain-names.json" |
   xargs -r -n 5 aws opensearch describe-domains --output json --query '{DomainStatusList: DomainStatusList[].{
     DomainName: DomainName, ARN: ARN, EngineVersion: EngineVersion, Deleted: Deleted,
@@ -163,11 +330,15 @@ jq -r '.DomainNames[].DomainName' "$out/opensearch-domain-names.json" |
 
 # Writes opensearchserverless-collections.json.
 step_3() {
-f="$out/opensearchserverless-collections.json" &&
-: > "$f" &&
-token= &&
+f="$out/opensearchserverless-collections.json"
+: > "$f"
+token=
+# In a subshell of its own, so a failed call in the loop marks the step and the
+# loop goes on (run_step). Its closing : keeps the loop's status from ending the
+# step.
+(
 while :; do
-  if ! page=$(aws opensearchserverless list-collections --output json --max-results 100 \
+  if ! page=$(in_assignment; aws opensearchserverless list-collections --output json --max-results 100 \
       ${token:+--next-token} ${token:+"$token"} \
       --query '{collectionSummaries: collectionSummaries[].{id: id, name: name}, nextToken: nextToken}'); then
     if [ -n "$token" ]; then
@@ -180,7 +351,7 @@ while :; do
   fi
   printf '%s\n' "$page" >> "$f"
   last=$token
-  token=$(printf '%s' "$page" | jq -r '.nextToken // empty')
+  token=$(in_assignment; printf '%s' "$page" | jq -r '.nextToken // empty')
   if [ -z "$token" ]; then
     break
   fi
@@ -188,7 +359,9 @@ while :; do
     echo "list-collections repeated its nextToken: $f may be incomplete; collect $out again" >&2
     break
   fi
-done &&
+done
+:
+)
 jq -r '.collectionSummaries[]?.id' "$f" |
   xargs -r -n 100 aws opensearchserverless batch-get-collection --output json --query '{collectionDetails:
     collectionDetails[].{name: name, arn: arn, type: type, standbyReplicas: standbyReplicas,
@@ -250,7 +423,7 @@ aws autoscaling describe-auto-scaling-groups --output json --query '{AutoScaling
 # Writes s3-buckets.json.
 step_9() {
 aws s3api list-buckets --output json \
-  --query '{Buckets: Buckets[].{Name: Name, BucketRegion: BucketRegion}}' > "$out/s3-buckets.json" &&
+  --query '{Buckets: Buckets[].{Name: Name, BucketRegion: BucketRegion}}' > "$out/s3-buckets.json"
 jq -r '.Buckets[].Name' "$out/s3-buckets.json" | while read -r bucket; do
   aws s3api get-bucket-versioning --bucket "$bucket" --output json --query '{Status: Status}' |
     jq --arg bucket "$bucket" '{Bucket: $bucket, Versioning: .}'
@@ -300,7 +473,7 @@ step_14() {
 aws elbv2 describe-load-balancers --output json --query '{LoadBalancers: LoadBalancers[].{
   LoadBalancerName: LoadBalancerName, LoadBalancerArn: LoadBalancerArn, Type: Type,
   IpAddressType: IpAddressType, AvailabilityZones: AvailabilityZones[].{ZoneName: ZoneName}}}' \
-  > "$out/elbv2-load-balancers.json" &&
+  > "$out/elbv2-load-balancers.json"
 jq -r '.LoadBalancers[].LoadBalancerArn' "$out/elbv2-load-balancers.json" | while read -r lb; do
   aws elbv2 describe-listeners --load-balancer-arn "$lb" --output json --query '{Listeners: Listeners[].{
     ListenerArn: ListenerArn, LoadBalancerArn: LoadBalancerArn, Protocol: Protocol, Port: Port}}'
@@ -427,6 +600,9 @@ while [ "$#" -gt 0 ]; do
       case $2 in
         all) all_regions=1 ;;
         *)
+          if has_control "$2"; then
+            usage_error "--region holds a control character: pass the region's name alone"
+          fi
           if ! region_name "$2"; then
             usage_error "--region $2 is no region name"
           fi
@@ -458,6 +634,9 @@ while [ "$#" -gt 0 ]; do
       exit 0
       ;;
     *)
+      if has_control "$1"; then
+        usage_error "an unknown option holds a control character"
+      fi
       usage_error "unknown option: $1"
       ;;
   esac
@@ -467,7 +646,15 @@ if [ "$all_regions" = 1 ] && [ -n "$regions" ]; then
   usage_error "--region all takes no other --region"
 fi
 
-# --out: never empty, never /, never an option, never a symbolic link itself.
+# --out: never empty, never /, never an option, never a symbolic link itself,
+# never a path that resolves to the root directory (/./, /x/../..). Neither
+# --out nor TMPDIR, which messages echo, holds a control character.
+if has_control "$out_dir"; then
+  usage_error "--out holds a control character: pass a plain directory path"
+fi
+if has_control "${TMPDIR:-}"; then
+  usage_error "TMPDIR holds a control character: set it to a plain directory path, or unset it"
+fi
 case $out_dir in
   '') usage_error "--out is empty" ;;
   -*) usage_error "--out $out_dir starts with -" ;;
@@ -481,6 +668,17 @@ fi
 if [ -L "$out_dir" ]; then
   usage_error "--out $out_dir is a symbolic link: pass the directory it points to"
 fi
+if resolves_to_root "$out_dir"; then
+  usage_error "--out $out_dir resolves to the root directory, /, and is refused: pass a directory of its own"
+fi
+# A --out that is there already is yours alone: whoever can write to it could
+# rename the raw output's directory in it away mid-run and put one of their own
+# in its place. A sticky one is safe from that only when it is yours or root's,
+# as /tmp is on Linux: there an entry's own owner, the directory's owner and
+# root can rename it. It is checked again once mkdir -p has made it.
+if [ -d "$out_dir" ]; then
+  private_dir "$out_dir" "--out $out_dir" 1 "another local user could swap the raw output's directory in it for one of their own while this run writes into it"
+fi
 
 raw="$out_dir/aws"
 inventory="$out_dir/aws.inventory.json"
@@ -492,6 +690,9 @@ if [ -e "$raw" ]; then
   if [ ! -d "$raw" ]; then
     usage_error "$raw exists and is no directory: move it away or pass another --out"
   fi
+  # A directory another local user owns or can write to, sticky or not, could
+  # get a file or a link planted where this run writes, so it is refused.
+  private_dir "$raw" "$raw" 0 "another local user could plant a file this run writes into"
   if ! dir_is_empty "$raw"; then
     usage_error "$raw is not empty: two runs never merge their output, so move it away or pass another --out"
   fi
@@ -513,10 +714,13 @@ if ! command -v "$cli" > /dev/null 2>&1; then
 fi
 
 # The output directories: <out>/aws/ is created without -p, and only a
-# directory this run created is ever removed.
+# directory this run created is ever removed. --out is checked again once it is
+# there, whoever made it: another local user could have made it between the
+# check above and mkdir -p.
 if ! mkdir -p -- "$out_dir"; then
   usage_error "cannot create --out $out_dir"
 fi
+private_dir "$out_dir" "--out $out_dir" 1 "another local user could swap the raw output's directory in it for one of their own while this run writes into it"
 
 raw_created=0
 raw_keep=$keep_raw
@@ -570,24 +774,37 @@ if [ ! -d "$raw" ]; then
   raw_created=1
 fi
 
-# The regions: --region, or the region the CLI is configured with.
+# The regions: --region, or the region the CLI is configured with. A value
+# holding a control character is refused before any message echoes it, naming
+# where it came from (has_control).
+region_source=
 configured_region() {
-  region=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
-  if [ -z "$region" ]; then
+  if [ -n "${AWS_REGION:-}" ]; then
+    region_source=AWS_REGION
+    region=$AWS_REGION
+  elif [ -n "${AWS_DEFAULT_REGION:-}" ]; then
+    region_source=AWS_DEFAULT_REGION
+    region=$AWS_DEFAULT_REGION
+  else
+    region_source="aws configure get region"
     region=$(aws configure get region 2> /dev/null) || region=
   fi
-  printf '%s' "$region"
 }
 
 if [ "$all_regions" = 1 ]; then
-  home_region=$(configured_region)
+  configured_region
+  home_region=$region
   if ! region_name "$home_region"; then
     home_region=us-east-1
   fi
 elif [ -z "$regions" ]; then
-  home_region=$(configured_region)
+  configured_region
+  home_region=$region
   if [ -z "$home_region" ]; then
     usage_error "no region: pass --region <name>, or set AWS_REGION"
+  fi
+  if has_control "$home_region"; then
+    usage_error "the region from $region_source holds a control character: pass --region <name>"
   fi
   if ! region_name "$home_region"; then
     usage_error "the configured region $home_region is no region name: pass --region <name>"
@@ -608,9 +825,24 @@ fi
 
 if [ "$all_regions" = 1 ]; then
   say "reading the regions enabled in the account with aws ec2 describe-regions"
-  if ! regions=$(aws ec2 describe-regions --output json --query '{Regions: Regions[].{RegionName: RegionName}}' |
-    jq -r '.Regions[].RegionName'); then
+  if ! regions_json=$(aws ec2 describe-regions --output json --query '{Regions: Regions[].{RegionName: RegionName}}'); then
     say "aws ec2 describe-regions failed: the guide's policy grants ec2:DescribeRegions, see $guide#aws-permissions"
+    exit 4
+  fi
+  # A name holding a control character (C0, DEL or C1, U+0080-U+009F) is
+  # refused while it is still JSON: once jq -r prints it, a line break in it
+  # reads as two names.
+  if ! regions_control=$(printf '%s\n' "$regions_json" |
+    jq '[.Regions[].RegionName | strings | explode | any(. < 32 or . == 127 or (. > 127 and . < 160))] | any'); then
+    say "aws ec2 describe-regions failed: its answer is no list of regions"
+    exit 4
+  fi
+  if [ "$regions_control" = true ]; then
+    say "aws ec2 describe-regions named a region holding a control character"
+    exit 4
+  fi
+  if ! regions=$(printf '%s\n' "$regions_json" | jq -r '.Regions[].RegionName'); then
+    say "aws ec2 describe-regions failed: its answer is no list of regions"
     exit 4
   fi
   if [ -z "$regions" ]; then
@@ -619,7 +851,7 @@ if [ "$all_regions" = 1 ]; then
   fi
   for region in $regions; do
     if ! region_name "$region"; then
-      say "aws ec2 describe-regions named $region, which is no region name"
+      say "aws ec2 describe-regions named a region that is no region name"
       exit 4
     fi
   done
@@ -1395,7 +1627,9 @@ fi
 # place: a failed build or write leaves an earlier inventory as it was, a
 # rename replaces the inventory's path instead of following it, and the path is
 # checked again just before the rename, since mv would move the staged file
-# into a directory. The EXIT trap removes a staged file left behind.
+# into a directory, and once more after it, for a directory or a link to one
+# planted in between: the staged file the rename moved into it is removed. The
+# EXIT trap removes a staged file left behind.
 say "building $inventory with the embedded aws.jq"
 if ! jq -n -f "$program" "$raw"/*/*.json > "$built"; then
   build_failed "the build failed"
@@ -1415,6 +1649,13 @@ if [ -L "$inventory" ] || { [ -e "$inventory" ] && [ ! -f "$inventory" ]; }; the
 fi
 if ! mv -f -- "$staged" "$inventory"; then
   build_failed "cannot rename $staged to $inventory"
+fi
+if [ -L "$inventory" ] || [ ! -f "$inventory" ]; then
+  moved="$inventory/${staged##*/}"
+  if [ -f "$moved" ] && [ ! -L "$moved" ]; then
+    rm -f -- "$moved"
+  fi
+  build_failed "$inventory is no regular file after the rename (a directory or a link was put there meanwhile): move it away"
 fi
 staged=
 

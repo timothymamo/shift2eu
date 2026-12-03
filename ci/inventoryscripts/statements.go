@@ -7,9 +7,17 @@ import (
 )
 
 // This file splits one command of the guide, the text a visitor copies at once,
-// into its top-level shell statements: the units a step chains with && (PRD #828
-// decision 3, ADR 0056). It reads only as much shell as the guide writes: quotes,
-// backslash escapes and continuations, ${...} and $(...), subshells, { } groups,
+// into its top-level shell statements: the units a step runs one after the
+// other, never chained with &&, where run_step's ERR trap ends the step at its
+// first failed statement, while a loop that stands as a statement runs in a
+// subshell whose status is ignored, so a failed call in it marks the step and the
+// loop and the step go on (PRD #828 decision 3, ADR 0056). scanStatement reads a
+// statement a second time for what the generator writes and refuses: the
+// assignments in command position whose substitution opens with in_assignment, a
+// substitution assigned through a declaration builtin, and a loop that would run
+// at the step's own level. It reads only as much shell as the guide writes: quotes,
+// backslash escapes and continuations, ${...} and $(...), a $(...) inside double
+// quotes too, subshells, { } groups, a function's definition (name() { ...; }),
 // the compound commands (if, while, until, for, case, with a case's patterns,
 // their ) and ;;) and comments. A statement ends at a line break outside every
 // quote and every nesting, unless the line goes on with a trailing \, | , && or
@@ -27,6 +35,10 @@ var (
 	commandStarters = []string{"then", "do", "else", "elif", "!", "time"}
 )
 
+// quotedSubstitution is the kind of a $( opened inside double quotes, whose )
+// returns to them.
+const quotedSubstitution = `"$(`
+
 // errUnsupported marks guide text the splitter does not read.
 var errUnsupported = errors.New("unsupported shell")
 
@@ -34,6 +46,9 @@ var errUnsupported = errors.New("unsupported shell")
 // them.
 type statement struct {
 	lines []string
+	// comment is the guide's comment of a command carried into an earlier
+	// command's step, written before its first statement.
+	comment []string
 }
 
 // firstWord returns the statement's first word: the first field of its first
@@ -60,14 +75,126 @@ type splitter struct {
 	word            strings.Builder
 	// wordAtCommand is whether the word being read started in command position.
 	wordAtCommand bool
+	// scan, when set, collects what scanStatement reads; the next fields serve
+	// it. line is the index of the line being read.
+	scan *scan
+	line int
+	// atStart is whether no word of the statement was read yet, and afterPipe
+	// whether the last thing read was a pipeline's single |.
+	atStart, afterPipe bool
+	// declarer is the declaration builtin (local, export, ...) the current
+	// command starts with, or empty.
+	declarer string
+	// function is the name of a function whose name() was just read: the {
+	// that follows opens its body.
+	function string
 }
 
 // frame is one open nesting: the word or character that opened it and, for a
 // case, whether its in was read and whether a pattern is being read, where a )
-// ends the pattern instead of a subshell and ;; starts the next one.
+// ends the pattern instead of a subshell and ;; starts the next one. function
+// names the function a { } group is the body of.
 type frame struct {
 	kind             string
 	sawIn, inPattern bool
+	function         string
+}
+
+// declarers are the builtins whose own status, not the substitution's, is an
+// assignment's status when they assign a command substitution.
+var declarers = []string{"local", "export", "declare", "readonly", "typeset"}
+
+// scan is what scanStatement reads in one statement.
+type scan struct {
+	// marks holds, per line index, the byte offsets just after the $( of each
+	// substitution an assignment in command position assigns.
+	marks map[int][]int
+	// declared is the first declaration builtin that assigns a command
+	// substitution, or empty.
+	declared string
+	// nestedLoop says where the first loop that is neither its statement's
+	// first word nor a pipeline element, nor inside a subshell, stands, or is
+	// empty.
+	nestedLoop string
+}
+
+// scanStatement reads a statement's lines, which splitStatements took as one
+// statement, for what the generator writes and refuses (the scan's fields).
+func scanStatement(lines []string) (scan, error) {
+	found := scan{marks: map[int][]int{}}
+	s := splitter{commandPosition: true, atStart: true, scan: &found}
+
+	for i, line := range lines {
+		s.line = i
+
+		if _, err := s.readLine(line); err != nil {
+			return scan{}, err
+		}
+	}
+
+	return found, nil
+}
+
+// loopContext returns where a loop word read in command position stands, when
+// it would run at the step's own level: inside an if, a { } group, a case or a
+// function, or after something else at the statement's top level. It returns
+// "" for a loop that runs in a subshell: its statement's first word, which the
+// generator wraps, a pipeline element, or a loop inside a subshell, a
+// substitution or another loop.
+func (s *splitter) loopContext() string {
+	if s.afterPipe {
+		return ""
+	}
+
+	for _, f := range s.frames {
+		switch f.kind {
+		case "(", "$(", quotedSubstitution, "for", "while", "until":
+			return ""
+		}
+	}
+
+	if len(s.frames) == 0 {
+		if s.atStart {
+			return ""
+		}
+
+		return "that is neither its statement's first word nor a pipeline element"
+	}
+
+	top := s.frames[len(s.frames)-1]
+
+	switch {
+	case top.function != "":
+		return "inside the function " + top.function
+	case top.kind == "{":
+		return "inside a { } group"
+	case top.kind == "if":
+		return "inside an if"
+	default:
+		return "inside a " + top.kind
+	}
+}
+
+// noteAssignment notes, while scanning, the $( at i of a command substitution
+// that the word being read assigns as its whole value, name=$( or name="$(: in
+// command position its offset after the $(, after a declaration builtin the
+// builtin. An arithmetic $(( is no substitution.
+func (s *splitter) noteAssignment(line string, i int) {
+	if s.scan == nil || strings.HasPrefix(line[i:], "$((") {
+		return
+	}
+
+	name, value, found := strings.Cut(s.word.String(), "=")
+	if !found || !isName(name) || value != "$" && value != `"` {
+		return
+	}
+
+	switch {
+	case s.wordAtCommand:
+		s.scan.marks[s.line] = append(s.scan.marks[s.line], i+2)
+	case s.declarer != "" && s.scan.declared == "":
+		s.scan.declared = s.declarer
+	}
 }
 
 // open opens a nesting of the given kind.
@@ -246,6 +373,8 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 	case ';':
 		s.endWord()
 
+		s.afterPipe = false
+
 		if s.nesting == 0 {
 			return i, false, errors.Join(errUnsupported, errors.New("two statements on one line"))
 		}
@@ -259,6 +388,10 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 		s.commandPosition = true
 	case '|', '&':
 		s.endWord()
+
+		// A pipeline's single | makes what follows a pipeline element, which
+		// runs in a subshell; || and && do not.
+		s.afterPipe = c == '|' && !strings.HasPrefix(line[i:], "||") && (i == 0 || line[i-1] != '|')
 
 		// The & of a redirection (2>&1, >&2, &>) starts no command.
 		if c == '&' && (i > 0 && (line[i-1] == '>' || line[i-1] == '<') || strings.HasPrefix(line[i:], "&>")) {
@@ -281,6 +414,17 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 	case '>':
 		s.endWord()
 	case '(':
+		// name() defines a function: its () opens nothing, and the { that
+		// follows opens its body as a group.
+		if s.word.Len() > 0 && s.wordAtCommand && strings.HasPrefix(line[i:], "()") {
+			name := s.word.String()
+			s.endWord()
+			s.function = name
+			s.commandPosition = true
+
+			return i + 1, false, nil
+		}
+
 		s.endWord()
 
 		// A case pattern's optional opening parenthesis opens nothing.
@@ -301,6 +445,11 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 			break
 		}
 
+		closesQuoted := false
+		if top := s.top(); top != nil && top.kind == quotedSubstitution {
+			closesQuoted = true
+		}
+
 		s.close()
 
 		if s.nesting < 0 {
@@ -308,6 +457,11 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 		}
 
 		s.commandPosition = false
+
+		// The ) of a $( opened inside double quotes returns to them.
+		if closesQuoted {
+			s.inDouble = true
+		}
 	default:
 		s.addWord(c)
 	}
@@ -340,12 +494,18 @@ func (s *splitter) dollar(line string, i int) (int, error) {
 
 		return i, errors.Join(errUnsupported, errors.New("a ${ left open at the line's end"))
 	case '(':
+		s.noteAssignment(line, i)
+		s.word.WriteByte('(')
+
+		// A $( inside double quotes starts a quoting context of its own, which
+		// its ) ends: the double quotes go on after it.
 		if s.inDouble {
-			return i, errors.Join(errUnsupported, errors.New("a $( inside double quotes"))
+			s.inDouble = false
+			s.open(quotedSubstitution)
+		} else {
+			s.open("$(")
 		}
 
-		s.word.WriteByte('(')
-		s.open("$(")
 		s.endWord()
 		s.commandPosition = true
 
@@ -383,6 +543,13 @@ func (s *splitter) endWord() {
 	word := s.word.String()
 	s.word.Reset()
 
+	if s.scan != nil && s.wordAtCommand && slices.Contains(loopWords, word) && s.scan.nestedLoop == "" {
+		s.scan.nestedLoop = s.loopContext()
+	}
+
+	function := s.function
+	s.atStart, s.afterPipe, s.function = false, false, ""
+
 	// A case's in starts its first pattern.
 	if top := s.top(); top != nil && top.kind == "case" && !top.sawIn && word == "in" {
 		top.sawIn = true
@@ -400,6 +567,12 @@ func (s *splitter) endWord() {
 	case slices.Contains(compoundOpeners, word), word == "{":
 		s.open(word)
 		s.commandPosition = true
+		s.declarer = ""
+
+		// The { after name() opens the function's body.
+		if word == "{" {
+			s.top().function = function
+		}
 		// The words up to a case's in are its subject, in no command position.
 		if word == "case" {
 			s.commandPosition = false
@@ -409,11 +582,17 @@ func (s *splitter) endWord() {
 		s.commandPosition = false
 	case slices.Contains(commandStarters, word):
 		s.commandPosition = true
+		s.declarer = ""
 	case isAssignment(word):
 		// An assignment before a command leaves the next word in command
 		// position.
 		s.commandPosition = true
 	default:
 		s.commandPosition = false
+		s.declarer = ""
+
+		if slices.Contains(declarers, word) {
+			s.declarer = word
+		}
 	}
 }

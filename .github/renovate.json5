@@ -51,6 +51,14 @@
       groupName: 'Go toolchain',
     },
     {
+      // make test-bash32 runs the inventory scripts' e2e rows under bash 3.2.57, the release macOS ships as
+      // /bin/bash (issue #848). A newer bash tests nothing macOS runs: only the image's digest may move.
+      description: 'bash: the Makefile bash image stays on 3.2, macOS /bin/bash',
+      matchDatasources: ['docker'],
+      matchDepNames: ['bash'],
+      allowedVersions: '/^3\\.2(\\.|$)/',
+    },
+    {
       description: 'golangci-lint: CI and dev/lima.yaml stay on the same version',
       matchDepNames: ['golangci/golangci-lint'],
       groupName: 'golangci-lint',

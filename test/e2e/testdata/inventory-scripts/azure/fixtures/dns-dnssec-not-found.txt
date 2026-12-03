@@ -1,0 +1,2 @@
+(NotFound) DNSSEC is not enabled for DNS zone blog.example.com.
+WARNING: The 'dnssec-config' command group is currently in preview and may change.

@@ -1,0 +1,30 @@
+artifacts repositories list|all	inventory-guide/gcp/artifacts-repositories.json
+asset search-all-resources	inventory-guide/gcp/assets.json
+compute backend-services list	inventory-guide/gcp/compute-backend-services.json
+compute disks list	inventory-guide/gcp/compute-disks.json
+compute forwarding-rules list	inventory-guide/gcp/compute-forwarding-rules.json
+compute instance-groups managed list	inventory-guide/gcp/compute-instance-groups.json
+compute instances list	inventory-guide/gcp/compute-instances.json
+compute machine-types list	inventory-guide/gcp/compute-machine-types.json
+compute snapshots list	inventory-guide/gcp/compute-snapshots.json
+compute target-http-proxies list	inventory-guide/gcp/compute-target-http-proxies.json
+compute target-https-proxies list	inventory-guide/gcp/compute-target-https-proxies.json
+compute target-pools list	inventory-guide/gcp/compute-target-pools.json
+compute url-maps list	inventory-guide/gcp/compute-url-maps.json
+config get-value project	inventory-scripts/gcp/fixtures/config-get-value-project.txt
+container clusters list	inventory-guide/gcp/container-clusters.json
+dns managed-zones list	inventory-guide/gcp/dns-managed-zones.json
+dns record-sets list|blog-zone	inventory-scripts/gcp/fixtures/dns-record-sets-blog-zone.txt
+dns record-sets list|shop-zone	inventory-scripts/gcp/fixtures/dns-record-sets-shop-zone.txt
+filestore instances list	inventory-guide/gcp/filestore-instances.json
+functions list|europe-west1	inventory-guide/gcp/functions.json
+managed-kafka clusters list|europe-west1	inventory-scripts/gcp/fixtures/managed-kafka-clusters-europe-west1.json
+managed-kafka clusters list|europe-west4	inventory-scripts/gcp/fixtures/managed-kafka-clusters-europe-west4.json
+memorystore instances list|europe-west1	inventory-scripts/gcp/fixtures/memorystore-instances-europe-west1.json
+projects describe	inventory-scripts/gcp/fixtures/projects-describe.json
+pubsub subscriptions list	inventory-guide/gcp/pubsub-subscriptions.json
+redis clusters list|europe-west1	inventory-scripts/gcp/fixtures/redis-clusters-europe-west1.json
+redis instances list|europe-west1	inventory-scripts/gcp/fixtures/redis-instances-europe-west1.json
+redis instances list|europe-west4	inventory-scripts/gcp/fixtures/empty-list.json
+sql instances list	inventory-guide/gcp/sql-instances.json
+storage buckets list	inventory-guide/gcp/storage-buckets.json

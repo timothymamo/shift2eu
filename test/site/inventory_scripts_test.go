@@ -16,11 +16,11 @@ import (
 )
 
 // This file holds the checks of the inventory scripts' generation (PRD #828,
-// milestone 1): the committed script is what ci/inventoryscripts writes from the
-// guide and the source's jq program today, the generator refuses a guide or a
-// program whose shape it no longer holds, and the committed script keeps to the
-// bash 3.2 the guide supports (decision 14). The scripts run in test/e2e's
-// fake-CLI test; here they are read.
+// milestone 1 for AWS and milestone 2 for GCP): each committed script is what
+// ci/inventoryscripts writes from the guide and the source's jq program today,
+// the generator refuses a guide or a program whose shape it no longer holds, and
+// every committed script keeps to the bash 3.2 the guide supports (decision 14).
+// The scripts run in test/e2e's fake-CLI tests; here they are read.
 
 const (
 	// inventoryScriptGenerator is the program that writes the scripts, run as
@@ -30,6 +30,14 @@ const (
 	// awsInventoryScript is the AWS script, relative to the module root: the one
 	// milestone 1 commits.
 	awsInventoryScript = guideProgramsDirectory + "shift2eu-inventory-aws.sh"
+
+	// gcpInventoryScript is the GCP script, relative to the module root: the one
+	// milestone 2 commits.
+	gcpInventoryScript = guideProgramsDirectory + "shift2eu-inventory-gcp.sh"
+
+	// azureInventoryScript is the Azure script, relative to the module root: the
+	// one milestone 2 commits.
+	azureInventoryScript = guideProgramsDirectory + "shift2eu-inventory-azure.sh"
 
 	// jqProgramDelimiter is the quoted heredoc's delimiter, decision 2's
 	// embedding: the generator refuses a program that holds its line.
@@ -45,40 +53,283 @@ const (
 // nowhere near it, and holds the committed script to the bytes the generator
 // writes now. A guide or a program that changed the script without the script
 // changing fails here, naming `make inventory-scripts`.
+// inventoryScript is one committed script and the source it is generated from:
+// the guide's two sections and the source's jq program, both keyed by the
+// source's name (PRD #828, The scripts).
+type inventoryScript struct {
+	// path is the script, relative to the module root.
+	path string
+	// source is the guide's key for the source: its two headings and its jq
+	// program are named by it.
+	source string
+}
+
+// program returns the source's jq program, relative to the module root.
+func (s inventoryScript) program() string {
+	return guideProgramsDirectory + s.source + ".jq"
+}
+
+// inventoryScripts are the scripts the generator writes, one per source.
+var inventoryScripts = []inventoryScript{
+	{path: awsInventoryScript, source: "aws"},
+	{path: gcpInventoryScript, source: "gcp"},
+	{path: azureInventoryScript, source: "azure"},
+}
+
+// TestInventoryScriptsAreCurrent runs the generator on a copy of the guide and
+// the programs, so a script the repository has not committed yet is written
+// nowhere near it, and holds each committed script to the bytes the generator
+// writes now. A guide or a program that changed a script without the script
+// changing fails here, naming `make inventory-scripts`.
 func TestInventoryScriptsAreCurrent(t *testing.T) {
 	t.Parallel()
 
 	root := copyGuideAndPrograms(t)
 	generateInventoryScripts(t, root)
 
-	generated := filepath.Join(root, filepath.FromSlash(awsInventoryScript))
+	for _, script := range inventoryScripts {
+		t.Run(script.source, func(t *testing.T) {
+			t.Parallel()
 
-	info, err := os.Stat(generated)
-	if err != nil {
-		t.Fatalf("the generator wrote no %s (%v): `make inventory-scripts` writes the script from %s and %s",
-			awsInventoryScript, err, inventoryGuidePath, guideProgramsDirectory+"aws.jq")
+			generated := filepath.Join(root, filepath.FromSlash(script.path))
+
+			info, err := os.Stat(generated)
+			if err != nil {
+				t.Fatalf("the generator wrote no %s (%v): `make inventory-scripts` writes the script from %s and %s",
+					script.path, err, inventoryGuidePath, script.program())
+			}
+
+			if mode := info.Mode().Perm(); mode != 0o755 {
+				t.Errorf("the generator writes %s with mode %04o, want 0755: a visitor downloads and runs it, so it has to be executable",
+					script.path, mode)
+			}
+
+			got, err := os.ReadFile(generated)
+			if err != nil {
+				t.Fatalf("read the generated %s: %v", script.path, err)
+			}
+
+			committed, err := os.ReadFile(filepath.Join(theRepositoryRoot(t), filepath.FromSlash(script.path)))
+			if err != nil {
+				t.Fatalf("read the committed %s: %v: `make inventory-scripts` generates it from %s and %s",
+					script.path, err, inventoryGuidePath, script.program())
+			}
+
+			if !bytes.Equal(committed, got) {
+				t.Errorf("%s is not what the generator writes from %s and %s now: run `make inventory-scripts` and commit the result\n%s",
+					script.path, inventoryGuidePath, script.program(), firstLineDifference(committed, got))
+			}
+		})
+	}
+}
+
+// TestInventoryGuideAzureCallsNameTheSubscription pins PRD #828 decision 10 for
+// the guide's *Collect from Azure* section: every az call there that takes a
+// subscription passes --subscription "$subscription", so the script's run and a
+// reader's run both read one subscription, never the CLI's current one mixed
+// with the option's. Before milestone 2 the guide passed the flag to the
+// Resource Graph query alone. The calls that take no subscription are exempt,
+// each listed with its reason, and an exemption that names the subscription
+// another way has to keep doing so, so the list is no hole. The section is read
+// as a reader copies it: a command wrapped over several lines with a trailing \
+// or a pipe is one call.
+func TestInventoryGuideAzureCallsNameTheSubscription(t *testing.T) {
+	t.Parallel()
+
+	// exempt are the az command paths of the section that take no --subscription
+	// flag, each with its reason and, where the call names the subscription
+	// another way, the text it has to keep carrying.
+	exempt := []azExemption{
+		{path: "account show", reason: "the sign-in read of the CLI's account, which takes no subscription flag"},
+		{path: "extension show", reason: "the script's own local check that the resource-graph extension is installed, which takes no subscription flag and which the guide's section does not run", scriptOnly: true},
+		{path: "graph query", reason: "the Resource Graph query scopes itself with --subscriptions", carries: `--subscriptions "$subscription"`},
+		{path: "rest", reason: "az rest names the subscription in the resource ID of its URL, and takes no --subscription", carries: "https://management.azure.com${id}"},
 	}
 
-	if mode := info.Mode().Perm(); mode != 0o755 {
-		t.Errorf("the generator writes %s with mode %04o, want 0755: a visitor downloads and runs it, so it has to be executable",
-			awsInventoryScript, mode)
+	const (
+		separate = `--subscription "$subscription"`
+		attached = `--subscription="$subscription"`
+	)
+
+	var (
+		need  int
+		seen  = make(map[string]bool, len(exempt))
+		lines = azureCollectCalls(t)
+	)
+
+	for _, line := range lines {
+		for _, call := range azInvocations(line) {
+			seen[call.path] = true
+
+			if rule, ok := exemptAzCall(exempt, call.path); ok {
+				if rule.carries != "" && !strings.Contains(line, rule.carries) {
+					t.Errorf("the guide's `az %s` no longer holds %q, want it: %s (PRD #828 decision 10)", call.path, rule.carries, rule.reason)
+				}
+
+				continue
+			}
+
+			need++
+
+			if !strings.Contains(line, separate) && !strings.Contains(line, attached) {
+				t.Errorf("%s's `az %s` does not pass --subscription \"$subscription\", want every call of the section that takes one to, so a reader and the script read the subscription they chose, never the CLI's current one (PRD #828 decision 10)\ncommand = %q",
+					inventoryGuidePath, call.path, strings.Join(strings.Fields(line), " "))
+			}
+		}
 	}
 
-	got, err := os.ReadFile(generated)
-	if err != nil {
-		t.Fatalf("read the generated %s: %v", awsInventoryScript, err)
+	// The floors keep the check from passing over a scan that read nothing: the
+	// section holds 11 calls that need the flag today, and every exempt path is in
+	// it, so an exemption that outlived its call fails too.
+	if need < 10 {
+		t.Errorf("%s's *Collect from Azure* section holds %d az calls that take a subscription, want at least 10: the field scan reads every command of the section's bash block, and a splitter that finds nothing would pass every check over an empty list",
+			inventoryGuidePath, need)
 	}
 
-	committed, err := os.ReadFile(filepath.Join(theRepositoryRoot(t), filepath.FromSlash(awsInventoryScript)))
-	if err != nil {
-		t.Fatalf("read the committed %s: %v: `make inventory-scripts` generates it from %s and %s",
-			awsInventoryScript, err, inventoryGuidePath, guideProgramsDirectory+"aws.jq")
+	for _, rule := range exempt {
+		if !seen[rule.path] && !rule.scriptOnly {
+			t.Errorf("%s's *Collect from Azure* section holds no `az %s`, want the exempt call there: the exemption (%s) has no call it exempts (PRD #828 decision 10)",
+				inventoryGuidePath, rule.path, rule.reason)
+		}
+	}
+}
+
+// azureCollectCalls returns the logical lines of the bash blocks under the
+// guide's *Collect from Azure* heading, each command's wrapped lines joined: a
+// line that ends with \, a pipe, && or || goes on with the next one.
+func azureCollectCalls(t *testing.T) []string {
+	t.Helper()
+
+	heading := "### Collect from Azure"
+
+	guide := strings.Split(string(readRepositoryFile(t, inventoryGuidePath)), "\n")
+
+	start := slices.IndexFunc(guide, func(line string) bool { return strings.TrimSpace(line) == heading })
+	if start < 0 {
+		t.Fatalf("%s holds no line %q, want the section the Azure script is generated from (PRD #828 decision 10)", inventoryGuidePath, heading)
 	}
 
-	if !bytes.Equal(committed, got) {
-		t.Errorf("%s is not what the generator writes from %s and %s now: run `make inventory-scripts` and commit the result\n%s",
-			awsInventoryScript, inventoryGuidePath, guideProgramsDirectory+"aws.jq", firstLineDifference(committed, got))
+	var block []string
+
+	fenced := false
+
+	for _, line := range guide[start+1:] {
+		trimmed := strings.TrimSpace(line)
+
+		switch {
+		case !fenced && strings.HasPrefix(trimmed, "#"):
+			// The next heading ends the section.
+			if len(block) == 0 {
+				t.Fatalf("%s holds no bash block under %q, want the commands the Azure script runs", inventoryGuidePath, heading)
+			}
+
+			return joinWrapped(block)
+		case strings.HasPrefix(trimmed, "```"):
+			fenced = !fenced
+		case fenced:
+			block = append(block, line)
+		}
 	}
+
+	if len(block) == 0 {
+		t.Fatalf("%s holds no bash block under %q, want the commands the Azure script runs", inventoryGuidePath, heading)
+	}
+
+	return joinWrapped(block)
+}
+
+// joinWrapped joins the lines of a block into logical lines: a line that ends
+// with \, a pipe, && or || goes on with the next one.
+func joinWrapped(lines []string) []string {
+	var (
+		joined  []string
+		current []string
+	)
+
+	for _, line := range lines {
+		current = append(current, line)
+
+		trimmed := strings.TrimRight(line, " \t")
+
+		if strings.HasSuffix(trimmed, "\\") || strings.HasSuffix(trimmed, "|") ||
+			strings.HasSuffix(trimmed, "&&") || strings.HasSuffix(trimmed, "||") {
+			continue
+		}
+
+		joined = append(joined, strings.Join(current, "\n"))
+		current = nil
+	}
+
+	if len(current) > 0 {
+		joined = append(joined, strings.Join(current, "\n"))
+	}
+
+	return joined
+}
+
+// azInvocation is one az command of the guide, named by its command path: the
+// words before its first flag.
+type azInvocation struct {
+	path string
+}
+
+// azInvocationPattern finds an az command where a shell starts one: at the
+// start of a line, after white space, or inside a substitution, a pipe, a group
+// or a separator.
+var azInvocationPattern = regexp.MustCompile(`(?:^|[\s$(|;&])az[ \t]+`)
+
+// azInvocations returns the az commands of one logical line.
+func azInvocations(line string) []azInvocation {
+	var calls []azInvocation
+
+	for _, at := range azInvocationPattern.FindAllStringIndex(line, -1) {
+		var path []string
+
+		for _, word := range strings.Fields(line[at[1]:]) {
+			if strings.HasPrefix(word, "-") {
+				break
+			}
+
+			// The command may sit inside a substitution or a quote, whose closing
+			// punctuation a path never holds.
+			path = append(path, strings.TrimRight(word, `")}'`))
+		}
+
+		if len(path) == 0 {
+			continue
+		}
+
+		calls = append(calls, azInvocation{path: strings.Join(path, " ")})
+	}
+
+	return calls
+}
+
+// azExemption is one az command path the guide's Azure subscription rule does
+// not hold, with the reason and, when the call names the subscription another
+// way, the text its line has to keep carrying.
+type azExemption struct {
+	path   string
+	reason string
+	// carries, when set, is a substring the exempt call's line has to hold, so
+	// the exemption cannot hide a call that stopped naming a subscription at all.
+	carries string
+	// scriptOnly marks a call the guide's section does not run: the script adds it
+	// as one of its own reads, and the exemption is listed here so the rule reads
+	// whole.
+	scriptOnly bool
+}
+
+// exemptAzCall returns the exemption that holds for an az command path, and
+// whether one does.
+func exemptAzCall(exempt []azExemption, path string) (azExemption, bool) {
+	for _, rule := range exempt {
+		if rule.path == path {
+			return rule, true
+		}
+	}
+
+	return azExemption{}, false
 }
 
 // TestInventoryScriptGeneratorRefusesGuideChanges pins the generator's refusals
@@ -135,6 +386,78 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 			}
 		},
 		names: []string{"aws.jq"},
+	}, {
+		name: "the Collect from GCP setup command gained a variable",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"project=example-project   # your project ID\nout=inventories/gcp",
+				"project=example-project   # your project ID\nout=inventories/gcp\nexport CLOUDSDK_CORE_PROJECT=example-project")
+		},
+		names: []string{"Collect from GCP"},
+	}, {
+		name: "the Build the GCP inventory command changed its output",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"jq -n -f docs/guide/inventory/gcp.jq inventories/gcp/*.json > inventories/gcp.inventory.json",
+				"jq -n -f docs/guide/inventory/gcp.jq inventories/gcp/*.json > inventories/inventory.json")
+		},
+		names: []string{"Build the GCP inventory"},
+	}, {
+		name: "gcp.jq holds the heredoc's delimiter",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			program := filepath.Join(root, filepath.FromSlash(guideProgramsDirectory), "gcp.jq")
+			data, err := os.ReadFile(program)
+			if err != nil {
+				t.Fatalf("read the copied gcp.jq: %v", err)
+			}
+
+			if err := os.WriteFile(program, append(data, []byte("\n"+jqProgramDelimiter+"\n")...), 0o600); err != nil { //nolint:gosec // a copy under the test's own temporary root, not user input
+				t.Fatalf("write the copied gcp.jq: %v", err)
+			}
+		},
+		names: []string{"gcp.jq"},
+	}, {
+		name: "the Collect from Azure setup command gained a variable",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"subscription=\"$(az account show --query id --output tsv)\"\nout=inventories/azure",
+				"subscription=\"$(az account show --query id --output tsv)\"\nout=inventories/azure\nexport AZURE_CONFIG_DIR=/tmp/shop")
+		},
+		names: []string{"Collect from Azure"},
+	}, {
+		name: "the Build the Azure inventory command changed its output",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"jq -n -f docs/guide/inventory/azure.jq inventories/azure/*.json > inventories/azure.inventory.json",
+				"jq -n -f docs/guide/inventory/azure.jq inventories/azure/*.json > inventories/inventory.json")
+		},
+		names: []string{"Build the Azure inventory"},
+	}, {
+		name: "azure.jq holds the heredoc's delimiter",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			program := filepath.Join(root, filepath.FromSlash(guideProgramsDirectory), "azure.jq")
+			data, err := os.ReadFile(program)
+			if err != nil {
+				t.Fatalf("read the copied azure.jq: %v", err)
+			}
+
+			if err := os.WriteFile(program, append(data, []byte("\n"+jqProgramDelimiter+"\n")...), 0o600); err != nil { //nolint:gosec // a copy under the test's own temporary root, not user input
+				t.Fatalf("write the copied azure.jq: %v", err)
+			}
+		},
+		names: []string{"azure.jq"},
 	}}
 
 	for _, tc := range tests {
@@ -155,9 +478,11 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 				}
 			}
 
-			written := filepath.Join(root, filepath.FromSlash(awsInventoryScript))
-			if _, err := os.Stat(written); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the generator left %s behind after refusing, want no script written: a refused generation writes nothing", written)
+			for _, script := range inventoryScripts {
+				written := filepath.Join(root, filepath.FromSlash(script.path))
+				if _, err := os.Stat(written); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the generator left %s behind after refusing, want no script written: a refused generation writes nothing", written)
+				}
 			}
 		})
 	}
@@ -171,48 +496,57 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 func TestInventoryScriptsAreBashThreeCompatible(t *testing.T) {
 	t.Parallel()
 
-	script := shellOfScript(t, string(readScriptFile(t, awsInventoryScript)))
+	for _, file := range inventoryScripts {
+		t.Run(file.source, func(t *testing.T) {
+			t.Parallel()
 
-	if !strings.HasPrefix(script, "#!/usr/bin/env bash\n") {
-		t.Errorf("%s does not start with #!/usr/bin/env bash, want the bash 3.2 shebang every script runs with", awsInventoryScript)
+			shell := shellOfScript(t, file.path, string(readScriptFile(t, file.path)))
+
+			if !strings.HasPrefix(shell, "#!/usr/bin/env bash\n") {
+				t.Errorf("%s does not start with #!/usr/bin/env bash, want the bash 3.2 shebang every script runs with", file.path)
+			}
+
+			if !regexp.MustCompile(`(?m)^set -eu$`).MatchString(shell) {
+				t.Errorf("%s holds no line `set -eu`, want its one spelling (PRD #828, Rules every script follows)", file.path)
+			}
+
+			for _, tc := range bashThreeRules {
+				if at := regexp.MustCompile(tc.pattern).FindStringIndex(shell); at != nil {
+					line := 1 + strings.Count(shell[:at[0]], "\n")
+
+					t.Errorf("%s:%d names %s (%q): %s (PRD #828, Rules every script follows)",
+						file.path, line, tc.name, strings.TrimSpace(shell[at[0]:at[1]]), tc.reason)
+				}
+			}
+		})
 	}
+}
 
-	if !regexp.MustCompile(`(?m)^set -eu$`).MatchString(script) {
-		t.Errorf("%s holds no line `set -eu`, want its one spelling (PRD #828, Rules every script follows)", awsInventoryScript)
-	}
-
-	tests := []struct {
-		name   string
-		reason string
-		// pattern finds a construct the script may not hold.
-		pattern string
-	}{
-		{name: "an associative array", reason: "bash 4 has associative arrays, macOS's /bin/bash 3.2 does not", pattern: `declare -A`},
-		{name: "mapfile", reason: "mapfile is bash 4", pattern: `(^|[^[:alnum:]_])mapfile([^[:alnum:]_]|$)`},
-		{name: "readarray", reason: "readarray is bash 4", pattern: `(^|[^[:alnum:]_])readarray([^[:alnum:]_]|$)`},
-		{name: "a lower-cased expansion", reason: "${var,,} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*,,`},
-		{name: "an upper-cased expansion", reason: "${var^^} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*\^\^`},
-		{name: "a pipe to a background job", reason: "|& is bash 4", pattern: `\|&`},
-		{name: "a combined append", reason: "&>> is bash 4", pattern: `&>>`},
-		{name: "a coprocess", reason: "coproc is bash 4", pattern: `(^|[^[:alnum:]_])coproc([^[:alnum:]_]|$)`},
-		{name: "a negative array subscript", reason: "bash 4 reads a negative subscript from the end, bash 3.2 does not", pattern: `\[-[0-9]+\]`},
-		{name: "eval", reason: "no script evaluates text as shell", pattern: commandPosition("eval")},
-		{name: "source", reason: "no script sources anything", pattern: commandPosition("source")},
-		{name: "dot-sourcing", reason: "no script sources anything", pattern: `(?m)^[[:space:]]*\.[[:space:]]`},
-		{name: "curl", reason: "a script opens no connection but its CLI's", pattern: commandPosition("curl")},
-		{name: "wget", reason: "a script opens no connection but its CLI's", pattern: commandPosition("wget")},
-		{name: "nc", reason: "a script opens no connection but its CLI's", pattern: commandPosition("nc")},
-		{name: "sudo", reason: "a script never asks for another privilege", pattern: commandPosition("sudo")},
-	}
-
-	for _, tc := range tests {
-		if at := regexp.MustCompile(tc.pattern).FindStringIndex(script); at != nil {
-			line := 1 + strings.Count(script[:at[0]], "\n")
-
-			t.Errorf("%s:%d names %s (%q): %s (PRD #828, Rules every script follows)",
-				awsInventoryScript, line, tc.name, strings.TrimSpace(script[at[0]:at[1]]), tc.reason)
-		}
-	}
+// bashThreeRules are the constructs and programs every script is held off: the
+// bash 4 features macOS's /bin/bash 3.2 lacks, and the programs the scripts
+// promise never to run.
+var bashThreeRules = []struct {
+	name   string
+	reason string
+	// pattern finds a construct the script may not hold.
+	pattern string
+}{
+	{name: "an associative array", reason: "bash 4 has associative arrays, macOS's /bin/bash 3.2 does not", pattern: `declare -A`},
+	{name: "mapfile", reason: "mapfile is bash 4", pattern: `(^|[^[:alnum:]_])mapfile([^[:alnum:]_]|$)`},
+	{name: "readarray", reason: "readarray is bash 4", pattern: `(^|[^[:alnum:]_])readarray([^[:alnum:]_]|$)`},
+	{name: "a lower-cased expansion", reason: "${var,,} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*,,`},
+	{name: "an upper-cased expansion", reason: "${var^^} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*\^\^`},
+	{name: "a pipe to a background job", reason: "|& is bash 4", pattern: `\|&`},
+	{name: "a combined append", reason: "&>> is bash 4", pattern: `&>>`},
+	{name: "a coprocess", reason: "coproc is bash 4", pattern: `(^|[^[:alnum:]_])coproc([^[:alnum:]_]|$)`},
+	{name: "a negative array subscript", reason: "bash 4 reads a negative subscript from the end, bash 3.2 does not", pattern: `\[-[0-9]+\]`},
+	{name: "eval", reason: "no script evaluates text as shell", pattern: commandPosition("eval")},
+	{name: "source", reason: "no script sources anything", pattern: commandPosition("source")},
+	{name: "dot-sourcing", reason: "no script sources anything", pattern: `(?m)^[[:space:]]*\.[[:space:]]`},
+	{name: "curl", reason: "a script opens no connection but its CLI's", pattern: commandPosition("curl")},
+	{name: "wget", reason: "a script opens no connection but its CLI's", pattern: commandPosition("wget")},
+	{name: "nc", reason: "a script opens no connection but its CLI's", pattern: commandPosition("nc")},
+	{name: "sudo", reason: "a script never asks for another privilege", pattern: commandPosition("sudo")},
 }
 
 // commandPosition returns a pattern that finds a program run where a shell
@@ -264,7 +598,7 @@ func TestCommandPositionSeesAProgramAfterASeparator(t *testing.T) {
 // quoted heredoc that embeds the source's jq program, which is data, not shell.
 // It fails when the script holds no such heredoc, since decision 2's embedding
 // is what the rules are held outside of.
-func shellOfScript(t *testing.T, script string) string {
+func shellOfScript(t *testing.T, path, script string) string {
 	t.Helper()
 
 	lines := strings.Split(script, "\n")
@@ -273,12 +607,12 @@ func shellOfScript(t *testing.T, script string) string {
 	})
 
 	if embedded < 0 {
-		t.Fatalf("%s holds no <<'%s' heredoc, want the jq program embedded as decision 2 says", awsInventoryScript, jqProgramDelimiter)
+		t.Fatalf("%s holds no <<'%s' heredoc, want the jq program embedded as decision 2 says", path, jqProgramDelimiter)
 	}
 
 	end := slices.Index(lines[embedded+1:], jqProgramDelimiter)
 	if end < 0 {
-		t.Fatalf("%s opens <<'%s' and never closes it with a line %s", awsInventoryScript, jqProgramDelimiter, jqProgramDelimiter)
+		t.Fatalf("%s opens <<'%s' and never closes it with a line %s", path, jqProgramDelimiter, jqProgramDelimiter)
 	}
 
 	return strings.Join(slices.Concat(lines[:embedded+1], lines[embedded+1+end+1:]), "\n")

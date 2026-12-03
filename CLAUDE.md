@@ -87,6 +87,7 @@ make infra-check       # infra/'s OpenTofu config offline (pinned tofu via dev/t
 make test              # unit + contract tests, race detector, no network of its own (module fetches: see Testing)
 make test-integration  # real cloud APIs, read-only credentials (never in default CI)
 make test-e2e          # build the binary and run it against testdata fixtures
+make test-bash32       # the inventory scripts' e2e rows under bash 3.2.57 (macOS /bin/bash), copied from a pinned image (Linux)
 make lint              # golangci-lint natively and for every release target, then test/lint, incl. architecture rules
 make fmt               # gofumpt + goimports
 make build             # ./bin/shift2eu

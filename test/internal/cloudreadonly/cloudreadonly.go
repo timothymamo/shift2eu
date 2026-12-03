@@ -79,6 +79,10 @@ var CLIs = []CLI{{
 	// show`).
 	ReadCommands: []string{
 		"account show",
+		// The inventory script's own tool check: the resource-graph extension is a
+		// local read of the extension the CLI has installed (PRD #828, The script's
+		// own reads).
+		"extension show",
 		"graph query",
 		"network dns dnssec-config show",
 		"rest",
@@ -93,7 +97,11 @@ var CLIs = []CLI{{
 }, {
 	Name: "gcloud",
 	// The gcloud reference: every command the guide runs is a `list`, and
-	// `asset search-all-resources` is its Cloud Asset Inventory read.
+	// `asset search-all-resources` is its Cloud Asset Inventory read. The
+	// inventory script's own reads are here too (PRD #828, The script's own
+	// reads): the CLI's current project, a local read of its configuration, and
+	// the sign-in check, which also proves the project readable
+	// (`resourcemanager.projects.get`).
 	ReadCommands: []string{
 		"artifacts repositories list",
 		"asset search-all-resources",
@@ -108,6 +116,7 @@ var CLIs = []CLI{{
 		"compute target-https-proxies list",
 		"compute target-pools list",
 		"compute url-maps list",
+		"config get-value project",
 		"container clusters list",
 		"dns managed-zones list",
 		"dns record-sets list",
@@ -115,6 +124,7 @@ var CLIs = []CLI{{
 		"functions list",
 		"managed-kafka clusters list",
 		"memorystore instances list",
+		"projects describe",
 		"pubsub subscriptions list",
 		"redis clusters list",
 		"redis instances list",
