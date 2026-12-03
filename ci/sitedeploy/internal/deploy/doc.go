@@ -81,8 +81,10 @@
 //     run with an error, so a failure before the pages leaves every page as
 //     it was. The scripts' cost, from the second release that ships them on:
 //     a failure between them and manifest.json leaves the new scripts served
-//     under the old manifest (verify.html's digest comparison and the live
-//     check report the mismatch) until the deploy is rerun.
+//     under the old manifest until the deploy is rerun; when a script's
+//     bytes changed in that release, verify.html's digest comparison and the
+//     live check report the mismatch until then (identical scripts leave
+//     nothing to report).
 //     Deploy never sends DELETE, nor any request but GET (live page, listing)
 //     and PUT (an object of the bundle) to the bucket. It uploads the bytes it
 //     checked in step 1, held in memory, never a second read of the bundle.

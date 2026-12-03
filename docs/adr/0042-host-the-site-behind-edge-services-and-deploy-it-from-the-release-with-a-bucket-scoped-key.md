@@ -245,9 +245,9 @@ at 64 MiB (memory bounds, not the site's size budgets), the live page at 1 MiB, 
 
 **The upload order:** every content-addressed asset first, with the inventory scripts (PRD #828: so the
 manifest never lists a file that answers 404; the cost, from the second release that ships them on, is that
-a deploy failing between the scripts and `manifest.json` leaves the live pages serving the new scripts over
-the old manifest, which `verify.html`'s digest comparison and the live check report as a mismatch, until a
-rerun), then `manifest.json`, then the four pages with `LICENSE` and `NOTICE` (issue #495),
+a deploy failing between the scripts and `manifest.json` leaves the site serving the new scripts under the
+old manifest until a rerun; when a script's bytes changed in that release, `verify.html`'s digest comparison
+and the live check report the mismatch until then, while identical scripts leave nothing to report), then `manifest.json`, then the four pages with `LICENSE` and `NOTICE` (issue #495),
 each group in sorted order. The first failed upload stops the run and fails the job: a failure before the pages leaves
 every page as it was, and the earlier release's assets are never deleted, so the pages still served
 keep working (no file of an earlier release is ever deleted; pruning them is a proposed follow-up, by
@@ -387,9 +387,10 @@ nil (`newHTTPClient` in `ci/sitedeploy`), so the proxy variables are never consu
   between the two leaves the live `manifest.json` naming the new release over the old pages until the
   redeploy (the re-run above), and `verify.html` reports the mismatch until then. A failure before
   `manifest.json` leaves only unreferenced new assets, and, since PRD #828 milestone 3 from the second
-  release that ships them on, the new inventory scripts served over the old `manifest.json`, whose
-  digests `verify.html` and the live check then report as a mismatch; the repair is rerunning the deploy
-  (or R12).
+  release that ships them on, the new inventory scripts served under the old `manifest.json` until the
+  deploy is rerun; when a script's bytes changed in that release, `verify.html`'s digest comparison and
+  the live check report the mismatch until then (identical scripts leave nothing to report). The repair
+  is rerunning the deploy (or R12).
 - **Roll back to an older release:** the deploy refuses it by design while a genuine higher release is
   live. The maintainer rolls back with their own key instead: with versioning, each of the four pages,
   `LICENSE`, `NOTICE` and `manifest.json` copied from its earlier version (R12); the earlier release's
@@ -813,8 +814,9 @@ above is unchanged; where Recovery and R12 name the fixed keys (the pages, `LICE
   `ci/sitedeploy`'s bundle check (`checkComplete`) refuses a bundle without them. It uploads them with
   the content-addressed assets, before `manifest.json`, so the manifest never lists a file that answers
   404. The cost, from the second release that ships them on: a deploy that fails between the scripts and
-  `manifest.json` leaves the live pages serving the new scripts over the old manifest (`verify.html`'s
-  digest comparison and the live check report a mismatch) until a rerun of the deploy, or R12. They go up as
+  `manifest.json` leaves the site serving the new scripts under the old manifest until a rerun of the
+  deploy, or R12; when a script's bytes changed in that release, `verify.html`'s digest comparison and the
+  live check report the mismatch until then (identical scripts leave nothing to report). They go up as
   `text/plain; charset=utf-8` with `public, max-age=300` (the table above). The live check judges their bytes and their media type (ADR 0043, amendment for PRD #828).
 - **No older bundle through a newer deploy program:** since `checkComplete` refuses a bundle without the
   scripts, a deploy program of a release at or after the milestone cannot deploy a bundle from before

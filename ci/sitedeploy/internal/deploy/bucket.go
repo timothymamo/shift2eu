@@ -41,9 +41,10 @@ const (
 // The inventory scripts go up with the assets, before manifest.json, so the
 // manifest never lists a file that answers 404. The cost, from the second
 // release that ships them on: a deploy that fails between the scripts and
-// manifest.json leaves the new scripts served under the old manifest (the
-// digest comparison of verify.html and the live check report the mismatch)
-// until the deploy is rerun.
+// manifest.json leaves the new scripts served under the old manifest until
+// the deploy is rerun; when a script's bytes changed in that release, the
+// digest comparison of verify.html and the live check report the mismatch
+// until then (identical scripts leave nothing to report).
 func (r *run) uploadOrder() []string {
 	var first, mutable []string
 

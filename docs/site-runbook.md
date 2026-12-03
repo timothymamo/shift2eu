@@ -683,7 +683,7 @@ test -s "$W/good-manifest.json" && { printf '%s\n' $pages | grep -qxF about.html
 # $GOOD before PRD #828 milestone 3: the newer release's three inventory scripts have no earlier version and are still
 # served, unlisted by the restored manifest (ADR 0042, amendment for PRD #828). Only when they should not stay until the
 # fixing release, remove them (delete markers), then purge the cache
-test -s "$W/good-manifest.json" && [ -z "$scripts" ] && for k in shift2eu-inventory-aws.sh shift2eu-inventory-gcp.sh shift2eu-inventory-azure.sh; do echo "$k stays served: aws s3api delete-object --bucket $B --key $k to remove it"; done
+test -s "$W/good-manifest.json" && [ -z "$scripts" ] && for k in shift2eu-inventory-aws.sh shift2eu-inventory-gcp.sh shift2eu-inventory-azure.sh; do echo "$k: if a later release shipped it, it stays served; remove it when it should not stay: aws s3api delete-object --bucket $B --key $k"; done
 # FAIL a line: set another $T and run this whole block again (the lines below have removed $W)
 rm -r "$W"
 scw iam api-key update "$SCW_ACCESS_KEY" default-project-id="$ADMIN_PROJECT"   # back to the admin project
@@ -805,6 +805,7 @@ for k in $([ "$ok" = yes ] && jq -r '.[]' "$W/known-keys.json"); do
   done
   if [ -n "$dl" ]; then echo "FAIL $k: version $dl could not be downloaded; nothing restored or deleted"; echo "$k" >> "$W/failed-keys.txt"
   elif [ -n "$v" ] && [ "$v" = "$cur" ]; then echo "PASS $k is current and a release's"; [ -z "$keep" ] || echo "$keep"
+  elif [ -n "$keep" ] && [ -z "$cur" ]; then echo "PASS $k: not served, removed by hand"
   elif [ -n "$v" ]; then
     aws s3api copy-object --bucket "$B" --key "$k" --copy-source "$B/$k?versionId=$v" --query VersionId --output text \
       && echo "PASS $k restored from $v" || { echo "FAIL $k: the copy of $v failed"; echo "$k" >> "$W/failed-keys.txt"; }
@@ -812,7 +813,7 @@ for k in $([ "$ok" = yes ] && jq -r '.[]' "$W/known-keys.json"); do
   elif [ "$ours" = yes ]; then echo "FAIL $k: no version with $GOOD's digest and the deploy's headers"; echo "$k" >> "$W/failed-keys.txt"
   elif [ -z "$cur" ]; then echo "PASS $k: another release's key, not served"
   elif [ -n "$keep" ]; then
-    echo "FAIL $k: no version of another release's, nothing deleted; $keep"; echo "$k" >> "$W/failed-keys.txt"
+    echo "FAIL $k: no version any release wrote, nothing deleted. $keep"; echo "$k" >> "$W/failed-keys.txt"
   else
     aws s3api delete-object --bucket "$B" --key "$k" >/dev/null \
       && echo "PASS $k deleted: no version of another release's" || { echo "FAIL $k not deleted"; echo "$k" >> "$W/failed-keys.txt"; }
@@ -825,10 +826,12 @@ else echo "PASS every key a release's"; fi
 # $GOOD's keys are those its manifest lists: the three inventory scripts only from PRD #828 milestone 3 on; before it a missing
 # script is "not served", a PASS
 # FAIL an inventory script $GOOD does not list, its current version no release's: run the delete-object line it printed
-# (a delete marker), then this block again
-# PASS: "PASS every key a release's"; then run this block once more: only "is current" and "not served" lines, the
-# "stays served" lines of the inventory scripts $GOOD does not list (remove those by hand when they should not stay,
-# then purge the cache), and that last PASS line
+# (a delete marker), then this block again: a script removed by hand stays removed, never copied back, and prints
+# "not served, removed by hand"
+# PASS: "PASS every key a release's"; then run this block once more: only "is current" and "not served" lines (among
+# them "not served, removed by hand" for each inventory script you removed by hand, which stays removed), the
+# "stays served" lines of the inventory scripts $GOOD does not list and you kept (remove those by hand when they should
+# not stay, then purge the cache), and that last PASS line
 ```
 
 ```bash
