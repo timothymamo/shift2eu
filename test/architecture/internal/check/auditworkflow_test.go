@@ -4719,38 +4719,15 @@ func auditRemoving(t *testing.T, doc, line string) string {
 	return strings.ReplaceAll(doc, line, "")
 }
 
-// auditNodeLibClause is the node_modules refusal's last clause, the one that reads the result of the
-// search each step runs for node's third global folder, $PREFIX/lib/node, under either layout the runner
-// image installs its node in: the search is a command of its own, so a glob the condition carried left [
-// with too many words as soon as the runner image held two nodes, a status the condition reads as false
-// and, inside an if, neither set -e nor the ERR trap catches (issue #836).
-const auditNodeLibClause = `[ -n "${libnode}" ]`
-
-// auditWithNodeLibGlob returns condition, the record or the verify step's node_modules refusal, with the
-// clause that reads the search's result replaced by the glob the step carried before issue #836: the
-// form that fails open once the runner image holds two nodes.
-func auditWithNodeLibGlob(t *testing.T, condition string) string {
-	t.Helper()
-
-	if !strings.Contains(condition, auditNodeLibClause) {
-		t.Fatalf("the fixture's node_modules refusal holds no %q clause, want node's third global folder refused through the search's result (issue #836): %q", auditNodeLibClause, condition)
-	}
-
-	return strings.ReplaceAll(condition, auditNodeLibClause, `[ -e /home/runner/*/externals/node*/lib/node ]`)
-}
-
-// auditWithoutNodeLibClause returns condition, the record and the verify step's node_modules refusal,
-// without the clause that reads the search's result: the refusal without node's third global folder,
-// externals/node*/lib/node, and one way the steps lose it (issue #836).
-func auditWithoutNodeLibClause(t *testing.T, condition string) string {
-	t.Helper()
-
-	if !strings.Contains(condition, auditNodeLibClause) {
-		t.Fatalf("the fixture's node_modules refusal holds no %q clause, want node's third global folder refused with the others (issue #836): %q", auditNodeLibClause, condition)
-	}
-
-	return strings.ReplaceAll(condition, " || "+auditNodeLibClause, "")
-}
+// auditModelLibNodeGlobBranch is the per-node refusal of node's third global folder as a step that reads a
+// glob in place of the node's own path: `[ -e /home/runner/*/externals/node*/lib/node ]` leaves [ with too
+// many words once the runner image holds two nodes, a status the condition reads as false and, inside an
+// if, neither set -e nor the ERR trap catches, so the refusal fails open (issue #836). The accepted shape
+// refuses each node's own $PREFIX/lib/node instead (issue #847).
+const auditModelLibNodeGlobBranch = "            if [ -e /home/runner/*/externals/node*/lib/node ]; then\n" +
+	"              echo \"::error title=Audit model::the node global folder check found ${node%/bin/node}/lib/node, the third global folder of the runner node ${node}: see runbook step 10\"\n" +
+	"              exit 1\n" +
+	"            fi\n"
 
 // TestAuditWorkflowRefusesTheContentsScopeInTheModelJob pins the permissions
 // half of issue #627's second review finding: the model job fetches the audited
@@ -5324,10 +5301,117 @@ const (
 	auditModelVerifyStep = "Verify the upload action's digests"
 )
 
-// auditModelNodeLine is the record step's search for the runner's node binaries, as the shipped workflow
-// writes it: the whole of /home/runner to the depth of either layout the runner image uses, externals/ or
-// cached/externals/, and no other root and no other pattern (issue #813, item 10).
-const auditModelNodeLine = "            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n"
+// auditModelRootSearch is the search both steps find the runner root R with, as the shipped workflow
+// writes it: /home/runner to depth 5, the session's workspace pruned and the payload pattern anchored at
+// the runner's own bin/Runner.Worker, so that the root is the one directory under /home/runner whose
+// bin/Runner.Worker the search prints, and no decoy under work/ or a -maxdepth 6 search of the whole tree
+// stands in for it (issue #847).
+const auditModelRootSearch = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
+
+// auditModelRootUnreadableMsg is the ::error line the verify step ends on when the search cannot read
+// /home/runner: the verify step sets no ERR trap, so the search's failure is handled where it happens
+// (issue #847).
+const auditModelRootUnreadableMsg = "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"
+
+// The root's two refusals and the line that takes R out of the search's one hit: no bin/Runner.Worker at
+// all, and more than one, which names the count and the paths it found (issue #847).
+const (
+	auditModelRootNoneBranch = "          if [ -z \"${workers}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditModelRootManyBranch = "          if [ \"${workers}\" != \"${workers%%\"${nl}\"*}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//\"${nl}\"/ }: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditModelRunnerRootLine = "          runner=\"${workers%/bin/Runner.Worker}\"\n"
+)
+
+// The node checks both steps run, node by node, before any node is digested or compared (issue #847):
+// node24, the node the upload action runs on, is there; no component from /home/runner down to a node,
+// nor the node's own lib or lib/node, is a link; the node is a regular file and its own real path; and it
+// has no third global folder, $PREFIX/lib/node. A link is refused by its full path, never by a glob, and
+// the release's own bin/npm, bin/npx and bin/corepack links are never examined.
+const (
+	auditModelNode24Branch = "          if [ ! -f \"${runner}/externals/node24/bin/node\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner node check found no regular file at ${runner}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditModelNodeLinkBranch = "              if [ -L \"${part}\" ]; then\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part}, on the path of the runner node ${node}: see runbook step 10\"\n" +
+		"                exit 1\n" +
+		"              fi\n"
+	// auditModelNodeAloneLinkBranch is the link refusal as a step that reads a node and no component above
+	// it: a symlinked externals/, externals/node*/ or bin/ moves the node's PREFIX, and with it node's third
+	// global folder, out of the path the step read, so the accepted shape walks every component up to
+	// /home/runner (issue #847).
+	auditModelNodeAloneLinkBranch = "              if [ -L \"${node}\" ]; then\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part}, on the path of the runner node ${node}: see runbook step 10\"\n" +
+		"                exit 1\n" +
+		"              fi\n"
+	auditModelNodeRegularBranch = "            if [ ! -f \"${node}\" ]; then\n" +
+		"              echo \"::error title=Audit model::the runner node check found ${node}, which is no regular file: see runbook step 10\"\n" +
+		"              exit 1\n" +
+		"            fi\n"
+	auditModelNodeRealPathBranch = "            if [ \"$(readlink -f \"${node}\")\" != \"${node}\" ]; then\n" +
+		"              echo \"::error title=Audit model::the link check found that the runner node ${node} is not its own real path: see runbook step 10\"\n" +
+		"              exit 1\n" +
+		"            fi\n"
+	auditModelLibLinkBranch = "              if [ -L \"${part}\" ]; then\n" +
+		"                echo \"::error title=Audit model::the link check found a link at ${part}, beside the runner node ${node}: see runbook step 10\"\n" +
+		"                exit 1\n" +
+		"              fi\n"
+	auditModelLibNodeBranch = "            if [ -e \"${node%/bin/node}/lib/node\" ]; then\n" +
+		"              echo \"::error title=Audit model::the node global folder check found ${node%/bin/node}/lib/node, the third global folder of the runner node ${node}: see runbook step 10\"\n" +
+		"              exit 1\n" +
+		"            fi\n"
+
+	// auditModelNodeChecks is every node check the two steps run, whole: node24's requirement and the
+	// loop over R/externals/node*/bin/node the others sit in.
+	auditModelNodeChecks = auditModelNode24Branch +
+		"          nodes=()\n" +
+		"          for node in \"${runner}\"/externals/node*/bin/node; do\n" +
+		"            part=\"${node}\"\n" +
+		"            while :; do\n" +
+		auditModelNodeLinkBranch +
+		"              case \"${part}\" in\n" +
+		"                \"/home/runner\"/*) part=\"${part%/*}\" ;;\n" +
+		"                *) break ;;\n" +
+		"              esac\n" +
+		"            done\n" +
+		auditModelNodeRegularBranch +
+		auditModelNodeRealPathBranch +
+		"            for part in \"${node%/bin/node}/lib\" \"${node%/bin/node}/lib/node\"; do\n" +
+		auditModelLibLinkBranch +
+		"            done\n" +
+		auditModelLibNodeBranch +
+		"            nodes+=(\"${node}\")\n" +
+		"          done\n"
+)
+
+// auditModelVerifyRootLine is the verify step's search, whole: the step sets no ERR trap, so the search's
+// failure ends it with its own ::error line and exit 1 (issue #847).
+const auditModelVerifyRootLine = "          " + auditModelRootSearch + " || { echo \"" + auditModelRootUnreadableMsg + "\"; exit 1; }\n"
+
+// The verify step's three readings of what the record step installed (issue #847): the root and the node
+// set are read back from /srv/audit/node.paths, the root the step re-locates must be the recorded one, and
+// the node set it recomputes must be the recorded list, before any digest is read.
+const (
+	auditModelRecordedRead       = "          recorded=\"$(cat /srv/audit/node.paths)\" || { echo \"::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10\"; exit 1; }\n"
+	auditModelRootRecordedBranch = "          if [ \"${runner}\" != \"${recorded%%\"${nl}\"*}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner root check found ${runner} where /srv/audit/node.paths records ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditModelFoundLine     = "          found=\"$(printf '%s\\n' \"${runner}\" \"${nodes[@]}\")\"\n"
+	auditModelNodeSetBranch = "          if [ \"${found}\" != \"${recorded}\" ]; then\n" +
+		"            echo \"::error title=Audit model::the node set check found ${found//\"${nl}\"/ } where /srv/audit/node.paths records ${recorded//\"${nl}\"/ }: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	auditModelVerifyDigestsBranch = "          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
+		"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+)
 
 // auditModelTreeLine is the record step's list of the upload action's tree, every entry of it - a file, a
 // directory, a link or a device node alike - sorted in the byte order LC_ALL=C pins, and
@@ -5336,133 +5420,88 @@ const auditModelNodeLine = "            find /home/runner -maxdepth 6 -path '*/e
 // directory it put in place of one, is a change only the entry list shows (issue #813, item 10, the round's
 // audit L1 and review S3).
 const (
-	auditModelTreeLine    = "          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list\"\n"
+	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list\"\n"
 	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
 
 // auditModelListCompareBranch is the verify step's listing of the tree through one pipe into the
 // root-only PATH's /usr/bin/cmp -s, against the list the record step installed: never the bare word the
 // shell resolves through PATH, and never a file of the verify step's own under $RUNNER_TEMP, which the
-// model session could have written after the record step ran. A tree the session changed or added to
-// fails the step before the action's code runs (issue #813, item 10, issue #836).
-const auditModelListCompareBranch = "          if ! find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
+// model session could have written after the record step ran. The tree's path is quoted, as it is in the
+// record step (issue #847). A tree the session changed or added to fails the step before the action's
+// code runs (issue #813, item 10, issue #836).
+const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p\\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
 	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
-// auditModelLibNodeSearch is the search both steps run for node's third global folder, $PREFIX/lib/node,
-// under either layout the runner image installs its node in (issue #836). Its result, ${libnode}, is what
-// the node_modules refusal's last clause reads: a glob in the condition left [ with too many words as soon
-// as the runner image held two nodes, whose status 2 the condition reads as false - a refusal that fails
-// open, with neither set -e nor the ERR trap catching it inside an if.
-const auditModelLibNodeSearch = "find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit"
-
-// auditModelRecordLibNode is the record step's search for node's third global folder, whole: the command
-// of its own whose result the refusal's last clause reads, inside a trap unreadable ERR / trap - ERR pair
-// of its own, in the shape the step's other searches take, so that a find that cannot read a directory
-// ends the step with its own ::error line, never with set -e's bare exit (issue #836).
-const auditModelRecordLibNode = "          trap unreadable ERR\n" +
-	"          libnode=\"$(" + auditModelLibNodeSearch + ")\"\n" +
+// auditModelRecordDigests is the record step's digests' group, whole, inside its trap pair: the runner's
+// own unpacked copy of the upload action, every file of it, and the nodes the node checks accepted, each by
+// its own real path, in byte order, into the manifest (issue #847).
+const auditModelRecordDigests = "          trap unreadable ERR\n" +
+	"          {\n" +
+	"            find \"/home/runner/work/_actions/actions/upload-artifact\" -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
+	"            sha256sum -- \"${nodes[@]}\"\n" +
+	"          } > \"${manifest}\"\n" +
 	"          trap - ERR\n"
 
-// auditModelLinkedNodeSearch is the search both steps run for a node on the runner, or a directory on its
-// path, that is a link or no regular file (issue #847's review findings). A node derives its PREFIX from its
-// real path, so a symlinked externals/, externals/node*/, bin/, bin/node, lib or lib/node moves the node
-// and $PREFIX/lib/node - node's third global folder, which the node_modules refusal below reads - out of
-// the path the digest searches read, where no digest of the action's tree covers them. One find answers
-// both questions: a link at one of the components it names (each -path test names it, so a symlinked
-// directory is found where a path test would follow it), and a node under externals/ that is no regular
-// file. The -path tests are not anchored level by level, so the search also prints a link one level down
-// from a named component, such as a symlinked externals/node20/lib/bin or externals/node_modules: an
-// over-match that fails closed. The runner release's own bin/npm, bin/npx and bin/corepack, links into
-// lib/node_modules that move no PREFIX, match none of the -path tests, so the search walks them and does
-// not refuse them, and -maxdepth 6 keeps the release's deeper lib/node_modules/**/bin and lib entries out
-// of reach of the loose bin and lib tests; a search that refused any link under externals/ would refuse
-// every scheduled run (audit H1, review B1 and N3, review S2).
-const auditModelLinkedNodeSearch = "find /home/runner -maxdepth 6 \\( \\( -path '*/externals' -o \\( -path '*/externals/node*' ! -path '*/externals/node*/*' \\) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \\) -type l -o \\( -path '*/externals/node*/bin/node' ! -type f \\) \\) -print -quit"
-
-// auditModelLinkedNodeMessage is the ::error line both steps refuse a node or a directory on its path that
-// is a link or no regular file with, naming runbook step 10 like the step's other refusals (issue #847's
-// review findings). It names the components the search looks at rather than "a directory on its path":
-// what is refused is a link at one of them - and a link can be a file, bin/node, so calling it a directory
-// would be wrong (review S1).
-const auditModelLinkedNodeMessage = "::error title=Audit model::the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
-
-// auditModelRecordLinkedNode is the record step's fifth search and its refusal, in one piece, as the
-// shipped step writes them: a node under the runner's externals/, or a directory on its path, that is a
-// link or no regular file decides node's PREFIX, so $PREFIX/lib/node - node's third global folder, which
-// the node_modules refusal below reads - would lie outside the path the step searched and no digest of the
-// action's tree would cover it. The search is a command of its own inside a trap unreadable ERR / trap -
-// ERR pair, so it takes the step's other searches' shape, and the refusal names runbook step 10 like the
-// rest (issue #847, item 4 and the review findings).
-const auditModelRecordLinkedNode = "          trap unreadable ERR\n" +
-	"          linkednode=\"$(" + auditModelLinkedNodeSearch + ")\"\n" +
-	"          trap - ERR\n" +
-	"          if [ -n \"${linkednode}\" ]; then\n" +
-	"            echo \"" + auditModelLinkedNodeMessage + "\"\n" +
-	"            exit 1\n" +
-	"          fi\n"
-
-// auditModelRecordLinkedNodeOld is the record step's search and refusal before issue #847's review findings:
-// the node-only form, -path '*/externals/node*/bin/node' ! -type f, which finds a node that is no regular
-// file but no symlinked externals/, externals/node*/, bin/, bin/node, lib or lib/node, so a symlinked
-// directory still hides the node and its global folders from the searches. A step that keeps the old form
-// is no step the pin accepts.
-const auditModelRecordLinkedNodeOld = "          trap unreadable ERR\n" +
-	"          linkednode=\"$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' ! -type f -print -quit)\"\n" +
-	"          trap - ERR\n" +
-	"          if [ -n \"${linkednode}\" ]; then\n" +
-	"            echo \"::error title=Audit model::a node on the runner is not a regular file, so node's global folders could lie outside the searched path: see runbook step 10\"\n" +
-	"            exit 1\n" +
-	"          fi\n"
-
-// auditModelVerifyLinkedNode is the verify step's search for a node, or a directory on its path, that is a
-// link or no regular file, whole, with the handler its own line carries: the verify step sets no ERR trap,
-// so the search's failure is handled where it happens, with the step's ::error line and exit 1. The refusal
-// is the record step's own block, since a node the session moved is no node the record step's search saw
-// (issue #847's review findings).
-const auditModelVerifyLinkedNode = "          linkednode=\"$(" + auditModelLinkedNodeSearch + ")\" || { echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\"; exit 1; }\n" +
-	"          if [ -n \"${linkednode}\" ]; then\n" +
-	"            echo \"" + auditModelLinkedNodeMessage + "\"\n" +
-	"            exit 1\n" +
-	"          fi\n"
-
-// auditModelVerifyLibNode is the verify step's search for node's third global folder, whole, with the
-// handler its own line carries: the verify step sets no ERR trap, so the search's failure is handled where
-// it happens, with the step's ::error line and exit 1, so that a directory the find cannot read fails the
-// step before the action's code runs (issue #836).
-const auditModelVerifyLibNode = "          libnode=\"$(" + auditModelLibNodeSearch + ")\" || { echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\"; exit 1; }\n"
+// auditModelNodePathsWrite and auditModelNodePathsInstall record the runner root on the first line of
+// /srv/audit/node.paths and each node after it, root-owned with mode 0444 where the session cannot rewrite
+// them: the verify step re-locates the root and recomputes the node set, and compares both with these
+// (issue #847).
+const (
+	auditModelNodePathsWrite   = "          printf '%s\\n' \"${runner}\" \"${nodes[@]}\" > \"${RUNNER_TEMP}/node.paths\"\n"
+	auditModelNodePathsInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n"
+)
 
 // auditModelNoModulesBranch is the record and the verify step's refusal of a node_modules directory on the
 // upload action's path - from the action's own directory up to /, the last place node looks - or in the
 // runner's global folders, /home/runner/.node_modules and /home/runner/.node_libraries: node loads code out
 // of one, and no digest of the action's own tree covers it (issue #813, item 10, the round's audit L1 and
-// review S3). Node's third global folder, $PREFIX/lib/node, is refused the same way, under either layout
-// the runner image installs its node in, externals/ or cached/externals/, through the result of the
-// search each step runs before this refusal: a glob here instead fails open once the runner image holds
-// two nodes (issue #836).
-const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n \"${libnode}\" ]; then\n" +
+// review S3). Node's third global folder, $PREFIX/lib/node, is no clause of this refusal any more: each
+// node's own check refuses it, by its own path under the runner root, in both steps (issues #836, #847).
+const auditModelNoModulesBranch = "          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then\n" +
 	"            echo \"::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
-// auditModelCoveredBranch is the record step's guard that the manifest it installed names the action's code
-// and the runner's node: a manifest that names neither is the check that silently covers less.
-const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then\n" +
-	"            echo \"::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10\"\n" +
+// auditModelCoveredBranch is the record step's guard that the manifest it installed names the action's
+// code, by the path sha256sum writes in column 67, and auditModelNodeCoveredBranch the same guard for one
+// node of the set, taken by its own path: a manifest that names neither is the check that silently covers
+// less (issue #847).
+const auditModelCoveredBranch = "          if ! awk -v want=\"/home/runner/work/_actions/actions/upload-artifact/\" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then\n" +
+	"            echo \"::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find \"/home/runner/work/_actions/actions/upload-artifact\" -mindepth 1 -printf '%p ')see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
 
+// auditModelNodeCoveredBranch is the manifest's coverage guard for one node, and
+// auditModelNodeCoveredLoop the loop the record step runs it in for every node it digested: a node without
+// a digest line is a node the manifest does not cover, and the loop says which one (issue #847).
+const (
+	auditModelNodeCoveredBranch = "            if ! awk -v want=\"${node}\" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then\n" +
+		"              echo \"::error title=Audit model::the manifest check found no digest of the runner node ${node}: see runbook step 10\"\n" +
+		"              exit 1\n" +
+		"            fi\n"
+	auditModelNodeCoveredLoop = "          for node in \"${nodes[@]}\"; do\n" +
+		auditModelNodeCoveredBranch +
+		"          done\n"
+
+	// auditModelCoverageGuard is both guards, the action's and every node's: the coverage the record step
+	// loses whole when it loses them (issue #847).
+	auditModelCoverageGuard = auditModelCoveredBranch + auditModelNodeCoveredLoop
+)
+
 // auditModelRecordBlock is the record step, whole: its dash through its last line, as the accepted shape
-// writes it, which is the shipped step: the digests of the runner's own unpacked copy of the upload action
-// and of the runner's node binaries, the tree's every entry, both installed root-owned with mode 0444 under
-// /srv/audit, which the session cannot write either; its refusal of a node_modules directory on the
-// action's path or in the runner's global folders, node's third one included, through the result of the
-// search it runs first, its refusal of a node on the runner that is no regular file (issue #847, item 4),
-// and of a manifest that names neither the action's code nor a node; its timeout-minutes of 5, for its five
-// searches, so that a cold first run is no wait and a stalled search cannot spend the session's budget; and
-// its ERR trap around the searches, its own output on fd 3 and its own ::error line, so that a tree the
-// step cannot read ends it with that line, never with set -e's bare exit (issue #813, item 10,
+// writes it, which is the shipped step. It finds the runner root R by its bin/Runner.Worker, work pruned,
+// and refuses no root and more than one; checks every R/externals/node*/bin/node - node24 is there, no
+// component from /home/runner down to a node nor its lib or lib/node is a link, each is a regular file and
+// its own real path, and none has a third global folder - before it digests the runner's own unpacked copy
+// of the upload action and those nodes by their own paths; installs the manifest and the runner root and
+// node set root-owned with mode 0444 under /srv/audit, which the session cannot write either; records the
+// tree's every entry the same way; and refuses a node_modules directory on the action's path or in the
+// runner's global folders, and a manifest that names neither the action's code nor every node. Its
+// timeout-minutes of 5 covers its searches, and its ERR trap, its own output on fd 3 and its own ::error
+// line keep a tree it cannot read from ending the step with set -e's bare exit (issue #813, item 10,
 // issues #836 and #847).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
@@ -5470,23 +5509,27 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	"          set -euo pipefail\n" +
 	auditModelRecordTrapLines +
 	"          manifest=\"${RUNNER_TEMP}/actions.sha256\"\n" +
+	"          nl=$'\\n'\n" +
 	"          trap unreadable ERR\n" +
-	"          {\n" +
-	"            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum\n" +
-	auditModelNodeLine +
-	"          } > \"${manifest}\"\n" +
+	"          " + auditModelRootSearch + "\n" +
 	"          trap - ERR\n" +
+	auditModelRootNoneBranch +
+	auditModelRootManyBranch +
+	auditModelRunnerRootLine +
+	auditModelNodeChecks +
+	auditModelRecordDigests +
 	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
 	"          rm -f \"${manifest}\"\n" +
+	auditModelNodePathsWrite +
+	auditModelNodePathsInstall +
+	"          rm -f \"${RUNNER_TEMP}/node.paths\"\n" +
 	"          trap unreadable ERR\n" +
 	auditModelTreeLine +
 	"          trap - ERR\n" +
 	auditModelTreeInstall +
 	"          rm -f \"${RUNNER_TEMP}/actions.list\"\n" +
-	auditModelRecordLibNode +
-	auditModelRecordLinkedNode +
 	auditModelNoModulesBranch +
-	auditModelCoveredBranch
+	auditModelCoverageGuard
 
 // auditModelRecordTrapLines is the head of the record step's script that keeps a search it cannot read from
 // ending the step with set -e's own bare exit: the output descriptor its failures go to (fd 3, since the
@@ -5497,41 +5540,50 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 	"            echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\" >&3\n" +
 	"          }\n"
 
-// auditModelVerifyBlock is the verify step, whole: it runs the root-only PATH's /usr/bin/sha256sum --check
-// --strict against the manifest the record step installed, lists the tree and compares the list with the
-// one the record step installed through the root-only PATH's /usr/bin/cmp -s, in one pipe that leaves no
-// file of the step's own under $RUNNER_TEMP, re-checks the node_modules refusal through the result of a
-// search of its own, and refuses a node, or a directory on its path, that is a link or no regular file
-// (issue #847's review findings), each branch naming runbook step 10, so the run fails before the action's
-// code runs at all (issue #836).
+// auditModelVerifyBlock is the verify step, whole: it re-locates the runner root R, reads the root and the
+// node set the record step installed, requires the root it found to be the recorded one, runs the node
+// checks again over every R/externals/node*/bin/node, requires the node set it recomputes to be the
+// recorded list, then runs the root-only PATH's /usr/bin/sha256sum --check --strict against the manifest,
+// lists the tree and compares the list with the one the record step installed through the root-only PATH's
+// /usr/bin/cmp -s in one pipe that leaves no file of the step's own under $RUNNER_TEMP, and re-checks the
+// node_modules refusal, each branch naming runbook step 10, so the run fails before the action's code runs
+// at all (issues #836, #847).
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        env:\n" +
 	"          PATH: /usr/sbin:/usr/bin:/sbin:/bin\n" +
 	"        run: |\n" +
 	"          set -euo pipefail\n" +
-	"          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
-	"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
-	"            exit 1\n" +
-	"          fi\n" +
+	"          nl=$'\\n'\n" +
+	auditModelVerifyRootLine +
+	auditModelRootNoneBranch +
+	auditModelRootManyBranch +
+	auditModelRunnerRootLine +
+	auditModelRecordedRead +
+	auditModelRootRecordedBranch +
+	auditModelNodeChecks +
+	auditModelFoundLine +
+	auditModelNodeSetBranch +
+	auditModelVerifyDigestsBranch +
 	auditModelListCompareBranch +
-	auditModelVerifyLibNode +
-	auditModelVerifyLinkedNode +
 	auditModelNoModulesBranch
 
-// auditWithoutLastFi returns the step block without its script's last line, the fi that closes the step's
-// last refusal: a step that stops one line before the pinned script's end, which the pin refuses with the
-// pinned line it never reached (issue #847's review findings).
-func auditWithoutLastFi(t *testing.T, block string) string {
+// auditWithoutLastLine returns the step block without its script's last line: a step that stops one line
+// before the pinned script's end, which the pin refuses with the pinned line it never reached (issue #847's
+// review findings). The line is whichever the shipped step ends with - the fi that closes its node_modules
+// refusal, or, since issue #847 moved node's third global folder into each node's own check, the done that
+// closes the record step's per-node coverage loop.
+func auditWithoutLastLine(t *testing.T, block string) string {
 	t.Helper()
 
-	const fi = "          fi\n"
+	trimmed := strings.TrimSuffix(block, "\n")
+	cut := strings.LastIndex(trimmed, "\n")
 
-	if !strings.HasSuffix(block, fi) {
-		t.Fatalf("the step's block ends %q, want the fi that closes its last refusal (issue #847)", block[len(block)-len(fi):])
+	if !strings.HasSuffix(block, "\n") || cut < 0 {
+		t.Fatalf("the step's block %q ends no line of its own, want one line per script line (issue #847)", block)
 	}
 
-	return strings.TrimSuffix(block, fi)
+	return block[:cut+1]
 }
 
 // auditModelVerifyListFile is the verify step's list of the tree written to a file of the step's own under
@@ -5559,13 +5611,20 @@ const auditModelUploadTail = "          name: model-result\n          path: ${{ 
 // root-owned and read-only under /srv/audit. Each case is one way of losing that: an action step anywhere
 // else in the job, an upload with no verify step before it, a step after the upload, a verify step that is
 // not directly before the upload, a manifest or a tree list recorded once sudo is gone or outside /srv/audit
-// or not root-owned with mode 0444, a node search of another root, depth or pattern than the shipped line, a
+// or not root-owned with mode 0444, a root search of another root, depth or prune than the shipped line, a
 // verify step that is not the root-only PATH's /usr/bin/sha256sum --check --strict or /usr/bin/cmp -s, and the
 // node_modules refusal missing from either step.
 func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Parallel()
 
 	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+
+	// accepted is the shape the fixture is, and wants the record and verify steps' rules by name: the
+	// cases that pin a check the two steps make want the rule's own words, not a word of the pin's quote of
+	// the step's line, which a fragment of the rule's wording could pass for (issue #847's review findings,
+	// N3).
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+	wants := check.RecordAndVerifyStepWants()
 
 	// afterTheModelStep is the accepted workflow with step inserted right after the step that runs the
 	// model session: auditModelResultHead is the step after it, so the case's step is the one no action may
@@ -5694,50 +5753,60 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 			"the verify step's check without --strict, which passes on a manifest line it cannot read")
 	})
 
-	// Each case is one way of widening the search the record step makes for the runner's node: a root, a
-	// depth or a pattern the shipped line does not name is a search that covers files the check never
-	// read, and one that covers no node at all leaves the code the upload runs unchecked (issue #813, item
-	// 10, the round's audit L2 and review S2 and S7).
+	// Each case is one way of widening the search the record step makes for the runner root R: a root, a
+	// depth or a prune the shipped line does not name is a search that finds no root, or more than one, and
+	// the node the upload action runs on is then digested by a path the check never read (issue #847).
 	for _, tc := range []struct {
 		name string
 		line string
 	}{
 		{
-			name: "a narrowed root",
-			line: "            find /home/runner/work -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+			name: "without its prune",
+			line: "          workers=\"$(find \"/home/runner\" -maxdepth 5 -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
 		},
 		{
-			name: "no maxdepth",
-			line: "            find /home/runner -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+			name: "without its maxdepth",
+			line: "          workers=\"$(find \"/home/runner\" -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
 		},
 		{
 			name: "a depth of one",
-			line: "            find /home/runner -maxdepth 1 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+			line: "          workers=\"$(find \"/home/runner\" -maxdepth 1 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
 		},
 		{
-			name: "the looser bin/node pattern",
-			line: "            find /home/runner -maxdepth 6 -path '*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum\n",
+			name: "the narrowed root of the session's workspace",
+			line: "          workers=\"$(find \"/home/runner/work\" -maxdepth 5 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
 		},
 	} {
-		t.Run("a node search with "+tc.name+" is refused", func(t *testing.T) {
+		t.Run("a root search "+tc.name+" is refused", func(t *testing.T) {
 			t.Parallel()
 
-			doc := mutate(t, acceptedWorkflow, auditModelNodeLine, tc.line)
+			doc := mutate(t, acceptedWorkflow, "          "+auditModelRootSearch+"\n", tc.line)
 
-			auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"externals/node"},
-				"the record step's search for the runner's node with "+tc.name+", which the shipped line alone is: "+
-					"a search of another root, depth or pattern covers files the check never read, or no node at all")
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{wants["record root"]},
+				"the record step's search for the runner root "+tc.name+", which the shipped line alone is: a search of "+
+					"another root, depth or prune finds no root, or the wrong one, and the node the upload action's code runs "+
+					"on is then digested by a path the check never read")
 		})
 	}
 
 	t.Run("a record step without its coverage guard is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := mutate(t, acceptedWorkflow, auditModelCoveredBranch, "")
+		doc := mutate(t, acceptedWorkflow, auditModelCoverageGuard, "")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/srv/audit/actions.sha256"},
-			"the record step with no guard that the manifest names the action's code and the runner's node, so a "+
-				"manifest that names neither passes as one that names both (issue #813, item 10, the review's S7)")
+			"the record step with no guard that the manifest names the action's code and every node it digested, so a "+
+				"manifest that names none of them passes as one that names them all (issue #847)")
+	})
+
+	t.Run("a record step without its node digests' coverage guard is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow, auditModelNodeCoveredLoop, "")
+
+		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{wants["node digests covered"]},
+			"the record step that digests every node but never checks that the manifest holds a line for each, so a node "+
+				"whose digest the step could not write passes as one the manifest names")
 	})
 
 	// The tree's entry list: a digest covers a file's bytes alone, so a file the session adds to the tree, or
@@ -5808,15 +5877,18 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 }
 
 // TestAuditWorkflowPinsTheRecordAndVerifySteps pins issue #836's follow-ups of PR #833 to the model job's
-// two model-free steps. The record step's shipped lines are pinned: its timeout-minutes, so a stalled
-// search cannot spend the session's budget; and the exec 3>&1 / unreadable() ERR trap pair, so a tree the
-// step cannot read ends it with the step's own ::error line, never with set -e's bare exit. Both steps
-// refuse node's third global folder, $PREFIX/lib/node (externals/node*/lib/node), with the two they
-// already refuse, through the result of a find each step runs as a command of its own: the globs the step
-// first wrote fail open once the runner image holds two nodes. The verify step compares the tree through
-// one pipe into /usr/bin/cmp -s, so it writes no file of its own under $RUNNER_TEMP, which the model
-// session could have written. And the model job's steps stay within its own timeout-minutes, with the 5
-// minutes of set-up and post steps, as the checks job's do (ADR 0040).
+// two model-free steps, in the shape issue #847 gave them. The record step's shipped lines are pinned: its
+// timeout-minutes, so a stalled search cannot spend the session's budget; and the exec 3>&1 / unreadable()
+// ERR trap pair, so a tree the step cannot read ends it with the step's own ::error line, never with set
+// -e's bare exit. Both steps find the runner root by its bin/Runner.Worker, work pruned and depth 5, check
+// every node under it - node24 is there, no component down to it nor its lib or lib/node is a link, it is a
+// regular file and its own real path, and it has no third global folder - and refuse node_modules
+// directories as before; the record step records the root and the node set for the verify step to compare
+// with, and each node's third global folder, $PREFIX/lib/node, is refused node by node, where a glob in the
+// condition fails open once the runner image holds two nodes (issue #836). The verify step compares the
+// tree through one pipe into /usr/bin/cmp -s, so it writes no file of its own under $RUNNER_TEMP, which the
+// model session could have written. And the model job's steps stay within its own timeout-minutes, with the
+// 5 minutes of set-up and post steps, as the checks job's do (ADR 0040).
 func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 	t.Parallel()
 
@@ -5882,7 +5954,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			block: mutate(t, auditModelRecordBlock, "        timeout-minutes: 5\n", "        timeout-minutes: 1\n"),
 			want:  []string{check.TimeoutMinutesWant(1, 5)},
 			what: "the record step with a timeout-minutes of its own that is not the shipped 5: the timeout " +
-				"covers the step's five searches and keeps a stalled one from spending the session's budget (ADR 0040)",
+				"covers the step's searches and keeps a stalled one from spending the session's budget (ADR 0040)",
 		},
 		{
 			name:  "a record step whose timeout-minutes is 7 in place of the shipped 5",
@@ -5899,19 +5971,10 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		})
 	}
 
-	// Node's third global folder, $PREFIX/lib/node, under either layout the runner image installs its node
-	// in: the record and the verify step refuse the global folders node's other two names, and this one is
-	// refused the same way, in both steps, through the result of a search each step runs before its refusal
-	// (issue #836). The search is a command of its own because a glob in the condition left [ with too many
-	// words as soon as the runner image held two nodes - a status 2 the if's condition reads as false and,
-	// inside an if, neither set -e nor the ERR trap catches, so the step passed (issue #836). Each case is
-	// one way of losing the search, the clause that reads it, or the handler that makes its failure loud.
-	withoutNodeLib := auditWithoutNodeLibClause(t, auditModelNoModulesBranch)
-	withNodeLibGlob := auditWithNodeLibGlob(t, auditModelNoModulesBranch)
-	libNodeMissing := "the step that refuses a node_modules directory on the action's path and node's first two " +
-		"global folders but not $PREFIX/lib/node, node's third, where node loads code no digest of the action's " +
-		"tree covers"
-
+	// Node's third global folder, $PREFIX/lib/node, is refused node by node, by the node's own path under
+	// the runner root, in both steps (issue #847): the depth-limited search both steps used to run for it is
+	// gone, so each case is one way of losing the per-node refusal, or of reading a glob in its place, which
+	// leaves [ with too many words once the runner image holds two nodes and so fails open (issue #836).
 	// Each case wants the whole want text of the rule it removes, which the pin's quote of the step's line
 	// cannot hold, since the quote holds the line's words alone (issue #847's review findings, N3).
 	for _, tc := range []struct {
@@ -5921,65 +5984,157 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		what string
 	}{
 		{
-			name: "a record step without the search of node's third global folder",
-			doc: recordStep(t, auditRemoving(t, auditModelRecordBlock,
-				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
+			name: "a record step without the refusal of node's third global folder",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelLibNodeBranch)),
 			want: []string{wants["libnode searched"]},
-			what: "the record step that runs no search for $PREFIX/lib/node, node's third global folder, so the " +
-				"clause that reads the search's result reads a variable the step never sets",
+			what: "the record step that refuses no $PREFIX/lib/node, node's third global folder, where node loads " +
+				"code no digest of the action's tree covers",
 		},
 		{
-			name: "a record step whose search of node's third global folder sits outside a trap unreadable ERR pair",
-			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
-				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
+			name: "a record step whose refusal of node's third global folder reads a glob",
+			doc:  recordStep(t, mutate(t, auditModelRecordBlock, auditModelLibNodeBranch, auditModelLibNodeGlobBranch)),
 			want: []string{wants["libnode searched"]},
-			what: "the record step whose search for $PREFIX/lib/node runs outside the trap unreadable ERR / " +
-				"trap - ERR pair the shipped step wraps each of its searches in, so a find that cannot read a " +
-				"directory ends the step with set -e's bare exit instead of the runbook line the maintainer recovers from",
+			what: "the record step whose refusal of node's third global folder reads the glob " +
+				"/home/runner/*/externals/node*/lib/node, which leaves [ with too many words and so passes once " +
+				"the runner image holds two nodes, in place of the node's own path",
 		},
 		{
-			name: "a record step without the clause that reads the search of node's third global folder",
-			doc:  recordStep(t, mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withoutNodeLib)),
-			want: []string{wants["node_modules refused"]},
-			what: "the record step that " + libNodeMissing,
-		},
-		{
-			name: "a record step with the old glob in place of the clause that reads the search of node's third global folder",
-			doc:  recordStep(t, mutate(t, auditModelRecordBlock, auditModelNoModulesBranch, withNodeLibGlob)),
-			want: []string{wants["node_modules refused"]},
-			what: "the record step whose node_modules refusal reads the glob " +
-				"/home/runner/*/externals/node*/lib/node again, which leaves [ with too many words and so passes " +
-				"once the runner image holds two nodes, in place of the result of the step's own search",
-		},
-		{
-			name: "a verify step without the search of node's third global folder",
-			doc: verifyStep(t, auditRemoving(t, auditModelVerifyBlock,
-				"          libnode=\"$("+auditModelLibNodeSearch+")\" || { echo \"::error title=Audit model::the upload action's tree could not be read: see runbook step 10\"; exit 1; }\n")),
+			name: "a verify step without the refusal of node's third global folder",
+			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelLibNodeBranch)),
 			want: []string{wants["libnode verified"]},
-			what: "the verify step that runs no search for $PREFIX/lib/node, node's third global folder, so the " +
-				"clause that reads the search's result reads a variable the step never sets",
+			what: "the verify step that refuses no $PREFIX/lib/node, node's third global folder, so a third " +
+				"global folder the session planted passes the step before the action's code runs",
 		},
 		{
-			name: "a verify step whose search of node's third global folder has no handler for its failure",
-			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
-				"          libnode=\"$("+auditModelLibNodeSearch+")\"\n")),
+			name: "a verify step whose refusal of node's third global folder reads a glob",
+			doc:  verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelLibNodeBranch, auditModelLibNodeGlobBranch)),
 			want: []string{wants["libnode verified"]},
-			what: "the verify step whose search for $PREFIX/lib/node carries no handler of its own - the step sets " +
-				"no ERR trap, so set -e's bare exit alone would end it, with no runbook line the maintainer recovers from",
+			what: "the verify step whose refusal of node's third global folder reads the glob " +
+				"/home/runner/*/externals/node*/lib/node, which leaves [ with too many words and so passes once " +
+				"the runner image holds two nodes, in place of the node's own path",
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want, tc.what)
+		})
+	}
+
+	// The node checks both steps run before any node is digested or compared (issue #847): node24, the
+	// node the upload action's runs.using names, is there; no component from /home/runner down to a node is
+	// a link; a node's own lib and lib/node are no links; each node is a regular file and its own real path.
+	// Each case removes one of them, or narrows it to the node alone, and the rule that reads it then runs
+	// no such check.
+	for _, tc := range []struct {
+		name string
+		doc  string
+		want []string
+		what string
+	}{
+		{
+			name: "a record step without node24's requirement",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelNode24Branch)),
+			want: []string{wants["node24 required"]},
+			what: "the record step that digests whatever nodes it finds without requiring node24, the node the " +
+				"upload action's runs.using names, so an image without it digests a set the action never runs on",
 		},
 		{
-			name: "a verify step without the clause that reads the search of node's third global folder",
-			doc:  verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withoutNodeLib)),
-			want: []string{wants["node_modules refused"]},
-			what: "the verify step that " + libNodeMissing,
+			name: "a verify step without node24's requirement",
+			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelNode24Branch)),
+			want: []string{wants["node24 required"]},
+			what: "the verify step that compares the node set without requiring node24, so the run's action " +
+				"could run on a node no digest covers",
 		},
 		{
-			name: "a verify step with the old glob in place of the clause that reads the search of node's third global folder",
-			doc:  verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelNoModulesBranch, withNodeLibGlob)),
-			want: []string{wants["node_modules refused"]},
-			what: "the verify step whose node_modules refusal reads the glob " +
-				"/home/runner/*/externals/node*/lib/node again, which leaves [ with too many words and so passes " +
-				"once the runner image holds two nodes, in place of the result of the step's own search",
+			name: "a record step without the link refusal on a node's path",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelNodeLinkBranch)),
+			want: []string{wants["node link refused"]},
+			what: "the record step that digests a node under a symlinked externals/, externals/node*/ or bin/, " +
+				"where the node and node's third global folder lie outside the path the step read",
+		},
+		{
+			name: "a record step whose link refusal reads the node alone",
+			doc:  recordStep(t, mutate(t, auditModelRecordBlock, auditModelNodeLinkBranch, auditModelNodeAloneLinkBranch)),
+			want: []string{wants["node link refused"]},
+			what: "the record step whose link refusal reads the node and no component above it, so a symlinked " +
+				"externals/, externals/node*/ or bin/ still moves the node and its global folders out of the path " +
+				"the step read",
+		},
+		{
+			name: "a record step without the link refusal beside a node",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelLibLinkBranch)),
+			want: []string{wants["node lib link refused"]},
+			what: "the record step that reads no link at a node's own lib or lib/node, where a link moves " +
+				"node's third global folder out of the path the step read",
+		},
+		{
+			name: "a record step without the regular-file check on a node",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelNodeRegularBranch)),
+			want: []string{wants["node regular"]},
+			what: "the record step that hands a node that is no regular file - a FIFO or a directory - to " +
+				"sha256sum, which reads the first forever or fails with no line of the step's own",
+		},
+		{
+			name: "a record step without the real-path check on a node",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelNodeRealPathBranch)),
+			want: []string{wants["node real path"]},
+			what: "the record step that digests a node by a path that is not its own real path, so the digest " +
+				"names a file the verify step may read through another link",
+		},
+		{
+			name: "a verify step without the link refusal on a node's path",
+			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelNodeLinkBranch)),
+			want: []string{wants["node link refused"]},
+			what: "the verify step that reads a node through a link the session put in place between the record " +
+				"step and this one, and so compares the digests of a node the session chose",
+		},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(tc.doc)), tc.want, tc.what)
+		})
+	}
+
+	// The runner root and the node set the record step found go into /srv/audit/node.paths, root-owned with
+	// mode 0444, and the verify step re-locates the root and recomputes the node set, and compares both with
+	// what was recorded (issue #847): a missing install, an install the session could rewrite, or a verify
+	// step that compares neither is the check that covers less than it says.
+	for _, tc := range []struct {
+		name string
+		doc  string
+		want []string
+		what string
+	}{
+		{
+			name: "a record step without the node.paths install",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelNodePathsInstall)),
+			want: []string{wants["node paths"]},
+			what: "the record step that writes the runner root and the node set to $RUNNER_TEMP and installs " +
+				"nothing under /srv/audit, so the verify step has no recorded root and node set to compare with",
+		},
+		{
+			name: "a node.paths install that is not root-owned with mode 0444",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelNodePathsInstall,
+				"          sudo install -o \"$(id -u)\" -g \"$(id -g)\" -m 0644 \"${RUNNER_TEMP}/node.paths\" /srv/audit/node.paths\n")),
+			want: []string{wants["node paths"]},
+			what: "the record step that installs the runner root and the node set writable by the runner's " +
+				"user, whom the model session runs as, so the session can record a root and node set of its own",
+		},
+		{
+			name: "a verify step without the runner root comparison",
+			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelRootRecordedBranch)),
+			want: []string{wants["root recorded"]},
+			what: "the verify step that re-locates a root of its own and never compares it with the root the " +
+				"record step recorded",
+		},
+		{
+			name: "a verify step without the node set comparison",
+			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelNodeSetBranch)),
+			want: []string{wants["node set"]},
+			what: "the verify step that recomputes a node set of its own and never compares it with the list " +
+				"the record step recorded, so a node the session added or removed passes",
 		},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
@@ -6064,38 +6219,6 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		})
 	}
 
-	// Nothing may reassign libnode after the search both steps run for node's third global folder: the
-	// node_modules refusal's last clause reads the search's result, and a step that reassigns the variable -
-	// to the empty string, on the line after the pair the search closes - refuses no lib/node directory, the
-	// fail-open the search itself was pinned to close (issue #836).
-	for _, tc := range []struct {
-		name string
-		doc  string
-	}{
-		{
-			name: "a record step that reassigns libnode after its search",
-			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelRecordLibNode,
-				auditModelRecordLibNode+"          libnode=\"\"\n")),
-		},
-		{
-			name: "a verify step that reassigns libnode after its search",
-			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelVerifyLibNode,
-				auditModelVerifyLibNode+"          libnode=\"\"\n")),
-		},
-	} {
-		t.Run(tc.name+" is refused", func(t *testing.T) {
-			t.Parallel()
-
-			// The rule's own words, not the pin's quote of the line: the variable's name alone is the pin's
-			// quote of the added line as much as the rule's message (issue #847's review findings).
-			auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(tc.doc)),
-				[]string{"a libnode assignment other than the pinned"},
-				"the step that reassigns libnode after the search of node's third global folder, so the "+
-					"node_modules refusal's last clause reads no result and a lib/node directory the session planted "+
-					"passes")
-		})
-	}
-
 	// The model job's timeouts, the checks job's rule: the steps' own timeout-minutes, and the 5 minutes of
 	// set-up and post steps, stay within the job's (issue #836, ADR 0040).
 	t.Run("a model job whose steps are past its own timeout is refused", func(t *testing.T) {
@@ -6162,26 +6285,26 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "an indexed assignment of libnode",
 			line: `libnode[0]=""`,
-			what: "the step that empties libnode through an index, which the assignment rule's libnode= reads as no " +
-				"assignment at all, so the node_modules refusal's last clause reads no result",
+			what: "the step that adds an indexed assignment of a variable no rule reads, which the pin refuses " +
+				"all the same because the step's script is the shipped one exactly",
 		},
 		{
 			name: "a quoted printf -v of libnode",
 			line: `printf -v "libnode" '%s' x`,
-			what: "the step that binds libnode through printf -v with the variable quoted, which a list reading the " +
-				"bare name reads as no binding",
+			what: "the step that adds a quoted printf -v of a variable no rule reads, which the pin refuses all " +
+				"the same because the step's script is the shipped one exactly",
 		},
 		{
 			name: "a getopts that binds libnode",
 			line: `getopts a libnode`,
-			what: "the step that binds libnode through getopts, which no deny list names, so the node_modules " +
-				"refusal's last clause reads the option instead of the search's result",
+			what: "the step that adds a getopts of a variable no rule reads, which the pin refuses all the same " +
+				"because the step's script is the shipped one exactly",
 		},
 		{
 			name: "a wait -p that binds libnode",
 			line: `wait -p libnode`,
-			what: "the step that binds libnode through wait -p, which no deny list names, so the node_modules " +
-				"refusal's last clause reads a pid instead of the search's result",
+			what: "the step that adds a wait -p of a variable no rule reads, which the pin refuses all the same " +
+				"because the step's script is the shipped one exactly",
 		},
 		{
 			name: "an unlisted echo",
@@ -6214,63 +6337,6 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		}
 	}
 
-	// The steps' search for a node, or a directory on its path, that is a link or no regular file (issue
-	// #847's review findings): a node derives its PREFIX from its real path, so a symlinked externals/,
-	// externals/node*/, bin/, bin/node, lib or lib/node moves the node and $PREFIX/lib/node - node's third
-	// global folder, which the node_modules refusal reads - out of the path the digest searches read, and a
-	// symlinked directory hides the node from the digest search altogether. The record step runs the search
-	// and refuses what it finds; the verify step runs it again, so a link the session left between the two
-	// steps is refused before the action's code runs. A step that keeps the older node-only form, or that
-	// runs no such search, is no step the pin accepts, since the pin holds the shipped lines exactly.
-	for _, tc := range []struct {
-		name string
-		ref  string
-		step string
-		// block is the step's block, derived from the shipped one, ref.
-		block string
-		what  string
-	}{
-		{
-			name:  "a record step without the search and refusal of a node, or a directory on its path, that is a link or no regular file",
-			ref:   auditModelRecordBlock,
-			step:  auditModelRecordStep,
-			block: auditRemoving(t, auditModelRecordBlock, auditModelRecordLinkedNode),
-			what: "the record step that runs no search for a node, or a directory on its path, that is a link or " +
-				"no regular file, so a symlinked externals/ or bin/ hides the node and $PREFIX/lib/node, the global " +
-				"folder the node_modules refusal reads, from the step's digests",
-		},
-		{
-			name:  "a record step whose search for a node or a directory on its path is the older node-only form",
-			ref:   auditModelRecordBlock,
-			step:  auditModelRecordStep,
-			block: mutate(t, auditModelRecordBlock, auditModelRecordLinkedNode, auditModelRecordLinkedNodeOld),
-			what: "the record step that searches for a node that is no regular file alone, in place of the search " +
-				"that also finds a symlinked externals/, externals/node*/, bin/, lib or lib/node: a symlinked " +
-				"directory hides the node from the digest search, so node's global folders could lie outside the " +
-				"path the step read",
-		},
-		{
-			name:  "a verify step without the search and refusal of a node, or a directory on its path, that is a link or no regular file",
-			ref:   auditModelVerifyBlock,
-			step:  auditModelVerifyStep,
-			block: auditRemoving(t, auditModelVerifyBlock, auditModelVerifyLinkedNode),
-			what: "the verify step in the shape it had before the review findings: the model session could replace " +
-				"a node, or a directory on its path, with a link between the record step and this one, and the step " +
-				"then compares the digests and the tree of a node the session chose",
-		},
-	} {
-		t.Run(tc.name+" is refused", func(t *testing.T) {
-			t.Parallel()
-
-			doc := mutate(t, acceptedWorkflow, tc.ref, tc.block)
-
-			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{
-				"holds a line its pinned script does not",
-				`step "` + tc.step + `"`,
-			}, tc.what)
-		})
-	}
-
 	// The pin's two other refusals of a step's script (issue #847's review findings): a step that is a strict
 	// prefix of its pinned script, its last fi dropped, which the pin used to read as no line of its own to
 	// refuse, and a line past the pin's end, which is no line the pinned script holds at any position.
@@ -6287,7 +6353,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			name:  "a record step that stops before its pinned script ends",
 			ref:   auditModelRecordBlock,
 			step:  auditModelRecordStep,
-			block: auditWithoutLastFi(t, auditModelRecordBlock),
+			block: auditWithoutLastLine(t, auditModelRecordBlock),
 			want:  []string{"ends before its pinned script's line"},
 			what: "the record step whose script stops one line short of the shipped one, its last fi dropped, so " +
 				"its last refusal closes nowhere and a branch it was pinned to hold is gone: no line of the step " +
@@ -6297,7 +6363,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			name:  "a verify step that stops before its pinned script ends",
 			ref:   auditModelVerifyBlock,
 			step:  auditModelVerifyStep,
-			block: auditWithoutLastFi(t, auditModelVerifyBlock),
+			block: auditWithoutLastLine(t, auditModelVerifyBlock),
 			want:  []string{"ends before its pinned script's line"},
 			what: "the verify step whose script stops one line short of the shipped one, its last fi dropped, so " +
 				"the node_modules refusal it ends with closes nowhere: the step is a strict prefix of its pin",
@@ -6426,45 +6492,18 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		}
 	}
 
-	// The two branches of the steps' deny lists no case named (issue #847, item 3): a libnode bound by
-	// something other than an assignment, which is libNodeBound, and a shell option turned off by shopt's -u
-	// with no other flag, which is shellOptionOff's second alternative. These rows are the coverage the item
-	// asks for rather than a change of behaviour: both rules read their lines already, so each step is
-	// refused with the rule's own words before the pins land and after.
+	// The one branch of the steps' deny list no case named (issue #847, item 3): a shell option turned off by
+	// shopt's -u with another flag, which is shellOptionOff's second alternative. These rows are the
+	// coverage the item asks for rather than a change of behaviour: the rule reads its lines already, so
+	// each step is refused with the rule's own words before the pins land and after. The libnode-bindings
+	// rows the same item's table held are gone: no step reads a libnode variable since issue #847 moved
+	// node's third global folder into each node's own check, so no binding of it is a rule's subject.
 	for _, tc := range []struct {
 		name string
 		line string
 		want string
 		what string
 	}{
-		{
-			name: "a read that binds libnode",
-			line: `read libnode`,
-			want: "a libnode bound by",
-			what: "the step that binds libnode through read, which the node_modules refusal's last clause then " +
-				"reads in place of the search's result",
-		},
-		{
-			name: "a declare that binds libnode",
-			line: `declare libnode=x`,
-			want: "a libnode bound by",
-			what: "the step that binds libnode through declare, which the node_modules refusal's last clause then " +
-				"reads in place of the search's result",
-		},
-		{
-			name: "a printf -v that binds libnode",
-			line: `printf -v libnode x`,
-			want: "a libnode bound by",
-			what: "the step that binds libnode through printf -v, which the node_modules refusal's last clause then " +
-				"reads in place of the search's result",
-		},
-		{
-			name: "a default assignment of libnode",
-			line: `x="${libnode:=x}"`,
-			want: "a libnode bound by",
-			what: "the step that binds libnode through ${libnode:=...}, which the node_modules refusal's last " +
-				"clause then reads in place of the search's result",
-		},
 		{
 			name: "shopt -u -o pipefail",
 			line: `shopt -u -o pipefail`,

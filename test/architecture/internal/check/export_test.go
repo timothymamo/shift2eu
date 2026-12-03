@@ -61,6 +61,17 @@ func RecordAndVerifyStepWants() map[string]string {
 		"node_modules refused": recordNoModules.want,
 		"tree compared":        verifyTreeCompared.want,
 		"no temp file":         verifyTempFile.want,
+		// The runner root and node checks both steps run (issue #847).
+		"record root":           recordRoot.want,
+		"node24 required":       node24Required.want,
+		"node link refused":     nodeLinkRefused.want,
+		"node regular":          nodeRegular.want,
+		"node real path":        nodeRealPath.want,
+		"node lib link refused": nodeLibLink.want,
+		"node paths":            recordNodePaths.want,
+		"node digests covered":  recordNodeCovered.want,
+		"root recorded":         verifyRootRecorded.want,
+		"node set":              verifyNodeSet.want,
 	}
 }
 
