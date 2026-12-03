@@ -6712,3 +6712,109 @@ func TestLineAtQuotesTheMatchsLine(t *testing.T) {
 		})
 	}
 }
+
+// auditDepthLimitedNodeSearchFixture is the record step's shape before issue #847's fix, frozen: a whole
+// workflow document whose search for the runner's node is the -maxdepth 6 search of /home/runner. The
+// hosted runner installs the runner root at actions-runner/cached/2.338.2, so its nodes sit seven
+// directories below /home/runner and the search reaches none of them; the lib/node and link searches, which
+// carry the same -maxdepth 6, are vacuous for the same reason. The fixture keeps that shape after the
+// workflow gains the anchored search, which is what makes the case below a case and not a copy of the
+// accepted shape.
+const auditDepthLimitedNodeSearchFixture = "testdata/auditworkflow/maxdepth-node-search.yml"
+
+// TestAuditWorkflowRefusesTheDepthLimitedRunnerNodeSearch pins issue #847's audit finding H1: a record step
+// that searches /home/runner -maxdepth 6 for the runner's node finds no node on the hosted runner image,
+// whose nodes are at actions-runner/cached/2.338.2/externals/node*/bin/node - depth 7 - so the manifest it
+// installs covers no node the upload action runs, and its guard refuses every scheduled run. The check must
+// refuse that shape, which the accepted shape no longer is.
+func TestAuditWorkflowRefusesTheDepthLimitedRunnerNodeSearch(t *testing.T) {
+	t.Parallel()
+
+	src, err := os.ReadFile(filepath.FromSlash(auditDepthLimitedNodeSearchFixture))
+	if err != nil {
+		t.Fatalf("read %s: %v; the fixture is the record step's -maxdepth 6 search of /home/runner for the runner's node, the shape the hosted runner's versioned directory puts the node out of reach of (issue #847)", auditDepthLimitedNodeSearchFixture, err)
+	}
+
+	auditRequireRefusal(t, check.AuditWorkflow(src),
+		[]string{"holds a line its pinned script does not", "maxdepth", "externals/node"},
+		"the record step's depth-limited search of /home/runner for the runner's node: the hosted runner installs node at actions-runner/cached/2.338.2/externals/node24/bin/node, seven directories below /home/runner, so the search finds no node at all (issue #847)")
+}
+
+// TestAuditWorkflowAnchorsTheRunnerNodeOnTheRunnerRoot pins the shape issue #847's fix gives the record and
+// verify steps in the shipped workflow itself: the runner root R is found by its bin/Runner.Worker at depth
+// 5 or less, with work pruned so a decoy under work is no second root; the nodes are the ones under
+// R/externals, never a depth-limited search of /home/runner; the record step installs R and the node set
+// into the root-owned, mode 0444 /srv/audit/node.paths; and the verify step re-locates R and reads the node
+// set, so a root or a node the session moved between the two steps is refused before the action's code
+// runs. The check's pins hold the steps line by line; this test holds the tokens the pins are about, so the
+// shape is named even while the pin is being rewritten (issue #847).
+func TestAuditWorkflowAnchorsTheRunnerNodeOnTheRunnerRoot(t *testing.T) {
+	t.Parallel()
+
+	src, err := os.ReadFile(filepath.FromSlash("../../../../.github/workflows/scheduled-security-audit.yml"))
+	if err != nil {
+		t.Fatalf("read the shipped workflow: %v, want the document the check pins (issue #847)", err)
+	}
+
+	record := auditWorkflowStepCode(t, string(src), auditModelRecordStep)
+	verify := auditWorkflowStepCode(t, string(src), auditModelVerifyStep)
+
+	t.Run("the record step searches no depth-limited path of /home/runner for the node", func(t *testing.T) {
+		t.Parallel()
+
+		for i, line := range record {
+			if strings.Contains(line, "-maxdepth") && strings.Contains(line, "externals/node") {
+				t.Errorf("the record step's line %d is %q: a -maxdepth search of /home/runner stops above the hosted runner's actions-runner/cached/2.338.2/externals/node24/bin/node, at depth 7, so it digests no node and the guard refuses every run; the nodes are every R/externals/node[!/]*/bin/node (issue #847)", i+1, line)
+			}
+		}
+	})
+
+	t.Run("the record step finds the runner root by its bin/Runner.Worker, with work pruned", func(t *testing.T) {
+		t.Parallel()
+
+		line := auditLineHolding(record, "Runner.Worker")
+		if line == "" {
+			t.Fatalf("the record step's script holds no line naming bin/Runner.Worker, so it anchors the runner root on nothing: it finds R by the one /home/runner/*/bin/Runner.Worker at depth 5 or less (issue #847)")
+		}
+
+		if !strings.Contains(line, "-prune") {
+			t.Errorf("the record step's search of the runner root is %q, which prunes nothing: it prunes /home/runner/work, whose bin/Runner.Worker is otherwise a second root (issue #847)", line)
+		}
+	})
+
+	t.Run("the record step installs node.paths root-owned with mode 0444", func(t *testing.T) {
+		t.Parallel()
+
+		line := auditLineHolding(record, "/srv/audit/node.paths")
+		if line == "" {
+			t.Fatalf("the record step's script holds no line naming /srv/audit/node.paths, so the verify step has no root and node set to compare with: the record step installs R on its first line and each node's readlink -f path after it (issue #847)")
+		}
+
+		if !strings.Contains(line, "install -o root -g root -m 0444") {
+			t.Errorf("the record step installs node.paths with %q, want install -o root -g root -m 0444: the model session runs as the runner's user, so a file it can rewrite records nothing (issue #847)", line)
+		}
+	})
+
+	t.Run("the verify step re-locates the runner root and reads the node set", func(t *testing.T) {
+		t.Parallel()
+
+		code := strings.Join(verify, "\n")
+
+		for _, want := range []string{"Runner.Worker", "/srv/audit/node.paths"} {
+			if !strings.Contains(code, want) {
+				t.Errorf("the verify step's script holds no %q, so it compares the digests of a root and a node set it never re-located: it finds R by bin/Runner.Worker, requires it to equal node.paths' first line, recomputes the node set and requires it to equal node.paths' list (issue #847)", want)
+			}
+		}
+	})
+}
+
+// auditLineHolding returns the first line of lines that holds text, or "".
+func auditLineHolding(lines []string, text string) string {
+	for _, line := range lines {
+		if strings.Contains(line, text) {
+			return line
+		}
+	}
+
+	return ""
+}

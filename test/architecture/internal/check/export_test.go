@@ -45,14 +45,6 @@ func LineAt(text string, at int) string {
 	return lineAt(text, at)
 }
 
-// LinkedNodeSearch is linkedNodeSearch, for the behaviour test that runs the
-// record and verify steps' search against the tree the runner release ships
-// (issue #847's audit finding H1): the release's own externals/node*/bin/{npm,
-// npx,corepack} are links, which a pin of the search's text cannot see.
-func LinkedNodeSearch() string {
-	return linkedNodeSearch
-}
-
 // RecordAndVerifyStepWants returns the want texts of the record and verify
 // steps' rules, by the name the test knows each by, for the cases that must be
 // refused by the rule itself and not by the pin's quote of the step's line

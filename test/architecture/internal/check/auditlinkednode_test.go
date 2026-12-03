@@ -1,268 +1,872 @@
 package check_test
 
 import (
-	"errors"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/timothymamo/shift2eu/test/architecture/internal/check"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
-// TestLinkedNodeSearchAcceptsTheRunnerRelease runs the record and verify steps' linked-node search, not only
-// its text (issue #847's audit finding H1): the GitHub runner release
-// (actions-runner-linux-x64-2.338.2) ships externals/node20/bin/{npm,npx,corepack} and
-// externals/node24/bin/{npm,npx,corepack} as symlinks, and the search's first alternative, -type l under
-// any externals directory, prints the first of them and quits, so both steps would refuse every scheduled
-// run. No pin of the line can see that; a tree built under a temporary root can.
+// This file runs the two model-free steps of .github/workflows/scheduled-security-audit.yml - the record
+// step, "Record the upload action's digests", and the verify step, "Verify the upload action's digests" -
+// as the workflow ships them, over a fixture tree that stands in for the hosted runner's /home/runner and
+// for /srv/audit (issue #847). The steps' text is no copy of a pin: it is read from the workflow at test
+// time, so the test holds what the workflow does and not what a pin says about it.
 //
-// The same tree holds the pin to the links the search must still find, one case at a time: a node, or a
-// directory on its path, that is a link or no regular file (bin/node, bin/, lib/, lib/node, node24/,
-// externals/, a dangling bin/node) moves node's PREFIX, and with it $PREFIX/lib/node - node's third global
-// folder, which the node_modules refusal reads - out of the path the step searched.
+// The tree is the layout the hosted runner installs, actions-runner/cached/2.338.2/: the runner root R is
+// seven directories below /home/runner, and its nodes are at R/externals/node*/bin/node, four of them -
+// node20 and node24 with the release's six npm, npx and corepack links and the nested lib/node_modules
+// directories those point into, and node20_alpine and node24_alpine with no lib/ at all. A -maxdepth 6
+// search of /home/runner never reaches them, so the record step found no node, its digest guard refused
+// every scheduled run on the hosted image, and the lib/node and link searches were vacuous for the same
+// reason (issue #847's audit finding H1).
 //
-// The search's expression is run as it ships, by /usr/bin/find, its /home/runner root replaced by the
-// temporary tree's; only a machine without /usr/bin/find skips the test.
-func TestLinkedNodeSearchAcceptsTheRunnerRelease(t *testing.T) {
-	t.Parallel()
+// The steps read /home/runner and /srv/audit by their literal paths, which a test cannot write: the one
+// rewrite this file makes puts the tree's temporary root in their place, and it drops the root ownership
+// sudo gives the manifests, which a test that runs as the runner's user cannot set. Every other word of
+// the script runs as it ships. A step that still runs sudo fails the test rather than waiting on a
+// password prompt.
 
-	const findBinary = "/usr/bin/find"
+const (
+	// auditStepWorkflow is the workflow whose two model-free steps this file runs.
+	auditStepWorkflow = "../../../../.github/workflows/scheduled-security-audit.yml" //nolint:gosec // G101: the workflow's path, no credential
 
-	if _, err := os.Stat(findBinary); err != nil {
-		t.Skipf("%s is not there, so the pinned search cannot run: %v", findBinary, err)
-	}
+	// auditStepUploadAction is the commit the model job pins actions/upload-artifact to: the directory the
+	// runner unpacks the action into under work/_actions, as the tree puts it in place.
+	auditStepUploadAction = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 
-	words := linkedNodeSearchWords(t)
-	rootAt := slices.Index(words, "/home/runner")
-	if rootAt < 0 {
-		t.Fatalf("the pinned search %q holds no /home/runner, want the root the test puts a temporary tree in place of (issue #847's audit finding H1)", strings.Join(words, " "))
-	}
+	// auditStepLimit bounds one step's run: a step that reads a FIFO it mistook for a node ends on this
+	// limit with a failure the case reports, rather than hanging the package's test binary.
+	auditStepLimit = 2 * time.Minute
+)
 
-	// Both layouts the runner image installs its node in: externals/ directly under the runner's home, and
-	// cached/externals/ one directory deeper, where node*/bin/node sits at the search's last depth, 6.
-	for _, layout := range []struct {
-		name string
-		dir  string
-	}{
-		{name: "the runner's externals layout", dir: ""},
-		{name: "the runner's cached externals layout", dir: "cached"},
-	} {
-		t.Run(layout.name, func(t *testing.T) {
-			t.Parallel()
+// The canaries are the fixture's file contents and one environment variable's value: no step's output may
+// print a file's bytes or an environment's value, only paths (the design's S4, issue #847).
+const (
+	auditStepNodeCanary     = "runner-node-bytes-canary"
+	auditStepActionCanary   = "upload-action-bytes-canary"
+	auditStepEnvCanaryName  = "SHIFT2EU_ARCH_TEST_STEP_CANARY"
+	auditStepEnvCanaryValue = "environment-value-canary"
+)
 
-			for _, tc := range []struct {
-				name string
-				// tree builds the case's tree under root and returns the one path the search must print,
-				// or "" for a tree whose links the search must leave alone.
-				tree func(t *testing.T, root, externals string) string
-			}{
-				{name: "the release the runner ships, its npm, npx and corepack links under externals", tree: linkedNodeReleaseTree},
-				{name: "a bin/node that is a symlink to a regular file elsewhere", tree: linkedNodeSymlinkedNode},
-				{name: "a bin/node that is a dangling link", tree: linkedNodeDanglingNode},
-				{name: "a bin/node that is a directory", tree: linkedNodeDirectoryNode},
-				{name: "a bin/node that is a FIFO", tree: linkedNodeFIFONode},
-				{name: "a bin directory that is a symlink", tree: linkedNodeSymlinkedBin},
-				{name: "a lib directory that is a symlink", tree: linkedNodeSymlinkedLib},
-				{name: "a lib/node that is a symlink", tree: linkedNodeSymlinkedLibNode},
-				{name: "a node24 directory that is a symlink", tree: linkedNodeSymlinkedNode24},
-				{name: "an externals directory that is a symlink", tree: linkedNodeSymlinkedExternals},
-				{name: "a lib/bin that is a symlink, one level below the bin the search names", tree: linkedNodeSymlinkedLibBin},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					t.Parallel()
-
-					root := t.TempDir()
-					externals := filepath.Join(root, "actions-runner", layout.dir, "externals")
-					want := tc.tree(t, root, externals)
-
-					args := slices.Clone(words[1:])
-					args[rootAt-1] = root
-
-					out, err := exec.CommandContext(t.Context(), findBinary, args...).Output()
-					if err != nil {
-						var exitErr *exec.ExitError
-						if errors.As(err, &exitErr) {
-							t.Fatalf("%s %s: %v, stderr %q, want the search to run over the temporary tree (issue #847's audit finding H1)", findBinary, strings.Join(args, " "), err, exitErr.Stderr)
-						}
-
-						t.Fatalf("%s %s: %v, want the search to run over the temporary tree (issue #847's audit finding H1)", findBinary, strings.Join(args, " "), err)
-					}
-
-					wantOut := ""
-					if want != "" {
-						wantOut = want + "\n"
-					}
-
-					if got := string(out); got != wantOut {
-						t.Errorf("the pinned search over the tree of %q printed %q, want %q: it prints nothing for the links the runner release ships in externals/node*/bin/, and exactly the path of a link at one of the named components of an externals directory, or of a node there that is no regular file, which moves node's PREFIX and so $PREFIX/lib/node out of the path the step searched (issue #847's audit finding H1)", tc.name, got, wantOut)
-					}
-				})
-			}
-		})
-	}
+// auditRunnerTree is the fixture tree: the temporary directories that stand in for /home/runner and
+// /srv/audit, the runner root R the record and verify steps must find, and the unpacked upload action.
+type auditRunnerTree struct {
+	// root stands in for /home/runner.
+	root string
+	// runner is R, root/actions-runner/cached/2.338.2, the directory whose bin/Runner.Worker names it.
+	runner string
+	// audit stands in for /srv/audit, where the steps install their manifests.
+	audit string
+	// temp stands in for $RUNNER_TEMP, root/work/_temp.
+	temp string
+	// action is the upload action's unpacked directory, root/work/_actions/actions/upload-artifact/<commit>.
+	action string
+	// scripts is where each step's rewritten script is written, outside the two rewritten roots.
+	scripts string
 }
 
-// linkedNodeReleaseTree builds the tree the runner release ships: node20 and node24, each with a regular
-// bin/node, its npm CLI below lib/node_modules, and the release's three links in bin/ - npm, npx and
-// corepack - which point at that CLI through a relative target. None of those links is one the search may
-// print.
-func linkedNodeReleaseTree(t *testing.T, _, externals string) string {
-	t.Helper()
+// TestAuditRecordAndVerifyStepsHoldTheRunnerRelease pins the record and then the verify step over the tree
+// the hosted runner installs (issue #847): the record step finds R by its bin/Runner.Worker, digests every
+// node under R/externals with the upload action's files into /srv/audit/actions.sha256, and writes R and
+// the nodes' paths into /srv/audit/node.paths; the verify step re-locates R, compares the node set and
+// passes. Every path of the manifest is the file's readlink -f path, so a linked ancestor cannot move a
+// digest off the path the steps read.
+func TestAuditRecordAndVerifyStepsHoldTheRunnerRelease(t *testing.T) {
+	t.Parallel()
 
-	for _, node := range []string{"node20", "node24"} {
-		dir := filepath.Join(externals, node)
-		linkedNodeFile(t, filepath.Join(dir, "bin", "node"), "node")
-		linkedNodeFile(t, filepath.Join(dir, "lib", "node_modules", "npm", "bin", "npm-cli.js"), "npm")
+	tree := newAuditRunnerTree(t)
+	record := tree.stepCode(t, auditModelRecordStep)
+	verify := tree.stepCode(t, auditModelVerifyStep)
 
-		for _, bin := range []string{"npm", "npx", "corepack"} {
-			linkedNodeLink(t, filepath.Join(dir, "bin", bin), filepath.Join("..", "lib", "node_modules", "npm", "bin", "npm-cli.js"))
+	out, err := tree.run(t, record)
+	if err != nil {
+		t.Fatalf("the record step over the tree the hosted runner installs - actions-runner/cached/2.338.2/externals/node*/bin/node, the release's six npm, npx and corepack links and the upload action under work/_actions - failed: %v, output %q: the step finds the runner root by bin/Runner.Worker at depth 5 or less, prunes work, and digests every node under R/externals, where a -maxdepth 6 search of /home/runner reaches none of them (issue #847)", err, out)
+	}
+
+	nodes := tree.nodes()
+	digests := tree.digests(t)
+
+	var digested []string
+
+	for path := range digests {
+		if strings.Contains(path, "/externals/") {
+			digested = append(digested, path)
 		}
 	}
 
-	return ""
+	slices.Sort(digested)
+	slices.Sort(nodes)
+
+	if diff := cmp.Diff(nodes, digested); diff != "" {
+		t.Errorf("the manifest's node digest lines differ from the nodes the runner installs (-want +got):\n%s\nthe record step digests every R/externals/node[!/]*/bin/node, each by its readlink -f path, and nothing else under externals (issue #847)", diff)
+	}
+
+	for _, node := range nodes {
+		if got, want := digests[node], auditFileDigest(t, node); got != want {
+			t.Errorf("the manifest's digest of %q is %q, want %q: each node's line is its file's sha256, by the path node runs from (issue #847)", node, got, want)
+		}
+	}
+
+	for _, name := range []string{"action.yml", filepath.Join("dist", "upload", "index.js")} {
+		path := filepath.Join(tree.action, name)
+
+		if got, want := digests[path], auditFileDigest(t, path); got != want {
+			t.Errorf("the manifest's digest of the upload action's %q is %q, want %q: the record step digests every file of the action's tree, so a replaced file's bytes are a change the verify step sees (issue #813, item 10)", path, got, want)
+		}
+	}
+
+	tree.requireNodePaths(t, nodes)
+
+	out, err = tree.run(t, verify)
+	if err != nil {
+		t.Fatalf("the verify step over the tree the record step just accepted failed: %v, output %q: it re-locates R by bin/Runner.Worker, requires it to equal node.paths' root, recomputes the node set and requires it to equal node.paths' list, and only then reads the digests (issue #847)", err, out)
+	}
 }
 
-// linkedNodeSymlinkedNode builds a bin/node that is a symlink to a regular file elsewhere: node derives its
-// PREFIX from the node's real path, so its global folders lie outside the searched tree.
-func linkedNodeSymlinkedNode(t *testing.T, _, externals string) string {
-	t.Helper()
+// auditTreeDriftKind is one way a case moves the tree out of the shape the record step recorded.
+type auditTreeDriftKind int
 
-	real := filepath.Join(t.TempDir(), "node")
-	linkedNodeFile(t, real, "node")
-	node := filepath.Join(externals, "node20", "bin", "node")
-	linkedNodeLink(t, node, real)
+const (
+	// auditDriftLink turns a path into a symlink to what it was.
+	auditDriftLink auditTreeDriftKind = iota
+	// auditDriftDanglingLink puts a symlink to nothing in a path's place.
+	auditDriftDanglingLink
+	// auditDriftDirectory puts a directory in a path's place.
+	auditDriftDirectory
+	// auditDriftCreateDirectory makes a directory at a path that holds none, as node's third global folder
+	// appears when a session plants it.
+	auditDriftCreateDirectory
+	// auditDriftFIFO puts a FIFO in a path's place.
+	auditDriftFIFO
+	// auditDriftRemove removes a path.
+	auditDriftRemove
+	// auditDriftNode writes a regular node binary at a path, as a session that added a node would.
+	auditDriftNode
+	// auditDriftEmptyDirectory replaces a directory's contents with nothing.
+	auditDriftEmptyDirectory
+	// auditDriftSecondRoot adds a second bin/Runner.Worker at a depth the root search reads.
+	auditDriftSecondRoot
+	// auditDriftMovedRoot renames the runner root R, so the root the steps find is no root the record step
+	// recorded.
+	auditDriftMovedRoot
+)
 
-	return node
+// auditTreeDrift is one case of TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust: the
+// mutation, the step or steps that must refuse it, and the parts of that refusal the case is about.
+type auditTreeDrift struct {
+	name string
+	kind auditTreeDriftKind
+	// at is the path the mutation changes, with the tree's paths as {root}, {R}, {externals}, {node24},
+	// {node20alpine}, {action}, {second}, {movedR} and {node22}.
+	at string
+	// record is whether the record step must refuse the drift it meets before it runs.
+	record bool
+	// verify is whether the verify step must refuse the drift the session left after the record step
+	// passed.
+	verify bool
+	// checks are the words one of which names the check the refusal is about: the runner root, a node, the
+	// link refusal, node's global folder, the manifest or the node list.
+	checks []string
+	// paths are the paths one of which must appear in the step's output, and in the refusal's own
+	// ::error line where refusalLine is set.
+	paths []string
+	// refusalLine is whether the ::error line itself must name one of paths: it is unset for the drifts
+	// whose first refusal is /usr/bin/sha256sum's own line, which names the path it cannot read.
+	refusalLine bool
 }
 
-// linkedNodeDanglingNode builds a bin/node that is a link to nothing.
-func linkedNodeDanglingNode(t *testing.T, root, externals string) string {
-	t.Helper()
+// TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust pins every way the tree the hosted runner
+// installs departs from the one the steps can trust, one case at a time (issue #847): the record step
+// refuses a link at any component from /home/runner down to a node, a node that is no regular file, node's
+// third global folder, a second runner root, a missing node24 and a manifest that misses the action's code;
+// and the verify step refuses the same drifts when the session leaves them between the two steps, a node
+// added or removed, and a root that moved. Every refusal is an ::error title=Audit model:: line that names
+// the check and the path, never a file's bytes and never an environment's value (the design's S4).
+func TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust(t *testing.T) {
+	t.Parallel()
 
-	node := filepath.Join(externals, "node20", "bin", "node")
-	linkedNodeLink(t, node, filepath.Join(root, "removed", "node"))
+	for _, drift := range auditRunnerTreeDrifts {
+		if drift.record {
+			t.Run("the record step refuses "+drift.name, func(t *testing.T) {
+				t.Parallel()
 
-	return node
+				tree := newAuditRunnerTree(t)
+				record := tree.stepCode(t, auditModelRecordStep)
+
+				drift.apply(t, tree)
+
+				out, err := tree.run(t, record)
+				tree.requireRefusal(t, "the record step", out, err, drift)
+			})
+		}
+
+		if drift.verify {
+			t.Run("the verify step refuses "+drift.name, func(t *testing.T) {
+				t.Parallel()
+
+				tree := newAuditRunnerTree(t)
+				record := tree.stepCode(t, auditModelRecordStep)
+				verify := tree.stepCode(t, auditModelVerifyStep)
+
+				if out, err := tree.run(t, record); err != nil {
+					t.Fatalf("the record step over the tree before the session failed: %v, output %q: the case changes the tree after the record step passed, so the tree it records is the one the runner installs (issue #847)", err, out)
+				}
+
+				drift.apply(t, tree)
+
+				out, err := tree.run(t, verify)
+				tree.requireRefusal(t, "the verify step", out, err, drift)
+			})
+		}
+	}
 }
 
-// linkedNodeDirectoryNode builds a bin/node that is a directory: node is no regular file, which is the
-// branch the search's ! -type f alternative reads on its own, since a link is no way to reach it and
-// -type l would catch one.
-func linkedNodeDirectoryNode(t *testing.T, _, externals string) string {
-	t.Helper()
-
-	node := filepath.Join(externals, "node20", "bin", "node")
-	linkedNodeDir(t, node)
-
-	return node
+// auditRunnerTreeDrifts are the trees the steps cannot trust, one per case (issue #847's design, items 2 to
+// 6): a link at any component of the path from /home/runner down to a node, a node that is no regular file,
+// node's third global folder, two runner roots, a node set that misses node24, a manifest that misses the
+// upload action's code, a node added or removed between the two steps, and a root that moved.
+var auditRunnerTreeDrifts = []auditTreeDrift{
+	{
+		name:   "a link at /home/runner's actions-runner directory",
+		kind:   auditDriftLink,
+		at:     "{actions-runner}",
+		record: true,
+		verify: true,
+		checks: auditRefusalRootOrLink,
+		paths:  []string{"{root}"},
+	},
+	{
+		name:   "a link at the runner image's cached directory",
+		kind:   auditDriftLink,
+		at:     "{cached}",
+		record: true,
+		verify: true,
+		checks: auditRefusalRootOrLink,
+		paths:  []string{"{root}"},
+	},
+	{
+		name:   "a link at the runner root, 2.338.2",
+		kind:   auditDriftLink,
+		at:     "{R}",
+		record: true,
+		verify: true,
+		checks: auditRefusalRootOrLink,
+		paths:  []string{"{root}"},
+	},
+	{
+		name:        "a link at the runner root's externals directory",
+		kind:        auditDriftLink,
+		at:          "{externals}",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalLink,
+		paths:       []string{"{externals}"},
+		refusalLine: true,
+	},
+	{
+		name:        "a link at node24",
+		kind:        auditDriftLink,
+		at:          "{node24}",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalLink,
+		paths:       []string{"{node24}"},
+		refusalLine: true,
+	},
+	{
+		name:        "a link at node24's bin directory",
+		kind:        auditDriftLink,
+		at:          "{node24}/bin",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalLink,
+		paths:       []string{"{node24}/bin"},
+		refusalLine: true,
+	},
+	{
+		name:        "a link at node24's bin/node",
+		kind:        auditDriftLink,
+		at:          "{node24}/bin/node",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalLink,
+		paths:       []string{"{node24}/bin/node"},
+		refusalLine: true,
+	},
+	{
+		name:        "a link at node24's lib directory",
+		kind:        auditDriftLink,
+		at:          "{node24}/lib",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalLink,
+		paths:       []string{"{node24}/lib"},
+		refusalLine: true,
+	},
+	{
+		name:   "a dangling bin/node in node24",
+		kind:   auditDriftDanglingLink,
+		at:     "{node24}/bin/node",
+		record: true,
+		verify: true,
+		checks: []string{"node", "link", "manifest", "digest", "code"},
+		paths:  []string{"{node24}/bin/node"},
+	},
+	{
+		name:   "a directory in node24's bin/node place",
+		kind:   auditDriftDirectory,
+		at:     "{node24}/bin/node",
+		record: true,
+		verify: true,
+		checks: []string{"node", "link", "manifest", "digest", "code"},
+		paths:  []string{"{node24}/bin/node"},
+	},
+	{
+		// The verify step reads no FIFO: a digest of one never returns, so the case runs the record step,
+		// which must refuse the node before it digests anything.
+		name:   "a FIFO in node24's bin/node place",
+		kind:   auditDriftFIFO,
+		at:     "{node24}/bin/node",
+		record: true,
+		verify: false,
+		checks: []string{"node", "link", "manifest", "digest"},
+		paths:  []string{"{node24}/bin/node"},
+	},
+	{
+		name:        "node's third global folder, lib/node, in node24",
+		kind:        auditDriftCreateDirectory,
+		at:          "{node24}/lib/node",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalGlobalFolder,
+		paths:       []string{"{node24}/lib/node"},
+		refusalLine: true,
+	},
+	{
+		name:        "a second runner root",
+		kind:        auditDriftSecondRoot,
+		at:          "{second}",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalRoot,
+		paths:       []string{"{second}"},
+		refusalLine: true,
+	},
+	{
+		name:        "no node24",
+		kind:        auditDriftRemove,
+		at:          "{node24}",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalNode,
+		paths:       []string{"{node24}/bin/node"},
+		refusalLine: true,
+	},
+	{
+		name:   "no upload-action files",
+		kind:   auditDriftEmptyDirectory,
+		at:     "{action}",
+		record: true,
+		verify: true,
+		checks: []string{"manifest", "digest", "code", "upload action"},
+		paths:  []string{"{action}"},
+	},
+	{
+		name:   "a node added between the record and the verify step",
+		kind:   auditDriftNode,
+		at:     "{node22}/bin/node",
+		record: false,
+		verify: true,
+		checks: auditRefusalNodeSet,
+		paths:  []string{"{node22}"},
+	},
+	{
+		name:   "a node removed between the record and the verify step",
+		kind:   auditDriftRemove,
+		at:     "{node20alpine}",
+		record: false,
+		verify: true,
+		checks: append(slices.Clone(auditRefusalNodeSet), "node", "manifest", "digest"),
+		paths:  []string{"{node20alpine}/bin/node"},
+	},
+	{
+		name:   "the runner root moved between the record and the verify step",
+		kind:   auditDriftMovedRoot,
+		at:     "{movedR}",
+		record: false,
+		verify: true,
+		checks: append(slices.Clone(auditRefusalNodeSet), "root"),
+		paths:  []string{"{movedR}", "{R}"},
+	},
 }
 
-// linkedNodeFIFONode builds a bin/node that is a FIFO: the search's ! -type f alternative reads it like
-// the directory, and the case is skipped on a machine that makes no FIFO.
-func linkedNodeFIFONode(t *testing.T, _, externals string) string {
+// The words a refusal names the check it is about by (the design's S4): one of each list must appear in
+// the step's output. Each list holds the design's name of the check and the shorter name its message may
+// carry instead.
+var (
+	auditRefusalRoot         = []string{"runner root", "the runner's root", "root"}
+	auditRefusalRootOrLink   = []string{"runner root", "the runner's root", "root", "link"}
+	auditRefusalLink         = []string{"link"}
+	auditRefusalNode         = []string{"runner node", "the runner's node", "node"}
+	auditRefusalGlobalFolder = []string{"global folder"}
+	auditRefusalNodeSet      = []string{"node.paths", "node set", "node list", "node digests"}
+)
+
+// apply moves the tree out of the shape the record step recorded, as the case's kind and path say.
+func (d auditTreeDrift) apply(t *testing.T, tree *auditRunnerTree) {
 	t.Helper()
 
-	node := filepath.Join(externals, "node20", "bin", "node")
-	linkedNodeFIFO(t, node)
+	at := tree.expand(d.at)
 
-	return node
+	switch d.kind {
+	case auditDriftLink:
+		away := filepath.Join(t.TempDir(), filepath.Base(at))
+
+		if err := os.Rename(at, away); err != nil {
+			t.Fatalf("os.Rename(%q, %q) = %v, want the tree's own directory moved aside where its link points (issue #847)", at, away, err)
+		}
+
+		auditStepSymlink(t, at, away)
+	case auditDriftDanglingLink:
+		auditStepRemove(t, at)
+		auditStepSymlink(t, at, filepath.Join(filepath.Dir(at), "removed"))
+	case auditDriftDirectory:
+		auditStepRemove(t, at)
+		auditStepDir(t, at)
+	case auditDriftCreateDirectory:
+		auditStepDir(t, at)
+	case auditDriftFIFO:
+		auditStepRemove(t, at)
+		auditStepFIFO(t, at)
+	case auditDriftRemove:
+		auditStepRemove(t, at)
+	case auditDriftNode:
+		auditStepFile(t, at, auditStepNodeCanary+" added\n")
+	case auditDriftEmptyDirectory:
+		auditStepRemove(t, at)
+		auditStepDir(t, at)
+	case auditDriftSecondRoot:
+		auditStepFile(t, filepath.Join(at, "bin", "Runner.Worker"), "second runner worker\n")
+		auditStepFile(t, filepath.Join(at, "externals", "node24", "bin", "node"), auditStepNodeCanary+" second root\n")
+	case auditDriftMovedRoot:
+		if err := os.Rename(tree.runner, at); err != nil {
+			t.Fatalf("os.Rename(%q, %q) = %v, want the runner root moved, as a session that reshaped the image would leave it (issue #847)", tree.runner, at, err)
+		}
+	}
 }
 
-// linkedNodeSymlinkedLibBin builds externals/node20/lib/bin - a bin one level below the bin the search
-// names - as a symlink to a real one elsewhere: the -path tests are not anchored level by level, so the
-// search prints it although it moves no PREFIX, an over-match that fails closed (issue #847's review
-// finding N3).
-func linkedNodeSymlinkedLibBin(t *testing.T, _, externals string) string {
+// requireRefusal fails unless step failed, with an ::error title=Audit model:: line that names one of the
+// drift's checks, and the drift's path.
+func (tree *auditRunnerTree) requireRefusal(t *testing.T, step, out string, err error, drift auditTreeDrift) {
 	t.Helper()
 
-	real := filepath.Join(t.TempDir(), "bin")
-	linkedNodeFile(t, filepath.Join(real, "node"), "node")
-	libBin := filepath.Join(externals, "node20", "lib", "bin")
-	linkedNodeLink(t, libBin, real)
+	if err == nil {
+		t.Fatalf("%s succeeded over the tree with %s, want it to fail: the step refuses it and names the check and the path, so the run stops before the action's code runs (issue #847)", step, drift.name)
+	}
 
-	return libBin
+	refusal := "::error title=Audit model::"
+	if !strings.Contains(out, refusal) {
+		t.Fatalf("%s failed with %v, output %q, which holds no %q line: every refusal of either step is that line, so a failed run is read as a refused check rather than set -e's bare exit (issue #847)", step, err, out, refusal)
+	}
+
+	if !auditHoldsOneOf(out, drift.checks) {
+		t.Errorf("%s failed with %v, output %q, which names none of %v: the refusal names the check it is about (issue #847)", step, err, out, drift.checks)
+	}
+
+	paths := make([]string, 0, len(drift.paths))
+	for _, path := range drift.paths {
+		paths = append(paths, tree.expand(path))
+	}
+
+	if !auditHoldsOneOf(out, paths) {
+		t.Errorf("%s failed with %v, output %q, which names none of %v: the refusal names the path it found or missed (issue #847)", step, err, out, paths)
+	}
+
+	if !drift.refusalLine {
+		return
+	}
+
+	var refusalLines []string
+
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, refusal) {
+			refusalLines = append(refusalLines, line)
+		}
+	}
+
+	if !auditHoldsOneOf(strings.Join(refusalLines, "\n"), paths) {
+		t.Errorf("%s failed with the ::error lines %q, which name none of %v: the refusal line itself names the path, not a line of a command above it (issue #847)", step, refusalLines, paths)
+	}
 }
 
-// linkedNodeSymlinkedBin builds a bin directory that is a symlink to a real one elsewhere, which holds the
-// node itself.
-func linkedNodeSymlinkedBin(t *testing.T, _, externals string) string {
-	t.Helper()
+// auditHoldsOneOf reports whether text holds one of wants.
+func auditHoldsOneOf(text string, wants []string) bool {
+	for _, want := range wants {
+		if strings.Contains(text, want) {
+			return true
+		}
+	}
 
-	real := filepath.Join(t.TempDir(), "bin")
-	linkedNodeFile(t, filepath.Join(real, "node"), "node")
-	bin := filepath.Join(externals, "node20", "bin")
-	linkedNodeLink(t, bin, real)
-
-	return bin
+	return false
 }
 
-// linkedNodeSymlinkedLib builds a lib directory that is a symlink to a real one elsewhere, which holds the
-// npm CLI the released links point at.
-func linkedNodeSymlinkedLib(t *testing.T, _, externals string) string {
+// newAuditRunnerTree builds the tree the hosted runner installs, under directories of the test's own.
+func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 	t.Helper()
 
-	real := filepath.Join(t.TempDir(), "lib")
-	linkedNodeFile(t, filepath.Join(real, "node_modules", "npm", "bin", "npm-cli.js"), "npm")
-	lib := filepath.Join(externals, "node20", "lib")
-	linkedNodeLink(t, lib, real)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("filepath.EvalSymlinks(%q) = %v, want the test's own directory, so every manifest path is a readlink -f path of the tree (issue #847)", base, err)
+	}
 
-	return lib
+	tree := &auditRunnerTree{
+		root:    filepath.Join(base, "home", "runner"),
+		audit:   filepath.Join(base, "srv", "audit"),
+		scripts: filepath.Join(base, "scripts"),
+	}
+	tree.runner = filepath.Join(tree.root, "actions-runner", "cached", "2.338.2")
+	tree.temp = filepath.Join(tree.root, "work", "_temp")
+	tree.action = filepath.Join(tree.root, "work", "_actions", "actions", "upload-artifact", auditStepUploadAction)
+
+	for _, dir := range []string{tree.audit, tree.scripts, tree.temp} {
+		auditStepDir(t, dir)
+	}
+
+	auditStepFile(t, filepath.Join(tree.runner, "bin", "Runner.Worker"), "runner worker\n")
+	auditStepFile(t, filepath.Join(tree.runner, "bin", "Runner.Listener"), "runner listener\n")
+
+	// The decoy the root search prunes: a bin/Runner.Worker under work, one level shallower than the real
+	// one, which a search of /home/runner with no -path /home/runner/work -prune would find as a second root.
+	auditStepFile(t, filepath.Join(tree.root, "work", "x", "bin", "Runner.Worker"), "decoy runner worker\n")
+
+	// The nodes the release ships: bin/{npm,npx,corepack} are symlinks into lib/node_modules, the nested
+	// bin and lib directories there are real, and neither node has a lib/node.
+	for _, node := range []string{"node20", "node24"} {
+		dir := filepath.Join(tree.runner, "externals", node)
+
+		auditStepFile(t, filepath.Join(dir, "bin", "node"), auditStepNodeCanary+" "+node+"\n")
+		auditStepFile(t, filepath.Join(dir, "lib", "node_modules", "npm", "bin", "npm-cli.js"), "npm\n")
+		auditStepFile(t, filepath.Join(dir, "lib", "node_modules", "npm", "bin", "npx-cli.js"), "npx\n")
+		auditStepFile(t, filepath.Join(dir, "lib", "node_modules", "corepack", "dist", "corepack.js"), "corepack\n")
+
+		for link, target := range map[string]string{
+			"npm":      filepath.Join("..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+			"npx":      filepath.Join("..", "lib", "node_modules", "npm", "bin", "npx-cli.js"),
+			"corepack": filepath.Join("..", "lib", "node_modules", "corepack", "dist", "corepack.js"),
+		} {
+			auditStepSymlink(t, filepath.Join(dir, "bin", link), target)
+		}
+	}
+
+	// The two alpine nodes ship a bin/node alone, with no lib/ at all.
+	for _, node := range []string{"node20_alpine", "node24_alpine"} {
+		auditStepFile(t, filepath.Join(tree.runner, "externals", node, "bin", "node"), auditStepNodeCanary+" "+node+"\n")
+	}
+
+	auditStepFile(t, filepath.Join(tree.action, "action.yml"), auditStepActionCanary+"\n")
+	auditStepFile(t, filepath.Join(tree.action, "dist", "upload", "index.js"), auditStepActionCanary+"\n")
+
+	return tree
 }
 
-// linkedNodeSymlinkedLibNode builds $PREFIX/lib/node, node's third global folder, as a symlink to a
-// directory elsewhere.
-func linkedNodeSymlinkedLibNode(t *testing.T, _, externals string) string {
-	t.Helper()
+// nodes are the node binaries the record step must digest, in the order the runner's externals directory
+// holds them, by the readlink -f path the tree's own directories make them.
+func (tree *auditRunnerTree) nodes() []string {
+	var nodes []string
 
-	real := filepath.Join(t.TempDir(), "node")
-	linkedNodeDir(t, real)
-	libNode := filepath.Join(externals, "node20", "lib", "node")
-	linkedNodeLink(t, libNode, real)
+	for _, node := range []string{"node20", "node20_alpine", "node24", "node24_alpine"} {
+		nodes = append(nodes, filepath.Join(tree.runner, "externals", node, "bin", "node"))
+	}
 
-	return libNode
+	return nodes
 }
 
-// linkedNodeSymlinkedNode24 builds a second node, node24, as a symlink to a directory elsewhere: the image
-// ships two nodes, and either one decides the PREFIX its links run under.
-func linkedNodeSymlinkedNode24(t *testing.T, _, externals string) string {
-	t.Helper()
+// expand puts the tree's paths in place of the placeholders a drift's paths are written with.
+func (tree *auditRunnerTree) expand(path string) string {
+	paths := map[string]string{
+		"{root}":           tree.root,
+		"{R}":              tree.runner,
+		"{actions-runner}": filepath.Join(tree.root, "actions-runner"),
+		"{cached}":         filepath.Join(tree.root, "actions-runner", "cached"),
+		"{externals}":      filepath.Join(tree.runner, "externals"),
+		"{node24}":         filepath.Join(tree.runner, "externals", "node24"),
+		"{node20alpine}":   filepath.Join(tree.runner, "externals", "node20_alpine"),
+		"{node22}":         filepath.Join(tree.runner, "externals", "node22"),
+		"{action}":         tree.action,
+		"{second}":         filepath.Join(tree.root, "actions-runner", "second", "2.338.2"),
+		"{movedR}":         filepath.Join(tree.root, "actions-runner", "cached", "2.338.3"),
+	}
 
-	real := filepath.Join(t.TempDir(), "node24")
-	linkedNodeFile(t, filepath.Join(real, "bin", "node"), "node")
-	node24 := filepath.Join(externals, "node24")
-	linkedNodeLink(t, node24, real)
+	out := path
 
-	return node24
+	for placeholder, replacement := range paths {
+		out = strings.ReplaceAll(out, placeholder, replacement)
+	}
+
+	return out
 }
 
-// linkedNodeSymlinkedExternals builds the externals directory itself as a symlink to a directory elsewhere:
-// the whole tree, node and its global folders included, then lies outside the searched path.
-func linkedNodeSymlinkedExternals(t *testing.T, _, externals string) string {
+// stepCode returns the shell the step name runs, read from the workflow the test ships against.
+func (tree *auditRunnerTree) stepCode(t *testing.T, name string) []string {
 	t.Helper()
 
-	real := filepath.Join(t.TempDir(), "externals")
-	linkedNodeFile(t, filepath.Join(real, "node20", "bin", "node"), "node")
-	linkedNodeLink(t, externals, real)
+	src, err := os.ReadFile(filepath.FromSlash(auditStepWorkflow))
+	if err != nil {
+		t.Fatalf("read %s: %v; the workflow is the steps' text this test runs (issue #847)", auditStepWorkflow, err)
+	}
 
-	return externals
+	return auditWorkflowStepCode(t, string(src), name)
 }
 
-// linkedNodeFile writes a regular file at path, with the directories above it.
-func linkedNodeFile(t *testing.T, path, content string) {
+// digests returns the manifest the record step installed, as the path each line names and its digest.
+func (tree *auditRunnerTree) digests(t *testing.T) map[string]string {
 	t.Helper()
 
-	linkedNodeDir(t, filepath.Dir(path))
+	data, err := os.ReadFile(filepath.Join(tree.audit, "actions.sha256"))
+	if err != nil {
+		t.Fatalf("read the record step's manifest: %v, want /srv/audit/actions.sha256, which the step installs root-owned with mode 0444 (issue #847)", err)
+	}
+
+	digests := make(map[string]string)
+
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+
+		digest, path, ok := strings.Cut(line, "  ")
+		if !ok || len(digest) != sha256.Size*2 {
+			t.Fatalf("the manifest holds the line %q, want sha256sum's <64 hex>  <path>", line)
+		}
+
+		digests[path] = digest
+	}
+
+	return digests
+}
+
+// requireNodePaths fails unless /srv/audit/node.paths holds the runner root R on its first line and every
+// node's path after it, root-owned with mode 0444: the file the verify step re-locates and compares the
+// root and the node set with (issue #847).
+func (tree *auditRunnerTree) requireNodePaths(t *testing.T, nodes []string) {
+	t.Helper()
+
+	path := filepath.Join(tree.audit, "node.paths")
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the record step's node.paths: %v, want /srv/audit/node.paths, the root and the node set the verify step re-locates and compares (issue #847)", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat the record step's node.paths: %v", err)
+	}
+
+	if got, want := info.Mode().Perm(), os.FileMode(0o444); got != want {
+		t.Errorf("node.paths has the mode %04o, want %04o: the record step installs it root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it (issue #847)", got, want)
+	}
+
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) == 0 || lines[0] != tree.runner {
+		t.Fatalf("node.paths' first line is %q, want the runner root %q: the verify step re-locates the root and requires it to equal this line (issue #847)", lines, tree.runner)
+	}
+
+	got := slices.Clone(lines[1:])
+	slices.Sort(got)
+
+	want := slices.Clone(nodes)
+	slices.Sort(want)
+
+	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("node.paths' node lines differ from the nodes the runner installs (-want +got):\n%s\nthe file holds R on its first line, then each node's readlink -f path, so the verify step compares the node set exactly (issue #847)", diff)
+	}
+}
+
+// run writes the step's script and runs it with bash, the two roots rewritten to the tree's directories,
+// and returns its combined output: the test fails when the output holds a fixture file's bytes or the
+// step's canary environment value, which no step's output may print (issue #847).
+func (tree *auditRunnerTree) run(t *testing.T, code []string) (string, error) {
+	t.Helper()
+
+	script := tree.rewrite(t, strings.Join(code, "\n")+"\n")
+
+	file, err := os.CreateTemp(tree.scripts, "step-*.sh")
+	if err != nil {
+		t.Fatalf("os.CreateTemp(%q) = %v, want a file the step's script is written to", tree.scripts, err)
+	}
+
+	if _, err := file.WriteString(script); err != nil {
+		t.Fatalf("write the step's script: %v", err)
+	}
+
+	if err := file.Close(); err != nil {
+		t.Fatalf("close the step's script: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), auditStepLimit)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "/usr/bin/bash", file.Name())
+	cmd.Env = []string{
+		"PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=" + tree.root,
+		"RUNNER_TEMP=" + tree.temp,
+		"LC_ALL=C",
+		auditStepEnvCanaryName + "=" + auditStepEnvCanaryValue,
+	}
+
+	out, runErr := cmd.CombinedOutput()
+	text := string(out)
+
+	if strings.Contains(text, auditStepNodeCanary) || strings.Contains(text, auditStepActionCanary) {
+		t.Errorf("the step's output %q holds a fixture file's bytes: a refusal names paths alone, never a file's content (issue #847)", text)
+	}
+
+	if strings.Contains(text, auditStepEnvCanaryValue) {
+		t.Errorf("the step's output %q holds the value of %s: a refusal names no environment value (issue #847)", text, auditStepEnvCanaryName)
+	}
+
+	return text, runErr
+}
+
+// rewrite puts the tree's directories in place of /home/runner and /srv/audit, and drops the root
+// ownership the steps install their manifests with, which a test that runs as the runner's user cannot
+// set. A step that runs sudo for anything else fails the test: it would wait on a prompt no one answers.
+func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
+	t.Helper()
+
+	for _, replacement := range []struct{ old, val string }{
+		{old: "/home/runner", val: tree.root},
+		{old: "/srv/audit", val: tree.audit},
+		{old: "sudo install -o root -g root -m 0444 ", val: "install -m 0444 "},
+		{old: "sudo install -o root -g root -m 444 ", val: "install -m 444 "},
+	} {
+		script = strings.ReplaceAll(script, replacement.old, replacement.val)
+	}
+
+	if strings.Contains(script, "sudo") {
+		t.Fatalf("the step's script %q runs sudo, which this test cannot: the record and verify steps install their manifests with sudo install and nothing else, so the rewrite above covers every sudo of the two steps; a new sudo command is one this test has to read (issue #847)", script)
+	}
+
+	return script
+}
+
+// auditWorkflowStepCode returns the shell lines of the step name in document, the YAML's indentation
+// aside: the step's run: | block, which is what the record and verify steps run (issue #847).
+func auditWorkflowStepCode(t *testing.T, document, name string) []string {
+	t.Helper()
+
+	lines := strings.Split(document, "\n")
+
+	head := "      - name: " + name
+
+	start := slices.Index(lines, head)
+	if start < 0 {
+		t.Fatalf("%s holds no step whose line is %q, want the step this test runs (issue #847)", auditStepWorkflow, head)
+	}
+
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "      - ") {
+			end = i
+
+			break
+		}
+	}
+
+	runAt := -1
+
+	for i := start + 1; i < end; i++ {
+		if strings.TrimSpace(lines[i]) == "run: |" {
+			runAt = i
+
+			break
+		}
+	}
+
+	if runAt < 0 {
+		t.Fatalf("%s's step %q runs no run: | block, want the shell the step runs (issue #847)", auditStepWorkflow, name)
+	}
+
+	keyIndent := len(lines[runAt]) - len(strings.TrimLeft(lines[runAt], " "))
+
+	var (
+		code []string
+		base = -1
+	)
+
+	for _, line := range lines[runAt+1 : end] {
+		if strings.TrimSpace(line) == "" {
+			code = append(code, "")
+
+			continue
+		}
+
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if indent <= keyIndent {
+			break
+		}
+
+		if base < 0 {
+			base = indent
+		}
+
+		if indent < base {
+			break
+		}
+
+		code = append(code, line[base:])
+	}
+
+	for len(code) > 0 && strings.TrimSpace(code[len(code)-1]) == "" {
+		code = code[:len(code)-1]
+	}
+
+	if !slices.Contains(code, "set -euo pipefail") {
+		t.Fatalf("%s's step %q reads as the lines %q, want a shell script that turns the shell's options on: the reader of the YAML's run: | block has to follow the step's indentation (issue #847)", auditStepWorkflow, name, code)
+	}
+
+	return code
+}
+
+// auditFileDigest returns the sha256 of path's bytes, the digest sha256sum prints.
+func auditFileDigest(t *testing.T, path string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %q: %v, want the file the manifest digests", path, err)
+	}
+
+	sum := sha256.Sum256(data)
+
+	return hex.EncodeToString(sum[:])
+}
+
+// auditStepFile writes a regular file at path, with the directories above it.
+func auditStepFile(t *testing.T, path, content string) {
+	t.Helper()
+
+	auditStepDir(t, filepath.Dir(path))
 
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("os.WriteFile(%q) = %v, want a regular file the tree holds", path, err)
 	}
 }
 
-// linkedNodeDir makes path a directory, with the directories above it.
-func linkedNodeDir(t *testing.T, path string) {
+// auditStepDir makes path a directory, with the directories above it.
+func auditStepDir(t *testing.T, path string) {
 	t.Helper()
 
 	if err := os.MkdirAll(path, 0o750); err != nil {
@@ -270,120 +874,61 @@ func linkedNodeDir(t *testing.T, path string) {
 	}
 }
 
-// linkedNodeFIFO makes path a FIFO, skipping the case on a machine that has no mkfifo and failing when it
-// runs and makes none: find reads a FIFO as a node that is no regular file, like a directory, and the
-// temporary tree takes it away with the rest.
-func linkedNodeFIFO(t *testing.T, path string) {
+// auditStepSymlink makes path a symbolic link to target, with the directories above it.
+func auditStepSymlink(t *testing.T, path, target string) {
 	t.Helper()
 
-	linkedNodeDir(t, filepath.Dir(path))
-
-	mkfifo, err := exec.LookPath("mkfifo")
-	if err != nil {
-		t.Skipf("no mkfifo on this machine, so the tree holds no FIFO (issue #847's audit finding N1): %v", err)
-	}
-
-	if out, err := exec.CommandContext(t.Context(), mkfifo, path).CombinedOutput(); err != nil {
-		t.Fatalf("%s %q = %v, %q, want a FIFO the tree holds (issue #847's audit finding N1)", mkfifo, path, err, out)
-	}
-}
-
-// linkedNodeLink makes path a symbolic link to target, with the directories above it.
-func linkedNodeLink(t *testing.T, path, target string) {
-	t.Helper()
-
-	linkedNodeDir(t, filepath.Dir(path))
+	auditStepDir(t, filepath.Dir(path))
 
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatalf("os.Symlink(%q, %q) = %v, want a link the tree holds", target, path, err)
 	}
 }
 
-// linkedNodeSearchWords returns the search the record and verify steps run as the words of its command: the
-// pin's linkednode="$(...)" assignment stripped, the command's quoting read, and its /home/runner root left
-// in place, for the test that puts a temporary tree in the root's place.
-func linkedNodeSearchWords(t *testing.T) []string {
+// auditStepRemove removes path and everything below it, failing when it is not there.
+func auditStepRemove(t *testing.T, path string) {
 	t.Helper()
 
-	pinned := check.LinkedNodeSearch()
-
-	const open, close = `"$(`, `)"`
-
-	start := strings.Index(pinned, open)
-	if start < 0 {
-		t.Fatalf("the pinned search %q holds no %s, want the command its assignment runs (issue #847's audit finding H1)", pinned, open)
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("os.Lstat(%q) = %v, want the path the case removes", path, err)
 	}
 
-	rest := pinned[start+len(open):]
-
-	end := strings.LastIndex(rest, close)
-	if end < 0 {
-		t.Fatalf("the pinned search %q holds no %s, want the command its assignment runs (issue #847's audit finding H1)", pinned, close)
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatalf("os.RemoveAll(%q) = %v, want the path removed", path, err)
 	}
-
-	words := shellWords(t, rest[:end])
-	if len(words) == 0 || words[0] != "find" {
-		t.Fatalf("the pinned search's command %q reads as the words %q, want a command that starts with find: the test runs the search itself (issue #847's audit finding H1)", rest[:end], words)
-	}
-
-	return words
 }
 
-// shellWords splits a shell command into the words the shell reads: blanks split words, single quotes keep
-// every character after them literal, and a backslash escapes the character after it, which is the quoting
-// the pinned search holds - its patterns in single quotes and its group's parentheses escaped. A character
-// the splitter does not read fails the test rather than reaching find in a word of its own, so a change to
-// the pin's quoting has to be read here too.
-func shellWords(t *testing.T, command string) []string {
+// auditStepFIFO makes path a FIFO, skipping the case on a machine that makes none.
+func auditStepFIFO(t *testing.T, path string) {
 	t.Helper()
 
-	if bad := strings.IndexAny(command, "\"$`\n"); bad >= 0 {
-		t.Fatalf("the command %q holds %q at %d, which this splitter does not read, want only blanks, single quotes and backslashes: read the pin's new quoting here too (issue #847's audit finding H1)", command, command[bad], bad)
+	auditStepDir(t, filepath.Dir(path))
+
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skipf("no mkfifo on this machine, so the tree holds no FIFO (issue #847): %v", err)
 	}
 
-	var (
-		words  []string
-		word   strings.Builder
-		inWord bool
-	)
+	if out, err := exec.CommandContext(t.Context(), mkfifo, path).CombinedOutput(); err != nil {
+		t.Fatalf("%s %q = %v, %q, want a FIFO the tree holds (issue #847)", mkfifo, path, err, out)
+	}
+}
 
-	flush := func() {
-		if inWord {
-			words = append(words, word.String())
-			word.Reset()
-			inWord = false
-		}
+// TestRunbookDropsTheRunnerOfTheSameImageSentence pins the docs half of issue #847's fix: the runbook's
+// step 10 told the maintainer to run the linked-node search on a runner of the same image to find the path,
+// which is what a search that finds nothing on the hosted image invited; the search is anchored on the
+// runner root now, so the sentence goes with the old search.
+func TestRunbookDropsTheRunnerOfTheSameImageSentence(t *testing.T) {
+	t.Parallel()
+
+	const runbook = "../../../../docs/dev-environment.md"
+
+	doc, err := os.ReadFile(filepath.FromSlash(runbook))
+	if err != nil {
+		t.Fatalf("read %s: %v, want the runbook step 10 the refusal names (issue #847)", runbook, err)
 	}
 
-	for i := 0; i < len(command); i++ {
-		switch c := command[i]; c {
-		case ' ', '\t':
-			flush()
-		case '\'':
-			inWord = true
-
-			end := strings.IndexByte(command[i+1:], '\'')
-			if end < 0 {
-				t.Fatalf("the command %q has an unterminated single quote at %d, want a command a shell reads (issue #847's audit finding H1)", command, i)
-			}
-
-			word.WriteString(command[i+1 : i+1+end])
-			i += end + 1
-		case '\\':
-			if i+1 >= len(command) {
-				t.Fatalf("the command %q ends on a backslash, want a command a shell reads (issue #847's audit finding H1)", command)
-			}
-
-			inWord = true
-			word.WriteByte(command[i+1])
-			i++
-		default:
-			inWord = true
-			word.WriteByte(c)
-		}
+	if strings.Contains(string(doc), "on a runner of the same image to find the path") {
+		t.Errorf("%s still holds \"search below on a runner of the same image to find the path\": the search is anchored on the runner root the tree names, so the runbook sends the maintainer to no runner of the same image any more (issue #847)", runbook)
 	}
-
-	flush()
-
-	return words
 }
