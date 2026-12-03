@@ -1209,7 +1209,7 @@ jobs:
     name: Model
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 198
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
@@ -1392,22 +1392,43 @@ jobs:
       # session changed or added to fails the run before the action's code runs.
       # A node_modules directory on the action's path, or in the runner's global
       # folders, is refused here and there: node loads code out of one, and no
-      # digest of the action's own tree covers it (issue #813, item 10).
+      # digest of the action's own tree covers it. Node's third global folder,
+      # $PREFIX/lib/node, is refused the same way, under either layout the runner
+      # image's node is installed in (issue #813, item 10, issue #836). Its search
+      # is a command of its own, whose result the refusal's last clause reads: a
+      # glob in the condition left [ with too many words as soon as the runner
+      # image carried two nodes, a status the condition reads as false, so the
+      # step passed (issue #836). A search that cannot read a directory ends the
+      # step with its own line (the ERR trap, set only around the searches,
+      # writing to the step's own output on fd 3, since the digests' group sends
+      # fd 1 to the manifest), never set -e's bare exit; the short timeout keeps a
+      # stalled search from eating the session's budget.
       - name: Record the upload action's digests
-        timeout-minutes: 5
+        timeout-minutes: 3
         run: |
           set -euo pipefail
+          exec 3>&1
+          unreadable() {
+            echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10" >&3
+          }
           manifest="${RUNNER_TEMP}/actions.sha256"
+          trap unreadable ERR
           {
             find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum
             find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum
           } > "${manifest}"
+          trap - ERR
           sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
           rm -f "${manifest}"
+          trap unreadable ERR
           find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"
+          trap - ERR
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
           rm -f "${RUNNER_TEMP}/actions.list"
-          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+          trap unreadable ERR
+          libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"
+          trap - ERR
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi
@@ -1480,7 +1501,9 @@ jobs:
       # and the tree's every entry are the ones the step before the session
       # recorded: a mismatch in any of them names runbook step 10 and fails the
       # step (issue #813, item 10). The root-only PATH keeps the checks on
-      # /usr/bin's sha256sum and cmp.
+      # /usr/bin's sha256sum and cmp, and the tree is listed and compared through
+      # one pipe, so the step writes no file of its own under $RUNNER_TEMP, which
+      # the model session could have written (issue #836).
       - name: Verify the upload action's digests
         timeout-minutes: 5
         env:
@@ -1491,13 +1514,12 @@ jobs:
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list.verify"
-          if ! /usr/bin/cmp -s "${RUNNER_TEMP}/actions.list.verify" /srv/audit/actions.list; then
+          if ! find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          rm -f "${RUNNER_TEMP}/actions.list.verify"
-          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
+          libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)" || { echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"; exit 1; }
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi
