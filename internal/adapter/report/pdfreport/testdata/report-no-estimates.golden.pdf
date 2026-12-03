@@ -3,7 +3,7 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [7 0 R 9 0 R 11 0 R 13 0 R 15 0 R] /Count 5 >>
+<< /Type /Pages /Kids [7 0 R 9 0 R 11 0 R] /Count 3 >>
 endobj
 3 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
@@ -21,7 +21,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R >>
 endobj
 8 0 obj
-<< /Length 11069 >>
+<< /Length 10910 >>
 stream
 q
 0.043 0.165 0.400 rg
@@ -238,7 +238,7 @@ f
 50 410 4 45 re
 f
 0.992 0.941 0.835 rg
-50 343 495 57 re
+50 319 495 81 re
 f
 0.659 0.392 0.000 rg
 62.000 378.000 m
@@ -251,192 +251,192 @@ f
 67 379 2 2 re
 f
 0.659 0.392 0.000 rg
-50 343 4 57 re
+50 319 4 81 re
 f
-50 333 495 0 re
+50 309 495 0 re
 S
 0.965 0.969 0.976 rg
-50 236 495 66 re
+50 200 495 78 re
 f
 0.890 0.957 0.918 rg
-78 267 38 9 re
+78 243 38 9 re
 f
 0.059 0.420 0.227 RG
 1.000 w
-80.700 271.400 m
-82.400 269.600 l
-85.300 273.400 l
+80.700 247.400 m
+82.400 245.600 l
+85.300 249.400 l
 S
 0.992 0.941 0.835 rg
-120 267 40 9 re
+120 243 40 9 re
 f
 0.529 0.275 0.000 rg
-125.000 274.100 m
-124.005 273.902 l
-123.162 273.338 l
-122.598 272.495 l
-122.400 271.500 l
-122.598 270.505 l
-123.162 269.662 l
-124.005 269.098 l
-125.000 268.900 l
+125.000 250.100 m
+124.005 249.902 l
+123.162 249.338 l
+122.598 248.495 l
+122.400 247.500 l
+122.598 246.505 l
+123.162 245.662 l
+124.005 245.098 l
+125.000 244.900 l
 h
 f
 0.529 0.275 0.000 RG
 0.800 w
-127.600 271.500 m
-127.402 272.495 l
-126.838 273.338 l
-125.995 273.902 l
-125.000 274.100 l
-124.005 273.902 l
-123.162 273.338 l
-122.598 272.495 l
-122.400 271.500 l
-122.598 270.505 l
-123.162 269.662 l
-124.005 269.098 l
-125.000 268.900 l
-125.995 269.098 l
-126.838 269.662 l
-127.402 270.505 l
+127.600 247.500 m
+127.402 248.495 l
+126.838 249.338 l
+125.995 249.902 l
+125.000 250.100 l
+124.005 249.902 l
+123.162 249.338 l
+122.598 248.495 l
+122.400 247.500 l
+122.598 246.505 l
+123.162 245.662 l
+124.005 245.098 l
+125.000 244.900 l
+125.995 245.098 l
+126.838 245.662 l
+127.402 246.505 l
 h
 S
 0.992 0.894 0.882 rg
-164 267 36 9 re
+164 243 36 9 re
 f
 0.639 0.125 0.102 RG
 1.000 w
-167.000 269.500 m
-171.000 273.500 l
-167.000 273.500 m
-171.000 269.500 l
+167.000 245.500 m
+171.000 249.500 l
+167.000 249.500 m
+171.000 245.500 l
 S
 0.867 0.886 0.918 RG
 0.500 w
-50 236 495 66 re
+50 200 495 78 re
 S
 0.965 0.969 0.976 rg
-50 174 495 54 re
+50 138 495 54 re
 f
 0.890 0.957 0.918 rg
-78 193 38 9 re
+78 157 38 9 re
 f
 0.059 0.420 0.227 RG
 1.000 w
-80.700 197.400 m
-82.400 195.600 l
-85.300 199.400 l
+80.700 161.400 m
+82.400 159.600 l
+85.300 163.400 l
 S
 0.992 0.941 0.835 rg
-120 193 40 9 re
+120 157 40 9 re
 f
 0.529 0.275 0.000 rg
-125.000 200.100 m
-124.005 199.902 l
-123.162 199.338 l
-122.598 198.495 l
-122.400 197.500 l
-122.598 196.505 l
-123.162 195.662 l
-124.005 195.098 l
-125.000 194.900 l
+125.000 164.100 m
+124.005 163.902 l
+123.162 163.338 l
+122.598 162.495 l
+122.400 161.500 l
+122.598 160.505 l
+123.162 159.662 l
+124.005 159.098 l
+125.000 158.900 l
 h
 f
 0.529 0.275 0.000 RG
 0.800 w
-127.600 197.500 m
-127.402 198.495 l
-126.838 199.338 l
-125.995 199.902 l
-125.000 200.100 l
-124.005 199.902 l
-123.162 199.338 l
-122.598 198.495 l
-122.400 197.500 l
-122.598 196.505 l
-123.162 195.662 l
-124.005 195.098 l
-125.000 194.900 l
-125.995 195.098 l
-126.838 195.662 l
-127.402 196.505 l
+127.600 161.500 m
+127.402 162.495 l
+126.838 163.338 l
+125.995 163.902 l
+125.000 164.100 l
+124.005 163.902 l
+123.162 163.338 l
+122.598 162.495 l
+122.400 161.500 l
+122.598 160.505 l
+123.162 159.662 l
+124.005 159.098 l
+125.000 158.900 l
+125.995 159.098 l
+126.838 159.662 l
+127.402 160.505 l
 h
 S
 0.992 0.894 0.882 rg
-164 193 36 9 re
+164 157 36 9 re
 f
 0.639 0.125 0.102 RG
 1.000 w
-167.000 195.500 m
-171.000 199.500 l
-167.000 199.500 m
-171.000 195.500 l
+167.000 159.500 m
+171.000 163.500 l
+167.000 163.500 m
+171.000 159.500 l
 S
 0.867 0.886 0.918 RG
 0.500 w
-50 174 495 54 re
+50 138 495 54 re
 S
 0.965 0.969 0.976 rg
-50 112 495 54 re
+50 76 495 54 re
 f
 0.890 0.957 0.918 rg
-78 131 38 9 re
+78 95 38 9 re
 f
 0.059 0.420 0.227 RG
 1.000 w
-80.700 135.400 m
-82.400 133.600 l
-85.300 137.400 l
+80.700 99.400 m
+82.400 97.600 l
+85.300 101.400 l
 S
 0.992 0.941 0.835 rg
-120 131 40 9 re
+120 95 40 9 re
 f
 0.529 0.275 0.000 rg
-125.000 138.100 m
-124.005 137.902 l
-123.162 137.338 l
-122.598 136.495 l
-122.400 135.500 l
-122.598 134.505 l
-123.162 133.662 l
-124.005 133.098 l
-125.000 132.900 l
+125.000 102.100 m
+124.005 101.902 l
+123.162 101.338 l
+122.598 100.495 l
+122.400 99.500 l
+122.598 98.505 l
+123.162 97.662 l
+124.005 97.098 l
+125.000 96.900 l
 h
 f
 0.529 0.275 0.000 RG
 0.800 w
-127.600 135.500 m
-127.402 136.495 l
-126.838 137.338 l
-125.995 137.902 l
-125.000 138.100 l
-124.005 137.902 l
-123.162 137.338 l
-122.598 136.495 l
-122.400 135.500 l
-122.598 134.505 l
-123.162 133.662 l
-124.005 133.098 l
-125.000 132.900 l
-125.995 133.098 l
-126.838 133.662 l
-127.402 134.505 l
+127.600 99.500 m
+127.402 100.495 l
+126.838 101.338 l
+125.995 101.902 l
+125.000 102.100 l
+124.005 101.902 l
+123.162 101.338 l
+122.598 100.495 l
+122.400 99.500 l
+122.598 98.505 l
+123.162 97.662 l
+124.005 97.098 l
+125.000 96.900 l
+125.995 97.098 l
+126.838 97.662 l
+127.402 98.505 l
 h
 S
 0.992 0.894 0.882 rg
-164 131 36 9 re
+164 95 36 9 re
 f
 0.639 0.125 0.102 RG
 1.000 w
-167.000 133.500 m
-171.000 137.500 l
-167.000 137.500 m
-171.000 133.500 l
+167.000 97.500 m
+171.000 101.500 l
+167.000 101.500 m
+171.000 97.500 l
 S
 0.867 0.886 0.918 RG
 0.500 w
-50 112 495 54 re
+50 76 495 54 re
 S
 50 805 495 0 re
 S
@@ -640,115 +640,109 @@ BT
 0.078 0.129 0.239 rg
 /F1 9 Tf
 1 0 0 1 62 364 Tm
+(no offering:) Tj
+1 0 0 1 72 352 Tm
 (\225) Tj
 /F3 9 Tf
-1 0 0 1 72 364 Tm
+1 0 0 1 82 352 Tm
 (queue-jobs) Tj
 /F1 9 Tf
-1 0 0 1 126 364 Tm
-(: no offering in the ) Tj
+1 0 0 1 136 352 Tm
+(: ) Tj
 /F3 9 Tf
-1 0 0 1 201 364 Tm
-(Example Cloud) Tj
-/F1 9 Tf
-1 0 0 1 272 364 Tm
-( catalog for ) Tj
-/F3 9 Tf
-1 0 0 1 320 364 Tm
+1 0 0 1 142 352 Tm
 (messaging.queue) Tj
 /F1 9 Tf
-1 0 0 1 62 352 Tm
+1 0 0 1 62 340 Tm
+(affected by a blocker on ) Tj
+/F3 9 Tf
+1 0 0 1 161 340 Tm
+(queue-jobs) Tj
+/F1 9 Tf
+1 0 0 1 215 340 Tm
+(:) Tj
+1 0 0 1 72 328 Tm
 (\225) Tj
 /F3 9 Tf
-1 0 0 1 72 352 Tm
+1 0 0 1 82 328 Tm
 (worker-jobs) Tj
-/F1 9 Tf
-1 0 0 1 132 352 Tm
-(: affected by a blocker on ) Tj
-/F3 9 Tf
-1 0 0 1 236 352 Tm
-(queue-jobs) Tj
 0.043 0.239 0.569 rg
 /F2 13 Tf
-1 0 0 1 50 316 Tm
+1 0 0 1 50 292 Tm
 (Workloads) Tj
 0.078 0.129 0.239 rg
 /F3 11 Tf
-1 0 0 1 58 283 Tm
+1 0 0 1 58 259 Tm
 (orders) Tj
 /F1 9 Tf
-1 0 0 1 58 269 Tm
+1 0 0 1 58 245 Tm
 (Fit: ) Tj
 0.059 0.420 0.227 rg
 /F2 7 Tf
-1 0 0 1 88 269 Tm
+1 0 0 1 88 245 Tm
 (3 Direct) Tj
 0.529 0.275 0.000 rg
-1 0 0 1 130 269 Tm
+1 0 0 1 130 245 Tm
 (0 Partial) Tj
 0.639 0.125 0.102 rg
-1 0 0 1 174 269 Tm
+1 0 0 1 174 245 Tm
 (1 None) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 58 257 Tm
+1 0 0 1 58 233 Tm
 (Blockers:) Tj
-1 0 0 1 68 245 Tm
+1 0 0 1 68 221 Tm
+(no offering:) Tj
+1 0 0 1 78 209 Tm
 (\225) Tj
 /F3 9 Tf
-1 0 0 1 78 245 Tm
+1 0 0 1 88 209 Tm
 (queue-jobs) Tj
 /F1 9 Tf
-1 0 0 1 132 245 Tm
-(: no offering in the ) Tj
+1 0 0 1 142 209 Tm
+(: ) Tj
 /F3 9 Tf
-1 0 0 1 207 245 Tm
-(Example Cloud) Tj
-/F1 9 Tf
-1 0 0 1 278 245 Tm
-( catalog for ) Tj
-/F3 9 Tf
-1 0 0 1 326 245 Tm
+1 0 0 1 148 209 Tm
 (messaging.queue) Tj
 /F3 11 Tf
-1 0 0 1 58 209 Tm
+1 0 0 1 58 173 Tm
 (shop) Tj
 /F1 9 Tf
-1 0 0 1 58 195 Tm
+1 0 0 1 58 159 Tm
 (Fit: ) Tj
 0.059 0.420 0.227 rg
 /F2 7 Tf
-1 0 0 1 88 195 Tm
+1 0 0 1 88 159 Tm
 (3 Direct) Tj
 0.529 0.275 0.000 rg
-1 0 0 1 130 195 Tm
+1 0 0 1 130 159 Tm
 (0 Partial) Tj
 0.639 0.125 0.102 rg
-1 0 0 1 174 195 Tm
+1 0 0 1 174 159 Tm
 (0 None) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 58 183 Tm
+1 0 0 1 58 147 Tm
 (Blockers: none) Tj
 /F2 11 Tf
-1 0 0 1 58 147 Tm
+1 0 0 1 58 111 Tm
 (No workload) Tj
 /F1 9 Tf
-1 0 0 1 58 133 Tm
+1 0 0 1 58 97 Tm
 (Fit: ) Tj
 0.059 0.420 0.227 rg
 /F2 7 Tf
-1 0 0 1 88 133 Tm
+1 0 0 1 88 97 Tm
 (1 Direct) Tj
 0.529 0.275 0.000 rg
-1 0 0 1 130 133 Tm
+1 0 0 1 130 97 Tm
 (0 Partial) Tj
 0.639 0.125 0.102 rg
-1 0 0 1 174 133 Tm
+1 0 0 1 174 97 Tm
 (0 None) Tj
 0.078 0.129 0.239 rg
 /F1 9 Tf
-1 0 0 1 58 121 Tm
+1 0 0 1 58 85 Tm
 (Blockers: none) Tj
 0.290 0.333 0.408 rg
 /F1 8 Tf
@@ -761,7 +755,7 @@ BT
 (shift2eu 0.15.0 \(commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z\)) Tj
 /F1 8 Tf
 1 0 0 1 50 30 Tm
-(Page 1 of 5) Tj
+(Page 1 of 3) Tj
 ET
 endstream
 endobj
@@ -769,7 +763,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 10 0 R >>
 endobj
 10 0 obj
-<< /Length 5758 >>
+<< /Length 2113 >>
 stream
 q
 0.867 0.886 0.918 RG
@@ -777,85 +771,16 @@ q
 50 788 495 0 re
 S
 0.933 0.945 0.965 rg
-50 740 495 17 re
+50 728 495 17 re
 f
-50 653 495 13 re
+0.043 0.165 0.400 rg
+50 68 495 111 re
 f
-50 653 495 0 re
-S
-0.890 0.957 0.918 rg
-253 643 32 9 re
+1.000 0.800 0.000 rg
+50 176 495 3 re
 f
-0.059 0.420 0.227 RG
-1.000 w
-255.700 647.400 m
-257.400 645.600 l
-260.300 649.400 l
-S
-0.867 0.886 0.918 RG
-0.500 w
-50 640 495 0 re
-S
-0.933 0.945 0.965 rg
-50 579 495 17 re
+64 82 93 18 re
 f
-50 492 495 13 re
-f
-50 492 495 0 re
-S
-0.890 0.957 0.918 rg
-253 482 32 9 re
-f
-0.059 0.420 0.227 RG
-1.000 w
-255.700 486.400 m
-257.400 484.600 l
-260.300 488.400 l
-S
-0.867 0.886 0.918 RG
-0.500 w
-50 479 495 0 re
-S
-0.933 0.945 0.965 rg
-50 418 495 17 re
-f
-50 331 495 13 re
-f
-50 331 495 0 re
-S
-0.890 0.957 0.918 rg
-253 321 32 9 re
-f
-0.059 0.420 0.227 RG
-1.000 w
-255.700 325.400 m
-257.400 323.600 l
-260.300 327.400 l
-S
-0.867 0.886 0.918 RG
-0.500 w
-50 318 495 0 re
-S
-0.933 0.945 0.965 rg
-50 257 495 17 re
-f
-50 170 495 13 re
-f
-50 170 495 0 re
-S
-0.890 0.957 0.918 rg
-253 160 32 9 re
-f
-0.059 0.420 0.227 RG
-1.000 w
-255.700 164.400 m
-257.400 162.600 l
-260.300 166.400 l
-S
-0.867 0.886 0.918 RG
-0.500 w
-50 157 495 0 re
-S
 50 805 495 0 re
 S
 50 51 495 0 re
@@ -867,687 +792,85 @@ BT
 1 0 0 1 50 771 Tm
 (Resource details) Tj
 0.078 0.129 0.239 rg
-/F3 11 Tf
-1 0 0 1 54 746 Tm
-(bucket-storage) Tj
 /F1 9 Tf
-1 0 0 1 50 729 Tm
-(Raw type: ) Tj
-/F3 9 Tf
-1 0 0 1 93 729 Tm
-(AWS::S3::Bucket) Tj
+1 0 0 1 50 756 Tm
+(7 direct resources are not listed: they move as they are) Tj
+/F3 11 Tf
+1 0 0 1 54 734 Tm
+(queue-jobs) Tj
 /F1 9 Tf
 1 0 0 1 50 717 Tm
-(Category: ) Tj
-/F3 9 Tf
-1 0 0 1 92 717 Tm
-(storage.object) Tj
-/F1 9 Tf
-1 0 0 1 50 705 Tm
-(Region: ) Tj
-/F3 9 Tf
-1 0 0 1 84 705 Tm
-(eu-west-1) Tj
-/F1 9 Tf
-1 0 0 1 50 693 Tm
-(Workload: ) Tj
-/F3 9 Tf
-1 0 0 1 94 693 Tm
-(shop) Tj
-/F1 9 Tf
-1 0 0 1 50 681 Tm
-(Fit: direct) Tj
-1 0 0 1 50 669 Tm
-(Best offering: ) Tj
-/F3 9 Tf
-1 0 0 1 106 669 Tm
-(Example Object Storage) Tj
-/F2 8 Tf
-1 0 0 1 53 658 Tm
-(Offering) Tj
-1 0 0 1 253 658 Tm
-(Fit) Tj
-1 0 0 1 313 658 Tm
-(Missing capabilities) Tj
-/F3 8 Tf
-1 0 0 1 53 645 Tm
-(Example Object Storage) Tj
-0.059 0.420 0.227 rg
-/F2 7 Tf
-1 0 0 1 263 645 Tm
-(Direct) Tj
-0.078 0.129 0.239 rg
-/F1 8 Tf
-1 0 0 1 313 645 Tm
-(none) Tj
-/F1 9 Tf
-1 0 0 1 50 631 Tm
-(Reasons: ) Tj
-/F3 9 Tf
-1 0 0 1 91 631 Tm
-(Example Object Storage) Tj
-/F1 9 Tf
-1 0 0 1 210 631 Tm
-( offers every capability the resource uses) Tj
-1 0 0 1 50 619 Tm
-(Required changes: none) Tj
-1 0 0 1 50 607 Tm
-(Blockers: none) Tj
-/F3 11 Tf
-1 0 0 1 54 585 Tm
-(cluster-small) Tj
-/F1 9 Tf
-1 0 0 1 50 568 Tm
 (Raw type: ) Tj
 /F3 9 Tf
-1 0 0 1 93 568 Tm
-(Scaleway::Kubernetes::Cluster) Tj
-/F1 9 Tf
-1 0 0 1 50 556 Tm
-(Category: ) Tj
-/F3 9 Tf
-1 0 0 1 92 556 Tm
-(kubernetes.managed) Tj
-/F1 9 Tf
-1 0 0 1 50 544 Tm
-(Region: ) Tj
-/F3 9 Tf
-1 0 0 1 84 544 Tm
-(eu-west-1) Tj
-/F1 9 Tf
-1 0 0 1 50 532 Tm
-(Workload: ) Tj
-/F3 9 Tf
-1 0 0 1 94 532 Tm
-(shop) Tj
-/F1 9 Tf
-1 0 0 1 50 520 Tm
-(Fit: direct) Tj
-1 0 0 1 50 508 Tm
-(Best offering: ) Tj
-/F3 9 Tf
-1 0 0 1 106 508 Tm
-(Example Kubernetes) Tj
-/F2 8 Tf
-1 0 0 1 53 497 Tm
-(Offering) Tj
-1 0 0 1 253 497 Tm
-(Fit) Tj
-1 0 0 1 313 497 Tm
-(Missing capabilities) Tj
-/F3 8 Tf
-1 0 0 1 53 484 Tm
-(Example Kubernetes) Tj
-0.059 0.420 0.227 rg
-/F2 7 Tf
-1 0 0 1 263 484 Tm
-(Direct) Tj
-0.078 0.129 0.239 rg
-/F1 8 Tf
-1 0 0 1 313 484 Tm
-(none) Tj
-/F1 9 Tf
-1 0 0 1 50 470 Tm
-(Reasons: ) Tj
-/F3 9 Tf
-1 0 0 1 91 470 Tm
-(Example Kubernetes) Tj
-/F1 9 Tf
-1 0 0 1 189 470 Tm
-( offers every capability the resource uses) Tj
-1 0 0 1 50 458 Tm
-(Required changes: none) Tj
-1 0 0 1 50 446 Tm
-(Blockers: none) Tj
-/F3 11 Tf
-1 0 0 1 54 424 Tm
-(function-orders) Tj
-/F1 9 Tf
-1 0 0 1 50 407 Tm
-(Raw type: ) Tj
-/F3 9 Tf
-1 0 0 1 93 407 Tm
-(AWS::Lambda::Function) Tj
-/F1 9 Tf
-1 0 0 1 50 395 Tm
-(Category: ) Tj
-/F3 9 Tf
-1 0 0 1 92 395 Tm
-(serverless.function) Tj
-/F1 9 Tf
-1 0 0 1 50 383 Tm
-(Region: ) Tj
-/F3 9 Tf
-1 0 0 1 84 383 Tm
-(eu-west-1) Tj
-/F1 9 Tf
-1 0 0 1 50 371 Tm
-(Workload: ) Tj
-/F3 9 Tf
-1 0 0 1 94 371 Tm
-(orders) Tj
-/F1 9 Tf
-1 0 0 1 50 359 Tm
-(Fit: direct) Tj
-1 0 0 1 50 347 Tm
-(Best offering: ) Tj
-/F3 9 Tf
-1 0 0 1 106 347 Tm
-(Example Functions) Tj
-/F2 8 Tf
-1 0 0 1 53 336 Tm
-(Offering) Tj
-1 0 0 1 253 336 Tm
-(Fit) Tj
-1 0 0 1 313 336 Tm
-(Missing capabilities) Tj
-/F3 8 Tf
-1 0 0 1 53 323 Tm
-(Example Functions) Tj
-0.059 0.420 0.227 rg
-/F2 7 Tf
-1 0 0 1 263 323 Tm
-(Direct) Tj
-0.078 0.129 0.239 rg
-/F1 8 Tf
-1 0 0 1 313 323 Tm
-(none) Tj
-/F1 9 Tf
-1 0 0 1 50 309 Tm
-(Reasons: ) Tj
-/F3 9 Tf
-1 0 0 1 91 309 Tm
-(Example Functions) Tj
-/F1 9 Tf
-1 0 0 1 183 309 Tm
-( offers every capability the resource uses) Tj
-1 0 0 1 50 297 Tm
-(Required changes: none) Tj
-1 0 0 1 50 285 Tm
-(Blockers: none) Tj
-/F3 11 Tf
-1 0 0 1 54 263 Tm
-(legacy-nosize) Tj
-/F1 9 Tf
-1 0 0 1 50 246 Tm
-(Raw type: ) Tj
-/F3 9 Tf
-1 0 0 1 93 246 Tm
-(AWS::EC2::Instance) Tj
-/F1 9 Tf
-1 0 0 1 50 234 Tm
-(Category: ) Tj
-/F3 9 Tf
-1 0 0 1 92 234 Tm
-(compute.vm) Tj
-/F1 9 Tf
-1 0 0 1 50 222 Tm
-(Region: ) Tj
-/F3 9 Tf
-1 0 0 1 84 222 Tm
-(eu-west-1) Tj
-/F1 9 Tf
-1 0 0 1 50 210 Tm
-(Workload: ) Tj
-/F3 9 Tf
-1 0 0 1 94 210 Tm
-(orders) Tj
-/F1 9 Tf
-1 0 0 1 50 198 Tm
-(Fit: direct) Tj
-1 0 0 1 50 186 Tm
-(Best offering: ) Tj
-/F3 9 Tf
-1 0 0 1 106 186 Tm
-(Example Virtual Machines) Tj
-/F2 8 Tf
-1 0 0 1 53 175 Tm
-(Offering) Tj
-1 0 0 1 253 175 Tm
-(Fit) Tj
-1 0 0 1 313 175 Tm
-(Missing capabilities) Tj
-/F3 8 Tf
-1 0 0 1 53 162 Tm
-(Example Virtual Machines) Tj
-0.059 0.420 0.227 rg
-/F2 7 Tf
-1 0 0 1 263 162 Tm
-(Direct) Tj
-0.078 0.129 0.239 rg
-/F1 8 Tf
-1 0 0 1 313 162 Tm
-(none) Tj
-/F1 9 Tf
-1 0 0 1 50 148 Tm
-(Reasons: ) Tj
-/F3 9 Tf
-1 0 0 1 91 148 Tm
-(Example Virtual Machines) Tj
-/F1 9 Tf
-1 0 0 1 221 148 Tm
-( offers every capability the resource uses) Tj
-1 0 0 1 50 136 Tm
-(Required changes: none) Tj
-1 0 0 1 50 124 Tm
-(Blockers: none) Tj
-0.290 0.333 0.408 rg
-/F1 8 Tf
-1 0 0 1 50 810 Tm
-(shift2eu migration assessment: ) Tj
-/F3 8 Tf
-1 0 0 1 163 810 Tm
-(Example Cloud) Tj
-1 0 0 1 50 40 Tm
-(shift2eu 0.15.0 \(commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z\)) Tj
-/F1 8 Tf
-1 0 0 1 50 30 Tm
-(Page 2 of 5) Tj
-ET
-endstream
-endobj
-11 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 12 0 R >>
-endobj
-12 0 obj
-<< /Length 5570 >>
-stream
-q
-0.933 0.945 0.965 rg
-50 771 495 17 re
-f
-50 624 495 17 re
-f
-50 549 495 13 re
-f
-0.867 0.886 0.918 RG
-0.500 w
-50 549 495 0 re
-S
-0.890 0.957 0.918 rg
-253 539 32 9 re
-f
-0.059 0.420 0.227 RG
-1.000 w
-255.700 543.400 m
-257.400 541.600 l
-260.300 545.400 l
-S
-0.867 0.886 0.918 RG
-0.500 w
-50 536 495 0 re
-S
-0.933 0.945 0.965 rg
-50 475 495 17 re
-f
-50 388 495 13 re
-f
-50 388 495 0 re
-S
-0.890 0.957 0.918 rg
-253 378 32 9 re
-f
-0.059 0.420 0.227 RG
-1.000 w
-255.700 382.400 m
-257.400 380.600 l
-260.300 384.400 l
-S
-0.867 0.886 0.918 RG
-0.500 w
-50 375 495 0 re
-S
-0.933 0.945 0.965 rg
-50 314 495 17 re
-f
-50 203 495 13 re
-f
-50 203 495 0 re
-S
-0.890 0.957 0.918 rg
-253 193 32 9 re
-f
-0.059 0.420 0.227 RG
-1.000 w
-255.700 197.400 m
-257.400 195.600 l
-260.300 199.400 l
-S
-0.867 0.886 0.918 RG
-0.500 w
-50 190 495 0 re
-S
-50 805 495 0 re
-S
-50 51 495 0 re
-S
-Q
-BT
-0.078 0.129 0.239 rg
-/F3 11 Tf
-1 0 0 1 54 777 Tm
-(queue-jobs) Tj
-/F1 9 Tf
-1 0 0 1 50 760 Tm
-(Raw type: ) Tj
-/F3 9 Tf
-1 0 0 1 93 760 Tm
+1 0 0 1 93 717 Tm
 (AWS::SQS::Queue) Tj
 /F1 9 Tf
-1 0 0 1 50 748 Tm
+1 0 0 1 50 705 Tm
 (Category: ) Tj
 /F3 9 Tf
-1 0 0 1 92 748 Tm
+1 0 0 1 92 705 Tm
 (messaging.queue) Tj
 /F1 9 Tf
-1 0 0 1 50 736 Tm
+1 0 0 1 50 693 Tm
 (Region: ) Tj
 /F3 9 Tf
-1 0 0 1 84 736 Tm
+1 0 0 1 84 693 Tm
 (eu-west-1) Tj
 /F1 9 Tf
-1 0 0 1 50 724 Tm
+1 0 0 1 50 681 Tm
 (Workload: ) Tj
 /F3 9 Tf
-1 0 0 1 94 724 Tm
+1 0 0 1 94 681 Tm
 (orders) Tj
 /F1 9 Tf
-1 0 0 1 50 712 Tm
+1 0 0 1 50 669 Tm
 (Fit: none) Tj
-1 0 0 1 50 700 Tm
+1 0 0 1 50 657 Tm
 (Best offering: none) Tj
-1 0 0 1 50 688 Tm
+1 0 0 1 50 645 Tm
 (No offering in the catalog serves this category.) Tj
-1 0 0 1 50 676 Tm
+1 0 0 1 50 633 Tm
 (Reasons: no offering in the ) Tj
 /F3 9 Tf
-1 0 0 1 161 676 Tm
+1 0 0 1 161 633 Tm
 (Example Cloud) Tj
 /F1 9 Tf
-1 0 0 1 232 676 Tm
+1 0 0 1 232 633 Tm
 ( catalog for ) Tj
 /F3 9 Tf
-1 0 0 1 280 676 Tm
+1 0 0 1 280 633 Tm
 (messaging.queue) Tj
 /F1 9 Tf
-1 0 0 1 50 664 Tm
+1 0 0 1 50 621 Tm
 (Required changes: none) Tj
-1 0 0 1 50 652 Tm
+1 0 0 1 50 609 Tm
 (Blockers: no offering in the ) Tj
 /F3 9 Tf
-1 0 0 1 160 652 Tm
+1 0 0 1 160 609 Tm
 (Example Cloud) Tj
 /F1 9 Tf
-1 0 0 1 231 652 Tm
+1 0 0 1 231 609 Tm
 ( catalog for ) Tj
 /F3 9 Tf
-1 0 0 1 279 652 Tm
+1 0 0 1 279 609 Tm
 (messaging.queue) Tj
-/F3 11 Tf
-1 0 0 1 54 630 Tm
-(server-huge) Tj
-/F1 9 Tf
-1 0 0 1 50 613 Tm
-(Raw type: ) Tj
-/F3 9 Tf
-1 0 0 1 93 613 Tm
-(AWS::EC2::Instance) Tj
-/F1 9 Tf
-1 0 0 1 50 601 Tm
-(Category: ) Tj
-/F3 9 Tf
-1 0 0 1 92 601 Tm
-(compute.vm) Tj
-/F1 9 Tf
-1 0 0 1 50 589 Tm
-(Region: ) Tj
-/F3 9 Tf
-1 0 0 1 84 589 Tm
-(eu-west-1) Tj
-/F1 9 Tf
-1 0 0 1 50 577 Tm
-(Fit: direct) Tj
-1 0 0 1 50 565 Tm
-(Best offering: ) Tj
-/F3 9 Tf
-1 0 0 1 106 565 Tm
-(Example Virtual Machines) Tj
-/F2 8 Tf
-1 0 0 1 53 554 Tm
-(Offering) Tj
-1 0 0 1 253 554 Tm
-(Fit) Tj
-1 0 0 1 313 554 Tm
-(Missing capabilities) Tj
-/F3 8 Tf
-1 0 0 1 53 541 Tm
-(Example Virtual Machines) Tj
-0.059 0.420 0.227 rg
-/F2 7 Tf
-1 0 0 1 263 541 Tm
-(Direct) Tj
-0.078 0.129 0.239 rg
-/F1 8 Tf
-1 0 0 1 313 541 Tm
-(none) Tj
-/F1 9 Tf
-1 0 0 1 50 527 Tm
-(Reasons: ) Tj
-/F3 9 Tf
-1 0 0 1 91 527 Tm
-(Example Virtual Machines) Tj
-/F1 9 Tf
-1 0 0 1 221 527 Tm
-( offers every capability the resource uses) Tj
-1 0 0 1 50 515 Tm
-(Required changes: none) Tj
-1 0 0 1 50 503 Tm
-(Blockers: none) Tj
-/F3 11 Tf
-1 0 0 1 54 481 Tm
-(server-small) Tj
-/F1 9 Tf
-1 0 0 1 50 464 Tm
-(Raw type: ) Tj
-/F3 9 Tf
-1 0 0 1 93 464 Tm
-(AWS::EC2::Instance) Tj
-/F1 9 Tf
-1 0 0 1 50 452 Tm
-(Category: ) Tj
-/F3 9 Tf
-1 0 0 1 92 452 Tm
-(compute.vm) Tj
-/F1 9 Tf
-1 0 0 1 50 440 Tm
-(Region: ) Tj
-/F3 9 Tf
-1 0 0 1 84 440 Tm
-(eu-west-1) Tj
-/F1 9 Tf
-1 0 0 1 50 428 Tm
-(Workload: ) Tj
-/F3 9 Tf
-1 0 0 1 94 428 Tm
-(shop) Tj
-/F1 9 Tf
-1 0 0 1 50 416 Tm
-(Fit: direct) Tj
-1 0 0 1 50 404 Tm
-(Best offering: ) Tj
-/F3 9 Tf
-1 0 0 1 106 404 Tm
-(Example Virtual Machines) Tj
-/F2 8 Tf
-1 0 0 1 53 393 Tm
-(Offering) Tj
-1 0 0 1 253 393 Tm
-(Fit) Tj
-1 0 0 1 313 393 Tm
-(Missing capabilities) Tj
-/F3 8 Tf
-1 0 0 1 53 380 Tm
-(Example Virtual Machines) Tj
-0.059 0.420 0.227 rg
-/F2 7 Tf
-1 0 0 1 263 380 Tm
-(Direct) Tj
-0.078 0.129 0.239 rg
-/F1 8 Tf
-1 0 0 1 313 380 Tm
-(none) Tj
-/F1 9 Tf
-1 0 0 1 50 366 Tm
-(Reasons: ) Tj
-/F3 9 Tf
-1 0 0 1 91 366 Tm
-(Example Virtual Machines) Tj
-/F1 9 Tf
-1 0 0 1 221 366 Tm
-( offers every capability the resource uses) Tj
-1 0 0 1 50 354 Tm
-(Required changes: none) Tj
-1 0 0 1 50 342 Tm
-(Blockers: none) Tj
-/F3 11 Tf
-1 0 0 1 54 320 Tm
-(worker-jobs) Tj
-/F1 9 Tf
-1 0 0 1 50 303 Tm
-(Raw type: ) Tj
-/F3 9 Tf
-1 0 0 1 93 303 Tm
-(AWS::EC2::Instance) Tj
-/F1 9 Tf
-1 0 0 1 50 291 Tm
-(Category: ) Tj
-/F3 9 Tf
-1 0 0 1 92 291 Tm
-(compute.vm) Tj
-/F1 9 Tf
-1 0 0 1 50 279 Tm
-(Region: ) Tj
-/F3 9 Tf
-1 0 0 1 84 279 Tm
-(eu-west-1) Tj
-/F1 9 Tf
-1 0 0 1 50 267 Tm
-(Workload: ) Tj
-/F3 9 Tf
-1 0 0 1 94 267 Tm
-(orders) Tj
-/F1 9 Tf
-1 0 0 1 50 255 Tm
-(Fit: direct) Tj
-1 0 0 1 50 243 Tm
-(Best offering: ) Tj
-/F3 9 Tf
-1 0 0 1 106 243 Tm
-(Example Virtual Machines) Tj
-/F1 9 Tf
-1 0 0 1 50 231 Tm
-(Relations: depends-on ) Tj
-/F3 9 Tf
-1 0 0 1 143 231 Tm
-(queue-jobs) Tj
-/F1 9 Tf
-1 0 0 1 197 231 Tm
-(, replica-of ) Tj
-/F3 9 Tf
-1 0 0 1 242 231 Tm
-(server-small) Tj
-/F1 9 Tf
-1 0 0 1 50 219 Tm
-(Affected by a blocker on ) Tj
-/F3 9 Tf
-1 0 0 1 150 219 Tm
-(queue-jobs) Tj
-/F2 8 Tf
-1 0 0 1 53 208 Tm
-(Offering) Tj
-1 0 0 1 253 208 Tm
-(Fit) Tj
-1 0 0 1 313 208 Tm
-(Missing capabilities) Tj
-/F3 8 Tf
-1 0 0 1 53 195 Tm
-(Example Virtual Machines) Tj
-0.059 0.420 0.227 rg
-/F2 7 Tf
-1 0 0 1 263 195 Tm
-(Direct) Tj
-0.078 0.129 0.239 rg
-/F1 8 Tf
-1 0 0 1 313 195 Tm
-(none) Tj
-/F1 9 Tf
-1 0 0 1 50 181 Tm
-(Reasons: ) Tj
-/F3 9 Tf
-1 0 0 1 91 181 Tm
-(Example Virtual Machines) Tj
-/F1 9 Tf
-1 0 0 1 221 181 Tm
-( offers every capability the resource uses) Tj
-1 0 0 1 50 169 Tm
-(Required changes: none) Tj
-1 0 0 1 50 157 Tm
-(Blockers: none) Tj
-0.290 0.333 0.408 rg
-/F1 8 Tf
-1 0 0 1 50 810 Tm
-(shift2eu migration assessment: ) Tj
-/F3 8 Tf
-1 0 0 1 163 810 Tm
-(Example Cloud) Tj
-1 0 0 1 50 40 Tm
-(shift2eu 0.15.0 \(commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z\)) Tj
-/F1 8 Tf
-1 0 0 1 50 30 Tm
-(Page 3 of 5) Tj
-ET
-endstream
-endobj
-13 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 14 0 R >>
-endobj
-14 0 obj
-<< /Length 883 >>
-stream
-q
-0.043 0.165 0.400 rg
-50 677 495 111 re
-f
-1.000 0.800 0.000 rg
-50 785 495 3 re
-f
-64 691 93 18 re
-f
-0.867 0.886 0.918 RG
-0.500 w
-50 805 495 0 re
-S
-50 51 495 0 re
-S
-Q
-BT
 0.788 0.847 1.000 rg
 /F2 9 Tf
-1 0 0 1 64 765 Tm
+1 0 0 1 64 156 Tm
 (Planning a migration?) Tj
 1.000 1.000 1.000 rg
 /F2 12 Tf
-1 0 0 1 64 745 Tm
+1 0 0 1 64 136 Tm
 (Questions about your results, or how to move forward?) Tj
 0.902 0.922 0.961 rg
 /F1 9 Tf
-1 0 0 1 64 728 Tm
+1 0 0 1 64 119 Tm
 (We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email ) Tj
-1 0 0 1 64 716 Tm
+1 0 0 1 64 107 Tm
 (info@shift2eu.com.) Tj
 0.043 0.165 0.400 rg
 /F2 9 Tf
-1 0 0 1 70 696 Tm
+1 0 0 1 70 87 Tm
 (info@shift2eu.com) Tj
 0.290 0.333 0.408 rg
 /F1 8 Tf
@@ -1560,15 +883,15 @@ BT
 (shift2eu 0.15.0 \(commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z\)) Tj
 /F1 8 Tf
 1 0 0 1 50 30 Tm
-(Page 4 of 5) Tj
+(Page 2 of 3) Tj
 ET
 endstream
 endobj
-15 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 16 0 R >>
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 12 0 R >>
 endobj
-16 0 obj
-<< /Length 4051 >>
+12 0 obj
+<< /Length 4593 >>
 stream
 q
 0.867 0.886 0.918 RG
@@ -1577,6 +900,14 @@ q
 S
 50 506 495 0 re
 S
+0.043 0.165 0.400 rg
+50 68 495 111 re
+f
+1.000 0.800 0.000 rg
+50 176 495 3 re
+f
+64 82 93 18 re
+f
 50 805 495 0 re
 S
 50 51 495 0 re
@@ -1707,6 +1038,24 @@ BT
 /F3 9 Tf
 1 0 0 1 94 414 Tm
 (aws) Tj
+0.788 0.847 1.000 rg
+/F2 9 Tf
+1 0 0 1 64 156 Tm
+(Planning a migration?) Tj
+1.000 1.000 1.000 rg
+/F2 12 Tf
+1 0 0 1 64 136 Tm
+(Questions about your results, or how to move forward?) Tj
+0.902 0.922 0.961 rg
+/F1 9 Tf
+1 0 0 1 64 119 Tm
+(We're happy to help you read an assessment, weigh the EU options, or plan the move itself. Email ) Tj
+1 0 0 1 64 107 Tm
+(info@shift2eu.com.) Tj
+0.043 0.165 0.400 rg
+/F2 9 Tf
+1 0 0 1 70 87 Tm
+(info@shift2eu.com) Tj
 0.290 0.333 0.408 rg
 /F1 8 Tf
 1 0 0 1 50 810 Tm
@@ -1718,31 +1067,27 @@ BT
 (shift2eu 0.15.0 \(commit 1a2b3c4d5e6f, built 2026-11-25T00:00:00Z\)) Tj
 /F1 8 Tf
 1 0 0 1 50 30 Tm
-(Page 5 of 5) Tj
+(Page 3 of 3) Tj
 ET
 endstream
 endobj
 xref
-0 17
+0 13
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
-0000000142 00000 n 
-0000000239 00000 n 
-0000000341 00000 n 
-0000000436 00000 n 
-0000000496 00000 n 
-0000000642 00000 n 
-0000011764 00000 n 
-0000011911 00000 n 
-0000017722 00000 n 
-0000017870 00000 n 
-0000023493 00000 n 
-0000023641 00000 n 
-0000024576 00000 n 
-0000024724 00000 n 
+0000000128 00000 n 
+0000000225 00000 n 
+0000000327 00000 n 
+0000000422 00000 n 
+0000000482 00000 n 
+0000000628 00000 n 
+0000011591 00000 n 
+0000011738 00000 n 
+0000013904 00000 n 
+0000014052 00000 n 
 trailer
-<< /Size 17 /Root 1 0 R /Info 6 0 R >>
+<< /Size 13 /Root 1 0 R /Info 6 0 R >>
 startxref
-28828
+18698
 %%EOF

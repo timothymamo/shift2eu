@@ -1,10 +1,12 @@
 # PRD #584: The site's PDF report download
 
-**Status:** In progress: milestone 1 done (the PDF writer `pdfreport` and `--format pdf`), milestone 1b
-next (the PDF's visual styling and the contact banner, added by the maintainer on 2026-11-28), then
-milestone 2. The maintainer decided all twelve questions under *Decisions* as
-recommended (2026-11-25), and milestone 1b's five on 2026-11-28; the ADR is
-[0049](../docs/adr/0049-write-the-pdf-report-with-a-standard-library-writer.md), amended for 1b.
+**Status:** Complete. Milestone 1 (the PDF writer `pdfreport` and `--format pdf`, PRs #678 and #695),
+milestone 1b (the PDF's visual styling and the contact banner, PR #726), milestone 2 (the site's PDF
+download, PR #780) and milestone 3 (the polish round on the maintainer's feedback, 2026-12-03) are done.
+The maintainer decided all twelve questions under *Decisions* as recommended (2026-11-25), milestone
+1b's five on 2026-11-28, and milestone 3's D1 to D4 and the final answers to 5 and 9 on 2026-12-03; the
+ADR is [0049](../../docs/adr/0049-write-the-pdf-report-with-a-standard-library-writer.md), amended for
+1b, 2 and 3.
 **Issue:** #584
 
 ## Problem
@@ -253,6 +255,13 @@ Where it sits:
 comparison, after the *Comparison* section); the maintainer moved it after *Resource details*, so the
 report reads body, details, banner, How, About.
 
+*Amended 2026-12-03* (milestone 3, feedback point 7 and decision D1; supersedes decision 17 and the
+placement above): the banner follows each *Cost estimate* (with estimates on), each *Resource details*
+(per target in a comparison) and *About this report*. It stands at the foot of the page its section ends
+on, its bottom edge on the body's bottom margin, however much blank space that leaves; it is never split
+and no page break is forced before it. When the rest of that page is too short for it, it stands at the
+foot of the next page, and the next section starts on the page after it.
+
 **Boxes across pages.** A box is the blockers box, the required-changes box, a workload card, a summary
 tile row, a *Resource details* block's ID band and the banner.
 
@@ -264,6 +273,10 @@ tile row, a *Resource details* block's ID band and the banner.
 - The banner, a summary tile row and a workload card are never split: when one does not fit in the space
   left, it moves whole to the next page. A workload card taller than a page's body, which only a
   hostile inventory makes, continues as a box does.
+- *Amended 2026-12-03 (milestone 3, points 8 and 9, D4):* a box (blockers, required changes, workload
+  card) or a *Resource details* block that fits a whole page but not the rest of the current one starts
+  on the next page; a longer one splits as above, a *Resource details* block with its ID band drawn
+  again on each page it continues on.
 - A badge stays on its line, beside its word.
 
 ### Single-target report
@@ -276,16 +289,19 @@ then add the detail sections. With the layout of today's reports:
 | Title block: "Migration assessment: <target>", then the header facts (inventory file, source, catalog snapshot URL and retrieval date, region line) | Title and header lines | h2 title and header line | Nothing |
 | Summary: the resources per fit, "of N resources" each, with no total tile (decision 13, F2); with estimates on, the monthly total | `## Summary` | Summary boxes | Nothing |
 | Resources: one table row per resource, in the assessment's order: ID, category, fit, best offering with its tie note, then, with estimates on, the plan and the monthly estimate cell as the Markdown report words it | `## Resources` (also raw type, relations and reasons) | Resources table | Raw type, relations and reasons move to *Resource details*, so the table fits A4 portrait |
-| Required changes | `## Required changes` | In one box with Blockers | Nothing |
-| Blockers, the "affected by a blocker on" notes included | `## Blockers` | In one box | Nothing |
-| Workloads, only when the assessment shows workloads: per workload its fit counts, with estimates on its total and the source's cost per currency, and its blockers | `## Workloads` | Workload boxes (no source cost) | Nothing beyond the Markdown report |
+| Required changes | `## Required changes` | In one box with Blockers | Nothing. *Amended 2026-12-03 (milestone 3, point 2, D3): grouped by issue under "not offered:", one bullet per resource, "<resource>: <capabilities> by <offering>"* |
+| Blockers, the "affected by a blocker on" notes included | `## Blockers` | In one box | Nothing. *Amended 2026-12-03 (milestone 3, point 1, D3): grouped by issue, a heading line per issue, then one bullet per resource in ID order* |
+| Workloads, only when the assessment shows workloads: per workload its fit counts, with estimates on its total and the source's cost per currency, and its blockers | `## Workloads` | Workload boxes (no source cost) | Nothing beyond the Markdown report. *Amended 2026-12-03 (milestone 3, point 3, D3): a card's blockers grouped by issue, as the blockers box* |
 | Cost estimate, only with estimates on: total, basis, region, hours basis, billing caps, source cost | `## Cost estimate` | Total and one line | Nothing beyond the Markdown report |
-| **Resource details** (new): one block per resource, in the assessment's order | Not shown | Not shown | See below |
-| **Contact banner** (milestone 1b), right after Resource details (decision 17, F6) | Not shown | The site's "Planning a migration?" band, after the report | The banner's plain text on a filled box (*Look*) |
+| **Resource details** (new): one block per resource, in the assessment's order. *Amended 2026-12-03 (milestone 3, point 6, D2): one block per resource of a partial or a none fit, after the line counting the direct ones*; it starts a new page (point 4) | Not shown | Not shown | See below |
+| **Contact banner** (milestone 1b), at the page's foot after Cost estimate, Resource details and About this report (milestone 3, D1, superseding decision 17) | Not shown | The site's "Planning a migration?" band, after the report | The banner's plain text on a filled box (*Look*) |
 | **How this report is worked out** (new), on a new page (decision 14, F3) | Not shown | Not shown | See below |
 | **About this report** (new) | Header lines only | Header line only | See below |
 
-**Resource details.** One block per resource, headed by its ID. Each block holds:
+**Resource details.** One block per resource, headed by its ID. *Amended 2026-12-03 (milestone 3, point
+6, D2): one block per resource of a partial or a none fit, after the line counting the direct ones; the
+section starts a new page (point 4), and a block that fits a whole page but not the rest of the current
+one starts on the next (point 8, D4).* Each block holds:
 
 - the raw type, category and region the inventory gives;
 - the fit and the best offering, with the tie note;
@@ -348,7 +364,9 @@ Markdown comparison report's order before):
    a column per target and no blockers on every target (decision 12, F1, 2026-11-29; the Markdown and
    JSON comparisons keep theirs).
 3. **The contact banner** (milestone 1b), once, right after the last target's *Resource details*
-   (*Look*; decision 17, F6).
+   (*Look*; decision 17, F6). *Superseded 2026-12-03 (milestone 3, D1):* each target's section holds
+   its own banners, after its Cost estimate and its Resource details, each target after the first starts
+   a new page (feedback point 5), and a last banner follows *About this report*.
 4. **How this report is worked out**, on a new page (decision 14, F3), and **About this report**, once,
    at the end, covering every target.
 
@@ -732,6 +750,9 @@ they name the operator table (below) or must expect the banner's text where it s
   and precede *How this report is worked out*; in a comparison golden they follow the last target's
   *Resource details* and precede *How this report is worked out* (*amended 2026-11-29*, decision 17,
   F6: they stood after Cost estimate, and in a comparison after the *Comparison* section, before).
+  *Superseded 2026-12-03 (milestone 3, D1):* every golden holds one banner after each Cost estimate, each
+  Resource details and About this report, each at the foot of its page; `TestContactBanner`,
+  `TestContactBannerPlacement` and `TestContactBannerSitsAtThePageFoot` pin it.
 - [x] *Unit:* boxes across pages, in the long golden and the hostile ones and in a layout test that
   builds a box near a page's end: a box's heading or header row is never the last text on a page; every
   text run of a box that spans pages lies inside a fill or outline of that box drawn on its own page; the
@@ -757,12 +778,14 @@ they name the operator table (below) or must expect the banner's text where it s
   every target*) is gone from the PDF, the estimate tile's caption may read "per month, M of N priced" or
   "none of N estimated" over an em dash, and the banner and *How this report is worked out* move as
   those decisions say.
-- [ ] *Review:* the PR states every golden PDF's size before and after, and the WebAssembly module's raw
+- [x] *Review:* the PR states every golden PDF's size before and after, and the WebAssembly module's raw
   size and gzip size before and after. The module does not construct `pdfreport` until milestone 2, so
-  both are expected unchanged; the budget tests are unchanged and pass.
-- [ ] *Review:* the PR records a look at the bundled examples' PDFs, single and comparison, in the four
+  both are expected unchanged; the budget tests are unchanged and pass. (PR #726's body; ticked at
+  milestone 3.)
+- [x] *Review:* the PR records a look at the bundled examples' PDFs, single and comparison, in the four
   viewers of *Decided, as recommended*, 10, and one printed or previewed in greyscale, in which every fit
-  still reads by its word and icon.
+  still reads by its word and icon. (The maintainer's check before merging PR #726, decision 11; ticked
+  at milestone 3.)
 - [x] *Review:* ADR 0049 is amended (*Amended 2026-11-28 (PRD #584 milestone 1b)*), and `pdfreport`'s
   `doc.go`, `docs/architecture.md` and the CLI guide (`docs/guide/assess.md`) describe the styling and the
   banner. The scope rows hold: no embedded font, no third-party dependency, no tagged PDF, no
@@ -861,11 +884,16 @@ they name the operator table (below) or must expect the banner's text where it s
   Any other refusal of `--format pdf` is a finding, and so is a refusal by a release at or after 0.18.0.
   *Amended 2026-12-02 (issue #826):* the first release is named, v0.18.0, here and in the skill's
   check 13.
-- [ ] *Review:* milestone 2's PR states row 13's step time before and after the PDF runs, from a manual
+- [x] *Review:* milestone 2's PR states row 13's step time before and after the PDF runs, from a manual
   dispatch of the scheduled audit or its last scheduled run. A third format adds half again as many
   container runs to a loop that starts no run after 720 seconds and only logs the skipped ones to
   `limits.txt`. If that limit no longer leaves headroom, the PR raises it, with its `test/architecture`
-  pin and ADR 0040's row 13, or runs the PDF on a subset of the corpus the PR names.
+  pin and ADR 0040's row 13, or runs the PDF on a subset of the corpus the PR names. (PR #780's body,
+  *Row 13 step time*; ticked at milestone 3.)
+
+The two *Release* criteria above stay open when this PRD moves to `prds/done/`: `release.yml` carries
+both checks since milestone 2 (PR #780), but no release has run since v0.18.0, which predates it. The
+first release after milestone 2 shows them; a failure there is an issue of its own.
 - [x] *Static* (`TestWebModuleStaysWithinTheSizeBudget`; ADR 0043's amendment of 2026-11-28 holds the
   numbers): the module size budget test passes. Milestone 2's PR states the raw module size, the
   module script file and its gzip size before and after the change, and ADR 0043 records them.
@@ -967,7 +995,7 @@ the content streams' operator set.
        final decisions on both.
    - The site does not change in this milestone.
 
-- [ ] **1b. The PDF's visual styling and the contact banner.** Depends on 1. Added by the maintainer on
+- [x] **1b. The PDF's visual styling and the contact banner.** Depends on 1. Added by the maintainer on
    2026-11-28, between 1 and 2, so the site never offers the plain PDF (*Decided by the maintainer
    (2026-11-28)*). The milestones keep their numbers.
    - The drawing operators of ADR 0049's amended set and the colours of *Look*'s palette, every operand
@@ -989,7 +1017,7 @@ the content streams' operator set.
    - ADR 0049 amended; `pdfreport`'s `doc.go`, `docs/architecture.md` and the CLI guide.
    - The site does not change in this milestone.
 
-- [ ] **2. The site's switch to the PDF download.** Depends on 1b.
+- [x] **2. The site's switch to the PDF download.** Depends on 1b.
    - `internal/web`'s `Deps`, `Options` and `Result`, and `wire` constructing `pdfreport` and
      `htmlreport` only.
    - The glue's `Uint8Array` hand-over.
@@ -1016,7 +1044,7 @@ the content streams' operator set.
    - Ships on PRD #297's site track. It does not depend on PRD #297 milestone 4, and the first deploy does
      not wait for it.
 
-- [ ] **3. Polish round on layout and the detail sections.** Planned on PRD #297's site track **after the
+- [x] **3. Polish round on layout and the detail sections.** Planned on PRD #297's site track **after the
    first deploy** (PRD #297 milestone 4), so it does not delay it. Depends on 2 and on PRD #297
    milestone 4.
    - The maintainer reviews the PDFs of the bundled examples and of a large inventory, and their
@@ -1027,6 +1055,34 @@ the content streams' operator set.
      Milestone 3's PR amends milestone 1's ADR with both final decisions, in place of their interim
      answers.
    - This PRD moves to `prds/done/` (`Closes #584`).
+
+   *Applied 2026-12-03:* the maintainer's review of the bundled examples' PDFs (v0.18.0 samples) gave
+   nine points, all PDF only (D3: the Markdown, JSON and HTML reports are unchanged):
+   1. the blockers box groups its resources by issue: a heading line per issue (`not classified:`,
+      then `no offering:`, then `not offered in <region>:`, any other reason, and `affected by a blocker
+      on <resource>:`), then one bullet per resource in ID order, `<resource>: <category>` where the
+      issue names a category;
+   2. the required-changes box likewise, under `not offered:`, one bullet per resource,
+      `<resource>: <capabilities> by <offering>`;
+   3. a workload card's blockers likewise, as the blockers box;
+   4. *Resource details* starts on a new page;
+   5. in a comparison, each target's section after the first starts on a new page; the first stays on
+      page 1;
+   6. *Resource details* lists only the partial and none resources, at every inventory size, after the
+      line `N direct resources are not listed: they move as they are` (`1 direct resource is not listed:
+      it moves as it is` for one), in every PDF, N = 0 included (D2);
+   7. the contact banner follows each *Cost estimate*, each *Resource details* and *About this report*,
+      at the foot of the page its section ends on, never split, with no page break forced before it,
+      and at the foot of the next page when the rest is too short, the next section then starting on
+      the page after (D1; supersedes decision 17);
+   8. a resource's detail block that fits a whole page but not the rest of the current one starts on a
+      new page; one longer than a page splits, its ID drawn again on its `--surface-2` band on each page
+      it continues on (D4);
+   9. a box (blockers, required changes, workload card) likewise starts on a new page when it fits a
+      whole page; a longer one splits as before (D4).
+
+   The final answers: no compression (5, decided by the maintainer, measured in ADR 0049), and no
+   tagged PDF, filed as issue #831 (9).
 
 ## Decisions
 
@@ -1142,7 +1198,10 @@ Markdown and JSON reports keep their combined sections):
 17. **The banner moves to after Resource details (F6):** body, Resource details, banner, How this report
     is worked out (on a new page), About this report. In a comparison it follows the last target's
     Resource details. It stays once per PDF, never split by a page break, plain text. This supersedes
-    the orchestrator's placement above.
+    the orchestrator's placement above. *Superseded 2026-12-03 by milestone 3 (feedback point 7, D1):*
+    the banner follows each Cost estimate, each Resource details (per target) and About this report, at
+    the foot of the page its section ends on (or of the next page when the rest is too short), never
+    split, with no page break forced before it; it is no longer once per PDF.
 
 ### Decided by the maintainer (2026-11-30), milestone 2
 
@@ -1214,6 +1273,10 @@ recommended*, followed by the number. ADR 0049 records the answers that shape mi
    milestone 3:* no compression in milestones 1 and 2. Milestone 3 measures the PDF of a large
    inventory (several hundred resources) and decides. If it compresses, the printable-ASCII criterion is
    replaced by "every byte outside a compressed stream is printable ASCII".
+   *Final (2026-12-03, milestone 3, decided by the maintainer):* no compression. A 500-resource
+   inventory's PDF is about 1.6 MB uncompressed and about 80 KB gzipped; the printable-ASCII goldens,
+   the independence from the toolchain's deflate output and a module without `compress/flate` weigh
+   more (ADR 0049, *Final answers*).
 6. **The readiness score.** The maintainer's decision 5 asks for "how the readiness score is worked out",
    but shift2eu has no readiness score: PRD #2 left it open, and PRDs #89, #190 and #297 keep it out of
    scope. *Decided (2026-11-25), as recommended:* the PDF explains how fits, blockers, required changes and estimates are
@@ -1284,6 +1347,8 @@ recommended*, followed by the number. ADR 0049 records the answers that shape mi
    standard-library writer. *Decided (2026-11-25), as recommended, an interim answer for milestones 1
    and 2, final in milestone 3:* not in milestones 1 and 2. The page's HTML report stays the
    accessible view, which PRD #297's accessibility criteria cover. Milestone 3 weighs tagging, or files it.
+   *Final (2026-12-03, milestone 3):* not done; filed as issue #831. The HTML report stays the
+   accessible view.
 10. **Independent validation.** The test-only reader parses only what the writer writes. *Decided
     (2026-11-25), as recommended:* milestone 1's PR also records a manual check of the bundled examples' PDFs, single and comparison, in
     four viewers: Chromium's and Firefox's built-in viewers, macOS Preview and Adobe Acrobat Reader. A

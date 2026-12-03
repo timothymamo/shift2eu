@@ -115,24 +115,43 @@
 // rule and a filled warning triangle, holding a white exclamation mark, before
 // its --warn-ink heading. Each workload is a --bg card with a --ring outline.
 //
-// The contact banner, the site's "Planning a migration?" band, stands once per
-// document, after Resource details (in a comparison, the last target's) and
-// before How this report is worked out, which starts a new page in every PDF.
-// It is a
+// The blockers box, the required-changes box and a workload card's blockers
+// group their lines by issue (PRD #584 milestone 3): one heading line per
+// issue, then one bullet per resource in ID order, so the same inventory in
+// any order draws the same box. The blockers' issues are, in this order,
+// "not classified:" (the resource alone), "no offering:" and "not offered in
+// <region>:" ("<resource>: <category>"), any other reason under its own
+// sentence, and in the blockers box "affected by a blocker on <resource>:"
+// (the affected resources). The required changes stand under "not
+// offered:", "<resource>: <capabilities> by <offering>". The Markdown, JSON and
+// HTML reports keep their own lists.
+//
+// The contact banner, the site's "Planning a migration?" band, follows each
+// Cost estimate (with estimates on), each Resource details (per target in a
+// comparison) and About this report (PRD #584 milestone 3, D1, superseding
+// decision 17's once per document). It stands at the foot of the page its
+// section ends on, its bottom edge on the body's bottom margin, however much
+// room that leaves above it, and nothing follows it on its page; no page break
+// is forced before it. When the rest of the page is too short for it, it
+// stands at the foot of the next page, never split. It is a
 // --mast fill across the text width with a 3 pt --gold rule along its top,
 // holding the eyebrow, the heading and the text in the site's words and the
 // address info@shift2eu.com in a --gold box: plain text on filled boxes, with
 // no link, annotation or action.
 //
-// A box (the required-changes and blockers boxes, a workload card, the title
-// band) whose heading and first line do not both fit in the space left starts
-// on the next page. A box that continues on a new page is drawn again there,
-// its fill, left rule and outline covering its part on each page, and no part
-// is shorter than 26 pt, so no box is ever as short as a badge. The banner,
-// the tile row and a workload card move whole to the next page when they do
-// not fit; a card taller than a page continues as a box does. A table's header
-// row and its first row (its first line, when the row is taller than a page)
-// move to the next page together.
+// A box (the required-changes and blockers boxes, a workload card) that fits
+// a whole page but not the rest of the current one starts on the next page;
+// one taller than a page starts where it is when its heading and first line
+// fit, else on the next page (the title band likewise). A box that continues
+// on a new page is drawn again there, its fill, left rule and outline covering
+// its part on each page, and no part is shorter than 26 pt, so no box is ever
+// as short as a badge. The tile row and a workload card move whole to the next
+// page when they do not fit; a card taller than a page continues as a box
+// does. A Resource details block that fits a whole page but not the rest of
+// the current one starts on the next page; a longer one continues on as many
+// pages as it takes, its ID drawn again on its --surface-2 band at the top of
+// each. A table's header row and its first row (its first line, when the row
+// is taller than a page) move to the next page together.
 //
 // A single-target report is: the title "Migration assessment: " and the
 // target, the header facts (inventory file, left out when the metadata names
@@ -140,24 +159,32 @@
 // with --region" or the target's default for estimates), then Summary,
 // Resources (ID, category, fit, best offering with its tie note and, with
 // estimates on, plan and monthly estimate), Required changes, Blockers,
-// Workloads (only when the assessment shows workloads), Cost estimate (only
-// with estimates on), Resource details (per resource: raw type, category,
-// region, workload, fit, best offering, relations and "affected by a blocker
-// on" notes, every candidate offering with its fit and missing capabilities,
-// the reasons, the required changes, the blockers and, with estimates on, the
-// estimate's breakdown), the contact banner, How this report is worked out on
-// a new page, and About this report (the version line, every catalog snapshot with
-// its source URL, retrieval date and default region for estimates, the
-// regions, "Estimates: on" or "Estimates: off", the inventory file and the
-// source). The words follow the Markdown report's, amounts included
-// ("€2,500.00").
+// Workloads (only when the assessment shows workloads), Cost estimate and the
+// contact banner (only with estimates on), Resource details on a new page (the
+// line "N direct resources are not listed: they move as they are", "1 direct
+// resource is not listed: it moves as it is" for one, then per resource of a
+// partial or a none fit: raw type, category, region, workload, fit, best
+// offering, relations and "affected by a blocker on" notes, every candidate
+// offering with its fit and missing capabilities, the reasons, the required
+// changes, the blockers and, with estimates on, the estimate's breakdown), the
+// contact banner, How this report is worked out on a new page, About this
+// report (the version line, every catalog snapshot with its source URL,
+// retrieval date and default region for estimates, the regions, "Estimates:
+// on" or "Estimates: off", the inventory file and the source) and the contact
+// banner. The words follow the Markdown report's, amounts included
+// ("€2,500.00"), with the exceptions of PRD #584 milestone 3 (D3, PDF only):
+// the blockers and required-changes boxes and a workload card's blockers group
+// their resources by issue, and a required-changes bullet reads
+// "<resource>: <capabilities> by <offering>" where the Markdown report keeps
+// "(not offered by <offering>)".
 //
 // A comparison report is: the title naming every target, the header facts with
-// one catalog and one region line per target, then one section per target
-// headed by its display name holding its single-target sections from Summary
-// to Resource details one heading level lower, as the site's comparison does
-// (htmlreport), then the contact banner, How this report is worked out on a
-// new page, and About this report once. Nothing combines the targets: no
+// one catalog and one region line per target, then one section per target,
+// each after the first on a new page, headed by its display name and holding
+// its single-target sections from Summary to Resource details one heading
+// level lower, with their banners, as the site's comparison does (htmlreport),
+// then How this report is worked out on a new page, About this report and its
+// banner once. Nothing combines the targets: no
 // table with a column per target and no list of blockers on every target
 // (PRD #584 milestone 1b, decision 12); the Markdown and JSON reports keep
 // theirs. It ranks no target. A comparison with no target, or whose targets assess different

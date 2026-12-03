@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/timothymamo/shift2eu/internal/adapter/report/pdfreport"
 	"github.com/timothymamo/shift2eu/internal/app/analysis"
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
@@ -160,10 +162,32 @@ func TestPaletteIsTheIntegerConversion(t *testing.T) {
 type stylingVariant struct {
 	name   string
 	render func(tb testing.TB) []byte
-	// single says the fixture is a single-target report, not a comparison: it
-	// holds the Resource details section the contact banner follows and the How
-	// section the banner precedes.
-	single bool
+	// targets is how many targets the report assesses: 1 for a single-target
+	// report and 2 or 3 for a comparison. Each target has a Resource details
+	// section of its own, and a contact banner after it (PRD #584 milestone 3,
+	// D1).
+	targets int
+	// estimates says whether the report has a Cost estimate section, which its
+	// own contact banner follows (PRD #584 milestone 3, D1).
+	estimates bool
+}
+
+// bannerSections returns the sections the report's contact banners follow, in
+// the order the document draws them: one after each Cost estimate section, one
+// after each Resource details section (per target in a comparison), and one after
+// About this report (PRD #584 milestone 3, D1).
+func (v stylingVariant) bannerSections() []string {
+	var sections []string
+
+	for range v.targets {
+		if v.estimates {
+			sections = append(sections, "Cost estimate")
+		}
+
+		sections = append(sections, "Resource details")
+	}
+
+	return append(sections, "About this report")
 }
 
 // stylingVariants returns the ten milestone-1 fixtures, rendered the way the
@@ -173,8 +197,9 @@ func stylingVariants() []stylingVariant {
 
 	return []stylingVariant{
 		{
-			name:   "report with estimates on",
-			single: true,
+			name:      "report with estimates on",
+			targets:   1,
+			estimates: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -182,8 +207,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:   "report with estimates off",
-			single: true,
+			name:    "report with estimates off",
+			targets: 1,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -191,8 +216,9 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:   "report with a region chosen",
-			single: true,
+			name:      "report with a region chosen",
+			targets:   1,
+			estimates: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -200,8 +226,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:   "report with workloads",
-			single: true,
+			name:    "report with workloads",
+			targets: 1,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -211,8 +237,9 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:   "empty report",
-			single: true,
+			name:      "empty report",
+			targets:   1,
+			estimates: true,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -223,8 +250,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:   "long report",
-			single: true,
+			name:    "long report",
+			targets: 1,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -234,8 +261,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name:   "hostile report",
-			single: true,
+			name:    "hostile report",
+			targets: 1,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -245,7 +272,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "comparison of three targets",
+			name:    "comparison of three targets",
+			targets: 3,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -255,7 +283,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "comparison of two targets",
+			name:    "comparison of two targets",
+			targets: 2,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -266,7 +295,8 @@ func stylingVariants() []stylingVariant {
 			},
 		},
 		{
-			name: "hostile comparison",
+			name:    "hostile comparison",
+			targets: 2,
 			render: func(tb testing.TB) []byte {
 				tb.Helper()
 
@@ -792,12 +822,13 @@ const (
 	bannerBody = "F1"
 )
 
-// findBanner returns the document's contact banner: the --mast fill that holds
-// the eyebrow.
-func findBanner(tb testing.TB, file *testPDF) (pdfBanner, bool) {
-	tb.Helper()
-
+// banners returns the document's contact banners in the order the writer drew
+// them: each --mast fill that holds the eyebrow. The title band is a --mast fill
+// too, so a fill alone is no banner.
+func banners(file *testPDF) []pdfBanner {
 	mast := paletteColourOf("--mast")
+
+	var found []pdfBanner
 
 	for pageIndex, page := range file.pages {
 		for _, shape := range page.shapes {
@@ -814,19 +845,17 @@ func findBanner(tb testing.TB, file *testPDF) (pdfBanner, bool) {
 				return a.X - b.X
 			})
 
-			for _, run := range ordered {
-				if run.Text != bannerEyebrow {
-					continue
-				}
-
-				return pdfBanner{
-					Page: pageIndex, Fill: shape, Runs: ordered, Text: squash(joinedText(ordered)),
-				}, true
+			if !slices.ContainsFunc(ordered, func(run pdfTextRun) bool { return run.Text == bannerEyebrow }) {
+				continue
 			}
+
+			found = append(found, pdfBanner{
+				Page: pageIndex, Fill: shape, Runs: ordered, Text: squash(joinedText(ordered)),
+			})
 		}
 	}
 
-	return pdfBanner{}, false
+	return found
 }
 
 // bannerPhases are the banner's four runs in the PRD's order, each with the
@@ -1004,15 +1033,17 @@ func assertBannerSpansTheTextWidth(tb testing.TB, file *testPDF, banner pdfBanne
 	}
 }
 
-// TestContactBanner pins the contact banner of every variant: once per document,
-// its four runs in the PRD's order, the gold rule along its top, the address in
-// its gold box, and that it is on one page.
+// TestContactBanner pins the contact banners of every variant: one after each
+// section they follow, each with its four runs in the PRD's order, the gold rule
+// along its top, the address in its gold box, and each on one page.
 //
-// Criterion (PRD #584 milestone 1b, Unit): the banner — every golden holds, once,
-// the four runs "Planning a migration?", "Questions about your results, or how to
-// move forward?", the text paragraph (its wrapped lines joined, the ASCII
-// apostrophe included) and "info@shift2eu.com", in that order, all on one page and
-// inside one --mast rectangle, the address inside a --gold one.
+// Criterion (PRD #584 milestone 3, D1): the banner follows each Cost estimate
+// section, each Resource details section (per target in a comparison) and About
+// this report, and every one of them holds the four runs "Planning a migration?",
+// "Questions about your results, or how to move forward?", the text paragraph (its
+// wrapped lines joined, the ASCII apostrophe included) and "info@shift2eu.com", in
+// that order, all on one page and inside one --mast rectangle, the address inside
+// a --gold one.
 func TestContactBanner(t *testing.T) {
 	t.Parallel()
 
@@ -1022,22 +1053,27 @@ func TestContactBanner(t *testing.T) {
 
 			file := checkPDFStructure(t, variant.render(t))
 
-			banner, ok := findBanner(t, file)
-			if !ok {
-				t.Fatalf("the report holds no contact banner: no --mast fill holds the eyebrow %q (PRD, Look, The contact banner)",
-					bannerEyebrow)
+			found := banners(file)
+			want := variant.bannerSections()
+
+			if len(found) != len(want) {
+				t.Fatalf("the report draws %d contact banner(s), want %d, one after each of %q: the banner follows each Cost estimate section, each Resource details section and About this report (PRD #584 milestone 3, D1); its lines are:\n%s",
+					len(found), len(want), want, file.text())
 			}
 
-			assertBanner(t, file, banner)
-			assertBannerOnce(t, file)
-			assertBannerOnOnePage(t, banner)
+			for _, banner := range found {
+				assertBanner(t, file, banner)
+				assertBannerOnOnePage(t, banner)
+			}
+
+			assertBannerRunsOnceEach(t, file, len(found))
 		})
 	}
 }
 
-// assertBannerOnce checks that the eyebrow and the address are drawn once each in
-// the whole document.
-func assertBannerOnce(tb testing.TB, file *testPDF) {
+// assertBannerRunsOnceEach checks that the eyebrow and the address are drawn once
+// per banner, so no banner is drawn twice or draws another's address.
+func assertBannerRunsOnceEach(tb testing.TB, file *testPDF, bannerCount int) {
 	tb.Helper()
 
 	eyebrows, addresses := 0, 0
@@ -1053,12 +1089,12 @@ func assertBannerOnce(tb testing.TB, file *testPDF) {
 		}
 	}
 
-	if eyebrows != 1 {
-		tb.Errorf("the document draws the banner's eyebrow %d times, want once per document", eyebrows)
+	if eyebrows != bannerCount {
+		tb.Errorf("the document draws the banner's eyebrow %d times, want once per banner (%d)", eyebrows, bannerCount)
 	}
 
-	if addresses != 1 {
-		tb.Errorf("the document draws the address %d times, want once, in the banner's gold box", addresses)
+	if addresses != bannerCount {
+		tb.Errorf("the document draws the address %d times, want once per banner (%d), in the banner's gold box", addresses, bannerCount)
 	}
 }
 
@@ -1094,109 +1130,69 @@ func bannerLine(tb testing.TB, file *testPDF, banner pdfBanner) int {
 	return -1
 }
 
-// TestContactBannerPlacement pins where the banner sits: in a single-target
-// report after Resource details and before How this report is worked out, and in
-// a comparison after the last target's Resource details and before How this
-// report is worked out, which follows every target. The banner once, whole and on
-// one page is TestContactBanner's check.
+// TestContactBannerPlacement pins which section each banner follows: one after
+// each Cost estimate section, one after each Resource details section (per target
+// in a comparison) and one after About this report, in the document's order. A
+// banner that would stand in the middle of a section instead is attributed to a
+// section it does not follow. The banner's own shape, whole and on one page, is
+// TestContactBanner's check.
 //
-// Criterion (PRD #584 milestone 1b, Unit): the banner's placement, with and
-// without estimates, with --region, for a report with no resources and a long or
-// hostile one, and for a comparison of two and of three targets.
+// Criterion (PRD #584 milestone 3, D1): the banner's placement, with and without
+// estimates, with --region, for a report with no resources and a long or hostile
+// one, and for a comparison of two and of three targets.
 func TestContactBannerPlacement(t *testing.T) {
 	t.Parallel()
 
-	t.Run("a single-target report", func(t *testing.T) {
-		t.Parallel()
+	for _, variant := range stylingVariants() {
+		t.Run(variant.name, func(t *testing.T) {
+			t.Parallel()
 
-		for _, variant := range stylingVariants() {
-			if !variant.single {
-				continue
+			file := checkPDFStructure(t, variant.render(t))
+
+			lines := bodyLines(t, file)
+			found := banners(file)
+
+			got := make([]string, 0, len(found))
+			for _, banner := range found {
+				got = append(got, bannerSection(t, lines, banner))
 			}
 
-			t.Run(variant.name, func(t *testing.T) {
-				t.Parallel()
+			if diff := cmp.Diff(variant.bannerSections(), got); diff != "" {
+				t.Errorf("the banners follow the sections in a different order (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
 
-				file := checkPDFStructure(t, variant.render(t))
+// contactBannerSections are the three sections a contact banner may follow
+// (PRD #584 milestone 3, D1).
+var contactBannerSections = []string{"Cost estimate", "Resource details", "About this report"}
 
-				banner, ok := findBanner(t, file)
-				if !ok {
-					t.Fatalf("the report holds no contact banner")
-				}
+// bannerSection returns the section the banner follows: the last of
+// contactBannerSections whose heading stands before the banner's eyebrow in the
+// document's drawing order, or none when no section heading does.
+func bannerSection(tb testing.TB, lines []pdfLine, banner pdfBanner) string {
+	tb.Helper()
 
-				lines := file.lines()
-				at := bannerLine(t, file, banner)
-				details := lastLine(t, lines, "Resource details")
-				how := assertLine(t, lines, "How this report is worked out")
+	at := -1
 
-				if at <= details {
-					t.Errorf("the banner is on line %d of the document, at or before the Resource details heading (line %d): it follows Resource details",
-						at, details)
-				}
-
-				if at >= how {
-					t.Errorf("the banner is on line %d of the document, at or after the How this report is worked out heading (line %d): it precedes How",
-						at, how)
-				}
-			})
+	for index, line := range lines {
+		if line.Page == banner.Page && squash(line.Text) == bannerEyebrow {
+			at = index
 		}
-	})
+	}
 
-	t.Run("a comparison", func(t *testing.T) {
-		t.Parallel()
+	if at < 0 {
+		tb.Fatalf("the document holds no line for the banner's eyebrow on page %d", banner.Page+1)
+	}
 
-		tests := []struct {
-			name      string
-			keys      []string
-			inventory []inventory.Resource
-		}{
-			{name: "three targets", keys: threeTargetKeys(), inventory: comparisonResources()},
-			{name: "two targets", keys: []string{ovhcloudKey, scalewayKey}, inventory: twoTargetResources()},
+	for index := at - 1; index >= 0; index-- {
+		if slices.Contains(contactBannerSections, squash(lines[index].Text)) {
+			return squash(lines[index].Text)
 		}
+	}
 
-		for _, test := range tests {
-			t.Run(test.name, func(t *testing.T) {
-				t.Parallel()
-
-				c := assessment.Compare(assessTargets(t, newInventory(t, sourceName, test.inventory), test.keys))
-
-				file := checkPDFStructure(t, renderComparison(t, c, analysis.ReportMeta{InventoryName: inventoryFileName}))
-
-				banner, ok := findBanner(t, file)
-				if !ok {
-					t.Fatalf("the comparison holds no contact banner")
-				}
-
-				lines := file.lines()
-				at := bannerLine(t, file, banner)
-
-				// The last target's Resource details is the end of the last target's
-				// section, and How this report is worked out follows every target.
-				details := lastLine(t, lines, "Resource details")
-				how := assertLine(t, lines, "How this report is worked out")
-
-				if at <= details {
-					t.Errorf("the banner is on line %d of the comparison, at or before the last target's Resource details heading (line %d): it follows every target's section",
-						at, details)
-				}
-
-				if at >= how {
-					t.Errorf("the banner is on line %d of the comparison, at or after the How this report is worked out heading (line %d): it precedes How",
-						at, how)
-				}
-
-				// Every target's section starts before the banner: each target's own
-				// heading stands before it, so the banner follows every target's section.
-				for _, target := range c.Targets {
-					heading := assertLine(t, lines, pdfreport.EscapeValue(target.Assessment.Target))
-					if heading >= at {
-						t.Errorf("the target %s's section starts on line %d, at or after the banner (line %d): the banner follows every target's section",
-							shortened(pdfreport.EscapeValue(target.Assessment.Target)), heading, at)
-					}
-				}
-			})
-		}
-	})
+	return ""
 }
 
 // lastLine returns the index among the lines of the last line holding want, and
@@ -1244,8 +1240,9 @@ func isPageFurniture(file *testPDF, line pdfLine) bool {
 }
 
 // TestContactBannerMovesWholeToTheNextPage pins the PRD's rule that the banner is
-// never split: a report whose content is filled so the banner would straddle a
-// page break shows it whole on the next page.
+// never split and goes to the foot of the page its section ends on: a report whose
+// content is filled so the banner would straddle a page break shows it whole at the
+// bottom of the next page, and the next section starts on the page after that.
 //
 // The sweep counts the steps that reached the break, not the steps whose banner
 // merely starts a page: a step counts when the banner stands on the page after
@@ -1253,34 +1250,39 @@ func isPageFurniture(file *testPDF, line pdfLine) bool {
 // line than nothing and less than the banner is tall, so the banner is on the next
 // page because it did not fit in what was left of the page before.
 //
-// Criterion (PRD #584 milestone 1b, Unit): boxes across pages — the banner is
-// never split: when it does not fit in the space left, it moves whole to the next
-// page.
+// Criterion (PRD #584 milestone 3, D1): the banner is never split, and when the
+// rest of the page its section ends on is too short for it, it goes to the bottom
+// of the next page, the next section starting on the page after it.
 func TestContactBannerMovesWholeToTheNextPage(t *testing.T) {
 	t.Parallel()
 
 	moved := 0
 
 	for step := 1; step <= bannerSweepCount; step++ {
-		inv := newInventory(t, sourceName, paddedResources(step))
+		inv := newInventory(t, sourceName, partialDetailResources(step))
 		a := assessment.Assess(inv, testutil.ReportCatalog(t))
 
 		file := checkPDFStructure(t, renderReport(t, a, analysis.ReportMeta{InventoryName: inventoryFileName}))
 
-		banner, ok := findBanner(t, file)
-		if !ok {
-			t.Fatalf("the report of %d resources holds no contact banner", step)
+		// The report has no estimates, so its banners follow Resource details and
+		// About this report, in that order.
+		found := banners(file)
+		if len(found) != 2 {
+			t.Fatalf("the report of %d resource(s) draws %d contact banner(s), want 2: after Resource details and after About this report",
+				step, len(found))
 		}
 
-		// The banner is whole on one page in every case of the sweep.
-		assertBannerOnOnePage(t, banner)
+		for _, banner := range found {
+			assertBannerOnOnePage(t, banner)
+		}
 
-		// The banner follows Resource details, the section it is placed after.
+		banner := found[0]
+
 		lines := file.lines()
 		at := bannerLine(t, file, banner)
 
 		if details := lastLine(t, lines, "Resource details"); at <= details {
-			t.Errorf("the report of %d resources draws the banner on line %d, at or before the Resource details heading (line %d)",
+			t.Errorf("the report of %d resource(s) draws the banner on line %d, at or before the Resource details heading (line %d)",
 				step, at, details)
 		}
 
@@ -1290,7 +1292,7 @@ func TestContactBannerMovesWholeToTheNextPage(t *testing.T) {
 		}
 
 		if before.Page+1 != banner.Page {
-			t.Errorf("the report of %d resources draws the banner on page %d, which does not follow page %d of the last body line before it",
+			t.Errorf("the report of %d resource(s) draws the banner on page %d, which does not follow page %d of the last body line before it",
 				step, banner.Page+1, before.Page+1)
 
 			continue
@@ -1331,9 +1333,13 @@ func lastBodyLine(tb testing.TB, file *testPDF, lines []pdfLine, at int) pdfLine
 }
 
 // bannerSweepCount is how many resource counts the banner's page-break sweep
-// tries: one more padded resource moves the sections under the resources table
-// down by one table line (13 pt), which walks the banner through every position
-// above a page's bottom margin.
+// tries: one more partial resource adds one whole detail block to Resource
+// details, about 170 to 180 points of the page, so the sweep walks the section's
+// end, and with it the banner, down the page in steps coarser than every position
+// above the bottom margin. What it guarantees is that some step reaches the
+// overflow case the test asserts: the banner stands on the page after the last
+// body line before it, with more room than nothing and less than the banner's
+// height left under that line, so it moved because it did not fit.
 const bannerSweepCount = 40
 
 // TestSummaryTilesAreTheFitsWithoutATotal pins the summary's tiles in every PDF,

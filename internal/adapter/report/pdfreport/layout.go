@@ -435,10 +435,13 @@ func (d *document) newPage() {
 // such count leaves room, the whole chain moves, or, when it already starts
 // its page, the block alone starts the next page.
 //
-// The move assumes onNewPage is nil whenever headings are pending: a table
-// sets it only after drawing its header row (a body line, which ends the
-// chain) and clears it when the table ends; no heading is drawn inside a
-// table, so nothing newPage draws lands above the moved chain.
+// The move assumes that whenever headings are pending onNewPage is nil or
+// draws nothing while d.kept.active: a table sets it only after drawing its
+// header row (a body line, which ends the chain) and clears it when the table
+// ends, and no heading is drawn inside a table; writeVerdictDetails sets it
+// while its resource heading is still a pending chain, and its hook draws the
+// continued heading only once d.kept is no longer active. So nothing newPage
+// draws lands above the moved chain.
 func (d *document) ensure(height int) {
 	if d.atTop || d.y-height >= d.bottom {
 		return
@@ -1055,7 +1058,16 @@ func (d *document) drawTable(t table) {
 	d.ensure(first)
 	drawHeader()
 
-	d.onNewPage = drawHeader
+	// A table inside a Resource details block taller than a page draws the
+	// block's header first, then its own header row, on every new page.
+	outer := d.onNewPage
+	d.onNewPage = func() {
+		if outer != nil {
+			outer()
+		}
+
+		drawHeader()
+	}
 
 	for r, row := range rows {
 		n := tallest(row)
@@ -1092,7 +1104,39 @@ func (d *document) drawTable(t table) {
 		d.addShape(ruleLine(left, d.y, tableWidth))
 	}
 
-	d.onNewPage = nil
+	d.onNewPage = outer
+}
+
+// continuedHeading draws a heading again at the top of a page a block
+// continues on, in its style, size and leading: the Resource details block's
+// ID on its --surface-2 band (PRD #584 milestone 3, D4). It is drawn from
+// newPage, so it never asks for room; a heading taller than a quarter of a
+// page, which only a very long value makes, is not drawn again.
+func (d *document) continuedHeading(style headingStyle, size, leading int, segs ...seg) {
+	indent, _ := style.indentOf()
+	lines := layoutSegs(d.width-indent, segs...)
+
+	if len(lines)*leading > (d.top-d.bottom)/4 {
+		return
+	}
+
+	d.headingShapes(style, len(lines)*leading)
+
+	ink := d.ink
+	d.ink = style.ink
+
+	for _, line := range lines {
+		d.drawLineHere(line, d.left+indent, size)
+		d.y -= leading
+	}
+
+	d.ink = ink
+
+	if style.band {
+		d.y -= bandBelow
+	}
+
+	d.y -= 2
 }
 
 // tallest returns the number of lines of a row's tallest cell.

@@ -41,7 +41,10 @@ func fuzzFields() []fuzzField {
 	}
 }
 
-// fuzzResourceID builds a report whose one resource's ID is value.
+// fuzzResourceID builds a report whose one resource's ID is value. The resource
+// needs node-high-availability, which the fixture catalog lacks, so it is of a
+// partial fit and Resource details draws the block the value's ID heading is in
+// (PRD #584 milestone 3, 6).
 func fuzzResourceID(tb testing.TB, value string) (assessment.Assessment, analysis.ReportMeta, bool) {
 	tb.Helper()
 
@@ -50,11 +53,13 @@ func fuzzResourceID(tb testing.TB, value string) (assessment.Assessment, analysi
 		RawType:      "AWS::EC2::Instance",
 		Category:     taxonomy.ComputeVM,
 		Region:       "eu-west-1",
-		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	})
 }
 
-// fuzzRawType builds a report whose one resource's raw type is value.
+// fuzzRawType builds a report whose one resource's raw type is value. The
+// resource is partial, so the raw type is drawn in its detail block (PRD #584
+// milestone 3, 6).
 func fuzzRawType(tb testing.TB, value string) (assessment.Assessment, analysis.ReportMeta, bool) {
 	tb.Helper()
 
@@ -63,11 +68,13 @@ func fuzzRawType(tb testing.TB, value string) (assessment.Assessment, analysis.R
 		RawType:      value,
 		Category:     taxonomy.ComputeVM,
 		Region:       "eu-west-1",
-		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	})
 }
 
-// fuzzResourceRegion builds a report whose one resource's region is value.
+// fuzzResourceRegion builds a report whose one resource's region is value. The
+// resource is partial, so the region is drawn in its detail block (PRD #584
+// milestone 3, 6).
 func fuzzResourceRegion(tb testing.TB, value string) (assessment.Assessment, analysis.ReportMeta, bool) {
 	tb.Helper()
 
@@ -76,7 +83,7 @@ func fuzzResourceRegion(tb testing.TB, value string) (assessment.Assessment, ana
 		RawType:      "AWS::EC2::Instance",
 		Category:     taxonomy.ComputeVM,
 		Region:       value,
-		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	})
 }
 
@@ -150,15 +157,17 @@ func fuzzTargetName(tb testing.TB, value string) (assessment.Assessment, analysi
 	return assessment.Assess(inv, cat), analysis.ReportMeta{InventoryName: inventoryFileName}, true
 }
 
-// fuzzResources is the one resource of the fuzz report: compute.vm, so the
-// fixture catalog's compute offering is a candidate and shows its name.
+// fuzzResources is the one resource of the fuzz report: compute.vm needing
+// node-high-availability, which the fixture catalog's compute offering lacks, so
+// the resource is of a partial fit, Resource details draws it, and its ID and raw
+// type reach the report (PRD #584 milestone 3, 6).
 func fuzzResources() []inventory.Resource {
 	return []inventory.Resource{{
 		ID:           "i-0123456789abcdef0",
 		RawType:      "AWS::EC2::Instance",
 		Category:     taxonomy.ComputeVM,
 		Region:       "eu-west-1",
-		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	}}
 }
 
