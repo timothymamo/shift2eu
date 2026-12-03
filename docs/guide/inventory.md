@@ -18,6 +18,19 @@ You need:
 - the programs from this repository, `docs/guide/inventory/aws.jq`, `gcp.jq` and `azure.jq`. A
   release archive ships them under `docs/guide/inventory/` too.
 
+The shorter path is one script per source, `shift2eu-inventory-aws.sh`, `shift2eu-inventory-gcp.sh`
+and `shift2eu-inventory-azure.sh`: each runs exactly this page's commands for its source and its
+program, which it embeds, and writes `inventories/<source>.inventory.json`; `--help` prints its
+options. It needs bash, the CLI and `jq`, no clone and no `.jq` file. Download it from the site's
+inventory page (its *Inventory guide*), where the release's manifest lists it with its SHA-256 ([Verify a release](verify-releases.md#verify-the-site)), or take it from a release
+archive, which holds the three scripts under `docs/guide/inventory/` with mode 0755, covered by the
+archive's attestation and `checksums.txt`. The scripts are generated from this page's command
+blocks (`make inventory-scripts`), so they cannot drift from it; read one before you run it.
+
+The easy route is your provider's own browser shell: AWS CloudShell, Google Cloud Shell and Azure
+Cloud Shell (Bash) have the CLI signed in and `jq` installed, so the commands and the scripts run there
+as they are, for GCP and Azure especially.
+
 Every command on this page reads: it lists, describes, gets, searches or queries, and never creates,
 updates, deletes or tags anything. Where a provider's inventory service must be switched on first
 (AWS Config, the GCP Cloud Asset API), this page says so and leaves that to your cloud administrator.
@@ -209,6 +222,11 @@ For each source you:
 2. run the source's program once, with `jq -n`, over every file in that directory, and redirect the
    result to `inventories/<source>.inventory.json`;
 3. review the inventory, and delete the collected directory.
+
+The source's script, `docs/guide/inventory/shift2eu-inventory-<source>.sh`, is the shorter path to
+the same result (see [Before you start](#before-you-start)): it does steps 1 and 2 with the same
+commands and program, and deletes the collected directory unless you give it `--keep-raw`; step 3,
+the review, stays yours.
 
 Run the commands from the directory you want the files in, such as a clone of this repository:
 `inventories/` and `*.inventory.json` are in its `.gitignore`, so neither the raw output nor an
