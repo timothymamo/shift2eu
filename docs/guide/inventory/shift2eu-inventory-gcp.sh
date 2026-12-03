@@ -89,12 +89,16 @@ dir_is_empty() {
 # private_dir refuses the pre-existing directory $1, named $2 in the messages,
 # when another local user could write to it: one that is not yours, one whose
 # mode lets the group or others write, and one with an ACL, which macOS keeps
-# out of the mode bits. When $3 is 1 and it is sticky (the 10th character of its
-# mode string t or T, as /tmp's), its mode may let others write, but it must be
-# yours or root's (the numeric owner ls -ldn prints third): in a sticky
-# directory an entry's own owner, the directory's owner and root can rename
-# that entry, so a sticky directory another user owns lets them swap what this
-# run writes there. ls -ld marks an ACL with a + after the mode bits (the 11th
+# out of the mode bits. First it refuses $1 when it is a symbolic link (its mode
+# string in ls -ldn starts with l): one swapped in after an earlier [ -L ] check
+# would be followed by mkdir -p and by [ -O ]. When $3 is 1 and it is sticky
+# (the 10th character of its mode string t or T, as /tmp's), its mode may let
+# others write, but it must be owned by your effective uid or by root (the
+# numeric owner ls -ldn prints third, against $EUID, the uid [ -O ] and the
+# writes use): in a sticky directory an entry's own owner, the directory's owner
+# and root can rename that entry, so a sticky directory another user owns lets
+# them swap what this run writes there. ls -ldn marks an ACL with a + after the
+# mode bits (the 11th
 # character); macOS marks extended attributes with an @ there instead, hiding
 # the +, so behind an @ ls -lde is read, which prints an ACL's entries after the
 # mode line: more than that line is an ACL. $4 says what such a user could do,
@@ -103,6 +107,11 @@ private_dir() {
   if ! dir_mode=$(ls -ldn -- "$1"); then
     usage_error "cannot read the mode of $2 with ls -ldn"
   fi
+  case $dir_mode in
+    l*)
+      usage_error "$2 is a symbolic link: another local user could swap it in after the check and mkdir -p would follow it; pass the directory it points to"
+      ;;
+  esac
   case $3$dir_mode in
     1?????????[tT]*)
       # The third field: skip the mode and the link count, and their blanks.
@@ -111,7 +120,7 @@ private_dir() {
       dir_owner=${dir_owner#*[[:blank:]]}
       dir_owner=${dir_owner#"${dir_owner%%[![:blank:]]*}"}
       dir_owner=${dir_owner%%[[:blank:]]*}
-      if [ "$dir_owner" != "$UID" ] && [ "$dir_owner" != 0 ]; then
+      if [ "$dir_owner" != "$EUID" ] && [ "$dir_owner" != 0 ]; then
         usage_error "$2 is sticky and not yours: whoever owns it can rename what this run writes there; $4, so move it away or pass another --out"
       fi
       ;;
@@ -131,7 +140,7 @@ private_dir() {
   esac
   case $dir_mode in
     ??????????+*)
-      usage_error "$2 has an ACL (the + after its mode in ls -ld), which can let another local user write to it: $4, so move it away or pass another --out"
+      usage_error "$2 has an ACL (the + after its mode in ls -ldn), which can let another local user write to it: $4, so move it away or pass another --out"
       ;;
     ??????????@*)
       # A command substitution drops the trailing line break, so a line break
