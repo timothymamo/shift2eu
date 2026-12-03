@@ -140,17 +140,26 @@ The generator refuses a program holding the delimiter line.
   before the run, it is kept: AWS removes the region directories it created there and names them, and
   GCP and Azure, which write their raw files into `<out>/<source>` itself, keep them and say so. Such a
   directory is accepted only when the visitor owns it (`[ -O ]`), neither its group nor others can write
-  to it (its `ls -ld` mode) and it has no ACL (a `+` as the 11th character of that mode string: macOS
-  keeps an ACL's entries out of the mode bits, so `drwx------+` can still let another user add a file),
-  else exit 2 before any CLI call: under a shared `--out`, another local user could have made it and
-  could plant a file or a link where a step writes. A `--out` that is there before the run is held to
-  the same owner, mode and ACL checks, except that a sticky one (the mode string's 10th character `t`
-  or `T`, as `/tmp`'s) is held to the ACL check alone, whoever owns it: whoever can write to a
-  non-sticky `--out` could rename the visitor's `<out>/<source>` away mid-run and put a directory of
-  their own there, while in a sticky one only that entry's owner (the visitor, who creates it `0700`),
-  the directory's owner or root can rename or remove it. The sticky directory's owner is trusted, as
-  root is for `/tmp`, so `--out /tmp` itself is accepted. No test covers a sticky `--out` another user
-  owns: that would need a root-owned sticky directory besides the real `/tmp`. The
+  to it (its `ls -ldn` mode) and it has no ACL, else exit 2 before any CLI call: under a shared
+  `--out`, another local user could have made it and could plant a file or a link where a step writes.
+  An ACL is a `+` as the 11th character of that mode string (macOS keeps an ACL's entries out of the
+  mode bits, so `drwx------+` can still let another user add a file), or, when that character is an
+  `@` (macOS marks extended attributes there and then hides the `+`, so `@` stands for `@+` too), an
+  `ls -lde` listing of more than the mode line, since `ls -lde` prints an ACL's entries after it; an
+  `@` whose listing is the mode line alone is an attribute, no ACL, and is accepted. A `--out` is held
+  to the same owner, mode and ACL checks, except that a sticky one (the mode string's 10th character
+  `t` or `T`) may be writable by others but must be the visitor's or root's (the numeric owner `ls
+  -ldn` prints, compared with bash's `$UID`): whoever can write to a non-sticky `--out` could rename
+  the visitor's `<out>/<source>` away mid-run and put a directory of their own there, and in a sticky
+  one that entry's owner (the visitor, who creates it `0700`), the directory's owner and root can
+  rename or remove it, so a sticky `--out` another user owns (a `/tmp/shift2eu` of mode 1777 they
+  made, say) would let them do the same. On Linux `--out /tmp` is accepted (root's, sticky, no ACL);
+  on macOS `/tmp` is a link to `/private/tmp`, which the link check refuses, so the visitor passes
+  `/private/tmp`, accepted unless it carries an ACL. The fake-CLI test covers a sticky `--out` another
+  user owns with a fake `ls` that answers another numeric owner for `ls -ldn`. `--out` is checked
+  before `mkdir -p` when it is there, and once more after `mkdir -p`, whoever made it, before any CLI
+  call: another local user could make it, writable by others, between the first check and `mkdir
+  -p`. The
   scripts check `--out` and `<out>/<source>`, not
   every ancestor: whoever owns `--out`'s parent can still rename `--out` itself, a residual the visitor
   avoids by choosing a `--out` under a directory of their own. The steps also run with noclobber
@@ -163,10 +172,14 @@ The generator refuses a program holding the delimiter line.
   or a terminal escape in a value would forge a line of the script's output. Every value a message
   echoes that comes from an option, the environment or a CLI is checked with the shared `has_control`
   first, and one holding a control character is refused with a message naming where it came from, never
-  the value, keeping the check's exit status: `--out`, `TMPDIR` and an unknown option (exit 2); AWS
+  the value, keeping the check's exit status. A control character is a C0 one or DEL (`[[:cntrl:]]`) or
+  a C1 one, U+0080-U+009F (U+009B starts a terminal escape), which `has_control` matches by its UTF-8
+  bytes, `0xC2` then `0x80`-`0x9F`, since no character class marks them in every locale. The values:
+  `--out`, `TMPDIR` and an unknown option (exit 2); AWS
   `--region`, `AWS_REGION`, `AWS_DEFAULT_REGION` and the `aws configure get region` answer (exit 2) and
-  a region `aws ec2 describe-regions` names, checked in its JSON before `jq -r` splits it into lines
-  (exit 4); GCP `--project` and the `gcloud config get-value project` answer (exit 2); Azure
+  a region `aws ec2 describe-regions` names, checked in its JSON, by code point (below 32, 127, or 128
+  to 159), before `jq -r` splits it into lines (exit 4); a name it answers that holds no control
+  character but is no region name is refused (exit 4) without naming the value either; GCP `--project` and the `gcloud config get-value project` answer (exit 2); Azure
   `--subscription` (exit 2) and the `az account show` answer (exit 4). The guide's Azure loops that put
   a resource ID into an `az rest` URL (`https://management.azure.com${id}/...`) skip, with a line on
   stderr that names no ID (`skipped an id that is no resource ID`), so the step warns, an ID that does

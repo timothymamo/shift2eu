@@ -142,8 +142,9 @@ Rules every script follows, each checked by milestone 1's tests or shellcheck:
 - No `eval`, no `source` of anything, no `curl`, `wget`, `nc` or other network tool, no `sudo`. The only
   programs it runs are the CLI, `jq` and POSIX utilities: `mkdir`, `rm` (only on what the run created:
   `<out>/<source>/` when it created it, its temporary directory and its staged inventory), `xargs`,
-  `printf`, `mktemp`, `cat` (the embedded program and the staged copy), `ls` (`ls -ld`, the mode of a
-  pre-existing `<out>/<source>/`) and `mv` (the rename).
+  `printf`, `mktemp`, `cat` (the embedded program and the staged copy), `ls` (`ls -ldn`, the mode and
+  numeric owner of `--out` and of a pre-existing `<out>/<source>/`, and `ls -lde`, the ACL behind a
+  macOS `@`) and `mv` (the rename). The visitor's uid is bash's own `$UID`, so no `id` is run.
 - It never prints, logs or writes a credential, a token or the environment, and never reads a CLI's
   credential or config file (CLAUDE.md rule 3); the sign-in check discards its output.
 - It writes only under `--out` and one `mktemp -d` directory for the embedded program, which it removes
@@ -239,10 +240,18 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
   it was. Each of the modes 0777, 0770 and 0707 is refused.
 - [x] Given a pre-existing `--out` that another local user could write to (mode 0777 or 0770, not
   sticky; or not the visitor's and not sticky), then exit 2 before any CLI call, naming the path and
-  why; given a sticky one (mode 1777, whoever owns it, so `--out /tmp` too: its owner, root for
-  `/tmp`, is trusted), then the run goes on and writes the inventory.
-- [x] Given a pre-existing `--out` or `<out>/<source>/` whose `ls -ld` mode string carries an ACL (a
-  `+` as its 11th character), then exit 2 before any CLI call, naming the path and the ACL.
+  why; given a sticky one (mode 1777) the visitor or root owns, then the run goes on and writes the
+  inventory; given a sticky one another user owns (`ls -ldn`'s numeric owner neither the visitor's
+  uid nor 0), then exit 2 before any CLI call, naming the path and saying it is not yours: in a sticky
+  directory its owner, root and an entry's owner may rename that entry. On Linux `--out /tmp` is
+  accepted (root's, sticky, no ACL); on macOS `/tmp` is a link to `/private/tmp`, which the link check
+  refuses, so pass `/private/tmp` (accepted unless it carries an ACL).
+- [x] Given a `--out` another local user makes, writable by others, between the script's check and its
+  `mkdir -p`, then the check after `mkdir -p` exits 2 before any CLI call, naming the path.
+- [x] Given a pre-existing `--out` or `<out>/<source>/` whose `ls -ldn` mode string carries an ACL (a
+  `+` as its 11th character, or an `@` there, macOS's mark that hides the `+`, with an `ls -lde`
+  listing of more than the mode line), then exit 2 before any CLI call, naming the path and the ACL;
+  an `@` whose `ls -lde` listing is the mode line alone (an extended attribute) is accepted.
 - [x] Given Azure `--subscription` holding a control character, then exit 2 before any CLI call; given
   an `az account show` answer holding one, then exit 4 before any collect call.
 - [x] Given AWS `--region` or `AWS_REGION` holding a control character, or an `aws configure get
@@ -250,7 +259,11 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
   one, then exit 4 before any collect call; given GCP `--project` holding one, then exit 2 before any
   CLI call, and given a `gcloud config get-value project` answer holding one, then exit 2 before any
   collect call. Each message says `control character` and names where the value came from, never the
-  value, so no forged line reaches stderr.
+  value, so no forged line reaches stderr. A control character is a C0 one, DEL or a C1 one
+  (U+0080-U+009F, matched by its UTF-8 bytes in any locale). Given a region `aws ec2 describe-regions`
+  names that holds none but is no region name, then exit 4, saying `no region name` without the value.
+- [x] Given `--out`, `TMPDIR` or an unknown option holding a control character, then exit 2 before any
+  CLI call, the message naming where the value came from, never the value.
 - [x] Given an Azure account list holding an ID that is no resource ID (not `/subscriptions/...`, or
   holding `?`, `#`, `@`, `%`, `\`, white space or a control character), then no `az rest` call is made
   with it, the step warns with a line that names no ID (`skipped an id that is no resource ID`), no
