@@ -851,6 +851,53 @@ func TestInventoryScriptAWS(t *testing.T) {
 		wantACLRefusal(t, run, "inventories")
 	})
 
+	t.Run("a pre-existing --out whose mode string shows @ and an ACL entry under ls -lde is refused before any CLI call", func(t *testing.T) {
+		// macOS prints @ after the mode bits for a directory with extended
+		// attributes or an ACL, and keeps an ACL's entries out of ls -ld: only
+		// ls -lde prints them, after the mode line. A directory whose -lde output
+		// holds more than that line has an ACL, so it is refused like the + marker
+		// (L1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL("inventories", true)},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantACLRefusal(t, run, "inventories")
+	})
+
+	t.Run("a pre-existing --out whose mode string shows @ but whose ls -lde output is one line is accepted", func(t *testing.T) {
+		// On macOS @ marks an extended attribute as well as an ACL, so @ alone is no
+		// refusal: a directory whose ls -lde output is the mode line alone has an
+		// attribute and no ACL, and the run goes on (L1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL("inventories", false)},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory into an --out whose @ marks an attribute alone (%v), want it accepted: only an ACL after the mode line is refused (L1, round 3)", err)
+		}
+	})
+
 	t.Run("a pre-existing --out that is sticky is accepted", func(t *testing.T) {
 		// A sticky world-writable --out such as /tmp itself is safe: inside it only
 		// a directory's own owner can rename it, so the visitor's <out>/aws stays
@@ -869,6 +916,72 @@ func TestInventoryScriptAWS(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
 			t.Errorf("the run wrote no inventory into the sticky --out (%v), want it accepted: only a directory's own owner can rename <out>/aws inside a sticky directory, so a world-writable --out there is no hole (M1)", err)
 		}
+	})
+
+	t.Run("a sticky --out owned by another user is refused before any CLI call", func(t *testing.T) {
+		// A sticky directory only lets an entry's owner, the directory's owner or
+		// root rename that entry, so a sticky --out another local user owns is not
+		// safe: as its owner they can rename the visitor's <out>/aws away mid-run and
+		// put a directory of their own there. The real directory here is the
+		// visitor's, so the refusal can only come from the owner ls -ldn reports: the
+		// fake ls answers a numeric owner of 1234 for it (M1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, "inventories"), 0o777|fs.ModeSticky)
+			},
+			toolWrappers: map[string]string{"ls": fakeLSStickyOwnedBy("inventories", "1234")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantNotYoursRefusal(t, run, "inventories")
+	})
+
+	t.Run("a sticky --out owned by root is accepted", func(t *testing.T) {
+		// /tmp itself is root's and sticky, and the owner's being root is what makes
+		// it safe, so ls -ldn's numeric owner 0 is accepted and the run goes on
+		// (M1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, "inventories"), 0o777|fs.ModeSticky)
+			},
+			toolWrappers: map[string]string{"ls": fakeLSStickyOwnedBy("inventories", "0")},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory into a sticky --out owned by root (%v), want it accepted: root is trusted as /tmp's owner is (M1, round 3)", err)
+		}
+	})
+
+	t.Run("a --out another local user makes between the check and mkdir is refused before any CLI call", func(t *testing.T) {
+		// A --out that does not exist yet was never checked, so another local user
+		// could make it, world-writable, between the script's `[ -d ]` and its
+		// mkdir -p. The fake mkdir makes it 0777 first, the race's result, and the
+		// check after mkdir -p refuses it before any CLI call (L1, round 3).
+		run := runAWSScript(t, scriptRunOptions{
+			env:          awsRegionEnv(awsRegion),
+			toolWrappers: map[string]string{"mkdir": fakeMkdirMakingTheOutFirst("inventories")},
+		})
+
+		t.Cleanup(func() {
+			if err := os.Chmod(filepath.Join(run.dir, "inventories"), 0o700); err != nil && !errors.Is(err, os.ErrNotExist) { //nolint:gosec // restoring the user's own bits, so the run's temporary directory is removable
+				t.Errorf("restore the user's own bits on the --out the fake mkdir made: %v", err)
+			}
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantWritableRefusal(t, run, "inventories")
 	})
 
 	t.Run("clean-up removes a symlink inside the raw output and leaves its target", func(t *testing.T) {
@@ -1478,6 +1591,55 @@ func TestInventoryScriptAWS(t *testing.T) {
 		wantNoCalls(t, run)
 
 		wantACLRefusal(t, run, planted)
+	})
+
+	t.Run("a pre-existing empty <out>/aws whose mode string shows @ and an ACL entry under ls -lde is refused before any CLI call", func(t *testing.T) {
+		// The macOS @ half of the <out>/aws check: @ can mark an ACL, which only
+		// ls -lde prints, and a directory whose -lde output holds more than the mode
+		// line has one, so it is refused (L1, round 3).
+		planted := filepath.Join("inventories", "aws")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, planted), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing <out>/aws: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL(planted, true)},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantACLRefusal(t, run, planted)
+	})
+
+	t.Run("a pre-existing empty <out>/aws whose mode string shows @ but whose ls -lde output is one line is accepted", func(t *testing.T) {
+		// @ alone is an extended attribute on macOS, not an ACL: a <out>/aws whose
+		// ls -lde output is the mode line alone is the visitor's alone, so the run
+		// writes into it (L1, round 3).
+		planted := filepath.Join("inventories", "aws")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, planted), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing <out>/aws: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACL(planted, false)},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory with a pre-existing <out>/aws whose @ marks an attribute alone (%v), want it accepted: only an ACL after the mode line is refused (L1, round 3)", err)
+		}
 	})
 
 	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
@@ -2308,6 +2470,86 @@ exec @REAL@ "$@"
 `
 }
 
+// fakeLSStickyOwnedBy is the fake ls of the sticky --out rows: for path it
+// prints a sticky 1777 mode string, with owner owner in the third field when
+// ls -ldn asks for the numeric owner and a name when plain ls -ld asks; a call
+// for any other path is the machine's ls (M1, round 3).
+func fakeLSStickyOwnedBy(path, owner string) string {
+	return fmt.Sprintf(`path=
+numeric=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ]; then
+  if [ "$numeric" = 1 ]; then
+    printf 'drwxrwxrwt 2 %s %s 64 Jan  1 00:00 %%s\n' "$path"
+  else
+    printf 'drwxrwxrwt 2 user group 64 Jan  1 00:00 %%s\n' "$path"
+  fi
+  exit 0
+fi
+exec @REAL@ "$@"
+`, path, owner, owner)
+}
+
+// fakeLSClaimingMacACL is the fake ls of the macOS @ rows: macOS prints @ after
+// the mode bits for a directory with extended attributes or an ACL, and prints
+// an ACL's entries only with ls -lde, after the mode line. For path it prints
+// drwx------@ for ls -ld and ls -ldn and, for ls -lde, that line followed by one
+// ACL entry when acl is set; a call for any other path is the machine's ls
+// (L1, round 3).
+func fakeLSClaimingMacACL(path string, acl bool) string {
+	entries := "0"
+	if acl {
+		entries = "1"
+	}
+
+	return fmt.Sprintf(`path=
+numeric=0
+extended=0
+for arg in "$@"; do
+  case $arg in
+    --) ;;
+    -*)
+      case $arg in *e*) extended=1 ;; esac
+      case $arg in *n*) numeric=1 ;; esac
+      ;;
+    *) path=$arg ;;
+  esac
+done
+if [ "$path" = '%s' ]; then
+  if [ "$numeric" = 1 ]; then
+    printf 'drwx------@ 2 %d %d 64 Jan  1 00:00 %%s\n' "$path"
+  else
+    printf 'drwx------@ 2 user group 64 Jan  1 00:00 %%s\n' "$path"
+  fi
+  if [ "$extended" = 1 ] && [ '%s' = 1 ]; then
+    printf ' 0: group:everyone allow add_file,delete_child\n'
+  fi
+  exit 0
+fi
+exec @REAL@ "$@"
+`, path, os.Getuid(), os.Getgid(), entries)
+}
+
+// fakeMkdirMakingTheOutFirst is the fake mkdir of the row where another local
+// user makes --out between the script's check and its mkdir -p: for
+// `mkdir -p -- path` it makes path mode 0777 first, the race's result, then runs
+// the machine's mkdir, and every other call is the machine's mkdir (L1, round 3).
+func fakeMkdirMakingTheOutFirst(path string) string {
+	return fmt.Sprintf(`if [ "$*" = '-p -- %s' ]; then
+  @REAL@ -m 0777 -- '%s'
+fi
+exec @REAL@ "$@"
+`, path, path)
+}
+
 // fakeMvPlantingADirectory is the fake mv of the row where a directory stands at
 // the inventory's path in the instant between the script's last check and its
 // rename: the machine's mv moves the staged file into it, so the row sees what
@@ -2749,6 +2991,23 @@ func wantACLRefusal(t *testing.T, run scriptRunBase, path string) {
 
 	if !strings.Contains(out.stderr, "ACL") {
 		t.Errorf("stderr = %q, want it saying %s has an ACL: a mode of drwx------+ hides an entry that lets another local user write there, so the marker is refused (L1)", out.stderr, path)
+	}
+}
+
+// wantNotYoursRefusal holds a refused run's stderr to the refusal of a path the
+// visitor does not own: it names the path and says it is not theirs, because the
+// directory's owner could rename what this run writes in it (M1, round 3).
+func wantNotYoursRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the path the run refuses because it is not the visitor's (M1, round 3)", out.stderr, path)
+	}
+
+	if !strings.Contains(out.stderr, "not yours") {
+		t.Errorf("stderr = %q, want it saying %s is not yours: a sticky directory its owner can rename the visitor's entries in, and any other directory its owner can write to, so the run refuses it (M1, round 3)", out.stderr, path)
 	}
 }
 

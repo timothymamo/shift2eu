@@ -1127,6 +1127,25 @@ func TestInventoryScriptGCP(t *testing.T) {
 		}
 	})
 
+	t.Run("a sticky --out owned by another user is refused before any CLI call", func(t *testing.T) {
+		// The shared --out check reads the owner ls -ldn reports for a sticky
+		// directory, and GCP's script runs it too: another local user who owns the
+		// sticky --out could rename the visitor's <out>/gcp away mid-run (M1, round 3).
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, "inventories"), 0o777|fs.ModeSticky)
+			},
+			toolWrappers: map[string]string{"ls": fakeLSStickyOwnedBy("inventories", "1234")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		wantNotYoursRefusal(t, run, "inventories")
+	})
+
 	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
 		// The steps run with noclobber, so no `>` opens a file that already exists:
 		// a link planted at the path of a file a step writes with `>` fails that step
