@@ -760,8 +760,8 @@ var (
 	nodeRealPath    = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeRealPathCond), nodeRealPathCond, nodeRealPathMsg)
 	nodeLibLink     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, libLinkMsg)
 	// A digest covers a file's bytes alone: a file the session added, a
-	// directory or link it put in place of one, or a link it retargeted, is a
-	// change only the tree's sorted entry list shows, and node loads code from a node_modules
+	// directory or link it put in place of one (a link it adds is an `l`
+	// entry the recorded list does not hold), is a change only the tree's sorted entry list shows, and node loads code from a node_modules
 	// directory on the action's path or in the runner's global folders, which
 	// no digest of the action's tree covers (the round's audit L1 and review
 	// S3). The record step lists the tree and installs the list beside the
@@ -939,7 +939,7 @@ const (
 	// session, names the worker or the link it found.
 	workerNoneCond  = `if [ -z "${worker}" ]`
 	workerNoneMsg   = "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
-	workerPlaceCond = `if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]`
+	workerPlaceCond = `if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]`
 	workerPlaceMsg  = "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
 	workerLinkMsg   = "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
 	// The verify step's three name the root node.paths records, never the
@@ -1017,7 +1017,11 @@ var workerVersion = []string{
 // bindingLines are the lines a step binds the runner root R with (issue
 // #853): the walk, the refusal of no worker, its version, the refusal of a
 // worker at another place, R, and the refusal of a link from /home/runner
-// down to R, each refusal by the step's own message.
+// down to R, each refusal by the step's own message. No behaviour case
+// reaches the link refusal: /proc/<pid>/exe is already the worker's real
+// path, so a link at actions-runner, cached or the version, present when the
+// walk runs, fails the place refusal first. The branch stays for a component
+// swapped in after the exe path was read.
 func bindingLines(noneMsg, placeMsg, linkMsg string) []string {
 	return slices.Concat(
 		workerWalk,

@@ -1435,7 +1435,7 @@ jobs:
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
             *) version="" ;;
           esac
-          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
@@ -1618,7 +1618,7 @@ jobs:
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
             *) version="" ;;
           esac
-          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi

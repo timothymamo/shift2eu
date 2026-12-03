@@ -1572,7 +1572,11 @@ jobs:
       # <version> one directory, and R is its <version> directory, with no link on the way from /home/runner
       # down to R. The hosted image keeps several cached runner versions, which a search of /home/runner
       # finds all of (run 47118406605); the ones that do not run the step are ignored (issue #853). No
-      # Runner.Worker among the ancestors, one elsewhere, or a link on its path is refused. The nodes
+      # Runner.Worker among the ancestors, one elsewhere (a <version> that is empty, holds a /, is . or ..
+      # or holds a control character, or a worker that is no regular file), or a link on its path is
+      # refused. /proc/<pid>/exe is already the worker's real path, so a link present when the walk runs,
+      # at actions-runner, cached or <version>, shows as a worker elsewhere: the link walk down from R is
+      # kept for a component swapped in after the exe path was read. The nodes
       # are every R/externals/node*/bin/node, node24 (the action's runs.using) required, and each is checked
       # before it is digested: no link from /home/runner down to it or at its lib or lib/node, since node
       # derives $PREFIX from its real path; a regular file that is its own readlink -f path, so a FIFO never
@@ -1612,7 +1616,7 @@ jobs:
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
             *) version="" ;;
           esac
-          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
@@ -1791,7 +1795,10 @@ jobs:
       # recorded link is left for the session to retarget: a link it adds is an entry the list compare
       # refuses. Before either, it reads node.paths, binds the runner root to the Runner.Worker that
       # executes this step as the record step does (its ancestors' /proc/<pid>/exe, at
-      # /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, no link on its path; other cached
+      # /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, <version> one directory that is no
+      # . or .. and holds no control character, the worker a regular file, no link on its path, a link
+      # present when the walk runs showing as a worker elsewhere since /proc/<pid>/exe is already its real
+      # path, the link walk kept for a component swapped in after that read; other cached
       # versions ignored, issue #853) and requires it to be node.paths' first line, requires the node set
       # it finds under that root to be node.paths' list exactly, and only then runs the record step's
       # node checks again (a link, a node that is no regular file or not its own real path, a lib/node,
@@ -1827,7 +1834,7 @@ jobs:
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
             *) version="" ;;
           esac
-          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi

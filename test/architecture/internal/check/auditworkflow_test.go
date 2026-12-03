@@ -5334,7 +5334,7 @@ const (
             exit 1
           fi
 `
-	auditModelRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+	auditModelRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
@@ -5360,7 +5360,7 @@ const (
             exit 1
           fi
 `
-	auditModelVerifyRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+	auditModelVerifyRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
@@ -5487,7 +5487,7 @@ const (
 // trap pair runs one line before the list, whose result the step refuses after it; auditModelTreeInstall
 // installs that list root-owned with mode 0444 under /srv/audit, where the session cannot rewrite it. A
 // digest covers a file's bytes and nothing else, so a file the session added, a directory it put in place of
-// one, or a link it retargeted under the same name, is a change only the entry list shows (issue #813, item
+// one (a link it adds is an `l` entry the recorded list does not hold), is a change only the entry list shows (issue #813, item
 // 10, the round's audit L1 and review S3, issues #847 and its audit finding N2 and round 4).
 const (
 	auditModelTreeLinks   = "          links=\"$(find \"/home/runner/work/_actions/actions/upload-artifact\" -type l -print)\"\n"
