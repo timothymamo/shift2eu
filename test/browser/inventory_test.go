@@ -255,8 +255,14 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 					source.script, served, wantType)
 			}
 
-			// Read what the origin served, byte by byte, so the link is held to the
-			// file the release ships and not to some other file that answers.
+			// Read what the origin served, so the link is held to the file the
+			// release ships and not to some other file that answers. The loop is
+			// hand-written because io, whose io.ReadAll would read the body in one
+			// call, is not in depguard's browser-smoke-test allow list, and errors,
+			// whose errors.Is would name the end of the body, is not either, so the
+			// end is the reader's own io.EOF by its text. Any other read error means
+			// the body broke mid-way and the bytes below are a part of a file: that
+			// fails the case instead of being read as the end.
 			body := make([]byte, 0, len(want))
 			buffer := make([]byte, 4096)
 
@@ -264,9 +270,15 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 				read, err := response.Body.Read(buffer)
 				body = append(body, buffer[:read]...)
 
-				if err != nil {
-					break
+				if err == nil {
+					continue
 				}
+
+				if err.Error() != "EOF" {
+					t.Fatalf("read the body the origin serves for %s: %v, want the whole body: the comparison below needs every byte of it", source.script, err)
+				}
+
+				break
 			}
 
 			if string(body) != string(want) {
