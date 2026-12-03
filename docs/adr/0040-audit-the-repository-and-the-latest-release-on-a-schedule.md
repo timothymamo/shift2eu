@@ -3037,6 +3037,49 @@ two model-free steps check the code it runs:
   `node_modules` on the action's path or in node's global folders. What is not: the environment the
   action's node starts with (below), and anything node reads outside those paths that the runner
   itself does not put there.
+- *Amended 2026-12-03 (issue #847, PR #851's follow-up round): the record and verify steps anchor the
+  node on the runner root.* **Cause.** The maintainer's run 47057098879 (runner 2.338.2, image
+  `ubuntu-24.04` 20261122.23.1) failed in the record step with `the upload action's digests miss its
+  code or the runner's node`: the hosted runner is installed in a versioned directory,
+  `/home/runner/actions-runner/cached/2.338.2`, so its node is at
+  `.../cached/2.338.2/externals/node24/bin/node`, seven directories below `/home/runner`, and the
+  `find /home/runner -maxdepth 6` search never reached it. The same depth limit made the `lib/node`
+  search and the link search above vacuous on that layout: they checked nothing there. (`*` in `find
+  -path` also matches `/`, so the loose patterns read nested `lib/node_modules/**/bin` directories as
+  well.) Every `-maxdepth 6` search of `/home/runner`, `libnode` and `linkednode` above are replaced:
+  - **The runner root R.** `find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path
+    "/home/runner/*/bin/Runner.Worker" -type f -print` must find exactly one file; R is the directory
+    above its `bin`. `work` is pruned, so a `bin/Runner.Worker` the session's workspace holds is no
+    second root, and `find` follows no link, so a linked `actions-runner`, `cached` or version
+    directory leaves no root. The anchor is the runner's own `bin/Runner.Worker`, not a depth guess,
+    so the older unversioned layout (`/home/runner/actions-runner/bin`) is found as well.
+  - **The node set.** The nodes are every `R/externals/node*/bin/node`, by a glob anchored on R, and
+    `R/externals/node24/bin/node` must be a regular file (the action's `runs.using` is `node24`). Each
+    node is checked **before** it is digested: no component from `/home/runner` down to it is a
+    symlink, nor its `lib` or `lib/node`; it is a regular file, and `readlink -f` gives its own path; and
+    its `lib/node`, node's third global folder, does not exist. A FIFO in a node's place so never
+    reaches `sha256sum`. The release's `bin/npm`, `bin/npx` and `bin/corepack` links are never examined.
+    This closes the residual above (follow-up A of PR #851): a symlinked ancestor above `externals`
+    (`externals`, the version directory, `cached`, `actions-runner`) is refused by name, or, for the
+    three that hold `bin/Runner.Worker`, leaves no root.
+  - **`node.paths`.** The record step digests the action's files and each node by the path the checks
+    accepted into `/srv/audit/actions.sha256`, and writes R on the first line and each node after it to
+    a second root-owned `0444` file, `/srv/audit/node.paths`. It then requires a digest line of the
+    action's code and one of every node (`awk`, by the path in column 67, never a pipe into `grep -q`,
+    which `pipefail` could fail on a closed pipe). The verify step re-locates R and requires it to be
+    `node.paths`' first line, runs the same node checks, requires the node set to be the recorded list
+    exactly, and only then runs `sha256sum --check --strict`, the tree compare and the `node_modules`
+    refusal, which no longer carries a `libnode` clause.
+  - **Diagnosable errors.** Every refusal of either step is one `::error title=Audit model::` line that
+    names its check (the runner root, the runner node, the link check, the node global folder, the
+    manifest, the node set) and the path or paths it found or missed - for the root, the searched
+    `/home/runner` and the count, or the roots found - never a file's bytes or an environment value
+    (runbook step 10 lists them). Every path is quoted, so a path with a space stays one word.
+  - `check.AuditWorkflow` pins both scripts line by line in the new shape and refuses the old one;
+    `test/architecture` runs both steps, as the workflow ships them, under bash over a tree of the
+    hosted runner's layout (the six shipped links, the nested `lib/node_modules`, the alpine nodes, a
+    `work` decoy) and over each case the steps must refuse. Not adopted: a cross-check of the node the
+    runner runs (`/proc/$PPID/exe`), an untested hypothesis, left as a follow-up.
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned

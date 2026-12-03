@@ -1561,26 +1561,21 @@ jobs:
       # root-owned, read-only files the session cannot rewrite. The step before the upload re-reads them:
       # a file changed or removed fails its digest, an entry added, removed or retyped fails the list, and
       # a node_modules directory on the action's path or in node's global folders, which no digest covers,
-      # is refused in both steps (issue #813, item 10, ADR 0040). Node's third global folder,
-      # $PREFIX/lib/node, is refused the same way, under either layout: find searches for it as a command
-      # of its own, whose result the refusal's last clause reads, since a glob in the condition left [ with
-      # too many words once the image held two nodes, a status the if reads as false (issue #836). The
-      # runner's install directory is under
-      # /home/runner (its node in externals/ or cached/externals/, by image), so the node search reads
-      # /home/runner to the depth of either layout; a manifest that misses the action's code or a node is
-      # refused, so a path the image moved fails the step instead of leaving the node unchecked. A search
-      # that cannot read a directory ends the step with its own line (the ERR trap, set only around the
-      # searches, writing to the step's own output on fd 3, since the digests' group sends fd 1 to the
-      # manifest), never set -e's bare exit. A link at one of the named components of an externals
-      # directory (externals/ itself, node*, bin, bin/node, lib, lib/node) or a bin/node that is no
-      # regular file is refused, here and again in the verify step: node derives $PREFIX from its real
-      # path, so such a link could put $PREFIX/lib/node outside the path the searches read, and a linked
-      # directory hides the node from them (issue #847, item 4 and its review findings). Only those
-      # components are refused as links: the runner release ships bin/npm, bin/npx and bin/corepack as
-      # links into lib/node_modules, which move no $PREFIX, so they are deliberately left alone. The
-      # timeout of 5 minutes covers the five searches (three of them walks of /home/runner to depth 6,
-      # the others of the action's small tree) on a cold first run and keeps a stalled one from eating
-      # the session's budget.
+      # is refused in both steps (issue #813, item 10, ADR 0040). The runner root R is the one directory
+      # whose bin/Runner.Worker is at depth 5 or less of /home/runner, work pruned and no link followed: on
+      # the hosted image the versioned actions-runner/cached/<version>, whose nodes are seven directories
+      # down, out of reach of the -maxdepth 6 search this replaces (issue #847, run 47057098879). The nodes
+      # are every R/externals/node*/bin/node, node24 (the action's runs.using) required, and each is checked
+      # before it is digested: no link from /home/runner down to it or at its lib or lib/node, since node
+      # derives $PREFIX from its real path; a regular file that is its own readlink -f path, so a FIFO never
+      # reaches sha256sum; and no lib/node, node's third global folder. The release's bin/npm, bin/npx and
+      # bin/corepack links are never examined. R and the nodes go into the root-owned, read-only
+      # /srv/audit/node.paths the verify step compares with; a manifest that misses the action's code or a
+      # node is refused. Every refusal is one ::error line naming its check and the path or paths, never a
+      # file's bytes. A search that cannot read a directory ends the step with its own line (the ERR trap,
+      # set only around the searches, writing to the step's own output on fd 3, since the digests' group
+      # sends fd 1 to the manifest), never set -e's bare exit. The timeout of 5 minutes covers the searches
+      # on a cold first run and keeps a stalled one from eating the session's budget.
       - name: Record the upload action's digests
         timeout-minutes: 5
         run: |
@@ -1590,37 +1585,86 @@ jobs:
             echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10" >&3
           }
           manifest="${RUNNER_TEMP}/actions.sha256"
+          nl=$'\n'
+          trap unreadable ERR
+          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"
+          trap - ERR
+          if [ -z "${workers}" ]; then
+            echo "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10"
+            exit 1
+          fi
+          if [ "${workers}" != "${workers%%"${nl}"*}" ]; then
+            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//"${nl}"/ }: see runbook step 10"
+            exit 1
+          fi
+          runner="${workers%/bin/Runner.Worker}"
+          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${runner}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            exit 1
+          fi
+          nodes=()
+          for node in "${runner}"/externals/node*/bin/node; do
+            part="${node}"
+            while :; do
+              if [ -L "${part}" ]; then
+                echo "::error title=Audit model::the link check found a link at ${part}, on the path of the runner node ${node}: see runbook step 10"
+                exit 1
+              fi
+              case "${part}" in
+                "/home/runner"/*) part="${part%/*}" ;;
+                *) break ;;
+              esac
+            done
+            if [ ! -f "${node}" ]; then
+              echo "::error title=Audit model::the runner node check found ${node}, which is no regular file: see runbook step 10"
+              exit 1
+            fi
+            if [ "$(readlink -f "${node}")" != "${node}" ]; then
+              echo "::error title=Audit model::the link check found that the runner node ${node} is not its own real path: see runbook step 10"
+              exit 1
+            fi
+            for part in "${node%/bin/node}/lib" "${node%/bin/node}/lib/node"; do
+              if [ -L "${part}" ]; then
+                echo "::error title=Audit model::the link check found a link at ${part}, beside the runner node ${node}: see runbook step 10"
+                exit 1
+              fi
+            done
+            if [ -e "${node%/bin/node}/lib/node" ]; then
+              echo "::error title=Audit model::the node global folder check found ${node%/bin/node}/lib/node, the third global folder of the runner node ${node}: see runbook step 10"
+              exit 1
+            fi
+            nodes+=("${node}")
+          done
           trap unreadable ERR
           {
-            find /home/runner/work/_actions/actions/upload-artifact -type f -print0 | sort -z | xargs -0 -r sha256sum
-            find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' -type f -print0 | sort -z | xargs -0 -r sha256sum
+            find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | sort -z | xargs -0 -r sha256sum
+            sha256sum -- "${nodes[@]}"
           } > "${manifest}"
           trap - ERR
           sudo install -o root -g root -m 0444 "${manifest}" /srv/audit/actions.sha256
           rm -f "${manifest}"
+          printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"
+          sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
+          rm -f "${RUNNER_TEMP}/node.paths"
           trap unreadable ERR
-          find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"
+          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"
           trap - ERR
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
           rm -f "${RUNNER_TEMP}/actions.list"
-          trap unreadable ERR
-          libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"
-          trap - ERR
-          trap unreadable ERR
-          linkednode="$(find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"
-          trap - ERR
-          if [ -n "${linkednode}" ]; then
-            echo "::error title=Audit model::the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
-            exit 1
-          fi
-          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi
-          if ! grep -Eq '^[0-9a-f]{64}  /home/runner/work/_actions/actions/upload-artifact/' /srv/audit/actions.sha256 || ! grep -Eq '^[0-9a-f]{64}  /home/runner/.*/externals/node[^/]*/bin/node$' /srv/audit/actions.sha256; then
-            echo "::error title=Audit model::the upload action's digests miss its code or the runner's node: see runbook step 10"
+          if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
+            echo "::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ')see runbook step 10"
             exit 1
           fi
+          for node in "${nodes[@]}"; do
+            if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256; then
+              echo "::error title=Audit model::the manifest check found no digest of the runner node ${node}: see runbook step 10"
+              exit 1
+            fi
+          done
       # Model-free, while sudo still works and before the sandbox preflight: no Docker daemon, no stale
       # socket file (stopping docker.socket leaves it on the runner image, issue #574), no sudo rule for the
       # runner's user, and the owners and modes the launcher cannot check itself, /srv, /srv/audit, bin/,
@@ -1701,33 +1745,86 @@ jobs:
       # (issue #813, item 10). The root-only PATH keeps the checks on /usr/bin's sha256sum and cmp. The
       # tree is listed and compared through one pipe, so the step writes no file of its own under
       # $RUNNER_TEMP, which the model session could have written; under pipefail a tree it cannot read
-      # fails the pipeline and so reaches the same runbook line (issue #836). Node's third global folder
-      # is searched as in the record step, its failure handled on its own line, since this step sets no
-      # ERR trap, and so is a link at externals/ or its node's own directories (the shipped bin/npm, npx
-      # and corepack links left alone) or a node that is no regular file, which the session could have
-      # left between the two steps (issue #847's review findings). Its two walks of /home/runner and the
-      # action's small tree fit the same 5 minutes as the record step's.
+      # fails the pipeline and so reaches the same runbook line (issue #836). Before any digest is read,
+      # it re-locates the runner root as the record step does and requires it to be node.paths' first
+      # line, runs the record step's node checks again (a link, a node that is no regular file or not its
+      # own real path, a lib/node, which the session could have left between the two steps), and
+      # requires the node set to be node.paths' list exactly, each refusal naming its check and the paths
+      # (issue #847). Its search fails on its own line, since this step sets no ERR trap. Its walk of
+      # /home/runner to depth 5 and the action's small tree fit the same 5 minutes as the record step's.
       - name: Verify the upload action's digests
         timeout-minutes: 5
         env:
           PATH: /usr/sbin:/usr/bin:/sbin:/bin
         run: |
           set -euo pipefail
+          nl=$'\n'
+          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)" || { echo "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"; exit 1; }
+          if [ -z "${workers}" ]; then
+            echo "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10"
+            exit 1
+          fi
+          if [ "${workers}" != "${workers%%"${nl}"*}" ]; then
+            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//"${nl}"/ }: see runbook step 10"
+            exit 1
+          fi
+          runner="${workers%/bin/Runner.Worker}"
+          recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
+          if [ "${runner}" != "${recorded%%"${nl}"*}" ]; then
+            echo "::error title=Audit model::the runner root check found ${runner} where /srv/audit/node.paths records ${recorded%%"${nl}"*}: see runbook step 10"
+            exit 1
+          fi
+          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${runner}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            exit 1
+          fi
+          nodes=()
+          for node in "${runner}"/externals/node*/bin/node; do
+            part="${node}"
+            while :; do
+              if [ -L "${part}" ]; then
+                echo "::error title=Audit model::the link check found a link at ${part}, on the path of the runner node ${node}: see runbook step 10"
+                exit 1
+              fi
+              case "${part}" in
+                "/home/runner"/*) part="${part%/*}" ;;
+                *) break ;;
+              esac
+            done
+            if [ ! -f "${node}" ]; then
+              echo "::error title=Audit model::the runner node check found ${node}, which is no regular file: see runbook step 10"
+              exit 1
+            fi
+            if [ "$(readlink -f "${node}")" != "${node}" ]; then
+              echo "::error title=Audit model::the link check found that the runner node ${node} is not its own real path: see runbook step 10"
+              exit 1
+            fi
+            for part in "${node%/bin/node}/lib" "${node%/bin/node}/lib/node"; do
+              if [ -L "${part}" ]; then
+                echo "::error title=Audit model::the link check found a link at ${part}, beside the runner node ${node}: see runbook step 10"
+                exit 1
+              fi
+            done
+            if [ -e "${node%/bin/node}/lib/node" ]; then
+              echo "::error title=Audit model::the node global folder check found ${node%/bin/node}/lib/node, the third global folder of the runner node ${node}: see runbook step 10"
+              exit 1
+            fi
+            nodes+=("${node}")
+          done
+          found="$(printf '%s\n' "${runner}" "${nodes[@]}")"
+          if [ "${found}" != "${recorded}" ]; then
+            echo "::error title=Audit model::the node set check found ${found//"${nl}"/ } where /srv/audit/node.paths records ${recorded//"${nl}"/ }: see runbook step 10"
+            exit 1
+          fi
           if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          if ! find /home/runner/work/_actions/actions/upload-artifact -printf '%y %p\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then
+          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)" || { echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"; exit 1; }
-          linkednode="$(find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)" || { echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"; exit 1; }
-          if [ -n "${linkednode}" ]; then
-            echo "::error title=Audit model::the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
-            exit 1
-          fi
-          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
+          if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
           fi

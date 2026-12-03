@@ -3219,12 +3219,36 @@ The model job's errors that point here are titled `Audit model`. What each means
   rather than pass the run (ADR 0040, issue #813). No transcript draws it today, so it means the
   judge's code changed: report it as an issue with the CLI version pinned in
   `.github/claude-code.yaml`, and do not change the judge in the workflow.
-- `the upload action's digests miss its code or the runner's node: see runbook step 10`: the step
-  before the hardening found no file of `actions/upload-artifact` under `/home/runner/work/_actions/`
-  or no `externals/node*/bin/node` under `/home/runner` (ADR 0040, issue #813 item 10). The runner image
-  moved the runner's install directory or the actions' unpack directory: find, on a runner of the same
-  image, where the runner keeps its node binaries and the unpacked action, change the step's paths and
-  `check.AuditWorkflow`'s patterns to match, and start the new run. Nothing ran yet, so nothing to rotate.
+- The record step (before the session) and the verify step (before the upload) find the runner's
+  install directory, the runner root, by its `bin/Runner.Worker` (on the hosted image
+  `/home/runner/actions-runner/cached/<version>`), check each `externals/node*/bin/node` under it and
+  record the root and the nodes in `/srv/audit/node.paths` (ADR 0040, issue #847). Each refusal names
+  its check and the paths it found or missed. From the record step nothing ran yet, so nothing to
+  rotate: the runner image changed; report it with the line, since the check cannot be kept with that
+  image. From the verify step, the session changed the tree between the two steps: treat it as the
+  digest line below (a possible escape from the sandbox; keep the log, do not re-run before the cause
+  is known, rotate if the session could have reached a secret). The lines:
+  - `the runner root check found <n> bin/Runner.Worker files in /home/runner at depth 5 or less ...,
+    want 1`: no root (a link on the way to it is not followed, so a linked `actions-runner`, `cached`
+    or version directory leaves none), or several, whose paths the line lists. `the runner root check
+    found <R> where /srv/audit/node.paths records <R0>` (verify step): the root moved.
+  - `the runner node check found no regular file at <R>/externals/node24/bin/node`: the node the
+    upload action runs on is missing, a link to nothing or no file. `the runner node check found <N>,
+    which is no regular file`: a directory, a FIFO or a device in a node's place.
+  - `the link check found a link at <path>, on the path of the runner node <N>` (any directory from
+    `/home/runner` down to the node, or the node itself), `... beside the runner node <N>` (its `lib`
+    or `lib/node`), or `... <N> is not its own real path`: node derives `$PREFIX` from its real path,
+    so a link could put its global folders where no check reads. The `bin/npm`, `bin/npx` and
+    `bin/corepack` links the runner release ships are never examined.
+  - `the node global folder check found <P>/lib/node`: node's third global folder exists, from which
+    node would load code no digest covers.
+  - `the manifest check found no digest of the upload action's code under ...` (the line lists the
+    action directory's entries) or `... of the runner node <N>`: `/srv/audit/actions.sha256` misses
+    the action's code or a node the checks accepted.
+  - `the node set check found <list> where /srv/audit/node.paths records <list>` (verify step): a node
+    was added or removed between the two steps.
+  - `the runner root check could not read /home/runner` or `the node set check could not read
+    /srv/audit/node.paths` (verify step): as the tree line below.
 - `the upload action's code is not the code the job recorded before the model session: see runbook
   step 10`: a file of the upload action or a node binary changed, or went missing, between the step
   before the session and the upload, and the upload did not run. The model session ran in between,
@@ -3244,38 +3268,21 @@ The model job's errors that point here are titled `Audit model`. What each means
   ends on this line too: the log's `find` line above it names the path; treat it the same way.
 - `a node_modules directory is on the upload action's path or in the runner's global folders: see
   runbook step 10`: a `node_modules` directory sits between the action's directory and `/`, or
-  `/home/runner/.node_modules`, `/home/runner/.node_libraries` or node's `lib/node` folder
-  (`externals/node*/lib/node` under `/home/runner`, issue #836) exists, and node would load code from
-  it that no digest covers. From the step before the session (the record step), the runner image ships
-  one: nothing ran yet, so nothing to rotate; report it, since the check cannot be kept with that image.
-  From the step before the upload (the verify step), the session made it: as the line above.
-- `the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node
-  is no regular file, so node's global folders could lie outside the searched path: see runbook step
-  10`: an `externals` directory under `/home/runner`, or its `node*` directory, `bin`, `bin/node`,
-  `lib` or `lib/node`, is a symlink, or an `externals/node*/bin/node` is no regular file, so node's
-  `$PREFIX`, which it derives from its real path, could put its `lib/node` folder outside the path the
-  steps searched, and a linked directory hides the node from the digest search (issue #847). Run the
-  search below on a runner of the same image to find the path. The `bin/npm`, `bin/npx` and
-  `bin/corepack` links the runner release ships are not refused: they move no `$PREFIX`. The search,
-  as both steps run it: `find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path
-  '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path
-  '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node'
-  \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit`. From the step
-  before the session (the record step), the runner image ships it: nothing ran yet, so nothing to
+  `/home/runner/.node_modules` or `/home/runner/.node_libraries` exists, and node would load code from
+  it that no digest covers (node's third folder, `lib/node`, has its own line above). From the step
+  before the session (the record step), the runner image ships one: nothing ran yet, so nothing to
   rotate; report it, since the check cannot be kept with that image. From the step before the upload
-  (the verify step), the session made it: treat it as the digest line above (a possible escape from
-  the sandbox; keep the log, do not re-run before the cause is known, rotate if the session could
-  have reached a secret).
+  (the verify step), the session made it: as the line above.
 - `the upload action's tree could not be read: see runbook step 10`: in the step before the session, a
-  search of the action's tree or of `/home/runner` for the runner's node or its `lib/node` folder met
-  a directory it could not read, or `sha256sum` a file it could not read. The runner image changed its
+  search of the action's tree or of `/home/runner` for the runner root met a directory it could not
+  read, or `sha256sum` a file it could not read. The runner image changed its
   permissions under `/home/runner`: the step's log names the path above the line; nothing ran yet, so
   nothing to rotate. Report it; if the path is no part of the runner's install, narrowing the search is
   a change to the step and to `check.AuditWorkflow`, through a pull request. In the step before the
-  upload (the verify step), the same line means its search of `/home/runner` for node's `lib/node`
-  folder met a directory it could not read after the session ran: as the code line above, a possible
-  escape from the sandbox; keep the log, do not re-run before the cause is known, and rotate per this
-  step if the session could have reached a secret.
+  upload (the verify step), `the runner root check could not read /home/runner` means its search met
+  a directory it could not read after the session ran: as the code line above, a possible escape from
+  the sandbox; keep the log, do not re-run before the cause is known, and rotate per this step if the
+  session could have reached a secret.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid
