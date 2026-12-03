@@ -82,7 +82,7 @@
 </html>
 {{- define "source"}}
 <h2 id="source-{{.Key}}-heading">{{.Name}}</h2>
-<p>The shorter path: <a href="{{.Script}}" download>Download the script</a> or <a href="{{.Script}}">View it</a> first, then run <span class="mono">bash {{.Script}}</span>. It runs exactly the commands below and the program, and writes the inventory into inventories/; <span class="mono">--help</span> prints its options. The script is a file of this site's release, listed in its manifest like every other.</p>
+<p>The shorter path: <a href="{{.Script}}" download>Download the script</a> or <a href="{{.Script}}">View it</a> first, then run <span class="mono">bash {{.Script}}</span>. It runs exactly the commands below and the program, and writes the inventory into inventories/; <span class="mono">--help</span> prints its options. It runs with your cloud credentials, so read it before you run it, and check it is the release's: compare the digest <span class="mono">shasum -a 256 {{.Script}}</span> prints (<span class="mono">sha256sum</span> on Linux) with the script's SHA-256 in the attested bundle's manifest.json (<a href="verify.html">Verify this site</a>), or take the script from the release archive, which its attestation and checksums.txt cover.</p>
 <h3><span class="step" aria-hidden="true">01</span> Collect the output</h3>
 <p class="muted small">Run these from the directory you want the files in: they write the provider's output into inventories/{{.Key}}/. Run them in order, in one shell: the first sets the variables the others use.</p>
 {{- range .CollectCommands}}

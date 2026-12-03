@@ -796,3 +796,26 @@ decision above stands; this records what milestone 4 was to record.
   `SCW_SECRET_KEY` (none at repository level), its variables `SITE_BUCKET` and `SITE_REGION`
   (`nl-ams`), the `v*` tag rulesets with no bypass for the release-please App, and the skipped site jobs
   of a release run before the switch.
+
+## Amendment: the inventory scripts (PRD #828 milestone 3)
+
+2026-12-03. PRD #828 milestone 3 ships the three inventory scripts in the bundle (ADR 0056). The decision
+above is unchanged; where Recovery and R12 name the fixed keys (the pages, `LICENSE`, `NOTICE` and
+`manifest.json`), read the three scripts with them from that milestone on.
+
+- **Three more fixed keys:** `shift2eu-inventory-aws.sh`, `shift2eu-inventory-gcp.sh` and
+  `shift2eu-inventory-azure.sh` sit at the bundle's root, their names without a digest, like the pages'.
+  `ci/sitedeploy`'s bundle check (`checkComplete`) refuses a bundle without them, and uploads them with
+  the pages, `LICENSE` and `NOTICE`, as `text/plain; charset=utf-8` with `public, max-age=300` (the table
+  above). The live check judges their bytes and their media type (ADR 0043, amendment for PRD #828).
+- **No older bundle through a newer deploy program:** since `checkComplete` refuses a bundle without the
+  scripts, a deploy program of a release at or after the milestone cannot deploy a bundle from before
+  it. A rollback stays the maintainer's R12 restore with their own key, as Recovery says; R12 takes the
+  scripts to restore and check from the good release's manifest, so the same block serves a rollback to
+  either side of the milestone.
+- **The newer scripts outlive a rollback across the milestone:** the deploy never deletes, and an
+  earlier release has no script to restore, so the newer release's scripts stay in the bucket and are
+  still served, unlisted by the restored `manifest.json` (as the newer `about.html` after a rollback
+  across issue #528). R12 prints the `delete-object` line for each; the maintainer removes them by hand
+  (their own key, then an Edge Services cache purge) when they should not stay, and the fixing release
+  that follows the rollback uploads them again.

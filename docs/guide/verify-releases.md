@@ -133,7 +133,8 @@ Expand-Archive $Archive
 
 Each archive holds only the `shift2eu` binary (`shift2eu.exe` on Windows), with `README.md`,
 `LICENSE`, `NOTICE`, `SECURITY.md`, the Markdown pages under `docs/`, the jq programs
-[Build an inventory](inventory.md) runs and the sample inventories under `examples/`
+[Build an inventory](inventory.md) runs, the three inventory scripts under `docs/guide/inventory/`
+(`shift2eu-inventory-{aws,gcp,azure}.sh`, mode 0755) and the sample inventories under `examples/`
 ([Install](install.md#the-release-archives)). Older releases list the retired HTTP API's assets
 ([Install](install.md)) in the same `checksums.txt`: check them the same way, by their names. The archives'
 attestations start with the first release after `v0.3.0`: for `v0.3.0` and earlier, only the digest

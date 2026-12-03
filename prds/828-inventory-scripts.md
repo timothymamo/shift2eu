@@ -2,7 +2,9 @@
 
 **Status:** In progress: milestone 1 done (generator, AWS script, its tests, ADR 0056), pending the two
 manual Mac checks (BSD `xargs -r`, macOS `/bin/bash` 3.2 run); milestone 2 (GCP and Azure scripts, the
-guide's `--subscription` on every `az` call) in progress, pending its manual macOS `/bin/bash` 3.2 run
+guide's `--subscription` on every `az` call) done, pending its manual macOS `/bin/bash` 3.2 run;
+milestone 3 (site, manifest, deploy and release) done, pending its manual macOS `/bin/bash` 3.2 run, the
+site PR review runbook and the Cloud Shell runs before the release
 **Issue:** #828
 
 ## Problem
@@ -314,14 +316,15 @@ Generation and lint:
 
 Site and release:
 
-- [ ] Given the bundle `make site` writes, then it holds the three scripts, byte for byte the committed
+- [x] Given the bundle `make site` writes, then it holds the three scripts, byte for byte the committed
   ones, and `manifest.json` lists each with its SHA-256.
-- [ ] Given `inventory.html`, then each source's section links to its script for download and for
+- [x] Given `inventory.html`, then each source's section links to its script for download and for
   viewing, and the browser smoke test (`test/browser`) finds the links and fetches each file with status
   200 and `Content-Type: text/plain; charset=utf-8` from its local server.
-- [ ] `ci/sitedeploy` uploads each script with `text/plain; charset=utf-8` and the short cache, and the
-  live check fetches and compares it as it does every manifest file.
-- [ ] Given a release archive, then it holds `docs/guide/inventory/shift2eu-inventory-{aws,gcp,azure}.sh`
+- [x] `ci/sitedeploy` uploads each script with `text/plain; charset=utf-8` and the short cache, and the
+  live check fetches and compares it as it does every manifest file, and also requires the media type
+  `text/plain` (ADR 0043, amendment for PRD #828).
+- [x] Given a release archive, then it holds `docs/guide/inventory/shift2eu-inventory-{aws,gcp,azure}.sh`
   with mode 0755.
 
 ## Milestones
@@ -353,7 +356,13 @@ Each milestone ships as one PR, in this order.
    (decision 14); the checks of issue #845; the manual macOS `/bin/bash` run (decision 14). Accepted
    when every criterion above passes for GCP and Azure and `make check`, `make test-e2e` and `make
    test-bash32` pass.
-3. [ ] **Site, manifest, deploy and release.** The links on `site/inventory.html`, the scripts in the
+3. [ ] **Site, manifest, deploy and release.** Done, pending the checks below, which stay open:
+   - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14);
+   - [ ] the site PR review runbook;
+   - [ ] each script run once in its provider's Cloud Shell, before the release that ships it
+     (decision 16).
+
+   The links on `site/inventory.html`, the scripts in the
    bundle and `manifest.json`, `ci/sitedeploy`'s headers, the browser smoke test, the privacy and verify
    wording, the release archive check, and the guide's *Before you start* and *How the programs work*
    naming the scripts as the shorter path, and the Cloud Shells as the easy route (decision 16); the

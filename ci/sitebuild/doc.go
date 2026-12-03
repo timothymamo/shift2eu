@@ -29,11 +29,11 @@
 // and shift2eu-inventory-azure.sh, the committed inventory scripts of
 // docs/guide/inventory/ byte for byte under their own names, not
 // content-addressed, since a visitor saves them by name from the inventory
-// page's links (PRD #828 milestone 3); and manifest.json,
-// the version and every other file's path and SHA-256, sorted by path. <h> is
-// the first 16 hexadecimal characters of the SHA-256 of the file's bytes, so a
-// changed file gets a new name. site/records/ and every other file of -site
-// stay out of the bundle.
+// page's links (PRD #828 milestone 3); and manifest.json, the version and
+// every other file's path and SHA-256, sorted by path. <h> is the first 16
+// hexadecimal characters of the SHA-256 of the file's bytes, so a changed
+// file gets a new name. site/records/ and every other file of -site stay out
+// of the bundle.
 //
 // The pages are html/template templates. The builder fills in the version (the
 // -version tag, or internal/version's development value when untagged, as
