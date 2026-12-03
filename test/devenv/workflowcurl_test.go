@@ -731,7 +731,7 @@ func workflowStrictCommandStart(text string, at int, separators string) bool {
 
 // workflowCaseStarts reports whether the case word at `at` of a line's code, inside a $( ... ) inside arithmetic,
 // starts a case statement: at a strict command start (workflowStrictCommandStart), right after the ) at ender (a
-// pattern's close, as "a)" or "(a)" writes it), or after a then, else, do, time, time -p, time --, time -p --, !,
+// pattern's close, whether written "a)" or "(a)"), or after a then, else, do, time, time -p, time --, time -p --, !,
 // if, elif, while or until that itself starts a command by this same rule, with only whitespace between. A case
 // there opens a statement whose pattern's ) closes nothing of the substitution. After a substitution's ) a case is
 // an argument of the same command and opens none (issue #846). The words overlap with the strict start's on
@@ -770,8 +770,11 @@ func workflowCaseStarts(code string, at, ender int) bool {
 
 // workflowTimeOptionsStart reports the place of the first of time's options that end `before`, a line's code up
 // to a case with the whitespace before the case trimmed, when they are a -p, a -- or a -p then a --, each a word
-// of its own, and a time ends the code before them. A time -p -p or a time -- -p is no such run: bash reads the
-// second option as the command.
+// of its own, and the code before them ends in "time". That is all it checks: whether that time starts a command
+// is the caller's to decide, whose recursion reads the case from the options' place, so "runtime -p" passes this
+// helper and workflowCaseStarts rejects it. A time -p -p or a time -- -p is no such run: bash reads the second
+// option as the command. No row pins that shape, because no bash-valid fixture has it: with the second option
+// word the command, the case after it is that command's argument, and its pattern's ) is a syntax error.
 func workflowTimeOptionsStart(before string) (int, bool) {
 	start, rest := -1, before
 
@@ -1746,8 +1749,8 @@ func workflowSitePlace(site workflowCurlSite) string {
 // a case pattern inside a $( ... ) inside arithmetic, with and without its parentheses, which closes no bracket of
 // it, also for a case written after an if, elif, while or until, a !, a time, a time -p, a time -- or a
 // time -p --, or right after the close of a case pattern there, whether written "a)" or "(a)", while a case after
-// a substitution's ) is that command's argument and opens none (issue #846); an arithmetic the
-// script never closes and a carried one a later line ends with a single ), the two shapes the scan reports rather
+// a substitution's ) is that command's argument and opens none (issue #846); an arithmetic
+// the script never closes and a carried one a later line ends with a single ), the two shapes the scan reports rather
 // than reads; a heredoc inside a substitution inside arithmetic, whose done is data; a
 // case that is grep's argument there, no case statement; a ${#arr[@]} length, whose # starts no comment, on its
 // own and inside the subshells around a heredoc whose done is data; a done that names an arithmetic's variable,
@@ -2481,14 +2484,13 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// The ) of a parenthesised pattern, the (a) of this case, closes no bracket of the substitution. A scan
 			// that counts that ( against the substitution's depth keeps no pattern's close for the (a)'s ), and a )
 			// is no command start either, so it counts no case written after it, as the body of that pattern's
-			// branch (reviewer finding, issue #846). The b)
-			// after that case's own pattern then stands for a pattern's close, the esac after it closes the case the
-			// scan did count, the c) after the outer pattern closes the substitution, and the ) after the outer esac
-			// closes no )): the << true reads as a heredoc that swallows the loop opener and its curl, which counts
-			// once, 200 s of the step's 300. Bash 5.3.9 reads the line as arithmetic and runs the loop below twice:
-			// with x the c of the outer case's second branch, its echo 4 is what the substitution writes and what the
-			// arithmetic shifts by the true set to 0, and y, no b, runs no echo 3 in the inner case, so the step
-			// holds 400 s, which the row wants.
+			// branch (reviewer finding, issue #846). The b) after that case's own pattern then stands for a pattern's
+			// close, the esac after it closes the case the scan did count, the c) after the outer pattern closes the
+			// substitution, and the ) after the outer esac closes no )): the << true reads as a heredoc that swallows
+			// the loop opener and its curl, which counts once, 200 s of the step's 300. Bash 5.3.9 reads the line as
+			// arithmetic and runs the loop below twice: with x the c of the outer case's second branch, its echo 4 is
+			// what the substitution writes and what the arithmetic shifts by the true set to 0, and y, no b, runs no
+			// echo 3 in the inner case, so the step holds 400 s, which the row wants.
 			name:        "case after a parenthesised case pattern inside arithmetic opens no heredoc",
 			workflow:    workflowCurlFixture("10", "5", "x=c", "y=1", "true=0", "(( n = $(case $x in (a) case $y in b) echo 3;; esac;; c) echo 4;; esac) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
@@ -2570,10 +2572,10 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// writes below stands, its curl running twice, 400 s over the step's 300 (issue #846). With x, set as
 			// the rows above set it, not the a the case matches, that case runs no branch and the if's then writes
 			// the 2 the arithmetic shifts by the true set to 0. A scan that read only the last option word before
-			// the case, finding no time right before it, counts no case there: it takes the ) after the fi for the
-			// pattern's close, reads the << true as a heredoc that ends at the true below and swallows the loop
-			// opener and its curl, and reports nothing at all, where the row wants the loop's 400 s of the step's
-			// 300.
+			// the case, finding no time right before it, counts no case there: the a) then closes the substitution,
+			// the ) after the fi closes the arithmetic as no )), and the << true reads as a heredoc that ends at the
+			// true below and swallows the loop opener and its curl, which counts once, 200 s of the step's 300, so
+			// it reports nothing at all, where the row wants the loop's 400 s.
 			name:        "case after a time -p -- inside arithmetic opens no heredoc",
 			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if time -p -- case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
