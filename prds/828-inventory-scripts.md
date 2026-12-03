@@ -1,7 +1,8 @@
 # PRD #828: Inventory scripts per hyperscaler
 
 **Status:** In progress: milestone 1 done (generator, AWS script, its tests, ADR 0056), pending the two
-manual Mac checks (BSD `xargs -r`, macOS `/bin/bash` 3.2 run); milestone 2 (GCP and Azure scripts) next
+manual Mac checks (BSD `xargs -r`, macOS `/bin/bash` 3.2 run); milestone 2 (GCP and Azure scripts, the
+guide's `--subscription` on every `az` call) in progress, pending its manual macOS `/bin/bash` 3.2 run
 **Issue:** #828
 
 ## Problem
@@ -198,7 +199,7 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
 - [x] Given AWS `--region eu-central-1 --region eu-west-1`, then the collect commands run once per region
   with `AWS_REGION` set to it, into `<out>/aws/<region>/`; given `--region all`, then
   `ec2 describe-regions` runs first and every region it returns is collected.
-- [ ] Given GCP `--project p` or Azure `--subscription s`, then every call that names a project or
+- [x] Given GCP `--project p` or Azure `--subscription s`, then every call that names a project or
   subscription names that one, and none reads the CLI's current one.
 - [x] Given a fake CLI that fails one collect command, then the script goes on, builds the inventory,
   names the failed step on stderr and exits 1 (decision 9).
@@ -241,19 +242,21 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
 
 Generation and lint:
 
-- [ ] Given the guide, when the generator runs, then it writes the three scripts in
+- [x] Given the guide, when the generator runs, then it writes the three scripts in
   `docs/guide/inventory/` byte for byte as committed; a test fails when a committed script is not what
-  the generator writes now, naming the regenerate command. (AWS: met in milestone 1.)
+  the generator writes now, naming the regenerate command. (AWS: met in milestone 1; GCP and Azure:
+  milestone 2.)
 - [x] Given a guide whose *Collect from ...* setup command no longer has the shape the generator expects,
   or a jq program that holds the embedding's delimiter, then the generator fails naming the heading or
   the program.
 - [x] Given a guide command the splitter cannot chain (a single `&`, a here document, two statements on
   one line) or one with no statement, then the generator fails naming the heading; a `case` with its
   patterns' `)` and `;;` splits as one statement; `-h` and `--help` exit 0.
-- [ ] `make lint` runs shellcheck on the three scripts (they are tracked `.sh` files, so `dev/shellcheck.sh`
-  picks them up) with no finding. (AWS: met in milestone 1.)
-- [ ] The guide's read-only scan (`TestInventoryGuideCommandsAreReadOnly`) reads the three scripts as it
-  reads the programs the guide ships, with a floor per script, and passes. (AWS: met in milestone 1.)
+- [x] `make lint` runs shellcheck on the three scripts (they are tracked `.sh` files, so `dev/shellcheck.sh`
+  picks them up) with no finding. (AWS: met in milestone 1; GCP and Azure: milestone 2.)
+- [x] The guide's read-only scan (`TestInventoryGuideCommandsAreReadOnly`) reads the three scripts as it
+  reads the programs the guide ships, with a floor per script, and passes. (AWS: met in milestone 1;
+  GCP and Azure: milestone 2.)
 
 Site and release:
 
@@ -291,6 +294,7 @@ Each milestone ships as one PR, in this order.
 2. [ ] **GCP and Azure scripts.** The two scripts and their fake-CLI tests; the guide's
    `--subscription "$subscription"` on every `az` call that takes one (decision 10); the manual macOS
    `/bin/bash` run (decision 14). Accepted when every criterion above passes for GCP and Azure.
+   - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14).
 3. [ ] **Site, manifest, deploy and release.** The links on `site/inventory.html`, the scripts in the
    bundle and `manifest.json`, `ci/sitedeploy`'s headers, the browser smoke test, the privacy and verify
    wording, the release archive check, and the guide's *Before you start* and *How the programs work*

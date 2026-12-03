@@ -78,7 +78,24 @@ The generator refuses a program holding the delimiter line.
   *Collect from ...* section, which sets the guide's variables, is replaced by the script's option
   handling; the generator holds that command's exact text and fails when the guide's changes, so a new
   variable cannot slip through unset. The *Build* command keeps its shape, with its `-f` path and its
-  output path replaced by the embedded program's and `--out`'s.
+  output path replaced by the embedded program's and `--out`'s. Since a step runs in a subshell, shell
+  state the guide carries from one command to the next has to stay in one shell (milestone 2, GCP): a
+  command that only assigns a variable (`types="$(jq ...)"`) and a command that reads a variable an
+  earlier command assigned run in that earlier command's step, chained after it, and the generator
+  refuses one whose step is not the one just before it; a command that only defines functions
+  (GCP's `has() { ...; }`) makes no step and is defined once, at the script's top level, before the
+  steps run.
+- **One template, three sources.** The scripts share their text but for what their sources do
+  differently: the help, the option naming what is collected (AWS `--region`, GCP `--project`, Azure
+  `--subscription`), the tool check, the sign-in and the collect loop (AWS's per region, GCP's and
+  Azure's once). GCP's project defaults to `gcloud config get-value project`, printed, and an empty one
+  exits 2 (decision 12); the sign-in, `gcloud projects describe <project>`, also proves the project
+  readable. Azure's subscription defaults to `az account show --query id --output tsv`, the guide's own
+  read, which is then the sign-in; with `--subscription` the sign-in is a plain `az account show`, its
+  answer discarded, so the CLI's current subscription is never read. The guide passes
+  `--subscription "$subscription"` to every `az` call that takes one (decision 10), so the script
+  never runs `az account set`. Azure's tool check adds `az extension show --name resource-graph`, a
+  local read, made after `--out` is in place, as every CLI call is.
 - **`--out` and the clean-up.** The script creates `<out>/<source>` with `mkdir` without `-p` on that last
   component and removes only a directory it created in that run. A `--out` whose `mkdir` fails (its
   parent is a regular file, say) exits 2 before any CLI call and removes nothing. A `--out` that is
@@ -90,10 +107,11 @@ The generator refuses a program holding the delimiter line.
   exists as a directory followed with `cd -P`, a component that does not exist yet appended as written,
   and `..` taking one component off the path built so far. A purely lexical check would miss a link
   to `/` among the components, and a `cd -P` of the whole path cannot follow components that do not
-  exist yet. `--out`'s `mkdir -p` comes before any CLI call, and the configured region is
-  read by one (`aws configure get region`), so a run that finds no region exits 2 and leaves an empty
-  `--out` behind. When `<out>/<source>` existed empty before the run, it is kept, and the message names
-  the region directories the run removed from it.
+  exist yet. `--out`'s `mkdir -p` comes before any CLI call, and the configured region (AWS) or
+  project (GCP) is read by one (`aws configure get region`, `gcloud config get-value project`), so a
+  run that finds none exits 2 and leaves an empty `--out` behind. When `<out>/<source>` existed empty
+  before the run, it is kept: AWS removes the region directories it created there and names them, and
+  GCP and Azure, which write their raw files into `<out>/<source>` itself, keep them and say so.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`
@@ -151,8 +169,11 @@ reads the scripts too, so a write is caught twice: in the text, and when it runs
 ## Consequences
 
 - One script per source to download and run, reading only what the guide reads, plus the few reads the
-  scripts add (the sign-in check, `aws ec2 describe-regions` for `--region all`, local configuration
-  reads); the guide's minimal AWS policy gains `ec2:DescribeRegions`.
+  scripts add (the sign-in checks, `aws ec2 describe-regions` for `--region all`, local configuration
+  reads); the guide's minimal AWS policy gains `ec2:DescribeRegions`, and its GCP and Azure
+  permissions sections name the scripts' own reads.
+- The guide's Azure commands name the subscription on every call, so a reader who sets
+  `subscription` to another one than the CLI's collects that one alone.
 - A change to the guide or a jq program is followed by `make inventory-scripts` in the same commit, or the
   currency test fails. A change that breaks the shapes the generator holds (a setup command, the *Build*
   command, a program holding the heredoc delimiter) fails the generator, naming the heading or program.
