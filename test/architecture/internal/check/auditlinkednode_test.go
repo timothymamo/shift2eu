@@ -62,11 +62,14 @@ func TestLinkedNodeSearchAcceptsTheRunnerRelease(t *testing.T) {
 				{name: "the release the runner ships, its npm, npx and corepack links under externals", tree: linkedNodeReleaseTree},
 				{name: "a bin/node that is a symlink to a regular file elsewhere", tree: linkedNodeSymlinkedNode},
 				{name: "a bin/node that is a dangling link", tree: linkedNodeDanglingNode},
+				{name: "a bin/node that is a directory", tree: linkedNodeDirectoryNode},
+				{name: "a bin/node that is a FIFO", tree: linkedNodeFIFONode},
 				{name: "a bin directory that is a symlink", tree: linkedNodeSymlinkedBin},
 				{name: "a lib directory that is a symlink", tree: linkedNodeSymlinkedLib},
 				{name: "a lib/node that is a symlink", tree: linkedNodeSymlinkedLibNode},
 				{name: "a node24 directory that is a symlink", tree: linkedNodeSymlinkedNode24},
 				{name: "an externals directory that is a symlink", tree: linkedNodeSymlinkedExternals},
+				{name: "a lib/bin that is a symlink, one level below the bin the search names", tree: linkedNodeSymlinkedLibBin},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
@@ -94,7 +97,7 @@ func TestLinkedNodeSearchAcceptsTheRunnerRelease(t *testing.T) {
 					}
 
 					if got := string(out); got != wantOut {
-						t.Errorf("the pinned search over the tree of %q printed %q, want %q: it prints nothing for the links the runner release ships in externals/node*/bin/, and exactly the path of a link at or under an externals directory, or of a node there that is no regular file, which moves node's PREFIX and so $PREFIX/lib/node out of the path the step searched (issue #847's audit finding H1)", tc.name, got, wantOut)
+						t.Errorf("the pinned search over the tree of %q printed %q, want %q: it prints nothing for the links the runner release ships in externals/node*/bin/, and exactly the path of a link at one of the named components of an externals directory, or of a node there that is no regular file, which moves node's PREFIX and so $PREFIX/lib/node out of the path the step searched (issue #847's audit finding H1)", tc.name, got, wantOut)
 					}
 				})
 			}
@@ -143,6 +146,44 @@ func linkedNodeDanglingNode(t *testing.T, root, externals string) string {
 	linkedNodeLink(t, node, filepath.Join(root, "removed", "node"))
 
 	return node
+}
+
+// linkedNodeDirectoryNode builds a bin/node that is a directory: node is no regular file, which is the
+// branch the search's ! -type f alternative reads on its own, since a link is no way to reach it and
+// -type l would catch one.
+func linkedNodeDirectoryNode(t *testing.T, _, externals string) string {
+	t.Helper()
+
+	node := filepath.Join(externals, "node20", "bin", "node")
+	linkedNodeDir(t, node)
+
+	return node
+}
+
+// linkedNodeFIFONode builds a bin/node that is a FIFO: the search's ! -type f alternative reads it like
+// the directory, and the case is skipped on a machine that makes no FIFO.
+func linkedNodeFIFONode(t *testing.T, _, externals string) string {
+	t.Helper()
+
+	node := filepath.Join(externals, "node20", "bin", "node")
+	linkedNodeFIFO(t, node)
+
+	return node
+}
+
+// linkedNodeSymlinkedLibBin builds externals/node20/lib/bin - a bin one level below the bin the search
+// names - as a symlink to a real one elsewhere: the -path tests are not anchored level by level, so the
+// search prints it although it moves no PREFIX, an over-match that fails closed (issue #847's review
+// finding N3).
+func linkedNodeSymlinkedLibBin(t *testing.T, _, externals string) string {
+	t.Helper()
+
+	real := filepath.Join(t.TempDir(), "bin")
+	linkedNodeFile(t, filepath.Join(real, "node"), "node")
+	libBin := filepath.Join(externals, "node20", "lib", "bin")
+	linkedNodeLink(t, libBin, real)
+
+	return libBin
 }
 
 // linkedNodeSymlinkedBin builds a bin directory that is a symlink to a real one elsewhere, which holds the
@@ -226,6 +267,23 @@ func linkedNodeDir(t *testing.T, path string) {
 
 	if err := os.MkdirAll(path, 0o750); err != nil {
 		t.Fatalf("os.MkdirAll(%q) = %v, want a directory the tree holds", path, err)
+	}
+}
+
+// linkedNodeFIFO makes path a FIFO, skipping the case on a machine that makes none: find reads a FIFO as a
+// node that is no regular file, like a directory, and the temporary tree takes it away with the rest.
+func linkedNodeFIFO(t *testing.T, path string) {
+	t.Helper()
+
+	linkedNodeDir(t, filepath.Dir(path))
+
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skipf("no mkfifo on this machine, so the tree holds no FIFO (issue #847's audit finding N1): %v", err)
+	}
+
+	if out, err := exec.CommandContext(t.Context(), mkfifo, path).CombinedOutput(); err != nil {
+		t.Skipf("%s %q = %v, %q, want a FIFO the tree holds (issue #847's audit finding N1)", mkfifo, path, err, out)
 	}
 }
 

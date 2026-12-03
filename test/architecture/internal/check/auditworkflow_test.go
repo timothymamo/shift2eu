@@ -4641,6 +4641,15 @@ func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what 
 func auditRequireNewRefusalOf(t *testing.T, accepted, got, want []string, what string) {
 	t.Helper()
 
+	// Every message holds the empty string, so a want text that is empty passes for any new refusal at all:
+	// the case cannot fail, which is no case. A mistyped RecordAndVerifyStepWants key reads "" (issue
+	// #847's review finding S3).
+	for _, w := range want {
+		if w == "" {
+			t.Fatalf("%s: want holds an empty string, so the case cannot fail: name the want text the rule states, and check the wants map's key (issue #847's review finding S3)", what)
+		}
+	}
+
 	fresh := auditFreshNewMessages(t, accepted, got, want, what)
 
 	for _, m := range fresh {
@@ -5352,11 +5361,14 @@ const auditModelRecordLibNode = "          trap unreadable ERR\n" +
 // real path, so a symlinked externals/, externals/node*/, bin/, bin/node, lib or lib/node moves the node
 // and $PREFIX/lib/node - node's third global folder, which the node_modules refusal below reads - out of
 // the path the digest searches read, where no digest of the action's tree covers them. One find answers
-// both questions: a link at one of exactly those components (each -path test names it, so a symlinked
+// both questions: a link at one of the components it names (each -path test names it, so a symlinked
 // directory is found where a path test would follow it), and a node under externals/ that is no regular
-// file. Only those components are searched, never every link under externals/: the runner release ships
-// bin/npm, bin/npx and bin/corepack as links into lib/node_modules, which move no PREFIX, so a search that
-// refused any link under externals/ would refuse every scheduled run (audit H1, review B1).
+// file. The -path tests are not anchored level by level, so the search also prints a link one level down
+// from a named component, such as a symlinked externals/node20/lib/bin or externals/node_modules: an
+// over-match that fails closed. What keeps the runner release out is -maxdepth 6, which stops the walk
+// above the release's own bin/npm, bin/npx and bin/corepack under externals/node*/lib/node_modules/**/bin -
+// links into lib/node_modules that move no PREFIX - so a search that refused any link under externals/
+// would refuse every scheduled run (audit H1, review B1 and N3, review S2).
 const auditModelLinkedNodeSearch = "find /home/runner -maxdepth 6 \\( \\( -path '*/externals' -o \\( -path '*/externals/node*' ! -path '*/externals/node*/*' \\) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \\) -type l -o \\( -path '*/externals/node*/bin/node' ! -type f \\) \\) -print -quit"
 
 // auditModelLinkedNodeMessage is the ::error line both steps refuse a node or a directory on its path that
@@ -5437,10 +5449,10 @@ const auditModelCoveredBranch = "          if ! grep -Eq '^[0-9a-f]{64}  /home/r
 // /srv/audit, which the session cannot write either; its refusal of a node_modules directory on the
 // action's path or in the runner's global folders, node's third one included, through the result of the
 // search it runs first, its refusal of a node on the runner that is no regular file (issue #847, item 4),
-// and of a manifest that names neither the action's code nor a node; its timeout-minutes, five for the
-// four searches so that a cold first run is no wait and a stalled search cannot spend the session's
-// budget; and its ERR trap around the searches, its own output on fd 3 and its own ::error line, so that
-// a tree the step cannot read ends it with that line, never with set -e's bare exit (issue #813, item 10,
+// and of a manifest that names neither the action's code nor a node; its timeout-minutes of 5, for its five
+// searches, so that a cold first run is no wait and a stalled search cannot spend the session's budget; and
+// its ERR trap around the searches, its own output on fd 3 and its own ::error line, so that a tree the
+// step cannot read ends it with that line, never with set -e's bare exit (issue #813, item 10,
 // issues #836 and #847).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
@@ -5860,7 +5872,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			block: mutate(t, auditModelRecordBlock, "        timeout-minutes: 5\n", "        timeout-minutes: 1\n"),
 			want:  []string{check.TimeoutMinutesWant(1, 5)},
 			what: "the record step with a timeout-minutes of its own that is not the shipped 5: the timeout " +
-				"covers the step's four searches and keeps a stalled one from spending the session's budget (ADR 0040)",
+				"covers the step's five searches and keeps a stalled one from spending the session's budget (ADR 0040)",
 		},
 		{
 			name:  "a record step whose timeout-minutes is 7 in place of the shipped 5",
@@ -6538,8 +6550,9 @@ func TestNotPrefixTakesRunes(t *testing.T) {
 // the words a shell reads a command after - if, elif, while, until, time and its -p flag, command and its
 // -p flag, builtin, eval, exec and env, and the -- a time or a trap passes on - after a case arm's ), after a
 // backslash that escapes nothing, after a variable assignment that precedes it, inside a trap's quoted
-// string and inside the string eval runs, which are commands the shell runs (issue #847's review findings
-// and its audit finding L1).
+// string, inside the string eval runs and inside a backtick substitution - even inside double quotes, where
+// the shell still runs the backticked command - which are commands the shell runs (issue #847's review
+// findings, its audit finding L1 and its review finding N4).
 //
 // Two kinds of line stay out of the table on purpose. An escaped or quoted spelling that never reaches the
 // shell as the words set +e, such as s\et +e or $'set' +e, is refused by the record and verify steps' own
@@ -6589,6 +6602,10 @@ func TestShellOptionOffNamesTheCommands(t *testing.T) {
 		{name: "set +e in a printf argument", line: `printf '%s\n' 'set +e'`, want: false},
 		{name: "set +e in a printf format", line: `printf 'never run set +e\n'`, want: false},
 		{name: "shopt -u pipefail in an echoed message", line: `echo "never run shopt -u pipefail"`, want: false},
+		// A backtick inside double quotes is a substitution, which the shell runs before the words around it, so
+		// a backtick inside an echoed message is a command the shell runs: a true positive, not an over-match
+		// (issue #847's review finding N4).
+		{name: "a backtick substitution inside an echoed message", line: "echo \"a backtick `set +e` in a message\"", want: true},
 		// The known over-matches: a message that holds a separator, a parenthesis or the word trap followed by a
 		// quote draws the refusal although it names no command. Each wants a match, since a rule that fires on a
 		// message fails closed and one that misses a command fails open (issue #847's audit finding L2).
@@ -6596,7 +6613,6 @@ func TestShellOptionOffNamesTheCommands(t *testing.T) {
 		{name: "a known over-match: a ( inside an echoed message", line: `echo "(set +e)"`, want: true},
 		{name: "a known over-match: a ; inside an echoed message", line: `echo "x; set +e"`, want: true},
 		{name: "a known over-match: trap and a quote inside an echoed message", line: `echo "no trap 'set +e' please"`, want: true},
-		{name: "a known over-match: a backtick inside an echoed message", line: "echo \"a backtick `set +e` in a message\"", want: true},
 		{name: "a known over-match: trap and a quote inside a printf format", line: `printf 'trap "set +e"'`, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
