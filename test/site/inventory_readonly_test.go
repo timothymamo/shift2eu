@@ -880,13 +880,15 @@ func TestInventoryGuideCommandsAreReadOnly(t *testing.T) {
 	// guide's collect commands and the calls of the guide's *The script's own
 	// reads* table, so a scan that read it as no command at all must fail. The
 	// AWS script runs the guide's 28 collect calls and its three own reads today,
-	// and the floor is below that, so a command may move without failing here
-	// while a splitter that broke fails at once.
+	// and the GCP script the guide's 25 and its two, and each floor is below its
+	// script's count, so a command may move without failing here while a splitter
+	// that broke fails at once.
 	scriptFloors := []struct {
 		script  string
 		atLeast int
 	}{
 		{script: guideProgramsDirectory + "shift2eu-inventory-aws.sh", atLeast: 24},
+		{script: guideProgramsDirectory + "shift2eu-inventory-gcp.sh", atLeast: 20},
 	}
 
 	for _, floor := range scriptFloors {

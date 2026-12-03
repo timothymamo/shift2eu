@@ -1,0 +1,602 @@
+{
+  "schemaVersion": 2,
+  "source": "gcp",
+  "resources": [
+    {
+      "id": "4567890123456789012",
+      "rawType": "dns.googleapis.com/ManagedZone",
+      "category": "unclassified"
+    },
+    {
+      "id": "blog-zone",
+      "rawType": "dns.googleapis.com/ManagedZone",
+      "category": "network.dns"
+    },
+    {
+      "id": "cache-alt",
+      "rawType": "redis.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "memoryGiB": 5,
+        "count": 2
+      }
+    },
+    {
+      "id": "cache-basic",
+      "rawType": "redis.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest"
+      ],
+      "size": {
+        "memoryGiB": 1,
+        "count": 1
+      }
+    },
+    {
+      "id": "cache-ha",
+      "rawType": "redis.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "memoryGiB": 5,
+        "count": 2
+      }
+    },
+    {
+      "id": "images",
+      "rawType": "artifactregistry.googleapis.com/Repository",
+      "category": "registry.container",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "internal-zone",
+      "rawType": "dns.googleapis.com/ManagedZone",
+      "category": "unclassified"
+    },
+    {
+      "id": "jars",
+      "rawType": "artifactregistry.googleapis.com/Repository",
+      "category": "unclassified",
+      "region": "europe-west1"
+    },
+    {
+      "id": "pvc-00000000-0000-0000-0000-000000000001",
+      "rawType": "compute.googleapis.com/Disk",
+      "category": "storage.block",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest"
+      ],
+      "size": {
+        "storageGiB": 50
+      }
+    },
+    {
+      "id": "scratch",
+      "rawType": "file.googleapis.com/Instance",
+      "category": "storage.file",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest"
+      ],
+      "size": {
+        "storageGiB": 1024
+      }
+    },
+    {
+      "id": "sessions",
+      "rawType": "redis.googleapis.com/Cluster",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "sharding",
+        "zone-high-availability"
+      ],
+      "size": {
+        "count": 6
+      }
+    },
+    {
+      "id": "shared",
+      "rawType": "file.googleapis.com/Instance",
+      "category": "storage.file",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "storageGiB": 1024
+      }
+    },
+    {
+      "id": "shop-analytics",
+      "rawType": "managedkafka.googleapis.com/Cluster",
+      "category": "messaging.kafka",
+      "region": "europe-west4",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 12,
+        "memoryGiB": 12,
+        "count": 4
+      }
+    },
+    {
+      "id": "shop-assets-example",
+      "rawType": "storage.googleapis.com/Bucket",
+      "category": "storage.object",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "object-versioning"
+      ]
+    },
+    {
+      "id": "shop-audit",
+      "rawType": "managedkafka.googleapis.com/Cluster",
+      "category": "messaging.kafka",
+      "region": "europe-west4",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 3,
+        "memoryGiB": 24,
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-backups-example",
+      "rawType": "storage.googleapis.com/Bucket",
+      "category": "storage.object",
+      "region": "eu",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "shop-baremetal-1",
+      "rawType": "baremetalsolution.googleapis.com/Instance",
+      "category": "compute.baremetal",
+      "region": "europe-west1"
+    },
+    {
+      "id": "shop-cache",
+      "rawType": "memcache.googleapis.com/Instance",
+      "category": "unclassified",
+      "region": "europe-west1"
+    },
+    {
+      "id": "shop-catalog-mysql",
+      "rawType": "sqladmin.googleapis.com/Instance",
+      "category": "database.mysql",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "point-in-time-restore"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 7.5,
+        "storageGiB": 20,
+        "count": 1
+      }
+    },
+    {
+      "id": "shop-cdn-backend",
+      "rawType": "compute.googleapis.com/BackendBucket",
+      "category": "unclassified"
+    },
+    {
+      "id": "shop-db",
+      "rawType": "sqladmin.googleapis.com/Instance",
+      "category": "database.postgresql",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "point-in-time-restore",
+        "read-replicas",
+        "zone-high-availability"
+      ],
+      "size": {
+        "storageGiB": 100
+      }
+    },
+    {
+      "id": "shop-dns-be",
+      "rawType": "compute.googleapis.com/BackendService",
+      "category": "network.loadbalancer",
+      "region": "europe-west1",
+      "capabilities": [
+        "node-high-availability",
+        "udp",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-edge-map",
+      "rawType": "compute.googleapis.com/UrlMap",
+      "category": "network.loadbalancer",
+      "capabilities": [
+        "ipv6",
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-events",
+      "rawType": "managedkafka.googleapis.com/Cluster",
+      "category": "messaging.kafka",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 1,
+        "memoryGiB": 4,
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-events-connect",
+      "rawType": "managedkafka.googleapis.com/ConnectCluster",
+      "category": "unclassified",
+      "region": "europe-west1"
+    },
+    {
+      "id": "shop-gke",
+      "rawType": "container.googleapis.com/Cluster",
+      "category": "kubernetes.managed",
+      "region": "europe-west1",
+      "capabilities": [
+        "autoscaling",
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-int-map",
+      "rawType": "compute.googleapis.com/UrlMap",
+      "category": "network.loadbalancer",
+      "region": "europe-west1",
+      "capabilities": [
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-invoices",
+      "rawType": "managedkafka.googleapis.com/Cluster",
+      "category": "messaging.kafka",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 5.333333333333333,
+        "memoryGiB": 10.666666666666666,
+        "count": 3
+      }
+    },
+    {
+      "id": "shop-ledger",
+      "rawType": "managedkafka.googleapis.com/Cluster",
+      "category": "messaging.kafka",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ],
+      "size": {
+        "vcpus": 11.5,
+        "memoryGiB": 11.5,
+        "count": 4
+      }
+    },
+    {
+      "id": "shop-legacy-events",
+      "rawType": "managedkafka.googleapis.com/Cluster",
+      "category": "messaging.kafka",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-legacy-map",
+      "rawType": "compute.googleapis.com/UrlMap",
+      "category": "network.loadbalancer",
+      "capabilities": [
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-metrics-be",
+      "rawType": "compute.googleapis.com/BackendService",
+      "category": "network.loadbalancer",
+      "region": "europe-west1",
+      "capabilities": [
+        "node-high-availability",
+        "udp",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-mixed-map",
+      "rawType": "compute.googleapis.com/UrlMap",
+      "category": "network.loadbalancer",
+      "capabilities": [
+        "ipv6",
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-ntp-be",
+      "rawType": "compute.googleapis.com/BackendService",
+      "category": "network.loadbalancer",
+      "region": "europe-west1",
+      "capabilities": [
+        "ipv6",
+        "node-high-availability",
+        "udp",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-orders",
+      "rawType": "pubsub.googleapis.com/Topic",
+      "category": "messaging.topic",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "shop-orders-dlq",
+      "rawType": "pubsub.googleapis.com/Topic",
+      "category": "messaging.topic",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "shop-orders-worker",
+      "rawType": "pubsub.googleapis.com/Subscription",
+      "category": "messaging.queue",
+      "capabilities": [
+        "dead-letter-queue"
+      ]
+    },
+    {
+      "id": "shop-reports-sqlserver",
+      "rawType": "sqladmin.googleapis.com/Instance",
+      "category": "unclassified",
+      "region": "europe-west1"
+    },
+    {
+      "id": "shop-resize-images",
+      "rawType": "cloudfunctions.googleapis.com/Function",
+      "category": "serverless.function",
+      "region": "europe-west1"
+    },
+    {
+      "id": "shop-storefront",
+      "rawType": "run.googleapis.com/Service",
+      "category": "serverless.container",
+      "region": "europe-west1"
+    },
+    {
+      "id": "shop-syslog-pool",
+      "rawType": "compute.googleapis.com/TargetPool",
+      "category": "network.loadbalancer",
+      "region": "europe-west1",
+      "capabilities": [
+        "node-high-availability",
+        "udp",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-web-1 (compute.googleapis.com/Disk, europe-west1)",
+      "rawType": "compute.googleapis.com/Disk",
+      "category": "storage.block",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest"
+      ],
+      "size": {
+        "storageGiB": 20
+      }
+    },
+    {
+      "id": "shop-web-1 (compute.googleapis.com/Instance, europe-west1)",
+      "rawType": "compute.googleapis.com/Instance",
+      "category": "compute.vm",
+      "region": "europe-west1",
+      "capabilities": [
+        "ipv6"
+      ],
+      "size": {
+        "vcpus": 2,
+        "memoryGiB": 8
+      }
+    },
+    {
+      "id": "shop-web-1-data",
+      "rawType": "compute.googleapis.com/Disk",
+      "category": "storage.block",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots"
+      ],
+      "size": {
+        "storageGiB": 100
+      }
+    },
+    {
+      "id": "shop-web-map",
+      "rawType": "compute.googleapis.com/UrlMap",
+      "category": "network.loadbalancer",
+      "capabilities": [
+        "ipv6",
+        "node-high-availability",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-web-mig",
+      "rawType": "compute.googleapis.com/InstanceGroupManager",
+      "category": "compute.vm",
+      "region": "europe-west1",
+      "capabilities": [
+        "autoscaling",
+        "zone-high-availability"
+      ]
+    },
+    {
+      "id": "shop-zone",
+      "rawType": "dns.googleapis.com/ManagedZone",
+      "category": "network.dns",
+      "capabilities": [
+        "dnssec"
+      ]
+    },
+    {
+      "id": "valkey-1",
+      "rawType": "memorystore.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots"
+      ],
+      "size": {
+        "memoryGiB": 6.5,
+        "count": 1
+      }
+    },
+    {
+      "id": "valkey-archive",
+      "rawType": "memorystore.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest"
+      ]
+    },
+    {
+      "id": "valkey-default",
+      "rawType": "memorystore.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "sharding",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "memoryGiB": 6.5,
+        "count": 4
+      }
+    },
+    {
+      "id": "valkey-legacy",
+      "rawType": "memorystore.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "snapshots"
+      ],
+      "size": {
+        "memoryGiB": 6.5,
+        "count": 1
+      }
+    },
+    {
+      "id": "valkey-sessions",
+      "rawType": "memorystore.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "sharding",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "memoryGiB": 6.5,
+        "count": 4
+      }
+    },
+    {
+      "id": "valkey-single",
+      "rawType": "memorystore.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability"
+      ],
+      "size": {
+        "memoryGiB": 6.5,
+        "count": 2
+      }
+    },
+    {
+      "id": "valkey-unspecified",
+      "rawType": "memorystore.googleapis.com/Instance",
+      "category": "cache.redis",
+      "region": "europe-west1",
+      "capabilities": [
+        "encryption-at-rest",
+        "node-high-availability",
+        "sharding",
+        "snapshots",
+        "zone-high-availability"
+      ],
+      "size": {
+        "memoryGiB": 6.5,
+        "count": 4
+      }
+    }
+  ]
+}

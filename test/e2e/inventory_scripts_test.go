@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/timothymamo/shift2eu/internal/testutil"
-	"github.com/timothymamo/shift2eu/test/internal/cloudreadonly"
 )
 
 // This file runs the AWS inventory script, docs/guide/inventory/shift2eu-inventory-aws.sh,
@@ -59,6 +58,13 @@ import (
 // run may print the canary credential the test puts in the fakes' environment,
 // need a real credential, open a connection or depend on the clock beyond the
 // bounded waits below.
+//
+// The harness this file defines is source-neutral where it can be, and the GCP
+// rows of PRD #828 milestone 2 use it too (inventory_scripts_gcp_test.go): the
+// run options and outcome, the checked exit statuses, the planted files and
+// links, the modes, the clean-up, the canary scan and the call checks in
+// inventory_scripts_calls_test.go. A new source's test adds its fake, its table
+// and its rows, not a second harness.
 
 const (
 	// awsInventoryScriptPath is the script under test, relative to this package.
@@ -270,6 +276,18 @@ func (c awsCall) String() string {
 	return strings.Join(c.args, " ")
 }
 
+// cli is the CLI the fake stands in for.
+func (c awsCall) cli() string { return "aws" }
+
+// arguments are the call's arguments, the CLI's own name left out.
+func (c awsCall) arguments() []string { return c.args }
+
+// logLine names the call as the fake's log holds it: the region the run's
+// environment named, then the call.
+func (c awsCall) logLine() string {
+	return fmt.Sprintf("AWS_REGION=%s aws %s", c.region, c.String())
+}
+
 // scriptRunOptions is what one run of the script gets beyond the fakes: its
 // arguments, the environment entries its row adds, the tools its row leaves off
 // PATH, the call its fake fails, overrides, holds or plants a symlink before,
@@ -281,6 +299,8 @@ type scriptRunOptions struct {
 	omitTools []string
 	// noAWS leaves the fake aws off the run's PATH.
 	noAWS bool
+	// noGCloud leaves the fake gcloud off the run's PATH.
+	noGCloud bool
 	// overrideStdout, with overrideKey, is the call whose answer the fake prints
 	// instead of its fixture.
 	overrideKey    string
@@ -300,13 +320,29 @@ type scriptRunOptions struct {
 	plant func(t *testing.T, dir string)
 }
 
-// scriptRun is what one run did: its streams, its exit status, the directory it
-// ran in and the calls the fake answered.
-type scriptRun struct {
+// scriptRunOutcome is what a run of an inventory script did, whichever source
+// it collects: its streams, its exit status and the directory it ran in. The
+// run records of every source embed it, so the checks that read nothing but
+// those serve each source's rows alike (PRD #828 milestone 2 adds the GCP rows
+// in inventory_scripts_gcp_test.go).
+type scriptRunOutcome struct {
 	stdout, stderr string
 	exit           int
 	dir            string
-	calls          []awsCall
+}
+
+// base returns the run's outcome, for the checks that read only it.
+func (r scriptRunOutcome) base() scriptRunOutcome { return r }
+
+// scriptRunBase is a source's run record, read through its outcome alone.
+type scriptRunBase interface{ base() scriptRunOutcome }
+
+// scriptRun is what one AWS run did: its outcome and the calls the fake
+// answered.
+type scriptRun struct {
+	scriptRunOutcome
+
+	calls []awsCall
 }
 
 // requireAWSInventoryScript fails the test when the committed script is
@@ -784,7 +820,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 					t.Errorf("stderr = %q, want it saying where the raw output is kept after a failed build (PRD #828, exit 5)", run.stderr)
 				}
 
-				wantNoStagedInventory(t, run.outDir())
+				wantNoStagedInventory(t, run.outDir(), "aws")
 			})
 		}
 	})
@@ -962,7 +998,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 			t.Errorf("%s holds %v, want only %v: the inventory is written through a temporary file in --out and renamed into place, so no `.aws.inventory.json.*` or `*.part` file is left behind (auditor 1)", run.outDir(), names, want)
 		}
 
-		wantNoStagedInventory(t, run.outDir())
+		wantNoStagedInventory(t, run.outDir(), "aws")
 	})
 
 	t.Run("an inventory path that is a directory fails the build with exit 5 and keeps the raw output", func(t *testing.T) {
@@ -985,7 +1021,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 
 		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
 
-		wantNoStagedInventory(t, run.outDir())
+		wantNoStagedInventory(t, run.outDir(), "aws")
 	})
 
 	t.Run("a --keep-raw run keeps its output private to the user", func(t *testing.T) {
@@ -1170,7 +1206,17 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 		t.Fatalf("start the AWS inventory script: %v", err)
 	}
 
-	run := &signalledRun{cmd: cmd, cancel: cancel, dir: dir, started: started, release: release, stdout: &stdout, stderr: &stderr}
+	run := &signalledRun{
+		cmd:      cmd,
+		cancel:   cancel,
+		dir:      dir,
+		raw:      filepath.Join(dir, "inventories", "aws"),
+		callsLog: filepath.Join(dir, "aws-calls.log"),
+		started:  started,
+		release:  release,
+		stdout:   &stdout,
+		stderr:   &stderr,
+	}
 
 	waitForPath(t, started, "the fake's hold marker")
 
@@ -1178,11 +1224,15 @@ func startAWSScript(t *testing.T, options scriptRunOptions) *signalledRun {
 }
 
 // signalledRun is a run the test interrupted: its process, the markers the fake
-// waits on, and its streams.
+// waits on, the raw directory the script creates and the log its fake answers
+// into — the two things the clean-up check reads, whichever source's script ran
+// — and its streams.
 type signalledRun struct {
 	cmd      *exec.Cmd
 	cancel   context.CancelFunc
 	dir      string
+	raw      string
+	callsLog string
 	started  string
 	release  string
 	stdout   *bytes.Buffer
@@ -1191,10 +1241,24 @@ type signalledRun struct {
 	finished bool
 }
 
-// signalAWSScript sends SIGINT to the script's own pid, releases the fake, waits
-// for the script to exit and holds the clean-up to the PRD: the directory the
-// run created is removed and every other file under --out is left as it was.
+// signalAWSScript sends SIGINT to the AWS script's own pid and holds its
+// clean-up to the PRD, with the AWS fake's calls on the read-only allow list.
 func signalAWSScript(t *testing.T, run *signalledRun) {
+	t.Helper()
+
+	stopScriptAndHoldCleanUp(t, run, "aws", func(t *testing.T) {
+		t.Helper()
+
+		assertCallsAllowed(t, readFakeCalls(t, run.callsLog))
+	})
+}
+
+// stopScriptAndHoldCleanUp sends SIGINT to the script's own pid, releases the
+// fake, waits for the script to exit and holds the clean-up to the PRD: the
+// directory the run created is removed and every other file under --out is left
+// as it was. verifyCalls holds the calls the fake answered, in the source's own
+// terms.
+func stopScriptAndHoldCleanUp(t *testing.T, run *signalledRun, source string, verifyCalls func(t *testing.T)) {
 	t.Helper()
 
 	defer run.cancel()
@@ -1219,7 +1283,7 @@ func signalAWSScript(t *testing.T, run *signalledRun) {
 		t.Fatalf("the script did not exit within %s after SIGINT, want its trap to clean up and stop", scriptWaitTimeout)
 	}
 
-	raw := filepath.Join(run.dir, "inventories", "aws")
+	raw := run.raw
 	if _, err := os.Stat(raw); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s still exists after SIGINT, want the directory the run created removed by its trap", raw)
 	}
@@ -1236,9 +1300,9 @@ func signalAWSScript(t *testing.T, run *signalledRun) {
 		t.Errorf("the planted sibling under --out is gone (%v), want every other file under --out left as it was", err)
 	}
 
-	wantNoStagedInventory(t, filepath.Join(run.dir, "inventories"))
+	wantNoStagedInventory(t, filepath.Join(run.dir, "inventories"), source)
 
-	assertCallsAllowed(t, readFakeCalls(t, filepath.Join(run.dir, "aws-calls.log")))
+	verifyCalls(t)
 	assertNoCanaryInRun(t, run.dir)
 
 	if strings.Contains(run.stdout.String(), scriptCanarySecret) || strings.Contains(run.stderr.String(), scriptCanarySecret) {
@@ -1306,11 +1370,13 @@ func runAWSScript(t *testing.T, options scriptRunOptions) scriptRun {
 	err := cmd.Run()
 
 	run := scriptRun{
-		stdout: stdout.String(),
-		stderr: stderr.String(),
-		exit:   exitStatus(t, err),
-		dir:    dir,
-		calls:  readFakeCalls(t, filepath.Join(dir, "aws-calls.log")),
+		scriptRunOutcome: scriptRunOutcome{
+			stdout: stdout.String(),
+			stderr: stderr.String(),
+			exit:   exitStatus(t, err),
+			dir:    dir,
+		},
+		calls: readFakeCalls(t, filepath.Join(dir, "aws-calls.log")),
 	}
 
 	assertCallsAllowed(t, run.calls)
@@ -1460,18 +1526,20 @@ func exitStatus(t *testing.T, err error) int {
 
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
-		t.Fatalf("run the AWS inventory script: %v", err)
+		t.Fatalf("run the inventory script: %v", err)
 	}
 
 	return exitErr.ExitCode()
 }
 
 // wantExit holds a run's exit status to want.
-func wantExit(t *testing.T, run scriptRun, want int) {
+func wantExit(t *testing.T, run scriptRunBase, want int) {
 	t.Helper()
 
-	if run.exit != want {
-		t.Errorf("the script exited %d, want %d\nstdout = %q\nstderr = %q", run.exit, want, run.stdout, run.stderr)
+	out := run.base()
+
+	if out.exit != want {
+		t.Errorf("the script exited %d, want %d\nstdout = %q\nstderr = %q", out.exit, want, out.stdout, out.stderr)
 	}
 }
 
@@ -1483,31 +1551,6 @@ func wantNoCalls(t *testing.T, run scriptRun) {
 	if len(run.calls) > 0 {
 		t.Errorf("the run made CLI calls before it stopped, want none\ncalls = %v", callStrings(run.calls))
 	}
-}
-
-// assertCallsAllowed holds every call of a run to the shared read-only allow
-// list, naming the call that is not on it (CLAUDE.md rule 1).
-func assertCallsAllowed(t *testing.T, calls []awsCall) {
-	t.Helper()
-
-	for _, call := range calls {
-		if _, ok := cloudreadonly.Allowed("aws", call.args); !ok {
-			t.Errorf("the script ran `aws %s`, which is not on the read-only allow list (test/internal/cloudreadonly): the fake answers only a read, and a script that names another command is no read the guide may run (CLAUDE.md rule 1)",
-				call.String())
-		}
-	}
-}
-
-// callIndex returns the position of the first call whose command path is path,
-// and -1 for a run that made none.
-func callIndex(calls []awsCall, path string) int {
-	for i, call := range calls {
-		if strings.HasPrefix(call.String(), path+" ") || call.String() == path {
-			return i
-		}
-	}
-
-	return -1
 }
 
 // firstCollectIndex returns the position of the run's first command that names
@@ -1533,17 +1576,6 @@ func firstCollectIndex(calls []awsCall) int {
 	return -1
 }
 
-// hasCall reports whether the run made a call whose command path is path.
-func hasCall(calls []awsCall, path string) bool {
-	for _, call := range calls {
-		if strings.HasPrefix(call.String(), path+" ") || call.String() == path {
-			return true
-		}
-	}
-
-	return false
-}
-
 // hasCallInRegion reports whether the run made a call whose command path is
 // path with AWS_REGION set to region.
 func hasCallInRegion(calls []awsCall, path, region string) bool {
@@ -1554,17 +1586,6 @@ func hasCallInRegion(calls []awsCall, path, region string) bool {
 	}
 
 	return false
-}
-
-// callStrings returns the calls as a reader names them, for a failure message.
-func callStrings(calls []awsCall) []string {
-	out := make([]string, len(calls))
-
-	for i, call := range calls {
-		out[i] = fmt.Sprintf("AWS_REGION=%s aws %s", call.region, call.String())
-	}
-
-	return out
 }
 
 // readFakeCalls reads the fake's log: one `call` line with AWS_REGION, then one
@@ -1640,13 +1661,16 @@ func buildGuideInventory(t *testing.T, jq, outDir string) []byte {
 
 // wantNoStagedInventory holds a directory under --out, --out itself included,
 // to holding no file a run stages the inventory in: the temporary file mktemp
-// makes beside the inventory (`.aws.inventory.json.XXXXXX`) and any `*.part`
-// name, anywhere below it, since a rename onto a path that is a directory moves
-// the staged file inside that directory. The run renames the staged file into
-// place, or removes it when the write fails, so a staged file is left only by a
-// run that does neither (auditor 1).
-func wantNoStagedInventory(t *testing.T, dir string) {
+// makes beside the inventory (`.aws.inventory.json.XXXXXX` for the AWS script,
+// `.gcp.inventory.json.XXXXXX` for the GCP one) and any `*.part` name, anywhere
+// below it, since a rename onto a path that is a directory moves the staged
+// file inside that directory. The run renames the staged file into place, or
+// removes it when the write fails, so a staged file is left only by a run that
+// does neither (auditor 1).
+func wantNoStagedInventory(t *testing.T, dir, source string) {
 	t.Helper()
+
+	staged := "." + source + ".inventory.json."
 
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -1658,9 +1682,9 @@ func wantNoStagedInventory(t *testing.T, dir string) {
 		}
 
 		name := entry.Name()
-		if strings.HasPrefix(name, ".aws.inventory.json.") || strings.HasSuffix(name, ".part") {
-			t.Errorf("%s holds the staged inventory %q, want no `.aws.inventory.json.*` or `*.part` file: the run writes the inventory through a temporary file beside it and renames it into place, and removes the staged file when the write fails (auditor 1)",
-				filepath.Dir(path), name)
+		if strings.HasPrefix(name, staged) || strings.HasSuffix(name, ".part") {
+			t.Errorf("%s holds the staged inventory %q, want no `%s*` or `*.part` file: the run writes the inventory through a temporary file beside it and renames it into place, and removes the staged file when the write fails (auditor 1)",
+				filepath.Dir(path), name, staged)
 		}
 
 		return nil
@@ -1734,10 +1758,11 @@ func awsScriptWithPrintingStep(t *testing.T) string {
 // saying the root is refused, so the row does not pass only because a mkdir
 // under / failed: no --out that resolves to the root directory creates anything
 // there (issue #845 item 2).
-func wantRootRefusal(t *testing.T, run scriptRun, out string) {
+func wantRootRefusal(t *testing.T, run scriptRunBase, out string) {
 	t.Helper()
 
-	stderr := strings.ToLower(run.stderr)
+	said := run.base()
+	stderr := strings.ToLower(said.stderr)
 	missing := make([]string, 0, 2)
 
 	for _, word := range []string{"root", "refus"} {
@@ -1748,7 +1773,7 @@ func wantRootRefusal(t *testing.T, run scriptRun, out string) {
 
 	if len(missing) > 0 {
 		t.Errorf("stderr = %q, want it saying `--out %s` is refused because it resolves to the root directory: the message names the root and the refusal (it lacks %v), so the row holds even where the runner may write / (issue #845 item 2)",
-			run.stderr, out, missing)
+			said.stderr, out, missing)
 	}
 }
 
@@ -1842,32 +1867,6 @@ func firstBytesDifference(want, got []byte) string {
 	}
 
 	return "the two are equal"
-}
-
-// hasCallArgs reports whether the run made a call whose command path is path
-// and whose arguments hold every one of args.
-func hasCallArgs(calls []awsCall, path string, args ...string) bool {
-	for _, call := range calls {
-		if call.String() != path && !strings.HasPrefix(call.String(), path+" ") {
-			continue
-		}
-
-		holds := true
-
-		for _, want := range args {
-			if !slices.Contains(call.args, want) {
-				holds = false
-
-				break
-			}
-		}
-
-		if holds {
-			return true
-		}
-	}
-
-	return false
 }
 
 // assertNoCollect holds a run to reaching no collect call and to leaving --out

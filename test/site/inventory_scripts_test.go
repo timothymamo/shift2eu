@@ -16,11 +16,11 @@ import (
 )
 
 // This file holds the checks of the inventory scripts' generation (PRD #828,
-// milestone 1): the committed script is what ci/inventoryscripts writes from the
-// guide and the source's jq program today, the generator refuses a guide or a
-// program whose shape it no longer holds, and the committed script keeps to the
-// bash 3.2 the guide supports (decision 14). The scripts run in test/e2e's
-// fake-CLI test; here they are read.
+// milestone 1 for AWS and milestone 2 for GCP): each committed script is what
+// ci/inventoryscripts writes from the guide and the source's jq program today,
+// the generator refuses a guide or a program whose shape it no longer holds, and
+// every committed script keeps to the bash 3.2 the guide supports (decision 14).
+// The scripts run in test/e2e's fake-CLI tests; here they are read.
 
 const (
 	// inventoryScriptGenerator is the program that writes the scripts, run as
@@ -30,6 +30,10 @@ const (
 	// awsInventoryScript is the AWS script, relative to the module root: the one
 	// milestone 1 commits.
 	awsInventoryScript = guideProgramsDirectory + "shift2eu-inventory-aws.sh"
+
+	// gcpInventoryScript is the GCP script, relative to the module root: the one
+	// milestone 2 commits.
+	gcpInventoryScript = guideProgramsDirectory + "shift2eu-inventory-gcp.sh"
 
 	// jqProgramDelimiter is the quoted heredoc's delimiter, decision 2's
 	// embedding: the generator refuses a program that holds its line.
@@ -45,39 +49,72 @@ const (
 // nowhere near it, and holds the committed script to the bytes the generator
 // writes now. A guide or a program that changed the script without the script
 // changing fails here, naming `make inventory-scripts`.
+// inventoryScript is one committed script and the source it is generated from:
+// the guide's two sections and the source's jq program, both keyed by the
+// source's name (PRD #828, The scripts).
+type inventoryScript struct {
+	// path is the script, relative to the module root.
+	path string
+	// source is the guide's key for the source: its two headings and its jq
+	// program are named by it.
+	source string
+}
+
+// program returns the source's jq program, relative to the module root.
+func (s inventoryScript) program() string {
+	return guideProgramsDirectory + s.source + ".jq"
+}
+
+// inventoryScripts are the scripts the generator writes, one per source.
+var inventoryScripts = []inventoryScript{
+	{path: awsInventoryScript, source: "aws"},
+	{path: gcpInventoryScript, source: "gcp"},
+}
+
+// TestInventoryScriptsAreCurrent runs the generator on a copy of the guide and
+// the programs, so a script the repository has not committed yet is written
+// nowhere near it, and holds each committed script to the bytes the generator
+// writes now. A guide or a program that changed a script without the script
+// changing fails here, naming `make inventory-scripts`.
 func TestInventoryScriptsAreCurrent(t *testing.T) {
 	t.Parallel()
 
 	root := copyGuideAndPrograms(t)
 	generateInventoryScripts(t, root)
 
-	generated := filepath.Join(root, filepath.FromSlash(awsInventoryScript))
+	for _, script := range inventoryScripts {
+		t.Run(script.source, func(t *testing.T) {
+			t.Parallel()
 
-	info, err := os.Stat(generated)
-	if err != nil {
-		t.Fatalf("the generator wrote no %s (%v): `make inventory-scripts` writes the script from %s and %s",
-			awsInventoryScript, err, inventoryGuidePath, guideProgramsDirectory+"aws.jq")
-	}
+			generated := filepath.Join(root, filepath.FromSlash(script.path))
 
-	if mode := info.Mode().Perm(); mode != 0o755 {
-		t.Errorf("the generator writes %s with mode %04o, want 0755: a visitor downloads and runs it, so it has to be executable",
-			awsInventoryScript, mode)
-	}
+			info, err := os.Stat(generated)
+			if err != nil {
+				t.Fatalf("the generator wrote no %s (%v): `make inventory-scripts` writes the script from %s and %s",
+					script.path, err, inventoryGuidePath, script.program())
+			}
 
-	got, err := os.ReadFile(generated)
-	if err != nil {
-		t.Fatalf("read the generated %s: %v", awsInventoryScript, err)
-	}
+			if mode := info.Mode().Perm(); mode != 0o755 {
+				t.Errorf("the generator writes %s with mode %04o, want 0755: a visitor downloads and runs it, so it has to be executable",
+					script.path, mode)
+			}
 
-	committed, err := os.ReadFile(filepath.Join(theRepositoryRoot(t), filepath.FromSlash(awsInventoryScript)))
-	if err != nil {
-		t.Fatalf("read the committed %s: %v: `make inventory-scripts` generates it from %s and %s",
-			awsInventoryScript, err, inventoryGuidePath, guideProgramsDirectory+"aws.jq")
-	}
+			got, err := os.ReadFile(generated)
+			if err != nil {
+				t.Fatalf("read the generated %s: %v", script.path, err)
+			}
 
-	if !bytes.Equal(committed, got) {
-		t.Errorf("%s is not what the generator writes from %s and %s now: run `make inventory-scripts` and commit the result\n%s",
-			awsInventoryScript, inventoryGuidePath, guideProgramsDirectory+"aws.jq", firstLineDifference(committed, got))
+			committed, err := os.ReadFile(filepath.Join(theRepositoryRoot(t), filepath.FromSlash(script.path)))
+			if err != nil {
+				t.Fatalf("read the committed %s: %v: `make inventory-scripts` generates it from %s and %s",
+					script.path, err, inventoryGuidePath, script.program())
+			}
+
+			if !bytes.Equal(committed, got) {
+				t.Errorf("%s is not what the generator writes from %s and %s now: run `make inventory-scripts` and commit the result\n%s",
+					script.path, inventoryGuidePath, script.program(), firstLineDifference(committed, got))
+			}
+		})
 	}
 }
 
@@ -135,6 +172,42 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 			}
 		},
 		names: []string{"aws.jq"},
+	}, {
+		name: "the Collect from GCP setup command gained a variable",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"project=example-project   # your project ID\nout=inventories/gcp",
+				"project=example-project   # your project ID\nout=inventories/gcp\nexport CLOUDSDK_CORE_PROJECT=example-project")
+		},
+		names: []string{"Collect from GCP"},
+	}, {
+		name: "the Build the GCP inventory command changed its output",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"jq -n -f docs/guide/inventory/gcp.jq inventories/gcp/*.json > inventories/gcp.inventory.json",
+				"jq -n -f docs/guide/inventory/gcp.jq inventories/gcp/*.json > inventories/inventory.json")
+		},
+		names: []string{"Build the GCP inventory"},
+	}, {
+		name: "gcp.jq holds the heredoc's delimiter",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			program := filepath.Join(root, filepath.FromSlash(guideProgramsDirectory), "gcp.jq")
+			data, err := os.ReadFile(program)
+			if err != nil {
+				t.Fatalf("read the copied gcp.jq: %v", err)
+			}
+
+			if err := os.WriteFile(program, append(data, []byte("\n"+jqProgramDelimiter+"\n")...), 0o600); err != nil { //nolint:gosec // a copy under the test's own temporary root, not user input
+				t.Fatalf("write the copied gcp.jq: %v", err)
+			}
+		},
+		names: []string{"gcp.jq"},
 	}}
 
 	for _, tc := range tests {
@@ -155,9 +228,11 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 				}
 			}
 
-			written := filepath.Join(root, filepath.FromSlash(awsInventoryScript))
-			if _, err := os.Stat(written); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the generator left %s behind after refusing, want no script written: a refused generation writes nothing", written)
+			for _, script := range inventoryScripts {
+				written := filepath.Join(root, filepath.FromSlash(script.path))
+				if _, err := os.Stat(written); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the generator left %s behind after refusing, want no script written: a refused generation writes nothing", written)
+				}
 			}
 		})
 	}
@@ -171,48 +246,57 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 func TestInventoryScriptsAreBashThreeCompatible(t *testing.T) {
 	t.Parallel()
 
-	script := shellOfScript(t, string(readScriptFile(t, awsInventoryScript)))
+	for _, file := range inventoryScripts {
+		t.Run(file.source, func(t *testing.T) {
+			t.Parallel()
 
-	if !strings.HasPrefix(script, "#!/usr/bin/env bash\n") {
-		t.Errorf("%s does not start with #!/usr/bin/env bash, want the bash 3.2 shebang every script runs with", awsInventoryScript)
+			shell := shellOfScript(t, file.path, string(readScriptFile(t, file.path)))
+
+			if !strings.HasPrefix(shell, "#!/usr/bin/env bash\n") {
+				t.Errorf("%s does not start with #!/usr/bin/env bash, want the bash 3.2 shebang every script runs with", file.path)
+			}
+
+			if !regexp.MustCompile(`(?m)^set -eu$`).MatchString(shell) {
+				t.Errorf("%s holds no line `set -eu`, want its one spelling (PRD #828, Rules every script follows)", file.path)
+			}
+
+			for _, tc := range bashThreeRules {
+				if at := regexp.MustCompile(tc.pattern).FindStringIndex(shell); at != nil {
+					line := 1 + strings.Count(shell[:at[0]], "\n")
+
+					t.Errorf("%s:%d names %s (%q): %s (PRD #828, Rules every script follows)",
+						file.path, line, tc.name, strings.TrimSpace(shell[at[0]:at[1]]), tc.reason)
+				}
+			}
+		})
 	}
+}
 
-	if !regexp.MustCompile(`(?m)^set -eu$`).MatchString(script) {
-		t.Errorf("%s holds no line `set -eu`, want its one spelling (PRD #828, Rules every script follows)", awsInventoryScript)
-	}
-
-	tests := []struct {
-		name   string
-		reason string
-		// pattern finds a construct the script may not hold.
-		pattern string
-	}{
-		{name: "an associative array", reason: "bash 4 has associative arrays, macOS's /bin/bash 3.2 does not", pattern: `declare -A`},
-		{name: "mapfile", reason: "mapfile is bash 4", pattern: `(^|[^[:alnum:]_])mapfile([^[:alnum:]_]|$)`},
-		{name: "readarray", reason: "readarray is bash 4", pattern: `(^|[^[:alnum:]_])readarray([^[:alnum:]_]|$)`},
-		{name: "a lower-cased expansion", reason: "${var,,} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*,,`},
-		{name: "an upper-cased expansion", reason: "${var^^} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*\^\^`},
-		{name: "a pipe to a background job", reason: "|& is bash 4", pattern: `\|&`},
-		{name: "a combined append", reason: "&>> is bash 4", pattern: `&>>`},
-		{name: "a coprocess", reason: "coproc is bash 4", pattern: `(^|[^[:alnum:]_])coproc([^[:alnum:]_]|$)`},
-		{name: "a negative array subscript", reason: "bash 4 reads a negative subscript from the end, bash 3.2 does not", pattern: `\[-[0-9]+\]`},
-		{name: "eval", reason: "no script evaluates text as shell", pattern: commandPosition("eval")},
-		{name: "source", reason: "no script sources anything", pattern: commandPosition("source")},
-		{name: "dot-sourcing", reason: "no script sources anything", pattern: `(?m)^[[:space:]]*\.[[:space:]]`},
-		{name: "curl", reason: "a script opens no connection but its CLI's", pattern: commandPosition("curl")},
-		{name: "wget", reason: "a script opens no connection but its CLI's", pattern: commandPosition("wget")},
-		{name: "nc", reason: "a script opens no connection but its CLI's", pattern: commandPosition("nc")},
-		{name: "sudo", reason: "a script never asks for another privilege", pattern: commandPosition("sudo")},
-	}
-
-	for _, tc := range tests {
-		if at := regexp.MustCompile(tc.pattern).FindStringIndex(script); at != nil {
-			line := 1 + strings.Count(script[:at[0]], "\n")
-
-			t.Errorf("%s:%d names %s (%q): %s (PRD #828, Rules every script follows)",
-				awsInventoryScript, line, tc.name, strings.TrimSpace(script[at[0]:at[1]]), tc.reason)
-		}
-	}
+// bashThreeRules are the constructs and programs every script is held off: the
+// bash 4 features macOS's /bin/bash 3.2 lacks, and the programs the scripts
+// promise never to run.
+var bashThreeRules = []struct {
+	name   string
+	reason string
+	// pattern finds a construct the script may not hold.
+	pattern string
+}{
+	{name: "an associative array", reason: "bash 4 has associative arrays, macOS's /bin/bash 3.2 does not", pattern: `declare -A`},
+	{name: "mapfile", reason: "mapfile is bash 4", pattern: `(^|[^[:alnum:]_])mapfile([^[:alnum:]_]|$)`},
+	{name: "readarray", reason: "readarray is bash 4", pattern: `(^|[^[:alnum:]_])readarray([^[:alnum:]_]|$)`},
+	{name: "a lower-cased expansion", reason: "${var,,} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*,,`},
+	{name: "an upper-cased expansion", reason: "${var^^} is bash 4", pattern: `\$\{[A-Za-z_][A-Za-z0-9_]*\^\^`},
+	{name: "a pipe to a background job", reason: "|& is bash 4", pattern: `\|&`},
+	{name: "a combined append", reason: "&>> is bash 4", pattern: `&>>`},
+	{name: "a coprocess", reason: "coproc is bash 4", pattern: `(^|[^[:alnum:]_])coproc([^[:alnum:]_]|$)`},
+	{name: "a negative array subscript", reason: "bash 4 reads a negative subscript from the end, bash 3.2 does not", pattern: `\[-[0-9]+\]`},
+	{name: "eval", reason: "no script evaluates text as shell", pattern: commandPosition("eval")},
+	{name: "source", reason: "no script sources anything", pattern: commandPosition("source")},
+	{name: "dot-sourcing", reason: "no script sources anything", pattern: `(?m)^[[:space:]]*\.[[:space:]]`},
+	{name: "curl", reason: "a script opens no connection but its CLI's", pattern: commandPosition("curl")},
+	{name: "wget", reason: "a script opens no connection but its CLI's", pattern: commandPosition("wget")},
+	{name: "nc", reason: "a script opens no connection but its CLI's", pattern: commandPosition("nc")},
+	{name: "sudo", reason: "a script never asks for another privilege", pattern: commandPosition("sudo")},
 }
 
 // commandPosition returns a pattern that finds a program run where a shell
@@ -264,7 +348,7 @@ func TestCommandPositionSeesAProgramAfterASeparator(t *testing.T) {
 // quoted heredoc that embeds the source's jq program, which is data, not shell.
 // It fails when the script holds no such heredoc, since decision 2's embedding
 // is what the rules are held outside of.
-func shellOfScript(t *testing.T, script string) string {
+func shellOfScript(t *testing.T, path, script string) string {
 	t.Helper()
 
 	lines := strings.Split(script, "\n")
@@ -273,12 +357,12 @@ func shellOfScript(t *testing.T, script string) string {
 	})
 
 	if embedded < 0 {
-		t.Fatalf("%s holds no <<'%s' heredoc, want the jq program embedded as decision 2 says", awsInventoryScript, jqProgramDelimiter)
+		t.Fatalf("%s holds no <<'%s' heredoc, want the jq program embedded as decision 2 says", path, jqProgramDelimiter)
 	}
 
 	end := slices.Index(lines[embedded+1:], jqProgramDelimiter)
 	if end < 0 {
-		t.Fatalf("%s opens <<'%s' and never closes it with a line %s", awsInventoryScript, jqProgramDelimiter, jqProgramDelimiter)
+		t.Fatalf("%s opens <<'%s' and never closes it with a line %s", path, jqProgramDelimiter, jqProgramDelimiter)
 	}
 
 	return strings.Join(slices.Concat(lines[:embedded+1], lines[embedded+1+end+1:]), "\n")

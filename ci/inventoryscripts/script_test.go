@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/timothymamo/shift2eu/ci/internal/inventoryguide"
 )
 
 // This file holds the script builder's own rules (PRD #828 decision 3, ADR
@@ -219,6 +224,68 @@ func TestShellQuote(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestGeneratorsFollowTheGuide pins the generator's per-source table to the
+// guide (PRD #828 decision 3): each source it generates a script for has the
+// guide's first collect command as the setup command it replaces — so a new
+// variable there cannot reach the script unset — and a Build command of the
+// shape it runs with the embedded program. The table must name every source the
+// milestones ship: milestone 2 adds GCP beside AWS.
+func TestGeneratorsFollowTheGuide(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(inventoryguide.File)))
+	if err != nil {
+		t.Fatalf("read the inventory guide: %v", err)
+	}
+
+	guide := inventoryguide.Lines(data)
+	sources := inventoryguide.Sources()
+
+	var keys []string
+
+	for _, g := range generators() {
+		keys = append(keys, g.key)
+	}
+
+	slices.Sort(keys)
+
+	for _, want := range []string{"aws", "gcp"} {
+		if !slices.Contains(keys, want) {
+			t.Errorf("generators() writes a script for %v, want every source the milestones ship, %s too: PRD #828 writes one script per source (`make inventory-scripts`)", keys, want)
+		}
+	}
+
+	for _, g := range generators() {
+		source, err := sourceByKey(sources, g.key)
+		if err != nil {
+			t.Fatalf("the %s generator names a source the guide's library does not: %v", g.key, err)
+		}
+
+		collect, err := inventoryguide.SectionCommands(guide, source.Collect)
+		if err != nil {
+			t.Fatalf("read the guide's commands under %q: %v", source.Collect, err)
+		}
+
+		if len(collect) == 0 || collect[0] != g.setup {
+			t.Errorf("the %s generator's setup command is not the guide's first command under %q, the one it replaces with the script's options, want exactly\n%s\ngot\n%s",
+				g.key, source.Collect, g.setup, firstCommand(collect))
+		}
+
+		if _, err := buildCommand(g, source, guide); err != nil {
+			t.Errorf("the %s generator does not hold the guide's Build command under %q: %v", g.key, source.Build, err)
+		}
+	}
+}
+
+// firstCommand returns a section's first command, or a note that it has none.
+func firstCommand(commands []string) string {
+	if len(commands) == 0 {
+		return "(no command)"
+	}
+
+	return commands[0]
 }
 
 // TestRunHelp holds the generator's own help to exit 0: flag.ErrHelp is a

@@ -1,0 +1,1305 @@
+//go:build e2e
+
+package e2e_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/timothymamo/shift2eu/internal/testutil"
+)
+
+// This file runs the GCP inventory script, docs/guide/inventory/shift2eu-inventory-gcp.sh,
+// against a fake gcloud CLI, as inventory_scripts_test.go runs the AWS script
+// against a fake aws (PRD #828 decision 8, milestone 2). The harness those two
+// share — the run options and outcome, the checked exit statuses, the planted
+// files and links, the modes, the clean-up and the canary scan — lives in that
+// file; what is GCP's own is here: the fake, the response table under
+// testdata/inventory-scripts/gcp/, and the rows.
+//
+// The fake keys a call by its command path and the selecting flags the guide
+// passes (the region, the location, the zone), so one table serves the project's
+// every value; the rows read the project from the calls the fake logged, since
+// the sign-in check names it as an argument. Real bash and real jq run the
+// script and build the inventory, and every call is held to
+// test/internal/cloudreadonly, the allow list the guide's read-only scan shares.
+//
+// No run may print the canary credential the test puts in the fake's
+// environment, need a real credential, open a connection or depend on the clock
+// beyond the bounded waits the shared harness uses.
+
+const (
+	// gcpInventoryScriptPath is the script under test, relative to this package.
+	gcpInventoryScriptPath = "../../docs/guide/inventory/shift2eu-inventory-gcp.sh"
+	// inventoryScriptsGCPDir holds the GCP script's response table and fixtures.
+	inventoryScriptsGCPDir = "testdata/inventory-scripts/gcp"
+	// gcpProject is the project the fixtures belong to: the one the fake's
+	// `gcloud config get-value project` answers, so a run that reads the CLI's
+	// current project collects the recorded data.
+	gcpProject = "example-project"
+	// gcpOtherProject is the project the --project rows pass, distinct from the
+	// CLI's current one, so a call that named the CLI's project instead of the
+	// option's stands out.
+	gcpOtherProject = "shop-project"
+)
+
+// gcpScriptTools are the programs the script and the fake run: the script's own
+// utilities, jq, and the fake's cat, ln and sleep. Each run gets a PATH
+// directory of symlinks to exactly these, minus the ones its row leaves out, so
+// a row that takes a tool away is not at the mercy of where the machine keeps
+// it.
+var gcpScriptTools = []string{
+	"bash", "cat", "awk", "jq", "ln", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
+	"basename", "dirname", "env", "grep", "head", "sed", "sort", "tr",
+}
+
+// gcpRawFiles are the files the guide's GCP collect commands write, sorted: what
+// a run that keeps its raw output has to hold.
+var gcpRawFiles = []string{
+	"artifacts-repositories.json",
+	"assets.json",
+	"compute-backend-services.json",
+	"compute-disks.json",
+	"compute-forwarding-rules.json",
+	"compute-instance-groups.json",
+	"compute-instances.json",
+	"compute-machine-types.json",
+	"compute-snapshots.json",
+	"compute-target-http-proxies.json",
+	"compute-target-https-proxies.json",
+	"compute-target-pools.json",
+	"compute-url-maps.json",
+	"container-clusters.json",
+	"dns-managed-zones.json",
+	"filestore-instances.json",
+	"functions.json",
+	"managed-kafka-clusters.json",
+	"memorystore.json",
+	"pubsub-subscriptions.json",
+	"sql-instances.json",
+	"storage-buckets.json",
+}
+
+// gcpOptionalRawFiles are the files the optional collect command adds.
+var gcpOptionalRawFiles = []string{"dns-routed-record-sets.json"}
+
+// gcpFirstCollectCalls are the guide's first collect calls: a run that stops on
+// a usage error, a missing tool or an empty project reaches none of them.
+var gcpFirstCollectCalls = []string{"asset search-all-resources", "compute instances list", "compute disks list"}
+
+// fakeGCloudScript is the fake `gcloud` the test writes into a run's PATH
+// directory. It logs each call's argv, keys it by its command path and the
+// selecting flags, answers from the response table, and exits non-zero on a call
+// the table holds no response for; the environment's hooks let a row fail, hold,
+// warn, override or plant a symlink at one call without a second fake.
+const fakeGCloudScript = `#!/usr/bin/env bash
+set -u
+
+log="${SHIFT2EU_FAKE_GCLOUD_LOG:?}"
+table="${SHIFT2EU_FAKE_GCLOUD_TABLE:?}"
+fixtures="${SHIFT2EU_FAKE_GCLOUD_FIXTURES:?}"
+
+{
+  printf 'call\n'
+  for arg in "$@"; do
+    printf 'arg\t%s\n' "$arg"
+  done
+} >> "$log"
+
+# The command path: the words before the first flag, which is how gcloud reads
+# its own command. The sign-in check names the project as an argument, so the
+# table keys it by the command alone; the rows read the project from the logged
+# argv instead.
+key=
+for arg in "$@"; do
+  case $arg in
+    -*) break ;;
+  esac
+  key="${key:+$key }$arg"
+done
+case $key in
+  "projects describe "*) key="projects describe" ;;
+esac
+
+# The selecting flags, in the order the script passes them: each value picks the
+# region's, the location's or the zone's own answer.
+group=
+for arg in "$@"; do
+  case $arg in
+    --location=* | --region=* | --regions=* | --zone=*)
+      group="${group:+$group,}${arg#*=}"
+      ;;
+  esac
+done
+if [ -n "$group" ]; then
+  key="$key|$group"
+fi
+
+if [ -n "${SHIFT2EU_FAKE_GCLOUD_FAIL-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_FAIL"}" != "$key" ]; then
+  printf 'ERROR: (gcloud) the fake call %s failed\n' "$key" >&2
+  exit 254
+fi
+
+if [ -n "${SHIFT2EU_FAKE_GCLOUD_SYMLINK_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_SYMLINK_KEY"}" != "$key" ]; then
+  ln -s "$SHIFT2EU_FAKE_GCLOUD_SYMLINK_TARGET" "$SHIFT2EU_FAKE_GCLOUD_SYMLINK_PATH"
+fi
+
+if [ -n "${SHIFT2EU_FAKE_GCLOUD_HOLD_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_HOLD_KEY"}" != "$key" ]; then
+  : > "$SHIFT2EU_FAKE_GCLOUD_HOLD_STARTED"
+  waited=0
+  while [ ! -e "$SHIFT2EU_FAKE_GCLOUD_HOLD_RELEASE" ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+    if [ "$waited" -ge 300 ]; then
+      printf 'fake gcloud: gave up waiting for %s\n' "$SHIFT2EU_FAKE_GCLOUD_HOLD_RELEASE" >&2
+      exit 253
+    fi
+  done
+fi
+
+if [ -n "${SHIFT2EU_FAKE_GCLOUD_WARN_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_WARN_KEY"}" != "$key" ]; then
+  printf 'fake gcloud: the answer for %s comes with a note\n' "$key" >&2
+fi
+
+if [ -n "${SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY"}" != "$key" ]; then
+  printf '%s\n' "$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT"
+  exit 0
+fi
+
+fixture=
+while IFS=$'\t' read -r recorded response; do
+  if [ "$recorded" = "$key" ]; then
+    fixture="$response"
+    break
+  fi
+done < "$table"
+
+if [ -z "$fixture" ]; then
+  printf 'fake gcloud: no recorded response for %s (argv: %s)\n' "$key" "$*" >&2
+  exit 252
+fi
+
+cat "$fixtures/$fixture"
+`
+
+// gcpCall is one call the fake gcloud answered: its arguments, the CLI's own
+// name left out.
+type gcpCall struct {
+	args []string
+}
+
+// String returns the call as a reader names it.
+func (c gcpCall) String() string { return strings.Join(c.args, " ") }
+
+// cli is the CLI the fake stands in for.
+func (c gcpCall) cli() string { return "gcloud" }
+
+// arguments are the call's arguments, the CLI's own name left out.
+func (c gcpCall) arguments() []string { return c.args }
+
+// logLine names the call as the fake's log holds it: gcloud reads nothing from
+// the environment per call, so the call alone names it.
+func (c gcpCall) logLine() string { return "gcloud " + c.String() }
+
+// gcpRun is what one GCP run did: its outcome and the calls the fake answered.
+type gcpRun struct {
+	scriptRunOutcome
+
+	gcloudCalls []gcpCall
+}
+
+// outDir returns the run's default --out directory, ./inventories.
+func (r gcpRun) outDir() string { return filepath.Join(r.dir, "inventories") }
+
+// requireGCPInventoryScript fails the test when the committed script is missing,
+// naming the target that writes it.
+func requireGCPInventoryScript(t *testing.T) {
+	t.Helper()
+
+	if _, err := os.Stat(gcpInventoryScriptPath); err != nil {
+		t.Fatalf("read the GCP inventory script %s: %v: `make inventory-scripts` generates it from docs/guide/inventory.md and docs/guide/inventory/gcp.jq",
+			gcpInventoryScriptPath, err)
+	}
+}
+
+// gcpInventoryScriptAbs returns the script's absolute path: a run's working
+// directory is a temporary one of its own, so the package-relative constant
+// would not resolve there.
+func gcpInventoryScriptAbs(t *testing.T) string {
+	t.Helper()
+
+	path, err := filepath.Abs(gcpInventoryScriptPath)
+	if err != nil {
+		t.Fatalf("resolve the GCP inventory script %s: %v", gcpInventoryScriptPath, err)
+	}
+
+	return path
+}
+
+// TestInventoryScriptGCP runs the GCP script against fake gcloud CLIs: the PRD
+// #828 milestone 2 acceptance criteria, each a row.
+func TestInventoryScriptGCP(t *testing.T) {
+	requireGCPInventoryScript(t)
+
+	jq := jqPath(t)
+
+	t.Run("a default run builds the golden inventory from the CLI's current project and removes its raw output", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{})
+
+		wantExit(t, run, 0)
+
+		assertCallsAllowed(t, run.gcloudCalls)
+
+		// The CLI's current project is read once and printed, as decision 12
+		// says, and every collect call names it.
+		if !hasCall(run.gcloudCalls, "config get-value project") {
+			t.Errorf("the run made no `gcloud config get-value project`, want the CLI's current project read for the default (PRD #828 decision 12)\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		if !strings.Contains(run.stderr, gcpProject) {
+			t.Errorf("stderr = %q, want the project the run chose printed, %s (PRD #828 decision 12)", run.stderr, gcpProject)
+		}
+
+		wantEveryCallNamesProject(t, run.gcloudCalls, gcpProject)
+
+		inventory := readGCPInventory(t, run)
+
+		testutil.Golden(t, filepath.Join(inventoryScriptsGoldenDir, "gcp.inventory.golden"), inventory)
+
+		raw := filepath.Join(run.outDir(), "gcp")
+		if _, err := os.Stat(raw); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s still exists after a run without --keep-raw, want the raw output removed: the jq program read it, and the guide deletes it", raw)
+		}
+	})
+
+	t.Run("--keep-raw keeps the files the guide's commands write", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{args: []string{"--keep-raw"}})
+
+		wantExit(t, run, 0)
+
+		assertCallsAllowed(t, run.gcloudCalls)
+
+		raw := filepath.Join(run.outDir(), "gcp")
+
+		wantFileNames(t, raw, slices.Clone(gcpRawFiles))
+
+		// The script's inventory is what the guide's Build command writes from the
+		// raw output the same run kept with the committed gcp.jq: the script embeds
+		// the program, so the two must agree byte for byte.
+		built := buildGCPGuideInventory(t, jq, raw)
+
+		if got := readGCPInventory(t, run); !bytes.Equal(got, built) {
+			t.Errorf("the script's inventory is not what `jq -n -f %s %s/*.json` writes from the raw output it kept, want the same bytes\n%s",
+				filepath.Join("../../docs/guide/inventory", "gcp.jq"), raw, firstBytesDifference(built, got))
+		}
+	})
+
+	t.Run("--with-optional runs the record-set count and its inventory is the guide's own golden", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{args: []string{"--with-optional", "--keep-raw"}})
+
+		wantExit(t, run, 0)
+
+		assertCallsAllowed(t, run.gcloudCalls)
+
+		for _, zone := range []string{"shop-zone", "blog-zone"} {
+			if !hasCallArgs(run.gcloudCalls, "dns record-sets list", "--zone="+zone) {
+				t.Errorf("--with-optional ran no `gcloud dns record-sets list --zone=%s`, want the optional count run once per public zone: the fakes record their calls\ncalls = %v", zone, callStrings(run.gcloudCalls))
+			}
+		}
+
+		raw := filepath.Join(run.outDir(), "gcp")
+
+		wantFileNames(t, raw, append(slices.Clone(gcpRawFiles), gcpOptionalRawFiles...))
+
+		inventory := readGCPInventory(t, run)
+
+		if built := buildGCPGuideInventory(t, jq, raw); !bytes.Equal(inventory, built) {
+			t.Errorf("the optional run's inventory is not what the guide's Build command writes from its kept raw output, want the same bytes\n%s", firstBytesDifference(built, inventory))
+		}
+
+		// The record-set count is what gives a public zone its dns-routing: with it,
+		// the inventory is the one the recorded guide output builds, byte for byte.
+		if !strings.Contains(string(inventory), `"dns-routing"`) {
+			t.Errorf("the optional run's inventory holds no dns-routing, want the count turned into the capability (the guide's dns-routing section)\ninventory = %s", inventory)
+		}
+
+		want, err := os.ReadFile(filepath.Join("testdata", inventoryGuideGoldenDir, "gcp.inventory.golden"))
+		if err != nil {
+			t.Fatalf("read the golden the recorded guide output builds: %v", err)
+		}
+
+		if !bytes.Equal(inventory, want) {
+			t.Errorf("the optional run's inventory is not the golden the recorded guide output builds, want the same bytes\n%s", firstBytesDifference(want, inventory))
+		}
+	})
+
+	t.Run("without --with-optional the record-set count does not run and stderr names what it loses", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{})
+
+		wantExit(t, run, 0)
+
+		if hasCall(run.gcloudCalls, "dns record-sets list") {
+			t.Errorf("a run without --with-optional ran `gcloud dns record-sets list`, want it skipped\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		lower := strings.ToLower(run.stderr)
+
+		if !strings.Contains(lower, "dns-routing") {
+			t.Errorf("stderr does not name dns-routing, the capability the skipped step counts\nstderr = %q", run.stderr)
+		}
+
+		if !strings.Contains(lower, "skip") {
+			t.Errorf("stderr does not say the step was skipped, want each skipped step named (PRD #828, --with-optional)\nstderr = %q", run.stderr)
+		}
+	})
+
+	t.Run("--project names that project on every call and never reads the CLI's current one", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{args: []string{"--project", gcpOtherProject}})
+
+		wantExit(t, run, 0)
+
+		assertCallsAllowed(t, run.gcloudCalls)
+
+		if hasCall(run.gcloudCalls, "config get-value project") {
+			t.Errorf("a run with --project read the CLI's current project, want none: the option is the project (PRD #828 decision 12)\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		wantEveryCallNamesProject(t, run.gcloudCalls, gcpOtherProject)
+
+		if !strings.Contains(run.stderr, gcpOtherProject) {
+			t.Errorf("stderr = %q, want the project the run chose printed, %s", run.stderr, gcpOtherProject)
+		}
+	})
+
+	t.Run("an empty current project exits 2 with no collect call", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			overrideKey:    "config get-value project",
+			overrideStdout: "",
+		})
+
+		wantExit(t, run, 2)
+
+		if hasCall(run.gcloudCalls, "projects describe") {
+			t.Errorf("a run with no project checked the sign-in, want it stopped before any other call\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		wantNoCollectCall(t, run)
+	})
+
+	t.Run("a --project whose value starts with - is a usage error", func(t *testing.T) {
+		tests := []struct {
+			name string
+			args []string
+		}{
+			{name: "--project --all", args: []string{"--project", "--all"}},
+			{name: "--project -", args: []string{"--project", "-"}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{args: tc.args})
+
+				wantExit(t, run, 2)
+				wantNoGCloudCalls(t, run)
+			})
+		}
+	})
+
+	t.Run("a failed collect step is named, the run goes on, builds and exits 1", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "compute disks list"}})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, "compute-disks.json") {
+			t.Errorf("stderr does not name the failed step compute-disks.json, want it named (PRD #828 decision 9)\nstderr = %q", run.stderr)
+		}
+
+		if !hasCall(run.gcloudCalls, "sql instances list") {
+			t.Errorf("a later collect step did not run after the failed one, want the run to go on\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+		}
+	})
+
+	t.Run("the first command of a multi-command step failing skips the step's later commands", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "compute instances list"}})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, "compute-instances.json") {
+			t.Errorf("stderr does not name the failed step compute-instances.json, want it named\nstderr = %q", run.stderr)
+		}
+
+		if hasCall(run.gcloudCalls, "compute machine-types list") {
+			t.Errorf("the step's later command ran after its first command failed, want the step's commands chained with && and skipped after the first failure\ncalls = %v", callStrings(run.gcloudCalls))
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory (%v), want it built and the exit status to say a step failed", err)
+		}
+	})
+
+	t.Run("a failing pipeline head is reported and the step fails", func(t *testing.T) {
+		tests := []struct {
+			name string
+			fail string
+			step string
+		}{
+			{name: "the asset listing", fail: "asset search-all-resources", step: "Keep only the one label"},
+			{name: "the Cloud DNS managed zones", fail: "dns managed-zones list", step: "Cloud DNS managed zones"},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": tc.fail}})
+
+				wantExit(t, run, 1)
+
+				if !strings.Contains(run.stderr, tc.step) {
+					t.Errorf("stderr does not name the failed step %q, want a failing call at the head of a pipeline reported like any other failed step (PRD #828 decision 9, ADR 0056)\nstderr = %q", tc.step, run.stderr)
+				}
+
+				if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+					t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+				}
+			})
+		}
+	})
+
+	t.Run("a failure inside a loop's iteration fails the step", func(t *testing.T) {
+		tests := []struct {
+			name string
+			fail string
+			step string
+			// ran, when set, is a call of a later iteration the run still made, as
+			// its command path and one of its arguments: the guide's pipeline loops
+			// go on after one call fails.
+			ran    string
+			ranArg string
+		}{
+			{
+				name: "the Memorystore lists of a region",
+				fail: "redis instances list|europe-west1",
+				step: "Memorystore",
+			},
+			{
+				name:   "the Managed Kafka list of one region",
+				fail:   "managed-kafka clusters list|europe-west1",
+				step:   "Managed Service for Apache Kafka",
+				ran:    "managed-kafka clusters list",
+				ranArg: "--location=europe-west4",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": tc.fail}})
+
+				wantExit(t, run, 1)
+
+				if !strings.Contains(run.stderr, tc.step) {
+					t.Errorf("stderr does not name the failed step %q, want a failing call inside a loop's iteration reported like any other failed step (ADR 0056)\nstderr = %q", tc.step, run.stderr)
+				}
+
+				if tc.ran != "" && !hasCallArgs(run.gcloudCalls, tc.ran, tc.ranArg) {
+					t.Errorf("the run made no `gcloud %s %s` after the failed call, want the guide's pipeline loop to go on to its next iteration\ncalls = %v", tc.ran, tc.ranArg, callStrings(run.gcloudCalls))
+				}
+
+				if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+					t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+				}
+			})
+		}
+	})
+
+	t.Run("a step whose call warns is named in the end-of-run summary and the run exits 0", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_WARN_KEY": "compute snapshots list"}})
+
+		wantExit(t, run, 0)
+
+		// A step that succeeds but writes to stderr is a warning: the guide's own
+		// commands do that when what they collected may be incomplete, and gcloud
+		// warns on stderr too. The step is named after the warning, either where the
+		// step ended or in the end-of-run summary.
+		at := strings.LastIndex(strings.ToLower(run.stderr), "warn")
+
+		if at < 0 || !strings.Contains(run.stderr[at:], "compute-snapshots.json") {
+			t.Errorf("stderr names no warned step compute-snapshots.json after a warning, want the step reported as warned with exit 0 (PRD #828, Behaviour 3)\nstderr = %q", run.stderr)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory (%v), want it built and the exit status to say nothing failed", err)
+		}
+	})
+
+	t.Run("no jq on PATH exits 3 before any CLI call", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{omitTools: []string{"jq"}})
+
+		wantExit(t, run, 3)
+
+		if !strings.Contains(run.stderr, "jq") {
+			t.Errorf("stderr = %q, want it naming the missing jq and where the guide says to get it", run.stderr)
+		}
+
+		wantNoGCloudCalls(t, run)
+	})
+
+	t.Run("no gcloud on PATH exits 3 before any CLI call", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{noGCloud: true})
+
+		wantExit(t, run, 3)
+
+		if !strings.Contains(run.stderr, "gcloud") {
+			t.Errorf("stderr = %q, want it naming the missing gcloud CLI and where the guide says to get it", run.stderr)
+		}
+
+		wantNoGCloudCalls(t, run)
+	})
+
+	t.Run("a failed sign-in exits 4 before any collect call", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "projects describe"}})
+
+		wantExit(t, run, 4)
+
+		if !strings.Contains(run.stderr, "projects describe") {
+			t.Errorf("stderr = %q, want the sign-in check's own failure named (PRD #828, Sign-in)", run.stderr)
+		}
+
+		wantNoCollectCall(t, run)
+	})
+
+	t.Run("the sign-in answer is discarded and never printed", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			overrideKey:    "projects describe",
+			overrideStdout: scriptCanarySecret,
+		})
+
+		wantExit(t, run, 0)
+
+		if strings.Contains(run.stdout, scriptCanarySecret) || strings.Contains(run.stderr, scriptCanarySecret) {
+			t.Errorf("the run printed the sign-in answer, want it discarded: the answer names the project and its number (PRD #828, Sign-in; CLAUDE.md rule 3)\nstdout = %q\nstderr = %q", run.stdout, run.stderr)
+		}
+	})
+
+	t.Run("usage errors exit 2 before any CLI call", func(t *testing.T) {
+		tests := []struct {
+			name string
+			args []string
+		}{
+			{name: "an unknown option", args: []string{"--bogus"}},
+			{name: "a missing --project value", args: []string{"--project"}},
+			{name: "a missing --out value", args: []string{"--out"}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{args: tc.args})
+
+				wantExit(t, run, 2)
+				wantNoGCloudCalls(t, run)
+			})
+		}
+	})
+
+	t.Run("a non-empty <out>/gcp is refused before any CLI call", func(t *testing.T) {
+		planted := filepath.Join("inventories", "gcp")
+
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, planted, "planted.json"), "{}\n")
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		if _, err := os.Stat(filepath.Join(run.dir, planted, "planted.json")); err != nil {
+			t.Errorf("the refusal removed the planted file under <out>/gcp (%v), want nothing on disk changed: two runs never merge their output", err)
+		}
+	})
+
+	t.Run("--out '', / and -x, and a --out that resolves to the root, are refused before any CLI call and change nothing", func(t *testing.T) {
+		tests := []struct {
+			name string
+			args []string
+			// wantRootMessage marks the --out values that resolve to the root
+			// directory without being spelled `/`: the refusal names the root, so the
+			// row says why the run stops and holds on a runner that may write /, where
+			// the mkdir under it would succeed (issue #845 item 2).
+			wantRootMessage bool
+		}{
+			{name: "an empty --out", args: []string{"--out", ""}},
+			{name: "/ as --out", args: []string{"--out", "/"}},
+			{name: "a --out that starts with -", args: []string{"--out", "-x"}},
+			{name: "/./ as --out", args: []string{"--out", "/./"}, wantRootMessage: true},
+			{name: "/x/../.. as --out", args: []string{"--out", "/x/../.."}, wantRootMessage: true},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{args: tc.args})
+
+				wantExit(t, run, 2)
+				wantNoGCloudCalls(t, run)
+
+				wantDirectoryEmpty(t, run.dir)
+
+				if tc.wantRootMessage {
+					wantRootRefusal(t, run, tc.args[1])
+				}
+
+				if tc.args[1] == "/" {
+					if _, err := os.Stat("/gcp"); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("/gcp exists after a run refused `--out /`, want nothing on disk changed")
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("a --out that is a symlink is refused and its target unchanged", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			args: []string{"--out", "link"},
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "target", "planted.json"), "{}\n")
+				plantSymlink(t, filepath.Join(dir, "link"), filepath.Join(dir, "target"))
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		if _, err := os.Stat(filepath.Join(run.dir, "target", "planted.json")); err != nil {
+			t.Errorf("the planted target lost its file (%v), want the target unchanged: rm -r never follows a symbolic link", err)
+		}
+	})
+
+	t.Run("a <out>/gcp that is a symlink is refused and its target unchanged", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "planted-gcp", "planted.json"), "{}\n")
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o750); err != nil {
+					t.Fatalf("create the planted --out: %v", err)
+				}
+
+				plantSymlink(t, filepath.Join(dir, "inventories", "gcp"), filepath.Join(dir, "planted-gcp"))
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		if _, err := os.Lstat(filepath.Join(run.dir, "inventories", "gcp")); err != nil {
+			t.Errorf("the refusal removed the planted <out>/gcp symlink (%v), want the link and its target unchanged", err)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.dir, "planted-gcp", "planted.json")); err != nil {
+			t.Errorf("the planted target lost its file (%v), want it unchanged", err)
+		}
+	})
+
+	t.Run("a --out whose mkdir fails is refused and removes nothing", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			args: []string{"--out", filepath.Join("not-a-directory", "inventories")},
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "not-a-directory"), "a regular file\n")
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		if _, err := os.Stat(filepath.Join(run.dir, "not-a-directory")); err != nil {
+			t.Errorf("the refusal removed the regular file in --out's place (%v), want nothing removed", err)
+		}
+	})
+
+	t.Run("a --out under a parent that is a symlink to a directory is accepted", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			args: []string{"--out", filepath.Join("link", "inventories")},
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "real"), 0o750); err != nil {
+					t.Fatalf("create the planted parent: %v", err)
+				}
+
+				plantSymlink(t, filepath.Join(dir, "link"), filepath.Join(dir, "real"))
+			},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.dir, "real", "inventories", "gcp.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory under the symlinked parent (%v), want it accepted: only `--out` itself and <out>/gcp may not be symlinks", err)
+		}
+	})
+
+	t.Run("clean-up removes a symlink inside the raw output and leaves its target", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			symlinkKey:    "compute snapshots list",
+			symlinkTarget: "outside.json",
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "outside.json"), "{}\n")
+			},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.dir, "outside.json")); err != nil {
+			t.Errorf("the clean-up removed the planted link's target (%v), want the target unchanged: rm -r removes a link inside the directory as a link", err)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s still exists after clean-up, want it removed with the link inside it", filepath.Join(run.outDir(), "gcp"))
+		}
+	})
+
+	t.Run("a failed build exits 5, leaves no inventory and keeps the raw output", func(t *testing.T) {
+		tests := []struct {
+			name string
+			args []string
+		}{
+			{name: "without --keep-raw", args: nil},
+			{name: "with --keep-raw", args: []string{"--keep-raw"}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{
+					args:           tc.args,
+					overrideKey:    "compute disks list",
+					overrideStdout: "this is not JSON",
+				})
+
+				wantExit(t, run, 5)
+
+				if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("a failed build left %s behind, want no half-written inventory", filepath.Join(run.outDir(), "gcp.inventory.json"))
+				}
+
+				wantFileNames(t, filepath.Join(run.outDir(), "gcp"), slices.Clone(gcpRawFiles))
+
+				if !strings.Contains(run.stderr, filepath.Join("inventories", "gcp")) {
+					t.Errorf("stderr = %q, want it saying where the raw output is kept after a failed build (PRD #828, exit 5)", run.stderr)
+				}
+
+				wantNoStagedInventory(t, run.outDir(), "gcp")
+			})
+		}
+	})
+
+	t.Run("a mktemp that fails exits 5, says where the raw output is and keeps it", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			env: map[string]string{"TMPDIR": "not-a-directory"},
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "not-a-directory"), "a regular file\n")
+			},
+		})
+
+		wantExit(t, run, 5)
+
+		if !strings.Contains(run.stderr, filepath.Join("inventories", "gcp")) {
+			t.Errorf("stderr = %q, want it saying where the raw output is kept, %s (N6)", run.stderr, filepath.Join("inventories", "gcp"))
+		}
+
+		wantFileNames(t, filepath.Join(run.outDir(), "gcp"), slices.Clone(gcpRawFiles))
+	})
+
+	t.Run("an inventory path that is a directory fails the build with exit 5 and keeps the raw output", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories", "gcp.inventory.json"), 0o750); err != nil {
+					t.Fatalf("plant the inventory path as a directory: %v", err)
+				}
+			},
+		})
+
+		wantExit(t, run, 5)
+
+		if !strings.Contains(strings.ToLower(run.stderr), "inventory") {
+			t.Errorf("stderr = %q, want a message about the inventory that could not be written (auditor 7)", run.stderr)
+		}
+
+		wantFileNames(t, filepath.Join(run.outDir(), "gcp"), slices.Clone(gcpRawFiles))
+
+		wantNoStagedInventory(t, run.outDir(), "gcp")
+	})
+
+	t.Run("a symlinked inventory is refused and its target unchanged", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, "target", "inventory.json"), "keep me\n")
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o750); err != nil {
+					t.Fatalf("create the planted --out: %v", err)
+				}
+
+				plantSymlink(t, filepath.Join(dir, "inventories", "gcp.inventory.json"), filepath.Join(dir, "target", "inventory.json"))
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		got, err := os.ReadFile(filepath.Join(run.dir, "target", "inventory.json"))
+		if err != nil {
+			t.Fatalf("read the planted link's target: %v", err)
+		}
+
+		if string(got) != "keep me\n" {
+			t.Errorf("the planted link's target = %q, want it unchanged: a symlinked inventory is refused before any write (auditor 3a)", got)
+		}
+	})
+
+	t.Run("a successful run leaves no temporary inventory in --out", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{})
+
+		wantExit(t, run, 0)
+
+		entries, err := os.ReadDir(run.outDir())
+		if err != nil {
+			t.Fatalf("read the run's --out: %v", err)
+		}
+
+		var names []string
+
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+
+		slices.Sort(names)
+
+		if want := []string{"gcp.inventory.json"}; !slices.Equal(names, want) {
+			t.Errorf("%s holds %v, want only %v: the inventory is written through a temporary file in --out and renamed into place, so no `.gcp.inventory.json.*` or `*.part` file is left behind (auditor 1)", run.outDir(), names, want)
+		}
+
+		wantNoStagedInventory(t, run.outDir(), "gcp")
+	})
+
+	t.Run("a --keep-raw run keeps its output private to the user", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{args: []string{"--keep-raw"}})
+
+		wantExit(t, run, 0)
+
+		raw := filepath.Join(run.outDir(), "gcp")
+
+		err := filepath.WalkDir(raw, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			switch {
+			case entry.IsDir():
+				wantMode(t, path, 0o700)
+			case entry.Type().IsRegular():
+				wantMode(t, path, 0o600)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk the raw output: %v", err)
+		}
+
+		wantMode(t, filepath.Join(run.outDir(), "gcp.inventory.json"), 0o600)
+	})
+
+	t.Run("a pre-existing empty <out>/gcp is accepted", func(t *testing.T) {
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories", "gcp"), 0o750); err != nil {
+					t.Fatalf("plant the empty <out>/gcp: %v", err)
+				}
+			},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory into an existing empty <out>/gcp (%v), want the refusal to hold only a directory that is not empty", err)
+		}
+
+		if info, err := os.Stat(filepath.Join(run.outDir(), "gcp")); err != nil || !info.IsDir() {
+			t.Errorf("<out>/gcp is gone after the run (%v), want the directory the run did not create kept (PRD #828, --out and the clean-up)", err)
+		}
+	})
+
+	t.Run("SIGINT removes the directory the run created and leaves its sibling", func(t *testing.T) {
+		run := startGCPScript(t, scriptRunOptions{})
+
+		stopScriptAndHoldCleanUp(t, run, "gcp", func(t *testing.T) {
+			t.Helper()
+
+			assertCallsAllowed(t, readFakeGCloudCalls(t, run.callsLog))
+		})
+	})
+}
+
+// startGCPScript starts a run that waits at one collect call, so the test can
+// signal the script's own pid while the fake blocks.
+func startGCPScript(t *testing.T, options scriptRunOptions) *signalledRun {
+	t.Helper()
+
+	dir := t.TempDir()
+	bin := writeFakeGCloud(t, options)
+
+	started := filepath.Join(dir, "fake-started")
+	release := filepath.Join(dir, "fake-release")
+
+	writePlantedFile(t, filepath.Join(dir, "inventories", "keep.txt"), "keep me\n")
+
+	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
+
+	cmd := exec.CommandContext(ctx, "bash", gcpInventoryScriptAbs(t))
+	cmd.Dir = dir
+	cmd.Env = append(gcpScriptEnv(t, bin, dir, options.env),
+		"SHIFT2EU_FAKE_GCLOUD_HOLD_KEY=compute disks list",
+		"SHIFT2EU_FAKE_GCLOUD_HOLD_STARTED="+started,
+		"SHIFT2EU_FAKE_GCLOUD_HOLD_RELEASE="+release,
+	)
+
+	var stdout, stderr bytes.Buffer
+
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("start the GCP inventory script: %v", err)
+	}
+
+	run := &signalledRun{
+		cmd:      cmd,
+		cancel:   cancel,
+		dir:      dir,
+		raw:      filepath.Join(dir, "inventories", "gcp"),
+		callsLog: filepath.Join(dir, "gcloud-calls.log"),
+		started:  started,
+		release:  release,
+		stdout:   &stdout,
+		stderr:   &stderr,
+	}
+
+	waitForPath(t, started, "the fake's hold marker")
+
+	return run
+}
+
+// runGCPScript runs the GCP script with the fake gcloud and returns what it did.
+func runGCPScript(t *testing.T, options scriptRunOptions) gcpRun {
+	t.Helper()
+
+	dir := options.dir
+	if dir == "" {
+		dir = t.TempDir()
+	}
+
+	if options.plant != nil {
+		options.plant(t, dir)
+	}
+
+	bin := writeFakeGCloud(t, options)
+
+	// A symlink planted inside the raw directory of the run, for the clean-up
+	// row: the run creates the directory before the call, so the path is known
+	// now and the fake plants the link when it answers.
+	if options.symlinkKey != "" {
+		options.env = withEnv(options.env,
+			"SHIFT2EU_FAKE_GCLOUD_SYMLINK_KEY", options.symlinkKey,
+			"SHIFT2EU_FAKE_GCLOUD_SYMLINK_PATH", filepath.Join(dir, "inventories", "gcp", "planted-link.json"),
+			"SHIFT2EU_FAKE_GCLOUD_SYMLINK_TARGET", filepath.Join(dir, options.symlinkTarget))
+	}
+
+	// A call whose answer the fake prints instead of its fixture, for the build
+	// that cannot run the program: the row that overrides one answer with
+	// something that is not JSON.
+	if options.overrideKey != "" {
+		options.env = withEnv(options.env,
+			"SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY", options.overrideKey,
+			"SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT", options.overrideStdout)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
+	defer cancel()
+
+	args := append([]string{gcpInventoryScriptAbs(t)}, options.args...)
+
+	cmd := exec.CommandContext(ctx, "bash", args...)
+	cmd.Dir = dir
+	cmd.Env = gcpScriptEnv(t, bin, dir, options.env)
+
+	var stdout, stderr bytes.Buffer
+
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+
+	run := gcpRun{
+		scriptRunOutcome: scriptRunOutcome{
+			stdout: stdout.String(),
+			stderr: stderr.String(),
+			exit:   exitStatus(t, err),
+			dir:    dir,
+		},
+		gcloudCalls: readFakeGCloudCalls(t, filepath.Join(dir, "gcloud-calls.log")),
+	}
+
+	assertCallsAllowed(t, run.gcloudCalls)
+	assertNoCanaryInRun(t, run.dir)
+
+	if strings.Contains(run.stdout, scriptCanarySecret) || strings.Contains(run.stderr, scriptCanarySecret) {
+		t.Errorf("the run printed the fake credential the fake's environment holds, want no output to hold it (CLAUDE.md rule 3): the script never prints a credential, a token or the environment")
+	}
+
+	return run
+}
+
+// writeFakeGCloud writes the fake gcloud into a bin directory of its own and
+// returns that directory. The fake's log, response table and fixtures are
+// absolute.
+func writeFakeGCloud(t *testing.T, options scriptRunOptions) string {
+	t.Helper()
+
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o750); err != nil {
+		t.Fatalf("create the fake's PATH directory: %v", err)
+	}
+
+	omitted := map[string]bool{}
+
+	for _, tool := range options.omitTools {
+		omitted[tool] = true
+	}
+
+	for _, tool := range gcpScriptTools {
+		if omitted[tool] || (options.noGCloud && tool == "gcloud") {
+			continue
+		}
+
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatalf("%s is not on PATH; the GCP inventory script and its fake need it: %v", tool, err)
+		}
+
+		plantSymlink(t, filepath.Join(bin, tool), path)
+	}
+
+	if options.noGCloud {
+		return bin
+	}
+
+	fake := filepath.Join(bin, "gcloud")
+	if err := os.WriteFile(fake, []byte(fakeGCloudScript), 0o755); err != nil { //nolint:gosec // a test fake run by the test, not user input
+		t.Fatalf("write the fake gcloud: %v", err)
+	}
+
+	return bin
+}
+
+// gcpScriptEnv returns a run's environment: a PATH of the fake's bin directory,
+// a temporary HOME, the fake's log, table and fixtures, the canary credential
+// and the row's own entries. It inherits nothing, so no real GCP setting of the
+// machine reaches a run.
+func gcpScriptEnv(t *testing.T, bin, dir string, extra map[string]string) []string {
+	t.Helper()
+
+	table, err := filepath.Abs(filepath.Join(inventoryScriptsGCPDir, "responses.tsv"))
+	if err != nil {
+		t.Fatalf("resolve the response table: %v", err)
+	}
+
+	fixtures, err := filepath.Abs(inventoryScriptsFixturesDir)
+	if err != nil {
+		t.Fatalf("resolve the fixtures directory: %v", err)
+	}
+
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o750); err != nil {
+		t.Fatalf("create the run's HOME: %v", err)
+	}
+
+	extras := make([]string, 0, len(extra))
+
+	for name, value := range extra {
+		extras = append(extras, name+"="+value)
+	}
+
+	// A map's order is random; sorting the row's own entries keeps a run's
+	// environment the same from one run to the next.
+	sort.Strings(extras)
+
+	// The literal comes first, not a variable holding it: the lint rule that
+	// every e2e command sets a proven non-nil Env (test/lint,
+	// TestE2ETestsSetExecEnv) follows a composite literal into append, not an
+	// identifier.
+	return append([]string{
+		"PATH=" + bin,
+		"HOME=" + home,
+		"LC_ALL=C",
+		"LANG=C",
+		"SHIFT2EU_FAKE_GCLOUD_LOG=" + filepath.Join(dir, "gcloud-calls.log"),
+		"SHIFT2EU_FAKE_GCLOUD_TABLE=" + table,
+		"SHIFT2EU_FAKE_GCLOUD_FIXTURES=" + fixtures,
+		// The fake credential the fake's environment holds: no run may print it
+		// (CLAUDE.md rule 3). It is the canary the test looks for.
+		"CLOUDSDK_AUTH_ACCESS_TOKEN=" + scriptCanarySecret,
+	}, extras...)
+}
+
+// readFakeGCloudCalls reads the fake's log: one `call` line, then one `arg` line
+// per argument. A missing log is a run that made no call.
+func readFakeGCloudCalls(t *testing.T, path string) []gcpCall {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		t.Fatalf("read the fake's call log: %v", err)
+	}
+
+	var (
+		calls   []gcpCall
+		current *gcpCall
+	)
+
+	for _, line := range strings.Split(string(data), "\n") {
+		kind, value, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+
+		switch kind {
+		case "call":
+			calls = append(calls, gcpCall{})
+			current = &calls[len(calls)-1]
+		case "arg":
+			if current != nil {
+				current.args = append(current.args, value)
+			}
+		}
+	}
+
+	return calls
+}
+
+// readGCPInventory reads the inventory a run wrote and fails when it wrote none.
+func readGCPInventory(t *testing.T, run gcpRun) []byte {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(run.outDir(), "gcp.inventory.json"))
+	if err != nil {
+		t.Fatalf("read the run's inventory: %v\nstdout = %q\nstderr = %q", err, run.stdout, run.stderr)
+	}
+
+	return data
+}
+
+// buildGCPGuideInventory builds the inventory as the guide's Build command does:
+// `jq -n -f docs/guide/inventory/gcp.jq <out>/gcp/*.json`, sorted as the shell's
+// glob sorts it.
+func buildGCPGuideInventory(t *testing.T, jq, rawDir string) []byte {
+	t.Helper()
+
+	inputs, err := filepath.Glob(filepath.Join(rawDir, "*.json"))
+	if err != nil {
+		t.Fatalf("glob the run's raw output: %v", err)
+	}
+
+	if len(inputs) == 0 {
+		t.Fatalf("the run kept no raw output under %s, want the guide's Build command to read it", rawDir)
+	}
+
+	slices.Sort(inputs)
+
+	return runJQ(t, jq, "gcp", inputs)
+}
+
+// wantNoGCloudCalls holds a run to making no gcloud call at all: the fake's log
+// does not exist or holds none.
+func wantNoGCloudCalls(t *testing.T, run gcpRun) {
+	t.Helper()
+
+	if len(run.gcloudCalls) > 0 {
+		t.Errorf("the run made CLI calls before it stopped, want none\ncalls = %v", callStrings(run.gcloudCalls))
+	}
+}
+
+// wantNoCollectCall holds a run to reaching none of the guide's first collect
+// calls: a run that stops on an empty project or a failed sign-in collects
+// nothing.
+func wantNoCollectCall(t *testing.T, run gcpRun) {
+	t.Helper()
+
+	for _, path := range gcpFirstCollectCalls {
+		if hasCall(run.gcloudCalls, path) {
+			t.Errorf("the run made `gcloud %s`, want it stopped before any collect call\ncalls = %v", path, callStrings(run.gcloudCalls))
+		}
+	}
+}
+
+// wantEveryCallNamesProject holds every call of a run to the project the run
+// chose: each call that takes one passes it as --project, and the sign-in check
+// names it as its argument, so no call falls back to the CLI's current project
+// (PRD #828 decision 12). The current-project read itself names none.
+func wantEveryCallNamesProject(t *testing.T, calls []gcpCall, project string) {
+	t.Helper()
+
+	for _, call := range calls {
+		if strings.HasPrefix(call.String(), "config get-value project") {
+			continue
+		}
+
+		// --project=<p> is how the guide passes it to most calls; the asset listing
+		// names it inside --scope, and the sign-in check names it as its argument,
+		// so an argument that holds the project's name counts too.
+		named := slices.Contains(call.args, "--project="+project)
+
+		for _, arg := range call.args {
+			if strings.Contains(arg, project) {
+				named = true
+			}
+		}
+
+		if named {
+			continue
+		}
+
+		t.Errorf("`gcloud %s` does not name the project %q the run chose, want every call that takes one to pass it, so no call falls back to the CLI's current project (PRD #828 decision 12)",
+			call.String(), project)
+	}
+}
