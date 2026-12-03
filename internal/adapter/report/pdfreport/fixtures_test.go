@@ -384,6 +384,215 @@ func paddedInventoryName(length int) string {
 	return "inv-" + strings.Repeat("x", length-len("inv-")-len(suffix)) + suffix
 }
 
+// polishResources is the inventory of the polish round's grouping fixtures: two
+// resources of a direct fit and eight of a partial or none fit, so its report
+// holds a blockers box and a required-changes box that each group two issues, and
+// three workload cards that group their own:
+//
+//   - bucket-a is storage.object with ipv6, which the fixture catalog's object
+//     offering offers, so it is direct;
+//   - fn-a is serverless.function without capabilities, so it is direct;
+//   - k8s-a is kubernetes.managed with node-high-availability, which its
+//     offering lacks, so it is partial;
+//   - vm-a is compute.vm with node-high-availability, which the compute offering
+//     lacks, so it is partial;
+//   - vm-b is compute.vm with dnssec and udp, which the compute offering lacks,
+//     so it is partial with two missing capabilities;
+//   - queue-a is messaging.queue, which no offering serves, so it is none;
+//   - topic-a is messaging.topic, which no offering serves, so it is none;
+//   - spare-a, spare-b and spare-c are unclassified, so they are none.
+//
+// The IDs sort into the order the box lines are compared in, and every line of
+// the boxes stays on one line of the PDF, so a test states each one whole.
+func polishResources() []inventory.Resource {
+	return []inventory.Resource{
+		{
+			ID:           "bucket-a",
+			RawType:      "AWS::S3::Bucket",
+			Category:     taxonomy.StorageObject,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		},
+		{
+			ID:       "fn-a",
+			RawType:  "AWS::Lambda::Function",
+			Category: taxonomy.ServerlessFunction,
+			Region:   "eu-west-1",
+			Workload: "shop",
+		},
+		{
+			ID:           "k8s-a",
+			RawType:      "Scaleway::Kubernetes::Cluster",
+			Category:     taxonomy.KubernetesManaged,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			Workload:     "orders",
+		},
+		{
+			ID:       "queue-a",
+			RawType:  "AWS::SQS::Queue",
+			Category: taxonomy.MessagingQueue,
+			Region:   "eu-west-1",
+			Workload: "orders",
+		},
+		{
+			ID:       "spare-a",
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+		},
+		{
+			ID:       "spare-b",
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+			Workload: "orders",
+		},
+		{
+			ID:       "spare-c",
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+			Workload: "shop",
+		},
+		{
+			ID:       "topic-a",
+			RawType:  "AWS::SNS::Topic",
+			Category: taxonomy.MessagingTopic,
+			Region:   "eu-west-1",
+		},
+		{
+			ID:           "vm-a",
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			Workload:     "orders",
+		},
+		{
+			ID:           "vm-b",
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.DNSSEC, taxonomy.UDP},
+			Workload:     "shop",
+		},
+	}
+}
+
+// polishAssessment assesses polishResources against the report fixture catalog,
+// without estimates.
+func polishAssessment(tb testing.TB) assessment.Assessment {
+	tb.Helper()
+
+	return assessment.Assess(newInventory(tb, sourceName, polishResources()), testutil.ReportCatalog(tb))
+}
+
+// paddedBlockedResources is the inventory of the blockers box's page-break
+// sweep: count compute resources of a direct fit, all in one workload, then three
+// blocked queues, so the box holds a heading, an issue heading and three bullets,
+// and its position walks down the page by one table row per count.
+func paddedBlockedResources(count int) []inventory.Resource {
+	resources := paddedResources(count)
+
+	for _, id := range []string{"queue-a", "queue-b", "queue-c"} {
+		resources = append(resources, inventory.Resource{
+			ID:       id,
+			RawType:  "AWS::SQS::Queue",
+			Category: taxonomy.MessagingQueue,
+			Region:   "eu-west-1",
+		})
+	}
+
+	return resources
+}
+
+// paddedPartialResources is the inventory of the required-changes box's
+// page-break sweep: count compute resources of a direct fit, all in one
+// workload, then two of a partial fit, so the box holds a heading, an issue
+// heading and two bullets, and its position walks down the page by one table row
+// per count.
+func paddedPartialResources(count int) []inventory.Resource {
+	resources := paddedResources(count)
+
+	for _, id := range []string{"vm-a", "vm-b"} {
+		resources = append(resources, inventory.Resource{
+			ID:           id,
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+		})
+	}
+
+	return resources
+}
+
+// partialDetailResources is the inventory of the Resource details page-break
+// sweep: count resources of a partial fit, each a block of its own, so a sweep
+// over count walks every block's boundary through a page break.
+func partialDetailResources(count int) []inventory.Resource {
+	resources := make([]inventory.Resource, 0, count)
+
+	for i := range count {
+		resources = append(resources, inventory.Resource{
+			ID:           fmt.Sprintf("partial-%04d", i),
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+		})
+	}
+
+	return resources
+}
+
+// longDetailOfferingCount is how many offerings the long detail block's catalog
+// holds: enough candidate rows, with the reasons, the required changes and the
+// blockers around them, to make one resource's block taller than a page's body.
+const longDetailOfferingCount = 60
+
+// longDetailCatalog returns a catalog whose sixty offerings all serve
+// compute.vm without offering node-high-availability, so a resource that uses it
+// is partial against every one of them and its block lists them all.
+func longDetailCatalog(tb testing.TB) catalog.Catalog {
+	tb.Helper()
+
+	offerings := make([]catalog.Offering, 0, longDetailOfferingCount)
+
+	for i := range longDetailOfferingCount {
+		offerings = append(offerings, catalog.Offering{
+			Name:         fmt.Sprintf("Example Compute %02d", i+1),
+			Categories:   []taxonomy.Category{taxonomy.ComputeVM},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Regions:      []string{"eu-west-1"},
+		})
+	}
+
+	cat, err := catalog.New("Example Cloud", catalog.Snapshot{
+		SourceURL:     reportSourceURL,
+		RetrievedOn:   time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC),
+		DefaultRegion: "eu-west-1",
+	}, offerings)
+	if err != nil {
+		tb.Fatalf("catalog.New() returned unexpected error: %v", err)
+	}
+
+	return cat
+}
+
+// longDetailResources is the inventory of the long detail block: one resource of
+// a partial fit, whose block lists the long detail catalog's every offering.
+func longDetailResources() []inventory.Resource {
+	return []inventory.Resource{{
+		ID:           "vm-long",
+		RawType:      "AWS::EC2::Instance",
+		Category:     taxonomy.ComputeVM,
+		Region:       "eu-west-1",
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+	}}
+}
+
 // hostileResources is an inventory whose every text field spells PDF syntax:
 // resource IDs, raw types, regions and workloads with unbalanced parentheses, a
 // backslash, an operator that would close a text run, a stream end, an end of

@@ -17,6 +17,7 @@ import (
 	"github.com/timothymamo/shift2eu/internal/app/analysis"
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
 	"github.com/timothymamo/shift2eu/internal/domain/inventory"
+	"github.com/timothymamo/shift2eu/internal/domain/mapping"
 	"github.com/timothymamo/shift2eu/internal/testutil"
 )
 
@@ -173,7 +174,14 @@ func TestReportComparisonText(t *testing.T) {
 
 	for _, target := range c.Targets {
 		for _, verdict := range target.Assessment.Verdicts {
-			assertShown(t, file, string(verdict.Fit))
+			assertShown(t, file, fitWord(verdict.Fit))
+
+			// Resource details lists the resources of a partial or a none fit
+			// alone, so a direct resource's best offering is its table cell, in a
+			// column narrow enough to wrap it (PRD #584 milestone 3, 6).
+			if verdict.Fit == mapping.Direct {
+				continue
+			}
 
 			if verdict.BestOffering != "" {
 				assertShown(t, file, verdict.BestOffering)
