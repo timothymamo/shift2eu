@@ -148,20 +148,22 @@ The generator refuses a program holding the delimiter line.
   `ls -lde` listing of more than the mode line, since `ls -lde` prints an ACL's entries after it; an
   `@` whose listing is the mode line alone is an attribute, no ACL, and is accepted. A `--out` is held
   to the same owner, mode and ACL checks, except that a sticky one (the mode string's 10th character
-  `t` or `T`) may be writable by others but must be the visitor's or root's (the numeric owner `ls
-  -ldn` prints, compared with bash's `$UID`): whoever can write to a non-sticky `--out` could rename
-  the visitor's `<out>/<source>` away mid-run and put a directory of their own there, and in a sticky
-  one that entry's owner (the visitor, who creates it `0700`), the directory's owner and root can
-  rename or remove it, so a sticky `--out` another user owns (a `/tmp/shift2eu` of mode 1777 they
-  made, say) would let them do the same. On Linux `--out /tmp` is accepted (root's, sticky, no ACL);
-  on macOS `/tmp` is a link to `/private/tmp`, which the link check refuses, so the visitor passes
-  `/private/tmp`, accepted unless it carries an ACL. The fake-CLI test covers a sticky `--out` another
-  user owns with a fake `ls` that answers another numeric owner for `ls -ldn`. `--out` is checked
-  before `mkdir -p` when it is there, and once more after `mkdir -p`, whoever made it, before any CLI
-  call: another local user could make it, writable by others, between the first check and `mkdir
-  -p`. The
-  scripts check `--out` and `<out>/<source>`, not
-  every ancestor: whoever owns `--out`'s parent can still rename `--out` itself, a residual the visitor
+  `t` or `T`) may be writable by others but must be owned by the visitor's effective uid or by root
+  (the numeric owner `ls -ldn` prints, compared with bash's `$EUID`, the uid `[ -O ]` and the writes
+  use): whoever can write to a non-sticky `--out` could rename the visitor's `<out>/<source>` away
+  mid-run and put a directory of their own there, and in a sticky one that entry's owner (the visitor,
+  who creates it `0700`), the directory's owner and root can rename or remove it, so a sticky `--out`
+  another user owns (a `/tmp/shift2eu` of mode 1777 they made, say) would let them do the same. On
+  Linux `--out /tmp` is accepted (root's, sticky, no ACL); on macOS `/tmp` is a link to
+  `/private/tmp`, and a `--out` that is itself a link is refused, so the visitor passes a directory
+  under it, `--out /tmp/<name>` (a link among the parents is allowed), accepted unless it carries an
+  ACL. The fake-CLI test covers a sticky `--out` another user owns with a fake `ls` that answers
+  another numeric owner for `ls -ldn`. `--out` is checked before `mkdir -p` when it is there, and once
+  more after `mkdir -p`, whoever made it, before any CLI call: another local user could make it,
+  writable by others, or a symbolic link, between the first check and `mkdir -p`. The check refuses a
+  mode string that starts with `l` first, since `mkdir -p` and `[ -O ]` follow a link and macOS's
+  `lrwxr-xr-x` would pass the mode test. The scripts check `--out` and `<out>/<source>`, not every
+  ancestor: whoever owns `--out`'s parent can still rename `--out` itself, a residual the visitor
   avoids by choosing a `--out` under a directory of their own. The steps also run with noclobber
   (`set -C` in `run_step`'s subshell), so no `>` of the guide's opens a regular file, a link or a directory
   that is already there: one planted at a raw file's path fails that step instead of being written to or
@@ -185,6 +187,11 @@ The generator refuses a program holding the delimiter line.
   stderr that names no ID (`skipped an id that is no resource ID`), so the step warns, an ID that does
   not start with `/subscriptions/` or holds `?`, `#`, `@`, `%` (percent-decoding could change the
   Resource Manager path), `\`, white space or a control character, and ask for the others all the same.
+  Two residuals are left out of scope: a lone C1 byte, `0x80`-`0x9F` not part of a UTF-8 sequence,
+  passes `has_control`, and a few refusals still echo the value they refuse (`--region <value> is no
+  region name`, `unknown option: <value>`, the `--out` and `TMPDIR` path messages). This matters only
+  on an 8-bit terminal, where `0x9B` is CSI, and the values are the visitor's own options, environment
+  or CLI configuration.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`
