@@ -457,7 +457,7 @@ func TestInventoryScriptGCP(t *testing.T) {
 		}
 
 		if hasCall(run.gcloudCalls, "compute machine-types list") {
-			t.Errorf("the step's later command ran after its first command failed, want the step's commands chained with && and skipped after the first failure\ncalls = %v", callStrings(run.gcloudCalls))
+			t.Errorf("the step's later command ran after its first command failed, want the step's later commands skipped: run_step's ERR trap ends the step at its first failed statement\ncalls = %v", callStrings(run.gcloudCalls))
 		}
 
 		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
@@ -504,9 +504,14 @@ func TestInventoryScriptGCP(t *testing.T) {
 			ranArg string
 		}{
 			{
-				name: "the Memorystore lists of a region",
-				fail: "redis instances list|europe-west1",
-				step: "Memorystore",
+				// The asset listing holds a second region with a Memorystore instance,
+				// europe-west4: the control below is that region's call, which only a
+				// loop that went on to its next iteration makes.
+				name:   "the Memorystore lists of a region",
+				fail:   "redis instances list|europe-west1",
+				step:   "Memorystore",
+				ran:    "redis instances list",
+				ranArg: "--region=europe-west4",
 			},
 			{
 				name:   "the Managed Kafka list of one region",
@@ -1026,6 +1031,68 @@ func TestInventoryScriptGCP(t *testing.T) {
 		wantMode(t, filepath.Join(run.outDir(), "gcp.inventory.json"), 0o600)
 	})
 
+	t.Run("a pre-existing empty <out>/gcp that another user could write to is refused before any CLI call", func(t *testing.T) {
+		// A directory the test's own user owns is the only shape a row can plant,
+		// so the not-owned half of the refusal cannot be reached without root (A1).
+		planted := filepath.Join("inventories", "gcp")
+
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, planted))
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		wantWritableRefusal(t, run, planted)
+	})
+
+	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
+		// The steps run with noclobber, so no `>` opens a file that already exists:
+		// a link planted at the path of a file a step writes with `>` fails that step
+		// instead of writing through the link and over the file it names (A1).
+		//
+		// The sign-in reads the project before the first step, with <out>/gcp already
+		// made, so the fake plants the link there, at step_1's own file. The canary
+		// holds `[]`, a value the program reads as nothing, so the build still
+		// succeeds and the run reports the failed step (exit 1).
+		const canary = "canary.json"
+
+		run := runGCPScript(t, scriptRunOptions{
+			env: map[string]string{
+				"SHIFT2EU_FAKE_GCLOUD_SYMLINK_KEY":  "projects describe",
+				"SHIFT2EU_FAKE_GCLOUD_SYMLINK_PATH": filepath.Join("inventories", "gcp", "assets.json"),
+				// Relative to the link's own directory, --out/gcp.
+				"SHIFT2EU_FAKE_GCLOUD_SYMLINK_TARGET": "../../" + canary,
+			},
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, canary), "[]\n")
+			},
+		})
+
+		wantExit(t, run, 1)
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "Keep only the one label") {
+			t.Errorf("the end-of-run summary does not name the step that writes assets.json as a failed step, want it listed: the link planted at its path made step_1's `>` fail, and a step never writes through a link (A1)\nsummary = %q", summary)
+		}
+
+		got, err := os.ReadFile(filepath.Join(run.dir, canary))
+		if err != nil {
+			t.Fatalf("read the planted canary: %v", err)
+		}
+
+		if string(got) != "[]\n" {
+			t.Errorf("the planted canary = %q, want it unchanged: a step's `>` follows a link planted at the file it writes, so with noclobber it fails instead of writing through it (A1)", got)
+		}
+	})
+
 	t.Run("a pre-existing empty <out>/gcp is accepted", func(t *testing.T) {
 		run := runGCPScript(t, scriptRunOptions{
 			plant: func(t *testing.T, dir string) {
@@ -1055,6 +1122,19 @@ func TestInventoryScriptGCP(t *testing.T) {
 
 	t.Run("SIGINT at the rename removes the staged inventory and the directory the run created, and leaves its sibling", func(t *testing.T) {
 		run := startGCPScript(t, scriptRunOptions{holdAtRename: true})
+
+		stopScriptAndHoldCleanUp(t, run, "gcp", func(t *testing.T) {
+			t.Helper()
+
+			assertCallsAllowed(t, readFakeGCloudCalls(t, run.callsLog))
+		})
+	})
+
+	t.Run("SIGINT during a collect call removes the directory the run created and leaves its sibling", func(t *testing.T) {
+		// The trap reaches the signal with no staged inventory at all, which the row
+		// above never does: this run holds at its first collect call, with the raw
+		// directory made and nothing staged (N-b).
+		run := startGCPScript(t, scriptRunOptions{})
 
 		stopScriptAndHoldCleanUp(t, run, "gcp", func(t *testing.T) {
 			t.Helper()

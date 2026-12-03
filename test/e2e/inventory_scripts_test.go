@@ -407,6 +407,12 @@ func TestInventoryScriptAWS(t *testing.T) {
 
 		assertCallsAllowed(t, run.calls)
 
+		// The rows below read the calls the fake logged, and the allow list above
+		// passes over an empty list: the default run makes the guide's every collect
+		// call, so a log the parser reads as nothing fails here rather than letting
+		// those checks pass vacantly (N-d).
+		wantCallsRecorded(t, run.calls, 30)
+
 		inventory := readInventory(t, run)
 
 		testutil.Golden(t, filepath.Join(inventoryScriptsGoldenDir, "aws.inventory.golden"), inventory)
@@ -572,7 +578,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 
 		if hasCall(run.calls, "s3api get-bucket-versioning") {
-			t.Errorf("the step's later command ran after its first command failed, want the step's commands chained with && and skipped after the first failure\ncalls = %v", callStrings(run.calls))
+			t.Errorf("the step's later command ran after its first command failed, want the step's later commands skipped: run_step's ERR trap ends the step at its first failed statement\ncalls = %v", callStrings(run.calls))
 		}
 
 		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
@@ -1244,6 +1250,71 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
+	t.Run("a pre-existing empty <out>/aws that another user could write to is refused before any CLI call", func(t *testing.T) {
+		// A directory the test's own user owns is the only shape a row can plant,
+		// so the not-owned half of the refusal cannot be reached without root (A1).
+		planted := filepath.Join("inventories", "aws")
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, planted))
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantWritableRefusal(t, run, planted)
+	})
+
+	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
+		// The steps run with noclobber, so no `>` opens a file that already exists:
+		// a link planted at the path of a file a step writes with `>` fails that step
+		// instead of writing through the link and over the file it names (A1).
+		//
+		// AWS collects into a directory per region that the run creates immediately
+		// before the region's first step, so no CLI call runs between that directory
+		// and the step's own redirect. The row plants the link at the file of the
+		// first later step whose own first write is a redirect of its own, step_3's
+		// `: > "$f"`, during step_2's call. The canary holds `[]`, a value the
+		// program reads as nothing, so the build still succeeds and the run reports
+		// the failed step (exit 1).
+		const canary = "canary.json"
+
+		run := runAWSScript(t, scriptRunOptions{
+			env: withEnv(awsRegionEnv(awsRegion),
+				"SHIFT2EU_FAKE_AWS_SYMLINK_KEY", "opensearch list-domain-names",
+				"SHIFT2EU_FAKE_AWS_SYMLINK_PATH", filepath.Join("inventories", "aws", awsRegion, "opensearchserverless-collections.json"),
+				// Relative to the link's own directory, --out/aws/<region>.
+				"SHIFT2EU_FAKE_AWS_SYMLINK_TARGET", "../../../"+canary),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, canary), "[]\n")
+			},
+		})
+
+		wantExit(t, run, 1)
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "opensearchserverless-collections.json") {
+			t.Errorf("the end-of-run summary does not name opensearchserverless-collections.json as a failed step, want it listed: the link planted at its path made its `>` fail, and a step never writes through a link (A1)\nsummary = %q", summary)
+		}
+
+		got, err := os.ReadFile(filepath.Join(run.dir, canary))
+		if err != nil {
+			t.Fatalf("read the planted canary: %v", err)
+		}
+
+		if string(got) != "[]\n" {
+			t.Errorf("the planted canary = %q, want it unchanged: a step's `>` follows a link planted at the file it writes, so with noclobber it fails instead of writing through it (A1)", got)
+		}
+	})
+
 	t.Run("a directory planted at the inventory's path before the rename fails the write and keeps no staged file in it", func(t *testing.T) {
 		inventory := filepath.Join("inventories", "aws.inventory.json")
 
@@ -1253,6 +1324,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 		})
 
 		wantFailedInventoryWrite(t, run, "aws", inventory, filepath.Join(run.dir, inventory))
+		wantMvRaceProven(t, run)
 
 		// A failed write keeps the raw output, so the visitor can collect again
 		// (ADR 0056).
@@ -1269,6 +1341,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 		})
 
 		wantFailedInventoryWrite(t, run, "aws", inventory, filepath.Join(run.dir, planted))
+		wantMvRaceProven(t, run)
 
 		wantFileNames(t, filepath.Join(run.outDir(), "aws", awsRegion), awsRawFiles)
 	})
@@ -1293,6 +1366,15 @@ func TestInventoryScriptAWS(t *testing.T) {
 
 	t.Run("SIGINT at the rename removes the staged inventory and the directory the run created, and leaves its sibling", func(t *testing.T) {
 		run := startAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion), holdAtRename: true})
+
+		signalAWSScript(t, run)
+	})
+
+	t.Run("SIGINT during a collect call removes the directory the run created and leaves its sibling", func(t *testing.T) {
+		// The trap reaches the signal with no staged inventory at all, the path the
+		// row above never takes: this run holds at its first collect call, with the
+		// raw directory made and nothing staged (N-b).
+		run := startAWSScript(t, scriptRunOptions{env: awsRegionEnv(awsRegion)})
 
 		signalAWSScript(t, run)
 	})
@@ -1448,6 +1530,15 @@ func stopScriptAndHoldCleanUp(t *testing.T, run *signalledRun, source string, ve
 	}
 
 	wantNoStagedInventory(t, filepath.Join(run.dir, "inventories"), source)
+
+	// A run started at the rename has the staged inventory in --out when the signal
+	// arrives: the trap removes it on its way out. A run signalled during a collect
+	// call has none, and its trap meets an empty $staged (issue #845 item 7).
+	if run.staged != "" {
+		if _, err := os.Stat(run.staged); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the staged inventory %s the run reached the rename with still exists after SIGINT, want the trap to remove it (issue #845 item 7)", run.staged)
+		}
+	}
 
 	verifyCalls(t)
 	assertNoCanaryInRun(t, run.dir)
@@ -1998,7 +2089,7 @@ func writeToolWrapper(t *testing.T, path, real, body string) {
 // the script makes of an inventory that is no regular file after the rename
 // (issue #845 item 3). The path is relative to the run's working directory.
 func fakeMvPlantingADirectory(inventory string) string {
-	return fmt.Sprintf("mkdir -p -- '%s'\nexec @REAL@ \"$@\"\n", inventory)
+	return fakeMvPlanting(fmt.Sprintf("mkdir -p -- '%s'", inventory))
 }
 
 // fakeMvPlantingALink is the same with a symbolic link to a directory, which the
@@ -2006,7 +2097,68 @@ func fakeMvPlantingADirectory(inventory string) string {
 // working directory, so it resolves wherever the run's own --out is (issue #845
 // item 3).
 func fakeMvPlantingALink(inventory, target string) string {
-	return fmt.Sprintf("mkdir -p -- '%s'\nln -s \"$(pwd)/%s\" '%s'\nexec @REAL@ \"$@\"\n", target, target, inventory)
+	return fakeMvPlanting(fmt.Sprintf("mkdir -p -- '%s'\nln -s \"$(pwd)/%s\" '%s'", target, target, inventory))
+}
+
+// mvRaceRecordFile names the file the fake mv of a rename-race row writes,
+// relative to the run's working directory, as `status<TAB><the real mv's exit
+// status>` and `moved<TAB>1|0` (A2).
+const mvRaceRecordFile = "fake-mv-record"
+
+// fakeMvPlanting is the fake mv around the plant: it runs the machine's mv and
+// writes the two things the row reads back — the status the real mv returned and
+// whether the file it moved away sits inside the directory at the inventory's
+// path straight after it. Only a rename that succeeded and followed the plant
+// leaves it there, so the row proves the race the script's check after the
+// rename catches instead of passing on a rename that failed (A2).
+func fakeMvPlanting(plant string) string {
+	return fmt.Sprintf(`%s
+staged=
+dest=
+for arg in "$@"; do
+  staged=$dest
+  dest=$arg
+done
+@REAL@ "$@"
+status=$?
+moved=0
+if [ -e "$dest/${staged##*/}" ]; then
+  moved=1
+fi
+printf 'status\t%%s\nmoved\t%%s\n' "$status" "$moved" > '%s'
+exit "$status"
+`, plant, mvRaceRecordFile)
+}
+
+// wantMvRaceProven holds a rename-race row to the race it plants: the machine's
+// mv returned 0, and the file it moved away was inside the directory standing at
+// the inventory's path straight after it. A row that skipped this passes just as
+// well when the rename itself failed, which is no race at all (A2).
+func wantMvRaceProven(t *testing.T, run scriptRunBase) {
+	t.Helper()
+
+	out := run.base()
+
+	data, err := os.ReadFile(filepath.Join(out.dir, mvRaceRecordFile))
+	if err != nil {
+		t.Fatalf("read the fake mv's record (%v), want the machine's mv status and where the staged file landed: the row proves the race the script's check sees (A2)", err)
+	}
+
+	fields := map[string]string{}
+
+	for _, line := range strings.Split(string(data), "\n") {
+		if kind, value, ok := strings.Cut(line, "\t"); ok {
+			fields[kind] = value
+		}
+	}
+
+	if got := fields["status"]; got != "0" {
+		t.Errorf("the machine's mv returned %q, want 0: the row's failed write has to come from the script's own check after a rename that succeeded, not from a mv that failed (A2)", got)
+	}
+
+	if got := fields["moved"]; got != "1" {
+		t.Errorf("the staged file is not inside the directory planted at the inventory's path after the mv (moved = %q), want it there: the race the script's check after the rename catches never happened (A2)", got)
+	}
 }
 
 // fakeMvHoldingTheRename is the fake mv of the SIGINT rows: it writes its own
@@ -2119,9 +2271,12 @@ func mvArgs(data string) (staged, inventory string, ok bool) {
 }
 
 // wantFailedInventoryWrite holds a run whose inventory could not be written at
-// its path to ADR 0056's exit 5: the path named on stderr, nothing staged left
-// anywhere under the run's directory, and the planted directory empty, since the
-// run removes the staged file the rename moved inside it (issue #845 item 3).
+// its path to ADR 0056's exit 5: the path named on stderr, the script's own
+// message for the after-rename check, nothing staged left anywhere under the
+// run's directory, and the planted directory empty, since the run removes the
+// staged file the rename moved inside it (issue #845 item 3). The message is
+// what tells the race apart from a rename that failed: only a rename that
+// succeeded reaches the check after it (A2).
 func wantFailedInventoryWrite(t *testing.T, run scriptRunBase, source, inventory, planted string) {
 	t.Helper()
 
@@ -2131,6 +2286,11 @@ func wantFailedInventoryWrite(t *testing.T, run scriptRunBase, source, inventory
 
 	if !strings.Contains(out.stderr, inventory) {
 		t.Errorf("stderr = %q, want it naming %s, the inventory path that holds no regular file after the rename: a failed write says which inventory it did not write (issue #845 item 3)", out.stderr, inventory)
+	}
+
+	if !strings.Contains(out.stderr, "no regular file after the rename") {
+		t.Errorf("stderr = %q, want the script's own message for the check it makes after the rename, %q: the row holds the race, so a run that failed the rename itself or skipped the check would pass it otherwise (A2)",
+			out.stderr, "no regular file after the rename")
 	}
 
 	wantNoStagedInventory(t, out.dir, source)
@@ -2290,6 +2450,62 @@ func assertNoCollect(t *testing.T, run scriptRun) {
 		}
 
 		t.Errorf("%s holds %v, want nothing: a refused region creates nothing outside --out", run.outDir(), names)
+	}
+}
+
+// openToOtherUsers creates dir, empty, with mode 0777, as another local user who
+// pre-created it in a shared --out would leave it, and restores the user's own
+// bits on clean-up so the run's temporary directory can be removed (A1).
+func openToOtherUsers(t *testing.T, dir string) {
+	t.Helper()
+
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatalf("create the planted %s: %v", dir, err)
+	}
+
+	if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // the planted mode is the row's subject: a directory another local user could write to
+		t.Fatalf("make the planted %s writable by group and other: %v", dir, err)
+	}
+
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // restoring the user's own bits, so the run's temporary directory is removable
+			t.Errorf("restore the user's own bits on %s: %v", dir, err)
+		}
+	})
+}
+
+// wantWritableRefusal holds a refused run's stderr to the refusal of a
+// pre-existing <out>/<source> another local user could write into: it names the
+// path and says the directory is group- or other-writable, which is why the run
+// will not write there (A1).
+func wantWritableRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+	lower := strings.ToLower(out.stderr)
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the directory the run refuses to write into (A1)", out.stderr, path)
+	}
+
+	for _, word := range []string{"group", "writ"} {
+		if !strings.Contains(lower, word) {
+			t.Errorf("stderr = %q, want it saying the directory is group- or other-writable, because another local user could plant a file the run writes into (it lacks %q; A1)", out.stderr, word)
+		}
+	}
+}
+
+// wantControlCharacter holds a refused run's stderr to the refusal of a value
+// that holds a control character: say prints the value it was given on stderr, so
+// a newline or a terminal escape in it forges a line of the script's own output,
+// and the run refuses the value instead of printing it (A4b). what names where
+// the value came from, for the failure message.
+func wantControlCharacter(t *testing.T, run scriptRunBase, what string) {
+	t.Helper()
+
+	if !strings.Contains(strings.ToLower(run.base().stderr), "control character") {
+		t.Errorf("stderr = %q, want it saying the value from %s holds a control character: the script prints that value on stderr, so a newline or a terminal escape in it forges a line of the script's own output (A4b)",
+			run.base().stderr, what)
 	}
 }
 

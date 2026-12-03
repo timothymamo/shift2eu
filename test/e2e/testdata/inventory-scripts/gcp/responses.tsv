@@ -25,5 +25,6 @@ projects describe	inventory-scripts/gcp/fixtures/projects-describe.json
 pubsub subscriptions list	inventory-guide/gcp/pubsub-subscriptions.json
 redis clusters list|europe-west1	inventory-scripts/gcp/fixtures/redis-clusters-europe-west1.json
 redis instances list|europe-west1	inventory-scripts/gcp/fixtures/redis-instances-europe-west1.json
+redis instances list|europe-west4	inventory-scripts/gcp/fixtures/empty-list.json
 sql instances list	inventory-guide/gcp/sql-instances.json
 storage buckets list	inventory-guide/gcp/storage-buckets.json

@@ -108,6 +108,21 @@ aws ec2 describe-instances > "$out/instances.json"`},
 		commands: []string{`aws ec2 describe-volumes`},
 		holds:    []string{heading, "no comment and names no file"},
 	}, {
+		// local, export, declare, readonly and typeset keep a command
+		// substitution's failure out of the statement's status where the guide
+		// checks it, so the generator runs no `local x=$(...)` / `export x=$(...)`
+		// the fix of issue #848 cannot mark: it refuses the shape and says why
+		// (S1, ADR 0056).
+		name: "a substitution assigned through local is refused, naming why",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+local count=$(aws ec2 describe-volumes --output json)`},
+		holds: []string{heading, "local", "status"},
+	}, {
+		name: "a substitution assigned through export is refused, naming why",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+export count=$(aws ec2 describe-volumes --output json)`},
+		holds: []string{heading, "export", "status"},
+	}, {
 		name:     "a command of only a comment is refused, naming the heading, not panicking",
 		commands: []string{`# nothing but a comment`},
 		holds:    []string{heading},
@@ -147,11 +162,14 @@ aws ec2 describe-instances > "$out/instances.json"`},
 // TestWriteStepFunctions holds the step functions the generator writes to the
 // shapes ADR 0056 asks for (issue #848): a step's statements stand one after the
 // other, never chained with &&, so run_step's ERR trap sees a failure at the
-// step's own level; a command substitution a statement assigns to a variable
-// opens with in_assignment, so a failure inside it is not marked under bash 3.2
-// too; and a loop that stands as a statement of its own runs in a subshell, so a
-// failed call in it marks the step and the loop goes on, while a pipeline's
-// loop, which already runs in the pipeline's subshell, is not wrapped again.
+// step's own level; a command substitution a statement assigns to a variable at
+// the start of a command opens with in_assignment, so a failure inside it is not
+// marked under bash 3.2 too, while one an argument holds, or one inside single
+// quotes the guide writes for the CLI, is left as the guide writes it; and a loop
+// that stands as a statement of its own runs in a subshell whose own status is
+// thrown away, so a failed call in it marks the step and the loop goes on, and the
+// step's later statements still run, while a pipeline's loop, which already runs
+// in the pipeline's subshell, is not wrapped again.
 func TestWriteStepFunctions(t *testing.T) {
 	t.Parallel()
 
@@ -184,6 +202,72 @@ volumes="$(in_assignment; aws ec2 describe-volumes --output json)"
 }
 `,
 	}, {
+		// An argument's substitution is no assignment: echo and the CLI's own
+		// arguments start no assignment, so the trap still marks a failure there
+		// at the step's own level (S1, issue #848).
+		name: "a substitution an argument holds is left as the guide writes it",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+echo a=$(aws ec2 describe-volumes --output json --query 'length(Volumes)')`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+echo a=$(aws ec2 describe-volumes --output json --query 'length(Volumes)')
+}
+`,
+	}, {
+		// A single-quoted word is the CLI's own text, not the shell's: the $(
+		// inside it runs nothing, so marking it would put in_assignment into what
+		// the CLI reads, and the trap has no substitution there to see (S1).
+		name: "a substitution inside single quotes is left as the guide writes it",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+jq 'map(.Size) | "total GiB=$(add)"' "$out/volumes.json" > "$out/volumes-size.txt"`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+jq 'map(.Size) | "total GiB=$(add)"' "$out/volumes.json" > "$out/volumes-size.txt"
+}
+`,
+	}, {
+		// The guide handles this substitution's failure itself, and bash 3.2 runs
+		// the inherited ERR trap inside it even then: the assignment is in command
+		// position after the if's !, so it opens with in_assignment (issue #848).
+		name: "a substitution assigned after ! opens with in_assignment",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+if ! count=$(aws ec2 describe-volumes --output json | jq 'length'); then
+  echo "counting the volumes failed" >&2
+fi`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+if ! count=$(in_assignment; aws ec2 describe-volumes --output json | jq 'length'); then
+  echo "counting the volumes failed" >&2
+fi
+}
+`,
+	}, {
+		// An assignment after ; starts a command of its own, so the second one is
+		// in command position too and opens with in_assignment (S1).
+		name: "a substitution assigned after ; opens with in_assignment",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+while read -r id; do
+  count=1; total=$(aws ec2 describe-volumes --output json --query 'length(Volumes)')
+done`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
+while read -r id; do
+  count=1; total=$(in_assignment; aws ec2 describe-volumes --output json --query 'length(Volumes)')
+done
+) || :
+}
+`,
+	}, {
 		name: "an arithmetic expansion is no command substitution and is left as the guide writes it",
 		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
 count=$(( 64 * 1024 ))`},
@@ -207,7 +291,7 @@ step_1() {
 for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
   echo "$region" >> "$out/regions.txt"
 done
-)
+) || :
 }
 `,
 	}, {
@@ -228,6 +312,32 @@ aws ec2 describe-instances > "$out/instances.json"
 }
 `,
 	}, {
+		// A wrapped loop's own exit status is its last command's, which a failed
+		// call can leave non-zero: under bash 5 the subshell then fails at the
+		// step's own level, run_step's trap exits, and the statement after the loop
+		// never runs, while bash 3.2 runs the later statements. `|| :` throws the
+		// subshell's status away, so both bashes go on, and only the loop's own
+		// marks report the failure (S2, ADR 0056).
+		name: "a wrapped loop's status is ignored, so the step's later statements still run",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+while read -r id; do
+  aws ec2 describe-snapshots --filters "Name=volume-id,Values=$id" > "$out/snapshots-$id.json"
+done
+jq -s . "$out"/snapshots-*.json > "$out/all-snapshots.json"`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
+while read -r id; do
+  aws ec2 describe-snapshots --filters "Name=volume-id,Values=$id" > "$out/snapshots-$id.json"
+done
+) || :
+jq -s . "$out"/snapshots-*.json > "$out/all-snapshots.json"
+}
+`,
+	}, {
 		name: "a loop that stands as a statement of its own is wrapped in a subshell",
 		commands: []string{`aws ec2 describe-instances > "$out/instances.json"
 while read -r id; do
@@ -242,7 +352,7 @@ aws ec2 describe-instances > "$out/instances.json"
 while read -r id; do
   echo "$id" >> "$out/ids.txt"
 done
-)
+) || :
 }
 `,
 	}, {
@@ -280,12 +390,17 @@ done
 	}
 }
 
-// TestCheckLoopSubshells holds the generator's refusal to ADR 0056's rule that a
-// loop standing as a statement of its own runs in a subshell of its own: a later
-// statement of the step would never see the value the loop assigned, so the
+// TestCheckLoopSubshells holds the generator's refusals to ADR 0056's rule that a
+// loop standing as a statement of its own runs in a subshell of its own. A later
+// statement of the step would never see the value such a loop assigned, so the
 // generator refuses that guide shape instead of shipping a script that reads an
-// empty variable. A step whose later statements read nothing the loop assigns,
-// and the loop's own body reading what it assigns, are accepted (issue #848).
+// empty variable; a step whose later statements read nothing the loop assigns,
+// and the loop's own body reading what it assigns, are accepted (issue #848). A
+// loop that is neither a statement's first word nor a pipeline element — one
+// nested in an if, a { } group, a case or the guide's helper function — runs at
+// the step's own level instead, where run_step's ERR trap ends the step at the
+// first failing iteration: the generator refuses that shape too, with the reason
+// (S3).
 func TestCheckLoopSubshells(t *testing.T) {
 	t.Parallel()
 
@@ -312,33 +427,74 @@ for region in $(cat "$out/regions.txt"); do
   aws ec2 describe-volumes --region "$region" > "$out/volumes-$region.json"
 done
 echo done > "$out/regions-done.txt"`},
+	}, {
+		// A loop that is a pipeline element runs in the pipeline's subshell, as a
+		// wrapped one does, so the guide's `... | while read` loops are accepted
+		// wherever the guide writes them (S3).
+		name: "a loop that is a pipeline element, on the line after its pipe, is accepted",
+		commands: []string{`aws ec2 describe-instances --output json |
+  jq -r '.Reservations[]?.Instances[]?.InstanceId' |
+  while read -r id; do
+    aws ec2 describe-volumes --instance-id "$id" > "$out/volumes-$id.json"
+  done`},
+	}, {
+		name: "a loop inside an if is refused, naming why",
+		commands: []string{`# Collects the volumes of each region.
+aws ec2 describe-regions --output json > "$out/regions.json"
+if [ -s "$out/regions.json" ]; then
+  for region in $(cat "$out/regions.txt"); do
+    aws ec2 describe-volumes --region "$region" > "$out/volumes-$region.json"
+  done
+fi`},
+		holds: []string{"Collects the volumes of each region.", "inside an if", "level"},
+	}, {
+		name: "a loop inside a { } group is refused, naming why",
+		commands: []string{`# Writes the volumes and the snapshots.
+aws ec2 describe-volumes > "$out/volumes.json"
+{
+  for region in $(cat "$out/regions.txt"); do
+    aws ec2 describe-snapshots --region "$region" > "$out/snapshots-$region.json"
+  done
+}`},
+		holds: []string{"Writes the volumes and the snapshots.", "{ } group", "level"},
+	}, {
+		name: "a loop inside a function the guide defines is refused, naming why",
+		commands: []string{`gather() {
+  for region in $(cat "$out/regions.txt"); do
+    aws ec2 describe-volumes --region "$region" > "$out/volumes-$region.json"
+  done
+}`},
+		holds: []string{"gather", "function", "level"},
 	}}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			steps, err := collectSteps(heading, "aws", tc.commands)
+			// collectCommands, not collectSteps: a loop in one of the guide's helper
+			// functions makes no step, and it runs at the step's own level just the
+			// same, so the check has to see the definitions too.
+			steps, _, err := collectCommands(heading, "aws", tc.commands)
 
 			if len(tc.holds) == 0 {
 				if err != nil {
-					t.Fatalf("collectSteps(%q): %v, want the shape accepted: no later statement reads what the loop assigns", tc.commands, err)
+					t.Fatalf("collectCommands(%q): %v, want the shape accepted: no later statement reads what the loop assigns, and every loop there is a statement's first word or a pipeline element", tc.commands, err)
 				}
 
 				if len(steps) == 0 {
-					t.Fatalf("collectSteps(%q) made no step, want the guide's loop collected", tc.commands)
+					t.Fatalf("collectCommands(%q) made no step, want the guide's loop collected", tc.commands)
 				}
 
 				return
 			}
 
 			if err == nil {
-				t.Fatalf("collectSteps(%q) = %v, want a refusal naming %q: the loop runs in a subshell of its own, so the value would not reach the later statement (ADR 0056)", tc.commands, steps, tc.holds)
+				t.Fatalf("collectCommands(%q) = %v, want a refusal naming %q: a loop in a subshell of its own, or at the step's own level, is a shape the generator refuses (ADR 0056)", tc.commands, steps, tc.holds)
 			}
 
 			for _, want := range tc.holds {
 				if !strings.Contains(err.Error(), want) {
-					t.Errorf("collectSteps(%q) refused with %q, want the refusal to name %q", tc.commands, err, want)
+					t.Errorf("collectCommands(%q) refused with %q, want the refusal to name %q", tc.commands, err, want)
 				}
 			}
 		})

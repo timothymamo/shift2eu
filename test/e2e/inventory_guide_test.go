@@ -1132,6 +1132,11 @@ func inventoryGuides() []inventoryGuideCase {
 			// unknown" for it (PRD #571, *Estimates*).
 			unsized: []string{
 				"shop-reports-sqlserver", "valkey-archive", "shop-legacy-events",
+				// The second region the script's Memorystore row fails in asks for, so
+				// the row's control is a call the loop makes after the failed one: the
+				// asset listing holds its instance and no recorded instances list
+				// answers for it, so it has no size (PRD #828, milestone 2).
+				"cache-sessions",
 				// network.dns takes no size field: a zone is billed by the zone, not by
 				// a node or a GiB, and no recorded call gives one (PRD #581).
 				"shop-zone", "blog-zone", "internal-zone", "4567890123456789012",

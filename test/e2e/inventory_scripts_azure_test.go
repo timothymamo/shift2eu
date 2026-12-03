@@ -885,6 +885,7 @@ func TestInventoryScriptAzure(t *testing.T) {
 		})
 
 		wantFailedInventoryWrite(t, run, "azure", inventory, filepath.Join(run.dir, inventory))
+		wantMvRaceProven(t, run)
 
 		// A failed write keeps the raw output, so the visitor can collect again
 		// (ADR 0056).
@@ -900,6 +901,7 @@ func TestInventoryScriptAzure(t *testing.T) {
 		})
 
 		wantFailedInventoryWrite(t, run, "azure", inventory, filepath.Join(run.dir, planted))
+		wantMvRaceProven(t, run)
 
 		wantFileNames(t, filepath.Join(run.outDir(), "azure"), slices.Clone(azureRawFiles))
 	})
@@ -1003,6 +1005,141 @@ func TestInventoryScriptAzure(t *testing.T) {
 		wantMode(t, filepath.Join(run.outDir(), "azure.inventory.json"), 0o600)
 	})
 
+	t.Run("storage accounts whose id is no resource id are skipped, the step warns and the other accounts are still asked", func(t *testing.T) {
+		// The account list's ids go into the resource URL of an az rest call, and one
+		// of them is not a /subscriptions/... id: the loop skips it with a line on
+		// stderr, so the step warns, and it asks for the other accounts all the same
+		// (A3).
+		const (
+			good = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/exampleassets"
+			bad  = "@example.com/x"
+		)
+
+		run := runAzureScript(t, scriptRunOptions{
+			// The prefix selects the queues step's own account list, not the shares'
+			// or the blob services'.
+			overrideKey:    "storage account list|[?kind=='StorageV2'",
+			overrideStdout: good + "\n" + bad,
+		})
+
+		wantExit(t, run, 0)
+
+		if !hasRestURL(run.azCalls, "/exampleassets/queueServices/default/queues") {
+			t.Errorf("the run made no `az rest` for exampleassets' queues, want the account after the skipped one still asked for (A3)\ncalls = %v", callStrings(run.azCalls))
+		}
+
+		for _, call := range run.azCalls {
+			if !strings.HasPrefix(call.String(), "rest") {
+				continue
+			}
+
+			if url, ok := flagValue(call.args, "--url"); ok && strings.Contains(url, "@example.com") {
+				t.Errorf("the run made `az rest --url %s`: the id is a cloud value the guide put unchecked into a URL, so the loop skips it instead (A3)", url)
+			}
+		}
+
+		if !strings.Contains(run.stderr, bad) {
+			t.Errorf("stderr = %q, want it naming the skipped id %s, so a reader knows which account was left out (A3)", run.stderr, bad)
+		}
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "storage-queues.json") || !strings.Contains(strings.ToLower(summary), "warn") {
+			t.Errorf("the end-of-run summary does not name storage-queues.json as a warned step, want the step that skipped an id listed: the line it wrote on stderr is a warning, not a failure (A3)\nsummary = %q", summary)
+		}
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "azure.inventory.json")); err != nil {
+			t.Errorf("the run built no inventory (%v), want it built and the exit status to say the other steps succeeded", err)
+		}
+	})
+
+	t.Run("a --subscription that holds a control character is a usage error before any CLI call", func(t *testing.T) {
+		// say prints the subscription on stderr, so a newline in it forges a line of
+		// the script's own output: a value holding a control character is refused
+		// (A4b).
+		run := runAzureScript(t, scriptRunOptions{args: []string{"--subscription", "00000000-0000-0000-0000-000000000000\nsay: the subscription is fine"}})
+
+		wantExit(t, run, 2)
+		wantNoAZCalls(t, run)
+
+		wantControlCharacter(t, run, "--subscription")
+	})
+
+	t.Run("an az account show answer that holds a control character exits 4 before any collect call", func(t *testing.T) {
+		run := runAzureScript(t, scriptRunOptions{
+			overrideKey:    "account show",
+			overrideStdout: azureSubscription + "\nsay: the subscription is fine",
+		})
+
+		wantExit(t, run, 4)
+		wantNoAzureCollectCall(t, run)
+
+		wantControlCharacter(t, run, "az account show")
+	})
+
+	t.Run("a pre-existing empty <out>/azure that another user could write to is refused before any CLI call", func(t *testing.T) {
+		// A directory the test's own user owns is the only shape a row can plant,
+		// so the not-owned half of the refusal cannot be reached without root (A1).
+		planted := filepath.Join("inventories", "azure")
+
+		run := runAzureScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, planted))
+			},
+		})
+
+		wantExit(t, run, 2)
+		wantNoAZCalls(t, run)
+
+		wantWritableRefusal(t, run, planted)
+	})
+
+	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
+		// The steps run with noclobber, so no `>` opens a file that already exists:
+		// a link planted at the path of a file a step writes with `>` fails that step
+		// instead of writing through the link and over the file it names (A1).
+		//
+		// The resource-graph extension check is an az call before the first step, with
+		// <out>/azure already made, so the fake plants the link there, at step_1's
+		// first page. The canary holds `{"data": []}`, an empty page the program
+		// reads as nothing, so the build still succeeds and the run reports the
+		// failed step (exit 1).
+		const canary = "canary.json"
+
+		run := runAzureScript(t, scriptRunOptions{
+			env: map[string]string{
+				"SHIFT2EU_FAKE_AZ_SYMLINK_KEY":  "extension show",
+				"SHIFT2EU_FAKE_AZ_SYMLINK_PATH": filepath.Join("inventories", "azure", "graph-1.json"),
+				// Relative to the link's own directory, --out/azure.
+				"SHIFT2EU_FAKE_AZ_SYMLINK_TARGET": "../../" + canary,
+			},
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				writePlantedFile(t, filepath.Join(dir, canary), "{\"data\": []}\n")
+			},
+		})
+
+		wantExit(t, run, 1)
+
+		summary := summaryAfterBuilding(t, run.stderr)
+
+		if !strings.Contains(summary, "Keep only the properties azure.jq reads") {
+			t.Errorf("the end-of-run summary does not name the step that writes the Resource Graph pages as failed, want it listed: the link planted at graph-1.json made the loop's `>` fail, and a step never writes through a link (A1)\nsummary = %q", summary)
+		}
+
+		got, err := os.ReadFile(filepath.Join(run.dir, canary))
+		if err != nil {
+			t.Fatalf("read the planted canary: %v", err)
+		}
+
+		if string(got) != "{\"data\": []}\n" {
+			t.Errorf("the planted canary = %q, want it unchanged: a step's `>` follows a link planted at the file it writes, so with noclobber it fails instead of writing through it (A1)", got)
+		}
+	})
+
 	t.Run("a pre-existing empty <out>/azure is accepted", func(t *testing.T) {
 		run := runAzureScript(t, scriptRunOptions{
 			plant: func(t *testing.T, dir string) {
@@ -1032,6 +1169,19 @@ func TestInventoryScriptAzure(t *testing.T) {
 
 	t.Run("SIGINT at the rename removes the staged inventory and the directory the run created, and leaves its sibling", func(t *testing.T) {
 		run := startAzureScript(t, scriptRunOptions{holdAtRename: true})
+
+		stopScriptAndHoldCleanUp(t, run, "azure", func(t *testing.T) {
+			t.Helper()
+
+			assertCallsAllowed(t, readFakeAZCalls(t, run.callsLog))
+		})
+	})
+
+	t.Run("SIGINT during a collect call removes the directory the run created and leaves its sibling", func(t *testing.T) {
+		// The trap reaches the signal with no staged inventory at all, which the row
+		// above never does: this run holds at its first collect call, with the raw
+		// directory made and nothing staged (N-b).
+		run := startAzureScript(t, scriptRunOptions{})
 
 		stopScriptAndHoldCleanUp(t, run, "azure", func(t *testing.T) {
 			t.Helper()
