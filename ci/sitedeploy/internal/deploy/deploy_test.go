@@ -116,10 +116,11 @@ func wantUploadOrder(b *bundle) []string {
 
 // uploadedAfterManifest reports whether name is uploaded after manifest.json:
 // a page, or the licence or the NOTICE attribution, whose names hold no digest
-// and so change with a release. The three inventory scripts are not: they are
-// names a release adds, which no earlier release's pages link, so uploading
-// them with the assets, before manifest.json, loses nothing and leaves no
-// window in which a file the manifest lists answers 404.
+// and so change with a release. The three inventory scripts are not: they go up
+// with the assets, before the manifest that lists them, so the manifest never
+// lists a file that answers 404. The trade-off is that a deploy that fails
+// between the scripts and manifest.json leaves the live pages serving the new
+// scripts over the old manifest until a rerun uploads them again.
 func uploadedAfterManifest(name string) bool {
 	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE"
 }
@@ -582,13 +583,20 @@ func TestDeployFollowsNoStoreRedirect(t *testing.T) {
 // TestDeployRefusesAnInvalidConfigurationOrBundle pins doc.go's validation: each
 // configuration and each bundle it names is refused before any request, with an
 // error wrapping ErrInvalidConfig or ErrInvalidBundle, so neither the object
-// store nor the live page is contacted.
+// store nor the live page is contacted. A case that names the refusal in mind
+// holds the error to it: an incomplete bundle fails the completeness check, and
+// its message names the file the bundle is missing, so the refusal is that check
+// and not another one on the way (PRD #828 milestone 3).
 func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name   string
 		mutate func(t *testing.T, dc *deployCase)
+		// wantErr, when set, is the sentinel the error must wrap.
+		wantErr error
+		// wantMessage, when set, is text the error's message must hold.
+		wantMessage string
 	}{
 		{
 			name: "a bucket name too short",
@@ -853,6 +861,8 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 
 				withoutInventoryScript(t, dc, inventoryScriptNames[0])
 			},
+			wantErr:     deploy.ErrInvalidBundle,
+			wantMessage: inventoryScriptNames[0],
 		},
 		{
 			name: "a bundle without the GCP inventory script",
@@ -861,6 +871,8 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 
 				withoutInventoryScript(t, dc, inventoryScriptNames[1])
 			},
+			wantErr:     deploy.ErrInvalidBundle,
+			wantMessage: inventoryScriptNames[1],
 		},
 		{
 			name: "a bundle without the Azure inventory script",
@@ -869,6 +881,8 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 
 				withoutInventoryScript(t, dc, inventoryScriptNames[2])
 			},
+			wantErr:     deploy.ErrInvalidBundle,
+			wantMessage: inventoryScriptNames[2],
 		},
 		{
 			name: "a manifest that is not JSON",
@@ -902,8 +916,17 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 				t.Fatalf("Deploy = nil for %s, want an error wrapping ErrInvalidConfig or ErrInvalidBundle", tc.name)
 			}
 
-			if !errors.Is(err, deploy.ErrInvalidConfig) && !errors.Is(err, deploy.ErrInvalidBundle) {
+			switch {
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Deploy for %s = %v, want an error wrapping %v", tc.name, err, tc.wantErr)
+				}
+			case !errors.Is(err, deploy.ErrInvalidConfig) && !errors.Is(err, deploy.ErrInvalidBundle):
 				t.Fatalf("Deploy for %s = %v, want an error wrapping ErrInvalidConfig or ErrInvalidBundle", tc.name, err)
+			}
+
+			if tc.wantMessage != "" && !strings.Contains(err.Error(), tc.wantMessage) {
+				t.Errorf("Deploy for %s = %q, want the message to name %q: the bundle's completeness check refuses it before any request", tc.name, err, tc.wantMessage)
 			}
 
 			if requests := dc.store.seen(); len(requests) != 0 {

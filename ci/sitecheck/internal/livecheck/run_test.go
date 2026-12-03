@@ -226,6 +226,23 @@ func TestRunFailsABrokenSite(t *testing.T) {
 			wantTarget: "shift2eu-inventory-gcp.sh",
 		},
 		{
+			// PRD #828 milestone 3: a script answers with one Content-Type, so
+			// two of them are read together and judged as a media type that
+			// parses to neither: the check names the file and both values rather
+			// than taking the first or the last one. The row guards the join of
+			// the header's values against a later switch to Header.Get.
+			name: "an inventory script served with two Content-Type headers, the first right",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.hostTLS.setHeader("/shift2eu-inventory-aws.sh", "Content-Type", "text/plain; charset=utf-8")
+				site.hostTLS.addHeader("/shift2eu-inventory-aws.sh", "Content-Type", "text/html")
+			},
+			wantKind:   livecheck.KindManifestFile,
+			wantTarget: "shift2eu-inventory-aws.sh",
+			wantReason: "text/plain; charset=utf-8, text/html",
+		},
+		{
 			name: "a manifest file answering a redirect without a Location",
 			mutate: func(t *testing.T, site *site) {
 				t.Helper()

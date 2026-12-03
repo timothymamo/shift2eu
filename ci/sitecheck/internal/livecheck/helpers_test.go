@@ -540,6 +540,25 @@ func (c *content) setHeader(path, name, value string) {
 	c.responses[path] = s
 }
 
+// addHeader adds a further value to one header of the response for path, beside
+// the one a setHeader call already gave it: a response may carry a header twice.
+func (c *content) addHeader(path, name, value string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	s, ok := c.responses[path]
+	if !ok {
+		s = served{status: http.StatusOK}
+	}
+
+	if s.header == nil {
+		s.header = make(http.Header, 1)
+	}
+
+	s.header.Add(name, value)
+	c.responses[path] = s
+}
+
 // removeHeader removes one header of the response for path.
 func (c *content) removeHeader(path, name string) {
 	c.mu.Lock()
