@@ -167,9 +167,10 @@ export count=$(aws ec2 describe-volumes --output json)`},
 // marked under bash 3.2 too, while one an argument holds, or one inside single
 // quotes the guide writes for the CLI, is left as the guide writes it; and a loop
 // that stands as a statement of its own runs in a subshell whose own status is
-// thrown away, so a failed call in it marks the step and the loop goes on, and the
-// step's later statements still run, while a pipeline's loop, which already runs
-// in the pipeline's subshell, is not wrapped again.
+// thrown away by a `:` line before its ), so a failed call in it marks the step
+// and the loop goes on, and the step's later statements still run, while a
+// pipeline's loop, which already runs in the pipeline's subshell, is not wrapped
+// again.
 func TestWriteStepFunctions(t *testing.T) {
 	t.Parallel()
 
@@ -264,7 +265,8 @@ aws ec2 describe-volumes > "$out/volumes.json"
 while read -r id; do
   count=1; total=$(in_assignment; aws ec2 describe-volumes --output json --query 'length(Volumes)')
 done
-) || :
+:
+)
 }
 `,
 	}, {
@@ -291,7 +293,8 @@ step_1() {
 for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
   echo "$region" >> "$out/regions.txt"
 done
-) || :
+:
+)
 }
 `,
 	}, {
@@ -315,9 +318,11 @@ aws ec2 describe-instances > "$out/instances.json"
 		// A wrapped loop's own exit status is its last command's, which a failed
 		// call can leave non-zero: under bash 5 the subshell then fails at the
 		// step's own level, run_step's trap exits, and the statement after the loop
-		// never runs, while bash 3.2 runs the later statements. `|| :` throws the
-		// subshell's status away, so both bashes go on, and only the loop's own
-		// marks report the failure (S2, ADR 0056).
+		// never runs, while bash 3.2 runs the later statements. The `:` line before
+		// the subshell's ) ends it with status 0, so both bashes go on, and only the
+		// loop's own marks report the failure. Not `) || :`: bash runs no ERR trap in
+		// a command on the left of ||, a subshell's included, so every mark in the
+		// loop would be lost (S2, ADR 0056).
 		name: "a wrapped loop's status is ignored, so the step's later statements still run",
 		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
 while read -r id; do
@@ -333,7 +338,8 @@ aws ec2 describe-volumes > "$out/volumes.json"
 while read -r id; do
   aws ec2 describe-snapshots --filters "Name=volume-id,Values=$id" > "$out/snapshots-$id.json"
 done
-) || :
+:
+)
 jq -s . "$out"/snapshots-*.json > "$out/all-snapshots.json"
 }
 `,
@@ -352,7 +358,8 @@ aws ec2 describe-instances > "$out/instances.json"
 while read -r id; do
   echo "$id" >> "$out/ids.txt"
 done
-) || :
+:
+)
 }
 `,
 	}, {
@@ -397,10 +404,10 @@ done
 // empty variable; a step whose later statements read nothing the loop assigns,
 // and the loop's own body reading what it assigns, are accepted (issue #848). A
 // loop that is neither a statement's first word nor a pipeline element — one
-// nested in an if, a { } group, a case or the guide's helper function — runs at
-// the step's own level instead, where run_step's ERR trap ends the step at the
-// first failing iteration: the generator refuses that shape too, with the reason
-// (S3).
+// nested in an if, a { } group, a case or the guide's helper function, or one
+// after && at the statement's top level — runs at the step's own level instead,
+// where run_step's ERR trap ends the step at the first failing iteration: the
+// generator refuses that shape too, with the reason (S3).
 func TestCheckLoopSubshells(t *testing.T) {
 	t.Parallel()
 
@@ -457,6 +464,28 @@ aws ec2 describe-volumes > "$out/volumes.json"
   done
 }`},
 		holds: []string{"Writes the volumes and the snapshots.", "{ } group", "level"},
+	}, {
+		name: "a loop inside a case branch is refused, naming why",
+		commands: []string{`# Writes the volumes and the snapshots.
+aws ec2 describe-volumes > "$out/volumes.json"
+case "$out" in
+  */volumes)
+    for region in $(cat "$out/regions.txt"); do
+      aws ec2 describe-snapshots --region "$region" > "$out/snapshots-$region.json"
+    done
+    ;;
+esac`},
+		holds: []string{"Writes the volumes and the snapshots.", "inside a case", "level"},
+	}, {
+		// && runs what follows at the statement's own level, so a loop after it
+		// is no longer its statement's first word, which the generator would wrap
+		// (S3).
+		name: "a loop after && at the statement's top level is refused, naming why",
+		commands: []string{`# Writes the volumes and the snapshots.
+aws ec2 describe-volumes > "$out/volumes.json" && for region in $(cat "$out/regions.txt"); do
+  aws ec2 describe-snapshots --region "$region" > "$out/snapshots-$region.json"
+done`},
+		holds: []string{"Writes the volumes and the snapshots.", "neither its statement's first word nor a pipeline element", "level"},
 	}, {
 		name: "a loop inside a function the guide defines is refused, naming why",
 		commands: []string{`gather() {

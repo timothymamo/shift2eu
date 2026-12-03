@@ -106,9 +106,10 @@ const (
 // it. mv is a local rename, not a network or privilege tool: the run writes the
 // inventory through a temporary file beside it and renames it into place, which
 // replaces a symlink planted at the inventory path instead of following it
-// (auditor 1).
+// (auditor 1). ls is the script's own too: it reads the mode of a pre-existing
+// <out>/<source> with ls -ld (auditor 1, ADR 0056).
 var awsScriptTools = []string{
-	"bash", "cat", "awk", "jq", "ln", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
+	"bash", "cat", "awk", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "sleep", "xargs",
 	// A few POSIX utilities a script may use for its own messages and paths;
 	// offering them changes no row, since a row that takes a tool away is the
 	// row that leaves it out of this list.
@@ -1233,6 +1234,15 @@ func TestInventoryScriptAWS(t *testing.T) {
 		// marks is the one it made, not a call the fake never answered.
 		if !hasCall(run.calls, "opensearchserverless list-collections") {
 			t.Errorf("the run made no `aws opensearchserverless list-collections`, want the pagination loop's own call made before its read failed (issue #848)\ncalls = %v", callStrings(run.calls))
+		}
+
+		// The control for the subshell's status: the statement after the loop ran
+		// though one of the loop's calls failed. That is what the `:` line before
+		// the subshell's ) buys (S2, ADR 0056): without it under bash 5 the subshell
+		// would end non-zero at the step's own level and run_step's ERR trap would
+		// end the step before this call, while bash 3.2 would run it.
+		if !hasCall(run.calls, "opensearchserverless batch-get-collection") {
+			t.Errorf("the step made no `aws opensearchserverless batch-get-collection` after its loop failed, want the statement after the wrapped loop run on both bashes: the subshell ends with a `:` line, so its failed last call does not end the step (S2, ADR 0056)\ncalls = %v", callStrings(run.calls))
 		}
 
 		summary := summaryAfterBuilding(t, run.stderr)
