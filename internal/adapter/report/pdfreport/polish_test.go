@@ -264,8 +264,9 @@ func TestResourceDetailsStartsANewPage(t *testing.T) {
 
 // TestComparisonStartsEachTargetsSummaryOnANewPage pins the comparison's layout:
 // the first target's Summary stays on the report's first page, and each target
-// after it starts its Summary on a new page, its heading the first body line of
-// that page (PRD #584 milestone 3, 5).
+// after it starts a new page with its own heading, the heading the first body
+// line of that page, its Summary following it on that page (PRD #584 milestone 3,
+// 5).
 func TestComparisonStartsEachTargetsSummaryOnANewPage(t *testing.T) {
 	t.Parallel()
 
@@ -306,10 +307,22 @@ func TestComparisonStartsEachTargetsSummaryOnANewPage(t *testing.T) {
 					continue
 				}
 
-				if index > 0 && lines[index-1].Page == line.Page {
-					t.Errorf("the target %s's Summary heading on page %d follows the line %q of the same page: each target after the first starts its Summary on a new page (PRD #584 milestone 3, 5)",
-						shortened(pdfreport.EscapeValue(c.Targets[target].Assessment.Target)), line.Page+1,
-						squash(lines[index-1].Text))
+				name := squash(pdfreport.EscapeValue(c.Targets[target].Assessment.Target))
+
+				first := firstBodyLineOnPage(t, lines, line.Page)
+				if got := squash(lines[first].Text); got != name {
+					t.Errorf("the target %s's page %d starts with the body line %q, want the target's own heading %q: each target after the first starts a new page with its own heading (PRD #584 milestone 3, 5)",
+						shortened(name), line.Page+1, shortened(got), shortened(name))
+				}
+
+				if index == 0 || first != index-1 {
+					previous := "no line"
+					if index > 0 {
+						previous = fmt.Sprintf("the line %q of page %d", squash(lines[index-1].Text), lines[index-1].Page+1)
+					}
+
+					t.Errorf("the target %s's Summary heading on page %d follows %s, want the target's own heading %q on the same page: the target's Summary follows its heading (PRD #584 milestone 3, 5)",
+						shortened(name), line.Page+1, previous, shortened(name))
 				}
 			}
 
@@ -319,6 +332,23 @@ func TestComparisonStartsEachTargetsSummaryOnANewPage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// firstBodyLineOnPage returns the index in lines of the first body line drawn on
+// page page: the document draws a page's body before its furniture, so after the
+// furniture is filtered out a page's body lines are contiguous.
+func firstBodyLineOnPage(tb testing.TB, lines []pdfLine, page int) int {
+	tb.Helper()
+
+	for index, line := range lines {
+		if line.Page == page {
+			return index
+		}
+	}
+
+	tb.Fatalf("the document draws no body line on page %d", page+1)
+
+	return 0
 }
 
 // directCountLine is the line Resource details holds in place of the direct

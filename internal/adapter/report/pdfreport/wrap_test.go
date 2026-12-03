@@ -76,7 +76,9 @@ func TestReportWrapsOnEscapeBoundaries(t *testing.T) {
 // behind every one of them, and the heading's last page still continues with the
 // block the heading is kept with. The resources table's cell shows the same value
 // at the table's size, and neither drawing is cut, so each joins to the value's
-// escaped form.
+// escaped form. The resource needs node-high-availability, which the fixture
+// catalog lacks, so it is of a partial fit and Resource details draws its block
+// (PRD #584 milestone 3, 6).
 func TestReportDrawsAnOverTallHeadingValueAtItsOwnSize(t *testing.T) {
 	t.Parallel()
 
@@ -87,7 +89,7 @@ func TestReportDrawsAnOverTallHeadingValueAtItsOwnSize(t *testing.T) {
 		RawType:      "AWS::EC2::Instance",
 		Category:     taxonomy.ComputeVM,
 		Region:       "eu-west-1",
-		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	}})
 
 	a := assessment.AssessWith(inv, testutil.ReportCatalog(t), assessment.Options{Estimate: true})
@@ -121,7 +123,11 @@ func TestReportDrawsAnOverTallHeadingValueAtItsOwnSize(t *testing.T) {
 		}
 
 		if !headingSizes[run.Size] {
-			tableCell = append(tableCell, run.Text)
+			// The resource's ID is also drawn in the Required changes box, at the
+			// body's size; the table's cell is the drawing at the table's size.
+			if run.Size == pdfreport.TableSize() {
+				tableCell = append(tableCell, run.Text)
+			}
 
 			continue
 		}

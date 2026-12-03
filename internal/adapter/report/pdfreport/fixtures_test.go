@@ -600,6 +600,15 @@ func longDetailResources() []inventory.Resource {
 // a character above U+FFFF, the WinAnsi look-alikes, a no-break space, a soft
 // hyphen and a value of text.MaxLen bytes of two-byte runes (the wrap and row
 // split case of the PRD's Tables and page breaks).
+//
+// The resource whose raw type is the WinAnsi look-alikes needs
+// node-high-availability, which the hostile catalogs' offerings lack, so it is of
+// a partial fit and Resource details draws the raw type's block: only a partial
+// or a none resource has one (PRD #584 milestone 3, 6). Every other resource whose
+// raw type appears nowhere else in the report needs it too, for the same reason: a
+// raw type is drawn in the resources table's rows and in that resource's own block,
+// so a direct resource's raw type would never reach the PDF (PRD #584 milestone 3,
+// 6).
 func hostileResources() []inventory.Resource {
 	return []inventory.Resource{
 		{
@@ -607,7 +616,7 @@ func hostileResources() []inventory.Resource {
 			RawType:      "endstream",
 			Category:     taxonomy.ComputeVM,
 			Region:       hostileRegion,
-			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6, taxonomy.NodeHighAvailability},
 			Workload:     "ws) Tj ET",
 		},
 		{
@@ -615,7 +624,7 @@ func hostileResources() []inventory.Resource {
 			RawType:      "%%EOF",
 			Category:     taxonomy.StorageObject,
 			Region:       hostileRegion,
-			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6, taxonomy.NodeHighAvailability},
 		},
 		{
 			ID:           `id\path`,
@@ -635,13 +644,14 @@ func hostileResources() []inventory.Resource {
 			RawType:      "é€‘’“”",
 			Category:     taxonomy.ComputeVM,
 			Region:       hostileRegion,
-			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6, taxonomy.NodeHighAvailability},
 		},
 		{
-			ID:       "😀 sm:)e",
-			RawType:  "x\u00a0y",
-			Category: taxonomy.StorageObject,
-			Region:   hostileRegion,
+			ID:           "😀 sm:)e",
+			RawType:      "x\u00a0y",
+			Category:     taxonomy.StorageObject,
+			Region:       hostileRegion,
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		},
 		{
 			ID:           "id((x))",
@@ -651,10 +661,11 @@ func hostileResources() []inventory.Resource {
 			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		},
 		{
-			ID:       strings.Repeat("Ж", textMaxLen/2),
-			RawType:  "a(b",
-			Category: taxonomy.StorageObject,
-			Region:   hostileRegion,
+			ID:           strings.Repeat("Ж", textMaxLen/2),
+			RawType:      "a(b",
+			Category:     taxonomy.StorageObject,
+			Region:       hostileRegion,
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		},
 	}
 }

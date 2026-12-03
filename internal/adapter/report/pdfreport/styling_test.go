@@ -1259,7 +1259,7 @@ func TestContactBannerMovesWholeToTheNextPage(t *testing.T) {
 	moved := 0
 
 	for step := 1; step <= bannerSweepCount; step++ {
-		inv := newInventory(t, sourceName, paddedResources(step))
+		inv := newInventory(t, sourceName, partialDetailResources(step))
 		a := assessment.Assess(inv, testutil.ReportCatalog(t))
 
 		file := checkPDFStructure(t, renderReport(t, a, analysis.ReportMeta{InventoryName: inventoryFileName}))
@@ -1333,9 +1333,9 @@ func lastBodyLine(tb testing.TB, file *testPDF, lines []pdfLine, at int) pdfLine
 }
 
 // bannerSweepCount is how many resource counts the banner's page-break sweep
-// tries: one more padded resource moves the sections under the resources table
-// down by one table line (13 pt), which walks the banner through every position
-// above a page's bottom margin.
+// tries: one more partial resource adds one more block to Resource details, which
+// walks the section's end, and so the banner, through every position above a
+// page's bottom margin.
 const bannerSweepCount = 40
 
 // TestSummaryTilesAreTheFitsWithoutATotal pins the summary's tiles in every PDF,
