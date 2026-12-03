@@ -5352,15 +5352,19 @@ const auditModelRecordLibNode = "          trap unreadable ERR\n" +
 // real path, so a symlinked externals/, externals/node*/, bin/, bin/node, lib or lib/node moves the node
 // and $PREFIX/lib/node - node's third global folder, which the node_modules refusal below reads - out of
 // the path the digest searches read, where no digest of the action's tree covers them. One find answers
-// both questions: any link anywhere under externals/ (its own -type l alternative, so a symlinked
-// directory is found too, where a path test would follow it), and a node under externals/ that is no
-// regular file.
-const auditModelLinkedNodeSearch = "find /home/runner -maxdepth 6 -path '*/externals*' \\( -type l -o \\( -path '*/externals/node*/bin/node' ! -type f \\) \\) -print -quit"
+// both questions: a link at one of exactly those components (each -path test names it, so a symlinked
+// directory is found where a path test would follow it), and a node under externals/ that is no regular
+// file. Only those components are searched, never every link under externals/: the runner release ships
+// bin/npm, bin/npx and bin/corepack as links into lib/node_modules, which move no PREFIX, so a search that
+// refused any link under externals/ would refuse every scheduled run (audit H1, review B1).
+const auditModelLinkedNodeSearch = "find /home/runner -maxdepth 6 \\( \\( -path '*/externals' -o \\( -path '*/externals/node*' ! -path '*/externals/node*/*' \\) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \\) -type l -o \\( -path '*/externals/node*/bin/node' ! -type f \\) \\) -print -quit"
 
 // auditModelLinkedNodeMessage is the ::error line both steps refuse a node or a directory on its path that
 // is a link or no regular file with, naming runbook step 10 like the step's other refusals (issue #847's
-// review findings).
-const auditModelLinkedNodeMessage = "::error title=Audit model::a node on the runner or a directory on its path is a link or no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
+// review findings). It names the components the search looks at rather than "a directory on its path":
+// what is refused is a link at one of them - and a link can be a file, bin/node, so calling it a directory
+// would be wrong (review S1).
+const auditModelLinkedNodeMessage = "::error title=Audit model::the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
 
 // auditModelRecordLinkedNode is the record step's fifth search and its refusal, in one piece, as the
 // shipped step writes them: a node under the runner's externals/, or a directory on its path, that is a
