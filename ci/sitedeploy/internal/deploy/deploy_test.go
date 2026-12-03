@@ -98,36 +98,38 @@ func (dc *deployCase) deploy(t *testing.T) error {
 }
 
 // wantUploadOrder returns the objects Deploy must PUT, in order: every
-// content-addressed asset, sorted, then manifest.json, then every name that is
-// not content-addressed, sorted (doc.go's step 4).
+// content-addressed asset and the three inventory scripts, sorted together,
+// then manifest.json, then every page and legal text, sorted (doc.go's step 4).
 func wantUploadOrder(b *bundle) []string {
-	var assets, mutable []string
+	var first, afterManifest []string
 
 	for _, name := range b.keys() {
-		if isMutableFile(name) {
-			mutable = append(mutable, name)
+		if uploadedAfterManifest(name) {
+			afterManifest = append(afterManifest, name)
 		} else {
-			assets = append(assets, name)
+			first = append(first, name)
 		}
 	}
 
-	return append(append(assets, deploy.ManifestName), mutable...)
+	return append(append(first, deploy.ManifestName), afterManifest...)
 }
 
-// isMutableFile reports whether name is uploaded after manifest.json: a page, an
-// inventory script, or the licence or the NOTICE attribution, whose names hold
-// no digest and so change with a release.
-func isMutableFile(name string) bool {
-	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE" || slices.Contains(inventoryScriptNames, name)
+// uploadedAfterManifest reports whether name is uploaded after manifest.json:
+// a page, or the licence or the NOTICE attribution, whose names hold no digest
+// and so change with a release. The three inventory scripts are not: they are
+// names a release adds, which no earlier release's pages link, so uploading
+// them with the assets, before manifest.json, loses nothing and leaves no
+// window in which a file the manifest lists answers 404.
+func uploadedAfterManifest(name string) bool {
+	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE"
 }
 
 // TestDeployUploadsTheAssetsThenTheManifestThenThePages pins the upload order and
 // the requests Deploy is allowed to send (doc.go's step 4): every
-// content-addressed asset before manifest.json, manifest.json before any name
-// that is not content-addressed (the pages, the licence and the NOTICE
-// attribution), each object at the path-style path /<bucket>/<name>, and no
-// method but GET and PUT ever reaching the store, so a deploy never deletes an
-// earlier release's file.
+// content-addressed asset and the three inventory scripts before manifest.json,
+// manifest.json before the pages, the licence and the NOTICE attribution, each
+// object at the path-style path /<bucket>/<name>, and no method but GET and PUT
+// ever reaching the store, so a deploy never deletes an earlier release's file.
 func TestDeployUploadsTheAssetsThenTheManifestThenThePages(t *testing.T) {
 	t.Parallel()
 
@@ -138,7 +140,7 @@ func TestDeployUploadsTheAssetsThenTheManifestThenThePages(t *testing.T) {
 	}
 
 	if diff := cmp.Diff(wantUploadOrder(dc.bundle), dc.store.putKeys()); diff != "" {
-		t.Errorf("the objects Deploy PUT, in order (-want +got):\n%s\nwant every content-addressed asset first, then manifest.json, then the names that are not content-addressed (the licence and the NOTICE attribution included): a failed upload before them leaves every page as it was", diff)
+		t.Errorf("the objects Deploy PUT, in order (-want +got):\n%s\nwant every content-addressed asset and the three inventory scripts first, then manifest.json, then the pages, the licence and the NOTICE attribution: a failed upload before the pages leaves every page as it was, and an inventory script uploaded before the manifest that lists it is never missing", diff)
 	}
 
 	for _, request := range dc.store.seen() {
