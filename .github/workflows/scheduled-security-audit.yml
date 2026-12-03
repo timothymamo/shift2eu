@@ -1331,12 +1331,12 @@ jobs:
     name: Model
     needs: checks
     runs-on: ubuntu-24.04
-    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 193,
-    # and with the job's 5 minutes of set-up and post steps they stay within its 198 (test/architecture
-    # holds the sum), so a step's own timeout always fires before the job's (issue #836). The 193 + 5
-    # sit exactly at the 198 ("no more than"): raising any step's timeout needs this limit raised in the
-    # same change.
-    timeout-minutes: 198
+    # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 195,
+    # and with the job's 5 minutes of set-up and post steps and 5 minutes of slack they stay within its
+    # 205 (test/architecture holds the sum), so a step's own timeout always fires before the job's
+    # (issues #836 and #847). Raising a step's timeout by more than the slack needs this limit raised in
+    # the same change.
+    timeout-minutes: 205
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
@@ -1571,10 +1571,13 @@ jobs:
       # refused, so a path the image moved fails the step instead of leaving the node unchecked. A search
       # that cannot read a directory ends the step with its own line (the ERR trap, set only around the
       # searches, writing to the step's own output on fd 3, since the digests' group sends fd 1 to the
-      # manifest), never set -e's bare exit; the short timeout keeps a stalled search from eating the
+      # manifest), never set -e's bare exit. A node under externals/ that is no regular file, a symlink
+      # among them, is refused: node derives $PREFIX from its real path, so such a node could put
+      # $PREFIX/lib/node outside the path the searches read (issue #847, item 4). The timeout of 5
+      # minutes covers the four searches on a cold first run and keeps a stalled one from eating the
       # session's budget.
       - name: Record the upload action's digests
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           exec 3>&1
@@ -1598,6 +1601,13 @@ jobs:
           trap unreadable ERR
           libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"
           trap - ERR
+          trap unreadable ERR
+          linkednode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' ! -type f -print -quit)"
+          trap - ERR
+          if [ -n "${linkednode}" ]; then
+            echo "::error title=Audit model::a node on the runner is not a regular file, so node's global folders could lie outside the searched path: see runbook step 10"
+            exit 1
+          fi
           if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
@@ -1723,7 +1733,10 @@ jobs:
     name: Publish
     needs: model
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Held to the model job's rule (issue #847, item 6): its steps' timeout-minutes add up to 80, and
+    # with the job's 5 minutes of set-up and post steps and 5 minutes of slack they stay within its 90
+    # (test/architecture holds the sum), so a step's own timeout always fires before the job's.
+    timeout-minutes: 90
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only: contents for the checkout, actions for the

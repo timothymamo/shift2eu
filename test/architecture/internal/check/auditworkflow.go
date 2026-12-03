@@ -856,6 +856,16 @@ var (
 		"trap unreadable ERR",
 		libNodeSearch,
 		"trap - ERR",
+		// A node on the runner that is no regular file, a symlink among
+		// them, moves node's PREFIX and with it $PREFIX/lib/node out of the
+		// path the step searched (issue #847, item 4).
+		"trap unreadable ERR",
+		`linkednode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' ! -type f -print -quit)"`,
+		"trap - ERR",
+		`if [ -n "${linkednode}" ]; then`,
+		`  echo "::error title=Audit model::a node on the runner is not a regular file, so node's global folders could lie outside the searched path: see runbook step 10"`,
+		"  exit 1",
+		"fi",
 		noModulesCond + "; then",
 		`  echo "` + noModulesMsg + `"`,
 		"  exit 1",
@@ -1185,7 +1195,7 @@ var auditJobs = []auditJob{
 			{name: "Copy the checkout into the audit directory", runs: []auditCommand{command(`/srv/audit/checkout`, "/srv/audit/checkout")}},
 			{
 				name:    "Record the upload action's digests",
-				minutes: 3,
+				minutes: 5,
 				runs: []auditCommand{
 					recordFd3, recordUnreadable, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
 					recordTree, recordTreeTrapped, recordTreeInstall, recordLibNode, recordNoModules, recordCovered,
@@ -1252,6 +1262,9 @@ var auditJobs = []auditJob{
 		name:        "Publish",
 		needs:       "model",
 		permissions: []string{"contents", "actions", "attestations"},
+		// Its steps' timeouts, with the set-up and post steps, stay within
+		// the job's, as the other two jobs' do (issue #847, item 6).
+		stepsWithinJob: true,
 		steps: []auditStep{
 			{name: "Check out the audited commit", uses: auditCheckout},
 			{name: "Download the pinned tools and verify their checksums", runs: []auditCommand{checksumCheck}, guardsChecksums: true},

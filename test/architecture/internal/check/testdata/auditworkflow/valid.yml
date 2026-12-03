@@ -1209,7 +1209,7 @@ jobs:
     name: Model
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 198
+    timeout-minutes: 205
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only actions, for the artifact listing and the download.
@@ -1401,10 +1401,13 @@ jobs:
       # step passed (issue #836). A search that cannot read a directory ends the
       # step with its own line (the ERR trap, set only around the searches,
       # writing to the step's own output on fd 3, since the digests' group sends
-      # fd 1 to the manifest), never set -e's bare exit; the short timeout keeps a
-      # stalled search from eating the session's budget.
+      # fd 1 to the manifest), never set -e's bare exit. A node under externals/
+      # that is no regular file is refused: node derives $PREFIX from its real
+      # path, so such a node could put $PREFIX/lib/node outside the searched path
+      # (issue #847, item 4). The timeout of 5 minutes covers the four searches on
+      # a cold first run and keeps a stalled one from eating the session's budget.
       - name: Record the upload action's digests
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           exec 3>&1
@@ -1428,6 +1431,13 @@ jobs:
           trap unreadable ERR
           libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"
           trap - ERR
+          trap unreadable ERR
+          linkednode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/bin/node' ! -type f -print -quit)"
+          trap - ERR
+          if [ -n "${linkednode}" ]; then
+            echo "::error title=Audit model::a node on the runner is not a regular file, so node's global folders could lie outside the searched path: see runbook step 10"
+            exit 1
+          fi
           if [ -e /home/runner/work/_actions/actions/node_modules ] || [ -e /home/runner/work/_actions/node_modules ] || [ -e /home/runner/work/node_modules ] || [ -e /home/runner/node_modules ] || [ -e /home/node_modules ] || [ -e /node_modules ] || [ -e /home/runner/.node_modules ] || [ -e /home/runner/.node_libraries ] || [ -n "${libnode}" ]; then
             echo "::error title=Audit model::a node_modules directory is on the upload action's path or in the runner's global folders: see runbook step 10"
             exit 1
@@ -1538,7 +1548,7 @@ jobs:
     name: Publish
     needs: model
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && (github.event_name == 'schedule' || github.triggering_actor == github.repository_owner) }}
     environment: security-audit
     # GITHUB_TOKEN reads only: contents for the checkout, actions for the
