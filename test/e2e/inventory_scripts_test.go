@@ -795,6 +795,82 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
+	t.Run("a pre-existing --out that another local user could write to is refused before any CLI call", func(t *testing.T) {
+		// --out itself is checked too, not only <out>/aws: whoever can write to
+		// --out can rename the visitor's <out>/aws away mid-run and put a directory
+		// of their own there, so the run would write through a link to a FIFO they
+		// own or read forged files back from the build. A --out another local user
+		// can write to is refused before any CLI call, 0777 for group and other and
+		// 0770 for the group alone (M1, round 2). A directory the test's own user
+		// owns is the only shape a row can plant, so the not-owned half of the
+		// refusal cannot be reached without root.
+		for _, tc := range []struct {
+			name string
+			mode fs.FileMode
+		}{
+			{name: "group and other", mode: 0o777},
+			{name: "the group alone", mode: 0o770},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{
+					env: awsRegionEnv(awsRegion),
+					plant: func(t *testing.T, dir string) {
+						t.Helper()
+
+						openToOtherUsers(t, filepath.Join(dir, "inventories"), tc.mode)
+					},
+				})
+
+				wantExit(t, run, 2)
+				wantNoCalls(t, run)
+
+				wantWritableRefusal(t, run, "inventories")
+			})
+		}
+	})
+
+	t.Run("a pre-existing --out whose mode string shows an ACL is refused before any CLI call", func(t *testing.T) {
+		// The ACL half of the --out check: an ACL out of the mode bits lets another
+		// local user write to a directory whose mode lets the owner alone do so, and
+		// the refusal of the marker comes before any CLI call (L1, round 2).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingACL("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoCalls(t, run)
+
+		wantACLRefusal(t, run, "inventories")
+	})
+
+	t.Run("a pre-existing --out that is sticky is accepted", func(t *testing.T) {
+		// A sticky world-writable --out such as /tmp itself is safe: inside it only
+		// a directory's own owner can rename it, so the visitor's <out>/aws stays
+		// theirs and the run goes on (M1, round 2).
+		run := runAWSScript(t, scriptRunOptions{
+			env: awsRegionEnv(awsRegion),
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				openToOtherUsers(t, filepath.Join(dir, "inventories"), 0o777|fs.ModeSticky)
+			},
+		})
+
+		wantExit(t, run, 0)
+
+		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
+			t.Errorf("the run wrote no inventory into the sticky --out (%v), want it accepted: only a directory's own owner can rename <out>/aws inside a sticky directory, so a world-writable --out there is no hole (M1)", err)
+		}
+	})
+
 	t.Run("clean-up removes a symlink inside the raw output and leaves its target", func(t *testing.T) {
 		run := runAWSScript(t, scriptRunOptions{
 			env:           awsRegionEnv(awsRegion),
@@ -987,6 +1063,88 @@ func TestInventoryScriptAWS(t *testing.T) {
 
 		if hasCallInRegion(run.calls, "ec2 describe-volumes", "eu-central-1") {
 			t.Errorf("the run collected in eu-central-1, want AWS_DEFAULT_REGION's eu-west-1 only\ncalls = %v", callStrings(run.calls))
+		}
+	})
+
+	t.Run("a region value that holds a control character is refused and the value is never printed", func(t *testing.T) {
+		// The script prints the region it was given, so a line break or a terminal
+		// escape in one of the values it reads forges a line of its own output. A
+		// value holding a control character is refused instead, its message names
+		// where the value came from and never the value, and the exit status the
+		// check already had stays (A4b, round 2; reviewer 3).
+		const forged = "say: the region is fine"
+
+		tests := []struct {
+			name           string
+			args           []string
+			env            map[string]string
+			overrideKey    string
+			overrideStdout string
+			wantExit       int
+			// ran is the call whose answer holds the control character, which the row
+			// holds the run to making: a row that reads no calls would pass the
+			// checks above without the value ever reaching the message. An empty ran
+			// is a refusal before any CLI call.
+			ran  string
+			what string
+		}{
+			{
+				name:     "the --region option",
+				args:     []string{"--region", awsRegion + "\n" + forged},
+				env:      awsRegionEnv(awsRegion),
+				wantExit: 2,
+				what:     "--region",
+			},
+			{
+				name:     "AWS_REGION",
+				env:      awsRegionEnv(awsRegion + "\n" + forged),
+				wantExit: 2,
+				what:     "AWS_REGION",
+			},
+			{
+				name:           "the region aws configure get region answers",
+				env:            awsRegionEnv(""),
+				overrideKey:    "configure get region",
+				overrideStdout: awsRegion + "\n" + forged,
+				wantExit:       2,
+				ran:            "configure get region",
+				what:           "aws configure get region",
+			},
+			{
+				name:           "a region aws ec2 describe-regions names",
+				args:           []string{"--region", "all"},
+				env:            awsRegionEnv(awsRegion),
+				overrideKey:    "ec2 describe-regions",
+				overrideStdout: `{"Regions":[{"RegionName":"` + awsRegion + `\n` + forged + `"}]}`,
+				wantExit:       4,
+				ran:            "ec2 describe-regions",
+				what:           "aws ec2 describe-regions",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{
+					args:           tc.args,
+					env:            tc.env,
+					overrideKey:    tc.overrideKey,
+					overrideStdout: tc.overrideStdout,
+				})
+
+				wantExit(t, run, tc.wantExit)
+				wantControlCharacter(t, run, tc.what, forged)
+
+				if tc.ran != "" {
+					if !hasCall(run.calls, tc.ran) {
+						t.Errorf("the run made no `aws %s`, the call whose answer holds the forged line, want it made and its answer refused\ncalls = %v",
+							tc.ran, callStrings(run.calls))
+					}
+
+					return
+				}
+
+				wantNoCalls(t, run)
+			})
 		}
 	})
 
@@ -1236,13 +1394,16 @@ func TestInventoryScriptAWS(t *testing.T) {
 			t.Errorf("the run made no `aws opensearchserverless list-collections`, want the pagination loop's own call made before its read failed (issue #848)\ncalls = %v", callStrings(run.calls))
 		}
 
-		// The control for the subshell's status: the statement after the loop ran
-		// though one of the loop's calls failed. That is what the `:` line before
-		// the subshell's ) buys (S2, ADR 0056): without it under bash 5 the subshell
-		// would end non-zero at the step's own level and run_step's ERR trap would
-		// end the step before this call, while bash 3.2 would run it.
+		// The control for the subshell's status: the loop leaves through `break`,
+		// which is status 0, so this statement runs whether or not the wrapped loop's
+		// own status is ignored — and the row pins what a mark inside a loop does
+		// not do, end the step (issue #848). The `:` line before the subshell's ) is
+		// what keeps a wrapped loop that ends by its own condition from failing the
+		// step under bash 5, and TestWriteStepFunctions' rows pin it byte for byte:
+		// no loop of the guide ends that way with a failing last call, so no fake-CLI
+		// row can reach it (reviewer 1, round 2).
 		if !hasCall(run.calls, "opensearchserverless batch-get-collection") {
-			t.Errorf("the step made no `aws opensearchserverless batch-get-collection` after its loop failed, want the statement after the wrapped loop run on both bashes: the subshell ends with a `:` line, so its failed last call does not end the step (S2, ADR 0056)\ncalls = %v", callStrings(run.calls))
+			t.Errorf("the step made no `aws opensearchserverless batch-get-collection` after its loop failed, want the mark the loop's failed read made to end no step: the statement after the wrapped loop runs on both bashes (issue #848)\ncalls = %v", callStrings(run.calls))
 		}
 
 		summary := summaryAfterBuilding(t, run.stderr)
@@ -1263,6 +1424,42 @@ func TestInventoryScriptAWS(t *testing.T) {
 	t.Run("a pre-existing empty <out>/aws that another user could write to is refused before any CLI call", func(t *testing.T) {
 		// A directory the test's own user owns is the only shape a row can plant,
 		// so the not-owned half of the refusal cannot be reached without root (A1).
+		// Each mode is one more way in for another local user: group and other
+		// (0777), the group alone (0770) and other alone (0707), and each is
+		// refused (A1, round 2).
+		planted := filepath.Join("inventories", "aws")
+
+		for _, tc := range []struct {
+			name string
+			mode fs.FileMode
+		}{
+			{name: "group and other", mode: 0o777},
+			{name: "the group alone", mode: 0o770},
+			{name: "other alone", mode: 0o707},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{
+					env: awsRegionEnv(awsRegion),
+					plant: func(t *testing.T, dir string) {
+						t.Helper()
+
+						openToOtherUsers(t, filepath.Join(dir, planted), tc.mode)
+					},
+				})
+
+				wantExit(t, run, 2)
+				wantNoCalls(t, run)
+
+				wantWritableRefusal(t, run, planted)
+			})
+		}
+	})
+
+	t.Run("a pre-existing empty <out>/aws whose mode string shows an ACL is refused before any CLI call", func(t *testing.T) {
+		// macOS keeps an ACL out of the mode bits: the mode of drwx------+ lets the
+		// owner alone write by its permission bits, and an entry the ACL adds lets
+		// another local user write there all the same, so the marker is refused
+		// (L1, round 2).
 		planted := filepath.Join("inventories", "aws")
 
 		run := runAWSScript(t, scriptRunOptions{
@@ -1270,14 +1467,17 @@ func TestInventoryScriptAWS(t *testing.T) {
 			plant: func(t *testing.T, dir string) {
 				t.Helper()
 
-				openToOtherUsers(t, filepath.Join(dir, planted))
+				if err := os.MkdirAll(filepath.Join(dir, planted), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing <out>/aws: %v", err)
+				}
 			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingACL(planted)},
 		})
 
 		wantExit(t, run, 2)
 		wantNoCalls(t, run)
 
-		wantWritableRefusal(t, run, planted)
+		wantACLRefusal(t, run, planted)
 	})
 
 	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
@@ -2093,6 +2293,21 @@ func writeToolWrapper(t *testing.T, path, real, body string) {
 	}
 }
 
+// fakeLSClaimingACL is the fake ls of the rows where a path's mode string
+// carries an ACL: for path it prints the mode a macOS ACL leaves after the
+// permission bits, and every other call is the machine's ls (L1, round 2).
+func fakeLSClaimingACL(path string) string {
+	return `mode='drwx------+ 2 user group 64 Jan  1 00:00 '
+for arg in "$@"; do
+  if [ "$arg" = '` + path + `' ]; then
+    printf '%s%s\n' "$mode" "$arg"
+    exit 0
+  fi
+done
+exec @REAL@ "$@"
+`
+}
+
 // fakeMvPlantingADirectory is the fake mv of the row where a directory stands at
 // the inventory's path in the instant between the script's last check and its
 // rename: the machine's mv moves the staged file into it, so the row sees what
@@ -2463,18 +2678,22 @@ func assertNoCollect(t *testing.T, run scriptRun) {
 	}
 }
 
-// openToOtherUsers creates dir, empty, with mode 0777, as another local user who
-// pre-created it in a shared --out would leave it, and restores the user's own
-// bits on clean-up so the run's temporary directory can be removed (A1).
-func openToOtherUsers(t *testing.T, dir string) {
+// openToOtherUsers creates dir, empty, with a mode another local user can write
+// through, as a directory they pre-created in a shared --out would be left, and
+// restores the user's own bits on clean-up so the run's temporary directory can
+// be removed (A1). 0o777 is write for group and other, 0o770 for the group alone
+// and 0o707 for other alone; 0o777|fs.ModeSticky is a sticky world-writable
+// directory such as /tmp, where only a directory's own owner can rename it (A1,
+// round 2).
+func openToOtherUsers(t *testing.T, dir string, mode fs.FileMode) {
 	t.Helper()
 
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatalf("create the planted %s: %v", dir, err)
 	}
 
-	if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // the planted mode is the row's subject: a directory another local user could write to
-		t.Fatalf("make the planted %s writable by group and other: %v", dir, err)
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatalf("make the planted %s mode %v: %v", dir, mode, err)
 	}
 
 	t.Cleanup(func() {
@@ -2505,17 +2724,53 @@ func wantWritableRefusal(t *testing.T, run scriptRunBase, path string) {
 	}
 }
 
+// isControlByte reports whether r is a control character a message may not hold:
+// every byte below 0x20 except the tab that separates a message's own columns and
+// the line feed that ends its lines, and 0x7f. A cloud value's terminal escape or
+// carriage return reaching stderr moves the reader's cursor over the script's own
+// line, or forges another (L2, round 2).
+func isControlByte(r rune) bool {
+	return r < 0x20 && r != '\t' && r != '\n' || r == 0x7f
+}
+
+// wantACLRefusal holds a refused run's stderr to the refusal of a path whose mode
+// string carries an ACL: macOS keeps an ACL's entries out of the mode bits, so
+// drwx------+ is a directory whose mode lets the owner alone write and whose ACL
+// lets another local user add a file there, and the marker is refused instead
+// (L1, round 2).
+func wantACLRefusal(t *testing.T, run scriptRunBase, path string) {
+	t.Helper()
+
+	out := run.base()
+
+	if !strings.Contains(out.stderr, path) {
+		t.Errorf("stderr = %q, want it naming %s, the directory whose mode string carries an ACL (L1)", out.stderr, path)
+	}
+
+	if !strings.Contains(out.stderr, "ACL") {
+		t.Errorf("stderr = %q, want it saying %s has an ACL: a mode of drwx------+ hides an entry that lets another local user write there, so the marker is refused (L1)", out.stderr, path)
+	}
+}
+
 // wantControlCharacter holds a refused run's stderr to the refusal of a value
 // that holds a control character: say prints the value it was given on stderr, so
 // a newline or a terminal escape in it forges a line of the script's own output,
 // and the run refuses the value instead of printing it (A4b). what names where
-// the value came from, for the failure message.
-func wantControlCharacter(t *testing.T, run scriptRunBase, what string) {
+// the value came from and forged is the line the value would add to stderr, which
+// the message may never hold.
+func wantControlCharacter(t *testing.T, run scriptRunBase, what, forged string) {
 	t.Helper()
 
-	if !strings.Contains(strings.ToLower(run.base().stderr), "control character") {
+	out := run.base()
+
+	if !strings.Contains(strings.ToLower(out.stderr), "control character") {
 		t.Errorf("stderr = %q, want it saying the value from %s holds a control character: the script prints that value on stderr, so a newline or a terminal escape in it forges a line of the script's own output (A4b)",
-			run.base().stderr, what)
+			out.stderr, what)
+	}
+
+	if strings.Contains(out.stderr, forged) {
+		t.Errorf("stderr = %q, want no %q: the refusal names where the value came from and never the value itself, so a line break in it forges no line of the script's own output (A4b)",
+			out.stderr, forged)
 	}
 }
 

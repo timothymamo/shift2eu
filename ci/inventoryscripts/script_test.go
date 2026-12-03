@@ -123,6 +123,30 @@ local count=$(aws ec2 describe-volumes --output json)`},
 export count=$(aws ec2 describe-volumes --output json)`},
 		holds: []string{heading, "export", "status"},
 	}, {
+		// A declaration command's option words and its later assignment words are
+		// part of the same declaration: the substitution is still assigned through
+		// the builtin, whose own status hides its failure, so the generator refuses
+		// it wherever in the command it stands (reviewer 5, round 2).
+		name: "a substitution assigned after a declaration command's option word is refused, naming why",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+local -a count=$(aws ec2 describe-volumes --output json)`},
+		holds: []string{heading, "local", "status"},
+	}, {
+		name: "a substitution assigned after a declaration command's option word and its name is refused, naming why",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+export -n count=$(aws ec2 describe-volumes --output json)`},
+		holds: []string{heading, "export", "status"},
+	}, {
+		name: "a substitution assigned to a declaration command's second name is refused, naming why",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+local count=1 total=$(aws ec2 describe-volumes --output json)`},
+		holds: []string{heading, "local", "status"},
+	}, {
+		name: "a substitution assigned through declare with a readonly option is refused, naming why",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+declare -r count=$(aws ec2 describe-volumes --output json)`},
+		holds: []string{heading, "declare", "status"},
+	}, {
 		name:     "a command of only a comment is refused, naming the heading, not panicking",
 		commands: []string{`# nothing but a comment`},
 		holds:    []string{heading},
@@ -312,6 +336,44 @@ jq . "$out/volumes.json" > "$out/volumes-done.json"
 # Writes instances.json.
 step_2() {
 aws ec2 describe-instances > "$out/instances.json"
+}
+`,
+	}, {
+		// A declaration command's own statement is over at its line's end: the
+		// declaration it carried reaches no later line, so an assignment there is an
+		// ordinary one and opens with in_assignment, not a refusal (reviewer 5,
+		// round 2).
+		name: "an assignment after a declaration command's own line opens with in_assignment",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+if [ -n "$out" ]; then
+  local count=1
+  total=$(aws ec2 describe-volumes --output json | jq 'length')
+fi`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+if [ -n "$out" ]; then
+  local count=1
+  total=$(in_assignment; aws ec2 describe-volumes --output json | jq 'length')
+fi
+}
+`,
+	}, {
+		// A ; ends the declaration too: the assignment after it starts a command of
+		// its own, so it is marked, not refused (reviewer 5, round 2).
+		name: "an assignment after a ; in a declaration command's line opens with in_assignment",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+if [ -n "$out" ]; then
+  local count=1; total=$(aws ec2 describe-volumes --output json | jq 'length')
+fi`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+if [ -n "$out" ]; then
+  local count=1; total=$(in_assignment; aws ec2 describe-volumes --output json | jq 'length')
+fi
 }
 `,
 	}, {

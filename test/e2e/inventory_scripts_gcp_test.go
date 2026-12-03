@@ -430,6 +430,66 @@ func TestInventoryScriptGCP(t *testing.T) {
 		}
 	})
 
+	t.Run("a project value that holds a control character is refused and the value is never printed", func(t *testing.T) {
+		// The script prints the project it was given, so a line break or a terminal
+		// escape in one of the values it reads forges a line of its own output. A
+		// value holding a control character is refused instead, its message names
+		// where the value came from and never the value, and the usage error the
+		// check already was stays exit 2 (A4b, round 2; reviewer 3).
+		const forged = "say: the project is fine"
+
+		tests := []struct {
+			name           string
+			args           []string
+			overrideKey    string
+			overrideStdout string
+			// ran is the call whose answer holds the control character, which the row
+			// holds the run to making. An empty ran is a refusal before any CLI call.
+			ran  string
+			what string
+		}{
+			{
+				name: "the --project option",
+				args: []string{"--project", gcpProject + "\n" + forged},
+				what: "--project",
+			},
+			{
+				name:           "the project gcloud config get-value project answers",
+				overrideKey:    "config get-value project",
+				overrideStdout: gcpProject + "\n" + forged,
+				ran:            "config get-value project",
+				what:           "gcloud config get-value project",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{
+					args:           tc.args,
+					overrideKey:    tc.overrideKey,
+					overrideStdout: tc.overrideStdout,
+				})
+
+				wantExit(t, run, 2)
+				wantControlCharacter(t, run, tc.what, forged)
+
+				if tc.ran != "" {
+					if !hasCall(run.gcloudCalls, tc.ran) {
+						t.Errorf("the run made no `gcloud %s`, the call whose answer holds the forged line, want it made and its answer refused\ncalls = %v",
+							tc.ran, callStrings(run.gcloudCalls))
+					}
+
+					// The refusal comes before the sign-in, so no collect call ran.
+					wantNoCollectCall(t, run)
+
+					return
+				}
+
+				wantNoGCloudCalls(t, run)
+			})
+		}
+	})
+
 	t.Run("a failed collect step is named, the run goes on, builds and exits 1", func(t *testing.T) {
 		run := runGCPScript(t, scriptRunOptions{env: map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "compute disks list"}})
 
@@ -914,6 +974,7 @@ func TestInventoryScriptGCP(t *testing.T) {
 		})
 
 		wantFailedInventoryWrite(t, run, "gcp", inventory, filepath.Join(run.dir, inventory))
+		wantMvRaceProven(t, run)
 
 		// A failed write keeps the raw output, so the visitor can collect again
 		// (ADR 0056).
@@ -929,6 +990,7 @@ func TestInventoryScriptGCP(t *testing.T) {
 		})
 
 		wantFailedInventoryWrite(t, run, "gcp", inventory, filepath.Join(run.dir, planted))
+		wantMvRaceProven(t, run)
 
 		wantFileNames(t, filepath.Join(run.outDir(), "gcp"), slices.Clone(gcpRawFiles))
 	})
@@ -1035,20 +1097,34 @@ func TestInventoryScriptGCP(t *testing.T) {
 	t.Run("a pre-existing empty <out>/gcp that another user could write to is refused before any CLI call", func(t *testing.T) {
 		// A directory the test's own user owns is the only shape a row can plant,
 		// so the not-owned half of the refusal cannot be reached without root (A1).
+		// Each mode is one more way in for another local user: group and other
+		// (0777), the group alone (0770) and other alone (0707), and each is
+		// refused (A1, round 2).
 		planted := filepath.Join("inventories", "gcp")
 
-		run := runGCPScript(t, scriptRunOptions{
-			plant: func(t *testing.T, dir string) {
-				t.Helper()
+		for _, tc := range []struct {
+			name string
+			mode fs.FileMode
+		}{
+			{name: "group and other", mode: 0o777},
+			{name: "the group alone", mode: 0o770},
+			{name: "other alone", mode: 0o707},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{
+					plant: func(t *testing.T, dir string) {
+						t.Helper()
 
-				openToOtherUsers(t, filepath.Join(dir, planted))
-			},
-		})
+						openToOtherUsers(t, filepath.Join(dir, planted), tc.mode)
+					},
+				})
 
-		wantExit(t, run, 2)
-		wantNoGCloudCalls(t, run)
+				wantExit(t, run, 2)
+				wantNoGCloudCalls(t, run)
 
-		wantWritableRefusal(t, run, planted)
+				wantWritableRefusal(t, run, planted)
+			})
+		}
 	})
 
 	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {

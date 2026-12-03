@@ -60,6 +60,11 @@ const (
 	// configuration: the fake answers it with the CLI's NotFound, which the
 	// guide's `|| :` lets pass (PRD #828 decision 9).
 	azureUnsignedZone = "blog.example.com"
+	// azureForgedSubscriptionLine is the line a control character in the
+	// subscription would add to the script's stderr: say prints the subscription,
+	// so a line break in it forges a line of the script's own output, and the rows
+	// hold the messages to never printing it (A4b).
+	azureForgedSubscriptionLine = "say: the subscription is fine"
 )
 
 // azureScriptTools are the programs the script and the fake run: the script's
@@ -1007,50 +1012,82 @@ func TestInventoryScriptAzure(t *testing.T) {
 	})
 
 	t.Run("storage accounts whose id is no resource id are skipped, the step warns and the other accounts are still asked", func(t *testing.T) {
-		// The account list's ids go into the resource URL of an az rest call, and one
-		// of them is not a /subscriptions/... id: the loop skips it with a line on
+		// The account list's ids go into the resource URL of an az rest call, and some
+		// of them are no /subscriptions/... id: the loop skips each with a line on
 		// stderr, so the step warns, and it asks for the other accounts all the same
-		// (A3).
-		const (
-			good = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/exampleassets"
-			bad  = "@example.com/x"
-		)
+		// (A3). The bad ids are the shapes a cloud value takes that the resource path
+		// cannot hold: another service's id, a query or a fragment, a percent-encoded
+		// slash (which decoding would turn back into a path separator), a backslash
+		// and a terminal escape, which printed raw would forge a line of the script's
+		// own output — so the skip line names no value at all, and no control byte
+		// reaches stderr (L2, L3 and reviewer 9, round 2).
+		const good = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop/providers/Microsoft.Storage/storageAccounts/exampleassets"
 
-		run := runAzureScript(t, scriptRunOptions{
-			// The prefix selects the queues step's own account list, not the shares'
-			// or the blob services'.
-			overrideKey:    "storage account list|[?kind=='StorageV2'",
-			overrideStdout: good + "\n" + bad,
-		})
-
-		wantExit(t, run, 0)
-
-		if !hasRestURL(run.azCalls, "/exampleassets/queueServices/default/queues") {
-			t.Errorf("the run made no `az rest` for exampleassets' queues, want the account after the skipped one still asked for (A3)\ncalls = %v", callStrings(run.azCalls))
+		tests := []struct {
+			name string
+			bad  string
+		}{
+			{name: "another service's id", bad: "@example.com/x"},
+			{name: "a query in the id", bad: "/subscriptions/x?y"},
+			{name: "a fragment in the id", bad: "/subscriptions/x#y"},
+			{name: "a percent-encoded slash in the id", bad: "/subscriptions/x%2Fy"},
+			{name: "a backslash in the id", bad: `/subscriptions/x\y`},
+			{name: "a terminal escape in the id", bad: "/subscriptions/x\x1by"},
 		}
 
-		for _, call := range run.azCalls {
-			if !strings.HasPrefix(call.String(), "rest") {
-				continue
-			}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAzureScript(t, scriptRunOptions{
+					// The prefix selects the queues step's own account list, not the
+					// shares' or the blob services'. The bad id comes first, so the good
+					// account's queues are only asked for if the loop goes on after the
+					// skip.
+					overrideKey:    "storage account list|[?kind=='StorageV2'",
+					overrideStdout: tc.bad + "\n" + good,
+				})
 
-			if url, ok := flagValue(call.args, "--url"); ok && strings.Contains(url, "@example.com") {
-				t.Errorf("the run made `az rest --url %s`: the id is a cloud value the guide put unchecked into a URL, so the loop skips it instead (A3)", url)
-			}
-		}
+				wantExit(t, run, 0)
 
-		if !strings.Contains(run.stderr, bad) {
-			t.Errorf("stderr = %q, want it naming the skipped id %s, so a reader knows which account was left out (A3)", run.stderr, bad)
-		}
+				if !hasRestURL(run.azCalls, "/exampleassets/queueServices/default/queues") {
+					t.Errorf("the run made no `az rest` for exampleassets' queues, want the account after the skipped one still asked for (A3)\ncalls = %v", callStrings(run.azCalls))
+				}
 
-		summary := summaryAfterBuilding(t, run.stderr)
+				for _, call := range run.azCalls {
+					if !strings.HasPrefix(call.String(), "rest") {
+						continue
+					}
 
-		if !strings.Contains(summary, "storage-queues.json") || !strings.Contains(strings.ToLower(summary), "warn") {
-			t.Errorf("the end-of-run summary does not name storage-queues.json as a warned step, want the step that skipped an id listed: the line it wrote on stderr is a warning, not a failure (A3)\nsummary = %q", summary)
-		}
+					if url, ok := flagValue(call.args, "--url"); ok && strings.Contains(url, tc.bad) {
+						t.Errorf("the run made `az rest --url %q`: the id is a cloud value the guide put unchecked into a URL, so the loop skips it instead (A3)", url)
+					}
+				}
 
-		if _, err := os.Stat(filepath.Join(run.outDir(), "azure.inventory.json")); err != nil {
-			t.Errorf("the run built no inventory (%v), want it built and the exit status to say the other steps succeeded", err)
+				// The skip line is there and names no value: the value is the cloud's own
+				// text, and a line break or an escape in it would forge a line of the
+				// script's output (L2).
+				if !strings.Contains(run.stderr, "no resource ID") {
+					t.Errorf("stderr = %q, want the skip line saying the id is no resource ID (A3)", run.stderr)
+				}
+
+				if strings.Contains(run.stderr, tc.bad) {
+					t.Errorf("stderr = %q, want no %q: the skip line names no value, so a control character or a query in it forges no line and changes no reader's view of it (L2)", run.stderr, tc.bad)
+				}
+
+				if at := strings.IndexFunc(run.stderr, isControlByte); at >= 0 {
+					t.Errorf("stderr holds the control byte %q at offset %d, want none: a terminal escape or a line break from a cloud value must never reach the script's own output (L2)\nstderr = %q",
+						run.stderr[at], at, run.stderr)
+				}
+
+				summary := summaryAfterBuilding(t, run.stderr)
+
+				if !strings.Contains(summary, "storage-queues.json") || !strings.Contains(strings.ToLower(summary), "warn") {
+					t.Errorf("the end-of-run summary does not name storage-queues.json as a warned step, want the step that skipped an id listed: the line it wrote on stderr is a warning, not a failure (A3)\nsummary = %q", summary)
+				}
+
+				if _, err := os.Stat(filepath.Join(run.outDir(), "azure.inventory.json")); err != nil {
+					t.Errorf("the run built no inventory (%v), want it built and the exit status to say the other steps succeeded", err)
+				}
+			})
 		}
 	})
 
@@ -1058,43 +1095,57 @@ func TestInventoryScriptAzure(t *testing.T) {
 		// say prints the subscription on stderr, so a newline in it forges a line of
 		// the script's own output: a value holding a control character is refused
 		// (A4b).
-		run := runAzureScript(t, scriptRunOptions{args: []string{"--subscription", "00000000-0000-0000-0000-000000000000\nsay: the subscription is fine"}})
+		run := runAzureScript(t, scriptRunOptions{args: []string{"--subscription", azureSubscription + "\n" + azureForgedSubscriptionLine}})
 
 		wantExit(t, run, 2)
 		wantNoAZCalls(t, run)
 
-		wantControlCharacter(t, run, "--subscription")
+		wantControlCharacter(t, run, "--subscription", azureForgedSubscriptionLine)
 	})
 
 	t.Run("an az account show answer that holds a control character exits 4 before any collect call", func(t *testing.T) {
 		run := runAzureScript(t, scriptRunOptions{
 			overrideKey:    "account show",
-			overrideStdout: azureSubscription + "\nsay: the subscription is fine",
+			overrideStdout: azureSubscription + "\n" + azureForgedSubscriptionLine,
 		})
 
 		wantExit(t, run, 4)
 		wantNoAzureCollectCall(t, run)
 
-		wantControlCharacter(t, run, "az account show")
+		wantControlCharacter(t, run, "az account show", azureForgedSubscriptionLine)
 	})
 
 	t.Run("a pre-existing empty <out>/azure that another user could write to is refused before any CLI call", func(t *testing.T) {
 		// A directory the test's own user owns is the only shape a row can plant,
 		// so the not-owned half of the refusal cannot be reached without root (A1).
+		// Each mode is one more way in for another local user: group and other
+		// (0777), the group alone (0770) and other alone (0707), and each is
+		// refused (A1, round 2).
 		planted := filepath.Join("inventories", "azure")
 
-		run := runAzureScript(t, scriptRunOptions{
-			plant: func(t *testing.T, dir string) {
-				t.Helper()
+		for _, tc := range []struct {
+			name string
+			mode fs.FileMode
+		}{
+			{name: "group and other", mode: 0o777},
+			{name: "the group alone", mode: 0o770},
+			{name: "other alone", mode: 0o707},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAzureScript(t, scriptRunOptions{
+					plant: func(t *testing.T, dir string) {
+						t.Helper()
 
-				openToOtherUsers(t, filepath.Join(dir, planted))
-			},
-		})
+						openToOtherUsers(t, filepath.Join(dir, planted), tc.mode)
+					},
+				})
 
-		wantExit(t, run, 2)
-		wantNoAZCalls(t, run)
+				wantExit(t, run, 2)
+				wantNoAZCalls(t, run)
 
-		wantWritableRefusal(t, run, planted)
+				wantWritableRefusal(t, run, planted)
+			})
+		}
 	})
 
 	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
