@@ -2936,7 +2936,8 @@ two model-free steps check the code it runs:
   node, so a path the image moved fails the run instead of leaving the node unchecked. *Amended
   2026-12-02 (issue #813, item 10, round 3; the round's audit L1 and review S3):* a digest covers a
   file's bytes alone, so the step also lists the action's tree, every entry with its type
-  (`find ... -printf '%y %p\n' | LC_ALL=C sort`), installed `root:root 0444` at `/srv/audit/actions.list`,
+  (`find ... -printf '%y %p\n' | LC_ALL=C sort`; *amended, issue #847:* `-printf '%y %p %l\0' | LC_ALL=C
+  sort -z`, NUL-terminated entries with a link's target, below), installed `root:root 0444` at `/srv/audit/actions.list`,
   and refuses a `node_modules` directory on the action's path (from its directory up to `/`) or in node's
   global folders (`/home/runner/.node_modules`, `/home/runner/.node_libraries`), from which node would
   load code no digest covers (`a node_modules directory is on the upload action's path or in the runner's
@@ -3076,8 +3077,19 @@ two model-free steps check the code it runs:
     tree compare, `sha256sum --check --strict` and the `node_modules` refusal, which no longer carries
     a `libnode` clause. The tree compare reads no file's bytes, so it comes before the digest check: a
     FIFO in a file's place stops `sha256sum` at its open, and the compare refuses its type first.
-    The tree's list holds each entry's type, path and, for a link, its target (`-printf '%y %p
-    %l\n'`), so a link retargeted under the same name is a change too.
+    The tree's list holds each entry's type, path and, for a link, its target, so a link retargeted
+    under the same name is a change too. *Amended (issue #847, the round's last review and audit
+    findings):* both steps list the entries NUL-terminated and sort them with `sort -z` (`-printf '%y
+    %p %l\0' | LC_ALL=C sort -z`): with newline-terminated entries, a link retargeted to a target that
+    holds a newline printed the recorded list's two lines and the compare passed. The verify step's two
+    `find`s, its root search (inside the `$(...)`, so its status still reaches the refusal) and its
+    tree compare (before the first `|`), send their own stderr to `/dev/null`: find's `Permission
+    denied` line names a path the session chose, so the step's refusal line alone names the check. The
+    record step keeps its stderr, since it runs before the session. The digest check runs as `timeout 60
+    /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`, so a FIFO swapped in after the tree
+    compare costs a bounded wait and the check's own line, well inside the step's 5 minutes. The record
+    step's refusal of several roots renders their control characters as `?`, as every other refusal
+    does.
   - **Diagnosable errors.** Every refusal of either step is one `::error title=Audit model::` line that
     names its check (the runner root, the runner node, the link check, the node global folder, the
     manifest, the node set), never a file's bytes or an environment value (runbook step 10 lists

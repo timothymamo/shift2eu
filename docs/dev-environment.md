@@ -3265,17 +3265,22 @@ The model job's errors that point here are titled `Audit model`. What each means
   this step (the safe default) if the session could have reached a secret. What the two steps check: a
   file changed or removed, by its digest; an entry of the action's tree added, removed or retyped, by
   the sorted entry list (next entry); and no `node_modules` directory on the action's path or in node's
-  global folders (the entry after it).
+  global folders (the entry after it). The verify step stops its `sha256sum --check` after 60 seconds
+  (`timeout 60`), so a file whose read stalls (a FIFO swapped in after the tree compare) ends on this
+  line within a minute, never on the step's own timeout.
 - `the upload action's tree is not the tree the job recorded before the model session: see runbook
   step 10`: the action's tree under `/home/runner/work/_actions/actions/upload-artifact` gained, lost
   or retyped an entry (a file added, a directory, a link or a FIFO in a file's place) or a link in it
   points elsewhere since the step before the session, and the upload did not run. The step compares
   the tree, which reads no file's bytes, before the digests, so this line can come where the digests
-  too would differ.
+  too would differ. Both steps list the entries NUL-terminated and sorted with `sort -z`, so a name or
+  a link target holding a newline cannot pass for two recorded entries.
   As the line above: a possible escape from the sandbox; keep the log, do not re-run before the cause is
   known, and rotate per this step if the session could have reached a secret. The step lists the tree
   through one pipe into `cmp`, so a tree it could not list (a directory the session made unreadable)
-  ends on this line too: the log's `find` line above it names the path; treat it the same way.
+  ends on this line too. The verify step sends its `find`s' own messages to `/dev/null`, since they
+  would name a path the session chose, so the refusal line alone names the check, with no `find` line
+  above it; treat it the same way.
 - `a node_modules directory is on the upload action's path or in the runner's global folders: see
   runbook step 10`: a `node_modules` directory sits between the action's directory and `/`, or
   `/home/runner/.node_modules` or `/home/runner/.node_libraries` exists, and node would load code from

@@ -733,8 +733,8 @@ var (
 	// a search that follows no link (issue #847).
 	recordRoot = command(`(?m)^`+wholeLines(`trap unreadable ERR`, rootSearch, `trap - ERR`)+`$`,
 		`trap unreadable ERR, `+rootSearch+` and trap - ERR, each on a line of its own: the runner root found by its bin/Runner.Worker, inside the ERR trap's pair of its own (issue #847)`)
-	verifyRoot = command(wholeLine(rootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }`),
-		rootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }, on a line of its own: the runner root found again by its bin/Runner.Worker, whose failure names the runbook step, since the step sets no ERR trap (issue #847)`)
+	verifyRoot = command(wholeLine(verifyRootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }`),
+		verifyRootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }, on a line of its own: the runner root found again by its bin/Runner.Worker, whose failure names the runbook step, since the step sets no ERR trap, and whose find sends its own stderr to 2>/dev/null inside the $(...), since its "Permission denied" line names a directory the model session chose (issue #847)`)
 	rootNone       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootNoneCond), rootNoneCond, rootNoneMsg)
 	rootMany       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootManyCond), rootManyCond, rootManyMsg)
 	verifyRootNone = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootNoneCond), rootNoneCond, verifyRootNoneMsg)
@@ -758,7 +758,7 @@ var (
 	// manifest; the verify step lists it again and compares the two through
 	// the root-only PATH's /usr/bin/cmp; both refuse a node_modules directory.
 	recordTree = command(wholeLine(actionTreeList),
-		actionTreeList+`, on a line of its own: every entry of the action's tree with its type and a link's target, in byte order`)
+		actionTreeList+`, on a line of its own: every entry of the action's tree with its type and a link's target, NUL-terminated and sorted with sort -z in byte order, since a path or a link target holding a newline prints two lines that stand in for two entries' lines (issue #847)`)
 	recordTreeInstall = command(wholeLine(`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list`),
 		`sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list, on a line of its own: the tree's list root-owned with mode 0444 in /srv/audit, where the session cannot rewrite it`)
 	// Node's third global folder, $PREFIX/lib/node, is refused by each node's
@@ -811,9 +811,15 @@ var (
 	// reads no file's bytes, so it runs before /usr/bin/sha256sum --check,
 	// which a FIFO in a file's place would stop at its open (issue #847's
 	// audit finding L1 and review finding 3).
-	verifyTreeCond     = `if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list`
+	// Its find sends its own stderr to /dev/null, before the first |, so a
+	// directory the session left unreadable reaches the log as the branch's
+	// line alone, never as find's line naming it, and it lists the entries
+	// NUL-terminated, as the record step does (issue #847's review findings
+	// and audit finding N2).
+	verifyTreeCond     = `if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list`
 	verifyTreeMsg      = "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
-	verifyTreeCompared = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyTreeCond), verifyTreeCond, verifyTreeMsg)
+	verifyTreeCompared = because(failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyTreeCond), verifyTreeCond, verifyTreeMsg),
+		`find's own stderr to 2>/dev/null, since its "Permission denied" line names a directory the model session chose, and the entries NUL-terminated and sorted with sort -z, since a link target holding a newline prints two lines that stand in for two recorded entries (issue #847)`)
 	// The literal path is what $RUNNER_TEMP holds on GitHub-hosted runners, so
 	// a step that spells it out writes the same file the session could have
 	// written (issue #836).
@@ -844,9 +850,13 @@ var (
 	// or recorded after its check, which no rule here reads.
 	recordStepRefuses = []auditCommand{shellOptionOff}
 	verifyNoModules   = recordNoModules
-	verifyDigestsCond = `if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`
+	// The digest check is bounded: a FIFO swapped in after the tree compare
+	// costs 60 seconds and the check's own line, never the step's whole
+	// timeout-minutes (issue #847's review findings).
+	verifyDigestsCond = `if ! timeout 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`
 	verifyDigestsMsg  = "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
-	verifyDigests     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyDigestsCond), verifyDigestsCond, verifyDigestsMsg)
+	verifyDigests     = because(failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(verifyDigestsCond), verifyDigestsCond, verifyDigestsMsg),
+		`the digest check bounded by timeout 60, so a file whose read stalls, such as a FIFO swapped in after the tree compare, ends the step on the check's own line (issue #847)`)
 	// The launcher prints one constant class, so an expired or revoked token,
 	// the usage limit, a failed preflight and a managed-settings path read
 	// alike here: the step's line names what the maintainer recovers from.
@@ -889,19 +899,30 @@ var (
 // them, since every path it finds may be the session's (issue #847's audit
 // finding M1).
 const (
-	actionDigests  = `find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | sort -z | xargs -0 -r sha256sum`
-	nodeDigests    = `sha256sum -- "${nodes[@]}"`
-	actionTreeList = `find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"`
+	actionDigests = `find "/home/runner/work/_actions/actions/upload-artifact" -type f -print0 | sort -z | xargs -0 -r sha256sum`
+	nodeDigests   = `sha256sum -- "${nodes[@]}"`
+	// The tree's list is NUL-terminated entries sorted with sort -z, so a path
+	// or a link target that holds a newline cannot print two lines that stand
+	// in for two entries' lines of the recorded list (issue #847's audit
+	// finding N2).
+	actionTreeList = `find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"`
 	nodePathsWrite = `printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"`
 	// nodePathsInstall is the record step's one line that names
 	// /srv/audit/node.paths.
-	nodePathsInstall  = `sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths`
-	rootSearch        = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
+	nodePathsInstall = `sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths`
+	rootSearch       = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
+	// The verify step's root search sends find's own stderr to /dev/null,
+	// inside the command substitution, so find's status still reaches the
+	// refusal while its "Permission denied" line, which names a directory the
+	// model session chose, never reaches the log; the record step keeps its
+	// stderr, since its ERR trap runs before the session (issue #847's review
+	// findings).
+	verifyRootSearch  = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print 2>/dev/null)"`
 	rootUnreadableMsg = "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"
 	rootNoneCond      = `if [ -z "${workers}" ]`
 	rootNoneMsg       = "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10"
 	rootManyCond      = `if [ "${workers}" != "${workers%%"${nl}"*}" ]`
-	rootManyMsg       = `::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/ }: see runbook step 10`
+	rootManyMsg       = `::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/?}: see runbook step 10`
 	runnerRoot        = `runner="${workers%/bin/Runner.Worker}"`
 	node24Cond        = `if [ ! -f "${runner}/externals/node24/bin/node" ]`
 	node24Msg         = "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
@@ -1064,7 +1085,7 @@ var (
 			"set -euo pipefail",
 			`nl=$'\n'`,
 			recordedRead,
-			rootSearch + ` || { echo "` + rootUnreadableMsg + `"; exit 1; }`,
+			verifyRootSearch + ` || { echo "` + rootUnreadableMsg + `"; exit 1; }`,
 		},
 		rootLines(verifyRootNoneMsg, verifyRootManyMsg),
 		scriptBranch("", rootRecordedCond, rootRecordedMsg),
@@ -1100,6 +1121,14 @@ func notPrefix(text string) string {
 	}
 
 	return pattern
+}
+
+// because returns c with why added to its want text: what the command's
+// words are for, so a line that drops them draws a refusal that names them.
+func because(c auditCommand, why string) auditCommand {
+	c.want += ": " + why
+
+	return c
 }
 
 // failureBranch returns the command of a step's failure branch: the if whose

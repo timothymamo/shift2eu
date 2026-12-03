@@ -1424,7 +1424,7 @@ jobs:
             exit 1
           fi
           if [ "${workers}" != "${workers%%"${nl}"*}" ]; then
-            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/ }: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/?}: see runbook step 10"
             exit 1
           fi
           runner="${workers%/bin/Runner.Worker}"
@@ -1478,7 +1478,7 @@ jobs:
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
           rm -f "${RUNNER_TEMP}/node.paths"
           trap unreadable ERR
-          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"
+          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"
           trap - ERR
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
           rm -f "${RUNNER_TEMP}/actions.list"
@@ -1572,7 +1572,7 @@ jobs:
           set -euo pipefail
           nl=$'\n'
           recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
-          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)" || { echo "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"; exit 1; }
+          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print 2>/dev/null)" || { echo "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"; exit 1; }
           if [ -z "${workers}" ]; then
             echo "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
@@ -1628,11 +1628,11 @@ jobs:
               exit 1
             fi
           done
-          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then
+          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+          if ! timeout 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi

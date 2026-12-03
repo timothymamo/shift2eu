@@ -1558,7 +1558,8 @@ jobs:
       # While sudo still works, and before the model session runs: the digests of the code the upload will
       # run - the runner's own unpacked copy of the action, under _actions/, and the runner's node binaries,
       # one of which runs it - and the sorted list of the action's tree, every entry with its type and a
-      # link's target, in root-owned, read-only files the session cannot rewrite. The step before the
+      # link's target, NUL-terminated (sort -z), so a name or target holding a newline cannot pass for two
+      # entries (issue #847), in root-owned, read-only files the session cannot rewrite. The step before the
       # upload re-reads them: a file changed or removed fails its digest, an entry added, removed or retyped
       # or a link retargeted fails the list, and a node_modules directory on the action's path or in node's
       # global folders, which no digest covers, is refused in both steps (issue #813, item 10, ADR 0040).
@@ -1597,7 +1598,7 @@ jobs:
             exit 1
           fi
           if [ "${workers}" != "${workers%%"${nl}"*}" ]; then
-            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/ }: see runbook step 10"
+            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/?}: see runbook step 10"
             exit 1
           fi
           runner="${workers%/bin/Runner.Worker}"
@@ -1651,7 +1652,7 @@ jobs:
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths
           rm -f "${RUNNER_TEMP}/node.paths"
           trap unreadable ERR
-          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort > "${RUNNER_TEMP}/actions.list"
+          find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' | LC_ALL=C sort -z > "${RUNNER_TEMP}/actions.list"
           trap - ERR
           sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/actions.list" /srv/audit/actions.list
           rm -f "${RUNNER_TEMP}/actions.list"
@@ -1751,7 +1752,10 @@ jobs:
       # $RUNNER_TEMP, which the model session could have written; under pipefail a tree it cannot read
       # fails the pipeline and so reaches the same runbook line (issue #836). The list, entry types and
       # link targets, reads no file's bytes, so it is compared before sha256sum --check, which a FIFO in a
-      # file's place would stop at its open. Before either, it reads node.paths, re-locates the runner
+      # file's place would stop at its open; the digest check itself runs under timeout 60, so a FIFO
+      # swapped in after the compare costs a bounded wait and the check's own line. Both of its finds send
+      # their own stderr to /dev/null, since find's "Permission denied" line names a path the session
+      # chose: a refusal line alone names the check (issue #847). Before either, it reads node.paths, re-locates the runner
       # root as the record step does and requires it to be node.paths' first line, requires the node set
       # it finds under that root to be node.paths' list exactly, and only then runs the record step's
       # node checks again (a link, a node that is no regular file or not its own real path, a lib/node,
@@ -1768,7 +1772,7 @@ jobs:
           set -euo pipefail
           nl=$'\n'
           recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
-          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)" || { echo "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"; exit 1; }
+          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print 2>/dev/null)" || { echo "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"; exit 1; }
           if [ -z "${workers}" ]; then
             echo "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
@@ -1824,11 +1828,11 @@ jobs:
               exit 1
             fi
           done
-          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then
+          if ! find "/home/runner/work/_actions/actions/upload-artifact" -printf '%y %p %l\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then
             echo "::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10"
             exit 1
           fi
-          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
+          if ! timeout 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then
             echo "::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10"
             exit 1
           fi
