@@ -3140,8 +3140,8 @@ two model-free steps check the code it runs:
   interposed a process; the session controls no step's ancestry, so a grand-ancestor cannot be the
   session's; and the bound keeps the walk finite. The worker
   must be `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker`, `<version>` one path
-  component that is no `.` or `..` and holds no control character, and a regular file; R is that
-  `<version>` directory; and no component from `/home/runner` down to R is a link.
+  component that is no `.` or `..` and holds no control character, and the worker a regular file; R
+  is that `<version>` directory; and no component from `/home/runner` down to R is a link.
   Each refusal is one `::error title=Audit model::` line ending `see runbook step 10`: no
   `Runner.Worker` among the ancestors (a gone or unreadable process ends the walk, which fails
   closed), one at another place, a link on its path, and, as before, no regular

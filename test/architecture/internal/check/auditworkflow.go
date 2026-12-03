@@ -761,7 +761,8 @@ var (
 	nodeLibLink     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, libLinkMsg)
 	// A digest covers a file's bytes alone: a file the session added, a
 	// directory or link it put in place of one (a link it adds is an `l`
-	// entry the recorded list does not hold), is a change only the tree's sorted entry list shows, and node loads code from a node_modules
+	// entry the recorded list does not hold), is a change only the tree's
+	// sorted entry list shows, and node loads code from a node_modules
 	// directory on the action's path or in the runner's global folders, which
 	// no digest of the action's tree covers (the round's audit L1 and review
 	// S3). The record step lists the tree and installs the list beside the
