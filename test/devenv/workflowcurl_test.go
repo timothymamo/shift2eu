@@ -729,6 +729,36 @@ func workflowStrictCommandStart(text string, at int, separators string) bool {
 	return false
 }
 
+// workflowCaseStarts reports whether the case word at `at` of a line's code, inside a $( ... ) inside arithmetic,
+// starts a case statement: at a strict command start (workflowStrictCommandStart), after the ) at ender, which
+// closed a case pattern or a substitution, or after an if, elif, while or until that itself starts one, with only
+// whitespace between. Each of these starts a command, so a case there opens a statement whose pattern's ) closes
+// nothing of the substitution (issue #846).
+func workflowCaseStarts(code string, at, ender int) bool {
+	if workflowStrictCommandStart(code, at, workflowCodeSeparators) {
+		return true
+	}
+
+	// workflowWordAt has read a space, a tab or a bracket before the word, so a keyword or the ) ends before it.
+	before := strings.TrimRight(code[:at], " \t")
+	if len(before) == ender+1 {
+		return true
+	}
+
+	for _, word := range []string{"if", "elif", "while", "until"} {
+		start := len(before) - len(word)
+		if !strings.HasSuffix(before, word) {
+			continue
+		}
+
+		if (start == 0 || strings.ContainsRune(workflowCommandStart, rune(before[start-1]))) && workflowCaseStarts(code, start, ender) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // workflowNester walks one line's code (workflowNesting) and remembers, by the place of each (( it decided,
 // whether bash reads it as arithmetic, so a line of nested arithmetic decides each (( once and the walk stays
 // quadratic at worst in the line's length, never exponential in its depth (issue #835).
@@ -782,7 +812,8 @@ func workflowWordAt(code string, at int, word string) bool {
 // arithmetic is a $( ... ) read as a region of its own (issue #835): elsewhere its << opens a heredoc all the
 // same, and workflowShellCode carries it across lines. Inside such a substitution, a case and an esac count only
 // at a strict command start (workflowStrictCommandStart), as the loop words do, so a "grep -c case" opens no case
-// statement.
+// statement; a case also counts after an if, elif, while or until, and after a case pattern's or a substitution's
+// ) (workflowCaseStarts, issue #846).
 //
 // A ) that closes no bracket of an arithmetic and no )) means bash reads that (( as nested subshells: the second
 // result is false.
@@ -801,6 +832,7 @@ func (w *workflowNester) walk(from int, open []workflowNest, untilClosed bool, h
 		line   = w.line
 		nests  = slices.Clone(open)
 		closed = true
+		ender  = -1 // the place of the last ) inside a substitution that ended a case pattern or a substitution
 	)
 
 	for at := from; at < len(code); at++ {
@@ -886,10 +918,12 @@ func (w *workflowNester) walk(from int, open []workflowNest, untilClosed bool, h
 				top.depth--
 			case top.cases > 0:
 				// A case pattern's close, such as the a) of "case $x in a) ...": it closes no bracket.
+				ender = at
 			default:
 				nests = nests[:n-1]
+				ender = at
 			}
-		case workflowWordAt(code, at, "case") && workflowStrictCommandStart(code, at, workflowCodeSeparators):
+		case workflowWordAt(code, at, "case") && workflowCaseStarts(code, at, ender):
 			top.cases++
 		case workflowWordAt(code, at, "esac") && workflowStrictCommandStart(code, at, workflowCodeSeparators):
 			top.cases = max(top.cases-1, 0)
@@ -1675,7 +1709,8 @@ func workflowSitePlace(site workflowCurlSite) string {
 // Among them sit the cases that pin how the scan reads arithmetic (issue #835): a shift, bare or by a number, on
 // the first line of an arithmetic whose )) sits on a later line, which opens no heredoc and ends none at its word;
 // a case pattern inside a $( ... ) inside arithmetic, with and without its parentheses, which closes no bracket of
-// it; an arithmetic the script never closes and a carried one a later line ends with a single ), the two shapes
+// it, also for a case written after an if, elif, while or until, or after a case pattern's or a substitution's )
+// there (issue #846); an arithmetic the script never closes and a carried one a later line ends with a single ), the two shapes
 // the scan reports rather than reads; a heredoc inside a substitution inside arithmetic, whose done is data; a
 // case that is grep's argument there, no case statement; a ${#arr[@]} length, whose # starts no comment, on its
 // own and inside the subshells around a heredoc whose done is data; a done that names an arithmetic's variable,
@@ -2029,7 +2064,7 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// loop's opener has to be read off the raw line, and a loop no declaration covers reported, rather
 			// than passed over (issue #814).
 			name:        "loop opener after a parameter expansion length",
-			workflow:    workflowCurlFixture("10", "30", "n=${#arr[@]}; for a in x y; do "+curl+"; done"),
+			workflow:    workflowCurlFixture("10", "30", "arr=()", "n=${#arr[@]}; for a in x y; do "+curl+"; done"),
 			budgetCheck: true,
 			want:        []string{"declares no repeat"},
 		},
@@ -2327,11 +2362,13 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		{
 			// The same pattern without its parentheses: bash 5.3.9 reads the ")" after the esac as the
 			// substitution's close and the << after it as the arithmetic's shift, so it accepts this script and
-			// runs the loop's body twice, with no heredoc warning (issues #835, #814). The scan counts that ")"
-			// against the $() its bracket depth holds open, so the ")" after the esac closes nothing, no ))
-			// follows, and the (( reads as two subshells: the << b is a heredoc whose body holds the curl and
-			// the done below it up to the "b" line, both curls count as the loop's, and the step's 800 s stands
-			// where the row wants the loop's 400 s and the curl after it 200 s.
+			// runs the loop's body twice, with no heredoc warning (issues #835, #814). The scan reads the a) as
+			// the pattern's close of the case statement it counts, so only the ")" after the esac closes the
+			// substitution, the << b stays the arithmetic's shift, and the step holds the loop's 400 s and the
+			// curl after it 200 s, which the row wants. A scan that counted that a) against the $() its bracket
+			// depth held open read the ")" after the esac as closing nothing, no )) following, and the (( as two
+			// subshells: the << b was then a heredoc whose body held the curl and the done below it up to the
+			// "b" line, both curls counted as the loop's, and the step's 800 s stood.
 			name:        "unparenthesised case pattern inside arithmetic opens no heredoc",
 			workflow:    workflowCurlFixture("15", "5", loop, "(( $(case $x in a) echo 1;; esac) << b ))", curl, "done", "b", curl),
 			loops:       declared,
@@ -2407,10 +2444,9 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		{
 			// An arithmetic the script never closes carries over every line after it, where a << would read as a
 			// shift and the rest of the script as arithmetic the scan cannot read: the script's end is reported
-			// rather than the lines there passed over (issue #835). A scan that carries no arithmetic past the line
-			// that opens it reads that (( as nested subshells, whose << shift opens a heredoc, and reports that
-			// heredoc (<<shift) as one that never reaches its shift line: a fault the script does not have, in
-			// place of the one it has, so the row wants the arithmetic's report.
+			// rather than the lines there passed over (issue #835). A scan that drops the arithmetic at the end of
+			// the line that opens it reads the echo hi below as code and reports nothing, the script holding no
+			// curl, so the row, which wants the arithmetic's report, fails it.
 			name:        "arithmetic the script never closes is reported",
 			workflow:    workflowCurlFixture("10", "30", "(( x = n << shift", "echo hi"),
 			budgetCheck: true,
@@ -2493,7 +2529,7 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// #814). A scan that reads that # as a comment start cuts the line's code at the ${, carries the
 			// unclosed arithmetic over the lines below, and reports it never closed.
 			name:        "length in arithmetic is closed on its line",
-			workflow:    workflowCurlFixture("30", "15", loop, "(( n = ${#arr[@]} ))", curl, "done", curl),
+			workflow:    workflowCurlFixture("30", "15", "arr=()", loop, "(( n = ${#arr[@]} ))", curl, "done", curl),
 			loops:       declared,
 			budgetCheck: true,
 		},
@@ -2508,7 +2544,7 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// reported.
 			name: "subshells around an arithmetic length keep the heredoc and the loop",
 			workflow: workflowCurlFixture("30", "7",
-				loop, "( ( (( n = ${#arr[@]} ))", "cat <<EOF", "done", "EOF", curl, "true ))", "done", curl),
+				"arr=()", loop, "( ( (( n = ${#arr[@]} ))", "cat <<EOF", "done", "EOF", curl, "true ))", "done", curl),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},

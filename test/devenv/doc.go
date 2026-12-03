@@ -101,10 +101,13 @@
 //     before that ) carries the arithmetic open into the next lines, where a
 //     << is still a shift (issue #835). Bash starts no comment inside
 //     arithmetic, so a line whose # the scan reads as a comment while an
-//     arithmetic is open there is reported, not carried. A $( ... ) inside
-//     arithmetic is read as one unit, whose case and esac count only at a
-//     command start, as a done does, so its case patterns' ")" close nothing
-//     of it and "grep -c case" opens no case; a << in it opens a heredoc. Each
+//     arithmetic, and no $( ... ) inside it, is the innermost region open
+//     there is reported, not carried. A $( ... ) inside arithmetic is read as
+//     one unit, whose case and esac count only at a command start, as a done
+//     does, and a case also after an if, elif, while or until and after a
+//     case pattern's or a substitution's ")" (issue #846), so its case
+//     patterns' ")" close nothing of it and "grep -c case" opens no case; a
+//     << in it opens a heredoc. Each
 //     (( is decided once per line, so deep nesting reads in time. A heredoc a
 //     script never ends is reported, and so are an arithmetic it never closes
 //     and one a later line ends with a ) and no )), which bash would have read
