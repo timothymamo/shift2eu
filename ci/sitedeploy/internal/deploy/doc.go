@@ -74,9 +74,11 @@
 //     answer that does not parse, a listing out of these bounds) fails with
 //     ErrList, never ErrUpload: nothing was uploaded.
 //  4. Uploads with PUT only, path-style (<Endpoint>/<Bucket>/<key>): first
-//     every content-addressed asset, then manifest.json, then the names
-//     that hold no digest last (LICENSE, NOTICE, the three inventory scripts
-//     and the five pages), each group in sorted order. The first failed
+//     every content-addressed asset and the three inventory scripts (names a
+//     release adds, which no earlier page links, so no listed file answers
+//     404 in between), then manifest.json, then the names that hold no
+//     digest last (LICENSE, NOTICE and the five pages), each group in sorted
+//     order. The first failed
 //     upload stops the run with an error, so a failure before the pages
 //     leaves every page as it was.
 //     Deploy never sends DELETE, nor any request but GET (live page, listing)

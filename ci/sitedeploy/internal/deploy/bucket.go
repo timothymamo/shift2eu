@@ -34,22 +34,25 @@ const (
 )
 
 // uploadOrder returns the objects in the order Deploy uploads them: every
-// content-addressed asset, then manifest.json, then the names that hold no
-// digest (the pages, the inventory scripts, LICENSE and NOTICE), each group
-// sorted (the manifest's
-// files are sorted already).
+// content-addressed asset and the inventory scripts, then manifest.json,
+// then the other names that hold no digest (the pages, LICENSE and NOTICE),
+// each group sorted (the manifest's files are sorted already).
+//
+// The inventory scripts go up with the assets, before manifest.json: they
+// are names a release adds, which no earlier page links, so uploading them
+// early leaves no window in which the manifest lists a file that answers 404.
 func (r *run) uploadOrder() []string {
-	var assets, pages []string
+	var first, mutable []string
 
 	for _, f := range r.manifest.Files {
-		if _, ok := assetDigestPrefix(f.Path); ok {
-			assets = append(assets, f.Path)
+		if _, ok := assetDigestPrefix(f.Path); ok || isInventoryScript(f.Path) {
+			first = append(first, f.Path)
 		} else {
-			pages = append(pages, f.Path)
+			mutable = append(mutable, f.Path)
 		}
 	}
 
-	return slices.Concat(assets, []string{ManifestName}, pages)
+	return slices.Concat(first, []string{ManifestName}, mutable)
 }
 
 // object returns the bytes to PUT for name and its headers (doc.go's table).

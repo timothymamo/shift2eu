@@ -243,10 +243,10 @@ Everything it reads from outside is bounded: a manifest at 1 MiB, a bundle file 
 at 64 MiB (memory bounds, not the site's size budgets), the live page at 1 MiB, an error answer at
 64 KiB (read only for its code), a listing page at 8 MiB and the listing at 1,000 pages.
 
-**The upload order:** every content-addressed asset first, then `manifest.json`, then the four pages
-with `LICENSE` and `NOTICE` (issue #495) and the inventory scripts (PRD #828; names without a digest,
-like the pages'), each group in sorted
-order. The first failed upload stops the run and fails the job: a failure before the pages leaves
+**The upload order:** every content-addressed asset first, with the inventory scripts (PRD #828: names
+a release adds, which no earlier page links, so uploading them early leaves no window in which a listed
+file answers 404), then `manifest.json`, then the four pages with `LICENSE` and `NOTICE` (issue #495),
+each group in sorted order. The first failed upload stops the run and fails the job: a failure before the pages leaves
 every page as it was, and the earlier release's assets are never deleted, so the pages still served
 keep working (no file of an earlier release is ever deleted; pruning them is a proposed follow-up, by
 hand or with another key). `manifest.json` is uploaded before the pages, so between it and the last
@@ -805,9 +805,10 @@ above is unchanged; where Recovery and R12 name the fixed keys (the pages, `LICE
 
 - **Three more fixed keys:** `shift2eu-inventory-aws.sh`, `shift2eu-inventory-gcp.sh` and
   `shift2eu-inventory-azure.sh` sit at the bundle's root, their names without a digest, like the pages'.
-  `ci/sitedeploy`'s bundle check (`checkComplete`) refuses a bundle without them, and uploads them with
-  the pages, `LICENSE` and `NOTICE`, as `text/plain; charset=utf-8` with `public, max-age=300` (the table
-  above). The live check judges their bytes and their media type (ADR 0043, amendment for PRD #828).
+  `ci/sitedeploy`'s bundle check (`checkComplete`) refuses a bundle without them. It uploads them with
+  the content-addressed assets, before `manifest.json`: they are names a release adds, which no earlier
+  page links, so uploading them early leaves no window in which a listed file answers 404. They go up as
+  `text/plain; charset=utf-8` with `public, max-age=300` (the table above). The live check judges their bytes and their media type (ADR 0043, amendment for PRD #828).
 - **No older bundle through a newer deploy program:** since `checkComplete` refuses a bundle without the
   scripts, a deploy program of a release at or after the milestone cannot deploy a bundle from before
   it. A rollback stays the maintainer's R12 restore with their own key, as Recovery says; R12 takes the
