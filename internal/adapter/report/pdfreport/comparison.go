@@ -60,16 +60,23 @@ func (r *Reporter) ReportComparison(ctx context.Context, w io.Writer, c assessme
 		writeFacts(d, meta, source, assessments, true)
 
 		noted := new(bool)
-		for _, a := range assessments {
+		for i, a := range assessments {
+			// Each target after the first starts a new page (PRD #584
+			// milestone 3, 5).
+			if i > 0 {
+				d.freshPage()
+			}
+
 			d.styledSection(headingStyle{ink: inkColour, goldLeft: true}, 1, value(sectionSize, a.Target))
 			writeBody(d, a, 2, noted)
 			writeDetails(d, a, 2)
+			d.banner()
 		}
 
-		d.banner()
 		d.freshPage()
 		writeHow(d, slices.ContainsFunc(assessments, hasEstimates))
 		writeAbout(d, r.versionLine, meta, source, assessments)
+		d.banner()
 	})
 	if err != nil {
 		return fmt.Errorf("render pdf comparison: %w", err)

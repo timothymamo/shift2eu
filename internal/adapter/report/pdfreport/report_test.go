@@ -14,6 +14,7 @@ import (
 	"github.com/timothymamo/shift2eu/internal/domain/assessment"
 	"github.com/timothymamo/shift2eu/internal/domain/estimate"
 	"github.com/timothymamo/shift2eu/internal/domain/inventory"
+	"github.com/timothymamo/shift2eu/internal/domain/mapping"
 	"github.com/timothymamo/shift2eu/internal/domain/taxonomy"
 	"github.com/timothymamo/shift2eu/internal/testutil"
 )
@@ -160,8 +161,15 @@ func TestReportText(t *testing.T) {
 	assertShown(t, file, euros(a.Total.Monthly))
 
 	// Every candidate's fit and missing capabilities, and the resource's
-	// required changes, are shown in Resource details.
+	// required changes, are shown in Resource details, which lists the resources
+	// of a partial or a none fit alone: a direct resource moves as it is and its
+	// row of the resources table is all the report gives it (PRD #584 milestone 3,
+	// 6).
 	for _, v := range a.Verdicts {
+		if v.Fit == mapping.Direct {
+			continue
+		}
+
 		for _, candidate := range v.Candidates {
 			assertShown(t, file, candidate.Offering.Name)
 		}
@@ -201,14 +209,21 @@ func TestReportText(t *testing.T) {
 	}
 }
 
-// assertAssessmentShown checks that the document shows every resource's ID, fit
-// and best offering, its candidates with their missing capabilities, its
-// blockers and its estimate.
+// assertAssessmentShown checks that the document shows every resource's ID and
+// fit in the resources table, and, for a resource of a partial or a none fit, its
+// best offering, its candidates with their missing capabilities, its blockers and
+// its estimate in Resource details. Resource details lists only those resources,
+// so a direct resource's best offering is its table cell, in a column narrow
+// enough to wrap it (PRD #584 milestone 3, 6).
 func assertAssessmentShown(tb testing.TB, file *testPDF, a assessment.Assessment, estimated bool) {
 	tb.Helper()
 
 	for _, verdict := range a.Verdicts {
-		assertShown(tb, file, verdict.Resource.ID, string(verdict.Fit))
+		assertShown(tb, file, verdict.Resource.ID, fitWord(verdict.Fit))
+
+		if verdict.Fit == mapping.Direct {
+			continue
+		}
 
 		if verdict.BestOffering != "" {
 			assertShown(tb, file, verdict.BestOffering)
@@ -234,6 +249,16 @@ func assertAssessmentShown(tb testing.TB, file *testPDF, a assessment.Assessment
 	for _, blocker := range a.Blockers {
 		assertShown(tb, file, blocker.Reason.String())
 	}
+}
+
+// fitWord returns the word a fit badge carries: the fit, capitalised, as the
+// report draws it in a table's Fit cell, a summary tile and a workload card.
+func fitWord(fit mapping.Fit) string {
+	if fit == "" {
+		return ""
+	}
+
+	return strings.ToUpper(string(fit)[:1]) + string(fit)[1:]
 }
 
 // assertEstimateShown checks that the document shows one estimate's breakdown:
@@ -501,8 +526,11 @@ func TestReportTallestHeader(t *testing.T) {
 	}
 
 	cat := testutil.ReportCatalogIn(t, tallestTarget, testutil.PricedSnapshot())
+	// The resource is of a partial fit, so Resource details draws its block: a
+	// direct resource is not listed (PRD #584 milestone 3, 6).
 	inv := newInventory(t, sourceName, []inventory.Resource{{
 		ID: tallestID, RawType: tallestRawType, Category: taxonomy.ComputeVM, Region: "eu-west-1",
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	}})
 
 	a := assessment.Assess(inv, cat)
@@ -618,7 +646,9 @@ func TestReportNoInventoryName(t *testing.T) {
 
 // TestReportResourceWithNoRegion checks the region line of Resource details for a
 // resource whose inventory gives no region: like the best offering line when there
-// is none, it shows the plain word none, never a label with nothing after it.
+// is none, it shows the plain word none, never a label with nothing after it. The
+// resource is of a partial fit, because Resource details lists only those (PRD
+// #584 milestone 3, 6).
 func TestReportResourceWithNoRegion(t *testing.T) {
 	t.Parallel()
 
@@ -626,7 +656,7 @@ func TestReportResourceWithNoRegion(t *testing.T) {
 		ID:           "instance-example",
 		RawType:      "AWS::EC2::Instance",
 		Category:     taxonomy.ComputeVM,
-		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 	}}), testutil.ReportCatalog(t))
 
 	file := checkPDFStructure(t, renderReport(t, a, analysis.ReportMeta{InventoryName: inventoryFileName}))

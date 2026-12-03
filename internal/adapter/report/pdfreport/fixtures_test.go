@@ -384,6 +384,295 @@ func paddedInventoryName(length int) string {
 	return "inv-" + strings.Repeat("x", length-len("inv-")-len(suffix)) + suffix
 }
 
+// polishResources is the inventory of the polish round's grouping fixtures: two
+// resources of a direct fit and eight of a partial or none fit, so its report
+// holds a blockers box and a required-changes box that each group two issues, and
+// three workload cards that group their own:
+//
+//   - bucket-a is storage.object with ipv6, which the fixture catalog's object
+//     offering offers, so it is direct;
+//   - fn-a is serverless.function without capabilities, so it is direct;
+//   - k8s-a is kubernetes.managed with node-high-availability, which its
+//     offering lacks, so it is partial;
+//   - vm-a is compute.vm with node-high-availability, which the compute offering
+//     lacks, so it is partial;
+//   - vm-b is compute.vm with dnssec and udp, which the compute offering lacks,
+//     so it is partial with two missing capabilities;
+//   - queue-a is messaging.queue, which no offering serves, so it is none;
+//   - topic-a is messaging.topic, which no offering serves, so it is none;
+//   - spare-a, spare-b and spare-c are unclassified, so they are none.
+//
+// The IDs sort into the order the box lines are compared in, and every line of
+// the boxes stays on one line of the PDF, so a test states each one whole.
+func polishResources() []inventory.Resource {
+	return []inventory.Resource{
+		{
+			ID:           "bucket-a",
+			RawType:      "AWS::S3::Bucket",
+			Category:     taxonomy.StorageObject,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		},
+		{
+			ID:       "fn-a",
+			RawType:  "AWS::Lambda::Function",
+			Category: taxonomy.ServerlessFunction,
+			Region:   "eu-west-1",
+			Workload: "shop",
+		},
+		{
+			ID:           "k8s-a",
+			RawType:      "Scaleway::Kubernetes::Cluster",
+			Category:     taxonomy.KubernetesManaged,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			Workload:     "orders",
+		},
+		{
+			ID:       "queue-a",
+			RawType:  "AWS::SQS::Queue",
+			Category: taxonomy.MessagingQueue,
+			Region:   "eu-west-1",
+			Workload: "orders",
+		},
+		{
+			ID:       "spare-a",
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+		},
+		{
+			ID:       "spare-b",
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+			Workload: "orders",
+		},
+		{
+			ID:       "spare-c",
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+			Workload: "shop",
+		},
+		{
+			ID:       "topic-a",
+			RawType:  "AWS::SNS::Topic",
+			Category: taxonomy.MessagingTopic,
+			Region:   "eu-west-1",
+		},
+		{
+			ID:           "vm-a",
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+			Workload:     "orders",
+		},
+		{
+			ID:           "vm-b",
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.DNSSEC, taxonomy.UDP},
+			Workload:     "shop",
+		},
+	}
+}
+
+// polishAssessment assesses polishResources against the report fixture catalog,
+// without estimates.
+func polishAssessment(tb testing.TB) assessment.Assessment {
+	tb.Helper()
+
+	return assessment.Assess(newInventory(tb, sourceName, polishResources()), testutil.ReportCatalog(tb))
+}
+
+// regionScopedRegion is the region the not-offered-in-region fixture assesses
+// in: no offering of its catalog lists it, so every resource of a category the
+// catalog serves elsewhere is none, with the reason "not offered in
+// <region>" (mapping.MapIn). It is the region the other fixtures' resources run
+// in, so the fixture states one invented region throughout.
+const regionScopedRegion = "eu-west-1"
+
+// regionScopedResources is the inventory of the not-offered-in-region fixture:
+// three compute resources, two of them in the region the assessment names and one
+// in another, so a test sees that the box groups them by the region the
+// assessment names, not by the region each resource runs in.
+func regionScopedResources() []inventory.Resource {
+	return []inventory.Resource{
+		{
+			ID:       "vm-example-a",
+			RawType:  "AWS::EC2::Instance",
+			Category: taxonomy.ComputeVM,
+			Region:   regionScopedRegion,
+		},
+		{
+			ID:       "vm-example-b",
+			RawType:  "AWS::EC2::Instance",
+			Category: taxonomy.ComputeVM,
+			Region:   regionScopedRegion,
+		},
+		{
+			ID:       "vm-example-c",
+			RawType:  "AWS::EC2::Instance",
+			Category: taxonomy.ComputeVM,
+			Region:   "eu-west-2",
+		},
+	}
+}
+
+// regionScopedCatalog returns a catalog whose one offering serves compute.vm in
+// the report fixture's second region only, so a resource assessed in another
+// region is not offered there.
+func regionScopedCatalog(tb testing.TB) catalog.Catalog {
+	tb.Helper()
+
+	cat, err := catalog.New(reportTarget, testutil.PricedSnapshot(), []catalog.Offering{{
+		Name:         "Example Virtual Machines",
+		Categories:   []taxonomy.Category{taxonomy.ComputeVM},
+		Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+		Regions:      []string{testutil.ReportSecondRegion},
+	}})
+	if err != nil {
+		tb.Fatalf("catalog.New() returned unexpected error: %v", err)
+	}
+
+	return cat
+}
+
+// paddedBlockedResources is the inventory of the blockers box's page-break
+// sweep: count compute resources of a direct fit, all in one workload, then three
+// blocked queues, so the box holds a heading, an issue heading and three bullets,
+// and its position walks down the page by one table row per count.
+func paddedBlockedResources(count int) []inventory.Resource {
+	resources := paddedResources(count)
+
+	for _, id := range []string{"queue-a", "queue-b", "queue-c"} {
+		resources = append(resources, inventory.Resource{
+			ID:       id,
+			RawType:  "AWS::SQS::Queue",
+			Category: taxonomy.MessagingQueue,
+			Region:   "eu-west-1",
+		})
+	}
+
+	return resources
+}
+
+// paddedPartialResources is the inventory of the required-changes box's
+// page-break sweep: count compute resources of a direct fit, all in one
+// workload, then two of a partial fit, so the box holds a heading, an issue
+// heading and two bullets, and its position walks down the page by one table row
+// per count.
+func paddedPartialResources(count int) []inventory.Resource {
+	resources := paddedResources(count)
+
+	for _, id := range []string{"vm-a", "vm-b"} {
+		resources = append(resources, inventory.Resource{
+			ID:           id,
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+		})
+	}
+
+	return resources
+}
+
+// partialDetailResources is the inventory of the Resource details page-break
+// sweep: count resources of a partial fit, each a block of its own, so a sweep
+// over count walks every block's boundary through a page break.
+func partialDetailResources(count int) []inventory.Resource {
+	resources := make([]inventory.Resource, 0, count)
+
+	for i := range count {
+		resources = append(resources, inventory.Resource{
+			ID:           fmt.Sprintf("partial-%04d", i),
+			RawType:      "AWS::EC2::Instance",
+			Category:     taxonomy.ComputeVM,
+			Region:       "eu-west-1",
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+		})
+	}
+
+	return resources
+}
+
+// longDetailOfferingCount is how many offerings the long detail block's catalog
+// holds: enough candidate rows, with the reasons, the required changes and the
+// blockers around them, to make one resource's block taller than a page's body.
+const longDetailOfferingCount = 60
+
+// longDetailCatalog returns a catalog whose sixty offerings all serve
+// compute.vm without offering node-high-availability, so a resource that uses it
+// is partial against every one of them and its block lists them all.
+func longDetailCatalog(tb testing.TB) catalog.Catalog {
+	tb.Helper()
+
+	offerings := make([]catalog.Offering, 0, longDetailOfferingCount)
+
+	for i := range longDetailOfferingCount {
+		offerings = append(offerings, catalog.Offering{
+			Name:         fmt.Sprintf("Example Compute %02d", i+1),
+			Categories:   []taxonomy.Category{taxonomy.ComputeVM},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Regions:      []string{"eu-west-1"},
+		})
+	}
+
+	cat, err := catalog.New("Example Cloud", catalog.Snapshot{
+		SourceURL:     reportSourceURL,
+		RetrievedOn:   time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC),
+		DefaultRegion: "eu-west-1",
+	}, offerings)
+	if err != nil {
+		tb.Fatalf("catalog.New() returned unexpected error: %v", err)
+	}
+
+	return cat
+}
+
+// longDetailResources is the inventory of the long detail block: one resource of
+// a partial fit, whose block lists the long detail catalog's every offering.
+func longDetailResources() []inventory.Resource {
+	return []inventory.Resource{{
+		ID:           "vm-long",
+		RawType:      "AWS::EC2::Instance",
+		Category:     taxonomy.ComputeVM,
+		Region:       "eu-west-1",
+		Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
+	}}
+}
+
+// longDetailAfterShortBlocks is the inventory of the long detail block's heading
+// sweep: count unclassified resources, which the long detail catalog serves in no
+// region, so each is a short block of its own, then the long detail block, so a
+// sweep over count walks that block's heading down the page by the height of one
+// short block a step, past a page break.
+func longDetailAfterShortBlocks(count int) []inventory.Resource {
+	resources := make([]inventory.Resource, 0, count+1)
+
+	for i := range count {
+		resources = append(resources, inventory.Resource{
+			ID:       fmt.Sprintf("spare-%04d", i),
+			RawType:  "AWS::CloudFormation::CustomResource",
+			Category: taxonomy.Unclassified,
+			Region:   "eu-west-1",
+		})
+	}
+
+	return append(resources, longDetailResources()...)
+}
+
+// longDetailHeadingSweepCount is how many short blocks the long detail block's
+// heading sweep draws before it: one short block moves the long block's heading
+// down the page by about its own height, some 135 pt, so the sweep walks the
+// heading down the page in steps coarser than a point and crosses several page
+// breaks, at a different distance above each page's bottom margin every time.
+const longDetailHeadingSweepCount = 40
+
 // hostileResources is an inventory whose every text field spells PDF syntax:
 // resource IDs, raw types, regions and workloads with unbalanced parentheses, a
 // backslash, an operator that would close a text run, a stream end, an end of
@@ -391,6 +680,15 @@ func paddedInventoryName(length int) string {
 // a character above U+FFFF, the WinAnsi look-alikes, a no-break space, a soft
 // hyphen and a value of text.MaxLen bytes of two-byte runes (the wrap and row
 // split case of the PRD's Tables and page breaks).
+//
+// The resource whose raw type is the WinAnsi look-alikes needs
+// node-high-availability, which the hostile catalogs' offerings lack, so it is of
+// a partial fit and Resource details draws the raw type's block: only a partial
+// or a none resource has one (PRD #584 milestone 3, 6). Every other resource whose
+// raw type appears nowhere else in the report needs it too, for the same reason: a
+// raw type is drawn in the resources table's rows and in that resource's own block,
+// so a direct resource's raw type would never reach the PDF (PRD #584 milestone 3,
+// 6).
 func hostileResources() []inventory.Resource {
 	return []inventory.Resource{
 		{
@@ -398,7 +696,7 @@ func hostileResources() []inventory.Resource {
 			RawType:      "endstream",
 			Category:     taxonomy.ComputeVM,
 			Region:       hostileRegion,
-			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6, taxonomy.NodeHighAvailability},
 			Workload:     "ws) Tj ET",
 		},
 		{
@@ -406,7 +704,7 @@ func hostileResources() []inventory.Resource {
 			RawType:      "%%EOF",
 			Category:     taxonomy.StorageObject,
 			Region:       hostileRegion,
-			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6, taxonomy.NodeHighAvailability},
 		},
 		{
 			ID:           `id\path`,
@@ -426,13 +724,14 @@ func hostileResources() []inventory.Resource {
 			RawType:      "é€‘’“”",
 			Category:     taxonomy.ComputeVM,
 			Region:       hostileRegion,
-			Capabilities: []taxonomy.Capability{taxonomy.IPv6},
+			Capabilities: []taxonomy.Capability{taxonomy.IPv6, taxonomy.NodeHighAvailability},
 		},
 		{
-			ID:       "😀 sm:)e",
-			RawType:  "x\u00a0y",
-			Category: taxonomy.StorageObject,
-			Region:   hostileRegion,
+			ID:           "😀 sm:)e",
+			RawType:      "x\u00a0y",
+			Category:     taxonomy.StorageObject,
+			Region:       hostileRegion,
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		},
 		{
 			ID:           "id((x))",
@@ -442,10 +741,11 @@ func hostileResources() []inventory.Resource {
 			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		},
 		{
-			ID:       strings.Repeat("Ж", textMaxLen/2),
-			RawType:  "a(b",
-			Category: taxonomy.StorageObject,
-			Region:   hostileRegion,
+			ID:           strings.Repeat("Ж", textMaxLen/2),
+			RawType:      "a(b",
+			Category:     taxonomy.StorageObject,
+			Region:       hostileRegion,
+			Capabilities: []taxonomy.Capability{taxonomy.NodeHighAvailability},
 		},
 	}
 }

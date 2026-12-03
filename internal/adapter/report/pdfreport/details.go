@@ -9,16 +9,23 @@ import (
 	"github.com/timothymamo/shift2eu/internal/domain/mapping"
 )
 
-// writeDetails writes Resource details: one block per verdict, in the
-// assessment's order, headed by the resource's ID.
+// writeDetails writes Resource details on a new page: the line naming how many
+// direct resources it leaves out, which move as they are, then one block per
+// verdict of a partial or a none fit, in the assessment's order, headed by the
+// resource's ID (PRD #584 milestone 3, 4, 6 and D2).
 func writeDetails(d *document, a assessment.Assessment, level int) {
+	d.freshPage()
 	d.title(level, "Resource details")
 
-	if len(a.Verdicts) == 0 {
-		none(d)
+	direct := 0
 
-		return
+	for _, v := range a.Verdicts {
+		if v.Fit == mapping.Direct {
+			direct++
+		}
 	}
+
+	d.body(plain(directNotListed(direct)))
 
 	blockers := make(map[string][]mapping.Reason, len(a.Blockers))
 	for _, b := range a.Blockers {
@@ -26,8 +33,22 @@ func writeDetails(d *document, a assessment.Assessment, level int) {
 	}
 
 	for _, v := range a.Verdicts {
+		if v.Fit == mapping.Direct {
+			continue
+		}
+
 		writeVerdictDetails(d, a, v, blockers[v.Resource.ID], level+1)
 	}
+}
+
+// directNotListed is Resource details' line naming the direct resources it
+// does not list, agreeing in number with their count.
+func directNotListed(direct int) string {
+	if direct == 1 {
+		return "1 direct resource is not listed: it moves as it is"
+	}
+
+	return strconv.Itoa(direct) + " direct resources are not listed: they move as they are"
 }
 
 // label returns a line's leading words, "Label: ".
@@ -40,10 +61,52 @@ func plain(text string) seg { return words(helvetica, bodySize, text) }
 // the fit and best offering, relations, every candidate with its fit and
 // missing capabilities, the reasons, the required changes, the blockers and,
 // with estimates on, the estimate's breakdown.
+//
+// A block that fits a whole page but not the rest of this one starts the next
+// page. A block taller than a page starts where it is and continues on as many
+// pages as it takes, its ID drawn again on its --surface-2 band at the top of
+// each (PRD #584 milestone 3, D4).
 func writeVerdictDetails(d *document, a assessment.Assessment, v assessment.Verdict, blockers []mapping.Reason, level int) {
-	r := v.Resource
+	style := headingStyle{ink: inkColour, band: true}
+	id := value(headingSize(level), v.Resource.ID)
 
-	d.styledSection(headingStyle{ink: inkColour, band: true}, level, value(headingSize(level), r.ID))
+	heading := func(d *document) { d.styledSection(style, level, id) }
+	block := func(d *document) {
+		heading(d)
+		writeVerdictLines(d, a, v, blockers)
+	}
+
+	if height := d.measure(block); height <= d.top-d.bottom {
+		d.ensure(height)
+		block(d)
+
+		return
+	}
+
+	heading(d)
+
+	// The hook is skipped while the heading is still kept with the lines under
+	// it: a page break then moves the heading itself to the new page.
+	outer := d.onNewPage
+	d.onNewPage = func() {
+		if outer != nil {
+			outer()
+		}
+
+		if !d.kept.active {
+			d.continuedHeading(style, headingSize(level), headingLeading(level), id)
+		}
+	}
+
+	writeVerdictLines(d, a, v, blockers)
+
+	d.onNewPage = outer
+}
+
+// writeVerdictLines writes the lines of one resource's block under its
+// heading.
+func writeVerdictLines(d *document, a assessment.Assessment, v assessment.Verdict, blockers []mapping.Reason) {
+	r := v.Resource
 
 	d.body(label("Raw type"), value(bodySize, r.RawType))
 	d.body(label("Category"), value(bodySize, string(r.Category)))
