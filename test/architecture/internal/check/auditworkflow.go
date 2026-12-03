@@ -745,10 +745,13 @@ var (
 	recordNoModules = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(noModulesCond), noModulesCond, noModulesMsg)
 	unreadableMsg   = "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"
 	libNodeSearch   = `libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"`
-	// Both steps refuse a link at or under any externals directory (its own
-	// -type l alternative, so a linked directory is found where a path test
-	// would follow it) and a bin/node that is no regular file (issue #847,
-	// item 4 and its review findings).
+	// Both steps refuse a link at one of the named components of an
+	// externals directory (externals itself, node*, bin, bin/node, lib,
+	// lib/node; its own -type l alternative, so a linked directory is found
+	// where a path test would follow it) and a bin/node that is no regular
+	// file (issue #847, item 4 and its review findings). The runner
+	// release's bin/npm, npx and corepack are links into lib/node_modules,
+	// which move no $PREFIX, and are deliberately not refused.
 	linkedNodeSearch = `linkednode="$(find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`
 	linkedNodeMsg    = "::error title=Audit model::the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
 	// The record step's searches end the step, when they cannot read a
@@ -871,8 +874,9 @@ var (
 		"trap unreadable ERR",
 		libNodeSearch,
 		"trap - ERR",
-		// A link at or under any externals directory, or a node there that
-		// is no regular file, moves node's PREFIX and with it
+		// A link at one of the named components of an externals directory
+		// (externals itself, node*, bin, bin/node, lib, lib/node), or a
+		// bin/node that is no regular file, moves node's PREFIX and with it
 		// $PREFIX/lib/node out of the path the step searched, and a linked
 		// directory hides the node from the digest search (issue #847, item
 		// 4 and its review findings).

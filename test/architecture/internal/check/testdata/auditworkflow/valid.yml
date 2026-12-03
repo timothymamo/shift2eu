@@ -1401,13 +1401,14 @@ jobs:
       # step passed (issue #836). A search that cannot read a directory ends the
       # step with its own line (the ERR trap, set only around the searches,
       # writing to the step's own output on fd 3, since the digests' group sends
-      # fd 1 to the manifest), never set -e's bare exit. A link at or under any
-      # externals directory (externals/ itself, node*, bin, bin/node, lib,
-      # lib/node), or a bin/node that is no regular file, is refused, here and
-      # again in the verify step: node derives $PREFIX from its real path, so
-      # such a link could put $PREFIX/lib/node outside the searched path (issue
-      # #847, item 4 and its review findings). The shipped bin/npm, bin/npx and
-      # bin/corepack links are deliberately not refused. The timeout of 5
+      # fd 1 to the manifest), never set -e's bare exit. A link at one of the
+      # named components of an externals directory (externals/ itself, node*,
+      # bin, bin/node, lib, lib/node), or a bin/node that is no regular file, is
+      # refused, here and again in the verify step: node derives $PREFIX from
+      # its real path, so such a link could put $PREFIX/lib/node outside the
+      # searched path (issue #847, item 4 and its review findings). The release's
+      # bin/npm, bin/npx and bin/corepack are links into lib/node_modules, which
+      # move no $PREFIX, and are deliberately not refused. The timeout of 5
       # minutes covers the five searches on a cold first run and keeps a stalled
       # one from eating the session's budget.
       - name: Record the upload action's digests

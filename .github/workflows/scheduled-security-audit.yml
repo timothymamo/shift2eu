@@ -1571,15 +1571,16 @@ jobs:
       # refused, so a path the image moved fails the step instead of leaving the node unchecked. A search
       # that cannot read a directory ends the step with its own line (the ERR trap, set only around the
       # searches, writing to the step's own output on fd 3, since the digests' group sends fd 1 to the
-      # manifest), never set -e's bare exit. A link at or under any externals directory (externals/
-      # itself, node*, bin, bin/node, lib, lib/node) or a bin/node that is no regular file is refused,
-      # here and again in the verify step: node derives $PREFIX from its real path, so such a link could
-      # put $PREFIX/lib/node outside the path the searches read, and a linked directory hides the node
-      # from them (issue #847, item 4 and its review findings). Only those components are refused as
-      # links: the runner release ships bin/npm, bin/npx and bin/corepack as links into lib/node_modules,
-      # which move no $PREFIX, so they are deliberately left alone. The timeout of 5 minutes covers the
-      # five searches (three of them walks of /home/runner to depth 6, the others of the action's small
-      # tree) on a cold first run and keeps a stalled one from eating the session's budget.
+      # manifest), never set -e's bare exit. A link at one of the named components of an externals
+      # directory (externals/ itself, node*, bin, bin/node, lib, lib/node) or a bin/node that is no
+      # regular file is refused, here and again in the verify step: node derives $PREFIX from its real
+      # path, so such a link could put $PREFIX/lib/node outside the path the searches read, and a linked
+      # directory hides the node from them (issue #847, item 4 and its review findings). Only those
+      # components are refused as links: the runner release ships bin/npm, bin/npx and bin/corepack as
+      # links into lib/node_modules, which move no $PREFIX, so they are deliberately left alone. The
+      # timeout of 5 minutes covers the five searches (three of them walks of /home/runner to depth 6,
+      # the others of the action's small tree) on a cold first run and keeps a stalled one from eating
+      # the session's budget.
       - name: Record the upload action's digests
         timeout-minutes: 5
         run: |

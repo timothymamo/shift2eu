@@ -3250,21 +3250,22 @@ The model job's errors that point here are titled `Audit model`. What each means
   one: nothing ran yet, so nothing to rotate; report it, since the check cannot be kept with that image.
   From the step before the upload (the verify step), the session made it: as the line above.
 - `the runner's externals directory, a node directory or its bin, lib or lib/node is a link, or its node
-  is no regular file, so node's global folders could lie outside the searched path: see runbook step 10`: an `externals` directory under
-  `/home/runner`, or its `node*` directory, `bin`, `bin/node`, `lib` or `lib/node`, is a symlink, or an
-  `externals/node*/bin/node` is no regular file, so node's `$PREFIX`, which it derives from its real
-  path, could put its `lib/node` folder outside the path the steps searched, and a linked directory
-  hides the node from the digest search (issue #847). Run the search below on a runner of the same image to find the path. The
-  `bin/npm`, `bin/npx` and `bin/corepack` links the runner release ships are not refused: they move no
-  `$PREFIX`. The search, as both steps run it: `find /home/runner -maxdepth 6 \( \( -path
-  '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path
-  '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o
-  -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \)
-  \) -print -quit`. From the step before the session (the
-  record step), the runner image ships it: nothing ran yet, so nothing to rotate; report it, since the
-  check cannot be kept with that image. From the step before the upload (the verify step), the session
-  made it: treat it as the digest line above (a possible escape from the sandbox; keep the log, do not
-  re-run before the cause is known, rotate if the session could have reached a secret).
+  is no regular file, so node's global folders could lie outside the searched path: see runbook step
+  10`: an `externals` directory under `/home/runner`, or its `node*` directory, `bin`, `bin/node`,
+  `lib` or `lib/node`, is a symlink, or an `externals/node*/bin/node` is no regular file, so node's
+  `$PREFIX`, which it derives from its real path, could put its `lib/node` folder outside the path the
+  steps searched, and a linked directory hides the node from the digest search (issue #847). Run the
+  search below on a runner of the same image to find the path. The `bin/npm`, `bin/npx` and
+  `bin/corepack` links the runner release ships are not refused: they move no `$PREFIX`. The search,
+  as both steps run it: `find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path
+  '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path
+  '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node'
+  \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit`. From the step
+  before the session (the record step), the runner image ships it: nothing ran yet, so nothing to
+  rotate; report it, since the check cannot be kept with that image. From the step before the upload
+  (the verify step), the session made it: treat it as the digest line above (a possible escape from
+  the sandbox; keep the log, do not re-run before the cause is known, rotate if the session could
+  have reached a secret).
 - `the upload action's tree could not be read: see runbook step 10`: in the step before the session, a
   search of the action's tree or of `/home/runner` for the runner's node or its `lib/node` folder met
   a directory it could not read, or `sha256sum` a file it could not read. The runner image changed its

@@ -2957,22 +2957,26 @@ two model-free steps check the code it runs:
   '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o
   -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path
   '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`, one line in the step, in its own `trap
-  unreadable ERR` / `trap - ERR` pair, then `the runner's externals
-  directory, a node directory or its bin, lib or lib/node is a link, or its node is no regular file, so
-  node's global folders could lie outside the searched path: see runbook step 10`). Node derives `$PREFIX` from its own real path, so a symlinked
-  `bin/node` would move `$PREFIX/lib/node` to wherever the link points, out of the path the third-folder
-  search reads, and the manifest's `-type f` search would skip the link without a word; a symlinked
-  `externals`, `node*` or `bin` directory hides the node from that search altogether, since `find`
-  without `-L` does not descend into it, and a symlinked `lib` or `lib/node` puts the third folder where
-  no search reads. The `-type l` alternative finds each of them, before the session (this step) and
-  again after it (the verify step, below), so a link the session left between the two is refused before
-  the action's code runs. It names those components alone, never any link under `externals`: the
-  runner release (from the official node tarballs) ships `bin/npm`, `bin/npx` and `bin/corepack` as
-  links into `lib/node_modules`, which move no `$PREFIX`, so they are deliberately not refused; a
-  search that refused every link refused every scheduled run (the audit's H1, the review's B1).
-  `test/architecture` runs the pinned search with `/usr/bin/find` over a tree of both layouts, the
-  shipped links included, and over each link case. **Residual:** a symlinked ancestor above `externals` (such as `cached` in the
-  `cached/externals/` layout, or the runner's install directory) is not refused: `find` does not descend
+  unreadable ERR` / `trap - ERR` pair, then `the runner's externals directory, a node directory or its
+  bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie
+  outside the searched path: see runbook step 10`). Node derives `$PREFIX` from its own real path, so a
+  symlinked `bin/node` would move `$PREFIX/lib/node` to wherever the link points, out of the path the
+  third-folder search reads, and the manifest's `-type f` search would skip the link without a word; a
+  symlinked `externals`, `node*` or `bin` directory hides the node from that search altogether, since
+  `find` without `-L` does not descend into it, and a symlinked `lib` or `lib/node` puts the third
+  folder where no search reads. The `-type l` alternative finds each of them, before the session (this
+  step) and again after it (the verify step, below), so a link the session left between the two is
+  refused before the action's code runs. It aims at those components, not at every link under
+  `externals`; its `-path` tests are not anchored per level, so a few other links match as well (a
+  symlinked `externals/node20/lib/bin` or `externals/node_modules`), which fails closed. The runner
+  release (from the official node tarballs) ships `bin/npm`, `bin/npx` and `bin/corepack` as links
+  into `lib/node_modules`, which move no `$PREFIX`, so they are deliberately not refused: none of the
+  patterns matches them, and `-maxdepth 6` keeps the release's deeper `lib/node_modules/**/bin` links
+  out of reach of the loose `bin` test. A search that refused every link refused every scheduled run
+  (the audit's H1, the review's B1). `test/architecture` runs the pinned search with `/usr/bin/find`
+  over a tree of both layouts, the shipped links included, and over each link case. **Residual:** a
+  symlinked ancestor above `externals` (such as `cached` in the `cached/externals/` layout, or the
+  runner's install directory) is not refused: `find` does not descend
   into it, so the node below it is neither digested nor searched. Before the session the manifest's
   refusal of a manifest without a node fails the step all the same; after it, a session that swapped
   such an ancestor for a link to a copy of the tree, the node's bytes kept and a `lib/node` added, would
@@ -2984,16 +2988,16 @@ two model-free steps check the code it runs:
   re-reads a tree the first walk left in the page cache, so the two later walks add little, and five
   minutes still keep a stalled one from spending the session's budget (the model job's limit rises
   with it, Time budget below). The two `-print -quit` searches stay apart, since the third folder's
-  result feeds the `node_modules` refusal and the links' its own line.
+  result feeds the `node_modules` refusal, while the links' result feeds a refusal of its own.
 - *Amended 2026-12-03 (issue #847, items 1 to 3 and 5):* `check.AuditWorkflow` pins the record and the
   verify step's scripts **line by line** (`recordScript`, `verifyScript`): a line no deny list names yet,
   such as `\set +e`, `eval "set +e"`, `shopt -o -u pipefail`, `libnode[0]=""`, a quoted `printf -v`,
   `getopts` or `wait -p`, is refused as a line the pinned script does not hold. The deny lists stay as
   the second layer, which names the rule a line breaks; `shellOptionOff` reads a `set +`/`shopt -u`
   only in command position, so the same words in an echoed message are no refusal while the quoted
-  text holds no shell separator, parenthesis, backtick or `trap '` (such a message is refused, which
-  fails closed), and the refusal of a
-  rebound `libnode` builds its pattern from runes and always follows an anchor. *Review findings:* the
+  text holds no shell separator, parenthesis, backtick, or the word `trap` and a quote (`'` or `"`)
+  (such a message is refused, which fails closed), and the refusal of a rebound `libnode` builds its
+  pattern from runes and always follows an anchor. *Review findings:* the
   pin also refuses a step that ends before its pinned script does (`ends before its pinned script's
   line`), and each refusal names the pinned line it wanted at that position (`want "<line>"`, or `the
   pinned script ends before it` for a line past the pin's end), never the whole script. Command position
@@ -3001,9 +3005,10 @@ two model-free steps check the code it runs:
   `until`, `time` and its `-p`, `command`, `builtin`, `eval`, `exec`, `env`), a backtick, a case arm's
   `)`, a leading backslash (`\set`) and the start of a `trap`'s quoted string. *Round 4:* also the
   string an `eval` runs (`eval "set +e"`, `eval 'set +e'`), a `trap --`'s string, a variable
-  assignment before the command (`X=1 set +e`), `command -p` and `time --`. `sh -c`, `sudo`, `nohup`,
-  `xargs` and an escaped or quoted command word (`"set"`, `s\et`, `$'set'`) are not read there: they
-  are left to the pin, the first layer, which refuses any line it does not hold.
+  assignment before the command (`X=1 set +e`), `command -p` and `time --`. These and any other
+  spelling a shell reads, such as `sh -c`, `sudo`, `nohup`, `xargs`, an escaped or quoted command word
+  (`"set"`, `s\et`, `$'set'`), a quoted assignment value, `command --` or `trap -`, are the pin's: the
+  first layer refuses any line it does not hold.
 - `Verify the upload action's digests`, directly before the upload, under the root-only `PATH`:
   `/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`; any mismatch or missing file fails the
   step with `the upload action's code is not the code the job recorded before the model session: see
@@ -3017,18 +3022,21 @@ two model-free steps check the code it runs:
   Its search for node's third global folder is the record step's, with `|| { echo "::error ...the
   upload action's tree could not be read: see runbook step 10"; exit 1; }` on its line, since the step
   sets no ERR trap. *Amended 2026-12-03 (issue #847's review findings):* it runs the record step's
-  search for a link at or under `externals` or a `bin/node` that is no regular file again, its failure
-  handled on its line the same way, and refuses what it finds with the record step's line, since the
-  session could have made such a link between the two steps. `check.AuditWorkflow` refuses, in this step, a path under `$RUNNER_TEMP` in
-  either spelling, the variable or its literal `/home/runner/work/_temp`, and, in this step and the
-  record step, a `set +` line (or `shopt -u`), which would turn off the `pipefail` the one pipe and
-  the `set -e` the ERR trap depend on, and any assignment of `libnode` but the pinned search, which
-  would empty the refusal's last clause; `test/architecture` holds the check's fixture's two steps to
-  the shipped workflow's, line by line, comments aside. What is checked: a file
-  changed or removed, by its digest; an entry added, removed or retyped (a directory or a link in a
-  file's place), by the sorted entry list; and no `node_modules` on the action's path or in node's
-  global folders. What is not: the environment the action's node starts with (below), and anything node
-  reads outside those paths that the runner itself does not put there.
+  search for a link at one of the named components of an `externals` directory (`externals` itself,
+  `node*`, `bin`, `bin/node`, `lib`, `lib/node`) or a `bin/node` that is no regular file again, its
+  failure handled on its line the same way, and refuses what it finds with the record step's line,
+  since the session could have made such a link between the two steps; the release's `bin/npm`, `npx`
+  and `corepack`, links into `lib/node_modules`, are deliberately not refused. `check.AuditWorkflow`
+  refuses, in this step, a path under `$RUNNER_TEMP` in either spelling, the variable or its literal
+  `/home/runner/work/_temp`, and, in this step and the record step, a `set +` line (or `shopt -u`),
+  which would turn off the `pipefail` the one pipe and the `set -e` the ERR trap depend on, and any
+  assignment of `libnode` but the pinned search, which would empty the refusal's last clause;
+  `test/architecture` holds the check's fixture's two steps to the shipped workflow's, line by line,
+  comments aside. What is checked: a file changed or removed, by its digest; an entry added, removed
+  or retyped (a directory or a link in a file's place), by the sorted entry list; and no
+  `node_modules` on the action's path or in node's global folders. What is not: the environment the
+  action's node starts with (below), and anything node reads outside those paths that the runner
+  itself does not put there.
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned
