@@ -141,7 +141,8 @@ Rules every script follows, each checked by milestone 1's tests or shellcheck:
 - No `eval`, no `source` of anything, no `curl`, `wget`, `nc` or other network tool, no `sudo`. The only
   programs it runs are the CLI, `jq` and POSIX utilities: `mkdir`, `rm` (only on what the run created:
   `<out>/<source>/` when it created it, its temporary directory and its staged inventory), `xargs`,
-  `printf`, `mktemp`, `cat` (the embedded program and the staged copy) and `mv` (the rename).
+  `printf`, `mktemp`, `cat` (the embedded program and the staged copy), `ls` (`ls -ld`, the mode of a
+  pre-existing `<out>/<source>/`) and `mv` (the rename).
 - It never prints, logs or writes a credential, a token or the environment, and never reads a CLI's
   credential or config file (CLAUDE.md rule 3); the sign-in check discards its output.
 - It writes only under `--out` and one `mktemp -d` directory for the embedded program, which it removes
