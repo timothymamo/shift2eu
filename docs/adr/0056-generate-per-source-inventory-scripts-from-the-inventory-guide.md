@@ -72,12 +72,13 @@ The generator refuses a program holding the delimiter line.
   loop in a pipeline runs in the pipeline's subshell, and the generator runs a loop that stands as a
   statement of its own in a subshell it adds around it, ended with `:` (`( <loop>; : )` over lines), so
   the subshell's own status, which under bash 5 is a failed last call's, is 0 and the step's later
-  statements still run. Not `( ... ) || :`: bash runs no ERR trap inside a command on the left of `||`,
-  a subshell included, so no failed call in the loop would be marked (it refuses a step whose later statement reads a variable such a loop assigns, since the value
-  would not reach it). Every other loop the generator refuses, naming where it stands: one inside an
-  `if`, a `{ ...; }` group, a `case` or one of the guide's helper functions (or after `&&` at a
-  statement's top level) runs at the step's own level, where the trap's exit would end the step at the
-  first failing iteration; so "every loop goes on" holds for every loop the generator accepts. A
+  statements still run (it refuses a step whose later statement reads a variable such a loop assigns,
+  since the value would not reach it). Not `( ... ) || :`: bash runs no ERR trap inside a command on the
+  left of `||`, a subshell included, and no failed call in the loop would be marked. Every other loop
+  the generator refuses, naming where it stands: one inside an `if`, a `{ ...; }` group, a `case` or one
+  of the guide's helper functions (or after `&&` at a statement's top level) runs at the step's own
+  level, where the trap's exit would end the step at the first failing iteration; "every loop goes on"
+  thus holds for every loop the generator accepts. A
   failure the guide's commands handle fails no step, under bash 3.2 as under bash 5: every command
   substitution an assignment in command position assigns (`x=$(...)`, `x="$(...)"` as a command's first
   word: a statement's, or after `if`, `!`, `then`, `do`, `;`, `|`, `&&` or a line break inside a
@@ -138,20 +139,37 @@ The generator refuses a program holding the delimiter line.
   run that finds none exits 2 and leaves an empty `--out` behind. When `<out>/<source>` existed empty
   before the run, it is kept: AWS removes the region directories it created there and names them, and
   GCP and Azure, which write their raw files into `<out>/<source>` itself, keep them and say so. Such a
-  directory is accepted only when the visitor owns it (`[ -O ]`) and neither its group nor others can
-  write to it (its `ls -ld` mode), else exit 2 before any CLI call: under a shared `--out` such as
-  `/tmp`, another local user could have made it and could plant a file or a link where a step writes.
-  The steps also run with noclobber (`set -C` in `run_step`'s subshell), so no `>` of the guide's opens
-  a file that is already there: a file or a link planted at a raw file's path fails that step instead of
-  being written to or through (no guide command writes one file twice in a run; `>>` is unaffected).
-  Outside the steps the script's own `>` writes only files it has just made (`mktemp`).
-- **Values the clouds and the visitor hand the script.** The Azure script refuses a `--subscription`
-  holding a control character (exit 2) and an `az account show` answer holding one (exit 4), since
-  `say` prints the subscription and a line break or a terminal escape in it would forge a line of the
-  script's output. The guide's Azure loops that put a resource ID into an `az rest` URL
-  (`https://management.azure.com${id}/...`) skip, with a line on stderr naming it, so the step warns, an
-  ID that does not start with `/subscriptions/` or holds `?`, `#`, `@` or white space, and ask for the
-  others all the same.
+  directory is accepted only when the visitor owns it (`[ -O ]`), neither its group nor others can write
+  to it (its `ls -ld` mode) and it has no ACL (a `+` as the 11th character of that mode string: macOS
+  keeps an ACL's entries out of the mode bits, so `drwx------+` can still let another user add a file),
+  else exit 2 before any CLI call: under a shared `--out`, another local user could have made it and
+  could plant a file or a link where a step writes. A `--out` that is there before the run is held to
+  the same owner, mode and ACL checks, except that a sticky one (the mode string's 10th character `t`
+  or `T`, as `/tmp`'s) may be group- or other-writable: whoever can write to a non-sticky `--out` could
+  rename the visitor's `<out>/<source>` away mid-run and put a directory of their own there, while in a
+  sticky one only an entry's owner can rename it. The owner check still holds for a sticky `--out`, so
+  `--out /tmp` itself, root's, is refused: a directory of the visitor's own under it is not. The
+  scripts check `--out` and `<out>/<source>`, not
+  every ancestor: whoever owns `--out`'s parent can still rename `--out` itself, a residual the visitor
+  avoids by choosing a `--out` under a directory of their own. The steps also run with noclobber
+  (`set -C` in `run_step`'s subshell), so no `>` of the guide's opens a regular file, a link or a directory
+  that is already there: one planted at a raw file's path fails that step instead of being written to or
+  through (no guide command writes one file twice in a run; `>>` is unaffected). Noclobber does not stop
+  a FIFO or a device, which is why the directories themselves must be the visitor's alone. Outside the
+  steps the script's own `>` writes only files it has just made (`mktemp`).
+- **Values the clouds and the visitor hand the script.** `say` prints what it is given, so a line break
+  or a terminal escape in a value would forge a line of the script's output. Every value a message
+  echoes that comes from an option, the environment or a CLI is checked with the shared `has_control`
+  first, and one holding a control character is refused with a message naming where it came from, never
+  the value, keeping the check's exit status: `--out`, `TMPDIR` and an unknown option (exit 2); AWS
+  `--region`, `AWS_REGION`, `AWS_DEFAULT_REGION` and the `aws configure get region` answer (exit 2) and
+  a region `aws ec2 describe-regions` names, checked in its JSON before `jq -r` splits it into lines
+  (exit 4); GCP `--project` and the `gcloud config get-value project` answer (exit 2); Azure
+  `--subscription` (exit 2) and the `az account show` answer (exit 4). The guide's Azure loops that put
+  a resource ID into an `az rest` URL (`https://management.azure.com${id}/...`) skip, with a line on
+  stderr that names no ID (`skipped an id that is no resource ID`), so the step warns, an ID that does
+  not start with `/subscriptions/` or holds `?`, `#`, `@`, `%` (percent-decoding could change the
+  Resource Manager path), `\`, white space or a control character, and ask for the others all the same.
 - **What the script writes.** It runs under `umask 077`: the raw output's directories are `0700` and its
   files and the inventory `0600`, readable by the visitor alone, as they name the account's resources.
   The temporary directory for the embedded program is made only after the collect, so a `mktemp -d`

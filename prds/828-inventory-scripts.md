@@ -104,10 +104,11 @@ In order, each step printed on stderr in one line before it runs:
    failure at the step's own level ends it, one inside a loop lets the loop go on. That holds for every
    loop, wherever it stands: a loop in a pipeline runs in the pipeline's subshell, and a loop that stands
    as a statement of its own runs in a subshell the generator adds around it and ends with `:`, so its
-   own status is 0 (not `|| :`, which would keep bash from running the trap inside the loop), so the step's later statements still run; the generator refuses a loop anywhere
-   else (inside an `if`, a `{ ...; }` group, a `case` or a helper function), which would run at the
-   step's own level; the step's statements are not chained with `&&`, which would keep bash from running
-   the trap inside every element but the last (issue #848). A failure the guide's commands handle
+   own status is 0 and the step's later statements still run (not `|| :`, which would keep bash from
+   running the trap inside the loop); the generator refuses a loop anywhere else (inside an `if`, a
+   `{ ...; }` group, a `case` or a helper function), which would run at the step's own level; the step's
+   statements are not chained with `&&`, which would keep bash from running the trap inside every
+   element but the last (issue #848). A failure the guide's commands handle
    (`if ! x=$(...)`, `|| :`) fails no step, under bash 3.2 as under bash 5 (issue #848, ADR 0056): only
    an assignment in command position is marked, and the generator refuses a substitution assigned
    through `local`, `export`, `declare`, `readonly` or `typeset`, whose own status hides the
@@ -235,12 +236,24 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
 - [x] Given `<out>/<source>/` exists, empty, and group- or other-writable (or not the visitor's), then
   exit 2 before any CLI call, naming the path and why; given a link planted at a raw file's path before
   the first step, then that step fails (the steps run with noclobber) and the link's target is left as
-  it was.
+  it was. Each of the modes 0777, 0770 and 0707 is refused.
+- [x] Given a pre-existing `--out` that another local user could write to (mode 0777 or 0770, not
+  sticky; or not the visitor's), then exit 2 before any CLI call, naming the path and why; given a
+  sticky one (mode 1777), then the run goes on and writes the inventory.
+- [x] Given a pre-existing `--out` or `<out>/<source>/` whose `ls -ld` mode string carries an ACL (a
+  `+` as its 11th character), then exit 2 before any CLI call, naming the path and the ACL.
 - [x] Given Azure `--subscription` holding a control character, then exit 2 before any CLI call; given
   an `az account show` answer holding one, then exit 4 before any collect call.
+- [x] Given AWS `--region` or `AWS_REGION` holding a control character, or an `aws configure get
+  region` answer holding one, then exit 2; given a region `aws ec2 describe-regions` names holding
+  one, then exit 4 before any collect call; given GCP `--project` holding one, then exit 2 before any
+  CLI call, and given a `gcloud config get-value project` answer holding one, then exit 2 before any
+  collect call. Each message says `control character` and names where the value came from, never the
+  value, so no forged line reaches stderr.
 - [x] Given an Azure account list holding an ID that is no resource ID (not `/subscriptions/...`, or
-  holding `?`, `#`, `@` or white space), then no `az rest` call is made with it, the step warns naming
-  it, and the other IDs are still asked for.
+  holding `?`, `#`, `@`, `%`, `\`, white space or a control character), then no `az rest` call is made
+  with it, the step warns with a line that names no ID (`skipped an id that is no resource ID`), no
+  control byte reaches stderr, and the other IDs are still asked for.
 - [x] Given `--out ''`, `--out /` or `--out -x`, then exit 2 before any CLI call, and nothing on disk
   changes.
 - [x] Given a `--out` that is a symbolic link (to a directory the test planted), or a `<out>/<source>`
