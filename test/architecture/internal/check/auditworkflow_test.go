@@ -5447,7 +5447,7 @@ const (
 		"            echo \"::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\\n' \"${recorded}\" | wc -l) - 1)): see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	auditModelVerifyDigestsBranch = "          if ! timeout 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
+	auditModelVerifyDigestsBranch = "          if ! /usr/bin/timeout --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
 		"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
@@ -5456,12 +5456,14 @@ const (
 // auditModelTreeLine is the record step's list of the upload action's tree, every entry of it - a file, a
 // directory, a link with the target it points at, or a device node alike - NUL-terminated and sorted with
 // sort -z in the byte order LC_ALL=C pins, so a path or a link target holding a newline prints one entry
-// and not two entries' lines; auditModelTreeInstall installs that list root-owned with mode 0444 under
-// /srv/audit, where the session cannot rewrite it. A digest covers a file's bytes and nothing else, so a
-// file the session added, a directory it put in place of one, or a link it retargeted under the same name,
-// is a change only the entry list shows (issue #813, item 10, the round's audit L1 and review S3, issues
-// #847 and its audit finding N2).
+// and not two entries' lines; auditModelTreeLinks is the search for a link anywhere in that tree the same
+// trap pair runs one line before the list, whose result the step refuses after it; auditModelTreeInstall
+// installs that list root-owned with mode 0444 under /srv/audit, where the session cannot rewrite it. A
+// digest covers a file's bytes and nothing else, so a file the session added, a directory it put in place of
+// one, or a link it retargeted under the same name, is a change only the entry list shows (issue #813, item
+// 10, the round's audit L1 and review S3, issues #847 and its audit finding N2 and round 4).
 const (
+	auditModelTreeLinks   = "          links=\"$(find \"/home/runner/work/_actions/actions/upload-artifact\" -type l -print)\"\n"
 	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' | LC_ALL=C sort -z > \"${RUNNER_TEMP}/actions.list\"\n"
 	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
@@ -5556,12 +5558,14 @@ const (
 // its own real path, and none has a third global folder - before it digests the runner's own unpacked copy
 // of the upload action and those nodes by their own paths; installs the manifest and the runner root and
 // node set root-owned with mode 0444 under /srv/audit, which the session cannot write either; records the
-// tree's every entry the same way, NUL-terminated and sorted with sort -z; and refuses a node_modules
-// directory on the action's path or in the runner's global folders, and a manifest that names neither the
-// action's code nor every node. Its timeout-minutes of 5 covers its searches, and its ERR trap, its own
-// output on fd 3 and its own ::error line keep a tree it cannot read from ending the step with set -e's bare
-// exit; its several-roots refusal renders the paths it found with their control characters as ?, as every
-// other refusal does (issue #813, item 10, issues #836 and #847).
+// tree's every entry the same way, NUL-terminated and sorted with sort -z, and refuses a link it finds
+// anywhere in that tree before the model session runs, since a link's target is the session's to choose and
+// two links whose names and targets hold blanks print the same blank-separated entry; and refuses a
+// node_modules directory on the action's path or in the runner's global folders, and a manifest that names
+// neither the action's code nor every node. Its timeout-minutes of 5 covers its searches, and its ERR trap,
+// its own output on fd 3 and its own ::error line keep a tree it cannot read from ending the step with set
+// -e's bare exit; its several-roots refusal renders the paths it found with their control characters as ?,
+// as every other refusal does (issue #813, item 10, issues #836 and #847).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        run: |\n" +
@@ -5583,8 +5587,10 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	auditModelNodePathsInstall +
 	"          rm -f \"${RUNNER_TEMP}/node.paths\"\n" +
 	"          trap unreadable ERR\n" +
+	auditModelTreeLinks +
 	auditModelTreeLine +
 	"          trap - ERR\n" +
+	auditModelTreeLinkBranch +
 	auditModelTreeInstall +
 	"          rm -f \"${RUNNER_TEMP}/actions.list\"\n" +
 	auditModelNoModulesBranch +
@@ -5605,8 +5611,9 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 // list before it names any node, then lists the tree and compares the list with the one the record step
 // installed through the root-only PATH's /usr/bin/cmp -s in one pipe that leaves no file of the step's own
 // under $RUNNER_TEMP, runs the root-only PATH's /usr/bin/sha256sum --check --strict against the manifest
-// under timeout 60, and re-checks the node_modules refusal, each branch naming runbook step 10, so the run
-// fails before the action's code runs at all. Both of its finds send their own stderr to /dev/null, and
+// under /usr/bin/timeout --kill-after=5 60, and re-checks the node_modules refusal, each branch naming
+// runbook step 10, so the run fails before the action's code runs at all. Both of its finds send their own
+// stderr to /dev/null, and
 // both the list it compares and the list the record step installed hold NUL-terminated entries sorted with
 // sort -z. No refusal it draws after the model session names a path the session could have chosen: each
 // names a literal, a count, or a path the step has already required to be the one the
