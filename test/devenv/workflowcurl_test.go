@@ -2348,13 +2348,17 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// bracket depth takes the << b for a heredoc, whose body is the curl and the done below it up to the "b"
 			// line, and keeps the loop open over both curls, 800 s where the row wants the loop's 400 s and the
 			// curl after it 200 s. Bash 5.3.9 accepts this script unchanged: it runs the loop's body twice and
-			// evaluates the arithmetic as a shift, so the row pins a script a shell does run. The pattern's own
-			// parentheses are what it needs: bash misreads the same arithmetic written as $(( ... )) and takes the
-			// << b there for a heredoc, which is why no row pins that form. This row is a pin: it passes before
-			// the scan reads a substitution inside arithmetic as a region of its own and after, the pattern's own
-			// ( balancing its ) in any bracket depth, and it holds that reading of the case statement.
+			// evaluates the arithmetic as a shift, so the row pins a script a shell does run. Its own lines set x to
+			// the a the pattern matches, so the case writes the 1 the arithmetic shifts, and b, the fixture writing
+			// them under "set -euo pipefail", which fails an unset name in arithmetic; b is a function too, so the b
+			// line, which only the reading this row rules out takes for a heredoc's terminator, runs as a command
+			// all the same. The pattern's own parentheses are what it needs: bash misreads the same arithmetic
+			// written as $(( ... )) and takes the << b there for a heredoc, which is why no row pins that form. This
+			// row is a pin: it passes before the scan reads a substitution inside arithmetic as a region of its own
+			// and after, the pattern's own ( balancing its ) in any bracket depth, and it holds that reading of the
+			// case statement.
 			name:        "parenthesised case pattern inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("15", "5", loop, "(( $(case $x in (a) echo 1;; esac) << b ))", curl, "done", "b", curl),
+			workflow:    workflowCurlFixture("15", "5", "x=a", "b=0", "b() { :; }", loop, "(( $(case $x in (a) echo 1;; esac) << b ))", curl, "done", "b", curl),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
@@ -2362,15 +2366,16 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 		{
 			// The same pattern without its parentheses: bash 5.3.9 reads the ")" after the esac as the
 			// substitution's close and the << after it as the arithmetic's shift, so it accepts this script and
-			// runs the loop's body twice, with no heredoc warning (issues #835, #814). The scan reads the a) as
-			// the pattern's close of the case statement it counts, so only the ")" after the esac closes the
-			// substitution, the << b stays the arithmetic's shift, and the step holds the loop's 400 s and the
+			// runs the loop's body twice, with no heredoc warning, x, b and the b function set as the row above sets
+			// them (issues #835, #814). The scan reads the a) as the pattern's close of the case statement it counts,
+			// so only the ")" after the esac closes the substitution, the << b stays the arithmetic's shift, and the
+			// step holds the loop's 400 s and the
 			// curl after it 200 s, which the row wants. A scan that counted that a) against the $() its bracket
 			// depth held open read the ")" after the esac as closing nothing, no )) following, and the (( as two
 			// subshells: the << b was then a heredoc whose body held the curl and the done below it up to the
 			// "b" line, both curls counted as the loop's, and the step's 800 s stood.
 			name:        "unparenthesised case pattern inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("15", "5", loop, "(( $(case $x in a) echo 1;; esac) << b ))", curl, "done", "b", curl),
+			workflow:    workflowCurlFixture("15", "5", "x=a", "b=0", "b() { :; }", loop, "(( $(case $x in a) echo 1;; esac) << b ))", curl, "done", "b", curl),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 600 s"},
@@ -2380,63 +2385,123 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			// where the substitution's case words are read, so the a) is no pattern's close to the scan: it closes
 			// the substitution, the ) after the fi closes the arithmetic as no )), and the << true then reads as a
 			// heredoc whose body holds the loop opener and its curl, up to the true line, so the loop is never seen
-			// and the curl counts once, 200 s of the step's 300 (issue #846). With x set, bash 5.3.9 reads the line
-			// as arithmetic and runs the loop twice: 400 s of that step, and the row wants those 400 s.
+			// and the curl counts once, 200 s of the step's 300 (issue #846). The row's own lines set x and true
+			// before the arithmetic, because the fixture writes its lines under "set -euo pipefail", which fails an
+			// unset name in the case's word and in the arithmetic's shift alike: with both set and x not the a the
+			// case matches, the case runs no branch and the if's then does, bash 5.3.9 reads the line as arithmetic
+			// and runs the loop twice, 400 s of that step, which the row wants.
 			name:        "case after an if inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("10", "5", "(( n = $(if case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
 		},
 		{
-			// The same for the case an elif holds (issue #846).
+			// The same for the case an elif holds (issue #846), with x and true set as the row above sets them.
 			name:        "case after an elif inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("10", "5", "(( n = $(if true; then echo 1; elif case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if true; then echo 1; elif case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
 		},
 		{
 			// The same for the case a while's condition holds (issue #846), which bash 5.3.9 reads as arithmetic
-			// with x set. The loop the scan reads on the raw line writes its case's "false;;" before its "; do",
-			// which that reading cannot pair, so it reports the opener as one it would count one pass of: a report
-			// of its own, over and above the curl the loop of the row's script holds twice.
+			// with x and true set as the row above sets them. The loop the scan reads on the raw line writes its
+			// case's "false;;" before its "; do", which that reading cannot pair, so it reports the opener as one it
+			// would count one pass of: a report of its own, over and above the curl the loop of the row's script
+			// holds twice. x is set to a, the case's one branch, so that branch's false is the while's condition and
+			// the substitution writes the 2 the arithmetic shifts.
 			name:        "case after a while inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("10", "5", "(( n = $(while case $x in a) false;; esac; do echo 2; break; done; echo 2) << true ))", loop, curl, "true", "done"),
+			workflow:    workflowCurlFixture("10", "5", "x=a", "true=0", "(( n = $(while case $x in a) false;; esac; do echo 2; break; done; echo 2) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
 			budgetCheck: true,
-			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s", "a shell loop's opener"},
 		},
 		{
 			// The same for the case an until's condition holds (issue #846), which bash 5.3.9 reads as arithmetic
-			// with x set, with the report the raw line's loop reading makes of that opener, as the row above notes.
+			// with x and true set as the row above sets them, with the report the raw line's loop reading makes of
+			// that opener, as the row above notes.
 			name:        "case after an until inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("10", "5", "(( n = $(until case $x in a) true;; esac; do echo 2; break; done; echo 2) << true ))", loop, curl, "true", "done"),
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(until case $x in a) true;; esac; do echo 2; break; done; echo 2) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
 			budgetCheck: true,
-			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s", "a shell loop's opener"},
 		},
 		{
 			// A case statement written after a case pattern's ")" starts no command either: the scan reads the
 			// inner case as none, so the b) that closes its pattern closes the substitution, and the << true after
 			// the outer esac opens a false heredoc that swallows the loop opener and its curl (issue #846). With x
-			// and y set, bash 5.3.9 reads the line as arithmetic and runs the loop twice: 400 s of the step's 300.
+			// set to the c of the outer case's second branch, through which the substitution writes the 4 the
+			// arithmetic shifts, and y and true set as the rows above set them, bash 5.3.9 reads the line as
+			// arithmetic and runs the loop twice: 400 s of the step's 300.
 			name:        "case after a case pattern inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("10", "5", "(( n = $(case $x in a) case $y in b) echo 3;; esac;; c) echo 4;; esac) << true ))", loop, curl, "true", "done"),
+			workflow:    workflowCurlFixture("10", "5", "x=c", "y=1", "true=0", "(( n = $(case $x in a) case $y in b) echo 3;; esac;; c) echo 4;; esac) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
 		},
 		{
-			// A case statement after a substitution's ")" inside such a $( ... ) starts no command by that rule
-			// either, so the a) of its pattern closes the outer substitution, the arithmetic ends in a ) that is
-			// no )), and the << true reads as a false heredoc over the loop opener and its curl (issue #846,
-			// pre-existing). Bash reads no case statement after that ")" here either, so the row pins the scan's
-			// reading of the case, and not a script a shell runs: read as one, its pattern's ) closes nothing of the
-			// substitution, the << true stays the arithmetic's shift, and the loop's two passes are 400 s of the
-			// step's 300, which the row wants.
-			name:        "case after a substitution inside arithmetic opens no heredoc",
-			workflow:    workflowCurlFixture("10", "5", "(( n = $($(x) case $x in a) echo 1;; esac) << true ))", loop, curl, "true", "done"),
+			// After a substitution's ")" bash reads a case as the argument of the command around it, no statement
+			// (issue #846): its pattern's ) closes nothing, so the ) after the substitution is the substitution's
+			// own close, the << true stays the arithmetic's shift, and the loop the row writes below stands, its
+			// curl running twice, 400 s over the step's 300, which the row wants. A scan that took that case for a
+			// statement counts the ) after the substitution as its pattern's close, keeps the substitution open,
+			// reads the << true as a heredoc that swallows the loop opener and its curl, counts the curl once (200
+			// s of the step's 300) and reports the arithmetic never closed: the row wants the 400 s, and that
+			// "never closed" report is the one it rules out, which this table has no field for. The substitution
+			// holds a substitution of its own, whose ) is the one bash never reads a case after. true is set before
+			// the arithmetic because the fixture's "set -euo pipefail" fails an unset name in its shift.
+			name:        "case after a substitution inside arithmetic is an argument",
+			workflow:    workflowCurlFixture("10", "5", "true=0", "(( n = $(echo $(echo 1) case | wc -w) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// A ! before the case of an if's condition starts no command word the scan reads, so it reads no case
+			// after "if !" either: the substitution's ) then closes the substitution, the ) after the fi closes
+			// the arithmetic as no )), and the << true reads as a heredoc over the loop opener and its curl, so the
+			// loop is never seen and the curl counts once, 200 s of the step's 300 (issue #846). Bash 5.3.9 reads
+			// the line as arithmetic with x and true set as the rows above set them: with x the a the case matches,
+			// that branch's false is what the ! negates into the if's 0, so the substitution writes the 2 the
+			// arithmetic shifts and the loop below runs twice, 400 s, which the row wants.
+			name:        "case after a ! inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=a", "true=0", "(( n = $(if ! case $x in a) false;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for the case written after "time", which prefixes the if's condition with a pipeline bash
+			// times and the scan reads as no word before the case: the ) after the fi closes the arithmetic as no
+			// )), and the << true reads as the heredoc of the row above (issue #846). With x and true set as the
+			// rows above set them, and x not the a the case matches, the if's then runs and the loop below twice,
+			// 400 s, which the row wants.
+			name:        "case after a time inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(if time case $x in a) true;; esac; then echo 2; fi) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// The same for a while's condition that a ! negates (issue #846), with x and true set as the rows
+			// above set them: with x not the a the case matches, the ! makes that 0 into a 1, the while's body
+			// does not run, and the substitution writes the 2 the echo after the loop prints.
+			name:        "case after a ! inside a while inside arithmetic opens no heredoc",
+			workflow:    workflowCurlFixture("10", "5", "x=1", "true=0", "(( n = $(while ! case $x in a) false;; esac; do echo 2; break; done; echo 2) << true ))", loop, curl, "true", "done"),
+			loops:       declared,
+			budgetCheck: true,
+			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
+		},
+		{
+			// An if written as a command's argument starts no statement either, so the case after it is that
+			// command's argument too: the ) after wc closes the substitution and the << true stays the arithmetic's
+			// shift, which leaves the loop the row writes below standing, its curl running twice, 400 s over the
+			// step's 300 (issue #846). A scan that read the case as a statement, counting it after the if before
+			// it, would take that ) for the case pattern's close, read the << true as a heredoc that swallows the
+			// loop and its curl, and count the curl once, 200 s, which fits the step and reports nothing.
+			name:        "if as an argument leaves the following case uncounted",
+			workflow:    workflowCurlFixture("10", "5", "true=0", "(( n = $(echo if case | wc -w) << true ))", loop, curl, "true", "done"),
 			loops:       declared,
 			budgetCheck: true,
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
