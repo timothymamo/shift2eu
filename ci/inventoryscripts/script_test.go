@@ -144,6 +144,207 @@ aws ec2 describe-instances > "$out/instances.json"`},
 	}
 }
 
+// TestWriteStepFunctions holds the step functions the generator writes to the
+// shapes ADR 0056 asks for (issue #848): a step's statements stand one after the
+// other, never chained with &&, so run_step's ERR trap sees a failure at the
+// step's own level; a command substitution a statement assigns to a variable
+// opens with in_assignment, so a failure inside it is not marked under bash 3.2
+// too; and a loop that stands as a statement of its own runs in a subshell, so a
+// failed call in it marks the step and the loop goes on, while a pipeline's
+// loop, which already runs in the pipeline's subshell, is not wrapped again.
+func TestWriteStepFunctions(t *testing.T) {
+	t.Parallel()
+
+	const heading = "Collect from AWS"
+
+	tests := []struct {
+		name     string
+		commands []string
+		want     string
+	}{{
+		name: "an assigned substitution opens with in_assignment",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+count=$(aws ec2 describe-volumes --output json | jq 'length')`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+count=$(in_assignment; aws ec2 describe-volumes --output json | jq 'length')
+}
+`,
+	}, {
+		name: "an assigned substitution inside double quotes opens with in_assignment",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+volumes="$(aws ec2 describe-volumes --output json)"`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+volumes="$(in_assignment; aws ec2 describe-volumes --output json)"
+}
+`,
+	}, {
+		name: "an arithmetic expansion is no command substitution and is left as the guide writes it",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+count=$(( 64 * 1024 ))`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+count=$(( 64 * 1024 ))
+}
+`,
+	}, {
+		name: "a substitution a statement does not assign is left as the guide writes it",
+		commands: []string{`for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
+  echo "$region" >> "$out/regions.txt"
+done`},
+		want: `
+# Writes regions.txt.
+step_1() {
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
+for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
+  echo "$region" >> "$out/regions.txt"
+done
+)
+}
+`,
+	}, {
+		name: "a step's statements are not joined with &&",
+		commands: []string{`aws ec2 describe-volumes > "$out/volumes.json"
+jq . "$out/volumes.json" > "$out/volumes-done.json"
+aws ec2 describe-instances > "$out/instances.json"`},
+		want: `
+# Writes volumes.json.
+step_1() {
+aws ec2 describe-volumes > "$out/volumes.json"
+jq . "$out/volumes.json" > "$out/volumes-done.json"
+}
+
+# Writes instances.json.
+step_2() {
+aws ec2 describe-instances > "$out/instances.json"
+}
+`,
+	}, {
+		name: "a loop that stands as a statement of its own is wrapped in a subshell",
+		commands: []string{`aws ec2 describe-instances > "$out/instances.json"
+while read -r id; do
+  echo "$id" >> "$out/ids.txt"
+done`},
+		want: `
+# Writes instances.json.
+step_1() {
+aws ec2 describe-instances > "$out/instances.json"
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
+while read -r id; do
+  echo "$id" >> "$out/ids.txt"
+done
+)
+}
+`,
+	}, {
+		name: "a pipeline's loop runs in the pipeline's subshell and is not wrapped again",
+		commands: []string{`aws ec2 describe-instances --output json | while read -r line; do
+  echo "$line" >> "$out/instances.txt"
+done`},
+		want: `
+# Writes instances.txt.
+step_1() {
+aws ec2 describe-instances --output json | while read -r line; do
+  echo "$line" >> "$out/instances.txt"
+done
+}
+`,
+	}}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			steps, err := collectSteps(heading, "aws", tc.commands)
+			if err != nil {
+				t.Fatalf("collectSteps(%q): %v", tc.commands, err)
+			}
+
+			var got bytes.Buffer
+
+			writeStepFunctions(&got, steps)
+
+			if diff := cmp.Diff(tc.want, got.String()); diff != "" {
+				t.Errorf("writeStepFunctions(%q) wrote (-want +got):\n%s", tc.commands, diff)
+			}
+		})
+	}
+}
+
+// TestCheckLoopSubshells holds the generator's refusal to ADR 0056's rule that a
+// loop standing as a statement of its own runs in a subshell of its own: a later
+// statement of the step would never see the value the loop assigned, so the
+// generator refuses that guide shape instead of shipping a script that reads an
+// empty variable. A step whose later statements read nothing the loop assigns,
+// and the loop's own body reading what it assigns, are accepted (issue #848).
+func TestCheckLoopSubshells(t *testing.T) {
+	t.Parallel()
+
+	const heading = "Collect from AWS"
+
+	tests := []struct {
+		name     string
+		commands []string
+		// holds are substrings the refusal names; an empty list is a shape the
+		// generator accepts.
+		holds []string
+	}{{
+		name: "a later statement of the step that reads a variable the loop assigns is refused",
+		commands: []string{`# Collects the volumes of each region.
+for region in $(cat "$out/regions.txt"); do
+  aws ec2 describe-volumes --region "$region" > "$out/volumes-$region.json"
+done
+echo "$region" > "$out/last-region.txt"`},
+		holds: []string{"Collects the volumes of each region.", "reads $region after a loop that assigns it", "subshell of its own"},
+	}, {
+		name: "a loop's own body reading the variable it assigns is accepted",
+		commands: []string{`# Collects the volumes of each region.
+for region in $(cat "$out/regions.txt"); do
+  aws ec2 describe-volumes --region "$region" > "$out/volumes-$region.json"
+done
+echo done > "$out/regions-done.txt"`},
+	}}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			steps, err := collectSteps(heading, "aws", tc.commands)
+
+			if len(tc.holds) == 0 {
+				if err != nil {
+					t.Fatalf("collectSteps(%q): %v, want the shape accepted: no later statement reads what the loop assigns", tc.commands, err)
+				}
+
+				if len(steps) == 0 {
+					t.Fatalf("collectSteps(%q) made no step, want the guide's loop collected", tc.commands)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("collectSteps(%q) = %v, want a refusal naming %q: the loop runs in a subshell of its own, so the value would not reach the later statement (ADR 0056)", tc.commands, steps, tc.holds)
+			}
+
+			for _, want := range tc.holds {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("collectSteps(%q) refused with %q, want the refusal to name %q", tc.commands, err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestEmbedProgram holds the heredoc embedding to decision 2: the program is
 // embedded byte for byte, and one that would end the heredoc early or that the
 // heredoc would change is refused.

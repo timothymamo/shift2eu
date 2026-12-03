@@ -1202,16 +1202,16 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
-	t.Run("an unhandled failure inside a loop of an earlier && command fails the step", func(t *testing.T) {
-		// The OpenSearch Serverless pagination loop is no final element of its
-		// step's && chain (`f=... && : > "$f" && token= && while ...; done && jq
-		// ... | xargs ...`), and bash suppresses the ERR trap for a command of such
-		// an element. The loop's own unguarded read of the token it collected fails
-		// in its first iteration, and the loop ends with the pages it has: the step
-		// has to report that failure wherever the loop sits in its chain (issue
-		// #848). So that the failure is the only thing it reports, the row overrides
-		// the answer of the batch call those pages name alone, which the table
-		// records for both pages' five collections in one batch.
+	t.Run("an unhandled failure inside a loop of a step fails the step", func(t *testing.T) {
+		// The OpenSearch Serverless pagination loop stands as a statement of its
+		// own, so the generator runs it in a subshell of its own, and run_step's
+		// ERR trap marks the step there while the loop goes on (ADR 0056). The
+		// loop's own unguarded read of the token it collected fails in its first
+		// iteration, and the loop ends with the pages it has: the step has to
+		// report that failure (issue #848). So that the failure is the only thing
+		// it reports, the row overrides the answer of the batch call those pages
+		// name alone, which the table records for both pages' five collections in
+		// one batch.
 		run := runAWSScript(t, scriptRunOptions{
 			env: awsRegionEnv(awsRegion),
 			toolWrappers: map[string]string{
@@ -1232,11 +1232,11 @@ func TestInventoryScriptAWS(t *testing.T) {
 		summary := summaryAfterBuilding(t, run.stderr)
 
 		if !strings.Contains(summary, "opensearchserverless-collections.json") {
-			t.Errorf("the end-of-run summary does not name the step whose loop failed, want opensearchserverless-collections.json listed: an unguarded failure inside a loop that is no final && element still fails the step (issue #848)\nsummary = %q", summary)
+			t.Errorf("the end-of-run summary does not name the step whose loop failed, want opensearchserverless-collections.json listed: an unguarded failure inside a loop that runs in a subshell of its own still fails the step (issue #848)\nsummary = %q", summary)
 		}
 
 		if !strings.Contains(strings.ToLower(summary), "failed") {
-			t.Errorf("the end-of-run summary names the step but as no failure, want the failure list: an unguarded failure inside the loop marks the step failed wherever the loop sits in its && chain (issue #848)\nsummary = %q", summary)
+			t.Errorf("the end-of-run summary names the step but as no failure, want the failure list: an unguarded failure inside the loop marks the step failed (issue #848)\nsummary = %q", summary)
 		}
 
 		if _, err := os.Stat(filepath.Join(run.outDir(), "aws.inventory.json")); err != nil {
