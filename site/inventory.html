@@ -29,7 +29,8 @@
 <main id="main" class="wrap page">
 <div class="hero">
 <h1>Build an inventory</h1>
-<p class="lead">The assessment reads an inventory: one JSON file that lists your resources. Make it with your provider's own command-line tool, read-only credentials and jq: run the commands below, then the program from the repository that turns their output into inventory.json. Every command lists, describes or queries, and none changes anything in your cloud.</p>
+<p class="lead">The assessment reads an inventory: one JSON file that lists your resources. Make it with your provider's own command-line tool, read-only credentials and jq: run the commands below, then the program from the repository that turns their output into inventory.json. Every command lists, describes or queries, and none changes anything in your cloud. Each source also has a script that runs the same commands and the program for you.</p>
+<p class="muted small">The easy route: AWS CloudShell, Google Cloud Shell and Azure Cloud Shell (Bash) have the provider's CLI signed in and jq installed, so the commands and the scripts run there as they are.</p>
 <p class="muted small">The <a href="https://github.com/timothymamo/shift2eu/blob/{{.Ref}}/docs/guide/inventory.md" target="_blank" rel="noopener noreferrer">inventory guide<span class="visually-hidden"> (opens in a new tab)</span></a> on GitHub is the full text these commands come from: the permissions each provider needs, what each command collects and how the programs classify it.</p>
 </div>
 
@@ -81,6 +82,7 @@
 </html>
 {{- define "source"}}
 <h2 id="source-{{.Key}}-heading">{{.Name}}</h2>
+<p>The shorter path: <a href="{{.Script}}" download>Download the script</a> or <a href="{{.Script}}">View it</a> first, then run <span class="mono">bash {{.Script}}</span>. It runs exactly the commands below and the program, and writes the inventory into inventories/; <span class="mono">--help</span> prints its options. The script is a file of this site's release, listed in its manifest like every other.</p>
 <h3><span class="step" aria-hidden="true">01</span> Collect the output</h3>
 <p class="muted small">Run these from the directory you want the files in: they write the provider's output into inventories/{{.Key}}/. Run them in order, in one shell: the first sets the variables the others use.</p>
 {{- range .CollectCommands}}

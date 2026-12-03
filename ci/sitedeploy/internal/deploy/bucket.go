@@ -35,7 +35,8 @@ const (
 
 // uploadOrder returns the objects in the order Deploy uploads them: every
 // content-addressed asset, then manifest.json, then the names that hold no
-// digest (the pages, LICENSE and NOTICE), each group sorted (the manifest's
+// digest (the pages, the inventory scripts, LICENSE and NOTICE), each group
+// sorted (the manifest's
 // files are sorted already).
 func (r *run) uploadOrder() []string {
 	var assets, pages []string
@@ -71,7 +72,9 @@ func (r *run) object(name string) ([]byte, http.Header, error) {
 	case pageName.MatchString(name):
 		header.Set("Content-Type", "text/html; charset=utf-8")
 		header.Set("Cache-Control", cacheShort)
-	case isLegalText(name):
+	case isLegalText(name), isInventoryScript(name):
+		// Plain text, so a browser shows an inventory script ("View it") and
+		// never runs it; the short cache, since the name holds no digest.
 		header.Set("Content-Type", "text/plain; charset=utf-8")
 		header.Set("Cache-Control", cacheShort)
 	case isAsset && strings.HasSuffix(name, ".css"):

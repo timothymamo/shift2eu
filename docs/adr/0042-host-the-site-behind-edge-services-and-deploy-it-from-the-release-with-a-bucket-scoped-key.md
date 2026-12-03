@@ -234,7 +234,8 @@ query or user info, a bucket that is no S3 bucket name, a version or a release t
 a missing key, client, writer or clock) and a bundle whose manifest does not parse strictly, names a
 path that is not one of the bundle's fixed flat names (so no `/`, `..`, `\`, `%`, control character,
 absolute or empty key), that does not list exactly the four pages, one asset of each kind (style, page
-script, `wasm_exec`, module), `LICENSE` and `NOTICE`, whose asset names do not match their digests,
+script, `wasm_exec`, module), `LICENSE` and `NOTICE` (and, since PRD #828 milestone 3, the three
+inventory scripts), whose asset names do not match their digests,
 whose files differ from their digests, or that holds a file the manifest does not list or one that is
 not a regular file. It uploads the bytes it checked, held in memory, never a second read of the bundle.
 
@@ -243,7 +244,8 @@ at 64 MiB (memory bounds, not the site's size budgets), the live page at 1 MiB, 
 64 KiB (read only for its code), a listing page at 8 MiB and the listing at 1,000 pages.
 
 **The upload order:** every content-addressed asset first, then `manifest.json`, then the four pages
-with `LICENSE` and `NOTICE` (issue #495; names without a digest, like the pages'), each group in sorted
+with `LICENSE` and `NOTICE` (issue #495) and the inventory scripts (PRD #828; names without a digest,
+like the pages'), each group in sorted
 order. The first failed upload stops the run and fails the job: a failure before the pages leaves
 every page as it was, and the earlier release's assets are never deleted, so the pages still served
 keep working (no file of an earlier release is ever deleted; pruning them is a proposed follow-up, by
@@ -260,6 +262,7 @@ compare against the attested manifest, never the live one, so the window only de
 | `*.html` (the four pages) | `text/html; charset=utf-8` | `public, max-age=300` | none |
 | `manifest.json` | `application/json` | `public, max-age=300` | none |
 | `LICENSE`, `NOTICE` (issue #495) | `text/plain; charset=utf-8` | `public, max-age=300` | none |
+| `shift2eu-inventory-{aws,gcp,azure}.sh` (PRD #828 milestone 3: shown as text, never run) | `text/plain; charset=utf-8` | `public, max-age=300` | none |
 | `style.<h>.css` | `text/css; charset=utf-8` | `public, max-age=31536000, immutable` | none |
 | `page.<h>.js`, `wasm_exec.<h>.js` | `text/javascript; charset=utf-8` | `public, max-age=31536000, immutable` | none |
 | `module.<h>.js` | `text/javascript; charset=utf-8` | `public, max-age=31536000, immutable` | `gzip` |

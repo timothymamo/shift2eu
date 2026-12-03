@@ -25,7 +25,11 @@
 // embedded, base64-encoded, in the one fixed template
 // globalThis.__shift2euModule="<base64>"; and one newline; LICENSE and NOTICE,
 // the module root's files byte for byte (Apache-2.0 section 4, issue #495),
-// never those of -site; and manifest.json,
+// never those of -site; shift2eu-inventory-aws.sh, shift2eu-inventory-gcp.sh
+// and shift2eu-inventory-azure.sh, the committed inventory scripts of
+// docs/guide/inventory/ byte for byte under their own names, not
+// content-addressed, since a visitor saves them by name from the inventory
+// page's links (PRD #828 milestone 3); and manifest.json,
 // the version and every other file's path and SHA-256, sorted by path. <h> is
 // the first 16 hexadecimal characters of the SHA-256 of the file's bytes, so a
 // changed file gets a new name. site/records/ and every other file of -site

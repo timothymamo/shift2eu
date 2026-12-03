@@ -15,10 +15,12 @@ import (
 // same commands.
 
 // sourceData is one source as the inventory page shows it: the commands of its
-// two guide sections, each one command a visitor copies on its own.
+// two guide sections, each one command a visitor copies on its own, and the
+// name of its inventory script, a file of the bundle the page links.
 type sourceData struct {
 	Key             string
 	Name            string
+	Script          string
 	CollectCommands []string
 	BuildCommands   []string
 }
@@ -49,7 +51,7 @@ func sourcesData(root string) (map[string]sourceData, error) {
 			return nil, err
 		}
 
-		out[s.Key] = sourceData{Key: s.Key, Name: s.Name, CollectCommands: collect, BuildCommands: build}
+		out[s.Key] = sourceData{Key: s.Key, Name: s.Name, Script: scriptName(s.Key), CollectCommands: collect, BuildCommands: build}
 	}
 
 	return out, nil
