@@ -74,10 +74,11 @@ func RecordAndVerifyStepWants() map[string]string {
 		// The verify step's root and digest checks and the record step's tree check, by the sentence the rule
 		// states (issue #847, round 4): a case that rewrites or removes one of their lines wants the rule's
 		// whole want text, never a token the pin's quote of the step's line already holds (review finding S2).
-		"verify root":         verifyRoot.want,
-		"digests":             verifyDigests.want,
-		"record tree":         recordTree.want,
-		"action link refused": recordTree.want,
+		// One key holds the tree rule, since it refuses both a link in the action's tree and a list no digest
+		// can tell apart (issue #853's item 7).
+		"verify root": verifyRoot.want,
+		"digests":     verifyDigests.want,
+		"record tree": recordTree.want,
 	}
 }
 

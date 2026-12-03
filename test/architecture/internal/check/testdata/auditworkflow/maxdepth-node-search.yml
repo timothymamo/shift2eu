@@ -7,8 +7,18 @@ name: Scheduled security audit
 # sandbox, whose own encrypted result the publish job files. Only the maintainer
 # starts a run by hand, on main, on a run's first attempt (the guard condition
 # below). The schedule trigger is milestone 3's: this file has none, and
-# test/architecture/auditgap_test.go holds that until then. This fixture is the
-# accepted shape: every case of TestAuditWorkflow is a mutation of it.
+# test/architecture/auditgap_test.go holds that until then.
+#
+# This fixture is NOT the accepted shape: it freezes the record and verify steps as
+# they stood before issue #847's fix, when both found the runner's node with a
+# -maxdepth 6 search of /home/runner. The hosted runner installs the runner root at
+# actions-runner/cached/2.338.2, so its nodes, R/externals/node*/bin/node, sit seven
+# directories below /home/runner and that search reaches none of them: the record
+# step's manifest covered no node the upload action runs, and its guard refused
+# every scheduled run (the audit's finding H1). The case
+# TestAuditWorkflowRefusesTheDepthLimitedRunnerNodeSearch holds the check to refusing
+# the shape, which is why the fixture keeps it after the workflow gains the runner
+# root the step binds and the nodes under it (issue #847, issue #853).
 on:
   # No inputs: a dispatch is the maintainer's, with nothing to fill in.
   workflow_dispatch:

@@ -6703,7 +6703,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		doc := auditRemoving(t, acceptedWorkflow, auditModelTreeLinkBranch)
 
 		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
-			[]string{wants["action link refused"]},
+			[]string{wants["record tree"]},
 			"the record step that searches the upload action's tree for links and refuses none, where a link's "+
 				"target is the session's to choose and an entry list of blank-separated fields prints two links whose "+
 				"names and targets hold blanks as the same entry")
@@ -6950,6 +6950,154 @@ func TestAuditWorkflowRefusesTheDepthLimitedRunnerNodeSearch(t *testing.T) {
 	auditRequireRefusal(t, check.AuditWorkflow(src),
 		[]string{wants["record root"]},
 		"the record step's depth-limited search of /home/runner for the runner's node: the hosted runner installs node at actions-runner/cached/2.338.2/externals/node24/bin/node, seven directories below /home/runner, so the search finds no node at all (issue #847)")
+}
+
+// auditRunnerAncestryStepsFixture holds the record and verify steps with issue #853's item 10 binding, and
+// nothing else: the runner root R is the version directory of the Runner.Worker that executes the step,
+// bound through the step shell's process ancestry and required to sit at
+// /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, instead of being the one
+// bin/Runner.Worker a depth-limited search of /home/runner prints. The other cached runner versions the
+// hosted image keeps are ignored, so they are no refusal. The fixture is the shape the workflow and
+// testdata/auditworkflow/valid.yml take once the binding lands, and the two cases below hold the check to
+// accepting it and to refusing the find-based search it replaces.
+const auditRunnerAncestryStepsFixture = "testdata/auditworkflow/runner-ancestry-steps.yml"
+
+// auditRunnerAncestryStepsBytes returns the fixture's bytes.
+func auditRunnerAncestryStepsBytes(t *testing.T) []byte {
+	t.Helper()
+
+	src, err := os.ReadFile(auditRunnerAncestryStepsFixture)
+	if err != nil {
+		t.Fatalf("read %s: %v; the fixture is the record and verify steps issue #853's binding gives the workflow", auditRunnerAncestryStepsFixture, err)
+	}
+
+	return src
+}
+
+// auditStepBlock returns the document's step whose head is head, whole: the head line and every line after
+// it up to the next step's "      - " line or the comment block that introduces it, with the trailing blank
+// lines cut. It reads a step out of a document that holds the steps' blocks alone, as
+// testdata/auditworkflow/runner-ancestry-steps.yml does (issue #853).
+func auditStepBlock(t *testing.T, document, head string) string {
+	t.Helper()
+
+	lines := strings.Split(document, "\n")
+
+	start := slices.Index(lines, head)
+	if start < 0 {
+		t.Fatalf("the document holds no line %q, want the step the case reads (issue #853)", head)
+	}
+
+	end := len(lines)
+
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "      - ") || strings.HasPrefix(lines[i], "      #") {
+			end = i
+
+			break
+		}
+	}
+
+	for end > start && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+
+	return strings.Join(lines[start:end], "\n") + "\n"
+}
+
+// auditAncestryBindingOf returns block's binding of the runner root to the executing Runner.Worker, whole:
+// from the walk's worker="" to the line before the node24 requirement the binding makes R the home of, at
+// the block's own indentation (issue #853).
+func auditAncestryBindingOf(t *testing.T, block string) string {
+	t.Helper()
+
+	lines := strings.Split(block, "\n")
+
+	start := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) == `worker=""` })
+	end := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, `externals/node24/bin/node" ]`)
+	})
+
+	if start < 0 || end <= start {
+		t.Fatalf("the step block %q holds no ancestry binding from worker=\"\" to the node24 requirement, want issue #853's binding of the runner root (issue #853)", block)
+	}
+
+	return strings.Join(lines[start:end], "\n") + "\n"
+}
+
+// auditFindBasedRootSearch is the search issue #853's item 10 replaces: the one bin/Runner.Worker under
+// /home/runner at depth 5 or less, work pruned, which the hosted image's several cached runner versions turn
+// into a second hit and a refusal of every run (run 47118406605). A step that holds it in place of the
+// ancestry binding is the shape the check must refuse.
+const auditFindBasedRootSearch = "          workers=\"$(find \"/home/runner\" -maxdepth 5 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n" +
+	"          runner=\"${workers%/bin/Runner.Worker}\"\n"
+
+// TestAuditWorkflowAcceptsTheRunnerAncestryBinding pins issue #853's item 10 in the check: a workflow whose
+// record and verify steps bind the runner root to the Runner.Worker that executes them - through the step
+// shell's ancestors' /proc/<pid>/exe, at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, with
+// the other cached versions ignored - is the shape the check accepts, so the workflow can take it.
+func TestAuditWorkflowAcceptsTheRunnerAncestryBinding(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	steps := string(auditRunnerAncestryStepsBytes(t))
+
+	record := auditStepBlock(t, steps, "      - name: "+auditModelRecordStep)
+	verify := auditStepBlock(t, steps, "      - name: "+auditModelVerifyStep)
+
+	doc := mutate(t, mutate(t, acceptedWorkflow, auditModelRecordBlock, record), auditModelVerifyBlock, verify)
+
+	if got := check.AuditWorkflow([]byte(doc)); len(got) != 0 {
+		t.Errorf("AuditWorkflow() over the record and verify steps that bind the runner root to the Runner.Worker that executes them = %q, want no message: the binding is the shape the workflow takes once issue #853's item 10 lands, in place of the find-based search of /home/runner that the hosted image's several cached runner versions turn into a second hit and a refusal of every run", got)
+	}
+}
+
+// TestAuditWorkflowRefusesTheFindBasedRootSearch pins issue #853's item 10 the other way round: a workflow
+// whose record or verify step still finds the runner root with the old find search of /home/runner - a
+// search that prints the hosted image's every cached bin/Runner.Worker, so the step's root check refuses the
+// run (run 47118406605) - is refused, since the runner root is the version directory of the Runner.Worker
+// that executes the step and no search of the tree can tell which one that is.
+func TestAuditWorkflowRefusesTheFindBasedRootSearch(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	steps := string(auditRunnerAncestryStepsBytes(t))
+
+	record := auditStepBlock(t, steps, "      - name: "+auditModelRecordStep)
+	verify := auditStepBlock(t, steps, "      - name: "+auditModelVerifyStep)
+
+	bound := mutate(t, mutate(t, acceptedWorkflow, auditModelRecordBlock, record), auditModelVerifyBlock, verify)
+
+	if got := check.AuditWorkflow([]byte(bound)); len(got) != 0 {
+		t.Fatalf("AuditWorkflow() over the record and verify steps that bind the runner root to the Runner.Worker that executes them = %q, want no message: a check that still refuses the binding cannot hold a case about the find-based search it replaces, so this case waits on the check's own pin of the binding (issue #853)", got)
+	}
+
+	accepted := check.AuditWorkflow([]byte(bound))
+
+	for _, tc := range []struct {
+		name  string
+		block string
+	}{
+		{name: "record", block: record},
+		{name: "verify", block: verify},
+	} {
+		t.Run("the "+tc.name+" step's find-based root search is refused", func(t *testing.T) {
+			t.Parallel()
+
+			searching := strings.Replace(tc.block, auditAncestryBindingOf(t, tc.block), auditFindBasedRootSearch, 1)
+
+			doc := mutate(t, bound, tc.block, searching)
+
+			fresh := auditFreshNewMessages(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{`-path "/home/runner/*/bin/Runner.Worker"`},
+				"the "+tc.name+" step that finds the runner root with the old find search of /home/runner in place of "+
+					"the Runner.Worker that executes it")
+
+			if !auditHoldsOneOf(strings.Join(fresh, "\n"), []string{`-path "/home/runner/*/bin/Runner.Worker"`, "bin/Runner.Worker"}) {
+				t.Errorf("AuditWorkflow() = %q, want a refusal naming the find search of /home/runner for bin/Runner.Worker that the step still holds: the runner root is the version directory of the Runner.Worker that executes the step, and a search of the tree prints the hosted image's every cached copy (issue #853)", fresh)
+			}
+		})
+	}
 }
 
 // TestAuditWorkflowRefusesTheDigestsBeforeTheTreeCompare pins issue #847's audit finding L1 on the static
