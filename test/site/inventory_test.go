@@ -980,24 +980,14 @@ func inventoryScriptOf(t *testing.T, source guideSource) inventoryScript {
 	return inventoryScript{}
 }
 
-// withinElement reports whether el is the element within itself or one of its
-// descendants.
-func withinElement(el, within *element) bool {
-	for node := el; node != nil; node = node.parent {
-		if node == within {
-			return true
-		}
-	}
-
-	return false
-}
-
-// elementsIn returns the elements inside within, in document order.
+// elementsIn returns the elements inside within, in document order: within
+// itself and every element under it, which is the set withinElement held before
+// it was replaced by element.ancestors.
 func elementsIn(doc *document, within *element) []*element {
 	var found []*element
 
 	for _, el := range doc.all() {
-		if withinElement(el, within) {
+		if el == within || slices.Contains(el.ancestors(), within) {
 			found = append(found, el)
 		}
 	}
