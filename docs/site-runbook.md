@@ -768,6 +768,7 @@ aws s3api list-objects-v2 --bucket "$B" --output json | jq -c --slurpfile known 
 # An inventory script $GOOD does not list ($GOOD before PRD #828 milestone 3) is never deleted: it stays served
 # (ADR 0042, amendment for PRD #828), the block prints its delete-object line, and a current version no release
 # wrote is a FAIL for you to remove with that line.
+# A script removed with that line has no current version: the block prints a PASS for it and never copies it back
 # A version that cannot be downloaded: the key a FAIL, neither restored nor deleted
 H='def want: "public, max-age=300" as $s | "public, max-age=31536000, immutable" as $i
   | if . == "manifest.json" then ["application/json", $s, null]
@@ -805,7 +806,7 @@ for k in $([ "$ok" = yes ] && jq -r '.[]' "$W/known-keys.json"); do
   done
   if [ -n "$dl" ]; then echo "FAIL $k: version $dl could not be downloaded; nothing restored or deleted"; echo "$k" >> "$W/failed-keys.txt"
   elif [ -n "$v" ] && [ "$v" = "$cur" ]; then echo "PASS $k is current and a release's"; [ -z "$keep" ] || echo "$keep"
-  elif [ -n "$keep" ] && [ -z "$cur" ]; then echo "PASS $k: not served, removed by hand"
+  elif [ -n "$keep" ] && [ -z "$cur" ]; then echo "PASS $k: not served, and $GOOD does not list it"
   elif [ -n "$v" ]; then
     aws s3api copy-object --bucket "$B" --key "$k" --copy-source "$B/$k?versionId=$v" --query VersionId --output text \
       && echo "PASS $k restored from $v" || { echo "FAIL $k: the copy of $v failed"; echo "$k" >> "$W/failed-keys.txt"; }
@@ -813,7 +814,7 @@ for k in $([ "$ok" = yes ] && jq -r '.[]' "$W/known-keys.json"); do
   elif [ "$ours" = yes ]; then echo "FAIL $k: no version with $GOOD's digest and the deploy's headers"; echo "$k" >> "$W/failed-keys.txt"
   elif [ -z "$cur" ]; then echo "PASS $k: another release's key, not served"
   elif [ -n "$keep" ]; then
-    echo "FAIL $k: no version any release wrote, nothing deleted. $keep"; echo "$k" >> "$W/failed-keys.txt"
+    echo "FAIL $k: its current version matches no release's digest and headers, nothing deleted. $keep"; echo "$k" >> "$W/failed-keys.txt"
   else
     aws s3api delete-object --bucket "$B" --key "$k" >/dev/null \
       && echo "PASS $k deleted: no version of another release's" || { echo "FAIL $k not deleted"; echo "$k" >> "$W/failed-keys.txt"; }
@@ -826,12 +827,12 @@ else echo "PASS every key a release's"; fi
 # $GOOD's keys are those its manifest lists: the three inventory scripts only from PRD #828 milestone 3 on; before it a missing
 # script is "not served", a PASS
 # FAIL an inventory script $GOOD does not list, its current version no release's: run the delete-object line it printed
-# (a delete marker), then this block again: a script removed by hand stays removed, never copied back, and prints
-# "not served, removed by hand"
+# (a delete marker), then this block again: the script you removed stays removed, never copied back, and prints
+# "not served, and $GOOD does not list it"
 # PASS: "PASS every key a release's"; then run this block once more: only "is current" and "not served" lines (among
-# them "not served, removed by hand" for each inventory script you removed by hand, which stays removed), the
-# "stays served" lines of the inventory scripts $GOOD does not list and you kept (remove those by hand when they should
-# not stay, then purge the cache), and that last PASS line
+# them "not served, and $GOOD does not list it" for each inventory script you removed, which stays removed), the
+# "stays served" lines of the inventory scripts $GOOD does not list and you kept (remove those with their delete-object
+# line when they should not stay, then purge the cache), and that last PASS line
 ```
 
 ```bash

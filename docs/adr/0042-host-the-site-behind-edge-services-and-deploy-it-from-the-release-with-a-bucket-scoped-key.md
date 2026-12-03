@@ -247,8 +247,9 @@ at 64 MiB (memory bounds, not the site's size budgets), the live page at 1 MiB, 
 manifest never lists a file that answers 404; the cost, from the second release that ships them on, is that
 a deploy failing between the scripts and `manifest.json` leaves the site serving the new scripts under the
 old manifest until a rerun; when a script's bytes changed in that release, `verify.html`'s digest comparison
-and the live check report the mismatch until then, while identical scripts leave nothing to report), then `manifest.json`, then the four pages with `LICENSE` and `NOTICE` (issue #495),
-each group in sorted order. The first failed upload stops the run and fails the job: a failure before the pages leaves
+and the live check report the mismatch until then, while identical scripts leave nothing to report), then
+`manifest.json`, then the four pages with `LICENSE` and `NOTICE` (issue #495), each group in sorted order.
+The first failed upload stops the run and fails the job: a failure before the pages leaves
 every page as it was, and the earlier release's assets are never deleted, so the pages still served
 keep working (no file of an earlier release is ever deleted; pruning them is a proposed follow-up, by
 hand or with another key). `manifest.json` is uploaded before the pages, so between it and the last
