@@ -1499,7 +1499,7 @@ func TestScheduledSecurityAuditWorkflowBuildsGovulncheckWithGoModsGo(t *testing.
 // read from. The test refuses to hold a workflow that pins another version to
 // this table, so a Renovate bump of trivy is a failing test and not a scan that
 // silently stops running (issue #658).
-const auditTrivyFlagsCheckedAgainst = "v0.76.2"
+const auditTrivyFlagsCheckedAgainst = "v0.77.0"
 
 // auditTrivySubcommandFlags is one trivy subcommand the workflow runs and the
 // flags that release accepts for it.
@@ -1521,10 +1521,12 @@ func auditFlagSet(flags ...string) map[string]bool {
 }
 
 // auditTrivyAcceptedFlags holds, for each trivy subcommand the workflow runs,
-// the flags trivy v0.76.2 accepts for it. The lists are that release's own
+// the flags trivy v0.77.0 accepts for it. The lists are that release's own
 // reference, docs/guide/references/configuration/cli/trivy_image.md and
-// trivy_sbom.md at tag v0.76.2: every flag the workflow passes, beside the
-// neighbouring ones a scan of the audit's kind is likely to grow.
+// trivy_sbom.md at tag v0.77.0: every flag the workflow passes, beside the
+// neighbouring ones a scan of the audit's kind is likely to grow. v0.77.0
+// registers the same flag names for both subcommands as v0.76.2; its reference
+// only writes a boolean flag as --name[=true|false].
 // --skip-check-update is trivy image's flag, for the Rego check bundle, and
 // trivy sbom does not register it: the SBOM scan there is a vulnerability scan
 // alone, and the flag made it exit 1 before it scanned (issue #658).
