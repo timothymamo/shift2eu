@@ -1146,6 +1146,68 @@ func TestInventoryScriptGCP(t *testing.T) {
 		wantNotYoursRefusal(t, run, "inventories")
 	})
 
+	t.Run("a --out swapped for a symlink between the check and mkdir is refused before any CLI call", func(t *testing.T) {
+		// The shared --out check re-reads the path after mkdir -p, and GCP's
+		// script runs it too: a --out that does not exist yet was never checked,
+		// so another local user could make it a symbolic link, to a directory the
+		// visitor owns, between the script's `[ -L ]` and its mkdir -p. mkdir -p
+		// follows the link and succeeds, and ls -ldn lists a link's own mode
+		// string, which begins with l, not the directory's, while `[ -O ]`
+		// follows the link too, so the re-check has to refuse the link itself,
+		// before any CLI call (S1).
+		run := runGCPScript(t, scriptRunOptions{
+			toolWrappers: map[string]string{"mkdir": fakeMkdirPlantingALinkAt("inventories", "inventories-target")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		wantLinkRefusal(t, run, "inventories")
+	})
+
+	t.Run("a pre-existing --out whose mode ls -ldn cannot read is refused before any CLI call", func(t *testing.T) {
+		// ls -ldn is how the shared --out check reads a path's mode, so a call that
+		// fails leaves it no way to tell whether another local user could write
+		// there: GCP's script refuses the --out rather than going on (S5).
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSFailingMode("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		wantUnreadableRefusal(t, run, "mode", "ls -ldn", "inventories")
+	})
+
+	t.Run("a pre-existing --out whose ACL ls -lde cannot read is refused before any CLI call", func(t *testing.T) {
+		// macOS marks an ACL with @ after the mode bits and keeps its entries out
+		// of the mode line, so only ls -lde tells an attribute from an ACL: an
+		// -lde that fails leaves GCP's script unable to tell, and it refuses the
+		// --out rather than going on (S5).
+		run := runGCPScript(t, scriptRunOptions{
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.MkdirAll(filepath.Join(dir, "inventories"), 0o700); err != nil {
+					t.Fatalf("plant the pre-existing --out: %v", err)
+				}
+			},
+			toolWrappers: map[string]string{"ls": fakeLSClaimingMacACLFailingExtended("inventories")},
+		})
+
+		wantExit(t, run, 2)
+		wantNoGCloudCalls(t, run)
+
+		wantUnreadableRefusal(t, run, "ACL", "ls -lde", "inventories")
+	})
+
 	t.Run("a link planted at a raw file's path fails that step and leaves its target unchanged", func(t *testing.T) {
 		// The steps run with noclobber, so no `>` opens a file that already exists:
 		// a link planted at the path of a file a step writes with `>` fails that step
