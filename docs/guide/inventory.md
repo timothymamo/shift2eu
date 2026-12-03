@@ -958,6 +958,11 @@ every call too but is broad: it reads the configuration of every service in the 
 than this page needs. The Cloud Asset API (`cloudasset.googleapis.com`) must be enabled on the project;
 if it is not, ask your administrator to enable it.
 
+The GCP inventory script makes two reads of its own, which the commands below do not:
+`gcloud config get-value project`, the project the CLI is set to, a local read that needs no
+permission, and `gcloud projects describe`, its sign-in check, which needs
+`resourcemanager.projects.get`, held by `roles/compute.viewer` and by `roles/viewer`.
+
 ### Collect from GCP
 
 ```bash
@@ -1352,10 +1357,17 @@ both within `*/read`. `*/read` also covers every record read of a zone
 record type, such as `Microsoft.Network/dnszones/A/read`), so its holder can read every record of
 every zone; no command here reads one.
 
+The Azure inventory script makes two reads of its own: `az extension show --name resource-graph`,
+which reads the CLI's local extensions and needs no role, and `az account show`, its sign-in
+check, which reads the CLI's own account and needs none beyond being signed in.
+
 ### Collect from Azure
 
 Resource Graph returns at most 1,000 rows per call, so the loop below fetches page after page until
-no skip token is left. It reads the subscription the CLI is set to (`az account show`):
+no skip token is left. It reads the subscription the CLI is set to (`az account show`), and every
+call below names it: `--subscription "$subscription"`, `--subscriptions` for Resource Graph, and the
+resource ID in the URL of each REST call. To collect another subscription, set `subscription` to its ID
+instead; nothing changes the subscription the CLI is set to:
 
 ```bash
 subscription="$(az account show --query id --output tsv)"
@@ -1459,36 +1471,41 @@ while :; do
   page=$((page + 1))
 done
 
-az servicebus namespace list --query "[].[name, resourceGroup]" --output tsv |
+az servicebus namespace list --subscription "$subscription" \
+  --query "[].[name, resourceGroup]" --output tsv |
   while read -r name group; do
-    az servicebus queue list --namespace-name "$name" --resource-group "$group" \
-      --query "[].{id: id, name: name, type: type}" --output json
-    az servicebus topic list --namespace-name "$name" --resource-group "$group" \
-      --query "[].{id: id, name: name, type: type}" --output json
-    az servicebus topic list --namespace-name "$name" --resource-group "$group" \
-      --query "[].name" --output tsv |
+    az servicebus queue list --subscription "$subscription" --namespace-name "$name" \
+      --resource-group "$group" --query "[].{id: id, name: name, type: type}" --output json
+    az servicebus topic list --subscription "$subscription" --namespace-name "$name" \
+      --resource-group "$group" --query "[].{id: id, name: name, type: type}" --output json
+    az servicebus topic list --subscription "$subscription" --namespace-name "$name" \
+      --resource-group "$group" --query "[].name" --output tsv |
       while read -r topic; do
-        az servicebus topic subscription list --namespace-name "$name" --resource-group "$group" \
-          --topic-name "$topic" --query "[].{id: id, name: name, type: type}" --output json
+        az servicebus topic subscription list --subscription "$subscription" \
+          --namespace-name "$name" --resource-group "$group" --topic-name "$topic" \
+          --query "[].{id: id, name: name, type: type}" --output json
       done
   done > "$out/servicebus.json"
 
-az storage account list --query "[?kind=='StorageV2' || kind=='Storage'].id" --output tsv |
+az storage account list --subscription "$subscription" \
+  --query "[?kind=='StorageV2' || kind=='Storage'].id" --output tsv |
   while read -r id; do
     az rest --method get \
       --url "https://management.azure.com${id}/queueServices/default/queues?api-version=2023-05-01" \
       --query "value[].{id: id, name: name, type: type}" --output json
   done > "$out/storage-queues.json"
 
-az storage account list --query "[].[name, resourceGroup]" --output tsv |
+az storage account list --subscription "$subscription" \
+  --query "[].[name, resourceGroup]" --output tsv |
   while read -r name group; do
-    az storage account blob-service-properties show --account-name "$name" \
-      --resource-group "$group" --query "{id: id, type: type, isVersioningEnabled: isVersioningEnabled}" \
-      --output json
+    az storage account blob-service-properties show --subscription "$subscription" \
+      --account-name "$name" --resource-group "$group" \
+      --query "{id: id, type: type, isVersioningEnabled: isVersioningEnabled}" --output json
   done > "$out/blob-services.json"
 
 # The file shares of FileStorage accounts, the only ones with NFS shares, and their snapshots.
-az storage account list --query "[?kind=='FileStorage'].id" --output tsv |
+az storage account list --subscription "$subscription" \
+  --query "[?kind=='FileStorage'].id" --output tsv |
   while read -r id; do
     az rest --method get \
       --url "https://management.azure.com${id}/fileServices/default/shares?api-version=2023-05-01&\$expand=snapshots" \
@@ -1510,7 +1527,7 @@ jq -r '[.data[] | select(.type == "microsoft.compute/virtualmachines"
     or .type == "microsoft.compute/virtualmachinescalesets"
     or .type == "microsoft.hdinsight/clusters") | .location] | unique[]' "$out"/graph-*.json |
   while read -r location; do
-    az vm list-sizes --location "$location" --output json
+    az vm list-sizes --subscription "$subscription" --location "$location" --output json
   done > "$out/vm-sizes.json"
 
 # Whether each public DNS zone is signed with DNSSEC: its provisioning state alone, never its keys.
@@ -1520,7 +1537,8 @@ jq -r '.data[] | select(.type == "microsoft.network/dnszones"
     and ((.properties.zoneType // "Public") | ascii_downcase) != "private")
   | [(.id | split("/")[4]), .name] | @tsv' "$out"/graph-*.json |
   while read -r rg zone; do
-    az network dns dnssec-config show --resource-group="$rg" --zone-name="$zone" \
+    az network dns dnssec-config show --subscription "$subscription" \
+      --resource-group="$rg" --zone-name="$zone" \
       --query "{id: id, type: type, provisioningState: provisioningState || properties.provisioningState}" \
       --output json || :
   done > "$out/dns-dnssec.json"
@@ -1561,9 +1579,8 @@ public, the API's default), never its name servers, its record set counts or its
 the zone resource carries. Resource Graph does not list a zone's DNSSEC configuration, hence the
 DNSSEC loop: it runs only for the public zones of the Resource Graph pages, as only a public zone can
 be signed, reads each zone's resource group (from its resource ID) and name from one line, separated
-by a tab (neither holds one), and asks for that zone's configuration. Its calls run in the
-subscription the Resource Graph query read, the one the CLI is set to, so none needs `--subscription`.
-It passes both values in the
+by a tab (neither holds one), and asks for that zone's configuration in the subscription the
+Resource Graph query read. It passes both values in the
 attached form (`--resource-group="$rg"`), as a resource group's name may start with `-`, which the CLI
 would read as an option if it came as a separate word. The `--query` keeps its ID, its
 type and its `provisioningState` (the program reads `Succeeded` as signed), never a key or the
