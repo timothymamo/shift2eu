@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -63,9 +64,54 @@ func (s step) function() string {
 // step of its own, so the guide's independent calls fail apart while the
 // statements that read what a call just wrote stay chained to it. A step is
 // named by its command's comment, when it is the command's first step and the
-// command has one, and otherwise by the first file under $out it names.
+// command has one, and otherwise by the first file under $out it names. The
+// guide's helper functions, which collectCommands returns beside the steps, are
+// left out.
 func collectSteps(heading, cli string, commands []string) ([]step, error) {
-	var steps []step
+	steps, _, err := collectCommands(heading, cli, commands)
+
+	return steps, err
+}
+
+// definition is a command of the guide that defines helper functions and runs
+// nothing: its comment and its statements, each a function's definition.
+type definition struct {
+	comment []string
+	body    []statement
+}
+
+// definesFunctions reports whether a command's statements define functions, a
+// statement that starts name() each: every one of them, or none. A command that
+// mixes the two is refused, since a step runs in a subshell of its own and a
+// function it defined would reach no other step.
+func definesFunctions(statements []statement) (bool, error) {
+	defines := 0
+
+	for _, st := range statements {
+		if strings.HasSuffix(st.firstWord(), "()") {
+			defines++
+		}
+	}
+
+	switch defines {
+	case 0:
+		return false, nil
+	case len(statements):
+		return true, nil
+	default:
+		return false, errors.New("that defines a function beside other statements: a step runs in a subshell of its own, so the function would reach no other step; give the definition a command of its own")
+	}
+}
+
+// collectCommands returns the steps of a source's collect commands after the
+// setup command, as collectSteps says, and the guide's helper functions: a
+// command whose every statement defines a function makes no step, and the
+// script defines it once, before the steps run.
+func collectCommands(heading, cli string, commands []string) ([]step, []definition, error) {
+	var (
+		steps       []step
+		definitions []definition
+	)
 
 	for _, command := range commands {
 		lines := strings.Split(command, "\n")
@@ -78,16 +124,60 @@ func collectSteps(heading, cli string, commands []string) ([]step, error) {
 
 		statements, err := splitStatements(lines)
 		if err != nil {
-			return nil, fmt.Errorf("the inventory guide %s holds a command under %q the generator cannot chain: %w\n%s",
+			return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q the generator cannot chain: %w\n%s",
 				inventoryguide.File, heading, err, command)
 		}
 
 		if len(statements) == 0 {
-			return nil, fmt.Errorf("the inventory guide %s holds a command under %q with no statement, only comments or blank lines, so it makes no step\n%s",
+			return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q with no statement, only comments or blank lines, so it makes no step\n%s",
 				inventoryguide.File, heading, command)
 		}
 
+		defines, err := definesFunctions(statements)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q %w\n%s",
+				inventoryguide.File, heading, err, command)
+		}
+
+		// A command that defines the guide's helper functions makes no step: the
+		// script defines them once, before the steps run, so every step's
+		// subshell has them.
+		if defines {
+			definitions = append(definitions, definition{comment: comment, body: statements})
+
+			continue
+		}
+
 		optional := len(comment) > 0 && strings.HasPrefix(strings.TrimSpace(comment[0]), optionalMark)
+
+		// A command that reads a variable an earlier command assigned runs in
+		// that command's step, chained after it: a step runs in a subshell of
+		// its own, so a variable it set reaches no later step.
+		// So does a command that only assigns variables, which computes them
+		// from what the step before it wrote: chained to that step, it runs
+		// only when the step succeeded.
+		carried, ok := carriedFrom(steps, command)
+		if !ok && len(steps) > 0 && assignsOnly(statements) {
+			carried, ok = len(steps)-1, true
+		}
+
+		if ok {
+			if carried != len(steps)-1 {
+				return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q that reads a variable %s assigned, which is not the step just before it: the steps would run out of the guide's order\n%s",
+					inventoryguide.File, heading, steps[carried].name, command)
+			}
+
+			if optional != steps[carried].optional {
+				return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q that reads a variable %s assigned, and only one of the two is optional\n%s",
+					inventoryguide.File, heading, steps[carried].name, command)
+			}
+
+			statements[0].comment = comment
+			steps[carried].body = append(steps[carried].body, statements...)
+
+			continue
+		}
+
 		first := len(steps)
 
 		for i, st := range statements {
@@ -105,7 +195,7 @@ func collectSteps(heading, cli string, commands []string) ([]step, error) {
 		for i := first; i < len(steps); i++ {
 			name, err := stepName(steps[i])
 			if err != nil {
-				return nil, fmt.Errorf("the inventory guide %s holds a command under %q %w\n%s",
+				return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q %w\n%s",
 					inventoryguide.File, heading, err, command)
 			}
 
@@ -113,7 +203,167 @@ func collectSteps(heading, cli string, commands []string) ([]step, error) {
 		}
 	}
 
-	return steps, nil
+	return steps, definitions, nil
+}
+
+// carriedFrom returns the index of the latest step that assigns, at its top
+// level, a variable the command reads and does not assign itself: the step the
+// command has to run in.
+func carriedFrom(steps []step, command string) (int, bool) {
+	for i := len(steps) - 1; i >= 0; i-- {
+		for _, st := range steps[i].body {
+			name, _, found := strings.Cut(st.firstWord(), "=")
+			if !found || !isAssignment(st.firstWord()) {
+				continue
+			}
+
+			if readsVariable(command, name) && !assignsVariable(command, name) {
+				return i, true
+			}
+		}
+	}
+
+	return 0, false
+}
+
+// readsVariable reports whether text expands the variable name: $name or
+// ${name, not followed by another character of a name.
+func readsVariable(text, name string) bool {
+	for _, prefix := range []string{"$", "${"} {
+		rest := text
+
+		for {
+			at := strings.Index(rest, prefix+name)
+			if at < 0 {
+				break
+			}
+
+			rest = rest[at+len(prefix)+len(name):]
+			if rest == "" || !isNameByte(rest[0]) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// assignsVariable reports whether text assigns the variable name: name= at the
+// start of a word.
+func assignsVariable(text, name string) bool {
+	rest := text
+	offset := 0
+
+	for {
+		at := strings.Index(rest, name+"=")
+		if at < 0 {
+			return false
+		}
+
+		if start := offset + at; start == 0 || strings.ContainsRune(" \t\n;&|(", rune(text[start-1])) {
+			return true
+		}
+
+		rest = rest[at+1:]
+		offset += at + 1
+	}
+}
+
+// isNameByte reports whether c can continue a shell variable's name.
+func isNameByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// assignsOnly reports whether every statement is one variable assignment and
+// nothing else: name=value, its value one shell word.
+func assignsOnly(statements []statement) bool {
+	for _, st := range statements {
+		text := strings.Join(st.lines, "\n")
+
+		name, value, found := strings.Cut(text, "=")
+		if !found || !isAssignment(name+"=") || strings.ContainsAny(name, " \t\n") || !oneWord(value) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// oneWord reports whether text is one shell word: no white space outside its
+// quotes and its $( ) substitutions, each of which opens a quoting context of
+// its own.
+func oneWord(text string) bool {
+	// stack holds the open contexts, innermost last: ' and " quotes, $( and (.
+	var stack []byte
+
+	top := func() byte {
+		if len(stack) == 0 {
+			return 0
+		}
+
+		return stack[len(stack)-1]
+	}
+
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+
+		switch top() {
+		case '\'':
+			if c == '\'' {
+				stack = stack[:len(stack)-1]
+			}
+
+			continue
+		case '"':
+			switch {
+			case c == '\\':
+				i++
+			case c == '"':
+				stack = stack[:len(stack)-1]
+			case c == '$' && i+1 < len(text) && text[i+1] == '(':
+				stack = append(stack, '$')
+				i++
+			}
+
+			continue
+		}
+
+		switch {
+		case c == '\\':
+			i++
+		case c == '\'' || c == '"':
+			stack = append(stack, c)
+		case c == '$' && i+1 < len(text) && text[i+1] == '(':
+			stack = append(stack, '$')
+			i++
+		case c == '(' && len(stack) > 0:
+			stack = append(stack, '(')
+		case c == ')' && len(stack) > 0:
+			stack = stack[:len(stack)-1]
+		case (c == ' ' || c == '\t' || c == '\n') && len(stack) == 0:
+			return false
+		}
+	}
+
+	return len(stack) == 0
+}
+
+// writeDefinitions writes the guide's helper functions as the guide writes
+// them, each command after a blank line and its comment.
+func writeDefinitions(b *bytes.Buffer, definitions []definition) {
+	for _, d := range definitions {
+		b.WriteString("\n")
+
+		for _, line := range d.comment {
+			b.WriteString(strings.TrimSpace(line) + "\n")
+		}
+
+		for _, st := range d.body {
+			for _, line := range st.lines {
+				b.WriteString(line + "\n")
+			}
+		}
+	}
 }
 
 // stepName returns the name a step is reported by: its comment's first line, or
@@ -176,6 +426,12 @@ func writeStepFunctions(b *bytes.Buffer, steps []step) {
 		fmt.Fprintf(b, "%s() {\n", s.function())
 
 		for i, st := range s.body {
+			// A comment between two chained statements: bash reads a comment
+			// line after && as the line break it may take there.
+			for _, line := range st.comment {
+				b.WriteString(strings.TrimSpace(line) + "\n")
+			}
+
 			for j, line := range st.lines {
 				b.WriteString(line)
 

@@ -9,7 +9,8 @@ import (
 // This file splits one command of the guide, the text a visitor copies at once,
 // into its top-level shell statements: the units a step chains with && (PRD #828
 // decision 3, ADR 0056). It reads only as much shell as the guide writes: quotes,
-// backslash escapes and continuations, ${...} and $(...), subshells, { } groups,
+// backslash escapes and continuations, ${...} and $(...), a $(...) inside double
+// quotes too, subshells, { } groups, a function's definition (name() { ...; }),
 // the compound commands (if, while, until, for, case, with a case's patterns,
 // their ) and ;;) and comments. A statement ends at a line break outside every
 // quote and every nesting, unless the line goes on with a trailing \, | , && or
@@ -27,6 +28,10 @@ var (
 	commandStarters = []string{"then", "do", "else", "elif", "!", "time"}
 )
 
+// quotedSubstitution is the kind of a $( opened inside double quotes, whose )
+// returns to them.
+const quotedSubstitution = `"$(`
+
 // errUnsupported marks guide text the splitter does not read.
 var errUnsupported = errors.New("unsupported shell")
 
@@ -34,6 +39,9 @@ var errUnsupported = errors.New("unsupported shell")
 // them.
 type statement struct {
 	lines []string
+	// comment is the guide's comment of a command carried into an earlier
+	// command's step, written before its first statement.
+	comment []string
 }
 
 // firstWord returns the statement's first word: the first field of its first
@@ -281,6 +289,15 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 	case '>':
 		s.endWord()
 	case '(':
+		// name() defines a function: its () opens nothing, and the { that
+		// follows opens its body as a group.
+		if s.word.Len() > 0 && s.wordAtCommand && strings.HasPrefix(line[i:], "()") {
+			s.endWord()
+			s.commandPosition = true
+
+			return i + 1, false, nil
+		}
+
 		s.endWord()
 
 		// A case pattern's optional opening parenthesis opens nothing.
@@ -301,6 +318,11 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 			break
 		}
 
+		closesQuoted := false
+		if top := s.top(); top != nil && top.kind == quotedSubstitution {
+			closesQuoted = true
+		}
+
 		s.close()
 
 		if s.nesting < 0 {
@@ -308,6 +330,11 @@ func (s *splitter) unquoted(line string, i int) (int, bool, error) {
 		}
 
 		s.commandPosition = false
+
+		// The ) of a $( opened inside double quotes returns to them.
+		if closesQuoted {
+			s.inDouble = true
+		}
 	default:
 		s.addWord(c)
 	}
@@ -340,12 +367,17 @@ func (s *splitter) dollar(line string, i int) (int, error) {
 
 		return i, errors.Join(errUnsupported, errors.New("a ${ left open at the line's end"))
 	case '(':
+		s.word.WriteByte('(')
+
+		// A $( inside double quotes starts a quoting context of its own, which
+		// its ) ends: the double quotes go on after it.
 		if s.inDouble {
-			return i, errors.Join(errUnsupported, errors.New("a $( inside double quotes"))
+			s.inDouble = false
+			s.open(quotedSubstitution)
+		} else {
+			s.open("$(")
 		}
 
-		s.word.WriteByte('(')
-		s.open("$(")
 		s.endWord()
 		s.commandPosition = true
 
