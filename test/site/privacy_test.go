@@ -412,3 +412,49 @@ func TestPrivacyPageDropsTheLogRetentionDefault(t *testing.T) {
 		}
 	}
 }
+
+// TestPagesThatListTheBundlesFilesNameTheScripts pins the wording PRD #828
+// milestone 3 asks of the two pages that say what the site's bundle holds: each
+// names the three inventory scripts where it lists the bundle's files, so a
+// reader of the privacy statement and of the verification steps knows the
+// scripts are part of the release the manifest covers, not an extra the host
+// serves. The prose around the names is the pages' own; the check reads each
+// script's name, which is what a reader looks for.
+func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		page string
+		// reason says why the page must name them.
+		reason string
+	}{
+		{
+			name:   "the privacy page",
+			page:   privacyPageName,
+			reason: "the privacy statement says what the site's bundle is and what the live checks compare, so a visitor learns there that the downloadable scripts are part of the attested release",
+		},
+		{
+			name:   "the verification page",
+			page:   "verify.html",
+			reason: "the verification steps send a reader through manifest.json file by file, so the page says the bundle holds the three scripts a visitor of the inventory page may have downloaded",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			text := collapseSpace(theBundle(t).html(t, tc.page).body(t).textContent())
+
+			for _, script := range inventoryScripts {
+				name := inventoryScriptBundleName(script)
+
+				if !strings.Contains(text, name) {
+					t.Errorf("%s does not name %s, want it to say the bundle holds the three inventory scripts (PRD #828 milestone 3): %s",
+						tc.page, name, tc.reason)
+				}
+			}
+		})
+	}
+}

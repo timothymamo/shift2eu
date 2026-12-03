@@ -114,11 +114,11 @@ func wantUploadOrder(b *bundle) []string {
 	return append(append(assets, deploy.ManifestName), mutable...)
 }
 
-// isMutableFile reports whether name is uploaded after manifest.json: a page, or
-// the licence or the NOTICE attribution, whose names hold no digest and so
-// change with a release.
+// isMutableFile reports whether name is uploaded after manifest.json: a page, an
+// inventory script, or the licence or the NOTICE attribution, whose names hold
+// no digest and so change with a release.
 func isMutableFile(name string) bool {
-	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE"
+	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE" || slices.Contains(inventoryScriptNames, name)
 }
 
 // TestDeployUploadsTheAssetsThenTheManifestThenThePages pins the upload order and
@@ -349,6 +349,12 @@ func wantHeaders(t *testing.T, name string) headerWant {
 	case name == deploy.ManifestName:
 		return headerWant{mediaType: "application/json"}
 	case name == "LICENSE", name == "NOTICE":
+		return headerWant{mediaType: "text/plain", charset: "utf-8", cacheControl: shortCache}
+	case slices.Contains(inventoryScriptNames, name):
+		// A script served as text, never as something a browser runs, and with
+		// the pages' short cache: its name holds no digest, so a cache that kept
+		// it for a year would serve an earlier release's script (PRD #828
+		// milestone 3).
 		return headerWant{mediaType: "text/plain", charset: "utf-8", cacheControl: shortCache}
 	case strings.HasPrefix(name, "style."):
 		return headerWant{mediaType: "text/css", charset: "utf-8", immutable: true}

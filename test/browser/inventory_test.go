@@ -5,6 +5,8 @@ package browser_test
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -152,6 +154,124 @@ func TestInventoryPageLoadsWithoutAnError(t *testing.T) {
 		if !strings.Contains(buttonTexts(t, ctx), name) {
 			t.Errorf("%s holds no button reading %q, want one per source (issue #373, item 15)", inventoryPage, name)
 		}
+	}
+}
+
+// pageLink is one link of the page's own markup: the href it carries, whether it
+// carries the download attribute, and the text it shows.
+type pageLink struct {
+	Href     string `json:"href"`
+	Download bool   `json:"download"`
+	Text     string `json:"text"`
+}
+
+// TestInventoryScriptsAreLinkedAndServedAsText pins PRD #828 milestone 3 on the
+// inventory page: each source's section links its script twice, once with the
+// download attribute so a browser saves the file, and once without it so the
+// browser shows the script as text, and both links name the one file the bundle
+// holds at its root. Each file answers, from the origin the page was served from,
+// with status 200 and Content-Type text/plain; charset=utf-8: the type
+// ci/sitedeploy uploads the scripts with, which is what makes "View it" show a
+// script and never run it.
+func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tparallel // the cases read one page of one origin: the browser tab is shared
+	t.Parallel()
+
+	requireInventoryPage(t)
+
+	s := newSite(t)
+	ctx := openPage(t, s, inventoryPage)
+
+	sources := []struct {
+		// name is the source, as the page's button shows it.
+		name string
+		// section is the id of the page's section for it.
+		section string
+		// script is the file the section links, as the bundle holds it.
+		script string
+	}{
+		{name: "AWS", section: "source-aws", script: "shift2eu-inventory-aws.sh"},
+		{name: "GCP", section: "source-gcp", script: "shift2eu-inventory-gcp.sh"},
+		{name: "Azure", section: "source-azure", script: "shift2eu-inventory-azure.sh"},
+	}
+
+	for _, source := range sources {
+		t.Run(source.name, func(t *testing.T) {
+			// The page's links, read from its own markup rather than assumed.
+			links := eval[[]pageLink](t, ctx, fmt.Sprintf(`Array.from(document.querySelectorAll(%s + " a")).map(function (link) {
+	return {href: link.getAttribute("href"), download: link.hasAttribute("download"), text: link.textContent.trim()};
+})`, jsString("#"+source.section)))
+
+			var saving, viewing []pageLink
+
+			for _, link := range links {
+				if link.Href != source.script {
+					continue
+				}
+
+				if link.Download {
+					saving = append(saving, link)
+
+					continue
+				}
+
+				viewing = append(viewing, link)
+			}
+
+			if len(saving) != 1 {
+				t.Errorf("the %s section holds %d links to %s carrying the download attribute (%v), want exactly one: a visitor saves the script from the page (PRD #828 milestone 3)",
+					source.name, len(saving), source.script, links)
+			}
+
+			if len(viewing) != 1 {
+				t.Errorf("the %s section holds %d links to %s without the download attribute (%v), want exactly one: a visitor reads the script in the browser before running it (PRD #828 milestone 3, decision 15)",
+					source.name, len(viewing), source.script, links)
+			}
+
+			for _, link := range slices.Concat(saving, viewing) {
+				if strings.ContainsAny(link.Href, "/:?#") {
+					t.Errorf("the %s section links %q, want the bundle's own %s: the two links are same-origin and name a file of the bundle, which the deploy uploads and the manifest lists",
+						source.name, link.Href, source.script)
+				}
+			}
+
+			want := bundleFile(t, source.script)
+
+			response, err := http.Get(s.url(source.script))
+			if err != nil {
+				t.Fatalf("fetch %s from the origin the page was served from: %v", source.script, err)
+			}
+
+			defer response.Body.Close()
+
+			if response.StatusCode != http.StatusOK {
+				t.Errorf("the origin answered %s with %s, want 200: the page links a file of the bundle (PRD #828 milestone 3)",
+					source.script, response.Status)
+			}
+
+			if served, wantType := response.Header.Get("Content-Type"), "text/plain; charset=utf-8"; served != wantType {
+				t.Errorf("the origin serves %s with Content-Type %q, want %q: a browser shows the script as text and never runs it, and that type is the one ci/sitedeploy uploads the script with",
+					source.script, served, wantType)
+			}
+
+			// Read what the origin served, byte by byte, so the link is held to the
+			// file the release ships and not to some other file that answers.
+			body := make([]byte, 0, len(want))
+			buffer := make([]byte, 4096)
+
+			for {
+				read, err := response.Body.Read(buffer)
+				body = append(body, buffer[:read]...)
+
+				if err != nil {
+					break
+				}
+			}
+
+			if string(body) != string(want) {
+				t.Errorf("the origin serves %d bytes for %s, want the bundle's %d: the link names the file the release ships",
+					len(body), source.script, len(want))
+			}
+		})
 	}
 }
 

@@ -963,6 +963,146 @@ func TestInventoryPageLinksTheGuideAndItsPrograms(t *testing.T) {
 	}
 }
 
+// inventoryScriptOf returns the committed inventory script of the source the
+// page documents, failing the test when the table holds none: the page's two
+// links per source and the bundle's files are the same three scripts.
+func inventoryScriptOf(t *testing.T, source guideSource) inventoryScript {
+	t.Helper()
+
+	for _, script := range inventoryScripts {
+		if script.source == source.key {
+			return script
+		}
+	}
+
+	t.Fatalf("inventoryScripts holds no script for %s, so the check cannot tell which file the page's %s section links", source.key, source.name)
+
+	return inventoryScript{}
+}
+
+// withinElement reports whether el is the element within itself or one of its
+// descendants.
+func withinElement(el, within *element) bool {
+	for node := el; node != nil; node = node.parent {
+		if node == within {
+			return true
+		}
+	}
+
+	return false
+}
+
+// elementsIn returns the elements inside within, in document order.
+func elementsIn(doc *document, within *element) []*element {
+	var found []*element
+
+	for _, el := range doc.all() {
+		if withinElement(el, within) {
+			found = append(found, el)
+		}
+	}
+
+	return found
+}
+
+// TestInventorySectionsLinkTheirScript pins PRD #828 milestone 3 on the built
+// inventory page: each source's section offers, above its collect commands, a
+// same-origin link that downloads the source's script (the download attribute)
+// and a second link to the same file without it, so a visitor reads the script
+// before running it, and a line saying the script runs exactly the commands
+// below. The commands themselves stay below, unchanged, for a visitor who
+// prefers to run them one by one.
+func TestInventorySectionsLinkTheirScript(t *testing.T) {
+	t.Parallel()
+
+	doc := theBundle(t).html(t, inventoryPageName)
+
+	for _, source := range guideSources {
+		t.Run(source.key, func(t *testing.T) {
+			t.Parallel()
+
+			script := inventoryScriptBundleName(inventoryScriptOf(t, source))
+			section := inventorySection(t, doc, source)
+			inside := elementsIn(doc, section)
+
+			var downloads, views []*element
+
+			for _, el := range inside {
+				if el.tag != "a" {
+					continue
+				}
+
+				if href, _ := el.attr("href"); href != script {
+					continue
+				}
+
+				if el.hasAttr("download") {
+					downloads = append(downloads, el)
+
+					continue
+				}
+
+				views = append(views, el)
+			}
+
+			if len(downloads) != 1 {
+				t.Errorf("the %s section holds %d same-origin links to %s carrying the download attribute, want exactly one reading \"Download the script\": a visitor saves the script from the inventory page (PRD #828 milestone 3)",
+					source.name, len(downloads), script)
+			}
+
+			if len(views) != 1 {
+				t.Errorf("the %s section holds %d same-origin links to %s without the download attribute, want exactly one reading \"View it\": a visitor reads the script before running it, and a download attribute would save the file instead (PRD #828 milestone 3, decision 15)",
+					source.name, len(views), script)
+			}
+
+			for _, want := range []struct {
+				links []*element
+				label string
+			}{
+				{links: downloads, label: "Download the script"},
+				{links: views, label: "View it"},
+			} {
+				if len(want.links) != 1 {
+					continue
+				}
+
+				if text := collapseSpace(want.links[0].textContent()); !strings.Contains(text, want.label) {
+					t.Errorf("the %s section's link to %s reads %q, want it to read %q: the two links say what they do, so a visitor does not have to guess which one saves the file and which one opens it",
+						source.name, script, text, want.label)
+				}
+			}
+
+			commands := -1
+
+			for i, el := range inside {
+				if classes, _ := el.attr("class"); !slices.Contains(strings.Fields(classes), "command") {
+					continue
+				}
+
+				commands = i
+
+				break
+			}
+
+			if commands < 0 {
+				t.Fatalf("the %s section holds no collect command, so the check cannot tell whether the script's links stand above them (PRD #828 milestone 3)", source.name)
+			}
+
+			for _, link := range append(slices.Clone(downloads), views...) {
+				if position := slices.Index(inside, link); position > commands {
+					t.Errorf("the %s section's link to %s stands after its first collect command, want it above every command: the script is the shorter path, and the commands stay below for a visitor who prefers to run them one by one (PRD #828 milestone 3)",
+						source.name, script)
+				}
+			}
+
+			if text := collapseSpace(section.textContent()); !strings.Contains(text, "runs exactly the commands below") {
+				t.Errorf("the %s section's text does not read \"runs exactly the commands below\": the page promises the script and the commands below collect the same thing, which the generator's shared guide keeps true (PRD #828 milestone 3)",
+					source.name)
+			}
+		})
+	}
+}
+
 // inventorySection returns the section the source's button controls, failing the
 // test when the page holds none: the check reads the section the page itself says
 // the button shows.

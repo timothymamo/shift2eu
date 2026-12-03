@@ -425,7 +425,9 @@ func (s *site) lookup(name string) ([]byte, string, bool) {
 
 // contentTypeOf names a bundle file's type by its extension: the pages, the
 // stylesheet and the scripts must be served as what they are, or the browser
-// refuses to run a script it was told is not JavaScript.
+// refuses to run a script it was told is not JavaScript. The inventory scripts
+// are served as text (PRD #828 milestone 3): ci/sitedeploy uploads them with
+// text/plain; charset=utf-8, so a browser shows one as text and never runs it.
 func contentTypeOf(name string) string {
 	switch filepath.Ext(name) {
 	case ".html":
@@ -436,6 +438,8 @@ func contentTypeOf(name string) string {
 		return "text/javascript; charset=utf-8"
 	case ".json":
 		return "application/json"
+	case ".sh":
+		return "text/plain; charset=utf-8"
 	default:
 		return "application/octet-stream"
 	}

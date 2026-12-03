@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,9 +53,18 @@ var assetKinds = []struct{ prefix, suffix string }{
 	{"module", ".js"},
 }
 
+// inventoryScriptBundleName returns the name an inventory script has in the
+// bundle (PRD #828 milestone 3): its own file name at the bundle's root, never a
+// content-addressed one, since a visitor saves the file by the name the guide
+// and the release archive give it.
+func inventoryScriptBundleName(script inventoryScript) string {
+	return path.Base(script.path)
+}
+
 // wantedFileNames returns the bundle's contract set: the pages, the manifest,
-// the one content-addressed file of each kind, and the licence and the NOTICE
-// attribution Apache-2.0 section 4 asks a redistribution to carry (issue #495).
+// the one content-addressed file of each kind, the three inventory scripts
+// (PRD #828 milestone 3), and the licence and the NOTICE attribution Apache-2.0
+// section 4 asks a redistribution to carry (issue #495).
 func wantedFileNames(t *testing.T, bundle *bundle) []string {
 	t.Helper()
 
@@ -65,6 +75,10 @@ func wantedFileNames(t *testing.T, bundle *bundle) []string {
 	for _, kind := range assetKinds {
 		name, _ := bundle.asset(t, kind.prefix, kind.suffix)
 		want = append(want, name)
+	}
+
+	for _, script := range inventoryScripts {
+		want = append(want, inventoryScriptBundleName(script))
 	}
 
 	slices.Sort(want)
@@ -255,6 +269,55 @@ func TestBundleShipsLicenseAndNotice(t *testing.T) {
 					name, manifest.Files)
 			case entry.SHA256 != sha256Hex(want):
 				t.Errorf("manifest.json lists %s with the SHA-256 %q, want %q, the hash of the file the repository root holds: the manifest is the bundle's own index",
+					name, entry.SHA256, sha256Hex(want))
+			}
+		})
+	}
+}
+
+// TestBundleShipsTheInventoryScripts pins the bundle criterion of PRD #828
+// milestone 3: the bundle holds each committed inventory script byte for byte as
+// docs/guide/inventory/ holds it, at the bundle's root under its own name, and
+// manifest.json lists it with the SHA-256 of those bytes, so the verify page's
+// steps and the live check cover the scripts like every other file of the
+// bundle.
+func TestBundleShipsTheInventoryScripts(t *testing.T) {
+	t.Parallel()
+
+	bundle := theBundle(t)
+	root := theRepositoryRoot(t)
+	manifest := bundle.manifest(t)
+
+	for _, script := range inventoryScripts {
+		t.Run(script.source, func(t *testing.T) {
+			t.Parallel()
+
+			name := inventoryScriptBundleName(script)
+
+			want, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(script.path)))
+			if err != nil {
+				t.Fatalf("read the committed %s: %v: `make inventory-scripts` writes it from %s and %s",
+					script.path, err, inventoryGuidePath, script.program())
+			}
+
+			if !slices.Contains(bundle.files, name) {
+				t.Fatalf("the bundle holds no %s, want the committed %s in it under its own name, so a visitor who follows the inventory page's download link saves the script the release ships: the bundle's files are %v",
+					name, script.path, bundle.files)
+			}
+
+			if got := bundle.read(t, name); !bytes.Equal(got, want) {
+				t.Errorf("the bundle's %s holds %d bytes, the committed %s %d: the bundle ships the committed script byte for byte, so the copy a visitor downloads and verifies cannot drift from the one the archive carries and the guide generates",
+					name, len(got), script.path, len(want))
+			}
+
+			entry, listed := manifestEntry(manifest, name)
+
+			switch {
+			case !listed:
+				t.Errorf("manifest.json lists no %s: every file of the bundle has an entry with its SHA-256, so the verify page's steps and the live check cover the script (PRD #828 milestone 3); manifest.json's files are %v",
+					name, manifest.Files)
+			case entry.SHA256 != sha256Hex(want):
+				t.Errorf("manifest.json lists %s with the SHA-256 %q, want %q, the hash of the committed script: the manifest is the bundle's own index",
 					name, entry.SHA256, sha256Hex(want))
 			}
 		})

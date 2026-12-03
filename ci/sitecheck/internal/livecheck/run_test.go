@@ -177,6 +177,22 @@ func TestRunFailsABrokenSite(t *testing.T) {
 			wantTarget: "style.css",
 		},
 		{
+			// PRD #828 milestone 3: the three inventory scripts are manifest files
+			// like every other, so a script the edge serves from another release, or
+			// with a byte changed on the way, fails the check naming the script. The
+			// check judges the module script's Content-Type alone, so this row pins
+			// the fetch-and-compare it shares with every file and not a type of its
+			// own.
+			name: "an inventory script whose bytes changed",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.digests["shift2eu-inventory-gcp.sh"] = strings.Repeat("0", 64)
+			},
+			wantKind:   livecheck.KindManifestFile,
+			wantTarget: "shift2eu-inventory-gcp.sh",
+		},
+		{
 			name: "a manifest file answering a redirect without a Location",
 			mutate: func(t *testing.T, site *site) {
 				t.Helper()

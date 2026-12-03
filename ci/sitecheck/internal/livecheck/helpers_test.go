@@ -99,6 +99,19 @@ var moduleJS = []byte(`export function assess(inventory) { return inventory; }`)
 // styleCSS is a manifest file that is neither HTML nor the module script.
 var styleCSS = []byte("body { color: #111111; background-color: #ffffff; }\n")
 
+// inventoryScripts are the fixture's three inventory scripts (PRD #828 milestone
+// 3): the files the bundle holds at its root under their own names, which the
+// inventory page links and the release ships beside its binary.
+var inventoryScripts = []string{
+	"shift2eu-inventory-aws.sh",
+	"shift2eu-inventory-gcp.sh",
+	"shift2eu-inventory-azure.sh",
+}
+
+// inventoryScriptBody is what one script serves: a shell script's first lines,
+// served as text, never as something a browser runs.
+var inventoryScriptBody = []byte("#!/usr/bin/env bash\nset -eu\n")
+
 // indexPage is the root page: its footer carries the live version in the
 // element VersionMarker names, as site/index.html does after this PR.
 func indexPage(version string) []byte {
@@ -902,7 +915,7 @@ func newSite(t *testing.T, opts ...siteOption) *site {
 		apexHTTP:        newContent(),
 		routes:          newRouteTable(),
 		manifestVersion: testVersion,
-		manifestPaths:   []string{"about.html", "index.html", "privacy.html", "verify.html", "style.css", testModuleScript},
+		manifestPaths:   append([]string{"about.html", "index.html", "privacy.html", "verify.html", "style.css", testModuleScript}, inventoryScripts...),
 		digests:         make(map[string]string),
 		records: livecheck.Records{
 			HSTS:    parsedHSTSRecord(t, hstsRecordMet),
@@ -986,6 +999,16 @@ func (s *site) serveDefaultContent(t *testing.T) {
 		header: http.Header{"Cache-Control": {"public, max-age=31536000"}},
 		body:   styleCSS,
 	})
+	for _, script := range inventoryScripts {
+		s.hostTLS.set("/"+script, served{
+			status: http.StatusOK,
+			header: http.Header{
+				"Cache-Control": {"public, max-age=300"},
+				"Content-Type":  {"text/plain; charset=utf-8"},
+			},
+			body: inventoryScriptBody,
+		})
+	}
 	s.hostTLS.set("/"+testModuleScript, served{
 		status: http.StatusOK,
 		header: http.Header{

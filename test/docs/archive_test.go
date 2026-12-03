@@ -3,8 +3,10 @@ package docs_test
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -80,6 +82,75 @@ func shipped(name string, files []string) bool {
 		}
 	}
 	return false
+}
+
+// inventoryScripts are the files PRD #828 commits beside the guide's jq programs:
+// the per-source inventory scripts, which a release archive ships under
+// docs/guide/inventory/ and a visitor unpacks and runs.
+var inventoryScripts = []string{
+	"docs/guide/inventory/shift2eu-inventory-aws.sh",
+	"docs/guide/inventory/shift2eu-inventory-gcp.sh",
+	"docs/guide/inventory/shift2eu-inventory-azure.sh",
+}
+
+// archiveModeOverride matches a key of .goreleaser.yaml that would set the mode
+// of an archived file, in any section: no entry of the release may drop the
+// executable bit the scripts carry.
+var archiveModeOverride = regexp.MustCompile(`^\s*-?\s*mode(?:_overrides)?\s*:`)
+
+// TestArchivesShipTheInventoryScripts pins PRD #828 milestone 3's release
+// criterion, at unit level and offline: every archive holds the three inventory
+// scripts under docs/guide/inventory/, with the executable mode they have in git,
+// and .goreleaser.yaml holds no mode override that would drop it. The archive's
+// docs/**/* glob is what ships them, so a change to that list fails here before a
+// release ships a script a visitor cannot run.
+func TestArchivesShipTheInventoryScripts(t *testing.T) {
+	t.Parallel()
+
+	fsys := os.DirFS(repoRoot)
+	archives := archiveFiles(t, fsys)
+
+	for _, script := range inventoryScripts {
+		t.Run(path.Base(script), func(t *testing.T) {
+			t.Parallel()
+
+			// git records the executable bit in the index, which the archive keeps:
+			// a checkout that lost the bit would ship a script a visitor cannot run.
+			output, err := exec.CommandContext(t.Context(), "git", "-C", repoRoot, "ls-files", "-s", "--", script).Output()
+			if err != nil {
+				t.Fatalf("git ls-files -s -- %s: %v: the script is committed with the mode git records", script, err)
+			}
+
+			fields := strings.Fields(strings.TrimSpace(string(output)))
+			if len(fields) < 4 {
+				t.Fatalf("git ls-files -s -- %s names no tracked file (%q), want the script committed with mode 100755", script, strings.TrimSpace(string(output)))
+			}
+
+			if fields[0] != "100755" {
+				t.Errorf("%s is committed with mode %s, want 100755: a visitor downloads the script and runs it, so the release archive has to carry the executable bit (PRD #828 milestone 3)",
+					script, fields[0])
+			}
+
+			for i, files := range archives {
+				if !shipped(script, files) {
+					t.Errorf(".goreleaser.yaml: archive %d does not ship %s; files: %q: the archive ships docs/**/* beside the binary, so the script travels with the CLI (PRD #828 milestone 3)",
+						i+1, script, files)
+				}
+			}
+		})
+	}
+
+	data, err := fs.ReadFile(fsys, ".goreleaser.yaml")
+	if err != nil {
+		t.Fatalf("reading .goreleaser.yaml: %v", err)
+	}
+
+	for i, line := range strings.Split(string(data), "\n") {
+		if archiveModeOverride.MatchString(line) {
+			t.Errorf(".goreleaser.yaml:%d: %q sets a mode for archived files, want none: the archive keeps the mode git records for each file, so the inventory scripts it ships under docs/guide/inventory/ keep the executable bit (PRD #828 milestone 3)",
+				i+1, strings.TrimSpace(line))
+		}
+	}
 }
 
 // TestRootPagesLinksStayInTheArchive fails on a relative link in a root page of
