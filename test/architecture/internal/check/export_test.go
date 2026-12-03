@@ -21,6 +21,22 @@ func RequiredLiteral(pattern string) string {
 	return requiredLiteral(pattern)
 }
 
+// NotPrefix is notPrefix, for the test that holds the pattern it builds to the
+// runes of its text rather than to its bytes: a text with a non-ASCII rune must
+// compile, and the pattern after an anchor must match exactly the strings that
+// do not start with the text (issue #847, item 1).
+func NotPrefix(text string) string {
+	return notPrefix(text)
+}
+
+// ShellOptionOff reports whether the record and verify steps' refusal of a
+// turned-off shell option, shellOptionOff, matches line, for the test that
+// holds it to the commands it names and not to the words of a message a step
+// echoes (issue #847, item 5).
+func ShellOptionOff(line string) bool {
+	return shellOptionOff.re.MatchString(line)
+}
+
 // stringMatcher is the methods guardedRegexp guards, which regexp.Regexp has
 // too.
 type stringMatcher interface {

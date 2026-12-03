@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -4621,6 +4622,40 @@ func auditRequireRefusal(t *testing.T, messages, wantAny []string, what string) 
 func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what string) {
 	t.Helper()
 
+	fresh := auditFreshNewMessages(t, accepted, got, wantAny, what)
+	joined := strings.Join(fresh, "\n")
+
+	for _, want := range wantAny {
+		if strings.Contains(joined, want) {
+			return
+		}
+	}
+
+	t.Errorf("AuditWorkflow() = %q, want a message naming one of %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", fresh, wantAny, what)
+}
+
+// auditRequireNewRefusalOf fails unless got draws a message accepted does not that holds every string of
+// want: the case's rule and the step and line it names, so a case cannot pass for another rule's refusal
+// of the same line (issue #847, item 2).
+func auditRequireNewRefusalOf(t *testing.T, accepted, got, want []string, what string) {
+	t.Helper()
+
+	fresh := auditFreshNewMessages(t, accepted, got, want, what)
+	joined := strings.Join(fresh, "\n")
+
+	for _, w := range want {
+		if !strings.Contains(joined, w) {
+			t.Errorf("AuditWorkflow() = %q, want a message holding %q: %s is no shape the audit's workflow takes (ADR 0040, issue #847)", fresh, w, what)
+		}
+	}
+}
+
+// auditFreshNewMessages returns the messages got draws that accepted does not, compared without their line
+// numbers, and fails when got draws none: the comparison auditRequireNewRefusal and
+// auditRequireNewRefusalOf share, with the sentence each of them names the case in.
+func auditFreshNewMessages(t *testing.T, accepted, got, wantAny []string, what string) []string {
+	t.Helper()
+
 	seen := make(map[string]bool, len(accepted))
 
 	for _, m := range accepted {
@@ -4639,15 +4674,7 @@ func auditRequireNewRefusal(t *testing.T, accepted, got, wantAny []string, what 
 		t.Fatalf("AuditWorkflow() draws no message the accepted shape does not, want one naming %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", wantAny, what)
 	}
 
-	joined := strings.Join(fresh, "\n")
-
-	for _, want := range wantAny {
-		if strings.Contains(joined, want) {
-			return
-		}
-	}
-
-	t.Errorf("AuditWorkflow() = %q, want a message naming one of %v: %s is no shape the audit's workflow takes (ADR 0040, issue #836)", fresh, wantAny, what)
+	return fresh
 }
 
 // auditRemoving returns doc without every occurrence of line, failing unless doc holds one: a case that
@@ -5942,4 +5969,267 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 				"are past the job's: the steps stay within the job's timeout, so that a step's own timeout fires "+
 				"before the job's and no later step is skipped")
 	})
+
+	// The publish job is held to the same rule as the checks and model jobs (issue #847, item 6): its steps'
+	// own timeout-minutes, with the 5 minutes of set-up and post steps, stay within the job's, so that a
+	// step's own timeout fires before the job's and no later step is skipped. The case raises one of the
+	// job's steps to 359 minutes, the longest timeout a step may carry, so that its steps are past the job's
+	// own whatever the accepted shape's publish job declares: the shape itself declares 30 minutes for steps
+	// that add up to 80, which the pin of the job's own timeout-minutes raises with the rule.
+	t.Run("a publish job whose steps are past its own timeout is refused", func(t *testing.T) {
+		t.Parallel()
+
+		doc := mutate(t, acceptedWorkflow,
+			"      - name: Publish the report\n        timeout-minutes: 20\n",
+			"      - name: Publish the report\n        timeout-minutes: 359\n")
+
+		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
+			[]string{"jobs: publish: its steps' timeout-minutes add up to"},
+			"the publish job whose steps' own timeout-minutes, with the job's 5 minutes of set-up and post steps, "+
+				"are past the job's: the steps stay within the job's timeout, as the checks and model jobs' do "+
+				"(issue #847, item 6, ADR 0040)")
+	})
+
+	// Both steps' scripts are pinned line by line, as the fetch step's is (issue #847, item 2): a line no rule
+	// of the check reads is refused all the same, so the next escape of a deny list is no escape at all. Each
+	// case is one line added to the step right after set -euo pipefail: the seven escapes the deny lists read
+	// past in issue #836's shape, and a harmless echo, a line no rule has any reason to read. The refusal must
+	// name the step and the line, not a deny list's own words, since the pin, not a list, is what closes an
+	// escape no list names yet.
+	for _, tc := range []struct {
+		name string
+		line string
+		what string
+	}{
+		{
+			name: "an escaped set +e",
+			line: `\set +e`,
+			what: "the step that turns set -e off with a backslash-escaped set, which a deny list reading for the " +
+				"command alone reads as no set at all",
+		},
+		{
+			name: "an evaluated set +e",
+			line: `eval "set +e"`,
+			what: "the step that turns set -e off through eval, which a list of spacing and separators reads as an " +
+				"eval of words it does not follow",
+		},
+		{
+			name: "shopt -o -u pipefail",
+			line: `shopt -o -u pipefail`,
+			what: "the step that turns pipefail off with shopt's -o and -u apart, which a list reading the flags as " +
+				"one word reads as neither",
+		},
+		{
+			name: "an indexed assignment of libnode",
+			line: `libnode[0]=""`,
+			what: "the step that empties libnode through an index, which the assignment rule's libnode= reads as no " +
+				"assignment at all, so the node_modules refusal's last clause reads no result",
+		},
+		{
+			name: "a quoted printf -v of libnode",
+			line: `printf -v "libnode" '%s' x`,
+			what: "the step that binds libnode through printf -v with the variable quoted, which a list reading the " +
+				"bare name reads as no binding",
+		},
+		{
+			name: "a getopts that binds libnode",
+			line: `getopts a libnode`,
+			what: "the step that binds libnode through getopts, which no deny list names, so the node_modules " +
+				"refusal's last clause reads the option instead of the search's result",
+		},
+		{
+			name: "a wait -p that binds libnode",
+			line: `wait -p libnode`,
+			what: "the step that binds libnode through wait -p, which no deny list names, so the node_modules " +
+				"refusal's last clause reads a pid instead of the search's result",
+		},
+		{
+			name: "an unlisted echo",
+			line: `echo hi`,
+			what: "the step that adds a line no rule of the check reads and no escape needs, which the pin refuses " +
+				"because the step's script is the shipped one exactly",
+		},
+	} {
+		for _, step := range []struct {
+			name     string
+			block    string
+			stepName string
+		}{
+			{name: "record", block: auditModelRecordBlock, stepName: auditModelRecordStep},
+			{name: "verify", block: auditModelVerifyBlock, stepName: auditModelVerifyStep},
+		} {
+			t.Run("a "+step.name+" step with "+tc.name+" is refused", func(t *testing.T) {
+				t.Parallel()
+
+				block := mutate(t, step.block, "          set -euo pipefail\n",
+					"          set -euo pipefail\n          "+tc.line+"\n")
+				doc := mutate(t, acceptedWorkflow, step.block, block)
+
+				auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{
+					"holds a line its pinned script does not",
+					`step "` + step.stepName + `"`,
+					strconv.Quote(tc.line),
+				}, tc.what)
+			})
+		}
+	}
+
+	// The two branches of the steps' deny lists no case named (issue #847, item 3): a libnode bound by
+	// something other than an assignment, which is libNodeBound, and a shell option turned off by shopt's -u
+	// with no other flag, which is shellOptionOff's second alternative. These rows are the coverage the item
+	// asks for rather than a change of behaviour: both rules read their lines already, so each step is
+	// refused with the rule's own words before the pins land and after.
+	for _, tc := range []struct {
+		name string
+		line string
+		want string
+		what string
+	}{
+		{
+			name: "a read that binds libnode",
+			line: `read libnode`,
+			want: "a libnode bound by",
+			what: "the step that binds libnode through read, which the node_modules refusal's last clause then " +
+				"reads in place of the search's result",
+		},
+		{
+			name: "a declare that binds libnode",
+			line: `declare libnode=x`,
+			want: "a libnode bound by",
+			what: "the step that binds libnode through declare, which the node_modules refusal's last clause then " +
+				"reads in place of the search's result",
+		},
+		{
+			name: "a printf -v that binds libnode",
+			line: `printf -v libnode x`,
+			want: "a libnode bound by",
+			what: "the step that binds libnode through printf -v, which the node_modules refusal's last clause then " +
+				"reads in place of the search's result",
+		},
+		{
+			name: "a default assignment of libnode",
+			line: `x="${libnode:=x}"`,
+			want: "a libnode bound by",
+			what: "the step that binds libnode through ${libnode:=...}, which the node_modules refusal's last " +
+				"clause then reads in place of the search's result",
+		},
+		{
+			name: "shopt -u -o pipefail",
+			line: `shopt -u -o pipefail`,
+			want: "a shell option turned off after set -euo pipefail",
+			what: "the step that turns pipefail off with shopt -u and -o, which the verify step's one pipe and " +
+				"the record step's ERR trap depend on",
+		},
+		{
+			name: "shopt -qu",
+			line: `shopt -qu pipefail`,
+			want: "a shell option turned off after set -euo pipefail",
+			what: "the step that turns pipefail off with shopt's -q and -u together, which the verify step's one " +
+				"pipe and the record step's ERR trap depend on",
+		},
+	} {
+		for _, step := range []struct {
+			name  string
+			block string
+		}{
+			{name: "record", block: auditModelRecordBlock},
+			{name: "verify", block: auditModelVerifyBlock},
+		} {
+			t.Run("a "+step.name+" step with "+tc.name+" is refused", func(t *testing.T) {
+				t.Parallel()
+
+				block := mutate(t, step.block, "          set -euo pipefail\n",
+					"          set -euo pipefail\n          "+tc.line+"\n")
+				doc := mutate(t, acceptedWorkflow, step.block, block)
+
+				auditRequireNewRefusal(t, accepted, check.AuditWorkflow([]byte(doc)), []string{tc.want}, tc.what)
+			})
+		}
+	}
+}
+
+// TestNotPrefixTakesRunes pins issue #847's item 1: notPrefix builds its pattern from the text's runes, so a
+// text that holds a non-ASCII rune compiles - the byte-wise form cut such a rune in half, leaving an invalid
+// UTF-8 byte in the pattern, which regexp refuses - and the pattern, put after an anchor, matches every
+// string that does not start with the text and none that does.
+func TestNotPrefixTakesRunes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		text string
+		// notStarting are the strings the anchored pattern must match, none of them starting with the text.
+		notStarting []string
+	}{
+		{
+			name:        "an ASCII text",
+			text:        "libnode=",
+			notStarting: []string{"", "x", "libnode", "libnod=", "prefix libnode=", "Libnode="},
+		},
+		{
+			name:        "a text with a non-ASCII rune in it",
+			text:        `libnode="é"`,
+			notStarting: []string{"", "x", `libnode="`, `libnode="è"`, `libnode="e"`, "libnode="},
+		},
+		{
+			name:        "a text whose last rune is non-ASCII",
+			text:        "stacké",
+			notStarting: []string{"", "stacke", "stacK", "é", "stackè", "stack"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			pattern := "^" + check.NotPrefix(tc.text)
+
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				t.Fatalf("regexp.Compile(%q) = %v, want a pattern: notPrefix(%q) builds its pattern rune by rune, so a text with a non-ASCII rune compiles, where the byte-wise pattern held half a rune, an invalid UTF-8 byte regexp refuses (issue #847, item 1)", pattern, err, tc.text)
+			}
+
+			for _, s := range tc.notStarting {
+				if !re.MatchString(s) {
+					t.Errorf("the pattern after ^ for %q does not match %q, want a match: the pattern matches every string that does not start with the text (issue #847, item 1)", tc.text, s)
+				}
+			}
+
+			for _, s := range []string{tc.text, tc.text + "x", tc.text + " more"} {
+				if re.MatchString(s) {
+					t.Errorf("the pattern after ^ for %q matches %q, want no match: the pattern matches no string that starts with the text, the text itself and the text followed by anything included (issue #847, item 1)", tc.text, s)
+				}
+			}
+		})
+	}
+}
+
+// TestShellOptionOffNamesTheCommands pins issue #847's item 5: the refusal of a turned-off shell option
+// matches the command a step runs, never the words of a message it echoes, so a line that says what the
+// step must not do is no line that turns set -e or pipefail off.
+func TestShellOptionOffNamesTheCommands(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{name: "set +e", line: `set +e`, want: true},
+		{name: "set +e after another command", line: `x; set +e`, want: true},
+		{name: "set +e inside a then branch", line: `if true; then set +e; fi`, want: true},
+		{name: "shopt -u -o pipefail", line: `shopt -u -o pipefail`, want: true},
+		{name: "shopt -o -u pipefail", line: `shopt -o -u pipefail`, want: true},
+		{name: "set +e in an echoed message", line: `echo "do not use set +e here" >&2`, want: false},
+		{name: "set +e quoted in an echoed message", line: `echo "set +e"`, want: false},
+		{name: "set +o pipefail in an echoed message", line: `echo "never run set +o pipefail" >&2`, want: false},
+		{name: "set +e in a printf argument", line: `printf '%s\n' 'set +e'`, want: false},
+		{name: "set +e in a printf format", line: `printf 'never run set +e\n'`, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := check.ShellOptionOff(tc.line); got != tc.want {
+				t.Errorf("ShellOptionOff(%q) = %t, want %t: the refusal names a shell option a command of the step turns off, never the words of a message the step echoes (issue #847, item 5)", tc.line, got, tc.want)
+			}
+		})
+	}
 }
