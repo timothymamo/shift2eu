@@ -823,6 +823,15 @@ func TestResourceDetailBlockLongerThanAPageSplits(t *testing.T) {
 // because the page before it was full, or because Resource details draws its
 // heading on a page of its own, is not such a step. The test fails when no step
 // of the sweep reached the case this test is about.
+//
+// That bound is conservative: it is sufficient for a move but not necessary for
+// one. The writer also keeps the 8 pt of space before a level-3 heading and the
+// 3 pt a body line's baseline stands above the room under it, so measured from
+// the page before's last baseline it moves the heading when less than about
+// 63 pt is left, and the guard misses those moves. Of the sweep's 41 steps it
+// counts 1 today; the 7 steps that leave 56 pt of room are moves it does not
+// count. It is kept because it never counts a step the writer left in place, so
+// it gives no false positive, at the price of the moves it does not see.
 func TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand(t *testing.T) {
 	t.Parallel()
 
@@ -898,6 +907,16 @@ func TestResourceDetailBlockHeadingMovedToTheNextPageDrawsOneBand(t *testing.T) 
 // The heading's band is the one it heads its page with, measured on that page; the
 // block's first chunk is the room the writer keeps under a heading for the block
 // that follows it.
+//
+// That bound is conservative, not the room the writer needs: every move it counts
+// is a real one, so it is sufficient, but a move can happen with more room than it
+// allows for, so it is not necessary. The writer also keeps the 8 pt of space
+// before a level-3 heading and the 3 pt a body line's baseline stands above the
+// room under it, so measured from the page before's last baseline it moves the
+// heading when less than about 63 pt is left. The sweep's moves that leave more
+// room than the bound but less than that are therefore not counted by the guard,
+// which counts 1 of its 41 steps today while others move the heading too: the 7
+// steps that leave 56 pt of room.
 //
 // details are Resource details' lines and block is the last of its blocks, so the
 // heading's index in details is what the blocks before it leave.
