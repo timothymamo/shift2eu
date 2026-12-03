@@ -115,7 +115,7 @@ private_dir() {
   fi
   case $dir_mode in
     l*)
-      usage_error "$2 is a symbolic link: another local user could swap it in after the check and mkdir -p would follow it; pass the directory it points to"
+      usage_error "$2 is a symbolic link: another local user could swap it in after the check, and the run would follow it; move it away, or pass the directory it points to as --out"
       ;;
   esac
   case $3$dir_mode in
