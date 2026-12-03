@@ -504,11 +504,12 @@ func (s *groupSet) addBlocker(b assessment.Blocker) {
 // two reasons share a key exactly when they draw the same heading, whatever
 // order they are added in: the same sentence split into other parts (an
 // offering named "a does not offer b", or an unknown code spelling a known
-// reason's sentence) is a group of its own. The length prefix keeps the key
-// injective whatever bytes a part's text holds, a NUL included: the parts after
-// the sentence parse one way only, since a kind holds no NUL and the length
-// says where the text ends. The sentence comes first, so groups sort by their
-// sentence as they read.
+// reason's sentence) is a group of its own. The sentence carries no delimiter
+// or length, so only the parts after it are sure to parse one way, whatever a
+// part's text holds: a kind holds no NUL and the length prefix says where the
+// text ends. The key as a whole relies on the sentence being the concatenation
+// of the parts' texts, which hold no NUL in practice. The sentence comes first,
+// so groups sort by their sentence as they read.
 func reasonKey(r mapping.Reason) string {
 	var b strings.Builder
 
