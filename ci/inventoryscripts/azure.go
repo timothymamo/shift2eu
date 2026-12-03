@@ -108,17 +108,33 @@ subscription_name() {
   esac
 }
 
+# has_control reports whether its argument holds a control character: say
+# prints the subscription, so a line break or a terminal escape in it would
+# forge a line of the script's own output.
+has_control() {
+  case $1 in
+    *[[:cntrl:]]*) return 0 ;;
+  esac
+  return 1
+}
+
 `
 
 const azureStepsComment = `# The collect steps: the commands of the guide's "Collect from Azure" section,
 # in its order, one function each, run with subscription and out set, each by
-# run_step. A step's commands are chained with &&, so it reads as what it does:
-# a later command runs only after the earlier ones succeeded.
+# run_step. A step's statements are not chained with &&: run_step's ERR trap
+# ends the step at its first failed statement, so a later statement runs only
+# after the earlier ones succeeded. A loop runs in a subshell whose status is
+# ignored, so a failed call in it marks the step, and the loop and the step go
+# on.
 `
 
 const azureOptionCases = `    --subscription)
       if [ "$#" -lt 2 ]; then
         usage_error "--subscription needs a value"
+      fi
+      if has_control "$2"; then
+        usage_error "--subscription holds a control character: pass the subscription ID alone"
       fi
       if ! subscription_name "$2"; then
         usage_error "--subscription $2 is no subscription"
@@ -158,6 +174,10 @@ if [ -z "$subscription" ]; then
   say "checking the sign-in and reading the subscription your CLI is set to with az account show"
   if ! subscription=$(az account show --query id --output tsv); then
     say "az account show failed: the CLI is not signed in; sign in as you normally do; the permissions are at $guide#azure-permissions"
+    exit 4
+  fi
+  if has_control "$subscription"; then
+    say "az account show named a subscription holding a control character: pass --subscription <id>"
     exit 4
   fi
   if ! subscription_name "$subscription"; then

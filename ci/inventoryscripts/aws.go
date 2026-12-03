@@ -114,8 +114,11 @@ region_name() {
 
 const awsStepsComment = `# The collect steps: the commands of the guide's "Collect from AWS" section,
 # in its order, one function each, run once per region with AWS_REGION and out
-# set, each by run_step. A step's commands are chained with &&, so it reads as
-# what it does: a later command runs only after the earlier ones succeeded.
+# set, each by run_step. A step's statements are not chained with &&: run_step's
+# ERR trap ends the step at its first failed statement, so a later statement
+# runs only after the earlier ones succeeded. A loop runs in a subshell whose
+# status is ignored, so a failed call in it marks the step, and the loop and the
+# step go on.
 `
 
 const awsOptionCases = `    --region)

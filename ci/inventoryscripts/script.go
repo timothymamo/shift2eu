@@ -134,6 +134,11 @@ func collectCommands(heading, cli string, commands []string) ([]step, []definiti
 				inventoryguide.File, heading, command)
 		}
 
+		if err := checkScans(statements); err != nil {
+			return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q %w\n%s",
+				inventoryguide.File, heading, err, command)
+		}
+
 		defines, err := definesFunctions(statements)
 		if err != nil {
 			return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q %w\n%s",
@@ -205,6 +210,10 @@ func collectCommands(heading, cli string, commands []string) ([]step, []definiti
 	}
 
 	if err := checkLoopSubshells(steps); err != nil {
+		return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q %w", inventoryguide.File, heading, err)
+	}
+
+	if err := checkNestedLoops(steps, definitions); err != nil {
 		return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q %w", inventoryguide.File, heading, err)
 	}
 
@@ -424,68 +433,95 @@ const loopSubshellComment = "# In a subshell of its own, so a failed call in the
 // substitution a variable is assigned.
 const inAssignment = "in_assignment; "
 
-// markAssignedSubstitutions opens every command substitution that a line
-// assigns to a variable as its whole value, name=$( or name="$( at the start of
-// a word, with in_assignment, the template's, so run_step's ERR trap ignores a
-// failure inside it and sees only the assignment's own status: bash 3.2 runs
-// the trap inside the substitution even where the guide handles the
-// assignment, bash 5 does not (issue #848).
-func markAssignedSubstitutions(line string) string {
-	var b strings.Builder
-
-	// rest follows an = after the line's first part: the text there starts
-	// no word.
-	rest, afterEquals := line, false
-	for {
-		at := strings.Index(rest, "=")
-		if at < 0 {
-			b.WriteString(rest)
-
-			return b.String()
-		}
-
-		value := rest[at+1:]
-		opener := ""
-
-		// $(( opens an arithmetic expansion, no command substitution.
-		switch {
-		case strings.HasPrefix(value, "$(("), strings.HasPrefix(value, `"$((`):
-		case strings.HasPrefix(value, "$("):
-			opener = "$("
-		case strings.HasPrefix(value, `"$(`):
-			opener = `"$(`
-		}
-
-		if opener == "" || !namesAtWordStart(rest[:at], !afterEquals) {
-			b.WriteString(rest[:at+1])
-			rest, afterEquals = value, true
-
-			continue
-		}
-
-		b.WriteString(rest[:at+1] + opener + inAssignment)
-		rest, afterEquals = value[len(opener):], false
+// markAssignedSubstitutions returns a statement's lines with every command
+// substitution an assignment in command position assigns as its whole value,
+// name=$( or name="$( as a command's first word (a statement's, or after if,
+// !, then, do, ;, |, && or a line break inside a compound command), opened with
+// in_assignment, the template's, so run_step's ERR trap ignores a failure
+// inside it and sees only the assignment's own status: bash 3.2 runs the trap
+// inside the substitution even where the guide handles the assignment, bash 5
+// does not (issue #848). It reads the statement's quotes as the splitter does,
+// so a substitution an argument holds (echo a=$(...), which the trap marks at
+// the step's level) and text inside single quotes, the CLI's own, are left as
+// the guide writes them. collectCommands has refused what scanStatement cannot
+// read, so a statement it cannot read is returned as it is.
+func markAssignedSubstitutions(lines []string) []string {
+	found, err := scanStatement(lines)
+	if err != nil {
+		return lines
 	}
+
+	marked := slices.Clone(lines)
+
+	for i, offsets := range found.marks {
+		line := marked[i]
+
+		// From the last offset back, so the earlier ones still hold.
+		for j := len(offsets) - 1; j >= 0; j-- {
+			line = line[:offsets[j]] + inAssignment + line[offsets[j]:]
+		}
+
+		marked[i] = line
+	}
+
+	return marked
 }
 
-// namesAtWordStart reports whether text ends with a variable's name that starts
-// a word: the text before it ends with white space or one of ;&|(!, or is empty
-// where text's start is a word's.
-func namesAtWordStart(text string, startsWord bool) bool {
-	start := len(text)
-	for start > 0 && isNameByte(text[start-1]) {
-		start--
+// checkScans refuses a command's statements that scanStatement finds a shape
+// in the generator does not run: a command substitution assigned through a
+// declaration builtin, whose own status hides the substitution's.
+func checkScans(statements []statement) error {
+	for _, st := range statements {
+		found, err := scanStatement(st.lines)
+		if err != nil {
+			return err
+		}
+
+		if found.declared != "" {
+			return fmt.Errorf("that assigns a command substitution through %[1]s: %[1]s's own status is not the substitution's, so a failure inside it would go unmarked; write name=$(...) as an assignment of its own", found.declared)
+		}
 	}
 
-	if !isName(text[start:]) {
-		return false
+	return nil
+}
+
+// nestedLoopReason is why the generator refuses a loop that runs at the step's
+// own level, after where it stands.
+const nestedLoopReason = "so run_step's ERR trap ends the step at its first failing iteration instead of marking it and going on; give the loop a statement of its own, or a pipeline's"
+
+// checkNestedLoops refuses a step's loop, or one in the guide's helper
+// functions, that is neither its statement's first word nor a pipeline element
+// nor inside a subshell, such as one inside an if, a { } group, a case or a
+// function: it runs at the step's own level, where the first failed call ends
+// the step, so the rule that every loop goes on would not hold for it.
+func checkNestedLoops(steps []step, definitions []definition) error {
+	for _, s := range steps {
+		for _, st := range s.body {
+			found, err := scanStatement(st.lines)
+			if err != nil {
+				return err
+			}
+
+			if found.nestedLoop != "" {
+				return fmt.Errorf("the step %q holds a loop %s: it runs at the step's own level, %s", s.name, found.nestedLoop, nestedLoopReason)
+			}
+		}
 	}
 
-	if start == 0 {
-		return startsWord
+	for _, d := range definitions {
+		for _, st := range d.body {
+			found, err := scanStatement(st.lines)
+			if err != nil {
+				return err
+			}
+
+			if found.nestedLoop != "" {
+				return fmt.Errorf("that defines a function holding a loop %s: it runs at the level of the step that calls the function, %s", found.nestedLoop, nestedLoopReason)
+			}
+		}
 	}
 
-	return strings.ContainsRune(" \t;&|(!", rune(text[start-1]))
+	return nil
 }
 
 // isName reports whether text is a shell variable's name.
@@ -565,14 +601,15 @@ func checkLoopSubshells(steps []step) error {
 
 // writeStepFunctions writes each step's function: its comment, the guide's own
 // or the name it is reported by, then its statements, verbatim, one after the
-// other: run_step's ERR trap ends the step at its own level, so a statement
-// runs only when the ones before it succeeded. They are not chained with &&,
-// since bash runs no ERR trap for a command inside an element of a && chain
-// but its last, so a failure in a loop there went unmarked (issue #848). Two
-// changes only: a loop that stands as a statement runs in a subshell of its
-// own, so a failed call in it marks the step and the loop goes on, as a
-// pipeline's loop does, and every command substitution a statement assigns to a
-// variable opens with in_assignment.
+// other: run_step's ERR trap ends the step at its first failed statement, so a
+// statement runs only when the ones before it succeeded. They are not chained
+// with &&, since bash runs no ERR trap for a command inside an element of a &&
+// chain but its last, so a failure in a loop there went unmarked (issue #848).
+// Two changes only: a loop that stands as a statement runs in a subshell of its
+// own whose status is ignored (`( ... ) || :`), so a failed call in it marks
+// the step and the loop and the step go on, as a pipeline's loop does, and
+// every command substitution an assignment in command position assigns opens
+// with in_assignment.
 func writeStepFunctions(b *bytes.Buffer, steps []step) {
 	for _, s := range steps {
 		b.WriteString("\n")
@@ -600,12 +637,18 @@ func writeStepFunctions(b *bytes.Buffer, steps []step) {
 				b.WriteString(loopSubshellComment + "\n(\n")
 			}
 
-			for _, line := range st.lines {
-				b.WriteString(markAssignedSubstitutions(line) + "\n")
+			for _, line := range markAssignedSubstitutions(st.lines) {
+				b.WriteString(line + "\n")
 			}
 
+			// The : ends the subshell with status 0: under bash 5 a loop whose
+			// last call failed would otherwise fail the subshell at the step's
+			// level, and the trap would end the step before its later
+			// statements. Not `( ... ) || :`: bash runs no ERR trap inside a
+			// command on the left of ||, a subshell's included, so no failed
+			// call in the loop would be marked.
 			if st.isLoop() {
-				b.WriteString(")\n")
+				b.WriteString(":\n)\n")
 			}
 		}
 

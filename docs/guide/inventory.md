@@ -1490,6 +1490,11 @@ az servicebus namespace list --subscription "$subscription" \
 az storage account list --subscription "$subscription" \
   --query "[?kind=='StorageV2' || kind=='Storage'].id" --output tsv |
   while read -r id; do
+    case "$id" in
+      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      /subscriptions/*) ;;
+      *) echo "skipped $id: no resource ID" >&2; continue ;;
+    esac
     az rest --method get \
       --url "https://management.azure.com${id}/queueServices/default/queues?api-version=2023-05-01" \
       --query "value[].{id: id, name: name, type: type}" --output json
@@ -1507,6 +1512,11 @@ az storage account list --subscription "$subscription" \
 az storage account list --subscription "$subscription" \
   --query "[?kind=='FileStorage'].id" --output tsv |
   while read -r id; do
+    case "$id" in
+      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      /subscriptions/*) ;;
+      *) echo "skipped $id: no resource ID" >&2; continue ;;
+    esac
     az rest --method get \
       --url "https://management.azure.com${id}/fileServices/default/shares?api-version=2023-05-01&\$expand=snapshots" \
       --query "value[].{id: id, name: name, type: type, properties: {enabledProtocols: properties.enabledProtocols, shareQuota: properties.shareQuota, snapshotTime: properties.snapshotTime}}" \
@@ -1516,6 +1526,11 @@ az storage account list --subscription "$subscription" \
 # The databases of every Azure Managed Redis (Redis Enterprise) cluster: clustering and persistence.
 jq -r '.data[] | select(.type == "microsoft.cache/redisenterprise") | .id' "$out"/graph-*.json |
   while read -r id; do
+    case "$id" in
+      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      /subscriptions/*) ;;
+      *) echo "skipped $id: no resource ID" >&2; continue ;;
+    esac
     az rest --method get --url "https://management.azure.com${id}/databases?api-version=2026-09-01" \
       --query "value[].{id: id, name: name, type: type, properties: {clusteringPolicy: properties.clusteringPolicy, persistence: properties.persistence}}" \
       --output json
@@ -1566,7 +1581,9 @@ Resource Graph holds most settings; Service Bus queues, topics and topic subscri
 queues, a storage account's blob versioning, file shares, the databases of an Azure Managed Redis
 cluster and the VM sizes are not in it, hence the loops. Storage queues, file shares and Redis
 Enterprise databases are listed through the Resource Manager API (`az rest --method get`, a read), not
-the data plane, so `Reader` is enough and no account key is needed. A Basic tier Service Bus
+the data plane, so `Reader` is enough and no account key is needed. Their loops put each resource ID
+into the call's URL only when it is one, starting with `/subscriptions/` and holding no `?`, `#`, `@`
+or white space: any other ID is skipped with a `skipped ...: no resource ID` line on stderr. A Basic tier Service Bus
 namespace has no topics, and its `topic list` fails: that error is expected. An account with more
 queues or shares, or a Redis Enterprise cluster with more databases, than one response returns adds a
 `nextLink` to the response; run that call without `--query` and fetch the `nextLink` URL with

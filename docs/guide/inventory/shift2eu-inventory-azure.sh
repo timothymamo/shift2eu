@@ -84,6 +84,16 @@ subscription_name() {
   esac
 }
 
+# has_control reports whether its argument holds a control character: say
+# prints the subscription, so a line break or a terminal escape in it would
+# forge a line of the script's own output.
+has_control() {
+  case $1 in
+    *[[:cntrl:]]*) return 0 ;;
+  esac
+  return 1
+}
+
 # resolves_to_root reports whether the directory path $1 resolves to the root
 # directory, the way mkdir -p and the kernel resolve it, and creates nothing: a
 # relative path starts at the working directory's physical path, a component
@@ -166,7 +176,11 @@ in_assignment() {
 # its later commands never run, and one that fails deeper, in a loop the guide
 # writes, is marked and the loop goes on, as the guide says its loops do. Every
 # loop runs deeper: a pipeline's loop in the pipeline's subshell, and a loop
-# that stands as a statement of its own in a subshell the generator adds. The
+# that stands as a statement of its own in a subshell the generator adds, whose
+# status is ignored; the generator refuses a loop anywhere else. The step runs
+# with noclobber (set -C), so no > of the guide's opens a file that is already
+# there: a file or a link another user planted in <out> fails the step instead
+# of being written through. The
 # step fails when it ends with a failure or a mark; it warns when it succeeds
 # but writes to stderr, which the guide's commands do when what they collected
 # may be incomplete. Its stderr is shown once it ends. Only its stderr is
@@ -177,7 +191,7 @@ run_step() {
   set +e
   {
     step_err=$( (
-      set -E -o pipefail
+      set -C -E -o pipefail
       step_level=$BASH_SUBSHELL
       assignment_level=
       trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
@@ -208,8 +222,11 @@ run_step() {
 
 # The collect steps: the commands of the guide's "Collect from Azure" section,
 # in its order, one function each, run with subscription and out set, each by
-# run_step. A step's commands are chained with &&, so it reads as what it does:
-# a later command runs only after the earlier ones succeeded.
+# run_step. A step's statements are not chained with &&: run_step's ERR trap
+# ends the step at its first failed statement, so a later statement runs only
+# after the earlier ones succeeded. A loop runs in a subshell whose status is
+# ignored, so a failed call in it marks the step, and the loop and the step go
+# on.
 
 # Keep only the properties azure.jq reads, and only for the types it reads them from.
 # An HDInsight cluster has a branch of its own: its roles array is expanded and
@@ -310,6 +327,7 @@ while :; do
   [ -n "$token" ] || break
   page=$((page + 1))
 done
+:
 )
 }
 
@@ -337,6 +355,11 @@ step_3() {
 az storage account list --subscription "$subscription" \
   --query "[?kind=='StorageV2' || kind=='Storage'].id" --output tsv |
   while read -r id; do
+    case "$id" in
+      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      /subscriptions/*) ;;
+      *) echo "skipped $id: no resource ID" >&2; continue ;;
+    esac
     az rest --method get \
       --url "https://management.azure.com${id}/queueServices/default/queues?api-version=2023-05-01" \
       --query "value[].{id: id, name: name, type: type}" --output json
@@ -359,6 +382,11 @@ step_5() {
 az storage account list --subscription "$subscription" \
   --query "[?kind=='FileStorage'].id" --output tsv |
   while read -r id; do
+    case "$id" in
+      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      /subscriptions/*) ;;
+      *) echo "skipped $id: no resource ID" >&2; continue ;;
+    esac
     az rest --method get \
       --url "https://management.azure.com${id}/fileServices/default/shares?api-version=2023-05-01&\$expand=snapshots" \
       --query "value[].{id: id, name: name, type: type, properties: {enabledProtocols: properties.enabledProtocols, shareQuota: properties.shareQuota, snapshotTime: properties.snapshotTime}}" \
@@ -370,6 +398,11 @@ az storage account list --subscription "$subscription" \
 step_6() {
 jq -r '.data[] | select(.type == "microsoft.cache/redisenterprise") | .id' "$out"/graph-*.json |
   while read -r id; do
+    case "$id" in
+      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      /subscriptions/*) ;;
+      *) echo "skipped $id: no resource ID" >&2; continue ;;
+    esac
     az rest --method get --url "https://management.azure.com${id}/databases?api-version=2026-09-01" \
       --query "value[].{id: id, name: name, type: type, properties: {clusteringPolicy: properties.clusteringPolicy, persistence: properties.persistence}}" \
       --output json
@@ -413,6 +446,9 @@ while [ "$#" -gt 0 ]; do
     --subscription)
       if [ "$#" -lt 2 ]; then
         usage_error "--subscription needs a value"
+      fi
+      if has_control "$2"; then
+        usage_error "--subscription holds a control character: pass the subscription ID alone"
       fi
       if ! subscription_name "$2"; then
         usage_error "--subscription $2 is no subscription"
@@ -474,6 +510,17 @@ if [ -e "$raw" ]; then
   if [ ! -d "$raw" ]; then
     usage_error "$raw exists and is no directory: move it away or pass another --out"
   fi
+  # A directory another local user owns or can write to could get a file or a
+  # link planted where this run writes, so it is refused.
+  if [ ! -O "$raw" ]; then
+    usage_error "$raw is not yours: another local user could plant a file this run writes into, so move it away or pass another --out"
+  fi
+  raw_mode=$(ls -ld -- "$raw")
+  case $raw_mode in
+    ?????w* | ????????w*)
+      usage_error "$raw is group- or other-writable: another local user could plant a file this run writes into, so move it away or pass another --out"
+      ;;
+  esac
   if ! dir_is_empty "$raw"; then
     usage_error "$raw is not empty: two runs never merge their output, so move it away or pass another --out"
   fi
@@ -562,6 +609,10 @@ if [ -z "$subscription" ]; then
   say "checking the sign-in and reading the subscription your CLI is set to with az account show"
   if ! subscription=$(az account show --query id --output tsv); then
     say "az account show failed: the CLI is not signed in; sign in as you normally do; the permissions are at $guide#azure-permissions"
+    exit 4
+  fi
+  if has_control "$subscription"; then
+    say "az account show named a subscription holding a control character: pass --subscription <id>"
     exit 4
   fi
   if ! subscription_name "$subscription"; then

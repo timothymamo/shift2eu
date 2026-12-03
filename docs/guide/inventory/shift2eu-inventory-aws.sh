@@ -162,7 +162,11 @@ in_assignment() {
 # its later commands never run, and one that fails deeper, in a loop the guide
 # writes, is marked and the loop goes on, as the guide says its loops do. Every
 # loop runs deeper: a pipeline's loop in the pipeline's subshell, and a loop
-# that stands as a statement of its own in a subshell the generator adds. The
+# that stands as a statement of its own in a subshell the generator adds, whose
+# status is ignored; the generator refuses a loop anywhere else. The step runs
+# with noclobber (set -C), so no > of the guide's opens a file that is already
+# there: a file or a link another user planted in <out> fails the step instead
+# of being written through. The
 # step fails when it ends with a failure or a mark; it warns when it succeeds
 # but writes to stderr, which the guide's commands do when what they collected
 # may be incomplete. Its stderr is shown once it ends. Only its stderr is
@@ -173,7 +177,7 @@ run_step() {
   set +e
   {
     step_err=$( (
-      set -E -o pipefail
+      set -C -E -o pipefail
       step_level=$BASH_SUBSHELL
       assignment_level=
       trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
@@ -204,8 +208,11 @@ run_step() {
 
 # The collect steps: the commands of the guide's "Collect from AWS" section,
 # in its order, one function each, run once per region with AWS_REGION and out
-# set, each by run_step. A step's commands are chained with &&, so it reads as
-# what it does: a later command runs only after the earlier ones succeeded.
+# set, each by run_step. A step's statements are not chained with &&: run_step's
+# ERR trap ends the step at its first failed statement, so a later statement
+# runs only after the earlier ones succeeded. A loop runs in a subshell whose
+# status is ignored, so a failed call in it marks the step, and the loop and the
+# step go on.
 
 # Writes ec2-instances.json.
 # shellcheck disable=SC2016 # a JMESPath literal in a single-quoted --query, for the CLI, not the shell
@@ -263,6 +270,7 @@ while :; do
     break
   fi
 done
+:
 )
 jq -r '.collectionSummaries[]?.id' "$f" |
   xargs -r -n 100 aws opensearchserverless batch-get-collection --output json --query '{collectionDetails:
@@ -571,6 +579,17 @@ if [ -e "$raw" ]; then
   if [ ! -d "$raw" ]; then
     usage_error "$raw exists and is no directory: move it away or pass another --out"
   fi
+  # A directory another local user owns or can write to could get a file or a
+  # link planted where this run writes, so it is refused.
+  if [ ! -O "$raw" ]; then
+    usage_error "$raw is not yours: another local user could plant a file this run writes into, so move it away or pass another --out"
+  fi
+  raw_mode=$(ls -ld -- "$raw")
+  case $raw_mode in
+    ?????w* | ????????w*)
+      usage_error "$raw is group- or other-writable: another local user could plant a file this run writes into, so move it away or pass another --out"
+      ;;
+  esac
   if ! dir_is_empty "$raw"; then
     usage_error "$raw is not empty: two runs never merge their output, so move it away or pass another --out"
   fi
