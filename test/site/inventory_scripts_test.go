@@ -35,6 +35,10 @@ const (
 	// milestone 2 commits.
 	gcpInventoryScript = guideProgramsDirectory + "shift2eu-inventory-gcp.sh"
 
+	// azureInventoryScript is the Azure script, relative to the module root: the
+	// one milestone 2 commits.
+	azureInventoryScript = guideProgramsDirectory + "shift2eu-inventory-azure.sh"
+
 	// jqProgramDelimiter is the quoted heredoc's delimiter, decision 2's
 	// embedding: the generator refuses a program that holds its line.
 	jqProgramDelimiter = "SHIFT2EU_JQ_PROGRAM"
@@ -69,6 +73,7 @@ func (s inventoryScript) program() string {
 var inventoryScripts = []inventoryScript{
 	{path: awsInventoryScript, source: "aws"},
 	{path: gcpInventoryScript, source: "gcp"},
+	{path: azureInventoryScript, source: "azure"},
 }
 
 // TestInventoryScriptsAreCurrent runs the generator on a copy of the guide and
@@ -116,6 +121,215 @@ func TestInventoryScriptsAreCurrent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestInventoryGuideAzureCallsNameTheSubscription pins PRD #828 decision 10 for
+// the guide's *Collect from Azure* section: every az call there that takes a
+// subscription passes --subscription "$subscription", so the script's run and a
+// reader's run both read one subscription, never the CLI's current one mixed
+// with the option's. Before milestone 2 the guide passed the flag to the
+// Resource Graph query alone. The calls that take no subscription are exempt,
+// each listed with its reason, and an exemption that names the subscription
+// another way has to keep doing so, so the list is no hole. The section is read
+// as a reader copies it: a command wrapped over several lines with a trailing \
+// or a pipe is one call.
+func TestInventoryGuideAzureCallsNameTheSubscription(t *testing.T) {
+	t.Parallel()
+
+	// exempt are the az command paths of the section that take no --subscription
+	// flag, each with its reason and, where the call names the subscription
+	// another way, the text it has to keep carrying.
+	exempt := []azExemption{
+		{path: "account show", reason: "the sign-in read of the CLI's account, which takes no subscription flag"},
+		{path: "extension show", reason: "the script's own local check that the resource-graph extension is installed, which takes no subscription flag and which the guide's section does not run", scriptOnly: true},
+		{path: "graph query", reason: "the Resource Graph query scopes itself with --subscriptions", carries: `--subscriptions "$subscription"`},
+		{path: "rest", reason: "az rest names the subscription in the resource ID of its URL, and takes no --subscription", carries: "https://management.azure.com${id}"},
+	}
+
+	const (
+		separate = `--subscription "$subscription"`
+		attached = `--subscription="$subscription"`
+	)
+
+	var (
+		need  int
+		seen  = make(map[string]bool, len(exempt))
+		lines = azureCollectCalls(t)
+	)
+
+	for _, line := range lines {
+		for _, call := range azInvocations(line) {
+			seen[call.path] = true
+
+			if rule, ok := exemptAzCall(exempt, call.path); ok {
+				if rule.carries != "" && !strings.Contains(line, rule.carries) {
+					t.Errorf("the guide's `az %s` no longer holds %q, want it: %s (PRD #828 decision 10)", call.path, rule.carries, rule.reason)
+				}
+
+				continue
+			}
+
+			need++
+
+			if !strings.Contains(line, separate) && !strings.Contains(line, attached) {
+				t.Errorf("%s's `az %s` does not pass --subscription \"$subscription\", want every call of the section that takes one to, so a reader and the script read the subscription they chose, never the CLI's current one (PRD #828 decision 10)\ncommand = %q",
+					inventoryGuidePath, call.path, strings.Join(strings.Fields(line), " "))
+			}
+		}
+	}
+
+	// The floors keep the check from passing over a scan that read nothing: the
+	// section holds 11 calls that need the flag today, and every exempt path is in
+	// it, so an exemption that outlived its call fails too.
+	if need < 10 {
+		t.Errorf("%s's *Collect from Azure* section holds %d az calls that take a subscription, want at least 10: the field scan reads every command of the section's bash block, and a splitter that finds nothing would pass every check over an empty list",
+			inventoryGuidePath, need)
+	}
+
+	for _, rule := range exempt {
+		if !seen[rule.path] && !rule.scriptOnly {
+			t.Errorf("%s's *Collect from Azure* section holds no `az %s`, want the exempt call there: the exemption (%s) has no call it exempts (PRD #828 decision 10)",
+				inventoryGuidePath, rule.path, rule.reason)
+		}
+	}
+}
+
+// azureCollectCalls returns the logical lines of the bash blocks under the
+// guide's *Collect from Azure* heading, each command's wrapped lines joined: a
+// line that ends with \, a pipe, && or || goes on with the next one.
+func azureCollectCalls(t *testing.T) []string {
+	t.Helper()
+
+	heading := "### Collect from Azure"
+
+	guide := strings.Split(string(readRepositoryFile(t, inventoryGuidePath)), "\n")
+
+	start := slices.IndexFunc(guide, func(line string) bool { return strings.TrimSpace(line) == heading })
+	if start < 0 {
+		t.Fatalf("%s holds no line %q, want the section the Azure script is generated from (PRD #828 decision 10)", inventoryGuidePath, heading)
+	}
+
+	var block []string
+
+	fenced := false
+
+	for _, line := range guide[start+1:] {
+		trimmed := strings.TrimSpace(line)
+
+		switch {
+		case !fenced && strings.HasPrefix(trimmed, "#"):
+			// The next heading ends the section.
+			if len(block) == 0 {
+				t.Fatalf("%s holds no bash block under %q, want the commands the Azure script runs", inventoryGuidePath, heading)
+			}
+
+			return joinWrapped(block)
+		case strings.HasPrefix(trimmed, "```"):
+			fenced = !fenced
+		case fenced:
+			block = append(block, line)
+		}
+	}
+
+	if len(block) == 0 {
+		t.Fatalf("%s holds no bash block under %q, want the commands the Azure script runs", inventoryGuidePath, heading)
+	}
+
+	return joinWrapped(block)
+}
+
+// joinWrapped joins the lines of a block into logical lines: a line that ends
+// with \, a pipe, && or || goes on with the next one.
+func joinWrapped(lines []string) []string {
+	var (
+		joined  []string
+		current []string
+	)
+
+	for _, line := range lines {
+		current = append(current, line)
+
+		trimmed := strings.TrimRight(line, " \t")
+
+		if strings.HasSuffix(trimmed, "\\") || strings.HasSuffix(trimmed, "|") ||
+			strings.HasSuffix(trimmed, "&&") || strings.HasSuffix(trimmed, "||") {
+			continue
+		}
+
+		joined = append(joined, strings.Join(current, "\n"))
+		current = nil
+	}
+
+	if len(current) > 0 {
+		joined = append(joined, strings.Join(current, "\n"))
+	}
+
+	return joined
+}
+
+// azInvocation is one az command of the guide, named by its command path: the
+// words before its first flag.
+type azInvocation struct {
+	path string
+}
+
+// azInvocationPattern finds an az command where a shell starts one: at the
+// start of a line, after white space, or inside a substitution, a pipe, a group
+// or a separator.
+var azInvocationPattern = regexp.MustCompile(`(?:^|[\s$(|;&])az[ \t]+`)
+
+// azInvocations returns the az commands of one logical line.
+func azInvocations(line string) []azInvocation {
+	var calls []azInvocation
+
+	for _, at := range azInvocationPattern.FindAllStringIndex(line, -1) {
+		var path []string
+
+		for _, word := range strings.Fields(line[at[1]:]) {
+			if strings.HasPrefix(word, "-") {
+				break
+			}
+
+			// The command may sit inside a substitution or a quote, whose closing
+			// punctuation a path never holds.
+			path = append(path, strings.TrimRight(word, `")}'`))
+		}
+
+		if len(path) == 0 {
+			continue
+		}
+
+		calls = append(calls, azInvocation{path: strings.Join(path, " ")})
+	}
+
+	return calls
+}
+
+// azExemption is one az command path the guide's Azure subscription rule does
+// not hold, with the reason and, when the call names the subscription another
+// way, the text its line has to keep carrying.
+type azExemption struct {
+	path   string
+	reason string
+	// carries, when set, is a substring the exempt call's line has to hold, so
+	// the exemption cannot hide a call that stopped naming a subscription at all.
+	carries string
+	// scriptOnly marks a call the guide's section does not run: the script adds it
+	// as one of its own reads, and the exemption is listed here so the rule reads
+	// whole.
+	scriptOnly bool
+}
+
+// exemptAzCall returns the exemption that holds for an az command path, and
+// whether one does.
+func exemptAzCall(exempt []azExemption, path string) (azExemption, bool) {
+	for _, rule := range exempt {
+		if rule.path == path {
+			return rule, true
+		}
+	}
+
+	return azExemption{}, false
 }
 
 // TestInventoryScriptGeneratorRefusesGuideChanges pins the generator's refusals
@@ -208,6 +422,42 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 			}
 		},
 		names: []string{"gcp.jq"},
+	}, {
+		name: "the Collect from Azure setup command gained a variable",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"subscription=\"$(az account show --query id --output tsv)\"\nout=inventories/azure",
+				"subscription=\"$(az account show --query id --output tsv)\"\nout=inventories/azure\nexport AZURE_CONFIG_DIR=/tmp/shop")
+		},
+		names: []string{"Collect from Azure"},
+	}, {
+		name: "the Build the Azure inventory command changed its output",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"jq -n -f docs/guide/inventory/azure.jq inventories/azure/*.json > inventories/azure.inventory.json",
+				"jq -n -f docs/guide/inventory/azure.jq inventories/azure/*.json > inventories/inventory.json")
+		},
+		names: []string{"Build the Azure inventory"},
+	}, {
+		name: "azure.jq holds the heredoc's delimiter",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			program := filepath.Join(root, filepath.FromSlash(guideProgramsDirectory), "azure.jq")
+			data, err := os.ReadFile(program)
+			if err != nil {
+				t.Fatalf("read the copied azure.jq: %v", err)
+			}
+
+			if err := os.WriteFile(program, append(data, []byte("\n"+jqProgramDelimiter+"\n")...), 0o600); err != nil { //nolint:gosec // a copy under the test's own temporary root, not user input
+				t.Fatalf("write the copied azure.jq: %v", err)
+			}
+		},
+		names: []string{"azure.jq"},
 	}}
 
 	for _, tc := range tests {

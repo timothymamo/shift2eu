@@ -231,7 +231,7 @@ func TestShellQuote(t *testing.T) {
 // guide's first collect command as the setup command it replaces — so a new
 // variable there cannot reach the script unset — and a Build command of the
 // shape it runs with the embedded program. The table must name every source the
-// milestones ship: milestone 2 adds GCP beside AWS.
+// milestones ship: milestone 2 adds GCP and Azure beside AWS.
 func TestGeneratorsFollowTheGuide(t *testing.T) {
 	t.Parallel()
 
@@ -251,7 +251,7 @@ func TestGeneratorsFollowTheGuide(t *testing.T) {
 
 	slices.Sort(keys)
 
-	for _, want := range []string{"aws", "gcp"} {
+	for _, want := range []string{"aws", "gcp", "azure"} {
 		if !slices.Contains(keys, want) {
 			t.Errorf("generators() writes a script for %v, want every source the milestones ship, %s too: PRD #828 writes one script per source (`make inventory-scripts`)", keys, want)
 		}

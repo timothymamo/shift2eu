@@ -14,7 +14,7 @@ import (
 // a fake answered: whether a run made one, how a failure names them, and the
 // read-only allow list. Each source's run record holds its own call type —
 // awsCall, gcpCall — which implements cliCall (inventory_scripts_test.go), so
-// one check serves the AWS rows and the GCP rows alike.
+// one check serves the AWS rows, the GCP rows and the Azure rows alike.
 //
 // The checks are generic and this file imports no os/exec for that reason:
 // test/lint's TestE2ETestsSetExecEnv refuses a generic function in a file that

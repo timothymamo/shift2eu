@@ -60,11 +60,11 @@ import (
 // bounded waits below.
 //
 // The harness this file defines is source-neutral where it can be, and the GCP
-// rows of PRD #828 milestone 2 use it too (inventory_scripts_gcp_test.go): the
-// run options and outcome, the checked exit statuses, the planted files and
-// links, the modes, the clean-up, the canary scan and the call checks in
-// inventory_scripts_calls_test.go. A new source's test adds its fake, its table
-// and its rows, not a second harness.
+// and Azure rows of PRD #828 milestone 2 use it too (inventory_scripts_gcp_test.go,
+// inventory_scripts_azure_test.go): the run options and outcome, the checked
+// exit statuses, the planted files and links, the modes, the clean-up, the
+// canary scan and the call checks in inventory_scripts_calls_test.go. A new
+// source's test adds its fake, its table and its rows, not a second harness.
 
 const (
 	// awsInventoryScriptPath is the script under test, relative to this package.
@@ -301,6 +301,8 @@ type scriptRunOptions struct {
 	noAWS bool
 	// noGCloud leaves the fake gcloud off the run's PATH.
 	noGCloud bool
+	// noAZ leaves the fake az off the run's PATH.
+	noAZ bool
 	// overrideStdout, with overrideKey, is the call whose answer the fake prints
 	// instead of its fixture.
 	overrideKey    string
@@ -324,7 +326,8 @@ type scriptRunOptions struct {
 // it collects: its streams, its exit status and the directory it ran in. The
 // run records of every source embed it, so the checks that read nothing but
 // those serve each source's rows alike (PRD #828 milestone 2 adds the GCP rows
-// in inventory_scripts_gcp_test.go).
+// in inventory_scripts_gcp_test.go and the Azure rows in
+// inventory_scripts_azure_test.go).
 type scriptRunOutcome struct {
 	stdout, stderr string
 	exit           int
@@ -1662,7 +1665,8 @@ func buildGuideInventory(t *testing.T, jq, outDir string) []byte {
 // wantNoStagedInventory holds a directory under --out, --out itself included,
 // to holding no file a run stages the inventory in: the temporary file mktemp
 // makes beside the inventory (`.aws.inventory.json.XXXXXX` for the AWS script,
-// `.gcp.inventory.json.XXXXXX` for the GCP one) and any `*.part` name, anywhere
+// `.gcp.inventory.json.XXXXXX` for the GCP one, `.azure.inventory.json.XXXXXX`
+// for the Azure one) and any `*.part` name, anywhere
 // below it, since a rename onto a path that is a directory moves the staged
 // file inside that directory. The run renames the staged file into place, or
 // removes it when the write fails, so a staged file is left only by a run that

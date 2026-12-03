@@ -79,6 +79,10 @@ var CLIs = []CLI{{
 	// show`).
 	ReadCommands: []string{
 		"account show",
+		// The inventory script's own tool check: the resource-graph extension is a
+		// local read of the extension the CLI has installed (PRD #828, The script's
+		// own reads).
+		"extension show",
 		"graph query",
 		"network dns dnssec-config show",
 		"rest",

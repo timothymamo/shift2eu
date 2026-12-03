@@ -1,0 +1,23 @@
+account show	inventory-scripts/azure/fixtures/account-show.tsv
+extension show	inventory-scripts/azure/fixtures/extension-show.json
+graph query|page-1	inventory-guide/azure/graph-1.json
+graph query|page-2	inventory-guide/azure/graph-2.json
+network dns dnssec-config show|blog.example.com	!inventory-scripts/azure/fixtures/dns-dnssec-not-found.txt
+network dns dnssec-config show|legacy.example.com	inventory-scripts/azure/fixtures/dns-dnssec-legacy.json
+network dns dnssec-config show|shop.example.com	inventory-scripts/azure/fixtures/dns-dnssec-shop.json
+rest|amr-shop-scratch/databases	inventory-scripts/azure/fixtures/empty-list.json
+rest|amr-shop-session/databases	inventory-guide/azure/redis-databases.json
+rest|default/queues	inventory-guide/azure/storage-queues.json
+rest|default/shares	inventory-guide/azure/file-shares.json
+rest|redis-shop-enterprise-nozone/databases	inventory-scripts/azure/fixtures/empty-list.json
+rest|redis-shop-enterprise/databases	inventory-scripts/azure/fixtures/empty-list.json
+servicebus namespace list	inventory-scripts/azure/fixtures/servicebus-namespaces.tsv
+servicebus queue list|sb-shop	inventory-scripts/azure/fixtures/servicebus-queues.json
+servicebus topic list|sb-shop|[].{id: id, name: name, type: type}	inventory-scripts/azure/fixtures/servicebus-topics.json
+servicebus topic list|sb-shop|[].name	inventory-scripts/azure/fixtures/servicebus-topic-names.tsv
+servicebus topic subscription list|sb-shop|sb-shop-order-events	inventory-scripts/azure/fixtures/servicebus-subscriptions.json
+storage account blob-service-properties show|stshopassets	inventory-guide/azure/blob-services.json
+storage account list|[?kind=='FileStorage'].id	inventory-scripts/azure/fixtures/storage-account-files.tsv
+storage account list|[?kind=='StorageV2' || kind=='Storage'].id	inventory-scripts/azure/fixtures/storage-account-ids.tsv
+storage account list|[].[name, resourceGroup]	inventory-scripts/azure/fixtures/storage-account-pairs.tsv
+vm list-sizes|westeurope	inventory-guide/azure/vm-sizes.json
