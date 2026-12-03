@@ -749,7 +749,7 @@ var (
 	// -type l alternative, so a linked directory is found where a path test
 	// would follow it) and a bin/node that is no regular file (issue #847,
 	// item 4 and its review findings).
-	linkedNodeSearch = `linkednode="$(find /home/runner -maxdepth 6 -path '*/externals*' \( -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`
+	linkedNodeSearch = `linkednode="$(find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`
 	linkedNodeMsg    = "::error title=Audit model::a node on the runner or a directory on its path is a link or no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
 	// The record step's searches end the step, when they cannot read a
 	// directory, with the step's own line, never set -e's bare exit: an ERR
@@ -787,15 +787,18 @@ var (
 	// trap runs under set -e alone (issue #836). Only a command is read: set
 	// or shopt, a backslash before it or not, at a line's start, after a
 	// separator, a (, a {, a !, a backtick or a case arm's ), at the start of
-	// a trap's quoted string, or after any run of the words a shell reads a
-	// command after - then, do, else, if, elif, while, until, time and its
-	// -p, command, builtin, eval, exec and env - never the words of a message
-	// an echo or a printf quotes; shopt's -u is read in any of its flag words,
-	// so -o -u, -ou, -uo and -qu are all the same refusal (issue #847, item 5
-	// and its review findings). The pins of both steps' scripts are the first
-	// layer, this the second.
-	shellOptionOff = command(`(?m)(?:^|[;&|({!)`+"`"+`]|trap[ \t]+['"])[ \t]*`+
-		`(?:(?:then|do|else|!|if|elif|while|until|time(?:[ \t]+-p)?|command|builtin|eval|exec|env)[ \t]+)*\\?`+
+	// a trap's quoted string (after its -- or not), or after any run of the
+	// words a shell reads a command after - then, do, else, if, elif, while,
+	// until, time and its -p or --, command and its -p, builtin, eval (and
+	// the quote of the string it runs), exec, env and a variable assignment -
+	// never the words of a message an echo or a printf quotes while the quoted
+	// text holds no separator, parenthesis, backtick or trap and a quote; shopt's
+	// -u is read in any of its flag words, so -o -u, -ou, -uo and -qu are all
+	// the same refusal (issue #847, item 5 and its review findings). The pins
+	// of both steps' scripts are the first layer, this the second: sh -c,
+	// sudo, nohup, xargs and an escaped or quoted command word are the pin's.
+	shellOptionOff = command(`(?m)(?:^|[;&|({!)`+"`"+`]|trap[ \t]+(?:--[ \t]+)?['"])[ \t]*`+
+		`(?:(?:then|do|else|!|if|elif|while|until|time(?:[ \t]+(?:-p|--))*|command(?:[ \t]+-p)?|builtin|eval|exec|env|[A-Za-z_][A-Za-z0-9_]*=[^ \t\n;&|'"]*)[ \t]+|eval[ \t]+['"])*\\?`+
 		`(?:set[ \t]+(?:[^\n;&|#]*[ \t])?\+[A-Za-z]|shopt[ \t]+(?:-[A-Za-z]+[ \t]+)*-[A-Za-z]*u)`,
 		`set + (or shopt -u), a shell option turned off after set -euo pipefail: the verify step's one pipe and the record step's ERR trap depend on pipefail and set -e (issue #836)`)
 	// Nothing reassigns libnode after the search: the node_modules refusal's

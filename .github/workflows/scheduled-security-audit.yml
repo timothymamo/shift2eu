@@ -1575,9 +1575,11 @@ jobs:
       # itself, node*, bin, bin/node, lib, lib/node) or a bin/node that is no regular file is refused,
       # here and again in the verify step: node derives $PREFIX from its real path, so such a link could
       # put $PREFIX/lib/node outside the path the searches read, and a linked directory hides the node
-      # from them (issue #847, item 4 and its review findings). The timeout of 5
-      # minutes covers the four searches on a cold first run and keeps a stalled one from eating the
-      # session's budget.
+      # from them (issue #847, item 4 and its review findings). Only those components are refused as
+      # links: the runner release ships bin/npm, bin/npx and bin/corepack as links into lib/node_modules,
+      # which move no $PREFIX, so they are deliberately left alone. The timeout of 5 minutes covers the
+      # five searches (three of them walks of /home/runner to depth 6, the others of the action's small
+      # tree) on a cold first run and keeps a stalled one from eating the session's budget.
       - name: Record the upload action's digests
         timeout-minutes: 5
         run: |
@@ -1604,7 +1606,7 @@ jobs:
           libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)"
           trap - ERR
           trap unreadable ERR
-          linkednode="$(find /home/runner -maxdepth 6 -path '*/externals*' \( -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"
+          linkednode="$(find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"
           trap - ERR
           if [ -n "${linkednode}" ]; then
             echo "::error title=Audit model::a node on the runner or a directory on its path is a link or no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
@@ -1700,8 +1702,10 @@ jobs:
       # $RUNNER_TEMP, which the model session could have written; under pipefail a tree it cannot read
       # fails the pipeline and so reaches the same runbook line (issue #836). Node's third global folder
       # is searched as in the record step, its failure handled on its own line, since this step sets no
-      # ERR trap, and so is a link at or under externals/ or a node that is no regular file, which the
-      # session could have left between the two steps (issue #847's review findings).
+      # ERR trap, and so is a link at externals/ or its node's own directories (the shipped bin/npm, npx
+      # and corepack links left alone) or a node that is no regular file, which the session could have
+      # left between the two steps (issue #847's review findings). Its two walks of /home/runner and the
+      # action's small tree fit the same 5 minutes as the record step's.
       - name: Verify the upload action's digests
         timeout-minutes: 5
         env:
@@ -1717,7 +1721,7 @@ jobs:
             exit 1
           fi
           libnode="$(find /home/runner -maxdepth 6 -path '*/externals/node*/lib/node' -print -quit)" || { echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"; exit 1; }
-          linkednode="$(find /home/runner -maxdepth 6 -path '*/externals*' \( -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)" || { echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"; exit 1; }
+          linkednode="$(find /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path '*/externals/node*/bin/node' ! -type f \) \) -print -quit)" || { echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10"; exit 1; }
           if [ -n "${linkednode}" ]; then
             echo "::error title=Audit model::a node on the runner or a directory on its path is a link or no regular file, so node's global folders could lie outside the searched path: see runbook step 10"
             exit 1
