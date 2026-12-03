@@ -5301,12 +5301,22 @@ const (
 	auditModelVerifyStep = "Verify the upload action's digests"
 )
 
-// auditModelRootSearch is the search both steps find the runner root R with, as the shipped workflow
-// writes it: /home/runner to depth 5, the run's checkout and unpacked actions under work/ pruned and the
-// payload pattern anchored at the runner's own bin/Runner.Worker, so that the root is the one directory under /home/runner whose
-// bin/Runner.Worker the search prints, and no decoy under work/ or a -maxdepth 6 search of the whole tree
-// stands in for it (issue #847).
-const auditModelRootSearch = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
+// auditModelRootSearchBody is the search both steps find the runner root R with, as the shipped workflow
+// writes it, up to find's last argument: /home/runner to depth 5, the run's checkout and unpacked actions
+// under work/ pruned and the payload pattern anchored at the runner's own bin/Runner.Worker, so that the
+// root is the one directory under /home/runner whose bin/Runner.Worker the search prints, and no decoy
+// under work/ or a -maxdepth 6 search of the whole tree stands in for it (issue #847).
+const auditModelRootSearchBody = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print`
+
+// auditModelRootSearch is the record step's search, whole: it keeps find's own stderr, since the step's ERR
+// trap, whose ::error line goes to fd 3 outside the digests' group, is what turns a search it cannot read
+// into the step's own line (issue #847).
+const auditModelRootSearch = auditModelRootSearchBody + `)"`
+
+// auditModelVerifyRootSearch is the verify step's search, whole: the step sets no ERR trap, so the search
+// carries its own refusal on its line, and find sends its own stderr to /dev/null inside the $( ), since
+// its "Permission denied" line names a path the model session chose (issue #847).
+const auditModelVerifyRootSearch = auditModelRootSearchBody + ` 2>/dev/null)"`
 
 // auditModelRootUnreadableMsg is the ::error line the verify step ends on when the search cannot read
 // /home/runner: the verify step sets no ERR trap, so the search's failure is handled where it happens
@@ -5321,7 +5331,7 @@ const (
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelRootManyBranch = "          if [ \"${workers}\" != \"${workers%%\"${nl}\"*}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/ }: see runbook step 10\"\n" +
+		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/?}: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelRunnerRootLine = "          runner=\"${workers%/bin/Runner.Worker}\"\n"
@@ -5419,7 +5429,7 @@ const (
 
 // auditModelVerifyRootLine is the verify step's search, whole: the step sets no ERR trap, so the search's
 // failure ends it with its own ::error line and exit 1 (issue #847).
-const auditModelVerifyRootLine = "          " + auditModelRootSearch + " || { echo \"" + auditModelRootUnreadableMsg + "\"; exit 1; }\n"
+const auditModelVerifyRootLine = "          " + auditModelVerifyRootSearch + " || { echo \"" + auditModelRootUnreadableMsg + "\"; exit 1; }\n"
 
 // The verify step's three readings of what the record step installed (issue #847): the root and the node
 // set are read back from /srv/audit/node.paths first, before the step finds a root of its own, the root it
@@ -5437,20 +5447,22 @@ const (
 		"            echo \"::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\\n' \"${recorded}\" | wc -l) - 1)): see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	auditModelVerifyDigestsBranch = "          if ! /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
+	auditModelVerifyDigestsBranch = "          if ! timeout 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256; then\n" +
 		"            echo \"::error title=Audit model::the upload action's code is not the code the job recorded before the model session: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 )
 
 // auditModelTreeLine is the record step's list of the upload action's tree, every entry of it - a file, a
-// directory, a link with the target it points at, or a device node alike - sorted in the byte order
-// LC_ALL=C pins, and auditModelTreeInstall installs that list root-owned with mode 0444 under /srv/audit,
-// where the session cannot rewrite it. A digest covers a file's bytes and nothing else, so a file the
-// session added, a directory it put in place of one, or a link it retargeted under the same name, is a
-// change only the entry list shows (issue #813, item 10, the round's audit L1 and review S3, issue #847).
+// directory, a link with the target it points at, or a device node alike - NUL-terminated and sorted with
+// sort -z in the byte order LC_ALL=C pins, so a path or a link target holding a newline prints one entry
+// and not two entries' lines; auditModelTreeInstall installs that list root-owned with mode 0444 under
+// /srv/audit, where the session cannot rewrite it. A digest covers a file's bytes and nothing else, so a
+// file the session added, a directory it put in place of one, or a link it retargeted under the same name,
+// is a change only the entry list shows (issue #813, item 10, the round's audit L1 and review S3, issues
+// #847 and its audit finding N2).
 const (
-	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\n' | LC_ALL=C sort > \"${RUNNER_TEMP}/actions.list\"\n"
+	auditModelTreeLine    = "          find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' | LC_ALL=C sort -z > \"${RUNNER_TEMP}/actions.list\"\n"
 	auditModelTreeInstall = "          sudo install -o root -g root -m 0444 \"${RUNNER_TEMP}/actions.list\" /srv/audit/actions.list\n"
 )
 
@@ -5458,11 +5470,13 @@ const (
 // root-only PATH's /usr/bin/cmp -s, against the list the record step installed: never the bare word the
 // shell resolves through PATH, and never a file of the verify step's own under $RUNNER_TEMP, which the
 // model session could have written after the record step ran. The list holds each entry's type, its path
-// and, for a link, the target it points at, and it is compared before any digest is read: a FIFO in a
-// file's place would stop sha256sum at its open, so the compare that reads no file's bytes runs first. The
-// tree's path is quoted, as it is in the record step (issue #847). A tree the session changed, added to or
-// retargeted fails the step before the action's code runs (issue #813, item 10, issues #836 and #847).
-const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\n' | LC_ALL=C sort | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
+// and, for a link, the target it points at, in NUL-terminated entries sorted with sort -z, and it is
+// compared before any digest is read: a FIFO in a file's place would stop sha256sum at its open, so the
+// compare that reads no file's bytes runs first. The tree's path is quoted, as it is in the record step,
+// and find's own stderr goes to /dev/null, since its "Permission denied" line names a path the model
+// session chose (issue #847). A tree the session changed, added to or retargeted fails the step before the
+// action's code runs (issue #813, item 10, issues #836 and #847, and issue #847's audit finding N2).
+const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
 	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
 	"          fi\n"
@@ -5530,11 +5544,12 @@ const (
 // its own real path, and none has a third global folder - before it digests the runner's own unpacked copy
 // of the upload action and those nodes by their own paths; installs the manifest and the runner root and
 // node set root-owned with mode 0444 under /srv/audit, which the session cannot write either; records the
-// tree's every entry the same way; and refuses a node_modules directory on the action's path or in the
-// runner's global folders, and a manifest that names neither the action's code nor every node. Its
-// timeout-minutes of 5 covers its searches, and its ERR trap, its own output on fd 3 and its own ::error
-// line keep a tree it cannot read from ending the step with set -e's bare exit (issue #813, item 10,
-// issues #836 and #847).
+// tree's every entry the same way, NUL-terminated and sorted with sort -z; and refuses a node_modules
+// directory on the action's path or in the runner's global folders, and a manifest that names neither the
+// action's code nor every node. Its timeout-minutes of 5 covers its searches, and its ERR trap, its own
+// output on fd 3 and its own ::error line keep a tree it cannot read from ending the step with set -e's bare
+// exit; its several-roots refusal renders the paths it found with their control characters as ?, as every
+// other refusal does (issue #813, item 10, issues #836 and #847).
 const auditModelRecordBlock = "      - name: Record the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
 	"        run: |\n" +
@@ -5577,10 +5592,12 @@ const auditModelRecordTrapLines = "          exec 3>&1\n" +
 // checks again over every R/externals/node*/bin/node, and requires the node set it found to be the recorded
 // list before it names any node, then lists the tree and compares the list with the one the record step
 // installed through the root-only PATH's /usr/bin/cmp -s in one pipe that leaves no file of the step's own
-// under $RUNNER_TEMP, runs the root-only PATH's /usr/bin/sha256sum --check --strict against the manifest,
-// and re-checks the node_modules refusal, each branch naming runbook step 10, so the run fails before the
-// action's code runs at all. No refusal it draws after the model session names a path the session could
-// have chosen: each names a literal, a count, or a path the step has already required to be the one the
+// under $RUNNER_TEMP, runs the root-only PATH's /usr/bin/sha256sum --check --strict against the manifest
+// under timeout 60, and re-checks the node_modules refusal, each branch naming runbook step 10, so the run
+// fails before the action's code runs at all. Both of its finds send their own stderr to /dev/null, and
+// both the list it compares and the list the record step installed hold NUL-terminated entries sorted with
+// sort -z. No refusal it draws after the model session names a path the session could have chosen: each
+// names a literal, a count, or a path the step has already required to be the one the
 // root-owned /srv/audit/node.paths records (issues #836, #847).
 const auditModelVerifyBlock = "      - name: Verify the upload action's digests\n" +
 	"        timeout-minutes: 5\n" +
@@ -5772,7 +5789,7 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 	t.Run("a verify step whose sha256sum is resolved through PATH is refused", func(t *testing.T) {
 		t.Parallel()
 
-		doc := mutate(t, acceptedWorkflow, "if ! /usr/bin/sha256sum --check", "if ! sha256sum --check")
+		doc := mutate(t, acceptedWorkflow, "if ! timeout 60 /usr/bin/sha256sum --check", "if ! timeout 60 sha256sum --check")
 
 		auditRequireRefusal(t, check.AuditWorkflow([]byte(doc)), []string{"/usr/bin/sha256sum"},
 			"the verify step's sha256sum by the bare word the shell resolves through PATH")
