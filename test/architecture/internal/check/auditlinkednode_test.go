@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1165,7 +1166,14 @@ func auditStepCachedRunner(t *testing.T, tree *auditRunnerTree, version string) 
 }
 
 // auditStepShellCopy writes a copy of the shell at path, mode 0755: a Runner.Worker the steps must run
-// under, since a step's shell runs only under an executable (issue #853).
+// under, since a step's shell runs only under an executable (issue #853). The copy is the one file of the
+// tree the cases exec by its own path, so it is written holding syscall.ForkLock for reading, as test/devenv's
+// writeFileMode does (issues #286 and #267) and the parent package's writeExecutable does (issue #267): Go
+// opens the file O_CLOEXEC, but a parallel case that forks in that window gives its child a
+// copy of the write descriptor, and the fork itself takes ForkLock for writing. Linux refuses to exec a file
+// any process holds open for writing, so this case's exec of a Runner.Worker would otherwise fail at random
+// with ETXTBSY ("text file busy"); writing it under a temporary name and renaming it into place would not
+// help, since the child's descriptor is on the same inode.
 func auditStepShellCopy(t *testing.T, path string) {
 	t.Helper()
 
@@ -1176,9 +1184,17 @@ func auditStepShellCopy(t *testing.T, path string) {
 
 	auditStepDir(t, filepath.Dir(path))
 
-	//nolint:gosec // G306: the file is the runner's own executable, which the job's steps run
-	if err := os.WriteFile(path, shell, 0o755); err != nil {
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(path, shell, 0o600) //nolint:gosec // G306: path is under the test's own temporary directory
+	syscall.ForkLock.RUnlock()
+
+	if err != nil {
 		t.Fatalf("os.WriteFile(%q) = %v, want the runner's own Runner.Worker, the copy of the shell the steps run under (issue #853)", path, err)
+	}
+
+	//nolint:gosec // G302: the file is the runner's own Runner.Worker, which the job's steps exec
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatalf("os.Chmod(%q, 0755) = %v, want the runner's own Runner.Worker, the copy of the shell the steps run under (issue #853)", path, err)
 	}
 }
 
