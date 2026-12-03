@@ -730,12 +730,13 @@ func workflowStrictCommandStart(text string, at int, separators string) bool {
 }
 
 // workflowCaseStarts reports whether the case word at `at` of a line's code, inside a $( ... ) inside arithmetic,
-// starts a case statement: at a strict command start (workflowStrictCommandStart), right after the ) at ender,
-// which closed a case pattern (a) or (a)), or after a then, else, do, time, time -p, time --, !, if, elif, while or
-// until that itself starts a command by this same rule, with only whitespace between. A case there opens a
-// statement whose pattern's ) closes nothing of the substitution. After a substitution's ) a case is an argument
-// of the same command and opens none (issue #846). The words overlap with the strict start's on purpose: the two
-// do not call each other, so only this list reads a chain that mixes them, such as "if ! case".
+// starts a case statement: at a strict command start (workflowStrictCommandStart), right after the ) at ender (a
+// pattern's close, as "a)" or "(a)" writes it), or after a then, else, do, time, time -p, time --, time -p --, !,
+// if, elif, while or until that itself starts a command by this same rule, with only whitespace between. A case
+// there opens a statement whose pattern's ) closes nothing of the substitution. After a substitution's ) a case is
+// an argument of the same command and opens none (issue #846). The words overlap with the strict start's on
+// purpose: the strict start's list has no if, elif, while or until, so it reads no chain that mixes them, such as
+// "if ! case", and this list keeps both sets.
 func workflowCaseStarts(code string, at, ender int) bool {
 	if workflowStrictCommandStart(code, at, workflowCodeSeparators) {
 		return true
@@ -747,16 +748,10 @@ func workflowCaseStarts(code string, at, ender int) bool {
 		return true
 	}
 
-	// time's two options, -p and --, stand between it and the case: read the case from the option's place.
-	for _, option := range []string{"-p", "--"} {
-		start := len(before) - len(option)
-		if start < 1 || !strings.HasSuffix(before, option) || !strings.ContainsRune(" \t", rune(before[start-1])) {
-			continue
-		}
-
-		if strings.HasSuffix(strings.TrimRight(before[:start], " \t"), "time") && workflowCaseStarts(code, start, ender) {
-			return true
-		}
+	// time's options stand between it and the case as bash's grammar orders them, time [-p] [--]: a -p, a -- or a
+	// -p then a --. Read the case from the first option's place, where the keyword list below finds the time.
+	if start, ok := workflowTimeOptionsStart(before); ok && workflowCaseStarts(code, start, ender) {
+		return true
 	}
 
 	for _, word := range []string{"then", "else", "do", "time", "!", "if", "elif", "while", "until"} {
@@ -771,6 +766,25 @@ func workflowCaseStarts(code string, at, ender int) bool {
 	}
 
 	return false
+}
+
+// workflowTimeOptionsStart reports the place of the first of time's options that end `before`, a line's code up
+// to a case with the whitespace before the case trimmed, when they are a -p, a -- or a -p then a --, each a word
+// of its own, and a time ends the code before them. A time -p -p or a time -- -p is no such run: bash reads the
+// second option as the command.
+func workflowTimeOptionsStart(before string) (int, bool) {
+	start, rest := -1, before
+
+	for _, option := range []string{"--", "-p"} {
+		at := len(rest) - len(option)
+		if at < 1 || !strings.HasSuffix(rest, option) || !strings.ContainsRune(" \t", rune(rest[at-1])) {
+			continue
+		}
+
+		start, rest = at, strings.TrimRight(rest[:at], " \t")
+	}
+
+	return start, start >= 0 && strings.HasSuffix(rest, "time")
 }
 
 // workflowNester walks one line's code (workflowNesting) and remembers, by the place of each (( it decided,
@@ -826,8 +840,9 @@ func workflowWordAt(code string, at int, word string) bool {
 // arithmetic is a $( ... ) read as a region of its own (issue #835): elsewhere its << opens a heredoc all the
 // same, and workflowShellCode carries it across lines. Inside such a substitution, a case and an esac count only
 // at a strict command start (workflowStrictCommandStart), as the loop words do, so a "grep -c case" opens no case
-// statement; a case also counts after a ! or a time and after an if, elif, while or until that starts a command,
-// and right after a case pattern's ), never after a substitution's (workflowCaseStarts, issue #846).
+// statement; a case also counts after a !, a time, a time -p, a time -- or a time -p -- and after an if, elif,
+// while or until that starts a command, and right after the close of a case pattern, whether written "a)" or
+// "(a)", never after a substitution's ) (workflowCaseStarts, issue #846).
 //
 // A ) that closes no bracket of an arithmetic and no )) means bash reads that (( as nested subshells: the second
 // result is false.
@@ -1729,9 +1744,9 @@ func workflowSitePlace(site workflowCurlSite) string {
 // Among them sit the cases that pin how the scan reads arithmetic (issue #835): a shift, bare or by a number, on
 // the first line of an arithmetic whose )) sits on a later line, which opens no heredoc and ends none at its word;
 // a case pattern inside a $( ... ) inside arithmetic, with and without its parentheses, which closes no bracket of
-// it, also for a case written after an if, elif, while or until, a !, a time, a time -p or a time --, or after a
-// case pattern's ) there, a) or (a),
-// while a case after a substitution's ) is that command's argument and opens none (issue #846); an arithmetic the
+// it, also for a case written after an if, elif, while or until, a !, a time, a time -p, a time -- or a
+// time -p --, or right after the close of a case pattern there, whether written "a)" or "(a)", while a case after
+// a substitution's ) is that command's argument and opens none (issue #846); an arithmetic the
 // script never closes and a carried one a later line ends with a single ), the two shapes the scan reports rather
 // than reads; a heredoc inside a substitution inside arithmetic, whose done is data; a
 // case that is grep's argument there, no case statement; a ${#arr[@]} length, whose # starts no comment, on its
@@ -2463,10 +2478,10 @@ func TestWorkflowCurlChecksBite(t *testing.T) {
 			want:        []string{`step "Download the tool"`, "curls' worst cases add up to 400 s"},
 		},
 		{
-			// The ) of a parenthesised pattern, the (a) of this case, closes no bracket of the substitution, but the
-			// scan counts that ( against the substitution's depth and keeps no pattern's close for it - ender is set
-			// only by a ) that reaches no bracket at depth 0 - and a ) is no command start either: the case written
-			// after it, as the body of that pattern's branch, counts no case (reviewer finding, issue #846). The b)
+			// The ) of a parenthesised pattern, the (a) of this case, closes no bracket of the substitution. A scan
+			// that counts that ( against the substitution's depth keeps no pattern's close for the (a)'s ), and a )
+			// is no command start either, so it counts no case written after it, as the body of that pattern's
+			// branch (reviewer finding, issue #846). The b)
 			// after that case's own pattern then stands for a pattern's close, the esac after it closes the case the
 			// scan did count, the c) after the outer pattern closes the substitution, and the ) after the outer esac
 			// closes no )): the << true reads as a heredoc that swallows the loop opener and its curl, which counts

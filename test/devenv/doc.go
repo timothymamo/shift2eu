@@ -104,10 +104,10 @@
 //     innermost region open there is an arithmetic, with no $( ... ) inside
 //     it, is reported, not carried. A $( ... ) inside arithmetic is read as
 //     one unit, whose case and esac count only at a command start, as a done
-//     does, and a case also after a !, a time, a time -p or a time --, after
-//     an if, elif, while or until, and right after a case pattern's ")",
-//     a) or (a), never after a
-//     substitution's, where it is an argument (issue #846), so its case
+//     does, and a case also after a !, a time, a time -p, a time -- or a
+//     time -p --, after an if, elif, while or until, and right after the
+//     close of a case pattern, whether written "a)" or "(a)", never after a
+//     substitution's ")", where it is an argument (issue #846), so its case
 //     patterns' ")" close nothing of it and "grep -c case" opens no case; a
 //     << in it opens a heredoc. Each (( is decided once per line, so deep
 //     nesting reads in time. A heredoc a script never ends is reported, and so
