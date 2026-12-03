@@ -426,7 +426,10 @@ func (s statement) isLoop() bool {
 }
 
 // loopSubshellComment is the line written above a loop the generator runs in a
-// subshell of its own.
+// subshell of its own. The subshell ends with a `:` line before its ), so its
+// status is 0 and cannot end the step: a loop that ends by its own condition
+// after a failing last call would otherwise leave the subshell non-zero at the
+// step's own level, where bash 5's ERR trap ends the step (S2, ADR 0056).
 const loopSubshellComment = "# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step)."
 
 // inAssignment is what markAssignedSubstitutions writes after the $( of a

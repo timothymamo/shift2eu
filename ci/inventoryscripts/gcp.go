@@ -117,6 +117,9 @@ const gcpOptionCases = `    --project)
       if [ "$#" -lt 2 ]; then
         usage_error "--project needs a value"
       fi
+      if has_control "$2"; then
+        usage_error "--project holds a control character: pass the project ID alone"
+      fi
       if ! project_name "$2"; then
         usage_error "--project $2 is no project ID"
       fi
@@ -145,6 +148,9 @@ if [ -z "$project" ]; then
   project=$(gcloud config get-value project 2> /dev/null) || project=
   if [ -z "$project" ]; then
     usage_error "no project: your CLI is set to none, so pass --project <id>"
+  fi
+  if has_control "$project"; then
+    usage_error "the project gcloud config get-value project named holds a control character: pass --project <id>"
   fi
   if ! project_name "$project"; then
     usage_error "your CLI is set to the project $project, which is no project ID: pass --project <id>"

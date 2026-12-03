@@ -108,16 +108,6 @@ subscription_name() {
   esac
 }
 
-# has_control reports whether its argument holds a control character: say
-# prints the subscription, so a line break or a terminal escape in it would
-# forge a line of the script's own output.
-has_control() {
-  case $1 in
-    *[[:cntrl:]]*) return 0 ;;
-  esac
-  return 1
-}
-
 `
 
 const azureStepsComment = `# The collect steps: the commands of the guide's "Collect from Azure" section,

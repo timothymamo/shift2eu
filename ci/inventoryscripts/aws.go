@@ -128,6 +128,9 @@ const awsOptionCases = `    --region)
       case $2 in
         all) all_regions=1 ;;
         *)
+          if has_control "$2"; then
+            usage_error "--region holds a control character: pass the region's name alone"
+          fi
           if ! region_name "$2"; then
             usage_error "--region $2 is no region name"
           fi
@@ -187,24 +190,37 @@ remove_raw() {
 
 `
 
-const awsCollect = `# The regions: --region, or the region the CLI is configured with.
+const awsCollect = `# The regions: --region, or the region the CLI is configured with. A value
+# holding a control character is refused before any message echoes it, naming
+# where it came from (has_control).
+region_source=
 configured_region() {
-  region=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
-  if [ -z "$region" ]; then
+  if [ -n "${AWS_REGION:-}" ]; then
+    region_source=AWS_REGION
+    region=$AWS_REGION
+  elif [ -n "${AWS_DEFAULT_REGION:-}" ]; then
+    region_source=AWS_DEFAULT_REGION
+    region=$AWS_DEFAULT_REGION
+  else
+    region_source="aws configure get region"
     region=$(aws configure get region 2> /dev/null) || region=
   fi
-  printf '%s' "$region"
 }
 
 if [ "$all_regions" = 1 ]; then
-  home_region=$(configured_region)
+  configured_region
+  home_region=$region
   if ! region_name "$home_region"; then
     home_region=us-east-1
   fi
 elif [ -z "$regions" ]; then
-  home_region=$(configured_region)
+  configured_region
+  home_region=$region
   if [ -z "$home_region" ]; then
     usage_error "no region: pass --region <name>, or set AWS_REGION"
+  fi
+  if has_control "$home_region"; then
+    usage_error "the region from $region_source holds a control character: pass --region <name>"
   fi
   if ! region_name "$home_region"; then
     usage_error "the configured region $home_region is no region name: pass --region <name>"
@@ -225,9 +241,23 @@ fi
 
 if [ "$all_regions" = 1 ]; then
   say "reading the regions enabled in the account with aws ec2 describe-regions"
-  if ! regions=$(aws ec2 describe-regions --output json --query '{Regions: Regions[].{RegionName: RegionName}}' |
-    jq -r '.Regions[].RegionName'); then
+  if ! regions_json=$(aws ec2 describe-regions --output json --query '{Regions: Regions[].{RegionName: RegionName}}'); then
     say "aws ec2 describe-regions failed: the guide's policy grants ec2:DescribeRegions, see $guide#aws-permissions"
+    exit 4
+  fi
+  # A name holding a control character is refused while it is still JSON:
+  # once jq -r prints it, a line break in it reads as two names.
+  if ! regions_control=$(printf '%s\n' "$regions_json" |
+    jq '[.Regions[].RegionName | strings | explode | any(. < 32 or . == 127)] | any'); then
+    say "aws ec2 describe-regions failed: its answer is no list of regions"
+    exit 4
+  fi
+  if [ "$regions_control" = true ]; then
+    say "aws ec2 describe-regions named a region holding a control character"
+    exit 4
+  fi
+  if ! regions=$(printf '%s\n' "$regions_json" | jq -r '.Regions[].RegionName'); then
+    say "aws ec2 describe-regions failed: its answer is no list of regions"
     exit 4
   fi
   if [ -z "$regions" ]; then

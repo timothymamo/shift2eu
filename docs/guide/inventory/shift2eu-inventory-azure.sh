@@ -67,6 +67,18 @@ usage_error() {
   exit 2
 }
 
+# has_control reports whether its argument holds a control character. A value
+# from an option, the environment or a CLI is checked with it before any
+# message echoes it: say prints what it is given, so a line break or a
+# terminal escape in a value would forge a line of the script's own output.
+# The refusal names where the value came from, never the value.
+has_control() {
+  case $1 in
+    *[[:cntrl:]]*) return 0 ;;
+  esac
+  return 1
+}
+
 # dir_is_empty reports whether a directory holds no entry, hidden ones included.
 dir_is_empty() {
   for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
@@ -76,22 +88,42 @@ dir_is_empty() {
   done
 }
 
+# private_dir refuses the pre-existing directory $1, named $2 in the messages,
+# when another local user could write to it: one that is not yours, one whose
+# mode lets the group or others write, unless $3 is 1 and it is sticky (the
+# 10th character of its mode string t or T, as /tmp's), where only an entry's
+# own owner can rename that entry, and one with an ACL, which macOS keeps out
+# of the mode bits and ls -ld marks with a + after them (the 11th character).
+# $4 says what such a user could do, for the messages.
+private_dir() {
+  if [ ! -O "$1" ]; then
+    usage_error "$2 is not yours: $4, so move it away or pass another --out"
+  fi
+  if ! dir_mode=$(ls -ld -- "$1"); then
+    usage_error "cannot read the mode of $2 with ls -ld"
+  fi
+  case $dir_mode in
+    ?????w* | ????????w*)
+      case $3$dir_mode in
+        1?????????[tT]*) ;;
+        1*) usage_error "$2 is group- or other-writable and not sticky: $4, so move it away or pass another --out" ;;
+        *) usage_error "$2 is group- or other-writable: $4, so move it away or pass another --out" ;;
+      esac
+      ;;
+  esac
+  case $dir_mode in
+    ??????????+*)
+      usage_error "$2 has an ACL (the + after its mode in ls -ld), which can let another local user write to it: $4, so move it away or pass another --out"
+      ;;
+  esac
+}
+
 # subscription_name reports whether its argument can name a subscription:
 # never empty, never an option.
 subscription_name() {
   case $1 in
     '' | -*) return 1 ;;
   esac
-}
-
-# has_control reports whether its argument holds a control character: say
-# prints the subscription, so a line break or a terminal escape in it would
-# forge a line of the script's own output.
-has_control() {
-  case $1 in
-    *[[:cntrl:]]*) return 0 ;;
-  esac
-  return 1
 }
 
 # resolves_to_root reports whether the directory path $1 resolves to the root
@@ -178,14 +210,15 @@ in_assignment() {
 # loop runs deeper: a pipeline's loop in the pipeline's subshell, and a loop
 # that stands as a statement of its own in a subshell the generator adds, whose
 # status is ignored; the generator refuses a loop anywhere else. The step runs
-# with noclobber (set -C), so no > of the guide's opens a file that is already
-# there: a file or a link another user planted in <out> fails the step instead
-# of being written through. The
-# step fails when it ends with a failure or a mark; it warns when it succeeds
-# but writes to stderr, which the guide's commands do when what they collected
-# may be incomplete. Its stderr is shown once it ends. Only its stderr is
-# captured: fd 3 is the script's stdout, opened outside the substitution, so
-# what the step prints to its stdout goes there and never counts as a warning.
+# with noclobber (set -C), so no > of the guide's opens a regular file, a link
+# or a directory that is already there: one planted in <out> fails the step
+# instead of being written through (noclobber does not stop a FIFO or a device,
+# which is why <out> and --out must be yours alone). The step fails when it
+# ends with a failure or a mark; it warns when it succeeds but writes to
+# stderr, which the guide's commands do when what they collected may be
+# incomplete. Its stderr is shown once it ends. Only its stderr is captured: fd
+# 3 is the script's stdout, opened outside the substitution, so what the step
+# prints to its stdout goes there and never counts as a warning.
 run_step() {
   say "$2"
   set +e
@@ -356,9 +389,9 @@ az storage account list --subscription "$subscription" \
   --query "[?kind=='StorageV2' || kind=='Storage'].id" --output tsv |
   while read -r id; do
     case "$id" in
-      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      *[?#@%\\[:space:][:cntrl:]]*) echo "skipped an id that is no resource ID" >&2; continue ;;
       /subscriptions/*) ;;
-      *) echo "skipped $id: no resource ID" >&2; continue ;;
+      *) echo "skipped an id that is no resource ID" >&2; continue ;;
     esac
     az rest --method get \
       --url "https://management.azure.com${id}/queueServices/default/queues?api-version=2023-05-01" \
@@ -383,9 +416,9 @@ az storage account list --subscription "$subscription" \
   --query "[?kind=='FileStorage'].id" --output tsv |
   while read -r id; do
     case "$id" in
-      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      *[?#@%\\[:space:][:cntrl:]]*) echo "skipped an id that is no resource ID" >&2; continue ;;
       /subscriptions/*) ;;
-      *) echo "skipped $id: no resource ID" >&2; continue ;;
+      *) echo "skipped an id that is no resource ID" >&2; continue ;;
     esac
     az rest --method get \
       --url "https://management.azure.com${id}/fileServices/default/shares?api-version=2023-05-01&\$expand=snapshots" \
@@ -399,9 +432,9 @@ step_6() {
 jq -r '.data[] | select(.type == "microsoft.cache/redisenterprise") | .id' "$out"/graph-*.json |
   while read -r id; do
     case "$id" in
-      *[?#@[:space:]]*) echo "skipped $id: no resource ID" >&2; continue ;;
+      *[?#@%\\[:space:][:cntrl:]]*) echo "skipped an id that is no resource ID" >&2; continue ;;
       /subscriptions/*) ;;
-      *) echo "skipped $id: no resource ID" >&2; continue ;;
+      *) echo "skipped an id that is no resource ID" >&2; continue ;;
     esac
     az rest --method get --url "https://management.azure.com${id}/databases?api-version=2026-09-01" \
       --query "value[].{id: id, name: name, type: type, properties: {clusteringPolicy: properties.clusteringPolicy, persistence: properties.persistence}}" \
@@ -476,13 +509,23 @@ while [ "$#" -gt 0 ]; do
       exit 0
       ;;
     *)
+      if has_control "$1"; then
+        usage_error "an unknown option holds a control character"
+      fi
       usage_error "unknown option: $1"
       ;;
   esac
 done
 
 # --out: never empty, never /, never an option, never a symbolic link itself,
-# never a path that resolves to the root directory (/./, /x/../..).
+# never a path that resolves to the root directory (/./, /x/../..). Neither
+# --out nor TMPDIR, which messages echo, holds a control character.
+if has_control "$out_dir"; then
+  usage_error "--out holds a control character: pass a plain directory path"
+fi
+if has_control "${TMPDIR:-}"; then
+  usage_error "TMPDIR holds a control character: set it to a plain directory path, or unset it"
+fi
 case $out_dir in
   '') usage_error "--out is empty" ;;
   -*) usage_error "--out $out_dir starts with -" ;;
@@ -499,6 +542,13 @@ fi
 if resolves_to_root "$out_dir"; then
   usage_error "--out $out_dir resolves to the root directory, /, and is refused: pass a directory of its own"
 fi
+# A --out that is there already is yours alone: whoever can write to it could
+# rename the raw output's directory in it away mid-run and put one of their own
+# in its place. A sticky one, such as /tmp, is safe from that: there only an
+# entry's own owner can rename it.
+if [ -d "$out_dir" ]; then
+  private_dir "$out_dir" "--out $out_dir" 1 "another local user could swap the raw output's directory in it for one of their own while this run writes into it"
+fi
 
 raw="$out_dir/azure"
 inventory="$out_dir/azure.inventory.json"
@@ -510,17 +560,9 @@ if [ -e "$raw" ]; then
   if [ ! -d "$raw" ]; then
     usage_error "$raw exists and is no directory: move it away or pass another --out"
   fi
-  # A directory another local user owns or can write to could get a file or a
-  # link planted where this run writes, so it is refused.
-  if [ ! -O "$raw" ]; then
-    usage_error "$raw is not yours: another local user could plant a file this run writes into, so move it away or pass another --out"
-  fi
-  raw_mode=$(ls -ld -- "$raw")
-  case $raw_mode in
-    ?????w* | ????????w*)
-      usage_error "$raw is group- or other-writable: another local user could plant a file this run writes into, so move it away or pass another --out"
-      ;;
-  esac
+  # A directory another local user owns or can write to, sticky or not, could
+  # get a file or a link planted where this run writes, so it is refused.
+  private_dir "$raw" "$raw" 0 "another local user could plant a file this run writes into"
   if ! dir_is_empty "$raw"; then
     usage_error "$raw is not empty: two runs never merge their output, so move it away or pass another --out"
   fi
