@@ -15,8 +15,10 @@
   issues #625 and #627 drop probe 5's two calls the CLI refuses, correct the scrub's premise, replace
   the model job's `actions/checkout` with a `git` fetch by absolute path, add `tools/` to the layout and
   record the residuals that remain (2026-12-01); issue #627 turns setup-go's cache off, and the
-  golangci-lint action's, in every workflow (2026-12-02)
-- Date: 2026-11-21, amended 2026-11-22 to 2026-12-02
+  golangci-lint action's, in every workflow (2026-12-02); issue #847 pins the record and verify steps
+  line by line, refuses a node that is no regular file and holds the publish job to the
+  steps-within-job rule (2026-12-03)
+- Date: 2026-11-21, amended 2026-11-22 to 2026-12-03
 
 ## Context
 
@@ -1590,7 +1592,7 @@ removes sudo, and never under `$RUNNER_TEMP` or the workspace (both under `/home
 | `/srv/audit/bin/audit-exec` | the wrapper, built from `ci/auditexec`, owned by root, mode 0555 | Bash runs it, nothing else |
 | `/srv/audit/tools` | the model job's own programs, `age`, `auditrun` and `auditpublish`, exactly these three, each owned by root with mode 0555, in a root-owned directory of mode 0555 (*added 2026-11-26, issue #614's finding M1; in this table and in `CheckLayout` since 2026-12-01, issue #627*): the job runs each by its path here, before and after the model session; `CheckLayout` refuses the directory with a write bit, a missing or fourth entry, or an entry that is no regular file or has a write bit, and the hardening step's `stat` holds the owners | no rule names it; the launcher itself runs from here |
 | `/srv/audit/actions.sha256` | the sha256 manifest of the upload action's unpacked code and of the runner's node binaries (*added 2026-12-02, issue #813, item 10*), `root:root 0444`: written by the record step before the session, read by the verify step directly before the upload | no rule names it and no tool reaches it; the session cannot rewrite it |
-| `/srv/audit/actions.list` | the sorted list of the upload action's tree, every entry with its type (*added 2026-12-02, issue #813, item 10*), `root:root 0444`: written by the record step before the session, compared by the verify step | as `actions.sha256` |
+| `/srv/audit/actions.list` | the sorted list of the upload action's tree, every entry with its type (*added 2026-12-02, issue #813, item 10*); since issue #847, every entry's type, path and, for a link, its target, NUL-terminated and sorted with `LC_ALL=C sort -z`, and written only for a tree that holds no link, `root:root 0444`: written by the record step before the session, compared by the verify step | as `actions.sha256` |
 
 The working directory is `/srv/audit/cwd-preflight` for the preflight's session and
 `/srv/audit/cwd-audit` for the audit's (`/srv/audit/work` until issue #615, then a shared
@@ -2879,7 +2881,7 @@ holds only while no file command from the model step survives: that is the launc
 - every sandboxed Bash command runs under bubblewrap with `--die-with-parent`, so when the CLI's process
   ends, bwrap's own tree is killed (`PR_SET_PDEATHSIG`); a process of the CLI's built-in read-only class,
   which runs without the wrapper, would have to detach itself, which has not been shown possible;
-- the job's end: the model job's `timeout-minutes` (120; 198 since issue #836) and the hosted runner's end of the job, when, to
+- the job's end: the model job's `timeout-minutes` (120; 198 since issue #836, 205 since issue #847) and the hosted runner's end of the job, when, to
   our understanding of actions/runner, it ends the processes that carry the job's `RUNNER_TRACKING_ID`
   and the ephemeral VM is discarded. Not checked on a real runner, and a process can clear that variable,
   so the VM's discard is the bound relied on.
@@ -2947,7 +2949,77 @@ two model-free steps check the code it runs:
   ERR` / `trap - ERR` pair, and the refusal's last clause is `[ -n "${libnode}" ]`. Not a glob in a
   `[ -e ... ]` clause: once the runner image holds two nodes the glob expands to two words, `[` fails
   with status 2, the `if` reads that as false and neither `set -e` nor the ERR trap catches it there,
-  so the refusal would pass; `find` covers any number of nodes and both layouts.
+  so the refusal would pass; `find` covers any number of nodes and both layouts. *Amended 2026-12-03
+  (issue #847, item 4 and its review findings):* the step also refuses a symlink at any `externals`
+  directory under `/home/runner` or on its node's path - the directory itself, `node*`, `bin`,
+  `bin/node`, `lib` or `lib/node` - and a `bin/node` that is no regular file (`linkednode="$(find
+  /home/runner -maxdepth 6 \( \( -path '*/externals' -o \( -path '*/externals/node*' ! -path
+  '*/externals/node*/*' \) -o -path '*/externals/node*/bin' -o -path '*/externals/node*/bin/node' -o
+  -path '*/externals/node*/lib' -o -path '*/externals/node*/lib/node' \) -type l -o \( -path
+  '*/externals/node*/bin/node' ! -type f \) \) -print -quit)"`, one line in the step, in its own `trap
+  unreadable ERR` / `trap - ERR` pair, then `the runner's externals directory, a node directory or its
+  bin, lib or lib/node is a link, or its node is no regular file, so node's global folders could lie
+  outside the searched path: see runbook step 10`). Node derives `$PREFIX` from its own real path, so a
+  symlinked `bin/node` would move `$PREFIX/lib/node` to wherever the link points, out of the path the
+  third-folder search reads, and the manifest's `-type f` search would skip the link without a word; a
+  symlinked `externals`, `node*` or `bin` directory hides the node from that search altogether, since
+  `find` without `-L` does not descend into it, and a symlinked `lib` or `lib/node` puts the third
+  folder where no search reads. The `-type l` alternative finds each of them, before the session (this
+  step) and again after it (the verify step, below), so a link the session left between the two is
+  refused before the action's code runs. It aims at those components, not at every link under
+  `externals`; its `-path` tests are not anchored per level, so a few other links match as well (a
+  symlinked `externals/node20/lib/bin` or `externals/node_modules`), which fails closed. The runner
+  release (from the official node tarballs) ships `bin/npm`, `bin/npx` and `bin/corepack` as links
+  into `lib/node_modules`, which move no `$PREFIX`, so they are deliberately not refused: none of the
+  patterns matches them, and `-maxdepth 6` keeps the release's deeper `lib/node_modules/**/bin` links
+  out of reach of the loose `bin` test. A search that refused every link refused every scheduled run
+  (the audit's H1, the review's B1). `test/architecture` runs the pinned search with `/usr/bin/find`
+  over a tree of both layouts, the shipped links included, and over each link case. **Residual:** a
+  symlinked ancestor above `externals` (such as `cached` in the `cached/externals/` layout, or the
+  runner's install directory) is not refused: `find` does not descend
+  into it, so the node below it is neither digested nor searched. Before the session the manifest's
+  refusal of a manifest without a node fails the step all the same; after it, a session that swapped
+  such an ancestor for a link to a copy of the tree, the node's bytes kept and a `lib/node` added, would
+  pass the verify step's searches, which do not descend into the link. That takes an escape from the
+  sandbox's write rules, the case this whole check is the second layer against. The step's
+  `timeout-minutes` is 5, not 3: it runs five searches, three of them walks of `/home/runner` to
+  depth 6 (the node's digest, the third folder and the links) and two of the action's small tree,
+  which on a cold first run need more than three minutes' room; a depth-6 walk of the runner's home
+  re-reads a tree the first walk left in the page cache, so the two later walks add little, and five
+  minutes still keep a stalled one from spending the session's budget (the model job's limit rises
+  with it, Time budget below). The two `-print -quit` searches stay apart, since the third folder's
+  result feeds the `node_modules` refusal, while the links' result feeds a refusal of its own.
+  *Amended 2026-12-03 (issue #847):* the tree's list is `find ... -printf '%y %p %l\0' | LC_ALL=C sort
+  -z`: every entry's type, path and, for a link, its target, NUL-terminated and sorted in byte order
+  (the `node.paths` item below says why). A blank still separates an entry's path from its link target,
+  so two links whose names and targets hold blanks can print the same entry; the step therefore refuses
+  every link in the action's tree (`links="$(find ... -type l -print)"`, inside the listing's `trap
+  unreadable ERR` / `trap - ERR` pair, then `the upload action's tree check found a link at <paths>: see
+  runbook step 10`, control characters as `?`), before it installs the list. The pinned
+  `actions/upload-artifact` ships no link (none of its 76 tree entries has mode 120000), so the refusal
+  costs nothing today; a later version that ships one fails every run until a maintainer has reviewed
+  it, which is the intent. The verify step needs no refusal of its own: a link the session adds prints
+  an `l` entry the recorded list does not hold.
+- *Amended 2026-12-03 (issue #847, items 1 to 3 and 5):* `check.AuditWorkflow` pins the record and the
+  verify step's scripts **line by line** (`recordScript`, `verifyScript`): a line no deny list names yet,
+  such as `\set +e`, `eval "set +e"`, `shopt -o -u pipefail`, `libnode[0]=""`, a quoted `printf -v`,
+  `getopts` or `wait -p`, is refused as a line the pinned script does not hold. The deny lists stay as
+  the second layer, which names the rule a line breaks; `shellOptionOff` reads a `set +`/`shopt -u`
+  only in command position, so the same words in an echoed message are no refusal while the quoted
+  text holds no shell separator, parenthesis, backtick, or the word `trap` and a quote (`'` or `"`)
+  (such a message is refused, which fails closed), and the refusal of a rebound `libnode` builds its
+  pattern from runes and always follows an anchor. *Review findings:* the
+  pin also refuses a step that ends before its pinned script does (`ends before its pinned script's
+  line`), and each refusal names the pinned line it wanted at that position (`want "<line>"`, or `the
+  pinned script ends before it` for a line past the pin's end), never the whole script. Command position
+  for `shellOptionOff` now also covers the words a shell reads a command after (`if`, `elif`, `while`,
+  `until`, `time` and its `-p`, `command`, `builtin`, `eval`, `exec`, `env`), a backtick, a case arm's
+  `)`, a leading backslash (`\set`) and the start of a `trap`'s quoted string. *Round 4:* also the
+  string an `eval` runs (`eval "set +e"`, `eval 'set +e'`), a `trap --`'s string, a variable
+  assignment before the command (`X=1 set +e`), `command -p` and `time --`. These and any other
+  spelling a shell reads, such as `sh -c`, `sudo`, `nohup`, `xargs`, an escaped or quoted command word
+  (`"set"`, `s\et`, `$'set'`), a quoted assignment value, `command --` or `trap -`, are the pin's: the
+  first layer refuses any line it does not hold.
 - `Verify the upload action's digests`, directly before the upload, under the root-only `PATH`:
   `/usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`; any mismatch or missing file fails the
   step with `the upload action's code is not the code the job recorded before the model session: see
@@ -2960,16 +3032,93 @@ two model-free steps check the code it runs:
   pipeline under `pipefail` and so reaches the same runbook-step-10 line, never `set -e`'s bare exit.
   Its search for node's third global folder is the record step's, with `|| { echo "::error ...the
   upload action's tree could not be read: see runbook step 10"; exit 1; }` on its line, since the step
-  sets no ERR trap. `check.AuditWorkflow` refuses, in this step, a path under `$RUNNER_TEMP` in
-  either spelling, the variable or its literal `/home/runner/work/_temp`, and, in this step and the
-  record step, a `set +` line (or `shopt -u`), which would turn off the `pipefail` the one pipe and
-  the `set -e` the ERR trap depend on, and any assignment of `libnode` but the pinned search, which
-  would empty the refusal's last clause; `test/architecture` holds the check's fixture's two steps to
-  the shipped workflow's, line by line, comments aside. What is checked: a file
-  changed or removed, by its digest; an entry added, removed or retyped (a directory or a link in a
-  file's place), by the sorted entry list; and no `node_modules` on the action's path or in node's
-  global folders. What is not: the environment the action's node starts with (below), and anything node
-  reads outside those paths that the runner itself does not put there.
+  sets no ERR trap. *Amended 2026-12-03 (issue #847's review findings):* it runs the record step's
+  search for a link at one of the named components of an `externals` directory (`externals` itself,
+  `node*`, `bin`, `bin/node`, `lib`, `lib/node`) or a `bin/node` that is no regular file again, its
+  failure handled on its line the same way, and refuses what it finds with the record step's line,
+  since the session could have made such a link between the two steps; the release's `bin/npm`, `npx`
+  and `corepack`, links into `lib/node_modules`, are deliberately not refused. `check.AuditWorkflow`
+  refuses, in this step, a path under `$RUNNER_TEMP` in either spelling, the variable or its literal
+  `/home/runner/work/_temp`, and, in this step and the record step, a `set +` line (or `shopt -u`),
+  which would turn off the `pipefail` the one pipe and the `set -e` the ERR trap depend on, and any
+  assignment of `libnode` but the pinned search, which would empty the refusal's last clause;
+  `test/architecture` holds the check's fixture's two steps to the shipped workflow's, line by line,
+  comments aside. What is checked: a file changed or removed, by its digest; an entry added, removed
+  or retyped (a directory or a link in a file's place), by the sorted entry list; and no
+  `node_modules` on the action's path or in node's global folders. What is not: the environment the
+  action's node starts with (below), and anything node reads outside those paths that the runner
+  itself does not put there.
+- *Amended 2026-12-03 (issue #847, PR #851's follow-up round): the record and verify steps anchor the
+  node on the runner root.* **Cause.** The maintainer's run 47057098879 (runner 2.338.2, image
+  `ubuntu-24.04` 20261122.23.1) failed in the record step, which printed only `the upload action's
+  digests miss its code or the runner's node`. The log shows no path, so the cause is inferred from
+  the hosted image's layout, not observed: the hosted runner is installed in a versioned directory,
+  `/home/runner/actions-runner/cached/2.338.2` (R, at depth 3), so its `bin/Runner.Worker` is at depth
+  5 and its node at `.../cached/2.338.2/externals/node24/bin/node`, depth 7, four directories below
+  R, and the `find /home/runner -maxdepth 6` search never reached it. The same depth limit made the `lib/node`
+  search and the link search above vacuous on that layout: they checked nothing there. (`*` in `find
+  -path` also matches `/`, so the loose patterns read nested `lib/node_modules/**/bin` directories as
+  well.) Every `-maxdepth 6` search of `/home/runner`, `libnode` and `linkednode` above are replaced:
+  - **The runner root R.** `find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path
+    "/home/runner/*/bin/Runner.Worker" -type f -print` must find exactly one file; R is the directory
+    above its `bin`. `work` is pruned, so a `bin/Runner.Worker` in the run's checkout and unpacked
+    actions under `work/` is no second root, and `find` follows no link, so a linked `actions-runner`,
+    `cached` or version directory leaves no root. The anchor is the runner's own `bin/Runner.Worker`,
+    not a depth guess, so the older unversioned layout (`/home/runner/actions-runner/bin`) is found as
+    well. R is trusted as the record step finds it: the anchor guards against the model session, not
+    against a compromised step before the record step, and it does not bind R to the runner that
+    executes the job (a cross-check against `/proc/$PPID/exe` stays a follow-up).
+  - **The node set.** The nodes are every `R/externals/node*/bin/node`, by a glob anchored on R, and
+    `R/externals/node24/bin/node` must be a regular file (the action's `runs.using` is `node24`). Each
+    node is checked **before** it is digested: no component from `/home/runner` down to it is a
+    symlink, nor its `lib` or `lib/node`; it is a regular file, and `readlink -f` gives its own path; and
+    its `lib/node`, node's third global folder, does not exist. A FIFO in a node's place so never
+    reaches `sha256sum`. The release's `bin/npm`, `bin/npx` and `bin/corepack` links are never examined.
+    This closes the residual above (follow-up A of PR #851): a symlinked ancestor above `externals`
+    (`externals`, the version directory, `cached`, `actions-runner`) is refused by name, or, for the
+    three that hold `bin/Runner.Worker`, leaves no root.
+  - **`node.paths`.** The record step digests the action's files and each node by the path the checks
+    accepted into `/srv/audit/actions.sha256`, and writes R on the first line and each node after it to
+    a second root-owned `0444` file, `/srv/audit/node.paths`. It then requires a digest line of the
+    action's code and one of every node (`awk`, by the path in column 67, never a pipe into `grep -q`,
+    which `pipefail` could fail on a closed pipe). The verify step reads `node.paths`, re-locates R and
+    requires it to be `node.paths`' first line, requires the node set it finds under R to be the
+    recorded list exactly, runs the same node checks on those recorded nodes, and only then runs the
+    tree compare, `sha256sum --check --strict` and the `node_modules` refusal, which no longer carries
+    a `libnode` clause. The tree compare reads no file's bytes, so it comes before the digest check: a
+    FIFO in a file's place stops `sha256sum` at its open, and the compare refuses its type first.
+    The tree's list holds each entry's type, path and, for a link, its target, so a link retargeted
+    under the same name is a change too. *Amended (issue #847, the round's last review and audit
+    findings):* both steps list the entries NUL-terminated and sort them with `sort -z` (`-printf '%y
+    %p %l\0' | LC_ALL=C sort -z`): with newline-terminated entries, a link retargeted to a target that
+    holds a newline printed the recorded list's two lines and the compare passed. The verify step's two
+    `find`s, its root search (inside the `$(...)`, so its status still reaches the refusal) and its
+    tree compare (before the first `|`), send their own stderr to `/dev/null`: find's `Permission
+    denied` line names a path the session chose, so the step's refusal line alone names the check. The
+    record step keeps its stderr, since it runs before the session. The digest check runs as `/usr/bin/timeout
+    --kill-after=5 60 /usr/bin/sha256sum --check --strict /srv/audit/actions.sha256`, so a FIFO swapped
+    in after the tree compare costs a bounded wait and the check's own line, well inside the step's 5
+    minutes: `timeout` is named by its absolute path, as `sha256sum` and `cmp` are, so no `PATH` lookup
+    decides which one runs, and `--kill-after=5` sends SIGKILL 5 seconds after the SIGTERM, so a
+    `sha256sum` that ignores SIGTERM still ends within 65 seconds. The record step also refuses every
+    link in the action's tree (above), as two links can print the same entry. The record
+    step's refusal of several roots renders their control characters as `?`, as every other refusal
+    does.
+  - **Diagnosable errors.** Every refusal of either step is one `::error title=Audit model::` line that
+    names its check (the runner root, the runner node, the link check, the node global folder, the
+    manifest, the node set), never a file's bytes or an environment value (runbook step 10 lists
+    them). The record step, before the session, names the path or paths it found or missed - for the
+    root, the searched `/home/runner` and the count, or the roots found - each with its control
+    characters replaced by `?`, so a name holding a newline cannot start a second workflow command.
+    The verify step, after the session, when every path under `/home/runner` may be the session's,
+    names only counts (the roots or nodes it found and the nodes `node.paths` records) and paths
+    `node.paths` records, or paths built from them: never a root or node the session could have
+    named. Every path is quoted, so a path with a space stays one word.
+  - `check.AuditWorkflow` pins both scripts line by line in the new shape and refuses the old one;
+    `test/architecture` runs both steps, as the workflow ships them, under bash over a tree of the
+    hosted runner's layout (the six shipped links, the nested `lib/node_modules`, the alpine nodes, a
+    `work` decoy) and over each case the steps must refuse. Not adopted: a cross-check of the node the
+    runner runs (`/proc/$PPID/exe`), an untested hypothesis, left as a follow-up.
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned
@@ -3292,20 +3441,21 @@ input, so the token inherits exactly the App's grants of Decision 1, and holds n
 four, `contents`, `pull-requests`, `issues` and `security-events`, until the first full run failed on the
 last); the publish step alone holds the App's token and `AUDIT_FINGERPRINT_KEY`.
 
-**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 198 (120 until issue #836; its model step 90, around the preflight's 10-minute and
-the audit's 40-minute deadlines), publish 30; every step has its own `timeout-minutes`. *Amended
+**Time budget:** checks 180 minutes (340 since review round D of PR 5c, 355 since round E, below), model 205 (120 until issue #836, 198 until issue #847; its model step 90, around the preflight's 10-minute and
+the audit's 40-minute deadlines), publish 90 (30 until issue #847); every step has its own `timeout-minutes`. *Amended
 2026-12-02 (issue #836):* the model job's steps' own timeouts add up to 193 minutes, past its 120, so
 the job's limit, not a step's, could end a step still within its own and skip every later step, the
 encrypt and the upload included. The model job's limit rises to 198, its steps' 193 plus the 5 minutes of
 set-up and post steps, and `check.AuditWorkflow` holds the model job to the checks job's rule: its steps'
 timeouts, with those 5 minutes, stay within the job's, so a step's own timeout always fires first.
-The steps' 193 and the 5 sit exactly at the job's 198 ("no more than"), with no slack: raising any
-step's `timeout-minutes` needs the job's limit raised in the same change. The publish job (30 minutes,
-its steps' timeouts adding up to 80) is not held to that rule yet: it is out of issue #836's scope and
-proposed as a follow-up. Until then the job's limit can end a publish step still within its own: the
-run fails on GitHub's cancellation instead of a step's runbook line, and the steps after it do not
-run, so whatever the cancelled step had not yet published stays unpublished; nothing is published
-that the steps before it did not check.
+*Amended 2026-12-03 (issue #847, item 6):* the record step's 5 minutes (item 4, above) bring the model
+job's steps to 195, and the 193 + 5 at exactly 198 left no slack, so the model job's limit is 205: the
+steps' 195, the 5 minutes of set-up and post steps and 5 minutes of slack. The publish job, whose 30
+minutes sat below its steps' 80 so that the job's limit could end a publish step still within its own,
+is now held to the same rule: its limit is 90, the steps' 80, the 5 minutes of set-up and post steps
+and 5 minutes of slack, and `check.AuditWorkflow` sums its steps as it does the other two jobs'. In
+both jobs a step's own timeout fires before the job's, and raising a step's `timeout-minutes` by more
+than the slack needs the job's limit raised in the same change.
 
 **The Actions cache (residual risk).** Anything in the checks job runs as the runner's user and could read
 the Actions runtime token and save cache entries scoped to `main`, which every other workflow on `main`
