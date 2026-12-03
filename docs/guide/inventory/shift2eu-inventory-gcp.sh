@@ -144,11 +144,24 @@ step_skipped() {
 # command of the step fails, at any depth: a loop's failed call too.
 step_mark='shift2eu-inventory: a command of this step failed'
 
+# in_assignment opens each command substitution whose output a step assigns to
+# a variable (x=$(...)): it notes the substitution's level, where run_step's ERR
+# trap then marks nothing. The assignment's own status carries the
+# substitution's failure, and the trap sees it there unless the guide handles
+# it (if ! x=$(...)); bash 3.2 runs the trap inside the substitution even then,
+# bash 5 does not, so without this a handled failure failed the step under
+# macOS's /bin/bash alone (issue #848).
+in_assignment() {
+  assignment_level=$BASH_SUBSHELL
+}
+
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
 # a subshell with pipefail, so a failed call at a pipeline's head fails it, and
 # an ERR trap: a command that fails at the step's own level ends the step, so
 # its later commands never run, and one that fails deeper, in a loop the guide
-# writes, is marked and the loop goes on, as the guide says its loops do. The
+# writes, is marked and the loop goes on, as the guide says its loops do. Every
+# loop runs deeper: a pipeline's loop in the pipeline's subshell, and a loop
+# that stands as a statement of its own in a subshell the generator adds. The
 # step fails when it ends with a failure or a mark; it warns when it succeeds
 # but writes to stderr, which the guide's commands do when what they collected
 # may be incomplete. Its stderr is shown once it ends. Only its stderr is
@@ -161,7 +174,8 @@ run_step() {
     step_err=$( (
       set -E -o pipefail
       step_level=$BASH_SUBSHELL
-      trap 'printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi' ERR
+      assignment_level=
+      trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
       "$1"
     ) 2>&1 1>&3 3>&-)
   } 3>&1
@@ -205,9 +219,9 @@ gcloud asset search-all-resources --scope="projects/$project" --quiet \
 step_2() {
 gcloud compute instances list --project="$project" --quiet \
   --format='json(kind,selfLink,machineType,metadata.items[].key,disks[].source,disks[].boot,disks[].autoDelete,networkInterfaces[].stackType,networkInterfaces[].ipv6AccessConfigs[].type)' \
-  > "$out/compute-instances.json" &&
+  > "$out/compute-instances.json"
 # The vCPU and memory of the machine types in use, and every disk's size.
-types="$(jq -r '[.[].machineType // empty | split("/") | last] | unique | join(" ")' "$out/compute-instances.json")" &&
+types="$(in_assignment; jq -r '[.[].machineType // empty | split("/") | last] | unique | join(" ")' "$out/compute-instances.json")"
 # With no instances there are no types to ask for: write an empty list instead.
 if [ -n "$types" ]; then
   gcloud compute machine-types list --project="$project" --filter="name:($types)" --quiet \
@@ -314,7 +328,7 @@ gcloud dns managed-zones list --project="$project" --quiet \
 step_17() {
 jq -r '.[] | select(.visibility == "public") | "\(.id) \(.name)"' "$out/dns-managed-zones.json" |
   while read -r id zone; do
-    if routed_types=$(gcloud dns record-sets list --project="$project" --zone="$zone" --quiet \
+    if routed_types=$(in_assignment; gcloud dns record-sets list --project="$project" --zone="$zone" --quiet \
         --filter='routingPolicy:*' --format='value(type)'); then
       printf '%s' "$routed_types" | jq -R -s --arg p "$project" --arg i "$id" \
         '{project: $p, id: $i, routedRecordSets: (split("\n") | map(select(. != "")) | length)}'
@@ -325,6 +339,8 @@ jq -r '.[] | select(.visibility == "public") | "\(.id) \(.name)"' "$out/dns-mana
 # Memorystore, per region: the regions come from the asset listing, and each
 # list runs only in a region that holds its asset type.
 step_18() {
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
 for region in $(jq -r '[.[] | select(.assetType | test("^(redis|memorystore)\\.googleapis\\.com/")) | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
   if has redis.googleapis.com/Instance "$region"; then
     gcloud redis instances list --project="$project" --region="$region" --quiet \
@@ -339,6 +355,7 @@ for region in $(jq -r '[.[] | select(.assetType | test("^(redis|memorystore)\\.g
       --format='json(name,mode,shardCount,replicaCount,nodeType,nodeConfig.sizeGb,zoneDistributionConfig.mode,persistenceConfig.mode)'
   fi
 done > "$out/memorystore.json"
+)
 }
 
 # Filestore and Artifact Registry, when the asset listing holds one of theirs.
@@ -348,7 +365,7 @@ if has file.googleapis.com/Instance; then
     --format='json(name,tier,fileShares[].capacityGb,protocol)' > "$out/filestore-instances.json"
 else
   echo '[]' > "$out/filestore-instances.json"
-fi &&
+fi
 if has artifactregistry.googleapis.com/Repository; then
   gcloud artifacts repositories list --project="$project" --location=all --quiet \
     --format='json(name,format,mode)' > "$out/artifacts-repositories.json"
@@ -361,18 +378,24 @@ fi
 # merged into one list (an empty one when there is none): only each cluster's name
 # and capacity, never its bootstrap address or network access.
 step_20() {
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
 for region in $(jq -r '[.[] | select(.assetType == "managedkafka.googleapis.com/Cluster") | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
   gcloud managed-kafka clusters list --project="$project" --location="$region" --quiet \
     --format='json(name,capacityConfig)'
 done | jq -s 'add // []' > "$out/managed-kafka-clusters.json"
+)
 }
 
 # The Cloud Run service each 2nd gen function runs on, per region with functions.
 step_21() {
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
 for region in $(jq -r '[.[] | select(.assetType == "cloudfunctions.googleapis.com/Function") | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
   gcloud functions list --project="$project" --v2 --regions="$region" --quiet \
     --format='json(name,serviceConfig.service)'
 done > "$out/functions.json"
+)
 }
 
 # Whether the asset listing holds an asset type, in a region when one is given:

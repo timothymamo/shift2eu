@@ -159,11 +159,24 @@ step_skipped() {
 # command of the step fails, at any depth: a loop's failed call too.
 step_mark='shift2eu-inventory: a command of this step failed'
 
+# in_assignment opens each command substitution whose output a step assigns to
+# a variable (x=$(...)): it notes the substitution's level, where run_step's ERR
+# trap then marks nothing. The assignment's own status carries the
+# substitution's failure, and the trap sees it there unless the guide handles
+# it (if ! x=$(...)); bash 3.2 runs the trap inside the substitution even then,
+# bash 5 does not, so without this a handled failure failed the step under
+# macOS's /bin/bash alone (issue #848).
+in_assignment() {
+  assignment_level=$BASH_SUBSHELL
+}
+
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
 # a subshell with pipefail, so a failed call at a pipeline's head fails it, and
 # an ERR trap: a command that fails at the step's own level ends the step, so
 # its later commands never run, and one that fails deeper, in a loop the guide
-# writes, is marked and the loop goes on, as the guide says its loops do. The
+# writes, is marked and the loop goes on, as the guide says its loops do. Every
+# loop runs deeper: a pipeline's loop in the pipeline's subshell, and a loop
+# that stands as a statement of its own in a subshell the generator adds. The
 # step fails when it ends with a failure or a mark; it warns when it succeeds
 # but writes to stderr, which the guide's commands do when what they collected
 # may be incomplete. Its stderr is shown once it ends. Only its stderr is
@@ -176,7 +189,8 @@ run_step() {
     step_err=$( (
       set -E -o pipefail
       step_level=$BASH_SUBSHELL
-      trap 'printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi' ERR
+      assignment_level=
+      trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
       "$1"
     ) 2>&1 1>&3 3>&-)
   } 3>&1

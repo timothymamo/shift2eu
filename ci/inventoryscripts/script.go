@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/timothymamo/shift2eu/ci/internal/inventoryguide"
@@ -11,7 +12,7 @@ import (
 
 // This file turns a source's guide sections into the parts of its script (PRD
 // #828 decision 3, ADR 0056): the collect steps, each a function step_<n> whose
-// statements are chained with &&, the Build command with its program and output
+// statements run one after the other, the Build command with its program and output
 // replaced, and the jq program as a quoted heredoc's body (decision 2).
 
 // jqProgramDelimiter is the quoted heredoc's delimiter the program is embedded
@@ -201,6 +202,10 @@ func collectCommands(heading, cli string, commands []string) ([]step, []definiti
 
 			steps[i].name = name
 		}
+	}
+
+	if err := checkLoopSubshells(steps); err != nil {
+		return nil, nil, fmt.Errorf("the inventory guide %s holds a command under %q %w", inventoryguide.File, heading, err)
 	}
 
 	return steps, definitions, nil
@@ -403,10 +408,171 @@ func commentText(comment []string) string {
 	return strings.Join(words, " ")
 }
 
+// loopWords open a loop in command position.
+var loopWords = []string{"for", "while", "until"}
+
+// isLoop reports whether the statement is a loop: its first word opens one.
+func (s statement) isLoop() bool {
+	return slices.Contains(loopWords, s.firstWord())
+}
+
+// loopSubshellComment is the line written above a loop the generator runs in a
+// subshell of its own.
+const loopSubshellComment = "# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step)."
+
+// inAssignment is what markAssignedSubstitutions writes after the $( of a
+// substitution a variable is assigned.
+const inAssignment = "in_assignment; "
+
+// markAssignedSubstitutions opens every command substitution that a line
+// assigns to a variable as its whole value, name=$( or name="$( at the start of
+// a word, with in_assignment, the template's, so run_step's ERR trap ignores a
+// failure inside it and sees only the assignment's own status: bash 3.2 runs
+// the trap inside the substitution even where the guide handles the
+// assignment, bash 5 does not (issue #848).
+func markAssignedSubstitutions(line string) string {
+	var b strings.Builder
+
+	// rest follows an = after the line's first part: the text there starts
+	// no word.
+	rest, afterEquals := line, false
+	for {
+		at := strings.Index(rest, "=")
+		if at < 0 {
+			b.WriteString(rest)
+
+			return b.String()
+		}
+
+		value := rest[at+1:]
+		opener := ""
+
+		// $(( opens an arithmetic expansion, no command substitution.
+		switch {
+		case strings.HasPrefix(value, "$(("), strings.HasPrefix(value, `"$((`):
+		case strings.HasPrefix(value, "$("):
+			opener = "$("
+		case strings.HasPrefix(value, `"$(`):
+			opener = `"$(`
+		}
+
+		if opener == "" || !namesAtWordStart(rest[:at], !afterEquals) {
+			b.WriteString(rest[:at+1])
+			rest, afterEquals = value, true
+
+			continue
+		}
+
+		b.WriteString(rest[:at+1] + opener + inAssignment)
+		rest, afterEquals = value[len(opener):], false
+	}
+}
+
+// namesAtWordStart reports whether text ends with a variable's name that starts
+// a word: the text before it ends with white space or one of ;&|(!, or is empty
+// where text's start is a word's.
+func namesAtWordStart(text string, startsWord bool) bool {
+	start := len(text)
+	for start > 0 && isNameByte(text[start-1]) {
+		start--
+	}
+
+	if !isName(text[start:]) {
+		return false
+	}
+
+	if start == 0 {
+		return startsWord
+	}
+
+	return strings.ContainsRune(" \t;&|(!", rune(text[start-1]))
+}
+
+// isName reports whether text is a shell variable's name.
+func isName(text string) bool {
+	if text == "" || text[0] >= '0' && text[0] <= '9' {
+		return false
+	}
+
+	for i := range len(text) {
+		if !isNameByte(text[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// loopAssigns returns the names of the variables a loop's text assigns: name=
+// at the start of a word, a for's variable and read's names.
+func loopAssigns(text string) []string {
+	var names []string
+
+	spacer := strings.NewReplacer(";", " ; ", "|", " | ", "(", " ( ", ")", " ) ")
+
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(spacer.Replace(line))
+
+		for i, field := range fields {
+			switch {
+			case field == "for" && i+2 < len(fields) && fields[i+2] == "in":
+				names = append(names, fields[i+1])
+			case field == "read":
+				for _, name := range fields[i+1:] {
+					if strings.HasPrefix(name, "-") {
+						continue
+					}
+
+					if !isName(name) {
+						break
+					}
+
+					names = append(names, name)
+				}
+			default:
+				if name, _, found := strings.Cut(field, "="); found && isName(name) {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+
+	return names
+}
+
+// checkLoopSubshells refuses a step whose statement reads a variable that a
+// loop before it assigns: the loop runs in a subshell of its own, so the value
+// would never reach the statement.
+func checkLoopSubshells(steps []step) error {
+	for _, s := range steps {
+		for i, st := range s.body {
+			if !st.isLoop() {
+				continue
+			}
+
+			for _, name := range loopAssigns(strings.Join(st.lines, "\n")) {
+				for _, later := range s.body[i+1:] {
+					if readsVariable(strings.Join(later.lines, "\n"), name) {
+						return fmt.Errorf("the step %q reads $%s after a loop that assigns it: the script runs the loop in a subshell of its own, so the value would not reach it; give the read a command of its own that sets the variable again, or keep it inside the loop", s.name, name)
+					}
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
 // writeStepFunctions writes each step's function: its comment, the guide's own
-// or the name it is reported by, then its statements, verbatim, chained with &&
-// (run_step's ERR trap ends the step at its own level, and the chain says the
-// same in the text a visitor reads).
+// or the name it is reported by, then its statements, verbatim, one after the
+// other: run_step's ERR trap ends the step at its own level, so a statement
+// runs only when the ones before it succeeded. They are not chained with &&,
+// since bash runs no ERR trap for a command inside an element of a && chain
+// but its last, so a failure in a loop there went unmarked (issue #848). Two
+// changes only: a loop that stands as a statement runs in a subshell of its
+// own, so a failed call in it marks the step and the loop goes on, as a
+// pipeline's loop does, and every command substitution a statement assigns to a
+// variable opens with in_assignment.
 func writeStepFunctions(b *bytes.Buffer, steps []step) {
 	for _, s := range steps {
 		b.WriteString("\n")
@@ -425,21 +591,21 @@ func writeStepFunctions(b *bytes.Buffer, steps []step) {
 
 		fmt.Fprintf(b, "%s() {\n", s.function())
 
-		for i, st := range s.body {
-			// A comment between two chained statements: bash reads a comment
-			// line after && as the line break it may take there.
+		for _, st := range s.body {
 			for _, line := range st.comment {
 				b.WriteString(strings.TrimSpace(line) + "\n")
 			}
 
-			for j, line := range st.lines {
-				b.WriteString(line)
+			if st.isLoop() {
+				b.WriteString(loopSubshellComment + "\n(\n")
+			}
 
-				if j == len(st.lines)-1 && i < len(s.body)-1 {
-					b.WriteString(" &&")
-				}
+			for _, line := range st.lines {
+				b.WriteString(markAssignedSubstitutions(line) + "\n")
+			}
 
-				b.WriteString("\n")
+			if st.isLoop() {
+				b.WriteString(")\n")
 			}
 		}
 

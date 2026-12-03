@@ -145,11 +145,24 @@ step_skipped() {
 # command of the step fails, at any depth: a loop's failed call too.
 step_mark='shift2eu-inventory: a command of this step failed'
 
+# in_assignment opens each command substitution whose output a step assigns to
+# a variable (x=$(...)): it notes the substitution's level, where run_step's ERR
+# trap then marks nothing. The assignment's own status carries the
+# substitution's failure, and the trap sees it there unless the guide handles
+# it (if ! x=$(...)); bash 3.2 runs the trap inside the substitution even then,
+# bash 5 does not, so without this a handled failure failed the step under
+# macOS's /bin/bash alone (issue #848).
+in_assignment() {
+  assignment_level=$BASH_SUBSHELL
+}
+
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
 # a subshell with pipefail, so a failed call at a pipeline's head fails it, and
 # an ERR trap: a command that fails at the step's own level ends the step, so
 # its later commands never run, and one that fails deeper, in a loop the guide
-# writes, is marked and the loop goes on, as the guide says its loops do. The
+# writes, is marked and the loop goes on, as the guide says its loops do. Every
+# loop runs deeper: a pipeline's loop in the pipeline's subshell, and a loop
+# that stands as a statement of its own in a subshell the generator adds. The
 # step fails when it ends with a failure or a mark; it warns when it succeeds
 # but writes to stderr, which the guide's commands do when what they collected
 # may be incomplete. Its stderr is shown once it ends. Only its stderr is
@@ -162,7 +175,8 @@ run_step() {
     step_err=$( (
       set -E -o pipefail
       step_level=$BASH_SUBSHELL
-      trap 'printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi' ERR
+      assignment_level=
+      trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
       "$1"
     ) 2>&1 1>&3 3>&-)
   } 3>&1
@@ -207,7 +221,7 @@ aws ec2 describe-instances --output json --query '{Reservations: Reservations[].
 # Writes opensearch-domain-names.json.
 step_2() {
 aws opensearch list-domain-names --output json \
-  --query '{DomainNames: DomainNames[].{DomainName: DomainName}}' > "$out/opensearch-domain-names.json" &&
+  --query '{DomainNames: DomainNames[].{DomainName: DomainName}}' > "$out/opensearch-domain-names.json"
 jq -r '.DomainNames[].DomainName' "$out/opensearch-domain-names.json" |
   xargs -r -n 5 aws opensearch describe-domains --output json --query '{DomainStatusList: DomainStatusList[].{
     DomainName: DomainName, ARN: ARN, EngineVersion: EngineVersion, Deleted: Deleted,
@@ -221,11 +235,13 @@ jq -r '.DomainNames[].DomainName' "$out/opensearch-domain-names.json" |
 
 # Writes opensearchserverless-collections.json.
 step_3() {
-f="$out/opensearchserverless-collections.json" &&
-: > "$f" &&
-token= &&
+f="$out/opensearchserverless-collections.json"
+: > "$f"
+token=
+# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step).
+(
 while :; do
-  if ! page=$(aws opensearchserverless list-collections --output json --max-results 100 \
+  if ! page=$(in_assignment; aws opensearchserverless list-collections --output json --max-results 100 \
       ${token:+--next-token} ${token:+"$token"} \
       --query '{collectionSummaries: collectionSummaries[].{id: id, name: name}, nextToken: nextToken}'); then
     if [ -n "$token" ]; then
@@ -238,7 +254,7 @@ while :; do
   fi
   printf '%s\n' "$page" >> "$f"
   last=$token
-  token=$(printf '%s' "$page" | jq -r '.nextToken // empty')
+  token=$(in_assignment; printf '%s' "$page" | jq -r '.nextToken // empty')
   if [ -z "$token" ]; then
     break
   fi
@@ -246,7 +262,8 @@ while :; do
     echo "list-collections repeated its nextToken: $f may be incomplete; collect $out again" >&2
     break
   fi
-done &&
+done
+)
 jq -r '.collectionSummaries[]?.id' "$f" |
   xargs -r -n 100 aws opensearchserverless batch-get-collection --output json --query '{collectionDetails:
     collectionDetails[].{name: name, arn: arn, type: type, standbyReplicas: standbyReplicas,
@@ -308,7 +325,7 @@ aws autoscaling describe-auto-scaling-groups --output json --query '{AutoScaling
 # Writes s3-buckets.json.
 step_9() {
 aws s3api list-buckets --output json \
-  --query '{Buckets: Buckets[].{Name: Name, BucketRegion: BucketRegion}}' > "$out/s3-buckets.json" &&
+  --query '{Buckets: Buckets[].{Name: Name, BucketRegion: BucketRegion}}' > "$out/s3-buckets.json"
 jq -r '.Buckets[].Name' "$out/s3-buckets.json" | while read -r bucket; do
   aws s3api get-bucket-versioning --bucket "$bucket" --output json --query '{Status: Status}' |
     jq --arg bucket "$bucket" '{Bucket: $bucket, Versioning: .}'
@@ -358,7 +375,7 @@ step_14() {
 aws elbv2 describe-load-balancers --output json --query '{LoadBalancers: LoadBalancers[].{
   LoadBalancerName: LoadBalancerName, LoadBalancerArn: LoadBalancerArn, Type: Type,
   IpAddressType: IpAddressType, AvailabilityZones: AvailabilityZones[].{ZoneName: ZoneName}}}' \
-  > "$out/elbv2-load-balancers.json" &&
+  > "$out/elbv2-load-balancers.json"
 jq -r '.LoadBalancers[].LoadBalancerArn' "$out/elbv2-load-balancers.json" | while read -r lb; do
   aws elbv2 describe-listeners --load-balancer-arn "$lb" --output json --query '{Listeners: Listeners[].{
     ListenerArn: ListenerArn, LoadBalancerArn: LoadBalancerArn, Protocol: Protocol, Port: Port}}'
