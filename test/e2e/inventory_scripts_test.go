@@ -1179,13 +1179,74 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 	})
 
+	t.Run("a --out, a TMPDIR or an unknown option that holds a control character is refused and the value is never printed", func(t *testing.T) {
+		// say prints the value it was given on stderr, so a line break in one of
+		// these values forges a line of the script's own output: --out, the TMPDIR
+		// the temporary directory is made under, and an option the script does not
+		// know are refused before any CLI call, the refusal names where the value
+		// came from and never the value (reviewer 3).
+		const forged = "forged line"
+
+		tests := []struct {
+			name string
+			args []string
+			env  map[string]string
+			// what names where the value came from, as the refusal does.
+			what string
+		}{
+			{
+				name: "the --out option",
+				args: []string{"--out", "inv\n" + forged},
+				env:  awsRegionEnv(awsRegion),
+				what: "--out",
+			},
+			{
+				name: "TMPDIR",
+				env:  withEnv(awsRegionEnv(awsRegion), "TMPDIR", "/tmp\n"+forged),
+				what: "TMPDIR",
+			},
+			{
+				name: "an unknown option",
+				args: []string{"--bogus\n" + forged},
+				env:  awsRegionEnv(awsRegion),
+				what: "an unknown option",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runAWSScript(t, scriptRunOptions{args: tc.args, env: tc.env})
+
+				wantExit(t, run, 2)
+				wantNoCalls(t, run)
+				wantControlCharacter(t, run, tc.what, forged)
+			})
+		}
+	})
+
 	t.Run("a region value that holds a control character is refused and the value is never printed", func(t *testing.T) {
 		// The script prints the region it was given, so a line break or a terminal
 		// escape in one of the values it reads forges a line of its own output. A
 		// value holding a control character is refused instead, its message names
 		// where the value came from and never the value, and the exit status the
-		// check already had stays (A4b, round 2; reviewer 3).
-		const forged = "say: the region is fine"
+		// check already had stays (A4b, round 2; reviewer 3). A C1 control character
+		// (U+0080-U+009F) is no control character to [[:cntrl:]], whatever the
+		// locale: under LC_ALL=C it is bytes the C locale marks no class for, and
+		// under a UTF-8 locale the code point is no control to the charset either.
+		// The script refuses it all the same, so no C1 escape reaches the terminal
+		// through a message (reviewer 5).
+		const (
+			forgedLine = "say: the region is fine"
+			// c1Forged is what a value holding U+009B, the C1 CSI, carries after it: a
+			// terminal reads that byte as the start of a control sequence, so neither
+			// the byte nor the text after it is plain text of the script's own.
+			c1Forged = "forged line"
+			// c1ForgedName is c1Forged for an answer's region name, with no space in
+			// it: the script splits the names it reads on spaces, so a space would cut
+			// the text into two words, and the row would pass over an echo of it
+			// without noticing.
+			c1ForgedName = "forged-name"
+		)
 
 		tests := []struct {
 			name           string
@@ -1200,17 +1261,28 @@ func TestInventoryScriptAWS(t *testing.T) {
 			// is a refusal before any CLI call.
 			ran  string
 			what string
+			// forged is the text the value would add to stderr, which the refusal may
+			// never hold; empty is forgedLine.
+			forged string
 		}{
 			{
 				name:     "the --region option",
-				args:     []string{"--region", awsRegion + "\n" + forged},
+				args:     []string{"--region", awsRegion + "\n" + forgedLine},
 				env:      awsRegionEnv(awsRegion),
 				wantExit: 2,
 				what:     "--region",
 			},
 			{
+				name:     "the --region option holding U+009B, the C1 CSI",
+				args:     []string{"--region", "\u009b" + c1Forged},
+				env:      awsRegionEnv(awsRegion),
+				wantExit: 2,
+				what:     "--region",
+				forged:   c1Forged,
+			},
+			{
 				name:     "AWS_REGION",
-				env:      awsRegionEnv(awsRegion + "\n" + forged),
+				env:      awsRegionEnv(awsRegion + "\n" + forgedLine),
 				wantExit: 2,
 				what:     "AWS_REGION",
 			},
@@ -1218,7 +1290,7 @@ func TestInventoryScriptAWS(t *testing.T) {
 				name:           "the region aws configure get region answers",
 				env:            awsRegionEnv(""),
 				overrideKey:    "configure get region",
-				overrideStdout: awsRegion + "\n" + forged,
+				overrideStdout: awsRegion + "\n" + forgedLine,
 				wantExit:       2,
 				ran:            "configure get region",
 				what:           "aws configure get region",
@@ -1228,10 +1300,21 @@ func TestInventoryScriptAWS(t *testing.T) {
 				args:           []string{"--region", "all"},
 				env:            awsRegionEnv(awsRegion),
 				overrideKey:    "ec2 describe-regions",
-				overrideStdout: `{"Regions":[{"RegionName":"` + awsRegion + `\n` + forged + `"}]}`,
+				overrideStdout: `{"Regions":[{"RegionName":"` + awsRegion + `\n` + forgedLine + `"}]}`,
 				wantExit:       4,
 				ran:            "ec2 describe-regions",
 				what:           "aws ec2 describe-regions",
+			},
+			{
+				name:           "a region aws ec2 describe-regions names holding U+009B, the C1 CSI",
+				args:           []string{"--region", "all"},
+				env:            awsRegionEnv(awsRegion),
+				overrideKey:    "ec2 describe-regions",
+				overrideStdout: `{"Regions":[{"RegionName":"` + awsRegion + `\u009b` + c1ForgedName + `"}]}`,
+				wantExit:       4,
+				ran:            "ec2 describe-regions",
+				what:           "aws ec2 describe-regions",
+				forged:         c1ForgedName,
 			},
 		}
 
@@ -1245,6 +1328,12 @@ func TestInventoryScriptAWS(t *testing.T) {
 				})
 
 				wantExit(t, run, tc.wantExit)
+
+				forged := tc.forged
+				if forged == "" {
+					forged = forgedLine
+				}
+
 				wantControlCharacter(t, run, tc.what, forged)
 
 				if tc.ran != "" {
@@ -1258,6 +1347,35 @@ func TestInventoryScriptAWS(t *testing.T) {
 
 				wantNoCalls(t, run)
 			})
+		}
+	})
+
+	t.Run("a describe-regions name that is no region name is refused and the name is never printed", func(t *testing.T) {
+		// The name is the CLI's own answer, so a value that is no region name must
+		// not reach a message: the run would print whatever the answer holds, a C1
+		// escape or any other text, as a line of the script's own output (reviewer
+		// 5). The run stops with the exit status the check already had.
+		const name = "EU_WEST"
+
+		run := runAWSScript(t, scriptRunOptions{
+			args:           []string{"--region", "all"},
+			env:            awsRegionEnv(awsRegion),
+			overrideKey:    "ec2 describe-regions",
+			overrideStdout: `{"Regions":[{"RegionName":"` + name + `"}]}`,
+		})
+
+		wantExit(t, run, 4)
+
+		if !hasCall(run.calls, "ec2 describe-regions") {
+			t.Errorf("the run made no `aws ec2 describe-regions`, the call whose answer names %s, want it made and its answer refused\ncalls = %v", name, callStrings(run.calls))
+		}
+
+		if !strings.Contains(run.stderr, "no region name") {
+			t.Errorf("stderr = %q, want it saying the name aws ec2 describe-regions answered is no region name, so the run says why it stopped (reviewer 5)", run.stderr)
+		}
+
+		if strings.Contains(run.stderr, name) {
+			t.Errorf("stderr = %q, want no %q, want it saying that a name is no region name and never printing the name: the refusal names where the value came from and never the value (reviewer 5)", run.stderr, name)
 		}
 	})
 

@@ -284,7 +284,9 @@ done`},
 # Writes volumes.json.
 step_1() {
 aws ec2 describe-volumes > "$out/volumes.json"
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
+# In a subshell of its own, so a failed call in the loop marks the step and the
+# loop goes on (run_step). Its closing : keeps the loop's status from ending the
+# step.
 (
 while read -r id; do
   count=1; total=$(in_assignment; aws ec2 describe-volumes --output json --query 'length(Volumes)')
@@ -312,7 +314,9 @@ done`},
 		want: `
 # Writes regions.txt.
 step_1() {
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
+# In a subshell of its own, so a failed call in the loop marks the step and the
+# loop goes on (run_step). Its closing : keeps the loop's status from ending the
+# step.
 (
 for region in $(aws ec2 describe-regions --query 'Regions[].RegionName' --output text); do
   echo "$region" >> "$out/regions.txt"
@@ -395,7 +399,9 @@ jq -s . "$out"/snapshots-*.json > "$out/all-snapshots.json"`},
 # Writes volumes.json.
 step_1() {
 aws ec2 describe-volumes > "$out/volumes.json"
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
+# In a subshell of its own, so a failed call in the loop marks the step and the
+# loop goes on (run_step). Its closing : keeps the loop's status from ending the
+# step.
 (
 while read -r id; do
   aws ec2 describe-snapshots --filters "Name=volume-id,Values=$id" > "$out/snapshots-$id.json"
@@ -415,7 +421,9 @@ done`},
 # Writes instances.json.
 step_1() {
 aws ec2 describe-instances > "$out/instances.json"
-# In a subshell of its own, so a failed call in the loop marks the step and the loop goes on (run_step). Its closing : keeps the loop's status from ending the step.
+# In a subshell of its own, so a failed call in the loop marks the step and the
+# loop goes on (run_step). Its closing : keeps the loop's status from ending the
+# step.
 (
 while read -r id; do
   echo "$id" >> "$out/ids.txt"
