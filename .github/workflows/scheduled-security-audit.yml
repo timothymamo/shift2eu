@@ -133,9 +133,9 @@ jobs:
           # renovate: datasource=github-release-attachments depName=sigstore/cosign digestVersion=v3.1.6
           COSIGN_SHA256: "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
           # renovate: datasource=github-releases depName=aquasecurity/trivy
-          TRIVY_VERSION: v0.76.2
-          # renovate: datasource=github-release-attachments depName=aquasecurity/trivy digestVersion=v0.76.2
-          TRIVY_SHA256: "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+          TRIVY_VERSION: v0.77.0
+          # renovate: datasource=github-release-attachments depName=aquasecurity/trivy digestVersion=v0.77.0
+          TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
           # Same version as security.yml's pin and govulncheckVersion in dev/lima.yaml.
           # renovate: datasource=go depName=golang.org/x/vuln
           GOVULNCHECK_VERSION: v1.10.0
