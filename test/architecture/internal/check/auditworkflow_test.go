@@ -5515,8 +5515,9 @@ const auditModelTreeLinkBranch = "          if [ -n \"${links}\" ]; then\n" +
 // compared before any digest is read: a FIFO in a file's place would stop sha256sum at its open, so the
 // compare that reads no file's bytes runs first. The tree's path is quoted, as it is in the record step,
 // and find's own stderr goes to /dev/null, since its "Permission denied" line names a path the model
-// session chose (issue #847). A tree the session changed, added to or retargeted fails the step before the
-// action's code runs (issue #813, item 10, issues #836 and #847, and issue #847's audit finding N2).
+// session chose (issue #847). A tree the session changed or added to fails the step before the action's
+// code runs: a link it adds is an `l` entry the recorded list does not hold (issue #813, item 10, issues
+// #836 and #847, and issue #847's audit finding N2).
 const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
 	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
@@ -7194,8 +7195,10 @@ func TestAuditWorkflowRefusesAVersionCheckWithoutTheDotAndControlCharacterRefusa
 // auditVersionCheckCond is the version check issue #853's review findings B and C ask of both steps, at the
 // steps' own indentation: <version> is one directory below cached, no "." or "..", holds no control
 // character, and the worker is a regular file (reviewer nit 3). /proc reports no version of "." or "..", and a
-// step cannot be run with one, so the check's pin of this line is where that refusal is held.
-const auditVersionCheckCond = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then` + "\n"
+// step cannot be run with one, so the check's pin of this line is where that refusal is held. It is the
+// record step's own place branch's first line, so this pin adds no copy of the condition of its own
+// (issue #853's review round 2).
+var auditVersionCheckCond = strings.SplitAfter(auditModelRootPlaceBranch, "\n")[0]
 
 // auditVersionCheckOldCond is the condition both steps write before issue #853's review findings: it refuses a
 // version that is none, or that holds a "/", and nothing else, so a version directory holding a newline passes

@@ -39,9 +39,10 @@ import (
 // process ancestry: /proc/$PPID/exe, or the exe of the first ancestor named Runner.Worker, bounded, and the
 // worker must sit at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker. The tree therefore runs
 // each step under a copy of the shell at R/bin/Runner.Worker, whose child the step's shell is; a case that
-// moves the copy runs the step under it where it stands, and a case with no Runner.Worker above the step
-// runs the step with /usr/bin/bash itself. The other cached runner versions the image keeps are no root the
-// steps read: the one that executes the step is.
+// moves the copy runs the step under it where it stands, and a case about a step no Runner.Worker runs puts
+// it below more shell frames than the walk climbs (auditStepAncestryFrames), so the walk cannot climb into
+// the process that runs the test - in CI the job's own Runner.Worker - and the refusal is the none branch.
+// The other cached runner versions the image keeps are no root the steps read: the one that executes it.
 //
 // The steps read /home/runner and /srv/audit by their literal paths, which a test cannot write: the one
 // rewrite this file makes puts the tree's temporary root in their place, and it drops the root ownership
@@ -94,6 +95,11 @@ type auditRunnerTree struct {
 	action string
 	// scripts is where each step's rewritten script is written, outside the two rewritten roots.
 	scripts string
+	// away is the directory a link drift moved a component of the runner root's path to, which is where the
+	// worker the step runs under resolves to: the drifts that write a link record it, so a case names the
+	// path the binding really found, and the path the refusal names is the worker's, never the /home/runner
+	// prefix the refusal wants (issue #853's review round 2).
+	away string
 	// frames is the script a chain of nested live frames of the shell runs, each frame with one argument fewer
 	// than the frame above it: the case about a step no Runner.Worker runs under puts its shell below them
 	// (issue #853's review finding A).
@@ -208,7 +214,8 @@ type auditTreeDrift struct {
 	name string
 	kind auditTreeDriftKind
 	// at is the path the mutation changes, with the tree's paths as {root}, {R}, {externals}, {node24},
-	// {node20alpine}, {action}, {movedR} and {node22}.
+	// {node20alpine}, {action}, {movedR}, {node22} and, for the link drifts, the {away} directory the apply
+	// moves the path to.
 	at string
 	// target is the path the drifts that write a link or rename a path give it, with the tree's placeholders.
 	target string
@@ -221,11 +228,14 @@ type auditTreeDrift struct {
 	// verify is whether the verify step must refuse the drift the session left after the record step
 	// passed.
 	verify bool
-	// checks are the check phrases one of which the refusal must name, as the steps print them: "the runner
-	// root check", "the runner node check", "the link check", "the node global folder check", "the
-	// manifest check", "the node set check", the record step's tree check and the tree compare's sentence,
-	// never a bare word a step's prose happens to hold.
+	// checks are the check phrases one of which the record step's refusal must name, as the steps print
+	// them: "the runner root check", "the runner node check", "the link check", "the node global folder
+	// check", "the manifest check", "the node set check", the record step's tree check and the tree
+	// compare's sentence, never a bare word a step's prose happens to hold.
 	checks []string
+	// verifyChecks replaces checks for the verify step, whose refusals word the binding's branches of their
+	// own: a nil slice keeps checks (issue #853's review round 2).
+	verifyChecks []string
 	// paths are the paths one of which must appear in the step's output, and in the refusal's own
 	// ::error line where refusalLine is set; none is expected when it is empty. A path the step prints with a
 	// control character replaced by ? - the record step renders every name it refuses that way, so a name
@@ -312,32 +322,48 @@ func (tree *auditRunnerTree) workerOf(drift auditTreeDrift) string {
 // The other cached runner versions the hosted image keeps are no drift: they are the shape the steps read,
 // which TestAuditRecordAndVerifyStepsBindTheExecutingCachedRunner pins.
 var auditRunnerTreeDrifts = []auditTreeDrift{
+	// A link on the way from /home/runner down to the worker shows as a worker elsewhere: /proc/<pid>/exe is
+	// already the worker's real path, so the binding's ancestry finds it at the directory the link points at,
+	// out of cached/, and refuses it in the place branch that names the worker it found. The path the case
+	// asserts is that directory's, never the /home/runner prefix the refusal's "want" half spells, which
+	// every such refusal holds whatever worker it found (issue #853's review round 2).
 	{
-		name:   "a link at /home/runner's actions-runner directory",
-		kind:   auditDriftLink,
-		at:     "{actions-runner}",
-		record: true,
-		verify: true,
-		checks: auditRefusalRootOrLink,
-		paths:  []string{"{root}"},
+		name:         "a link at /home/runner's actions-runner directory",
+		kind:         auditDriftLink,
+		at:           "{actions-runner}",
+		record:       true,
+		verify:       true,
+		checks:       auditRefusalRootPlace,
+		verifyChecks: auditRefusalRoot,
+		paths:        []string{"{away}/cached/2.338.2/bin/Runner.Worker"},
+		// The verify step names the root node.paths records instead, since the root the session left is the
+		// session's (issue #847's audit finding M1).
+		verifyPaths: []string{"{root}"},
+		refusalLine: true,
 	},
 	{
-		name:   "a link at the runner image's cached directory",
-		kind:   auditDriftLink,
-		at:     "{cached}",
-		record: true,
-		verify: true,
-		checks: auditRefusalRootOrLink,
-		paths:  []string{"{root}"},
+		name:         "a link at the runner image's cached directory",
+		kind:         auditDriftLink,
+		at:           "{cached}",
+		record:       true,
+		verify:       true,
+		checks:       auditRefusalRootPlace,
+		verifyChecks: auditRefusalRoot,
+		paths:        []string{"{away}/2.338.2/bin/Runner.Worker"},
+		verifyPaths:  []string{"{root}"},
+		refusalLine:  true,
 	},
 	{
-		name:   "a link at the runner root, 2.338.2",
-		kind:   auditDriftLink,
-		at:     "{R}",
-		record: true,
-		verify: true,
-		checks: auditRefusalRootOrLink,
-		paths:  []string{"{root}"},
+		name:         "a link at the runner root, 2.338.2",
+		kind:         auditDriftLink,
+		at:           "{R}",
+		record:       true,
+		verify:       true,
+		checks:       auditRefusalRootPlace,
+		verifyChecks: auditRefusalRoot,
+		paths:        []string{"{away}/bin/Runner.Worker"},
+		verifyPaths:  []string{"{root}"},
+		refusalLine:  true,
 	},
 	{
 		name:        "a link at the runner root's externals directory",
@@ -523,7 +549,10 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 	{
 		// Issue #853's review finding B: a worker whose path holds a newline binds no root, and the refusal
 		// renders the name's control character as ?, so the whole refusal stays one :: line that starts no
-		// second workflow command.
+		// second workflow command. The row pins that rendering and the one-line property; it is no pin of the
+		// version check's control character clause, since a worker at /home/runner/decoy is outside cached/ and
+		// the check refuses it for the version it takes from no such path: the "a cached version directory
+		// holding a newline" row below is the one that pins that clause (issue #853's review findings B and C).
 		name:        "the executing Runner.Worker at a path holding a newline",
 		kind:        auditDriftWorkerElsewhere,
 		at:          "{root}/decoy\nx/bin/Runner.Worker",
@@ -571,14 +600,18 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		refusalLine: true,
 	},
 	{
-		name:        "/home/runner itself a link",
-		kind:        auditDriftLink,
-		at:          "{root}",
-		record:      true,
-		verify:      true,
-		checks:      auditRefusalRoot,
-		paths:       []string{"{root}"},
-		refusalLine: true,
+		// /home/runner itself a link: the worker the step runs under resolves out of it, so the binding finds a
+		// worker outside cached/ and the record step's place branch names it.
+		name:         "/home/runner itself a link",
+		kind:         auditDriftLink,
+		at:           "{root}",
+		record:       true,
+		verify:       true,
+		checks:       auditRefusalRootPlace,
+		verifyChecks: auditRefusalRoot,
+		paths:        []string{"{away}/actions-runner/cached/2.338.2/bin/Runner.Worker"},
+		verifyPaths:  []string{"{root}"},
+		refusalLine:  true,
 	},
 	// The record step refuses a link anywhere in the upload action's tree, so the tree it installed holds
 	// none; the verify step's compare refuses a link the session adds after it, whatever its name or target
@@ -1204,13 +1237,13 @@ func auditStepShellCopy(t *testing.T, path string) {
 // about could pass for it. auditRefusalNoWorker is the binding's none branch, whole, so a case about a step
 // no Runner.Worker runs cannot pass for the place branch a real worker found elsewhere draws (issue #853's
 // review finding A), and auditRefusalRootPlace is that place branch as the record step words it, so a case
-// about a worker at a path the binding refuses cannot pass for the none branch (issue #853's review findings
-// B and C).
+// about a worker at a path the binding refuses cannot pass for the none branch or for the /home/runner prefix
+// the refusal's want half spells whatever worker it found (issue #853's review findings B and C, and its
+// review round 2).
 var (
 	auditRefusalNoWorker     = []string{"the runner root check found no Runner.Worker among the step's ancestor processes"}
 	auditRefusalRoot         = []string{"the runner root check"}
 	auditRefusalRootPlace    = []string{"the runner root check found the step's Runner.Worker at"}
-	auditRefusalRootOrLink   = []string{"the runner root check", "the link check"}
 	auditRefusalLink         = []string{"the link check"}
 	auditRefusalNode         = []string{"the runner node check"}
 	auditRefusalGlobalFolder = []string{"the node global folder check"}
@@ -1233,6 +1266,10 @@ func (d auditTreeDrift) apply(t *testing.T, tree *auditRunnerTree) {
 		if err := os.Rename(at, away); err != nil {
 			t.Fatalf("os.Rename(%q, %q) = %v, want the tree's own directory moved aside where its link points (issue #847)", at, away, err)
 		}
+
+		// The worker the step runs under resolves through the link, so the case asserts the path the binding
+		// really found (issue #853's review round 2).
+		tree.away = away
 
 		auditStepSymlink(t, at, away)
 	case auditDriftDanglingLink:
@@ -1281,9 +1318,9 @@ func (d auditTreeDrift) apply(t *testing.T, tree *auditRunnerTree) {
 }
 
 // requireRefusal fails unless step failed, with an ::error title=Audit model:: line that names one of the
-// drift's checks, and the drift's path: the verify step's case names the recorded path where verifyPaths
-// says so, since a path the model session left is one the step must not print (issue #847's audit finding
-// M1).
+// drift's checks for the step, and the drift's path: the verify step's case names the recorded path where
+// verifyPaths says so, since a path the model session left is one the step must not print, and words the
+// binding's branches of its own (issue #847's audit finding M1, issue #853's review round 2).
 func (tree *auditRunnerTree) requireRefusal(t *testing.T, step, out string, err error, drift auditTreeDrift, verify bool) {
 	t.Helper()
 
@@ -1296,8 +1333,13 @@ func (tree *auditRunnerTree) requireRefusal(t *testing.T, step, out string, err 
 		t.Fatalf("%s failed with %v, output %q, which holds no %q line: every refusal of either step is that line, so a failed run is read as a refused check rather than set -e's bare exit (issue #847)", step, err, out, refusal)
 	}
 
-	if !auditHoldsOneOf(out, drift.checks) {
-		t.Errorf("%s failed with %v, output %q, which names none of %v: the refusal names the check it is about (issue #847)", step, err, out, drift.checks)
+	checks := drift.checks
+	if verify && drift.verifyChecks != nil {
+		checks = drift.verifyChecks
+	}
+
+	if !auditHoldsOneOf(out, checks) {
+		t.Errorf("%s failed with %v, output %q, which names none of %v: the refusal names the check it is about (issue #847)", step, err, out, checks)
 	}
 
 	wanted := drift.paths
@@ -1492,6 +1534,7 @@ func (tree *auditRunnerTree) expand(path string) string {
 		"{node22}":         filepath.Join(tree.runner, "externals", "node22"),
 		"{action}":         tree.action,
 		"{movedR}":         filepath.Join(tree.root, "actions-runner", "cached", "2.338.3"),
+		"{away}":           tree.away,
 	}
 
 	out := path
