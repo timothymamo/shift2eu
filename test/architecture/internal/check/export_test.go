@@ -53,14 +53,13 @@ func LineAt(text string, at int) string {
 // the command and what it is for.
 func RecordAndVerifyStepWants() map[string]string {
 	return map[string]string{
-		"exec 3>&1":            recordFd3.want,
-		"unreadable":           recordUnreadable.want,
-		"digests trapped":      recordDigestsTrapped.want,
-		"libnode searched":     recordLibNode.want,
-		"libnode verified":     verifyLibNode.want,
-		"node_modules refused": recordNoModules.want,
-		"tree compared":        verifyTreeCompared.want,
-		"no temp file":         verifyTempFile.want,
+		"exec 3>&1":                  recordFd3.want,
+		"unreadable":                 recordUnreadable.want,
+		"digests trapped":            recordDigestsTrapped.want,
+		"node global folder refused": recordLibNode.want,
+		"node_modules refused":       recordNoModules.want,
+		"tree compared":              verifyTreeCompared.want,
+		"no temp file":               verifyTempFile.want,
 		// The runner root and node checks both steps run (issue #847).
 		"record root":           recordRoot.want,
 		"node24 required":       node24Required.want,

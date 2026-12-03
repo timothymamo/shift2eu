@@ -5986,14 +5986,14 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a record step without the refusal of node's third global folder",
 			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelLibNodeBranch)),
-			want: []string{wants["libnode searched"]},
+			want: []string{wants["node global folder refused"]},
 			what: "the record step that refuses no $PREFIX/lib/node, node's third global folder, where node loads " +
 				"code no digest of the action's tree covers",
 		},
 		{
 			name: "a record step whose refusal of node's third global folder reads a glob",
 			doc:  recordStep(t, mutate(t, auditModelRecordBlock, auditModelLibNodeBranch, auditModelLibNodeGlobBranch)),
-			want: []string{wants["libnode searched"]},
+			want: []string{wants["node global folder refused"]},
 			what: "the record step whose refusal of node's third global folder reads the glob " +
 				"/home/runner/*/externals/node*/lib/node, which leaves [ with too many words and so passes once " +
 				"the runner image holds two nodes, in place of the node's own path",
@@ -6001,14 +6001,14 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a verify step without the refusal of node's third global folder",
 			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelLibNodeBranch)),
-			want: []string{wants["libnode verified"]},
+			want: []string{wants["node global folder refused"]},
 			what: "the verify step that refuses no $PREFIX/lib/node, node's third global folder, so a third " +
 				"global folder the session planted passes the step before the action's code runs",
 		},
 		{
 			name: "a verify step whose refusal of node's third global folder reads a glob",
 			doc:  verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelLibNodeBranch, auditModelLibNodeGlobBranch)),
-			want: []string{wants["libnode verified"]},
+			want: []string{wants["node global folder refused"]},
 			what: "the verify step whose refusal of node's third global folder reads the glob " +
 				"/home/runner/*/externals/node*/lib/node, which leaves [ with too many words and so passes once " +
 				"the runner image holds two nodes, in place of the node's own path",
@@ -6774,9 +6774,94 @@ func TestAuditWorkflowRefusesTheDepthLimitedRunnerNodeSearch(t *testing.T) {
 		t.Fatalf("read %s: %v; the fixture is the record step's -maxdepth 6 search of /home/runner for the runner's node, the shape the hosted runner's versioned directory puts the node out of reach of (issue #847)", auditDepthLimitedNodeSearchFixture, err)
 	}
 
+	wants := check.RecordAndVerifyStepWants()
+
 	auditRequireRefusal(t, check.AuditWorkflow(src),
-		[]string{"holds a line its pinned script does not", "maxdepth", "externals/node"},
+		[]string{wants["record root"]},
 		"the record step's depth-limited search of /home/runner for the runner's node: the hosted runner installs node at actions-runner/cached/2.338.2/externals/node24/bin/node, seven directories below /home/runner, so the search finds no node at all (issue #847)")
+}
+
+// TestAuditWorkflowRefusesTheDigestsBeforeTheTreeCompare pins issue #847's audit finding L1 on the static
+// check: the verify step compares the tree's entry list, which reads no file's bytes, before it reads the
+// manifest's digests. A step whose sha256sum --check comes first opens every file the manifest names, so a
+// FIFO in the action's tree stops it at the open and the tree compare's own refusal never runs.
+func TestAuditWorkflowRefusesTheDigestsBeforeTheTreeCompare(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	accepted := check.AuditWorkflow([]byte(acceptedWorkflow))
+
+	wants := check.RecordAndVerifyStepWants()
+
+	doc := auditDigestsBeforeTree(t, acceptedWorkflow)
+
+	auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{wants["tree compared"]},
+		"the verify step that reads the manifest's digests before it compares the tree's list: /usr/bin/sha256sum --check opens every file the manifest names, so a FIFO in the action's tree stops the step at the open and the tree compare, which reads no file's bytes, never runs (issue #847's audit finding L1)")
+}
+
+// auditDigestsBeforeTree returns the accepted workflow with the verify step's digests branch before its
+// tree compare branch, whichever order the accepted shape writes them in, for the case that holds the
+// order issue #847's audit finding L1 asks for: the tree compare reads no file's bytes, so it runs before
+// the digests. The two branches must be adjacent, as every accepted shape writes them.
+func auditDigestsBeforeTree(t *testing.T, doc string) string {
+	t.Helper()
+
+	lines := strings.Split(doc, "\n")
+
+	digestsAt := auditLineHoldingIndex(t, lines, "--strict /srv/audit/actions.sha256")
+	treeAt := auditLineHoldingIndex(t, lines, "/usr/bin/cmp -s - /srv/audit/actions.list")
+
+	digestsEnd := auditBranchEnd(t, lines, digestsAt)
+	treeEnd := auditBranchEnd(t, lines, treeAt)
+
+	digests := lines[digestsAt:digestsEnd]
+	tree := lines[treeAt:treeEnd]
+
+	if digestsAt < treeAt {
+		if treeAt != digestsEnd {
+			t.Fatalf("the verify step's digests branch ends at line %d and its tree compare branch starts at line %d, want them adjacent: the case moves one before the other (issue #847)", digestsEnd, treeAt+1)
+		}
+
+		return doc
+	}
+
+	if digestsAt != treeEnd {
+		t.Fatalf("the verify step's tree compare branch ends at line %d and its digests branch starts at line %d, want them adjacent: the case moves one before the other (issue #847)", treeEnd, digestsAt+1)
+	}
+
+	return strings.Join(slices.Concat(lines[:treeAt], digests, tree, lines[digestsEnd:]), "\n")
+}
+
+// auditLineHoldingIndex returns the index of the first line of lines that holds text, failing when there
+// is none.
+func auditLineHoldingIndex(t *testing.T, lines []string, text string) int {
+	t.Helper()
+
+	for i, line := range lines {
+		if strings.Contains(line, text) {
+			return i
+		}
+	}
+
+	t.Fatalf("the accepted workflow holds no line naming %q, want the branch the case moves (issue #847)", text)
+
+	return -1
+}
+
+// auditBranchEnd returns the index after the fi that closes the branch whose if line is at, failing when
+// no fi follows it.
+func auditBranchEnd(t *testing.T, lines []string, at int) int {
+	t.Helper()
+
+	for i := at + 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "fi" {
+			return i + 1
+		}
+	}
+
+	t.Fatalf("the branch at line %d (%q) holds no fi, want the branch the case moves (issue #847)", at+1, lines[at])
+
+	return -1
 }
 
 // TestAuditWorkflowAnchorsTheRunnerNodeOnTheRunnerRoot pins the shape issue #847's fix gives the record and

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,11 @@ const (
 	// auditStepLimit bounds one step's run: a step that reads a FIFO it mistook for a node ends on this
 	// limit with a failure the case reports, rather than hanging the package's test binary.
 	auditStepLimit = 2 * time.Minute
+
+	// auditStepPrompt bounds a step a case requires to end promptly: the step's own timeout-minutes is
+	// minutes away, so a step that ends on this limit is one that would not have ended at all (issue #847's
+	// audit finding L1).
+	auditStepPrompt = 20 * time.Second
 )
 
 // The canaries are the fixture's file contents and one environment variable's value: no step's output may
@@ -159,6 +165,12 @@ const (
 	// auditDriftMovedRoot renames the runner root R, so the root the steps find is no root the record step
 	// recorded.
 	auditDriftMovedRoot
+	// auditDriftSymlinkAt puts a symlink to target at a path that holds nothing, as a session that plants
+	// node's third global folder as a link, or a node's path as one, would.
+	auditDriftSymlinkAt
+	// auditDriftRetargetLink points an existing symlink at another target, the same name and still a link,
+	// as a session that retargets a link in the upload action's tree would.
+	auditDriftRetargetLink
 )
 
 // auditTreeDrift is one case of TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust: the
@@ -169,17 +181,25 @@ type auditTreeDrift struct {
 	// at is the path the mutation changes, with the tree's paths as {root}, {R}, {externals}, {node24},
 	// {node20alpine}, {action}, {second}, {movedR} and {node22}.
 	at string
+	// target is the symlink's target, with the tree's placeholders, for the two drifts that write a link.
+	target string
 	// record is whether the record step must refuse the drift it meets before it runs.
 	record bool
 	// verify is whether the verify step must refuse the drift the session left after the record step
 	// passed.
 	verify bool
-	// checks are the words one of which names the check the refusal is about: the runner root, a node, the
-	// link refusal, node's global folder, the manifest or the node list.
+	// checks are the check phrases one of which the refusal must name, as the steps print them: "the runner
+	// root check", "the runner node check", "the link check", "the node global folder check", "the
+	// manifest check", "the node set check" and the tree compare's sentence, never a bare word a step's
+	// prose happens to hold.
 	checks []string
 	// paths are the paths one of which must appear in the step's output, and in the refusal's own
-	// ::error line where refusalLine is set.
+	// ::error line where refusalLine is set; none is expected when it is empty.
 	paths []string
+	// verifyPaths replaces paths for the verify step where the step must name no session-controlled path
+	// but the one the root-owned node.paths records (issue #847's audit finding M1): a nil slice keeps
+	// paths, an empty one expects no path at all.
+	verifyPaths []string
 	// refusalLine is whether the ::error line itself must name one of paths: it is unset for the drifts
 	// whose first refusal is /usr/bin/sha256sum's own line, which names the path it cannot read.
 	refusalLine bool
@@ -206,7 +226,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust(t *testing.
 				drift.apply(t, tree)
 
 				out, err := tree.run(t, record)
-				tree.requireRefusal(t, "the record step", out, err, drift)
+				tree.requireRefusal(t, "the record step", out, err, drift, false)
 			})
 		}
 
@@ -225,7 +245,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerTreeTheyCannotTrust(t *testing.
 				drift.apply(t, tree)
 
 				out, err := tree.run(t, verify)
-				tree.requireRefusal(t, "the verify step", out, err, drift)
+				tree.requireRefusal(t, "the verify step", out, err, drift, true)
 			})
 		}
 	}
@@ -319,7 +339,7 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		at:     "{node24}/bin/node",
 		record: true,
 		verify: true,
-		checks: []string{"node", "link", "manifest", "digest", "code"},
+		checks: []string{"the runner node check", "the link check", "the manifest check"},
 		paths:  []string{"{node24}/bin/node"},
 	},
 	{
@@ -328,7 +348,7 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		at:     "{node24}/bin/node",
 		record: true,
 		verify: true,
-		checks: []string{"node", "link", "manifest", "digest", "code"},
+		checks: []string{"the runner node check", "the link check", "the manifest check"},
 		paths:  []string{"{node24}/bin/node"},
 	},
 	{
@@ -339,7 +359,7 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		at:     "{node24}/bin/node",
 		record: true,
 		verify: false,
-		checks: []string{"node", "link", "manifest", "digest"},
+		checks: []string{"the runner node check", "the link check", "the manifest check"},
 		paths:  []string{"{node24}/bin/node"},
 	},
 	{
@@ -360,6 +380,7 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		verify:      true,
 		checks:      auditRefusalRoot,
 		paths:       []string{"{second}"},
+		verifyPaths: []string{"{R}"},
 		refusalLine: true,
 	},
 	{
@@ -373,13 +394,14 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		refusalLine: true,
 	},
 	{
-		name:   "no upload-action files",
-		kind:   auditDriftEmptyDirectory,
-		at:     "{action}",
-		record: true,
-		verify: true,
-		checks: []string{"manifest", "digest", "code", "upload action"},
-		paths:  []string{"{action}"},
+		name:        "no upload-action files",
+		kind:        auditDriftEmptyDirectory,
+		at:          "{action}",
+		record:      true,
+		verify:      true,
+		checks:      slices.Concat(auditRefusalTree, auditRefusalDigests, auditRefusalManifest),
+		paths:       []string{"{action}"},
+		verifyPaths: []string{},
 	},
 	{
 		name:   "a node added between the record and the verify step",
@@ -388,7 +410,6 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		record: false,
 		verify: true,
 		checks: auditRefusalNodeSet,
-		paths:  []string{"{node22}"},
 	},
 	{
 		name:   "a node removed between the record and the verify step",
@@ -396,8 +417,7 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		at:     "{node20alpine}",
 		record: false,
 		verify: true,
-		checks: append(slices.Clone(auditRefusalNodeSet), "node", "manifest", "digest"),
-		paths:  []string{"{node20alpine}/bin/node"},
+		checks: auditRefusalNodeSet,
 	},
 	{
 		name:   "the runner root moved between the record and the verify step",
@@ -405,21 +425,298 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		at:     "{movedR}",
 		record: false,
 		verify: true,
-		checks: append(slices.Clone(auditRefusalNodeSet), "root"),
-		paths:  []string{"{movedR}", "{R}"},
+		checks: auditRefusalRoot,
+		paths:  []string{"{R}"},
+		// The moved root is a path the session left, so the verify step names the root node.paths records
+		// instead (issue #847's audit finding M1).
+		refusalLine: true,
+	},
+	{
+		name:        "a link at node24's third global folder, lib/node",
+		kind:        auditDriftSymlinkAt,
+		at:          "{node24}/lib/node",
+		target:      "{node24}/lib",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalLink,
+		paths:       []string{"{node24}/lib/node"},
+		refusalLine: true,
+	},
+	{
+		name:        "a link on the path of a node that is no node24",
+		kind:        auditDriftLink,
+		at:          "{node20alpine}/bin",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalLink,
+		paths:       []string{"{node20alpine}/bin"},
+		refusalLine: true,
+	},
+	{
+		name:        "/home/runner itself a link",
+		kind:        auditDriftLink,
+		at:          "{root}",
+		record:      true,
+		verify:      true,
+		checks:      auditRefusalRoot,
+		paths:       []string{"{root}"},
+		refusalLine: true,
+	},
+	{
+		name:   "a link in the upload action's tree retargeted between the two steps",
+		kind:   auditDriftRetargetLink,
+		at:     "{action}/dist/upload/link.js",
+		target: "other.js",
+		record: false,
+		verify: true,
+		checks: auditRefusalTree,
 	},
 }
 
-// The words a refusal names the check it is about by (the design's S4): one of each list must appear in
-// the step's output. Each list holds the design's name of the check and the shorter name its message may
-// carry instead.
+// TestAuditRecordAndVerifyStepsPrintOnlyTrustedPaths pins issue #847's audit finding M1: after the model
+// session, every path under /home/runner may be the session's, so the verify step's ::error lines name the
+// fixed check, the counts the step found and the ones the root-owned node.paths records, and the recorded
+// paths themselves - never a path the session left. The record step, before the session, may name the
+// paths it finds, but with their control characters neutralised: a node name holding a newline and
+// ::add-mask:: is one line of text, not two workflow commands.
+func TestAuditRecordAndVerifyStepsPrintOnlyTrustedPaths(t *testing.T) {
+	t.Parallel()
+
+	// canary is the text a session-controlled name holds that no verify step's output may print.
+	const canary = "canaryZZ"
+
+	for _, tc := range []struct {
+		name string
+		// apply leaves the session's path in the tree after the record step passed.
+		apply func(t *testing.T, tree *auditRunnerTree)
+		// checks are the check phrases the refusal must name.
+		checks []string
+		// counts are the numbers the refusal's :: lines must hold: the ones the step found and the ones
+		// node.paths records.
+		counts []int
+		// recorded is whether the refusal must name the root node.paths records.
+		recorded bool
+		// refuse is the text no output may hold.
+		refuse string
+	}{
+		{
+			name: "a node whose name holds a newline and an ::add-mask:: command",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepAddNode(t, tree, "node9\n::add-mask::x")
+			},
+			checks: auditRefusalNodeSet,
+			counts: []int{5, 4},
+			refuse: "add-mask",
+		},
+		{
+			name: "a node the session added",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepAddNode(t, tree, "node"+canary)
+			},
+			checks: auditRefusalNodeSet,
+			counts: []int{5, 4},
+			refuse: canary,
+		},
+		{
+			name: "a node the session added as a link",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals", "node"+canary, "bin", "node"),
+					filepath.Join(tree.runner, "externals", "node24", "bin", "node"))
+			},
+			checks: auditRefusalNodeSet,
+			counts: []int{5, 4},
+			refuse: canary,
+		},
+		{
+			name: "a second runner root the session planted",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				second := filepath.Join(tree.root, "decoy"+canary)
+
+				auditStepFile(t, filepath.Join(second, "bin", "Runner.Worker"), "second runner worker\n")
+				auditStepFile(t, filepath.Join(second, "externals", "node24", "bin", "node"), auditStepNodeCanary+" second root\n")
+			},
+			checks:   auditRefusalRoot,
+			counts:   []int{2},
+			recorded: true,
+			refuse:   canary,
+		},
+	} {
+		t.Run("the verify step keeps "+tc.name+" out of its refusal", func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			record := tree.stepCode(t, auditModelRecordStep)
+			verify := tree.stepCode(t, auditModelVerifyStep)
+
+			if out, err := tree.run(t, record); err != nil {
+				t.Fatalf("the record step over the tree before the session failed: %v, output %q: the case changes the tree after the record step passed, so the tree it recorded is the one the runner installs (issue #847)", err, out)
+			}
+
+			tc.apply(t, tree)
+
+			out, err := tree.run(t, verify)
+			if err == nil {
+				t.Fatalf("the verify step passed over the tree with %s, want it to refuse: the path the session left is no path the root-owned node.paths records, so the root or the node set the step re-derives differs (issue #847)", tc.name)
+			}
+
+			if !strings.Contains(out, "::error title=Audit model::") {
+				t.Fatalf("the verify step failed with %v, output %q, which holds no ::error title=Audit model:: line: every refusal of either step is that line (issue #847)", err, out)
+			}
+
+			lines := strings.Join(auditStepCommandLines(out), "\n")
+
+			if !auditHoldsOneOf(out, tc.checks) {
+				t.Errorf("the verify step's output %q names none of %v: the refusal names the check it is about (issue #847)", out, tc.checks)
+			}
+
+			for _, n := range tc.counts {
+				if !auditHoldsNumber(lines, n) {
+					t.Errorf("the verify step's refusal lines %q hold no %d: the refusal names the counts it found and the ones node.paths records, since the paths themselves are the session's (issue #847's audit finding M1)", lines, n)
+				}
+			}
+
+			if tc.recorded && !strings.Contains(lines, tree.runner) {
+				t.Errorf("the verify step's refusal lines %q name no %q: the root the refusal names is the one the root-owned node.paths records (issue #847's audit finding M1)", lines, tree.runner)
+			}
+
+			if strings.Contains(out, tc.refuse) {
+				t.Errorf("the verify step's output %q holds %q, a name the model session left: after the session every path under /home/runner may be the session's, so the refusal prints only the check, the counts and the paths node.paths records, or prefixes of them (issue #847's audit finding M1)", out, tc.refuse)
+			}
+		})
+	}
+
+	// The record step runs before the session, so it may name the paths it finds; a name with a newline in
+	// it must still be one line of text, so a session's name cannot complete a workflow command of its own.
+	t.Run("the record step neutralises a node's name that holds a newline and an ::add-mask:: command", func(t *testing.T) {
+		t.Parallel()
+
+		tree := newAuditRunnerTree(t)
+		auditStepAddNode(t, tree, "node9\n::add-mask::x")
+
+		record := tree.stepCode(t, auditModelRecordStep)
+
+		out, err := tree.run(t, record)
+		if err == nil {
+			t.Fatalf("the record step passed over a node whose name holds a newline and an ::add-mask:: command, want it to refuse: sha256sum escapes a name with a newline in it, so the manifest's coverage check reads no digest of the node and the step is one that digests a node its manifest does not cover (issue #847)")
+		}
+
+		lines := auditStepCommandLines(out)
+
+		if len(lines) != 1 {
+			t.Errorf("the record step's output holds %d lines that start with %q (%q), want exactly one: the paths it names carry their control characters neutralised, so a name holding a newline and ::add-mask:: is one line of text and no second workflow command (issue #847's audit finding M1)", len(lines), "::", lines)
+		}
+
+		if !strings.Contains(out, "::error title=Audit model::") {
+			t.Errorf("the record step's output %q holds no ::error title=Audit model:: line: every refusal of either step is that line (issue #847)", out)
+		}
+	})
+}
+
+// TestAuditVerifyStepComparesTheTreeBeforeTheDigests pins issue #847's audit finding L1: the tree's entry
+// list is read with no file's bytes, so the verify step compares it before /usr/bin/sha256sum --check
+// reads the manifest. A FIFO in the upload action's tree, in place of a file the record step digested,
+// makes sha256sum wait on its open; the tree compare refuses the entry's type first, so the step ends with
+// its own refusal line rather than on its timeout-minutes, with the digest still waiting.
+func TestAuditVerifyStepComparesTheTreeBeforeTheDigests(t *testing.T) {
+	t.Parallel()
+
+	tree := newAuditRunnerTree(t)
+	record := tree.stepCode(t, auditModelRecordStep)
+	verify := tree.stepCode(t, auditModelVerifyStep)
+
+	if out, err := tree.run(t, record); err != nil {
+		t.Fatalf("the record step over the tree before the session failed: %v, output %q (issue #847)", err, out)
+	}
+
+	action := filepath.Join(tree.action, "action.yml")
+	auditStepRemove(t, action)
+	auditStepFIFO(t, action)
+
+	out, err := tree.runWithin(t, verify, auditStepPrompt)
+
+	if !strings.Contains(out, auditRefusalTree[0]) {
+		t.Errorf("the verify step over the tree with a FIFO in the upload action's action.yml failed with %v, output %q, which names no %q: the tree compare reads no file's bytes, so it runs before /usr/bin/sha256sum --check reads the manifest, and a FIFO's open stops a digest from ending the step on its timeout-minutes (issue #847's audit finding L1)", err, out, auditRefusalTree[0])
+
+		// Before the compare runs first the digest waits on the FIFO's open and the step's own limit ends
+		// it with that child still waiting: a writer's open lets the child read EOF and exit.
+		auditStepReleaseFIFO(t, action)
+	}
+}
+
+// TestAuditRecordAndVerifyStepsHoldTheRootSearchAndLinkEdges pins the edges of the root search that both
+// steps share (issue #847's audit finding L3): the runner root is the one bin/Runner.Worker that is a
+// regular file at depth 5 or less under /home/runner, work pruned, so a link in that file's place is no
+// second root and a real one below the depth is out of the search; both steps pass over the tree such a
+// decoy leaves. The links the two steps must refuse are the drifts table's cases.
+func TestAuditRecordAndVerifyStepsHoldTheRootSearchAndLinkEdges(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		apply func(t *testing.T, tree *auditRunnerTree)
+	}{
+		{
+			name: "a linked bin/Runner.Worker at depth 2 is no runner root",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepSymlink(t, filepath.Join(tree.root, "decoy", "bin", "Runner.Worker"),
+					filepath.Join(tree.runner, "bin", "Runner.Worker"))
+			},
+		},
+		{
+			name: "a real bin/Runner.Worker at depth 6 is out of the search",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepFile(t, filepath.Join(tree.root, "a", "b", "c", "d", "bin", "Runner.Worker"), "deep runner worker\n")
+			},
+		},
+	} {
+		t.Run("both steps pass over "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+			tc.apply(t, tree)
+
+			record := tree.stepCode(t, auditModelRecordStep)
+			verify := tree.stepCode(t, auditModelVerifyStep)
+
+			out, err := tree.run(t, record)
+			if err != nil {
+				t.Fatalf("the record step over the tree with %s failed: %v, output %q: the root search reads bin/Runner.Worker regular files at depth 5 or less only, work pruned, so the decoy is no root and the step records the one root and its four nodes (issue #847's audit finding L3)", tc.name, err, out)
+			}
+
+			out, err = tree.run(t, verify)
+			if err != nil {
+				t.Fatalf("the verify step over the tree with %s failed: %v, output %q: it re-locates the same one root and node set the record step recorded, so the decoy changes nothing (issue #847's audit finding L3)", tc.name, err, out)
+			}
+		})
+	}
+}
+
+// The check phrases a refusal names the check it is about by, as the steps print them (the design's S4):
+// one of each list must appear in the step's output. A bare word such as "root", "node" or "link" is
+// no phrase of its own: the steps' prose holds it for other reasons too, so a refusal the case is not
+// about could pass for it.
 var (
-	auditRefusalRoot         = []string{"runner root", "the runner's root", "root"}
-	auditRefusalRootOrLink   = []string{"runner root", "the runner's root", "root", "link"}
-	auditRefusalLink         = []string{"link"}
-	auditRefusalNode         = []string{"runner node", "the runner's node", "node"}
-	auditRefusalGlobalFolder = []string{"global folder"}
-	auditRefusalNodeSet      = []string{"node.paths", "node set", "node list", "node digests"}
+	auditRefusalRoot         = []string{"the runner root check"}
+	auditRefusalRootOrLink   = []string{"the runner root check", "the link check"}
+	auditRefusalLink         = []string{"the link check"}
+	auditRefusalNode         = []string{"the runner node check"}
+	auditRefusalGlobalFolder = []string{"the node global folder check"}
+	auditRefusalNodeSet      = []string{"the node set check"}
+	auditRefusalManifest     = []string{"the manifest check"}
+	auditRefusalTree         = []string{"the upload action's tree is not the tree the job recorded before the model session"}
+	auditRefusalDigests      = []string{"the upload action's code is not the code the job recorded before the model session"}
 )
 
 // apply moves the tree out of the shape the record step recorded, as the case's kind and path say.
@@ -462,12 +759,22 @@ func (d auditTreeDrift) apply(t *testing.T, tree *auditRunnerTree) {
 		if err := os.Rename(tree.runner, at); err != nil {
 			t.Fatalf("os.Rename(%q, %q) = %v, want the runner root moved, as a session that reshaped the image would leave it (issue #847)", tree.runner, at, err)
 		}
+	case auditDriftSymlinkAt:
+		auditStepSymlink(t, at, tree.expand(d.target))
+	case auditDriftRetargetLink:
+		if err := os.Remove(at); err != nil {
+			t.Fatalf("os.Remove(%q) = %v, want the link the case retargets (issue #847)", at, err)
+		}
+
+		auditStepSymlink(t, at, tree.expand(d.target))
 	}
 }
 
 // requireRefusal fails unless step failed, with an ::error title=Audit model:: line that names one of the
-// drift's checks, and the drift's path.
-func (tree *auditRunnerTree) requireRefusal(t *testing.T, step, out string, err error, drift auditTreeDrift) {
+// drift's checks, and the drift's path: the verify step's case names the recorded path where verifyPaths
+// says so, since a path the model session left is one the step must not print (issue #847's audit finding
+// M1).
+func (tree *auditRunnerTree) requireRefusal(t *testing.T, step, out string, err error, drift auditTreeDrift, verify bool) {
 	t.Helper()
 
 	if err == nil {
@@ -483,16 +790,21 @@ func (tree *auditRunnerTree) requireRefusal(t *testing.T, step, out string, err 
 		t.Errorf("%s failed with %v, output %q, which names none of %v: the refusal names the check it is about (issue #847)", step, err, out, drift.checks)
 	}
 
-	paths := make([]string, 0, len(drift.paths))
-	for _, path := range drift.paths {
+	wanted := drift.paths
+	if verify && drift.verifyPaths != nil {
+		wanted = drift.verifyPaths
+	}
+
+	paths := make([]string, 0, len(wanted))
+	for _, path := range wanted {
 		paths = append(paths, tree.expand(path))
 	}
 
-	if !auditHoldsOneOf(out, paths) {
+	if len(paths) > 0 && !auditHoldsOneOf(out, paths) {
 		t.Errorf("%s failed with %v, output %q, which names none of %v: the refusal names the path it found or missed (issue #847)", step, err, out, paths)
 	}
 
-	if !drift.refusalLine {
+	if !drift.refusalLine || len(paths) == 0 {
 		return
 	}
 
@@ -518,6 +830,43 @@ func auditHoldsOneOf(text string, wants []string) bool {
 	}
 
 	return false
+}
+
+// auditHoldsNumber reports whether text holds n as a number of its own, with no digit on either side, so
+// the digits a node's own name holds (node24) are no count.
+func auditHoldsNumber(text string, n int) bool {
+	want := strconv.Itoa(n)
+
+	for i := 0; ; {
+		j := strings.Index(text[i:], want)
+		if j < 0 {
+			return false
+		}
+
+		j += i
+		before := j == 0 || text[j-1] < '0' || text[j-1] > '9'
+		after := j+len(want) == len(text) || text[j+len(want)] < '0' || text[j+len(want)] > '9'
+
+		if before && after {
+			return true
+		}
+
+		i = j + 1
+	}
+}
+
+// auditStepCommandLines returns the output's lines that start with "::", the lines GitHub's runner reads as
+// workflow commands (issue #847's audit finding M1).
+func auditStepCommandLines(out string) []string {
+	var lines []string
+
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "::") {
+			lines = append(lines, line)
+		}
+	}
+
+	return lines
 }
 
 // newAuditRunnerTree builds the tree the hosted runner installs, under directories of the test's own.
@@ -575,6 +924,12 @@ func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 
 	auditStepFile(t, filepath.Join(tree.action, "action.yml"), auditStepActionCanary+"\n")
 	auditStepFile(t, filepath.Join(tree.action, "dist", "upload", "index.js"), auditStepActionCanary+"\n")
+	// A link inside the action's tree, with two files for it to point at: a list of the tree's entries' types
+	// and paths alone records the link and not its target, so only a list that records the target shows one
+	// retargeted between the two steps (issue #847's review finding 3).
+	auditStepFile(t, filepath.Join(tree.action, "dist", "upload", "helper.js"), "helper\n")
+	auditStepFile(t, filepath.Join(tree.action, "dist", "upload", "other.js"), "other\n")
+	auditStepSymlink(t, filepath.Join(tree.action, "dist", "upload", "link.js"), "helper.js")
 
 	return tree
 }
@@ -694,9 +1049,19 @@ func (tree *auditRunnerTree) requireNodePaths(t *testing.T, nodes []string) {
 }
 
 // run writes the step's script and runs it with bash, the two roots rewritten to the tree's directories,
-// and returns its combined output: the test fails when the output holds a fixture file's bytes or the
-// step's canary environment value, which no step's output may print (issue #847).
+// and returns its output: the test fails when the output holds a fixture file's bytes or the step's canary
+// environment value, which no step's output may print (issue #847).
 func (tree *auditRunnerTree) run(t *testing.T, code []string) (string, error) {
+	t.Helper()
+
+	return tree.runWithin(t, code, auditStepLimit)
+}
+
+// runWithin is run with the case's own limit, and its output goes to a file rather than a pipe: a step the
+// limit ends while one of its own children still waits on a path's open holds no pipe open, so the case
+// ends on its limit with the step's output so far instead of blocking the test binary (issue #847's audit
+// finding L1).
+func (tree *auditRunnerTree) runWithin(t *testing.T, code []string, limit time.Duration) (string, error) {
 	t.Helper()
 
 	script := tree.rewrite(t, strings.Join(code, "\n")+"\n")
@@ -714,7 +1079,12 @@ func (tree *auditRunnerTree) run(t *testing.T, code []string) (string, error) {
 		t.Fatalf("close the step's script: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), auditStepLimit)
+	log, err := os.CreateTemp(tree.scripts, "step-*.log")
+	if err != nil {
+		t.Fatalf("os.CreateTemp(%q) = %v, want a file the step's output is written to", tree.scripts, err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "/usr/bin/bash", file.Name())
@@ -725,8 +1095,20 @@ func (tree *auditRunnerTree) run(t *testing.T, code []string) (string, error) {
 		"LC_ALL=C",
 		auditStepEnvCanaryName + "=" + auditStepEnvCanaryValue,
 	}
+	cmd.Stdout = log
+	cmd.Stderr = log
 
-	out, runErr := cmd.CombinedOutput()
+	runErr := cmd.Run()
+
+	if err := log.Close(); err != nil {
+		t.Fatalf("close the step's output file: %v", err)
+	}
+
+	out, err := os.ReadFile(log.Name())
+	if err != nil {
+		t.Fatalf("read the step's output: %v", err)
+	}
+
 	text := string(out)
 
 	if strings.Contains(text, auditStepNodeCanary) || strings.Contains(text, auditStepActionCanary) {
@@ -912,6 +1294,29 @@ func auditStepFIFO(t *testing.T, path string) {
 	if out, err := exec.CommandContext(t.Context(), mkfifo, path).CombinedOutput(); err != nil {
 		t.Fatalf("%s %q = %v, %q, want a FIFO the tree holds (issue #847)", mkfifo, path, err, out)
 	}
+}
+
+// auditStepReleaseFIFO lets a reader a case's own limit left waiting on fifo finish: a writer's open ends
+// its wait and the close gives it EOF, so the digest exits instead of outliving the test. Where no reader
+// waits, the writer's open waits for one and its own short limit ends the shell (issue #847's audit
+// finding L1).
+func auditStepReleaseFIFO(t *testing.T, fifo string) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	if out, err := exec.CommandContext(ctx, "/usr/bin/bash", "-c", `exec 3>"$1"`, "bash", fifo).CombinedOutput(); err != nil && ctx.Err() == nil {
+		t.Errorf("opening %q for writing = %v, %q, want the writer that releases a digest left waiting on it (issue #847)", fifo, err, out)
+	}
+}
+
+// auditStepAddNode puts a node binary under the runner root, at externals/<name>/bin/node, as a session
+// that added a node to the image would (issue #847).
+func auditStepAddNode(t *testing.T, tree *auditRunnerTree, name string) {
+	t.Helper()
+
+	auditStepFile(t, filepath.Join(tree.runner, "externals", name, "bin", "node"), auditStepNodeCanary+" added node\n")
 }
 
 // TestRunbookDropsTheRunnerOfTheSameImageSentence pins the docs half of issue #847's fix: the runbook's
