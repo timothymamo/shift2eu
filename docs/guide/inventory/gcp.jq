@@ -257,7 +257,9 @@ def reaches($proxies):
             cap("ipv6"; any($d.networkInterfaces[]?;
               (.ipv6AccessConfigs // []) | length > 0 or .stackType == "IPV4_IPV6"))
           ],
-          size: ($machinetypes[$d.machineType | key] as $m
+          # An instance the asset listing names but the instance list does not
+          # (a failed list) has no machine type, and so no size.
+          size: ($machinetypes[($d.machineType | key) // ""] as $m
             | if $m == null then null
               else size_of({vcpus: $m.guestCpus, memoryGiB: (if $m.memoryMb == null then null else $m.memoryMb / 1024 end)}) end)}
       elif .assetType == "compute.googleapis.com/InstanceGroupManager" then
