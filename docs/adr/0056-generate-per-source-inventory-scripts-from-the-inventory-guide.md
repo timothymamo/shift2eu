@@ -70,7 +70,8 @@ The generator refuses a program holding the delimiter line.
   while one that fails deeper, inside a loop the guide writes, only marks the step failed and the loop
   goes on, as the guide says its loops do. The step fails on either; it warns, named in the end-of-run
   summary with exit 0, when it succeeds but writes to stderr, as the guide's paged list does when what
-  it collected may be incomplete. A step's stderr is shown once it ends. The script itself keeps
+  it collected may be incomplete. `run_step` captures a step's stderr only, shown once the step ends;
+  what a step prints to its stdout goes to the script's stdout and is never a warning (issue #845). The script itself keeps
   `pipefail` on throughout. The commands of one step are still chained with `&&` in the generated
   function, so the text reads as what it does. A command whose comment starts `# Optional` runs only
   with `--with-optional`. The first command of each
@@ -82,7 +83,14 @@ The generator refuses a program holding the delimiter line.
   component and removes only a directory it created in that run. A `--out` whose `mkdir` fails (its
   parent is a regular file, say) exits 2 before any CLI call and removes nothing. A `--out` that is
   itself a symbolic link is refused, but a symbolic link among the *parents* of `--out` is allowed:
-  macOS's `/tmp` is one. `--out`'s `mkdir -p` comes before any CLI call, and the configured region is
+  macOS's `/tmp` is one. A `--out` that resolves to the root directory (`/./`, `/x/../..`, `//`, a
+  relative path climbing to it, or a path through a link to `/`) is refused with exit 2 for that
+  reason, before any `mkdir` and any CLI call (issue #845). The script resolves it as `mkdir -p` would,
+  creating nothing: from the working directory's `pwd -P` for a relative path, each component that
+  exists as a directory followed with `cd -P`, a component that does not exist yet appended as written,
+  and `..` taking one component off the path built so far. A purely lexical check would miss a link
+  to `/` among the components, and a `cd -P` of the whole path cannot follow components that do not
+  exist yet. `--out`'s `mkdir -p` comes before any CLI call, and the configured region is
   read by one (`aws configure get region`), so a run that finds no region exits 2 and leaves an empty
   `--out` behind. When `<out>/<source>` existed empty before the run, it is kept, and the message names
   the region directories the run removed from it.

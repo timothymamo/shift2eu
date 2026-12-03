@@ -80,6 +80,60 @@ region_name() {
   esac
 }
 
+# resolves_to_root reports whether the directory path $1 resolves to the root
+# directory, the way mkdir -p and the kernel resolve it, and creates nothing: a
+# relative path starts at the working directory's physical path, a component
+# that exists as a directory is followed through cd -P, so a symbolic link
+# counts as where it points, and a component that does not exist yet is
+# appended as written, since mkdir -p would create it as a real directory. ..
+# then goes up one component of the path built so far, which is physical up to
+# there; . and empty components are skipped.
+resolves_to_root() {
+  case $1 in
+    /*) root_path=/ ;;
+    *)
+      if ! root_path=$(pwd -P); then
+        return 1
+      fi
+      ;;
+  esac
+  root_rest=$1
+  while [ -n "$root_rest" ]; do
+    case $root_rest in
+      */*)
+        root_part=${root_rest%%/*}
+        root_rest=${root_rest#*/}
+        ;;
+      *)
+        root_part=$root_rest
+        root_rest=
+        ;;
+    esac
+    case $root_part in
+      '' | .) ;;
+      ..)
+        root_path=${root_path%/*}
+        if [ -z "$root_path" ]; then
+          root_path=/
+        fi
+        ;;
+      *)
+        if [ "$root_path" = / ]; then
+          root_next="/$root_part"
+        else
+          root_next="$root_path/$root_part"
+        fi
+        if [ -d "$root_next" ] && root_resolved=$(cd -P -- "$root_next" 2> /dev/null && pwd -P); then
+          root_path=$root_resolved
+        else
+          root_path=$root_next
+        fi
+        ;;
+    esac
+  done
+  [ "$root_path" = / ]
+}
+
 failed=
 warned=
 
@@ -98,16 +152,20 @@ step_mark='shift2eu-inventory: a command of this step failed'
 # writes, is marked and the loop goes on, as the guide says its loops do. The
 # step fails when it ends with a failure or a mark; it warns when it succeeds
 # but writes to stderr, which the guide's commands do when what they collected
-# may be incomplete. Its stderr is shown once it ends.
+# may be incomplete. Its stderr is shown once it ends. Only its stderr is
+# captured: fd 3 is the script's stdout, opened outside the substitution, so
+# what the step prints to its stdout goes there and never counts as a warning.
 run_step() {
   say "$AWS_REGION: $2"
   set +e
-  step_err=$({ (
-    set -E -o pipefail
-    step_level=$BASH_SUBSHELL
-    trap 'printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi' ERR
-    "$1"
-  ) 2>&1 1>&3 3>&-; } 3>&1)
+  {
+    step_err=$( (
+      set -E -o pipefail
+      step_level=$BASH_SUBSHELL
+      trap 'printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi' ERR
+      "$1"
+    ) 2>&1 1>&3 3>&-)
+  } 3>&1
   step_status=$?
   set -e
   case $step_err in
@@ -467,7 +525,8 @@ if [ "$all_regions" = 1 ] && [ -n "$regions" ]; then
   usage_error "--region all takes no other --region"
 fi
 
-# --out: never empty, never /, never an option, never a symbolic link itself.
+# --out: never empty, never /, never an option, never a symbolic link itself,
+# never a path that resolves to the root directory (/./, /x/../..).
 case $out_dir in
   '') usage_error "--out is empty" ;;
   -*) usage_error "--out $out_dir starts with -" ;;
@@ -480,6 +539,9 @@ if [ "$out_dir" = / ]; then
 fi
 if [ -L "$out_dir" ]; then
   usage_error "--out $out_dir is a symbolic link: pass the directory it points to"
+fi
+if resolves_to_root "$out_dir"; then
+  usage_error "--out $out_dir resolves to the root directory, /, and is refused: pass a directory of its own"
 fi
 
 raw="$out_dir/aws"

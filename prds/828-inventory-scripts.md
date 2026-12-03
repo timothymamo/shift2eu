@@ -67,7 +67,8 @@ Common options:
   successful build, and also when it stops early (a trap), and says so. It deletes only the directory it
   created in that run: it creates `<dir>/<source>` with `mkdir` without `-p` on that last component
   (the parents with `mkdir -p`), records that it did, and the trap and the clean-up remove it only when
-  that record is set, never a path it did not create. It refuses an empty `--out`, `/`, and a value
+  that record is set, never a path it did not create. It refuses an empty `--out`, `/`, a value that
+  resolves to the root directory (`/./`, `/x/../..`: for that reason, before any `mkdir`), and a value
   that starts with `-`, before any CLI call. It also refuses, with exit 2 before any CLI call, a
   `--out` that is a symbolic link, and a `<dir>/<source>` that exists as one. Its `rm -r` never
   follows a symbolic link: it names the directory it created, not a path through a link, and `rm -r`
