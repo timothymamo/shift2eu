@@ -381,3 +381,15 @@ the growth with the maintainer. It is above the PRD's estimate (below 64 KiB gzi
 (267.4 KiB), a third more than the module's growth, the base64 encoding. Both budgets keep their headroom
 (2.13 MiB decoded, 0.51 MiB gzip-compressed). Above the budgets TinyGo is still the next step (ADR 0035).
 The maintainer accepted the raw growth above the 200 KiB estimate on 2026-11-30 (PRD #584, decision 18).
+
+## Amendment: the inventory scripts are served as text (PRD #828 milestone 3)
+
+*Amended 2026-12-03 (PRD #828 milestone 3):* the bundle now holds `shift2eu-inventory-aws.sh`,
+`shift2eu-inventory-gcp.sh` and `shift2eu-inventory-azure.sh` at its root, manifest files like every
+other, which `ci/sitedeploy` uploads as `text/plain; charset=utf-8` (ADR 0042). Check 1 now also judges
+their media type: each script's `KindManifestFile` check, its target the script's name, fails unless the
+`Content-Type` is `text/plain`, parameters allowed and compared as a media type, without regard to case,
+as check 10 compares the module script's `text/javascript`. A script whose bytes match but which the edge
+serves under another type (HTML, JavaScript, a binary) is rendered as a page, loadable as a script, or
+handed to the download shelf: none of those is the text a visitor is asked to read before running it. Only the media type is
+judged, not the charset, which an origin may leave out. The other manifest files' checks are unchanged.

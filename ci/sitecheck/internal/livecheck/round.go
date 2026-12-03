@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -22,6 +23,18 @@ const (
 	privacyPage = "privacy.html"
 	verifyPage  = "verify.html"
 )
+
+// inventoryScripts are the inventory scripts a site serves at its root (PRD
+// #828 milestone 3): manifest files whose check also wants the media type
+// scriptMediaType, so a visitor's browser shows a script as text.
+var inventoryScripts = []string{
+	"shift2eu-inventory-aws.sh",
+	"shift2eu-inventory-gcp.sh",
+	"shift2eu-inventory-azure.sh",
+}
+
+// scriptMediaType is the media type an inventory script is served with.
+const scriptMediaType = "text/plain"
 
 // The targets of the KindHSTS checks of a record that could not be read.
 const (
@@ -284,6 +297,11 @@ func (c *checker) round(ctx context.Context) Report {
 
 		err := judgeFile(f, file.SHA256)
 		matched[file.Path] = err == nil
+
+		if err == nil && slices.Contains(inventoryScripts, file.Path) {
+			err = judgeScriptType(f)
+		}
+
 		r.add(KindManifestFile, file.Path, err)
 	}
 
@@ -377,6 +395,18 @@ func judgeFile(f fetched, digest string) error {
 
 	if got := sha256Hex(f.body.Data); got != digest {
 		return fmt.Errorf("the body's SHA-256 after decoding is %s, the manifest's %s", got, digest)
+	}
+
+	return nil
+}
+
+// judgeScriptType returns nil when f, an inventory script, is served as
+// scriptMediaType, with parameters allowed (compared as a media type, without
+// regard to case, as MeasureModuleScript compares the module script's).
+func judgeScriptType(f fetched) error {
+	contentType := strings.Join(f.header.Values("Content-Type"), ", ")
+	if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || mediaType != scriptMediaType {
+		return fmt.Errorf("the Content-Type %s is not %s", Quote(contentType), scriptMediaType)
 	}
 
 	return nil

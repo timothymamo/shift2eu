@@ -6,8 +6,9 @@
 // configured canonical host and apex and the manifest's paths, and judges what
 // the edge serves:
 //
-//   - every manifest file, digest after content decoding, no redirect followed
-//     (KindManifestFile);
+//   - every manifest file, digest after content decoding, no redirect followed,
+//     and for the three inventory scripts (PRD #828 milestone 3) also the
+//     media type text/plain, parameters allowed (KindManifestFile);
 //   - the root, the bytes of the manifest's index.html (KindRoot);
 //   - every service worker path answers, with a status outside 2xx; no
 //     response at all fails too (KindServiceWorker);
