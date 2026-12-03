@@ -38,9 +38,12 @@ const (
 // then the other names that hold no digest (the pages, LICENSE and NOTICE),
 // each group sorted (the manifest's files are sorted already).
 //
-// The inventory scripts go up with the assets, before manifest.json: they
-// are names a release adds, which no earlier page links, so uploading them
-// early leaves no window in which the manifest lists a file that answers 404.
+// The inventory scripts go up with the assets, before manifest.json, so the
+// manifest never lists a file that answers 404. The cost, from the second
+// release that ships them on: a deploy that fails between the scripts and
+// manifest.json leaves the new scripts served under the old manifest (the
+// digest comparison of verify.html and the live check report the mismatch)
+// until the deploy is rerun.
 func (r *run) uploadOrder() []string {
 	var first, mutable []string
 

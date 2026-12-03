@@ -664,7 +664,7 @@ jq -r .version "$W/good-manifest.json"   # PASS: the value of $GOOD
 # Each key's newest version written before $T, copied over the current one, only after a verified manifest
 test -s "$W/good-manifest.json" || echo "FAIL no verified manifest of $GOOD: the copy is skipped"
 pages="$(jq -r '.files[].path | select(test("^(about|index|inventory|privacy|verify)\\.html$"))' "$W/good-manifest.json")"; echo $pages   # PASS: about.html index.html inventory.html privacy.html verify.html (the four without about.html before issue #528)
-scripts="$(jq -r '.files[].path | select(test("^shift2eu-inventory-(aws|gcp|azure)\\.sh$"))' "$W/good-manifest.json")"; echo $scripts   # PASS: shift2eu-inventory-aws.sh shift2eu-inventory-gcp.sh shift2eu-inventory-azure.sh (nothing before PRD #828 milestone 3)
+scripts="$(jq -r '.files[].path | select(test("^shift2eu-inventory-(aws|gcp|azure)\\.sh$"))' "$W/good-manifest.json")"; echo $scripts   # PASS: shift2eu-inventory-aws.sh shift2eu-inventory-azure.sh shift2eu-inventory-gcp.sh (nothing before PRD #828 milestone 3)
 test -s "$W/good-manifest.json" && for k in $pages $scripts LICENSE NOTICE manifest.json; do
   # LastModified prints as +00:00 or Z, with or without milliseconds: both sides compared as epoch seconds
   v="$(aws s3api list-object-versions --bucket "$B" --prefix "$k" --output json | jq -r --arg k "$k" --arg t "$T" 'def s: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601; [.Versions[]? | select(.Key == $k and (.LastModified | s) < ($t | s))] | max_by(.LastModified | s) | .VersionId // empty')"
@@ -765,11 +765,15 @@ aws s3api list-objects-v2 --bucket "$B" --output json | jq -c --slurpfile known 
 # module.* objects are stored gzip-compressed, with Content-Encoding: gzip: such a version is hashed through gunzip -c.
 # A version that matches is current: PASS; else copied over the current one (copy-object keeps its headers).
 # No version matches: $GOOD's key a FAIL, another release's key deleted (a delete marker).
+# An inventory script $GOOD does not list ($GOOD before PRD #828 milestone 3) is never deleted: it stays served
+# (ADR 0042, amendment for PRD #828), the block prints its delete-object line, and a current version no release
+# wrote is a FAIL for you to remove with that line.
 # A version that cannot be downloaded: the key a FAIL, neither restored nor deleted
 H='def want: "public, max-age=300" as $s | "public, max-age=31536000, immutable" as $i
   | if . == "manifest.json" then ["application/json", $s, null]
     elif test("^(about|index|inventory|privacy|verify)\\.html$") then ["text/html; charset=utf-8", $s, null]
     elif . == "LICENSE" or . == "NOTICE" then ["text/plain; charset=utf-8", $s, null]
+    elif test("^shift2eu-inventory-(aws|gcp|azure)\\.sh$") then ["text/plain; charset=utf-8", $s, null]
     elif test("^style\\.[0-9a-f]{16}\\.css$") then ["text/css; charset=utf-8", $i, null]
     elif test("^(page|wasm_exec)\\.[0-9a-f]{16}\\.js$") then ["text/javascript; charset=utf-8", $i, null]
     elif test("^module\\.[0-9a-f]{16}\\.js$") then ["text/javascript; charset=utf-8", $i, "gzip"]
@@ -780,10 +784,13 @@ H='def want: "public, max-age=300" as $s | "public, max-age=31536000, immutable"
 : > "$W/failed-keys.txt"; ok=no   # guarded as the third block: no key is checked, restored or deleted unless the first block passed
 test ! -s "$W/failed.txt" && test -s "$W/manifest-$GOOD.json" && jq -e 'index("manifest.json") and index("index.html")' "$W/known-keys.json" >/dev/null && ok=yes
 for k in $([ "$ok" = yes ] && jq -r '.[]' "$W/known-keys.json"); do
-  ours=yes
+  ours=yes; keep=""
   if [ "$k" = manifest.json ]; then want="$(shasum -a 256 < "$W/manifest-$GOOD.json" | cut -d' ' -f1)"
   else want="$(jq -r --arg k "$k" '.files[] | select(.path == $k) | .sha256' "$W/manifest-$GOOD.json")"; fi
   [ -n "$want" ] || { ours=no; want="$(jq -r --arg k "$k" '.files[] | select(.path == $k) | .sha256' "$W"/manifest-v*.json | sort -u)"; }
+  # An inventory script $GOOD does not list: never deleted here, its delete-object line printed for you instead
+  [ "$ours" = no ] && printf '%s\n' "$k" | grep -qxE 'shift2eu-inventory-(aws|gcp|azure)\.sh' \
+    && keep="$k stays served, unlisted by $GOOD's manifest: aws s3api delete-object --bucket $B --key $k to remove it"
   if ! aws s3api list-object-versions --bucket "$B" --prefix "$k" --output json > "$W/versions.json"; then
     echo "FAIL $k: its versions could not be listed"; echo "$k" >> "$W/failed-keys.txt"; continue
   fi
@@ -797,12 +804,15 @@ for k in $([ "$ok" = yes ] && jq -r '.[]' "$W/known-keys.json"); do
     printf '%s\n' "$want" | grep -qxF "$got" && { v="$c"; break; }
   done
   if [ -n "$dl" ]; then echo "FAIL $k: version $dl could not be downloaded; nothing restored or deleted"; echo "$k" >> "$W/failed-keys.txt"
-  elif [ -n "$v" ] && [ "$v" = "$cur" ]; then echo "PASS $k is current and a release's"
+  elif [ -n "$v" ] && [ "$v" = "$cur" ]; then echo "PASS $k is current and a release's"; [ -z "$keep" ] || echo "$keep"
   elif [ -n "$v" ]; then
     aws s3api copy-object --bucket "$B" --key "$k" --copy-source "$B/$k?versionId=$v" --query VersionId --output text \
       && echo "PASS $k restored from $v" || { echo "FAIL $k: the copy of $v failed"; echo "$k" >> "$W/failed-keys.txt"; }
+    [ -z "$keep" ] || echo "$keep"
   elif [ "$ours" = yes ]; then echo "FAIL $k: no version with $GOOD's digest and the deploy's headers"; echo "$k" >> "$W/failed-keys.txt"
   elif [ -z "$cur" ]; then echo "PASS $k: another release's key, not served"
+  elif [ -n "$keep" ]; then
+    echo "FAIL $k: no version of another release's, nothing deleted; $keep"; echo "$k" >> "$W/failed-keys.txt"
   else
     aws s3api delete-object --bucket "$B" --key "$k" >/dev/null \
       && echo "PASS $k deleted: no version of another release's" || { echo "FAIL $k not deleted"; echo "$k" >> "$W/failed-keys.txt"; }
@@ -811,8 +821,14 @@ done
 if [ "$ok" != yes ]; then echo "FAIL: the first block did not pass; nothing checked"
 elif [ -s "$W/failed-keys.txt" ]; then echo "FAIL these keys:"; cat "$W/failed-keys.txt"
 else echo "PASS every key a release's"; fi
-# FAIL a key of $GOOD's with no matching version: redeploy $GOOD (the first block of R12, within 30 days), or cut a fixing release
-# PASS: "PASS every key a release's"; then run this block once more: only "is current" and "not served" lines, and that last PASS line
+# FAIL a key of $GOOD's with no matching version: redeploy $GOOD (the first block of R12, within 30 days), or cut a fixing release.
+# $GOOD's keys are those its manifest lists: the three inventory scripts only from PRD #828 milestone 3 on; before it a missing
+# script is "not served", a PASS
+# FAIL an inventory script $GOOD does not list, its current version no release's: run the delete-object line it printed
+# (a delete marker), then this block again
+# PASS: "PASS every key a release's"; then run this block once more: only "is current" and "not served" lines, the
+# "stays served" lines of the inventory scripts $GOOD does not list (remove those by hand when they should not stay,
+# then purge the cache), and that last PASS line
 ```
 
 ```bash

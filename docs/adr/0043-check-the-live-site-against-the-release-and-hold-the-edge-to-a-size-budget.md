@@ -389,7 +389,7 @@ The maintainer accepted the raw growth above the 200 KiB estimate on 2026-11-30 
 other, which `ci/sitedeploy` uploads as `text/plain; charset=utf-8` (ADR 0042). Check 1 now also judges
 their media type: each script's `KindManifestFile` check, its target the script's name, fails unless the
 `Content-Type` is `text/plain`, parameters allowed and compared as a media type, without regard to case,
-as check 10 compares the module script's `text/javascript`. A script whose bytes match but which the edge
+as item 9 compares the module script's `text/javascript`. A script whose bytes match but which the edge
 serves under another type (HTML, JavaScript, a binary) is rendered as a page, loadable as a script, or
 handed to the download shelf: none of those is the text a visitor is asked to read before running it. Only the media type is
 judged, not the charset, which an origin may leave out. The other manifest files' checks are unchanged.
