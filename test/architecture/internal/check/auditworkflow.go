@@ -727,18 +727,28 @@ var (
 	// file the verify step re-locates and compares them with (issue #847).
 	recordNodePaths = command(`(?m)^`+wholeLines(nodePathsWrite, nodePathsInstall, `rm -f "${RUNNER_TEMP}/node.paths"`)+`$`,
 		nodePathsWrite+`, `+nodePathsInstall+` and rm -f "${RUNNER_TEMP}/node.paths", each on a line of its own: the runner root on the first line and each node after it, root-owned with mode 0444 in /srv/audit, where the session cannot rewrite them (issue #847)`)
-	// The runner root is the one directory under /home/runner whose
-	// bin/Runner.Worker is at depth 5 or less, work pruned so the run's
-	// checkout and unpacked actions under work/ hold no second one, found by
-	// a search that follows no link (issue #847).
-	recordRoot = command(`(?m)^`+wholeLines(`trap unreadable ERR`, rootSearch, `trap - ERR`)+`$`,
-		`trap unreadable ERR, `+rootSearch+` and trap - ERR, each on a line of its own: the runner root found by its bin/Runner.Worker, inside the ERR trap's pair of its own (issue #847)`)
-	verifyRoot = command(wholeLine(verifyRootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }`),
-		verifyRootSearch+` || { echo "`+rootUnreadableMsg+`"; exit 1; }, on a line of its own: the runner root found again by its bin/Runner.Worker, whose failure names the runbook step, since the step sets no ERR trap, and whose find sends its own stderr to 2>/dev/null inside the $(...), since its "Permission denied" line names a directory the model session chose (issue #847)`)
-	rootNone       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootNoneCond), rootNoneCond, rootNoneMsg)
-	rootMany       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootManyCond), rootManyCond, rootManyMsg)
-	verifyRootNone = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootNoneCond), rootNoneCond, verifyRootNoneMsg)
-	verifyRootMany = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(rootManyCond), rootManyCond, verifyRootManyMsg)
+	// The runner root is the version directory of the Runner.Worker that
+	// executes the step, bound through the step shell's process ancestry,
+	// never searched for under /home/runner: the hosted image keeps several
+	// cached runner versions, each with its own bin/Runner.Worker, and a
+	// search finds them all (issue #853, run 47118406605). Both steps walk
+	// the same bounded ancestry and place the worker the same way; each names
+	// its own refusals.
+	recordRoot = command(`(?m)^`+wholeLines(workerWalk...)+`\n(?:[^\n]*\n)*?`+wholeLines(workerVersion...)+`$`,
+		`the walk up the step shell's ancestors, from $PPID, at most ten, to the first whose /proc/<pid>/exe ends in /bin/Runner.Worker, then its <version> below /home/runner/actions-runner/cached/, each line on a line of its own: the runner root R is the Runner.Worker that executes the step, never one a search of /home/runner finds, since the hosted image keeps several cached runner versions (issue #853)`)
+	verifyRoot = because(recordRoot,
+		`the verify step binds the root as the record step did, so the root it requires to be node.paths' first line is the one the kernel says runs it (issue #853)`)
+	rootNone        = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(workerNoneCond), workerNoneCond, workerNoneMsg)
+	rootPlace       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(workerPlaceCond), workerPlaceCond, workerPlaceMsg)
+	rootLink        = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, workerLinkMsg)
+	verifyRootNone  = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(workerNoneCond), workerNoneCond, verifyWorkerNoneMsg)
+	verifyRootPlace = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(workerPlaceCond), workerPlaceCond, verifyWorkerPlaceMsg)
+	verifyRootLink  = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, verifyWorkerLinkMsg)
+	// The find-based root search issue #853 replaced: a search of
+	// /home/runner for bin/Runner.Worker prints every cached runner version
+	// the hosted image keeps, and cannot tell which one runs the step.
+	rootFindRefused = command(`(?m)^[ \t]*[^\n#]*\bfind[ \t][^\n]*Runner\.Worker`,
+		`a find that searches for bin/Runner.Worker, such as `+oldRootSearch+`: the runner root is the Runner.Worker that executes the step, bound through its process ancestry, since a search prints the hosted image's every cached runner version (issue #853, run 47118406605)`)
 	// Every node is checked before it is digested: node24, the one the
 	// upload action runs on, is there; no component from /home/runner down
 	// to a node, nor its lib or lib/node, is a link; each node is a regular
@@ -791,7 +801,7 @@ var (
 	recordCovered     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(actionCoveredCond), actionCoveredCond, actionCoveredMsg)
 	recordNodeCovered = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeCoveredCond), nodeCoveredCond, nodeCoveredMsg)
 	// The verify step reads the root and node set the record step recorded,
-	// requires the root it re-locates to be the recorded one and the node
+	// requires the root it binds to be the recorded one and the node
 	// set it recomputes to be the recorded list, before any digest is read
 	// (issue #847).
 	verifyRecordedRead = command(wholeLine(recordedRead), recordedRead+`, on a line of its own: the runner root and node set the record step installed (issue #847)`)
@@ -806,8 +816,9 @@ var (
 	// in one pipe, so it writes no file under $RUNNER_TEMP, which the session
 	// could have written; under pipefail a tree it cannot read fails the
 	// pipeline and so reaches the branch's runbook line (issue #836).
-	// The list holds each entry's type, path and, for a link, its target, so
-	// a link retargeted under the same name is a change it shows. The compare
+	// The list holds each entry's type, path and, for a link, its target; the
+	// record step refused every link, so a link the session adds is an entry
+	// the list shows (issue #853's item 1). The compare
 	// reads no file's bytes, so it runs before /usr/bin/sha256sum --check,
 	// which a FIFO in a file's place would stop at its open (issue #847's
 	// audit finding L1 and review finding 3).
@@ -846,9 +857,9 @@ var (
 		`set + (or shopt -u), a shell option turned off after set -euo pipefail: the verify step's one pipe and the record step's ERR trap depend on pipefail and set -e (issue #836)`)
 	// This deny list names a rule a line breaks; the exact pin of both steps'
 	// scripts (pinnedScript, recordScript and verifyScript) is the only guard
-	// against a later line that rebinds workers, runner, nodes, shown, found
+	// against a later line that rebinds worker, runner, nodes, shown, found
 	// or recorded after its check, which no rule here reads.
-	recordStepRefuses = []auditCommand{shellOptionOff}
+	recordStepRefuses = []auditCommand{shellOptionOff, rootFindRefused}
 	verifyNoModules   = recordNoModules
 	// The digest check is bounded: a FIFO swapped in after the tree compare
 	// costs 60 seconds, 65 if sha256sum ignores SIGTERM, and the check's own
@@ -883,15 +894,15 @@ var (
 )
 
 // The record and verify steps' shell, the words both pin (issue #847). The
-// runner root R is the directory whose bin/Runner.Worker the root search
-// finds: on the hosted image actions-runner/cached/<version>, at depth 3 of
-// /home/runner, so its bin/Runner.Worker is at depth 5 and a node,
-// R/externals/node24/bin/node, at depth 7, R four directories above it; the
-// old -maxdepth 6 search of /home/runner never reached a node. The root search
-// reads /home/runner to depth 5, prunes work, where the run's checkout and
-// unpacked actions under work/ could hold a decoy, and follows no link, so a
-// linked actions-runner, cached or version directory leaves no root. Every
-// path is quoted, and every refusal is one ::error line that names its check,
+// runner root R is the version directory of the Runner.Worker that executes
+// the step (issue #853): the step shell's parent, or the first of its
+// ancestors up to ten processes, whose /proc/<pid>/exe ends in
+// /bin/Runner.Worker, required at
+// /home/runner/actions-runner/cached/<version>/bin/Runner.Worker with
+// <version> one directory and no link from /home/runner down to R. The other
+// cached runner versions the hosted image keeps are ignored, where the
+// find-based search this replaced printed them all and refused every run (run
+// 47118406605). Every path is quoted, and every refusal is one ::error line that names its check,
 // never a file's bytes or an environment's value. The record step, before
 // the model session, names the paths it found, each with its control
 // characters replaced by ?, so a name holding a newline cannot start a second
@@ -919,48 +930,49 @@ const (
 	// nodePathsInstall is the record step's one line that names
 	// /srv/audit/node.paths.
 	nodePathsInstall = `sudo install -o root -g root -m 0444 "${RUNNER_TEMP}/node.paths" /srv/audit/node.paths`
-	rootSearch       = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
-	// The verify step's root search sends find's own stderr to /dev/null,
-	// inside the command substitution, so find's status still reaches the
-	// refusal while its "Permission denied" line, which names a directory the
-	// model session chose, never reaches the log; the record step keeps its
-	// stderr, since its ERR trap runs before the session (issue #847's review
-	// findings).
-	verifyRootSearch  = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print 2>/dev/null)"`
-	rootUnreadableMsg = "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"
-	rootNoneCond      = `if [ -z "${workers}" ]`
-	rootNoneMsg       = "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10"
-	rootManyCond      = `if [ "${workers}" != "${workers%%"${nl}"*}" ]`
-	rootManyMsg       = `::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/?}: see runbook step 10`
-	runnerRoot        = `runner="${workers%/bin/Runner.Worker}"`
-	node24Cond        = `if [ ! -f "${runner}/externals/node24/bin/node" ]`
-	node24Msg         = "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
-	nodeShown         = `shown="${node//[[:cntrl:]]/?}"`
-	componentLinkCond = `if [ -L "${part}" ]`
-	componentLinkMsg  = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
-	libLinkMsg        = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
-	nodeRegularCond   = `if [ ! -f "${node}" ]`
-	nodeRegularMsg    = "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
-	nodeRealPathCond  = `if [ "$(readlink -f "${node}")" != "${node}" ]`
-	nodeRealPathMsg   = "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
-	globalFolderCond  = `if [ -e "${node%/bin/node}/lib/node" ]`
-	globalFolderMsg   = "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
-	actionCoveredCond = `if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	actionCoveredMsg  = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10`
-	nodeCoveredCond   = `if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	nodeCoveredMsg    = "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
-	recordedRead      = `recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`
-	// The verify step's root refusals name the count it found and the root
-	// node.paths records, never a root it found (issue #847's audit finding
-	// M1).
-	verifyRootNoneMsg = `::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
-	verifyRootManyMsg = `::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
-	rootRecordedCond  = `if [ "${runner}" != "${recorded%%"${nl}"*}" ]`
-	rootRecordedMsg   = `::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10`
-	nodesFound        = `nodes=("${runner}"/externals/node*/bin/node)`
-	nodeSetFound      = `found="$(printf '%s\n' "${runner}" "${nodes[@]}")"`
-	nodeSetCond       = `if [ "${found}" != "${recorded}" ]`
-	nodeSetMsg        = `::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10`
+	// oldRootSearch is the record step's search issue #853 replaced, named
+	// by the refusal of any find for bin/Runner.Worker.
+	oldRootSearch = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"`
+	// The binding's three refusals: no Runner.Worker among the ancestors, one
+	// at another place than one version directory below cached, and a link
+	// from /home/runner down to R (issue #853). The record step, before the
+	// session, names the worker or the link it found.
+	workerNoneCond  = `if [ -z "${worker}" ]`
+	workerNoneMsg   = "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
+	workerPlaceCond = `if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]`
+	workerPlaceMsg  = "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+	workerLinkMsg   = "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+	// The verify step's three name the root node.paths records, never the
+	// worker or a component of its path: the session can rename the
+	// directories on that path, which /proc/<pid>/exe then names (issue
+	// #847's audit finding M1, issue #853).
+	verifyWorkerNoneMsg  = `::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
+	verifyWorkerPlaceMsg = `::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
+	verifyWorkerLinkMsg  = `::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
+	runnerRoot           = `runner="${worker%/bin/Runner.Worker}"`
+	node24Cond           = `if [ ! -f "${runner}/externals/node24/bin/node" ]`
+	node24Msg            = "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+	nodeShown            = `shown="${node//[[:cntrl:]]/?}"`
+	componentLinkCond    = `if [ -L "${part}" ]`
+	componentLinkMsg     = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
+	libLinkMsg           = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
+	nodeRegularCond      = `if [ ! -f "${node}" ]`
+	nodeRegularMsg       = "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
+	nodeRealPathCond     = `if [ "$(readlink -f "${node}")" != "${node}" ]`
+	nodeRealPathMsg      = "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
+	globalFolderCond     = `if [ -e "${node%/bin/node}/lib/node" ]`
+	globalFolderMsg      = "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
+	actionCoveredCond    = `if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
+	actionCoveredMsg     = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10`
+	nodeCoveredCond      = `if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
+	nodeCoveredMsg       = "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
+	recordedRead         = `recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`
+	rootRecordedCond     = `if [ "${runner}" != "${recorded%%"${nl}"*}" ]`
+	rootRecordedMsg      = `::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10`
+	nodesFound           = `nodes=("${runner}"/externals/node*/bin/node)`
+	nodeSetFound         = `found="$(printf '%s\n' "${runner}" "${nodes[@]}")"`
+	nodeSetCond          = `if [ "${found}" != "${recorded}" ]`
+	nodeSetMsg           = `::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10`
 )
 
 // scriptBranch returns a refusal's lines at indent: cond's then, its echo of
@@ -974,11 +986,58 @@ func scriptBranch(indent, cond, msg string) []string {
 	}
 }
 
-// rootLines are the lines a step finds the runner root with after its
-// search: the refusal of none and of more than one bin/Runner.Worker, by the
-// step's own two messages, then R.
-func rootLines(noneMsg, manyMsg string) []string {
-	return slices.Concat(scriptBranch("", rootNoneCond, noneMsg), scriptBranch("", rootManyCond, manyMsg), []string{runnerRoot})
+// workerWalk is the walk both steps bind the runner root with (issue #853):
+// from the step shell's parent up its ancestors, ten at most, to the first
+// whose /proc/<pid>/exe ends in /bin/Runner.Worker. /proc/<pid>/stat's fields
+// after the comm's last ") " start with the state and the parent's pid, so a
+// comm holding ") " moves no field. A process gone or unreadable ends the
+// walk, which then refuses the step for want of a worker.
+var workerWalk = []string{
+	`worker=""`,
+	`pid="${PPID}"`,
+	"for _ in 1 2 3 4 5 6 7 8 9 10; do",
+	`  exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""`,
+	`  case "${exe}" in`,
+	`    */bin/Runner.Worker) worker="${exe}"; break ;;`,
+	"  esac",
+	`  stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break`,
+	`  read -r _ pid _ <<< "${stat##*) }" || break`,
+	"done",
+}
+
+// workerVersion takes the worker's <version> below
+// /home/runner/actions-runner/cached/, or none for a worker anywhere else.
+var workerVersion = []string{
+	`case "${worker}" in`,
+	`  /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;`,
+	`  *) version="" ;;`,
+	"esac",
+}
+
+// bindingLines are the lines a step binds the runner root R with (issue
+// #853): the walk, the refusal of no worker, its version, the refusal of a
+// worker at another place, R, and the refusal of a link from /home/runner
+// down to R, each refusal by the step's own message.
+func bindingLines(noneMsg, placeMsg, linkMsg string) []string {
+	return slices.Concat(
+		workerWalk,
+		scriptBranch("", workerNoneCond, noneMsg),
+		workerVersion,
+		scriptBranch("", workerPlaceCond, placeMsg),
+		[]string{
+			runnerRoot,
+			`part="${runner}"`,
+			"while :; do",
+		},
+		scriptBranch("  ", componentLinkCond, linkMsg),
+		[]string{
+			`  case "${part}" in`,
+			`    "/home/runner"/*) part="${part%/*}" ;;`,
+			"    *) break ;;",
+			"  esac",
+			"done",
+		},
+	)
 }
 
 // nodeCheckLines are the checks both steps run on each node, the body of
@@ -1058,12 +1117,8 @@ var (
 			`  echo "` + unreadableMsg + `" >&3`,
 			"}",
 			`manifest="${RUNNER_TEMP}/actions.sha256"`,
-			`nl=$'\n'`,
-			"trap unreadable ERR",
-			rootSearch,
-			"trap - ERR",
 		},
-		rootLines(rootNoneMsg, rootManyMsg),
+		bindingLines(workerNoneMsg, workerPlaceMsg, workerLinkMsg),
 		recordNodeLines(),
 		[]string{
 			"trap unreadable ERR",
@@ -1098,9 +1153,8 @@ var (
 			"set -euo pipefail",
 			`nl=$'\n'`,
 			recordedRead,
-			verifyRootSearch + ` || { echo "` + rootUnreadableMsg + `"; exit 1; }`,
 		},
-		rootLines(verifyRootNoneMsg, verifyRootManyMsg),
+		bindingLines(verifyWorkerNoneMsg, verifyWorkerPlaceMsg, verifyWorkerLinkMsg),
 		scriptBranch("", rootRecordedCond, rootRecordedMsg),
 		verifyNodeLines(),
 		scriptBranch("", verifyTreeCond, verifyTreeMsg),
@@ -1421,14 +1475,14 @@ var auditJobs = []auditJob{
 				name:    "Record the upload action's digests",
 				minutes: 5,
 				runs: []auditCommand{
-					recordFd3, recordUnreadable, recordRoot, rootNone, rootMany, node24Required, nodeLinkRefused, nodeRegular,
+					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, node24Required, nodeLinkRefused, nodeRegular,
 					nodeRealPath, nodeLibLink, recordLibNode, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
 					recordNodePaths, recordTree, recordTreeTrapped, recordTreeInstall, recordNoModules, recordCovered, recordNodeCovered,
 				},
 				refuses: recordStepRefuses,
 				script:  recordScript,
 				order: []auditCommand{
-					recordFd3, recordUnreadable, recordRoot, rootNone, rootMany, node24Required, nodeLinkRefused, nodeRegular,
+					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, node24Required, nodeLinkRefused, nodeRegular,
 					nodeRealPath, recordLibNode, recordDigestsTrapped, recordInstall, recordNodePaths,
 					recordTreeTrapped, recordTreeInstall, recordNoModules, recordCovered, recordNodeCovered,
 				},
@@ -1476,7 +1530,7 @@ var auditJobs = []auditJob{
 				name: "Verify the upload action's digests",
 				env:  []auditRead{auditRootPath},
 				runs: []auditCommand{
-					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootMany, verifyRootRecorded, node24Required, verifyNodesFound,
+					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, node24Required, verifyNodesFound,
 					verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, nodeLibLink, verifyLibNode, verifyTreeCompared,
 					verifyDigests, verifyNoModules,
 				},
@@ -1486,7 +1540,7 @@ var auditJobs = []auditJob{
 				// checked, and the tree before the digests (issue #847's audit
 				// findings M1 and L1).
 				order: []auditCommand{
-					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootMany, verifyRootRecorded, node24Required, verifyNodesFound,
+					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, node24Required, verifyNodesFound,
 					verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, verifyLibNode, verifyTreeCompared, verifyDigests, verifyNoModules,
 				},
 				script: verifyScript,

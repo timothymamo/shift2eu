@@ -37,7 +37,7 @@
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
             stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
-            read -r procstate pid rest <<< "${stat##*) }" || break
+            read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
@@ -152,7 +152,7 @@
               */bin/Runner.Worker) worker="${exe}"; break ;;
             esac
             stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
-            read -r procstate pid rest <<< "${stat##*) }" || break
+            read -r _ pid _ <<< "${stat##*) }" || break
           done
           if [ -z "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
@@ -170,7 +170,7 @@
           part="${runner}"
           while :; do
             if [ -L "${part}" ]; then
-              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, want none on the path of the step's Runner.Worker, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+              echo "::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
               exit 1
             fi
             case "${part}" in
