@@ -10,12 +10,15 @@
 #
 # The binding: $PPID's exe, or the exe of the first ancestor named Runner.Worker, up to ten processes; the
 # worker must be a regular file at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, with one
-# path component for <version>; no link sits on the way from /home/runner down to it; and
-# R/externals/node24/bin/node, the node the upload action runs on, must be a regular file. Each refusal is one
-# ::error title=Audit model:: line that names its check and ends with "see runbook step 10", and exits
-# non-zero. The verify step's refusals name the root /srv/audit/node.paths records, never a path it found,
-# since after the model session every path under /home/runner may be the session's (issue #847's audit finding
-# M1).
+# path component for <version>, no control character in <version> and no "." or "..", which /proc never
+# reports (issue #853's review findings B and C): the case pattern's * matches a newline in a version
+# directory's name as readily as any other character, so the version check refuses a control character
+# itself, and the worker must be a regular file (reviewer nit 3); no link sits on the way from /home/runner
+# down to it; and R/externals/node24/bin/node, the node the upload action runs on, must be a regular file.
+# Each refusal is one ::error title=Audit model:: line that names its check and ends with "see runbook step
+# 10", and exits non-zero. The verify step's refusals name the root /srv/audit/node.paths records, never a
+# path it found, since after the model session every path under /home/runner may be the session's (issue
+# #847's audit finding M1).
 #
 # Why the steps' own words stay as they are otherwise: the ERR traps, the digests, the node.paths install,
 # the action's tree list and its link refusal, the node_modules refusal and the manifest coverage guards are
@@ -47,7 +50,7 @@
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
             *) version="" ;;
           esac
-          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
@@ -162,7 +165,7 @@
             /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
             *) version="" ;;
           esac
-          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
             echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi

@@ -7136,6 +7136,73 @@ func TestAuditWorkflowRefusesTheFindBasedRootSearch(t *testing.T) {
 	}
 }
 
+// TestAuditWorkflowRefusesAVersionCheckWithoutTheDotAndControlCharacterRefusals pins issue #853's review
+// findings B and C on the static check: a <version> directory's own name may hold a newline, which the case
+// pattern's * matches as readily as any other character, and /proc never reports a version of "." or "..",
+// so no behaviour case can run a step there. The version check is what refuses them, and both steps' scripts
+// are pinned line by line, so a step that still writes the condition without those refusals - or without the
+// requirement that the worker be a regular file (reviewer nit 3) - is refused, with the pinned line named.
+func TestAuditWorkflowRefusesAVersionCheckWithoutTheDotAndControlCharacterRefusals(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	steps := string(auditRunnerAncestryStepsBytes(t))
+
+	record := auditStepBlock(t, steps, "      - name: "+auditModelRecordStep)
+	verify := auditStepBlock(t, steps, "      - name: "+auditModelVerifyStep)
+
+	bound := mutate(t, mutate(t, acceptedWorkflow, auditModelRecordBlock, record), auditModelVerifyBlock, verify)
+
+	if got := check.AuditWorkflow([]byte(bound)); len(got) != 0 {
+		t.Fatalf("AuditWorkflow() over the record and verify steps that bind the runner root to the Runner.Worker that executes them = %q, want no message: a check that still refuses the binding holds no case about the version check the step makes, so this case waits on the check's own pin of %q (issue #853's review findings B and C)", got, strings.TrimSpace(auditVersionCheckCond))
+	}
+
+	accepted := check.AuditWorkflow([]byte(bound))
+
+	for _, tc := range []struct {
+		name  string
+		block string
+	}{
+		{name: "record", block: record},
+		{name: "verify", block: verify},
+	} {
+		t.Run("the "+tc.name+" step's version check without the dot and control character refusals is refused", func(t *testing.T) {
+			t.Parallel()
+
+			old := strings.Replace(tc.block, auditVersionCheckCond, auditVersionCheckOldCond, 1)
+			if old == tc.block {
+				t.Fatalf("the %s step's block %q holds no %q, want the version check issue #853's review findings B and C ask for, with the worker a regular file (reviewer nit 3)", tc.name, tc.block, strings.TrimSpace(auditVersionCheckCond))
+			}
+
+			fresh := auditFreshNewMessages(t, accepted, check.AuditWorkflow([]byte(mutate(t, bound, tc.block, old))),
+				[]string{"[[:cntrl:]]"},
+				"the "+tc.name+" step's version check that refuses neither a version directory holding a control character nor \".\" and \"..\", where the case pattern's * matches a newline as any other character and /proc never reports either dot entry (issue #853's review findings B and C)")
+
+			joined := strings.Join(fresh, "\n")
+
+			// The pin's message quotes the line it wants, so the wanted condition's own words - its quotes
+			// escaped by %q - are what a refusal about it holds.
+			for _, want := range []string{"[[:cntrl:]]", "[ ! -f "} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("AuditWorkflow() = %q, want a message naming the version check's own %q: the step's script is pinned line by line, so the refusal names the line that refuses a version directory holding a control character, \".\" and \"..\", and a worker that is no regular file (issue #853's review findings B and C, reviewer nit 3)", fresh, want)
+				}
+			}
+		})
+	}
+}
+
+// auditVersionCheckCond is the version check issue #853's review findings B and C ask of both steps, at the
+// steps' own indentation: <version> is one directory below cached, no "." or "..", holds no control
+// character, and the worker is a regular file (reviewer nit 3). /proc reports no version of "." or "..", and a
+// step cannot be run with one, so the check's pin of this line is where that refusal is held.
+const auditVersionCheckCond = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then` + "\n"
+
+// auditVersionCheckOldCond is the condition both steps write before issue #853's review findings: it refuses a
+// version that is none, or that holds a "/", and nothing else, so a version directory holding a newline passes
+// for one directory below cached (finding B), and a worker that is no regular file is no departure from the
+// path its name spells (reviewer nit 3).
+const auditVersionCheckOldCond = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then` + "\n"
+
 // TestAuditWorkflowRefusesTheDigestsBeforeTheTreeCompare pins issue #847's audit finding L1 on the static
 // check: the verify step compares the tree's entry list, which reads no file's bytes, before it reads the
 // manifest's digests. A step whose sha256sum --check comes first opens every file the manifest names, so a
