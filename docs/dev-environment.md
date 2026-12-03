@@ -3219,26 +3219,36 @@ The model job's errors that point here are titled `Audit model`. What each means
   rather than pass the run (ADR 0040, issue #813). No transcript draws it today, so it means the
   judge's code changed: report it as an issue with the CLI version pinned in
   `.github/claude-code.yaml`, and do not change the judge in the workflow.
-- The record step (before the session) and the verify step (before the upload) find the runner's
-  install directory, the runner root, by its `bin/Runner.Worker` (on the hosted image
-  `/home/runner/actions-runner/cached/<version>`), check each `externals/node*/bin/node` under it and
-  record the root and the nodes in `/srv/audit/node.paths` (ADR 0040, issue #847). Each refusal names
-  its check. The record step names the paths it found or missed, with control characters shown as
-  `?`; the verify step, after the session, names only counts and the paths `node.paths` records, never
-  a path the session could have left, so read the tree's state from the counts and the recorded paths.
+- The record step (before the session) and the verify step (before the upload) bind the runner's
+  install directory, the runner root, to the `Runner.Worker` that executes the step: the step shell's
+  parent, or the first of its ancestors (ten at most) whose `/proc/<pid>/exe` ends in
+  `/bin/Runner.Worker`, which must be `/home/runner/actions-runner/cached/<version>/bin/Runner.Worker`
+  with `<version>` one directory; the root is that `<version>` directory, with no link on the way from
+  `/home/runner` down to it. The other cached runner versions the hosted image keeps are ignored (issue
+  #853; this fixes run 47118406605, where the image held both `2.338.0` and `2.338.2` and the old search
+  of `/home/runner` refused the run for finding two). The steps then check each
+  `externals/node*/bin/node` under the root and record the root and the nodes in
+  `/srv/audit/node.paths` (ADR 0040, issue #847). Each refusal names its check. The record step names
+  the paths it found or missed, with control characters shown as `?`; the verify step, after the
+  session, names only counts and the paths `node.paths` records, never a path the session could have
+  left, so read the tree's state from the counts and the recorded paths.
   From the record step nothing ran yet, so nothing to rotate: the runner image changed; report it with
   the line, since the check cannot be kept with that image. From the verify step, the session changed
   the tree between the two steps: treat it as the digest line below (a possible escape from the
   sandbox; keep the log, do not re-run before the cause is known, rotate if the session could have
   reached a secret). The lines:
-  - `the runner root check found <n> bin/Runner.Worker files in /home/runner at depth 5 or less ...,
-    want 1`: no root (a link on the way to it is not followed, so a linked `actions-runner`, `cached`
-    or version directory leaves none), or several. From the record step the line lists the roots
-    found; from the verify step it ends `want 1, the root /srv/audit/node.paths records: <R0>` and
-    lists none. Several roots found by the record step mean the image caches a second runner version
-    or changed its layout: report it, and do not work around it (no narrower search, no pick of one
-    root). `the runner root check found a root other than the one /srv/audit/node.paths records, <R0>`
-    (verify step): the root moved.
+  - `the runner root check found no Runner.Worker among the step's ancestor processes`: no ancestor of
+    the step's shell, within ten, runs a `bin/Runner.Worker`, so the runner starts steps another way.
+    `the runner root check found the step's Runner.Worker at <path>, want
+    /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached` (the
+    verify step's line says `found no executing Runner.Worker at ...` and names no path): the image
+    runs its worker from another place. `the runner root check found a link at <path>, on the path of
+    the step's Runner.Worker` (the verify step's line names no path): `actions-runner`, `cached` or the
+    version directory is a link. From the record step, each means the image changed its layout: report
+    it with the line, and do not work around it (no search, no pick of one root). From the verify step
+    each also ends `the root /srv/audit/node.paths records: <R0>`. `the runner root check found a root
+    other than the one /srv/audit/node.paths records, <R0>` (verify step): the worker that runs the
+    verify step is not the one that ran the record step, or its directory moved.
   - `the runner node check found no regular file at <R>/externals/node24/bin/node`: the node the
     upload action runs on is missing, a link to nothing or no file. `the runner node check found <N>,
     which is no regular file`: a directory, a FIFO or a device in a node's place.
@@ -3255,8 +3265,7 @@ The model job's errors that point here are titled `Audit model`. What each means
   - `the node set check found <n> runner nodes where /srv/audit/node.paths records <m>` (verify step):
     a node was added, removed or renamed between the two steps (equal counts mean one was renamed or
     swapped). The line names no node, since the found ones may be the session's.
-  - `the runner root check could not read /home/runner` or `the node set check could not read
-    /srv/audit/node.paths` (verify step): as the tree line below.
+  - `the node set check could not read /srv/audit/node.paths` (verify step): as the tree line below.
 - `the upload action's code is not the code the job recorded before the model session: see runbook
   step 10`: a file of the upload action or a node binary changed, or went missing, between the step
   before the session and the upload, and the upload did not run. The model session ran in between,
@@ -3271,8 +3280,9 @@ The model job's errors that point here are titled `Audit model`. What each means
   seconds, never on the step's own timeout.
 - `the upload action's tree is not the tree the job recorded before the model session: see runbook
   step 10`: the action's tree under `/home/runner/work/_actions/actions/upload-artifact` gained, lost
-  or retyped an entry (a file added, a directory, a link or a FIFO in a file's place) or a link in it
-  points elsewhere since the step before the session, and the upload did not run. The step compares
+  or retyped an entry (a file added, a directory, a link or a FIFO in a file's place) since the step
+  before the session, and the upload did not run. (The record step refuses any link in the tree, so
+  there is no recorded link the session could point elsewhere.) The step compares
   the tree, which reads no file's bytes, before the digests, so this line can come where the digests
   too would differ. Both steps list the entries NUL-terminated and sorted with `sort -z`, so a name or
   a link target holding a newline cannot pass for two recorded entries.
