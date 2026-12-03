@@ -101,13 +101,20 @@ In order, each step printed on stderr in one line before it runs:
    as the guide's commands do ("The loops below go on when one call fails"); at the end the script lists
    every failed step (decision 9). Each step runs with `pipefail` and an ERR trap (ADR 0056), so a
    failure at a pipeline's head, in a `{ ...; }` group or in any iteration of a loop fails the step; a
-   failure at the step's own level ends it, one inside a loop lets the loop go on. A step that succeeds
-   but writes to stderr is listed at the end as warned, with exit 0.
+   failure at the step's own level ends it, one inside a loop lets the loop go on. That holds for every
+   loop, wherever it stands: a loop in a pipeline runs in the pipeline's subshell, and a loop that stands
+   as a statement of its own runs in a subshell the generator adds around it; the step's statements are
+   not chained with `&&`, which would keep bash from running the trap inside every element but the last
+   (issue #848). A failure the guide's commands handle (`if ! x=$(...)`, `|| :`) fails no step, under
+   bash 3.2 as under bash 5 (issue #848, ADR 0056). A step that succeeds but writes to stderr is listed
+   at the end as warned, with exit 0.
 4. **Build.** The guide's *Build the ... inventory* command, with `-f` pointing at the embedded program
    (decision 2), into the temporary directory, then, once built, copied to a staged file in `--out`
    (`mktemp "<out>/.<source>.inventory.json.XXXXXX"`, `0600`) and renamed into
    `<out>/<source>.inventory.json` with `mv -f`, after a second check that the path is no link and no
-   directory; the EXIT trap removes a staged file left behind.
+   directory, and checked once more after the rename to hold a regular file: a directory or a link to
+   one planted in between fails the write with exit 5, the staged file the rename moved into it is
+   removed and the raw output kept (issue #845); the EXIT trap removes a staged file left behind.
 5. **Clean up.** Delete the raw output unless `--keep-raw` (above).
 6. **Summary.** The inventory's path, its resource count and how many are `unclassified` (a `jq` read
    of the file just written), the failed steps if any, and the guide's two review reminders: review the
@@ -127,8 +134,9 @@ Rules every script follows, each checked by milestone 1's tests or shellcheck:
   commands run inside functions, each run by `run_step` in a subshell with `pipefail` and an ERR trap
   (decision 3, ADR 0056), which is what lets a failed command be reported without ending the run.
 - No `eval`, no `source` of anything, no `curl`, `wget`, `nc` or other network tool, no `sudo`. The only
-  programs it runs are the CLI, `jq` and the POSIX utilities the guide's commands already use (`mkdir`,
-  `rm` on the one fixed directory, `xargs`, `printf`, `mktemp`).
+  programs it runs are the CLI, `jq` and POSIX utilities: `mkdir`, `rm` (only on what the run created:
+  `<out>/<source>/` when it created it, its temporary directory and its staged inventory), `xargs`,
+  `printf`, `mktemp`, `cat` (the embedded program and the staged copy) and `mv` (the rename).
 - It never prints, logs or writes a credential, a token or the environment, and never reads a CLI's
   credential or config file (CLAUDE.md rule 3); the sign-in check discards its output.
 - It writes only under `--out` and one `mktemp -d` directory for the embedded program, which it removes
@@ -230,7 +238,8 @@ for the AWS script (milestone 1); milestone 2 holds the GCP and Azure scripts to
   `/tmp` is one).
 - [x] Given a fake that makes the build fail (the embedded program exits non-zero), then exit 5, the
   inventory file is not left half-written, and `<out>/<source>/` is kept, with or without `--keep-raw`.
-- [x] Given an inventory path that is a directory, or a `mktemp -d` that fails, then exit 5, a message
+- [x] Given an inventory path that is a directory, a directory or a link to one planted there just
+  before the rename, or a `mktemp -d` that fails, then exit 5, a message
   naming the inventory or saying where the raw output is, and the raw output kept; neither a successful
   run, nor a failed write, nor a stopped run leaves a staged inventory (`.<source>.inventory.json.*`)
   anywhere under `--out`.
@@ -291,10 +300,14 @@ Each milestone ships as one PR, in this order.
    package exactly. The BSD `xargs -r` check on the maintainer's Mac (decision 13) and the manual
    macOS `/bin/bash` run (decision 14), both recorded in the PR. Accepted when every AWS-related
    criterion above passes and `make check` and `make test-e2e` pass.
-2. [ ] **GCP and Azure scripts.** The two scripts and their fake-CLI tests; the guide's
-   `--subscription "$subscription"` on every `az` call that takes one (decision 10); the manual macOS
-   `/bin/bash` run (decision 14). Accepted when every criterion above passes for GCP and Azure.
+2. [x] **GCP and Azure scripts.** Done, pending the manual Mac check below, which stays open:
    - [ ] the manual macOS `/bin/bash` 3.2 run (decision 14).
+
+   The two scripts and their fake-CLI tests; the guide's `--subscription "$subscription"` on every `az`
+   call that takes one (decision 10); `make test-bash32` in CI and the fix of issue #848 it found
+   (decision 14); the checks of issue #845; the manual macOS `/bin/bash` run (decision 14). Accepted
+   when every criterion above passes for GCP and Azure and `make check`, `make test-e2e` and `make
+   test-bash32` pass.
 3. [ ] **Site, manifest, deploy and release.** The links on `site/inventory.html`, the scripts in the
    bundle and `manifest.json`, `ci/sitedeploy`'s headers, the browser smoke test, the privacy and verify
    wording, the release archive check, and the guide's *Before you start* and *How the programs work*
@@ -407,7 +420,18 @@ Each milestone ships as one PR, in this order.
 14. **Testing bash 3.2.** CI runs Linux only. Shellcheck with `shell=bash`, a test that refuses the
     bash 4 constructs listed under *Behaviour* in the generated scripts, and one manual run on macOS
     `/bin/bash` per milestone, recorded in the PR. A CI job on a macOS runner is a follow-up to propose
-    only if the manual runs ever find a difference.
+    only if the manual runs ever find a difference. Milestone 2 adds `make test-bash32`, a step of CI's
+    Test job: the fake-CLI rows of the three scripts under bash 3.2.57, the release macOS ships as
+    `/bin/bash`, copied from a pinned image, on Linux. It found issue #848: under bash 3.2 an ERR trap
+    inherited through `set -E` runs inside a command substitution whose last command fails even when the
+    guide handles the substitution (`if ! page=$(...)`), so a step whose guide line only warned was
+    marked failed; and, under both bashes, no ERR trap runs for a failure inside a loop or a group that is
+    an element of a `&&` chain other than its last. The fix (ADR 0056): every substitution a step
+    assigns to a variable opens with `in_assignment`, which notes its level so the trap marks nothing
+    there (the assignment's own status carries the failure, and the trap sees it there when the guide
+    does not handle it); the step's statements are no longer chained with `&&`; and a loop that stands as
+    a statement runs in a subshell of its own, so every loop goes on after a failed call. The manual
+    macOS run stays, as the one check on a real Mac.
 15. **"View it" opens the bundle's copy.** The bundle's copy is the one the visitor downloads and the
     manifest covers; GitHub's at the release tag shows history and highlighting. "View it" opens the
     bundle's file (served as text), and the page's existing line under each source keeps linking the

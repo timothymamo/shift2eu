@@ -68,12 +68,26 @@ The generator refuses a program holding the delimiter line.
   failed call at a pipeline's head fails the step, and an ERR trap (`set -E`): a command that fails at
   the step's own level ends the step, so its later commands never run, `{ ...; }` groups included,
   while one that fails deeper, inside a loop the guide writes, only marks the step failed and the loop
-  goes on, as the guide says its loops do. The step fails on either; it warns, named in the end-of-run
+  goes on, as the guide says its loops do. That holds for every loop, wherever it stands in the step: a
+  loop in a pipeline runs in the pipeline's subshell, and the generator runs a loop that stands as a
+  statement of its own in a subshell it adds around it (and refuses a step whose later statement reads
+  a variable such a loop assigns, since the value would not reach it). A failure the guide's commands
+  handle fails no step, under bash 3.2 as under bash 5: every command substitution a step assigns to a
+  variable (`x=$(...)`, `x="$(...)"`) opens with `in_assignment`, which notes the substitution's level,
+  and the trap marks nothing at that level. The assignment's own status carries the substitution's
+  failure, so the trap still sees it one level up when the guide does not handle it; bash 3.2 runs an
+  ERR trap inherited through `set -E` inside a substitution even where the guide handles it (`if !
+  page=$(...)`), bash 5 does not, and without `in_assignment` a step whose guide line only warned was
+  failed under macOS's `/bin/bash` alone (issue #848, found by `make test-bash32`, a step of CI's Test
+  job that runs the fake-CLI rows under bash 3.2.57). The step fails on either; it warns, named in the end-of-run
   summary with exit 0, when it succeeds but writes to stderr, as the guide's paged list does when what
   it collected may be incomplete. `run_step` captures a step's stderr only, shown once the step ends;
   what a step prints to its stdout goes to the script's stdout and is never a warning (issue #845). The script itself keeps
-  `pipefail` on throughout. The commands of one step are still chained with `&&` in the generated
-  function, so the text reads as what it does. A command whose comment starts `# Optional` runs only
+  `pipefail` on throughout. The statements of one step stand one after the other in the generated
+  function, not chained with `&&`: the trap's exit at the step's level already runs a statement only
+  when the ones before it succeeded, and bash runs no ERR trap for a command inside an element of a
+  `&&` chain other than its last, so a failure in a loop or a group there went unmarked under both
+  bashes (issue #848). A command whose comment starts `# Optional` runs only
   with `--with-optional`. The first command of each
   *Collect from ...* section, which sets the guide's variables, is replaced by the script's option
   handling; the generator holds that command's exact text and fails when the guide's changes, so a new
@@ -122,7 +136,10 @@ The generator refuses a program holding the delimiter line.
   so it is atomic: a reader sees the earlier inventory or the new one, never a half-written file, and a
   symbolic link planted at the path after the start's check is replaced, not followed. Just before the
   rename the path is checked again to be no symbolic link and no directory (a directory exits 5, since
-  `mv` would move the staged file into it). Any failure of the build, of `mktemp`, of the copy or of the
+  `mv` would move the staged file into it), and just after it once more to hold a regular file: a
+  directory, or a link to one, planted between the check and the rename got the staged file moved into
+  it, so the run removes that file, names the inventory's path and exits 5 with the raw output kept
+  (issue #845). Any failure of the build, of `mktemp`, of the copy or of the
   rename exits 5, keeps the raw output, and says when an earlier run's inventory is still there,
   unchanged; the EXIT trap removes a staged file still there, so no run, stopped or failed, leaves one.
 - **The help's guide link names `main`, not a tag.** A committed script carries no version (it is
@@ -165,6 +182,15 @@ reads the scripts too, so a write is caught twice: in the text, and when it runs
 - **`set -e` inside each step's subshell.** It ends a step on its first failure, but it is inherited by
   the loops' pipeline subshells too, so a failed call would end the loop and lose the other buckets,
   load balancers or zones, against the guide's "the loops below go on when one call fails".
+- **A step's statements chained with `&&`.** The first rounds chained them, so the text read as what it
+  did; but bash runs no ERR trap inside an element of a `&&` chain other than its last, so a failure in
+  a loop there was never marked (issue #848). The trap's exit already ends the step at its first failed
+  statement.
+- **Ignoring every trap firing below the step's level, or every one inside a substitution.** The first
+  loses a failed call in a pipeline's loop, which the guide's loops go on after; the second loses a
+  failed word list (`for region in $(jq ...)`), whose status no command carries. Only a substitution
+  that is an assignment's value has its failure carried by the assignment's status, so only that one
+  opens with `in_assignment`.
 
 ## Consequences
 
