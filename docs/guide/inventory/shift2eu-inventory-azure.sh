@@ -249,7 +249,9 @@ in_assignment() {
 
 # step_note prints one line about the step being run, after its name, on fd 4,
 # the script's stderr, which run_step opens outside the step's captured stderr:
-# it is shown at once and never counts as a warning or a failure.
+# it is shown at once and never counts as a warning or a failure. It is the
+# shared facility for a source's call helpers: the GCP script's call wrapper
+# uses it, and a source without such helpers ships it unused.
 step_note() {
   say "$step_name: $*" 2>&4
 }

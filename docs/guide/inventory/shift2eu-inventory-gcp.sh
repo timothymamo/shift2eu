@@ -244,7 +244,9 @@ in_assignment() {
 
 # step_note prints one line about the step being run, after its name, on fd 4,
 # the script's stderr, which run_step opens outside the step's captured stderr:
-# it is shown at once and never counts as a warning or a failure.
+# it is shown at once and never counts as a warning or a failure. It is the
+# shared facility for a source's call helpers: the GCP script's call wrapper
+# uses it, and a source without such helpers ships it unused.
 step_note() {
   say "$step_name: $*" 2>&4
 }
@@ -304,16 +306,42 @@ run_step() {
   fi
 }
 
+# api_names_only reports whether every place in the text $1 that $2 stands at
+# is followed by exactly $3, up to the next white space, and adds each such
+# place to api_refs.
+api_names_only() {
+  api_rest=$1
+  while :; do
+    case $api_rest in
+      *"$2"*) ;;
+      *) return 0 ;;
+    esac
+    api_rest=${api_rest#*"$2"}
+    if [ "${api_rest%%[[:space:]]*}" != "$3" ]; then
+      return 1
+    fi
+    api_refs=$((api_refs + 1))
+  done
+}
+
 # api_disabled_service reports whether the error text $1 of a failed call of
-# the gcloud CLI says that the call's API was never enabled in the project and
-# nothing else, and sets api_service to the API's service name. It holds when
-# the text carries the reason SERVICE_DISABLED or the message that the API "has
-# not been used in project ... or it is disabled", carries no other reason (a
-# permission denied answer is a failure), names the service in a service:
-# line or an activation URL (/apis/api/<service>/), every one naming the same,
-# and that name is a plain service name, <name>.googleapis.com, of lower-case
-# letters, digits, dots and hyphens: the text is the network's, so nothing else
-# of it is ever printed in the note or run. Anything else is a failure.
+# the gcloud CLI says that the call's API is not enabled in the project the run
+# collects and nothing else, and sets api_service to the API's service name.
+# Such an answer, SERVICE_DISABLED, comes back for an API never enabled and for
+# one disabled after use, whose resources remain, so it proves nothing missing
+# by itself: api_read also asks api_unlisted. It holds when the text carries the
+# reason SERVICE_DISABLED or the message that the API "has not been used in
+# project ... or it is disabled", carries no other reason (a permission denied
+# answer is a failure), holds exactly one ERROR: line, names the project only by
+# its number, project_number, which the sign-in check read (consumer:
+# projects/<n>, containerInfo: '<n>', "in project <n>", ?project=<n>, at least
+# one of them: an answer about another project, a quota project's, says nothing
+# of this one, and without the number no answer is proven), and names the
+# service in a service: line, the first line too, or an activation URL
+# (/apis/api/<service>/), every one naming the same, a plain service name,
+# <name>.googleapis.com, of lower-case letters, digits, dots and hyphens. An
+# answer naming no service is a failure. The text is the network's, so nothing
+# else of it is ever printed in the note or run. Anything else is a failure.
 api_disabled_service() {
   case $1 in
     *'reason: SERVICE_DISABLED'* | *'has not been used in project '*' or it is disabled'*) ;;
@@ -322,8 +350,24 @@ api_disabled_service() {
   case ${1//"reason: SERVICE_DISABLED"/} in
     *reason:*) return 1 ;;
   esac
+  case $'\n'$1 in
+    *$'\n''ERROR:'*$'\n''ERROR:'*) return 1 ;;
+    *$'\n''ERROR:'*) ;;
+    *) return 1 ;;
+  esac
+  case $project_number in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  api_refs=0
+  if ! api_names_only "$1" 'consumer: ' "projects/$project_number" ||
+    ! api_names_only "$1" 'containerInfo: ' "'$project_number'" ||
+    ! api_names_only "$1" 'has not been used in project ' "$project_number" ||
+    ! api_names_only "$1" '?project=' "$project_number" ||
+    [ "$api_refs" = 0 ]; then
+    return 1
+  fi
   api_service=
-  api_rest=$1
+  api_rest=" $1"
   while :; do
     case $api_rest in
       *[[:space:]]'service: '*) ;;
@@ -356,17 +400,48 @@ api_disabled_service() {
   return 1
 }
 
-# api_read runs a collect step's call of the gcloud CLI, "$@", its stdout
-# passed straight on and its stderr held. A call that succeeds shows that
-# stderr, as a warning. A call that fails only because its API was never
-# enabled in the project (api_disabled_service) collected none of that API's
-# resources, which the project cannot hold: it is noted in one line, the call
-# answers [] when it asks for JSON, and it succeeds, so the step neither fails
-# nor warns. Any other failure shows the call's stderr and returns its status,
-# as the bare call would. The substitution opens with in_assignment, so bash
-# 3.2's ERR trap marks nothing inside it (issue #848).
+# api_unlisted reports whether the run's Cloud Asset listing, assets.json in
+# raw, which the first step wrote, is a regular file and no link holding a JSON
+# array of which no asset's type starts with the service $1 and a /: the project
+# holds none of that API's resources. A listing that is missing, unreadable or
+# no such array proves nothing, so the answer is no.
+api_unlisted() {
+  if [ ! -f "$raw/assets.json" ] || [ -L "$raw/assets.json" ]; then
+    return 1
+  fi
+  jq -e --arg s "$1/" 'type == "array" and all(.[]; (.assetType | type) == "string" and (.assetType | startswith($s) | not))' "$raw/assets.json" > /dev/null 2>&1
+}
+
+# api_read runs a collect step's call of the gcloud CLI, "$@". A call that asks
+# for JSON (--format=json(...)) has its stdout passed straight on, never held,
+# so a long list streams to its file as the bare call's does, and its stderr
+# held. A call that succeeds shows that stderr, as a warning. A call that fails
+# because its API is not enabled (api_disabled_service) in a project whose asset
+# listing holds none of that API's resources (api_unlisted) collected none: it
+# is noted in one line, answers [] and succeeds, so the step neither fails nor
+# warns. Such a call has written nothing to its stdout: the API refuses its
+# first request, before the CLI has any of the list to print, so [] is the
+# whole of what it gives.
+# Any other failure shows the call's stderr and returns its status, as the bare
+# call would. A call that asks for anything but JSON, a value for one, runs as
+# the bare call: no empty answer stands for a failed one there. The
+# substitution opens with in_assignment, so bash 3.2's ERR trap marks nothing
+# inside it (issue #848).
 api_read() {
+  api_json=
+  for api_arg in "$@"; do
+    case $api_arg in
+      --format=json\(*)
+        api_json=1
+        break
+        ;;
+    esac
+  done
   api_status=0
+  if [ -z "$api_json" ]; then
+    "$@" || api_status=$?
+    return "$api_status"
+  fi
   { api_err=$(in_assignment; "$@" 2>&1 1>&5 5>&-) || api_status=$?; } 5>&1
   if [ "$api_status" = 0 ]; then
     if [ -n "$api_err" ]; then
@@ -374,16 +449,9 @@ api_read() {
     fi
     return 0
   fi
-  if api_disabled_service "$api_err"; then
+  if api_disabled_service "$api_err" && api_unlisted "$api_service"; then
     step_note "the $api_service API is not enabled in $project: none collected"
-    for api_arg in "$@"; do
-      case $api_arg in
-        --format=json\(*)
-          printf '[]\n'
-          break
-          ;;
-      esac
-    done
+    printf '[]\n'
     return 0
   fi
   printf '%s\n' "$api_err" >&2
@@ -793,11 +861,21 @@ fi
 say "the project: $project"
 
 # Sign-in, which also proves the project readable.
-say "checking the sign-in with gcloud projects describe $project, its answer discarded"
-if ! gcloud projects describe "$project" --quiet > /dev/null; then
+#
+# Of its answer the run keeps the project's number alone, digits only, never
+# printed: api_read proves with it that an API's not enabled answer is about
+# this project (issue #871). A sign-in answer without one fails nothing, but no
+# not enabled answer is then proven, so each fails its step.
+say "checking the sign-in with gcloud projects describe $project, its answer discarded but for the project's number"
+if ! project_answer=$(gcloud projects describe "$project" --quiet --format=json); then
   say "gcloud projects describe $project failed: the CLI is not signed in, or may not read the project; sign in as you normally do; the permissions are at $guide#gcp-permissions"
   exit 4
 fi
+project_number=$(printf '%s\n' "$project_answer" | jq -r '.projectNumber? | strings' 2> /dev/null) || project_number=
+project_answer=
+case $project_number in
+  '' | *[!0-9]*) project_number= ;;
+esac
 
 # Collect.
 if [ "$with_optional" = 0 ]; then

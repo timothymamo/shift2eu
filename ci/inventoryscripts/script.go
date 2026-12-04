@@ -562,7 +562,10 @@ func markStatement(lines []string, w *callWrapper) []string {
 }
 
 // isBare reports whether the text after a call's CLI word starts one of the
-// calls the wrapper leaves bare.
+// calls the wrapper leaves bare. It reads that one line only: a bare call
+// whose command path a \ continuation splits across lines is not seen as
+// bare, and gets wrapped. test/site's TestInventoryScriptGCPWrapsEveryStepCall
+// guards it, since it wants exactly the Cloud Asset listing left bare.
 func (w *callWrapper) isBare(rest string) bool {
 	rest = strings.TrimLeft(rest, " \t")
 

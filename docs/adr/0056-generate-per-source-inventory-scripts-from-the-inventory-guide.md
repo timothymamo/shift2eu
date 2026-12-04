@@ -97,13 +97,26 @@ The generator refuses a program holding the delimiter line.
   it collected may be incomplete. `run_step` captures a step's stderr only, shown once the step ends;
   what a step prints to its stdout goes to the script's stdout and is never a warning (issue #845). A
   step may also note a line on fd 4, the script's stderr, which `run_step` opens outside the capture:
-  shown at once, it neither warns nor fails the step. The GCP script uses it for a call whose API the
-  project never enabled: the generator writes the script's `api_read` in front of every `gcloud` call
-  of a step but the Cloud Asset listing, and refuses a step that runs `gcloud` outside command
-  position, which the wrapper could not cover; `api_read` notes `<step>: the <service> API is not
-  enabled in <project>: none collected`, answers `[]` and succeeds when the call's error says only
-  that, with a plain service name, and passes every other failure on as the bare call would (issue
-  #871). The script itself keeps
+  shown at once, it neither warns nor fails the step. The GCP script uses it for a call whose API is
+  not enabled in the project: the generator writes the script's `api_read` in front of every `gcloud`
+  call of a step but the Cloud Asset listing, and refuses a step that runs `gcloud` outside command
+  position, which the wrapper could not cover (it reads the plain word: `'gcloud'`, `"$VAR"`,
+  `command gcloud` and `sh -c '...'` are residuals, as in the read-only scan). A `SERVICE_DISABLED`
+  answer comes back for an API never enabled and for one disabled after use, whose resources remain,
+  so it proves nothing missing by itself. `api_read` notes `<step>: the <service> API is not enabled
+  in <project>: none collected`, answers `[]` and succeeds only for a call that asks for JSON
+  (`--format=json(...)`) whose error holds exactly one `ERROR:` line and no other reason, names one
+  plain service name everywhere it names one (an answer naming none fails), names the project only by
+  the number the sign-in check read from `gcloud projects describe --format=json` (digits only, never
+  printed; without it no answer is proven), and only when the run's own asset listing, a regular file,
+  holds no asset of that service. Every other failure passes on as the bare call would, and a call that
+  asks for a value runs as the bare call. A JSON call's stdout streams to its file rather than being
+  held, as the bare call's does; a call failing this way has written nothing to it, since the API
+  refused its first request, so `[]` is all it gives (issue #871). The AWS script is not wrapped: its
+  guide's reads have no per-service enablement, `--region all` lists only the regions the account
+  opted in to, and an account's `OptInRequired` must fail. Azure's `MissingSubscriptionRegistration`
+  (`az servicebus namespace list`, `az storage account list`) is a follow-up: no real captured answer
+  yet to pin a matcher on. The script itself keeps
   `pipefail` on throughout. The statements of one step stand one after the other in the generated
   function, not chained with `&&`: the trap's exit at the step's level already runs a statement only
   when the ones before it succeeded, and bash runs no ERR trap for a command inside an element of a
