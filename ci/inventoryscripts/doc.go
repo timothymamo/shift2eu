@@ -23,16 +23,19 @@
 // script's top level. A command whose comment starts `# Optional` runs only
 // with --with-optional. In the GCP script every gcloud call of a step in
 // command position but the Cloud Asset listing runs behind the script's
-// api_read (issue #871), which reports a JSON call whose API is not enabled in
-// the project, when the run's asset listing holds none of that API's resources
-// and the answer names this project, as none collected, in one line run_step
-// shows at once, instead of failing the step; the generator refuses a step
-// that runs the CLI outside command position, and a helper function that calls
-// it, which the wrapper could not cover. That refusal reads the CLI's plain
-// word: it does not see a spelling that names the CLI in other bytes, such as
-// 'gcloud' quoted, a variable holding the name ("$VAR"), command gcloud, or a
-// call inside sh -c '...', the residuals test/site's read-only scan also names
-// for itself (its "Residuals" list). The setup command is held by its exact text and the
+// api_read (issue #871), written as api_read <service> gcloud <group> ...: the
+// service is the API the call needs, from its command group through the GCP
+// table (gcpGroupServices). api_read reports a JSON call whose API is not
+// enabled in the project, when the answer names that same service and this
+// project and the run's asset listing holds none of that API's resources, as
+// none collected, in one line run_step shows at once, instead of failing the
+// step; the generator refuses a step that runs the CLI outside command
+// position, a wrapped call whose group the table names no API for, and a
+// helper function that calls the CLI, which the wrapper could not cover. That
+// refusal reads the CLI's plain word: it does not see a spelling that names
+// the CLI in other bytes, such as 'gcloud' quoted, a variable holding the name
+// ("$VAR"), or a call inside sh -c '...', some of which test/site's read-only
+// scan also names for itself (its "Residuals" list). The setup command is held by its exact text and the
 // Build command by its shape, and the generator fails, naming the heading, when
 // either changes, when a command holds shell it cannot split or no statement, or, naming the
 // program, when a jq program holds the heredoc's delimiter line. It writes

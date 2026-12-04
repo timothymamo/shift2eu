@@ -1125,9 +1125,13 @@ start with the service name, such as `sqladmin.googleapis.com/`), the call leave
 which the program reads as none, so carry on; if it does hold some, enable the API (or ask your
 administrator to) and run the call again. The inventory script reports a call as not enabled, in one
 line, `<step>: the <service> API is not enabled in <project>: none collected`, without counting its
-step as failed, only when the call asks for JSON, its asset listing holds none of that service's
-resources and the answer names this project; otherwise, and for an answer that names no service, and
-for any other error (a permission denied, for one), the step fails. The
+step as failed, only when the call asks for JSON, the answer names the API the call itself needs
+(the script writes that service before each call, from its command group: `sqladmin.googleapis.com`
+for the Cloud SQL list, say) and this project, and its asset listing holds none of that service's
+resources; otherwise, and for an answer that names no service or another API than the call's, and
+for any other error (a permission denied, for one), the step fails. The Cloud Asset listing can lag
+recent changes: a resource created just before the run may not be listed yet, so after changes to the
+project, run the script again a little later. The
 Cloud Asset API is the exception: without the asset listing there is no inventory, so a disabled
 `cloudasset.googleapis.com` still fails its step; ask your administrator to enable it (see
 [GCP permissions](#gcp-permissions)).

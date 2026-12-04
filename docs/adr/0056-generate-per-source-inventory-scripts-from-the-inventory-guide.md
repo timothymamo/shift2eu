@@ -99,14 +99,17 @@ The generator refuses a program holding the delimiter line.
   step may also note a line on fd 4, the script's stderr, which `run_step` opens outside the capture:
   shown at once, it neither warns nor fails the step. The GCP script uses it for a call whose API is
   not enabled in the project: the generator writes the script's `api_read` in front of every `gcloud`
-  call of a step but the Cloud Asset listing, and refuses a step that runs `gcloud` outside command
-  position, which the wrapper could not cover (it reads the plain word: `'gcloud'`, `"$VAR"`,
-  `command gcloud` and `sh -c '...'` are residuals, as in the read-only scan). A `SERVICE_DISABLED`
+  call of a step but the Cloud Asset listing, with the API the call needs, `api_read <service> gcloud
+  <group> ...`, the service from the call's command group through a table of its own (it refuses a
+  wrapped call whose group the table does not name), and refuses a step that runs `gcloud` outside command
+  position, which the wrapper could not cover (it reads the plain word: `'gcloud'`, `"$VAR"` and
+  `sh -c '...'` are residuals, some of which the read-only scan names too). A `SERVICE_DISABLED`
   answer comes back for an API never enabled and for one disabled after use, whose resources remain,
   so it proves nothing missing by itself. `api_read` notes `<step>: the <service> API is not enabled
   in <project>: none collected`, answers `[]` and succeeds only for a call that asks for JSON
   (`--format=json(...)`) whose error holds exactly one `ERROR:` line and no other reason, names one
-  plain service name everywhere it names one (an answer naming none fails), names the project only by
+  plain service name everywhere it names one, the service the generator wrote for the call (an answer
+  naming none, or a dependency API such as Service Usage, fails), names the project only by
   the number the sign-in check read from `gcloud projects describe --format=json` (digits only, never
   printed; without it no answer is proven), and only when the run's own asset listing, a regular file,
   holds no asset of that service. Every other failure passes on as the bare call would, and a call that
@@ -114,7 +117,8 @@ The generator refuses a program holding the delimiter line.
   held, as the bare call's does; a call failing this way has written nothing to it, since the API
   refused its first request, so `[]` is all it gives (issue #871). The AWS script is not wrapped: its
   guide's reads have no per-service enablement, `--region all` lists only the regions the account
-  opted in to, and an account's `OptInRequired` must fail. Azure's `MissingSubscriptionRegistration`
+  opted in to, and an account's `OptInRequired` must fail; that is decided from the guide's reads, with
+  no captured answer behind it, as Azure's is. Azure's `MissingSubscriptionRegistration`
   (`az servicebus namespace list`, `az storage account list`) is a follow-up: no real captured answer
   yet to pin a matcher on. The script itself keeps
   `pipefail` on throughout. The statements of one step stand one after the other in the generated

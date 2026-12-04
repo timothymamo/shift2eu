@@ -39,20 +39,28 @@ type step struct {
 
 // callWrapper is a source's script function that runs a collect step's CLI
 // call and decides what its failure means (GCP's api_read, issue #871): the
-// generator writes its name in front of every call of the CLI in command
-// position in a step, but for the calls bare names.
+// generator writes its name and the API the call needs, `api_read <service>`,
+// in front of every call of the CLI in command position in a step, but for the
+// calls bare names.
 type callWrapper struct {
 	// cli is the source's CLI, name the wrapper's function.
 	cli, name string
 	// bare are the calls left unwrapped, each the words after the CLI it
 	// starts with.
 	bare []string
+	// services maps each command group a wrapped call may start with, the
+	// word after the CLI, to the service name of the API the call needs, which
+	// the generator writes between the wrapper's name and the call: the
+	// wrapper takes a not enabled answer for none collected only when the
+	// answer names that API, never a dependency API's (issue #871).
+	services map[string]string
 }
 
 // wrapCalls sets the wrapper on every step, after refusing a step whose CLI
 // stands outside command position, where no wrapper in front of it could cover
-// the call, and a helper function that calls the CLI at all, since the
-// wrapper covers only a step's own calls.
+// the call, a step's wrapped call whose command group the wrapper names no API
+// for, and a helper function that calls the CLI at all, since the wrapper
+// covers only a step's own calls.
 func wrapCalls(heading string, w *callWrapper, steps []step, definitions []definition) error {
 	for i := range steps {
 		for _, st := range steps[i].body {
@@ -64,6 +72,20 @@ func wrapCalls(heading string, w *callWrapper, steps []step, definitions []defin
 			if found.cliArgument {
 				return fmt.Errorf("the inventory guide %s holds a command under %q whose step %q runs %s outside command position (as the program another command runs): the script's %s goes in front of every %s call of a step, and could not cover that one, so its failure would stay a failure (issue #871); call %s as a command of its own\n%s",
 					inventoryguide.File, heading, steps[i].name, w.cli, w.name, w.cli, w.cli, strings.Join(st.lines, "\n"))
+			}
+
+			for line, text := range st.lines {
+				for _, at := range found.calls[line] {
+					rest := text[at+len(w.cli):]
+					if w.isBare(rest) {
+						continue
+					}
+
+					if _, ok := w.service(rest); !ok {
+						return fmt.Errorf("the inventory guide %s holds a command under %q whose step %q calls %s with the command group %q, for which the script's %s names no API: the wrapper takes a not enabled answer for none collected only when it names the API the call needs (issue #871), so the generator needs the group's API (ci/inventoryscripts/gcp.go) and the group on the call's own line\n%s",
+							inventoryguide.File, heading, steps[i].name, w.cli, commandGroup(rest), w.name, strings.Join(st.lines, "\n"))
+					}
+				}
 			}
 		}
 
@@ -536,8 +558,15 @@ func markStatement(lines []string, w *callWrapper) []string {
 		// first and in_assignment then lands in front of it.
 		if w != nil {
 			for _, at := range found.calls[i] {
-				if !w.isBare(lines[i][at+len(w.cli):]) {
-					inserts = append(inserts, insertion{at: at, text: w.name + " "})
+				rest := lines[i][at+len(w.cli):]
+				if w.isBare(rest) {
+					continue
+				}
+
+				// wrapCalls refused a call whose group names no API, so
+				// every wrapped call has its service here.
+				if service, ok := w.service(rest); ok {
+					inserts = append(inserts, insertion{at: at, text: w.name + " " + service + " "})
 				}
 			}
 		}
@@ -576,6 +605,28 @@ func (w *callWrapper) isBare(rest string) bool {
 	}
 
 	return false
+}
+
+// commandGroup returns the call's command group: the first word of the text
+// after a call's CLI word, on that line alone, or "" when the line ends there.
+// A group a \ continuation moves to the next line reads as "\" or "", which
+// names no API.
+func commandGroup(rest string) string {
+	rest = strings.TrimLeft(rest, " \t")
+	if end := strings.IndexAny(rest, " \t"); end >= 0 {
+		return rest[:end]
+	}
+
+	return rest
+}
+
+// service returns the service name of the API a call needs, from its command
+// group (commandGroup of the text after its CLI word), and whether the
+// wrapper names one for that group.
+func (w *callWrapper) service(rest string) (string, bool) {
+	service, ok := w.services[commandGroup(rest)]
+
+	return service, ok
 }
 
 // checkScans refuses a command's statements that scanStatement finds a shape
