@@ -3339,51 +3339,51 @@ func TestParsePlanMinimumStorageGiBErrors(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		data    func(*testing.T) string
+		data    string
 		wantErr error
 	}{
 		{
 			// "no minimum" has one spelling: the key left out (ADR 0055).
 			name:    "a written zero",
-			data:    func(t *testing.T) string { return planMinimumStorageDocument(t, `0`) },
+			data:    planMinimumStorageDocument(t, `0`),
 			wantErr: snapshot.ErrDecode,
 		},
 		{
 			name:    "null",
-			data:    func(t *testing.T) string { return planMinimumStorageDocument(t, `null`) },
+			data:    planMinimumStorageDocument(t, `null`),
 			wantErr: snapshot.ErrDecode,
 		},
 		{
 			name:    "a fraction",
-			data:    func(t *testing.T) string { return planMinimumStorageDocument(t, `80.5`) },
+			data:    planMinimumStorageDocument(t, `80.5`),
 			wantErr: snapshot.ErrDecode,
 		},
 		{
 			name:    "a string",
-			data:    func(t *testing.T) string { return planMinimumStorageDocument(t, `"80"`) },
+			data:    planMinimumStorageDocument(t, `"80"`),
 			wantErr: snapshot.ErrDecode,
 		},
 		{
 			name:    "a negative minimum",
-			data:    func(t *testing.T) string { return planMinimumStorageDocument(t, `-1`) },
+			data:    planMinimumStorageDocument(t, `-1`),
 			wantErr: catalog.ErrInvalidMinimumStorage,
 		},
 		{
 			name:    "a minimum above the cap",
-			data:    func(t *testing.T) string { return planMinimumStorageDocument(t, `1073741825`) },
+			data:    planMinimumStorageDocument(t, `1073741825`),
 			wantErr: catalog.ErrInvalidMinimumStorage,
 		},
 		{
 			// The plan's storage is only billed by the GiB where the offering
 			// prices one (ADR 0024).
 			name:    "an offering that prices no storage",
-			data:    withoutStoragePrice,
+			data:    withoutStoragePrice(t),
 			wantErr: catalog.ErrInvalidMinimumStorage,
 		},
 		{
 			// A share bills its minimum once, on the offering.
 			name:    "a plan on a storage.file offering",
-			data:    onStorageFile,
+			data:    onStorageFile(t),
 			wantErr: catalog.ErrInvalidMinimumStorage,
 		},
 	}
@@ -3392,7 +3392,7 @@ func TestParsePlanMinimumStorageGiBErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := snapshot.Parse([]byte(tc.data(t)))
+			_, err := snapshot.Parse([]byte(tc.data))
 
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("Parse() returned error %v, want one wrapping %v", err, tc.wantErr)
