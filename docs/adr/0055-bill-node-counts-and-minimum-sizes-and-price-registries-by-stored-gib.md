@@ -376,7 +376,10 @@ and Plan columns stay one value each, and the PDF, the site's download, carries 
 (integer, minimum 1), each present only when the estimate sets it, and `offering` (a non-empty
 string), the offering the estimate is on, present whenever the document writes the estimate's plan
 (estimated, `no-price`, `no-storage-price` or `no-plan-large-enough`) and that offering differs from
-the resource's `bestOffering`. `assessment-v3.schema.json` and `comparison-v3.schema.json` declare
+the resource's `bestOffering`; and, since issue #870 (2026-12-04), `$defs/plan` gains
+`minimumStorageGiB` (integer, minimum 1), the fewest GiB the target sells the plan's storage at,
+present only when the plan states one; version 2 does not write it (ADR 0018, Versioning: an additive
+optional key keeps the version). `assessment-v3.schema.json` and `comparison-v3.schema.json` declare
 them, describe `ByStoredGiB` registries in `$defs/plan`'s `vcpus` and `memoryGiB` descriptions ("0
 for a registry plan matched on storage alone"), and their reason list drops nothing (`not-priced`
 stays for load balancers and DNS). Version 2 writes none of the three keys; the frozen v1 and v2

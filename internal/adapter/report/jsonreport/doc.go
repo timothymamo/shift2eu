@@ -63,10 +63,11 @@
 //   - billedStorageGiB, the GiB the storage was priced at, when estimated and
 //     the resource's storage is below the fewest GiB its offering bills;
 //   - offering, the offering the estimate is on, whenever the plan the estimate
-//     names is written and that offering is not the bestOffering;
+//     names is written and that offering is not the bestOffering.
 //
-// and the plan carries minimumStorageGiB, the fewest GiB the target sells the
-// plan's storage at, when the plan states one (issue #870).
+// In version 3 too, the plan the estimate names carries minimumStorageGiB, the
+// fewest GiB the target sells its storage at; a plan that states no minimum
+// writes no key (issue #870).
 //
 // A total carries storageNotIncluded, the count of such estimates, only when it
 // is above 0.
