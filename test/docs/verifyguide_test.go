@@ -18,6 +18,16 @@
 // words, so a check of the whole page would stay green on a notice that lost
 // them.
 //
+// A <code> element that names a file of the bundle, and not a command or a flag,
+// is no command of the guide: the maintainer's site review of PR #857 asks the
+// page to set a file's name apart from its running text as it sets a command
+// apart (issue #864), so the page marks `manifest.json`, `LICENSE`, `NOTICE`, the
+// archive's name and the inventory scripts' names as code too, and the section
+// spells none of them out as a command. A file's name is told from a command by
+// its shape alone - a single word ending in a file's extension, a directory's
+// slash, or a name of a file that carries no extension - and every command and
+// flag the page shows is held to the section exactly as it was.
+//
 // The one exception is the page's links to documents of this repository, which
 // are checked against the guide as a whole: the page's other repository links
 // are its navigation, pointing at the inventory guide, the repository and its
@@ -86,7 +96,7 @@ func TestVerificationGuideAgreesWithThePage(t *testing.T) {
 		t.Fatalf("%s shows no <code> element, so no command of the page was checked against the guide", verifyPagePath)
 	}
 
-	groups := pageCommandGroups(t, codes)
+	groups := pageCommandGroups(t, commandCodes(t, codes))
 
 	// The page's notice, the element that states the advice for every visitor:
 	// the page's own side of the notice check is read from it and from no other
@@ -131,6 +141,46 @@ func TestVerificationGuideAgreesWithThePage(t *testing.T) {
 				if !strings.Contains(problems, tc.want) {
 					t.Errorf("%s reports no problem with %q, though %s does not carry it: the check must catch a section that lost what the page shows (PRD #297 milestone 3)\nproblems: %s",
 						verifyGuideSection, tc.want, tc.name, problems)
+				}
+			})
+		}
+	})
+
+	// The page marks a file of the bundle as code, as the maintainer's review of
+	// PR #857 asks (issue #864), and a file's name is no command the section
+	// spells out. The distinction is worth its claims only while a command the
+	// page shows is still held to the section, so a made-up command in a <code>
+	// element must still be a problem.
+	t.Run("a <code> element naming a file is no command of the section", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name     string
+			code     string
+			aCommand bool
+		}{
+			{name: "the bundle's manifest", code: "manifest.json"},
+			{name: "the license", code: "LICENSE"},
+			{name: "the notice", code: "NOTICE"},
+			{name: "the bundle's archive", code: "shift2eu-site_<version>.tar.gz"},
+			{name: "an inventory script", code: "shift2eu-inventory-aws.sh"},
+			{name: "a directory", code: "inventories/"},
+			{name: "a path", code: "docs/guide/verify-releases.md"},
+			{name: "a command the section does not spell out", code: "sha512sum", aCommand: true},
+			{name: "a made-up command", code: "gh attestation verifyy", aCommand: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				marked := pageShowing(t, page, tc.code)
+				problems := strings.Join(sectionCommandProblems(section, pageCommandGroups(t, commandCodes(t, codeElements(marked)))), "\n")
+
+				if reported := strings.Contains(problems, tc.code); reported && !tc.aCommand {
+					t.Errorf("%s reads the <code> element %q as a command, and the section's %q section holds no such command: the page marks a file of the bundle with the same element it marks a command with, and a file's name is no command the guide spells out (issue #864, PRD #297 milestone 3)\nproblems: %s",
+						verifyPagePath, tc.code, verifyGuideSection, problems)
+				} else if !reported && tc.aCommand {
+					t.Errorf("%s reports no problem with the command %q, though the page shows it in a <code> element and the section's %q section does not spell it out: a check that tells a file's name from a command must still catch a command the section lost (PRD #297 milestone 3)\nproblems: %s",
+						verifyPagePath, tc.code, verifyGuideSection, problems)
 				}
 			})
 		}
@@ -225,7 +275,7 @@ func TestVerificationGuideAgreesWithThePage(t *testing.T) {
 		// longer carries. Both documents are checked, so a step either lost is
 		// reported, and not only a section that lost the words the page shows.
 		stepProblems := func(page, section string) []string {
-			pageLower := strings.ToLower(collapsed(page))
+			pageLower := strings.ToLower(pageText(page))
 			sectionLower := strings.ToLower(collapsed(section))
 
 			var found []string
@@ -385,7 +435,9 @@ func collapsed(s string) string {
 var codeElementPattern = regexp.MustCompile(`(?s)<code>(.*?)</code>`)
 
 // codeElements returns the text of every <code> element of the page, its HTML
-// entities decoded, in document order.
+// entities decoded, in document order. The page marks the bundle's files as code
+// as it marks its commands, so the elements a command is read from are the ones
+// commandCodes keeps.
 func codeElements(page string) []string {
 	matches := codeElementPattern.FindAllStringSubmatch(page, -1)
 
@@ -395,6 +447,87 @@ func codeElements(page string) []string {
 	}
 
 	return codes
+}
+
+// codeFileNames are the names of the files of the bundle that carry no extension,
+// and so cannot be told from a command by their shape: the license and the
+// attribution Apache-2.0 section 4 asks a redistribution to carry (issue #495),
+// which sit at the bundle's root as at the repository's.
+var codeFileNames = []string{"LICENSE", "NOTICE"}
+
+// fileNamePattern matches a file's name: one path segment with an extension on
+// it, such as `manifest.json`, `shift2eu-inventory-aws.sh` or
+// `shift2eu-site_<version>.tar.gz`.
+var fileNamePattern = regexp.MustCompile(`^[^/.]+\.[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// namesAFile reports whether a <code> element of the page names a file of the
+// bundle, or a directory, rather than a command or a flag: the page's running
+// text sets a file's name apart as code, as it sets a command apart (issue #864),
+// so only the elements that name neither are held to the guide's commands. A
+// command is a word with no extension on it, or the words of a command and its
+// arguments, and a flag opens with a hyphen.
+func namesAFile(code string) bool {
+	if code == "" || strings.ContainsAny(code, " \t\n") || strings.HasPrefix(code, "-") {
+		return false
+	}
+
+	if strings.HasSuffix(code, "/") {
+		return true
+	}
+
+	return fileNamePattern.MatchString(path.Base(code)) || slices.Contains(codeFileNames, code)
+}
+
+// commandCodes returns the page's <code> elements that show a command or a flag,
+// in document order: what the section's commands are held against. The test
+// fails when no element is left, since a check that kept none would pass on a
+// page that lost its commands.
+func commandCodes(t *testing.T, codes []string) []string {
+	t.Helper()
+
+	commands := make([]string, 0, len(codes))
+
+	for _, code := range codes {
+		if namesAFile(code) {
+			continue
+		}
+
+		commands = append(commands, code)
+	}
+
+	if len(commands) == 0 {
+		t.Fatalf("%s shows no <code> element holding a command or a flag, so no command of the page was checked against the guide", verifyPagePath)
+	}
+
+	return commands
+}
+
+// pageShowing returns the page with one more <code> element, holding code, before
+// its first step: the page as it would read if its running text marked code there.
+// The test fails when the page holds no such heading to place it before.
+func pageShowing(t *testing.T, page, code string) string {
+	t.Helper()
+
+	const marker = "<h2>Check the live site</h2>"
+
+	if !strings.Contains(page, marker) {
+		t.Fatalf("%s holds no %q heading, so the check cannot place %q in the page's running text: the page keeps that heading (PRD #297 milestone 3)", verifyPagePath, marker, code)
+	}
+
+	return strings.Replace(page, marker, "<p><code>"+code+"</code></p>\n"+marker, 1)
+}
+
+// htmlTagPattern matches one tag of the page's source.
+var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
+
+// pageText returns the words of the page's source as a reader reads them, as one
+// line: its tags stripped, its entities decoded and its whitespace collapsed. The
+// page marks a command or a file's name as <code> in the middle of a sentence,
+// and the sentence is the same words either way, so a step's phrase is compared
+// on the text and not on the source. The tags go before the entities are decoded,
+// so the page's `&lt;version&gt;` placeholder is no tag.
+func pageText(page string) string {
+	return collapsed(strings.TrimSpace(codeEntities.Replace(htmlTagPattern.ReplaceAllString(page, ""))))
 }
 
 // noticeElementPattern matches the page's unconditional notice and its content:
