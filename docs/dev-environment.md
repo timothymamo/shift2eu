@@ -3302,11 +3302,13 @@ The model job's errors that point here are titled `Audit model`. What each means
     decides on. Before the rule the record step prints `the externals target <D>: owner <uid>, mode
     <octal>` for a target that is a directory, so the line above shows with the owner and the mode it
     refused; an empty owner and mode mean `stat` could not read the target, which the rule refuses
-    (fail closed). `the cache directory check found <A>, on the way from /opt/runner-cache/ to the
-    externals target <D>, want no link, root's ownership and no group or world write in each` (record
-    step): the target passed the rule, but `/opt/runner-cache` or a directory `<A>` between it and the
-    target is a link, not root's, group- or world-writable, or unreadable, so whoever can write it could
-    swap the target; report it as the line above. `the cache directory check found a directory between
+    (fail closed). `the cache directory check found <A> with owner <uid> and mode <octal>, on the way
+    from /opt/runner-cache/ to the externals target <D>, want no link, root's ownership and no group or
+    world write in each` (record step): the target passed the rule, but `/opt/runner-cache` or a
+    directory `<A>` between it and the target is a link, not root's, group- or world-writable, or
+    unreadable, so whoever can write it could swap the target; each directory is read once, by one
+    `stat -c '%u %a'`, and an empty owner and mode mean `stat` could not read it, which the check
+    refuses (fail closed); report it as the line above. `the cache directory check found a directory between
     /opt/runner-cache/ and the externals directory under the root <R0>, want ...` (verify step): one of
     those directories changed after the record step; it names no path the session chose; treat it as the
     digest line below. Each node the record step accepts is printed on a plain line, `the runner node <N>:

@@ -93,9 +93,11 @@
             if [ "${cached}" != "${target}" ]; then
               ancestor="${target%/*}"
               while :; do
-                amode="$(stat -c '%a' -- "${ancestor}")" || amode=""
-                if [ -L "${ancestor}" ] || [ "$(stat -c '%u' -- "${ancestor}")" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
-                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                ainfo="$(stat -c '%u %a' -- "${ancestor}")" || ainfo=""
+                aowner="${ainfo% *}"
+                amode="${ainfo#* }"
+                if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
                   exit 1
                 fi
                 case "${ancestor}" in
@@ -252,8 +254,10 @@
             if [ "${cached}" != "${target}" ]; then
               ancestor="${target%/*}"
               while :; do
-                amode="$(stat -c '%a' -- "${ancestor}" 2>/dev/null)" || amode=""
-                if { [ -L "${ancestor}" ] || [ "$(stat -c '%u' -- "${ancestor}")" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); } 2>/dev/null; then
+                ainfo="$(stat -c '%u %a' -- "${ancestor}" 2>/dev/null)" || ainfo=""
+                aowner="${ainfo% *}"
+                amode="${ainfo#* }"
+                if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
                   echo "::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10"
                   exit 1
                 fi

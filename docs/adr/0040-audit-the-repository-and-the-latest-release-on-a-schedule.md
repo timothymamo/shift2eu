@@ -3260,14 +3260,16 @@ two model-free steps check the code it runs:
   passed when `find` itself failed (review finding 2, audit finding S1). **The cache directory check.**
   The cache directory and every directory between it and the target, walked from the target's parent up
   to and including `/opt/runner-cache`, must each be no link, owned by uid `0` and writable by neither
-  group nor world, each read by a `stat` whose failure refuses; otherwise the step stops on `the cache
-  directory check found ...`. Without it a runner able to write `/opt/runner-cache` could rename a
+  group nor world, each read as the target is, by one `stat -c '%u %a'` whose failure leaves the owner
+  and the mode empty and so refuses; otherwise the step stops on `the cache directory check found ...`,
+  and the record step's refusal names the directory with the owner and the mode it read (review round
+  2, findings 1 and 4). Without it a runner able to write `/opt/runner-cache` could rename a
   root-owned target in place and put another directory at the path (review finding 3). **The target
   line.** The record step prints `the externals target <D>: owner <uid>, mode <octal>`, `<D>` with
   control characters and `%` as `?`, on a plain line before the cache directory check and the rule, so a
   refusal of a cache target for its owner or its mode shows both in the same run (review finding 1); the
   verify step prints no such line and sends `stat`'s errors, which could name the session's target, to
-  `/dev/null` (review finding 4). The node link walk, which climbed only while the path
+  `/dev/null` (audit finding N2). The node link walk, which climbed only while the path
   was below `/home/runner`, also climbs while it is below the resolved externals directory, so a link on
   any component from that directory down to `node*/bin/node` is refused by the walk's existing line,
   naming the link's exact path; a link there is also refused by the node's `readlink -f` check (the
