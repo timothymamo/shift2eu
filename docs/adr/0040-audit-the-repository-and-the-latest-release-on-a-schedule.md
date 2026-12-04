@@ -3243,6 +3243,47 @@ two model-free steps check the code it runs:
   or a `%`, a link retargeted after the record step, a real directory left in the link's place, and a
   link to a directory the record step never recorded), and holds the verify step's lines to no path the
   session chose.
+- *Amended 2026-12-04 (issue #869): the externals link into the runner image's own cache.*
+  **Cause.** The next run after issue #867, 47330181727, failed in the record step, as that amendment
+  foresaw: `the link check found the externals link /home/runner/actions-runner/cached/2.338.2/externals
+  with the text /opt/runner-cache/externals, resolving to /opt/runner-cache/externals`. The hosted image
+  links `R/externals` into its own cache directory, not to `R/externals.<version>`. **The rule**, both
+  steps, beside issue #867's (which stays): `R/externals` may also be a link whose `readlink -f` target
+  is a directory below `/opt/runner-cache/`, the prefix compared with its slash, so `/opt/runner-cache`
+  itself and a lookalike such as `/opt/runner-cache-evil` are refused; the link's text names that
+  target directly and the target is no link, as issue #867's rule has it (no chain); the target is
+  root-owned (`stat -c '%u'` is `0`, read only once the target is a directory, so a dangling link draws
+  the rule's one line, never `set -e`'s bare exit) and writable by neither group nor world
+  (`find -maxdepth 0 -perm /022` prints nothing). The node link walk, which climbed only while the path
+  was below `/home/runner`, also climbs while it is below the resolved externals directory, so a link on
+  any component from that directory down to `node*/bin/node` is refused by the walk's existing line.
+  Every other target stays refused. The nodes are digested and recorded by their resolved real paths,
+  `/opt/runner-cache/.../node*/bin/node`, as issue #867 has it, and the verify step's requirement that
+  the resolved directory's `node24/bin/node` be a line of `node.paths` refuses a link retargeted after
+  the record step to another cache directory, even one the rule allows. The record step's refusal now
+  names both accepted layouts, its text and target still with control characters and `%` as `?`; the
+  verify step's names both layouts by the recorded root and the prefix alone. **The log line.** The
+  record step prints, for each node it accepted, one plain line (no workflow command): `the runner node
+  <N>: owner <uid> (<user>), mode <octal> (<symbolic>)`, from `stat`, control characters as `?`, so the
+  next change of the image's layout, or a node the runner's user could write, is read from one run.
+  **Why this rule and not a wider one.** The alternative was to accept any target as long as every
+  resolved node is root-owned, unwritable by the runner's user and recorded. It was not taken: it widens
+  the set of trusted directories to anything the image, or a later image, points the link at, and moves
+  the decision from a reviewed path to a property read at run time; the prefix keeps the trusted set to
+  the image's own cache, where a new location fails closed in one line and gets its own review, as
+  issue #867's did. The owner and mode clauses keep a cache directory the runner's user could write, or
+  a session could have replaced, from being trusted by its path alone. **What remains.** The
+  directories above the target (`/opt`, `/opt/runner-cache`) are not checked for owner or mode; the
+  digests and the verify step's recorded-directory check still refuse a node or a directory swapped
+  between the two steps, and the window from the verify step to the upload stays issue #853 item 11's,
+  with issue #863's immutability now to cover the cache directory as well. `check.AuditWorkflow` pins
+  the new lines of both steps (the prefix, the owner read, the rule's clauses, the walk's climb below the
+  resolved directory, the record step's per-node line); `test/architecture` runs both steps over the
+  image's layout and a version directory's externals below the prefix, and over each refused shape (a
+  lookalike prefix, the prefix's own directory, a target outside both layouts, a group- or
+  world-writable target, one another uid owns, a target that is a link or reached through one, a link
+  at `node24` or its `bin` below the target, and a link retargeted to another cache directory after the
+  record step).
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned

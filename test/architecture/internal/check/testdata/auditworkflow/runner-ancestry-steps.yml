@@ -77,8 +77,13 @@
               *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
-            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
+            cached="${target#/opt/runner-cache/}"
+            owner=""
+            if [ -d "${target}" ]; then
+              owner="$(stat -c '%u' "${target}")" || owner=""
+            fi
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10"
               exit 1
             fi
             externals="${target}"
@@ -98,6 +103,7 @@
               fi
               case "${part}" in
                 "/home/runner"/*) part="${part%/*}" ;;
+                "${externals}"/*) part="${part%/*}" ;;
                 *) break ;;
               esac
             done
@@ -119,6 +125,8 @@
               echo "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
               exit 1
             fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
+            echo "the runner node ${shown}: ${info//[[:cntrl:]]/?}"
             nodes+=("${node}")
           done
           trap unreadable ERR
@@ -211,8 +219,13 @@
               *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
-            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10"
+            cached="${target#/opt/runner-cache/}"
+            owner=""
+            if [ -d "${target}" ]; then
+              owner="$(stat -c '%u' "${target}")" || owner=""
+            fi
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10"
               exit 1
             fi
             externals="${target}"
@@ -241,6 +254,7 @@
               fi
               case "${part}" in
                 "/home/runner"/*) part="${part%/*}" ;;
+                "${externals}"/*) part="${part%/*}" ;;
                 *) break ;;
               esac
             done

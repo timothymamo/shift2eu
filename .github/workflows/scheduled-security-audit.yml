@@ -1580,8 +1580,11 @@ jobs:
       # (issue #867): the hosted image may leave it a link to R/externals.<version>, as actions/runner's
       # self-update script makes it (src/Misc/layoutbin/update.sh.template L115 at 59540b3e). It is
       # resolved before any node is read: its text (readlink), one trailing / stripped, must name its
-      # target directly, the target (readlink -f) must be R/externals.<version>, <version> one component
-      # of [0-9A-Za-z._-] that is not all dots, and a directory. A chain, or a target that is itself a
+      # target directly, the target (readlink -f) must be a directory and either R/externals.<version>,
+      # <version> one component of [0-9A-Za-z._-] that is not all dots, or (issue #869, run 47330181727,
+      # the hosted image's own layout) a directory below /opt/runner-cache/, the prefix with its slash,
+      # owned by uid 0 and writable by neither group nor world; below such a target the node link walk
+      # climbs up to the target itself. A chain, or a target that is itself a
       # link, is refused by the text naming another path than readlink -f; the -L clause only catches a
       # target swapped for a link between the two reads. Anything else is refused in one line that prints
       # the link's text and its resolved target, each with its control characters and its % replaced by
@@ -1592,7 +1595,9 @@ jobs:
       # (the action's runs.using) required, and each is checked before it is digested: no link from
       # /home/runner down to it or at its lib or lib/node, since node derives $PREFIX from its real path;
       # a regular file that is its own readlink -f path, so a FIFO never reaches sha256sum; and no
-      # lib/node, node's third global folder. The release's bin/npm, bin/npx and bin/corepack links are
+      # lib/node, node's third global folder. Each node accepted is printed on a plain line with its
+      # owner and mode from stat, control characters as ?, so the next layout change is read from one
+      # run (issue #869). The release's bin/npm, bin/npx and bin/corepack links are
       # never examined. R and the nodes go into the root-owned, read-only
       # /srv/audit/node.paths the verify step compares with; a manifest that misses the action's code or a
       # node is refused. Every refusal is one ::error line naming its check and the path or paths, each
@@ -1653,8 +1658,13 @@ jobs:
               *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
-            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
+            cached="${target#/opt/runner-cache/}"
+            owner=""
+            if [ -d "${target}" ]; then
+              owner="$(stat -c '%u' "${target}")" || owner=""
+            fi
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10"
               exit 1
             fi
             externals="${target}"
@@ -1674,6 +1684,7 @@ jobs:
               fi
               case "${part}" in
                 "/home/runner"/*) part="${part%/*}" ;;
+                "${externals}"/*) part="${part%/*}" ;;
                 *) break ;;
               esac
             done
@@ -1695,6 +1706,8 @@ jobs:
               echo "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
               exit 1
             fi
+            info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"
+            echo "the runner node ${shown}: ${info//[[:cntrl:]]/?}"
             nodes+=("${node}")
           done
           trap unreadable ERR
@@ -1827,7 +1840,8 @@ jobs:
       # link present when the walk runs shows as a worker elsewhere, since /proc/<pid>/exe is already its
       # real path, and the link walk is kept for a component swapped in after that read; other cached
       # versions are ignored (issue #853). It requires that root to be node.paths' first line, resolves
-      # R/externals by the record step's rule and requires the directory it resolves to be the one
+      # R/externals by the record step's rule, both its layouts (issues #867 and #869), and requires the
+      # directory it resolves to be the one
       # node.paths records, so a link the session retargeted, or a directory it left in the link's place,
       # is refused before any node is read, naming only paths built from the recorded root, never the
       # link's text or its target (issue #867). It then requires the node set it finds under that root to
@@ -1894,8 +1908,13 @@ jobs:
               *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
-            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10"
+            cached="${target#/opt/runner-cache/}"
+            owner=""
+            if [ -d "${target}" ]; then
+              owner="$(stat -c '%u' "${target}")" || owner=""
+            fi
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10"
               exit 1
             fi
             externals="${target}"
@@ -1924,6 +1943,7 @@ jobs:
               fi
               case "${part}" in
                 "/home/runner"/*) part="${part%/*}" ;;
+                "${externals}"/*) part="${part%/*}" ;;
                 *) break ;;
               esac
             done

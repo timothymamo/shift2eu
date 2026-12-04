@@ -764,7 +764,7 @@ var (
 	// root alone, since after the session the link is the session's (issue
 	// #847's audit finding M1, issue #867's review).
 	externalsResolved = command(`(?m)^`+wholeLines(externalsLines(externalsMsg)...)+`$`,
-		`the runner's externals directory resolved before any node is read: `+externalsStart+`, and when it is a link its readlink text and readlink -f target, the refusal `+externalsCond+` naming both, and `+externalsResolve+`, each on a line of its own: the hosted image's R/externals is a link to R/externals.<version>, the one link either step allows (issue #867)`)
+		`the runner's externals directory resolved before any node is read: `+externalsStart+`, and when it is a link its readlink text and readlink -f target, the refusal `+externalsCond+` naming both, and `+externalsResolve+`, each on a line of its own: R/externals may be a link to R/externals.<version> or into the hosted image's own /opt/runner-cache/, the one link either step allows (issues #867 and #869)`)
 	verifyExternalsResolved = command(`(?m)^`+wholeLines(externalsLines(verifyExternalsMsg)...)+`$`,
 		`the runner's externals directory resolved before any node is read: `+externalsStart+`, and when it is a link its readlink text and readlink -f target, the refusal `+externalsCond+` naming the root /srv/audit/node.paths records and no path the session chose, and `+externalsResolve+`, each on a line of its own (issue #847's audit finding M1, issue #867)`)
 	externalsRule       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(externalsCond), externalsCond, externalsMsg)
@@ -876,8 +876,9 @@ var (
 	// scripts (pinnedScript, recordScript and verifyScript) is the only guard
 	// against a later line that rebinds worker, runner, externals, nodes,
 	// shown, found or recorded after its check, which no rule here reads;
-	// text, target, direct and release are read only inside the externals
-	// rule's block (issue #867).
+	// text, target, direct, release, cached and owner are read only inside
+	// the externals rule's block, and info only on the record step's
+	// per-node line (issues #867 and #869).
 	recordStepRefuses = []auditCommand{shellOptionOff, rootFindRefused}
 	verifyNoModules   = recordNoModules
 	// The digest check is bounded: a FIFO swapped in after the tree compare
@@ -985,15 +986,34 @@ const (
 	// own every path under /home/runner, names its check and the root
 	// node.paths records alone, never the session's text or target (issue
 	// #847's audit finding M1, issue #867's review).
-	externalsStart     = `externals="${runner}/externals"`
-	externalsIsLink    = `if [ -L "${externals}" ]; then`
-	externalsText      = `text="$(readlink "${externals}")" || text=""`
-	externalsTarget    = `target="$(readlink -f "${externals}")" || target=""`
+	externalsStart  = `externals="${runner}/externals"`
+	externalsIsLink = `if [ -L "${externals}" ]; then`
+	externalsText   = `text="$(readlink "${externals}")" || text=""`
+	externalsTarget = `target="$(readlink -f "${externals}")" || target=""`
+	//
+	// The hosted runner's second layout (issue #869, run 47330181727):
+	// R/externals a link into the image's own cache, a directory below
+	// /opt/runner-cache/ (the prefix with its slash, so neither the prefix's
+	// own directory nor a lookalike such as /opt/runner-cache-evil), named
+	// directly by the link's text and no link, as the first layout's target;
+	// root-owned (uid 0, read only when the target is a directory) and
+	// writable by neither group nor world (find -perm /022). The node link
+	// walk climbs below the resolved directory too (nodeCheckLines), so no
+	// component from it down to a node is a link. Every other target stays
+	// refused.
 	externalsRelease   = `release="${target#"${runner}"/externals.}"`
-	externalsCond      = `if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]`
-	externalsMsg       = "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
-	verifyExternalsMsg = `::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10`
+	externalsCached    = `cached="${target#/opt/runner-cache/}"`
+	externalsOwner     = `owner="$(stat -c '%u' "${target}")" || owner=""`
+	externalsCond      = `if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }`
+	externalsMsg       = "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10"
+	verifyExternalsMsg = `::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10`
 	externalsResolve   = `externals="${target}"`
+	// The record step prints each node it accepted with its owner and its
+	// mode, as stat reads them, its control characters replaced by ?, on a
+	// line that is no workflow command, so the next change of the image's
+	// layout is read from one run's log (issue #869).
+	nodeInfo     = `info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"`
+	nodeInfoLine = `echo "the runner node ${shown}: ${info//[[:cntrl:]]/?}"`
 	// The verify step requires the resolved externals directory to be the one
 	// node.paths records, through the node24 line the record step always
 	// records, before it reads any node (issue #867): a link the session
@@ -1112,6 +1132,7 @@ func nodeCheckLines() []string {
 		[]string{
 			`    case "${part}" in`,
 			`      "/home/runner"/*) part="${part%/*}" ;;`,
+			`      "${externals}"/*) part="${part%/*}" ;;`,
 			"      *) break ;;",
 			"    esac",
 			"  done",
@@ -1135,7 +1156,8 @@ func externalsLines(msg string) []string {
 }
 
 // externalsHead and externalsTail are the lines around the rule's refusal:
-// the reads of the link and the resolution. text, target, direct and release
+// the reads of the link, the cache prefix and the target's owner (issue
+// #869), and the resolution. text, target, direct, release, cached and owner
 // are read only inside this block.
 var (
 	externalsHead = []string{
@@ -1148,6 +1170,11 @@ var (
 		`    *) direct="${runner}/${text%/}" ;;`,
 		"  esac",
 		"  " + externalsRelease,
+		"  " + externalsCached,
+		`  owner=""`,
+		`  if [ -d "${target}" ]; then`,
+		"    " + externalsOwner,
+		"  fi",
 	}
 	externalsTail = []string{
 		"  " + externalsResolve,
@@ -1168,6 +1195,8 @@ func recordNodeLines() []string {
 		},
 		nodeCheckLines(),
 		[]string{
+			"  " + nodeInfo,
+			"  " + nodeInfoLine,
 			`  nodes+=("${node}")`,
 			"done",
 		},
