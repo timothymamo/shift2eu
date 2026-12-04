@@ -496,7 +496,7 @@ func TestAssessJSONPlanMinimumStorage(t *testing.T) {
 		billedStorageGiB *int64
 	}{
 		{id: "db-orders", billedStorageGiB: &billed},
-		{id: "db-cache"},
+		{id: "db-reports"},
 	}
 
 	byID := make(map[string]int, len(document.Resources))

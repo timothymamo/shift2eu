@@ -12,7 +12,7 @@
       "usage": { "hoursPerMonth": 730 }
     },
     {
-      "id": "db-cache",
+      "id": "db-reports",
       "rawType": "AWS::RDS::DBInstance",
       "category": "database.postgresql",
       "region": "eu-west-1",
