@@ -10,6 +10,15 @@
       "capabilities": ["point-in-time-restore"],
       "size": { "vcpus": 2, "memoryGiB": 4, "storageGiB": 5 },
       "usage": { "hoursPerMonth": 730 }
+    },
+    {
+      "id": "db-cache",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-west-1",
+      "capabilities": ["point-in-time-restore"],
+      "size": { "vcpus": 2, "memoryGiB": 4, "storageGiB": 20 },
+      "usage": { "hoursPerMonth": 730 }
     }
   ]
 }

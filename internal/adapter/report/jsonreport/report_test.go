@@ -2999,9 +2999,10 @@ func TestReportBilledCount(t *testing.T) {
 	})
 }
 
-// planMinimumAssessment is an assessment with two estimated resources: one whose
-// chosen plan the target sells with no fewer than 80 GiB of storage, and one
-// whose plan states no minimum (issue #870, ADR 0055).
+// planMinimumAssessment is an assessment with three resources: one whose
+// chosen plan the target sells with no fewer than 80 GiB of storage, one whose
+// plan states no minimum, and one no plan is large enough for, whose largest
+// plan the target sells with no fewer than 250 GiB (issue #870, ADR 0055).
 func planMinimumAssessment() assessment.Assessment {
 	database := &estimate.Estimate{
 		Region:    testutil.PricedDefaultRegion,
@@ -3033,12 +3034,27 @@ func planMinimumAssessment() assessment.Assessment {
 		HoursAssumed: true,
 	}
 
+	// No plan is large enough: the estimate names no chosen plan but the largest
+	// one, which is the plan the document writes and takes the minimum from.
+	largest := &estimate.Estimate{
+		Region: testutil.PricedDefaultRegion,
+		Reason: estimate.NoPlanLargeEnough,
+		Largest: &estimate.Plan{
+			Name:              "DB-XL",
+			VCPUs:             8,
+			MemoryMilliGiB:    32000,
+			MinimumStorageGiB: 250,
+			Priced:            true,
+			Price:             estimate.FromAmount(800000),
+		},
+	}
+
 	return assessment.Assessment{
 		Target:         reportTarget,
 		Snapshot:       testutil.PricedSnapshot(),
 		Source:         sourceName,
 		EstimateRegion: testutil.PricedDefaultRegion,
-		Summary:        assessment.Summary{Direct: 2, Total: 2},
+		Summary:        assessment.Summary{Direct: 3, Total: 3},
 		Verdicts: []assessment.Verdict{
 			{
 				Resource: inventory.Resource{
@@ -3060,8 +3076,18 @@ func planMinimumAssessment() assessment.Assessment {
 				BestOffering: "Example PostgreSQL",
 				Estimate:     plain,
 			},
+			{
+				Resource: inventory.Resource{
+					ID: "db-largest", RawType: "AWS::RDS::DBInstance",
+					Category: taxonomy.DatabasePostgreSQL, Region: "eu-west-1",
+					Size: &inventory.Size{VCPUs: sized(8), MemoryGiB: sized(32), StorageGiB: sized(400)},
+				},
+				Fit:          mapping.Direct,
+				BestOffering: "Example PostgreSQL",
+				Estimate:     largest,
+			},
 		},
-		Total: &estimate.Total{Monthly: estimate.FromAmount(460000), Estimated: 2, Resources: 2},
+		Total: &estimate.Total{Monthly: estimate.FromAmount(460000), Estimated: 2, Resources: 3},
 	}
 }
 
@@ -3097,6 +3123,14 @@ func TestReportPlanMinimumStorageGiB(t *testing.T) {
 			t.Errorf("plan.minimumStorageGiB mismatch (-want +got):\n%s", diff)
 		}
 
+		// The document names the largest plan when no plan is large enough: the
+		// minimum is that plan's, so reading the chosen plan here would write
+		// nothing at all.
+		if diff := cmp.Diff(float64(250), valueAt(t, document,
+			extend(resourceIndex(t, document, "db-largest"), "plan", "minimumStorageGiB")...)); diff != "" {
+			t.Errorf("the largest plan's minimumStorageGiB mismatch (-want +got):\n%s", diff)
+		}
+
 		t.Run("a plan without a minimum writes no key", func(t *testing.T) {
 			t.Parallel()
 
@@ -3118,7 +3152,7 @@ func TestReportPlanMinimumStorageGiB(t *testing.T) {
 
 		document := decodeJSON(t, got)
 
-		for _, id := range []string{"db-minimum", "db-plain"} {
+		for _, id := range []string{"db-minimum", "db-plain", "db-largest"} {
 			keys := objectKeysAt(t, document, extend(resourceIndex(t, document, id), "plan")...)
 			if slices.Contains(keys, "minimumStorageGiB") {
 				t.Errorf("%q plan keys = %q, want no minimumStorageGiB: version 2 predates the key", id, keys)

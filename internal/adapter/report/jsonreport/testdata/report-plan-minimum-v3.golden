@@ -11,10 +11,10 @@
     }
   },
   "summary": {
-    "direct": 2,
+    "direct": 3,
     "partial": 0,
     "none": 0,
-    "total": 2
+    "total": 3
   },
   "resources": [
     {
@@ -80,6 +80,31 @@
           "fixedFee": "0.00"
         }
       }
+    },
+    {
+      "id": "db-largest",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-west-1",
+      "fit": "direct",
+      "bestOffering": "Example PostgreSQL",
+      "ties": [],
+      "reasons": [],
+      "requiredChanges": [],
+      "relations": [],
+      "affectedBy": [],
+      "plan": {
+        "name": "DB-XL",
+        "vcpus": 8,
+        "memoryGiB": "32",
+        "includedStorageGiB": 0,
+        "minimumStorageGiB": 250,
+        "price": "80.00"
+      },
+      "estimate": {
+        "estimated": false,
+        "reason": "no-plan-large-enough"
+      }
     }
   ],
   "blockers": [],
@@ -97,7 +122,7 @@
     "total": {
       "amount": "46.00",
       "estimated": 2,
-      "resources": 2
+      "resources": 3
     }
   },
   "sourceCost": {

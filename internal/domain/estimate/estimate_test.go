@@ -80,7 +80,6 @@ func price(amount catalog.Amount, regions ...string) catalog.Price {
 }
 
 // pricedPlan is the plan an estimate chose: priced in the estimate region.
-// pricedPlan is a plan the estimate chose, with its price.
 func pricedPlan(name string, vcpus, memoryMilliGiB, includedStorageGiB int64, amount catalog.Amount) *estimate.Plan {
 	return &estimate.Plan{
 		Name:               name,

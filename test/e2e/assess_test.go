@@ -454,7 +454,9 @@ func checkJSONDocument(t *testing.T, run result, tc jsonCase, wantVersion int) {
 // and the plan's price, so a reader of the estimated price sees why the storage
 // was rounded up (ADR 0055). The estimate's billedStorageGiB names the size it
 // was billed at, and the document is schemaVersion 3, what a run without
-// --schema-version writes.
+// --schema-version writes. A resource at or above the minimum has the same plan
+// and the same minimum in its plan object, but its estimate writes no
+// billedStorageGiB: the key names a size the estimate raised, not the plan's.
 func TestAssessJSONPlanMinimumStorage(t *testing.T) {
 	t.Parallel()
 
@@ -481,36 +483,55 @@ func TestAssessJSONPlanMinimumStorage(t *testing.T) {
 		t.Fatalf("decoding the document: %v", err)
 	}
 
-	if len(document.Resources) != 1 {
-		t.Fatalf("the document holds %d resources, want 1:\n%s", len(document.Resources), got.stdout)
+	if len(document.Resources) != 2 {
+		t.Fatalf("the document holds %d resources, want 2:\n%s", len(document.Resources), got.stdout)
 	}
 
-	resource := document.Resources[0]
-	if resource.ID != "db-orders" {
-		t.Fatalf("the resource's id = %q, want %q", resource.ID, "db-orders")
+	// Both resources are the same shape, so UpCloud covers them with the same
+	// plan and its minimum. Only the 5 GiB one is below that minimum, so only its
+	// estimate names the size it was billed at.
+	billed := int64(10)
+	want := []struct {
+		id               string
+		billedStorageGiB *int64
+	}{
+		{id: "db-orders", billedStorageGiB: &billed},
+		{id: "db-cache"},
 	}
 
-	if resource.Plan == nil {
-		t.Fatalf("the resource writes no plan object, want the estimated plan:\n%s", got.stdout)
+	byID := make(map[string]int, len(document.Resources))
+	for i, resource := range document.Resources {
+		byID[resource.ID] = i
 	}
 
-	if resource.Plan.MinimumStorageGiB == nil {
-		t.Fatalf("the plan object writes no minimumStorageGiB, want the 10 GiB UpCloud sells the plan with:\n%s",
-			got.stdout)
-	}
+	for _, tc := range want {
+		index, ok := byID[tc.id]
+		if !ok {
+			t.Fatalf("the document holds no resource %q:\n%s", tc.id, got.stdout)
+		}
 
-	if *resource.Plan.MinimumStorageGiB != 10 {
-		t.Errorf("plan.minimumStorageGiB = %d, want 10", *resource.Plan.MinimumStorageGiB)
-	}
+		resource := document.Resources[index]
 
-	// The key is the plan's minimum, not the size the estimate billed: a resource
-	// at or above the minimum writes the key without a billedStorageGiB.
-	if resource.Estimate == nil || resource.Estimate.BilledStorageGiB == nil {
-		t.Fatalf("the estimate writes no billedStorageGiB, want the 10 GiB it billed:\n%s", got.stdout)
-	}
+		if resource.Plan == nil {
+			t.Fatalf("%q writes no plan object, want the estimated plan:\n%s", tc.id, got.stdout)
+		}
 
-	if *resource.Estimate.BilledStorageGiB != 10 {
-		t.Errorf("estimate.billedStorageGiB = %d, want 10", *resource.Estimate.BilledStorageGiB)
+		if resource.Plan.MinimumStorageGiB == nil {
+			t.Fatalf("%q plan object writes no minimumStorageGiB, want the 10 GiB UpCloud sells the plan with:\n%s",
+				tc.id, got.stdout)
+		}
+
+		if *resource.Plan.MinimumStorageGiB != 10 {
+			t.Errorf("%q plan.minimumStorageGiB = %d, want 10", tc.id, *resource.Plan.MinimumStorageGiB)
+		}
+
+		if resource.Estimate == nil {
+			t.Fatalf("%q writes no estimate object:\n%s", tc.id, got.stdout)
+		}
+
+		if diff := cmp.Diff(tc.billedStorageGiB, resource.Estimate.BilledStorageGiB); diff != "" {
+			t.Errorf("%q estimate.billedStorageGiB mismatch (-want +got):\n%s", tc.id, diff)
+		}
 	}
 
 	testutil.Golden(t, goldenPath("assess-plan-minimum-json-v3.golden"), []byte(got.stdout))
