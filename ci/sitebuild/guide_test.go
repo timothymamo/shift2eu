@@ -20,13 +20,18 @@ import (
 
 // TestSourcesDataReadsEverySourceFromTheGuide pins that the page's commands are
 // the ones the library reads from the guide, for every source, under the
-// source's key and name.
+// source's key and name, and that each source's script link is the committed
+// script's page on GitHub at the build's ref (issue #864). The ref here is a tag
+// rather than main, so the check pins that the link follows the ref the build
+// reads and not one baked into the guide.
 func TestSourcesDataReadsEverySourceFromTheGuide(t *testing.T) {
 	t.Parallel()
 
+	const ref = "v9.9.9"
+
 	guide := theGuide(t)
 
-	got, err := extract(t, guide)
+	got, err := extract(t, guide, ref)
 	if err != nil {
 		t.Fatalf("sourcesData failed on docs/guide/inventory.md: %v", err)
 	}
@@ -51,6 +56,13 @@ func TestSourcesDataReadsEverySourceFromTheGuide(t *testing.T) {
 			t.Errorf("the %s source's commands are %q and %q, want the guide's own %q and %q (issue #373, item 15)",
 				s.Key, data.CollectCommands, data.BuildCommands, collect, build)
 		}
+
+		wantURL := "https://github.com/timothymamo/shift2eu/blob/" + ref + "/docs/guide/inventory/shift2eu-inventory-" + s.Key + ".sh"
+
+		if data.ScriptURL != wantURL {
+			t.Errorf("the %s source's script link is %q, want %q: \"View it\" opens the committed script on GitHub at the build's ref, in a new tab (issue #864)",
+				s.Key, data.ScriptURL, wantURL)
+		}
 	}
 }
 
@@ -70,7 +82,7 @@ func TestSourcesDataFailsNamingTheHeading(t *testing.T) {
 		}
 	}
 
-	_, err := extract(t, edited)
+	_, err := extract(t, edited, "main")
 	if err == nil {
 		t.Fatalf("sourcesData returned no error for a guide without the heading %q, want an error naming it (issue #373, item 15)", heading)
 	}
@@ -95,8 +107,9 @@ func theGuide(t *testing.T) []string {
 }
 
 // extract writes guide into a root of its own, under the guide's own path, and
-// returns what the builder reads back from it.
-func extract(t *testing.T, guide []string) (map[string]sourceData, error) {
+// returns what the builder reads back from it at ref: the ref a release build
+// passes is the tag it shows, main when it is untagged.
+func extract(t *testing.T, guide []string, ref string) (map[string]sourceData, error) {
 	t.Helper()
 
 	root := t.TempDir()
@@ -110,5 +123,5 @@ func extract(t *testing.T, guide []string) (map[string]sourceData, error) {
 		t.Fatalf("write the fixture guide: %v", err)
 	}
 
-	return sourcesData(root, "main")
+	return sourcesData(root, ref)
 }

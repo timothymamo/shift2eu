@@ -764,12 +764,12 @@ func firstLineDifference(want, got []byte) string {
 // The inventory scripts' one list (issue #864, item 1): the three names are declared in five places today, because
 // Go's internal rule and the CI tooling's import allow lists keep the packages that need them from importing a
 // shared list -- this file's inventoryScripts table, the scripts a live site must serve, the names a bundle may hold,
-// the names ci/sitebuild derives, and the files every release archive must ship. Each declaration is read from its
-// source rather than imported, so the check itself needs no import of an internal package. Adding a source still
-// means editing four copies by hand, which no check here ties to the list, because each pins other behaviour of the
-// page or the browser test it lives in: test/site/inventory_test.go's guideSources (~line 47),
-// test/browser/inventory_test.go's download table (~lines 220-228), the privacy page's prose (site/privacy.html) and
-// the verification page's prose (site/verify.html).
+// the names ci/sitebuild derives, and the files every release archive must ship. Each copy is read from its own
+// source -- the four Go and shell declarations from their text, the site test's table from the variable in this file
+// -- so the check needs no import of an internal package. Adding a source still means editing four copies by hand,
+// which no check here ties to the list, because each pins other behaviour of the page or the browser test it lives in:
+// test/site/inventory_test.go's guideSources (~line 47), test/browser/inventory_test.go's download table (~lines
+// 220-228), the privacy page's prose (site/privacy.html) and the verification page's prose (site/verify.html).
 const (
 	// livecheckScriptList declares the scripts a live site must serve.
 	livecheckScriptList = "ci/sitecheck/internal/livecheck/round.go"
@@ -851,7 +851,7 @@ func TestEveryInventoryScriptListHoldsTheSameScripts(t *testing.T) {
 
 	for _, list := range lists[1:] {
 		if diff := cmp.Diff(want, slices.Sorted(slices.Values(list.scripts))); diff != "" {
-			t.Errorf("the %s's list of inventory scripts differs from the %s's (%v), which the check holds every copy to (-want +got):\n%s\nThe three names are declared in five places, once per package that cannot import another's list, so every copy is changed with the others, and a new source's script is added to all of them, the site test's own table (test/site/inventory_scripts_test.go) included (issue #864)",
+			t.Errorf("the %s's list of inventory scripts differs from the %s's (%v), which the check holds every copy to (-want +got):\n%s\nThe three names are declared in five places, four of them in packages or scripts that cannot import another's list, so every copy is changed with the others, and a new source's script is added to all of them, the site test's own table (test/site/inventory_scripts_test.go) included (issue #864)",
 				list.name, lists[0].name, lists[0].files, diff)
 		}
 	}

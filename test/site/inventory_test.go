@@ -999,13 +999,13 @@ func elementsIn(doc *document, within *element) []*element {
 // inventory page: each source's section offers, above its collect commands, a
 // same-origin link that downloads the source's script (the download attribute),
 // and "View it" opens the same file on GitHub in a new tab rather than saving
-// it: a browser saves a same-origin link to a script, whatever type the site
-// serves it with, and a visitor who wants to read the script before running it
-// gets a page they can read. A line says the script runs exactly the commands
-// below, which stay below, unchanged, for a visitor who prefers to run them one
-// by one. Both builds are read, so the GitHub link follows the ref the build
-// shows: the release's tag, or main when the build is untagged (PRD #297, Page
-// content).
+// it: the maintainer's site review of PR #857 (2026-12-04) asked for it, because
+// in their browser the same-origin "View it" saved the file, and a visitor who
+// wants to read the script before running it gets a page they can read. A line
+// says the script runs exactly the commands below, which stay below, unchanged,
+// for a visitor who prefers to run them one by one. Both builds are read, so the
+// GitHub link follows the ref the build shows: the release's tag, or main when
+// the build is untagged (PRD #297, Page content).
 func TestInventorySectionsLinkTheirScript(t *testing.T) {
 	t.Parallel()
 
