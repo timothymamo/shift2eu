@@ -68,9 +68,10 @@ const billedCellWordsFile = "../testdata/billed-cell-words.golden"
 // TestEstimateCellBilledWords pins the four wordings ADR 0055 puts in the PDF's
 // Monthly estimate cell, as the Markdown report words them: "the offering runs
 // exactly N", "the offering's minimum", "the offering's maximum; the resource has
-// N" and the minimum billed size, with one node in the singular. The note follows
-// the count the report assumed and comes before the hours note; an estimate with
-// no billing rule leaves the cell as it was.
+// N" and the minimum billed size -- the offering's for a resource priced by its
+// size, the plan's own for one priced by a plan (issue #817) -- with one node in
+// the singular. The note follows the count the report assumed and comes before
+// the hours note; an estimate with no billing rule leaves the cell as it was.
 //
 // It also holds the cells to the words file both reporters read, so the same
 // verdicts worded by the Markdown report's cell must give these bytes.
@@ -127,6 +128,26 @@ func TestEstimateCellBilledWords(t *testing.T) {
 				e.Breakdown = estimate.Breakdown{Storage: e.Monthly}
 			},
 			want: "€40.88 (billed at 250 GiB: the offering's minimum)",
+		},
+		{
+			// A plan's own minimum, not the offering's: UpCloud sells its database
+			// plans with no less than 10, 80 or 500 GiB whichever size the
+			// resource asks for, so an estimate that chose a plan names the plan
+			// (issue #817, item 2b).
+			name: "a plan's own minimum billed size",
+			size: &inventory.Size{StorageGiB: sized(50)},
+			set: func(e *estimate.Estimate) {
+				e.BilledStorageGiB = 80
+				e.HoursAssumed = false
+				e.Plan = &estimate.Plan{
+					Name:           "RED1-XS",
+					VCPUs:          4,
+					MemoryMilliGiB: 8000,
+					Priced:         true,
+					Price:          e.Monthly,
+				}
+			},
+			want: "€40.88 (billed at 80 GiB: the plan's minimum)",
 		},
 		{
 			// The billed count follows the count the report had to assume.
