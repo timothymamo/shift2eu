@@ -3255,7 +3255,8 @@ two model-free steps check the code it runs:
   root-owned (uid `0`) and writable by neither group nor world (no bit of `022`). **The fail-closed
   read.** The owner and the mode come from one `stat -c '%u %a'`, read only once the target is a
   directory (so a dangling link draws the rule's one line, never `set -e`'s bare exit); a `stat` that
-  fails leaves both empty, and the rule refuses an empty mode, or one that is not octal digits, before
+  fails leaves both empty, which the rule refuses at the owner, since an empty owner is no uid `0`; the
+  rule also refuses an empty mode, or one that is not octal digits, before
   it tests the mode's `022` bits in shell arithmetic. It replaces a `find -perm /022` clause, which
   passed when `find` itself failed (review finding 2, audit finding S1). **The cache directory check.**
   The cache directory and every directory between it and the target, walked from the target's parent up

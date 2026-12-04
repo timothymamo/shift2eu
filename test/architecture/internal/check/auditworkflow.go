@@ -1000,9 +1000,9 @@ const (
 	// directly by the link's text and no link, as the first layout's target;
 	// root-owned (uid 0) and writable by neither group nor world. The owner
 	// and the mode come from one stat, read only when the target is a
-	// directory, so a stat that fails leaves both empty and the rule refuses
-	// the empty mode: it fails closed (issue #869's audit finding S1, review
-	// finding 2). The record step prints the target with its owner and its
+	// directory, so a stat that fails leaves both empty, and the rule refuses
+	// them, the empty owner first, as no uid 0: it fails closed (issue #869's
+	// audit finding S1, review finding 2). The record step prints the target with its owner and its
 	// mode on a plain line before the rule, so a refusal for either shows
 	// both (review finding 1); the verify step prints no such line and sends
 	// stat's errors, which would name the session's target, to /dev/null
@@ -1010,8 +1010,8 @@ const (
 	// directory between it and the target must be no link, root's and
 	// writable by neither group nor world too (review finding 3), each read
 	// as the target is, by one stat -c '%u %a' split into aowner and amode,
-	// so a stat that fails leaves both empty and the rule refuses the empty
-	// mode; the record step's refusal names the directory with the owner and
+	// so a stat that fails leaves both empty, and the rule refuses them, the
+	// empty aowner first, as no uid 0; the record step's refusal names the directory with the owner and
 	// the mode it read, the verify step's names no path (round 2's review
 	// findings 1 and 4). The node link walk climbs below the resolved directory too
 	// (nodeCheckLines), so no component from it down to a node is a link.
