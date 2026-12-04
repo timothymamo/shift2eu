@@ -81,7 +81,9 @@ type Plan struct {
 	// with, which the offering's storage price bills at least (ADR 0055,
 	// amended by issue #817): 0 for none, or 1 to MaxIncludedStorageGiB on a
 	// plan of an offering with a storage price whose categories are not priced
-	// by the GiB (those state their minimum once, on the offering).
+	// by the GiB (those state their minimum once, on the offering). A non-zero
+	// minimum exceeds IncludedStorageGiB: one at or below it would bill nothing
+	// the plan does not already include.
 	MinimumStorageGiB int64
 	// Prices are the plan's monthly prices, at least one, no two applying to the
 	// same region. In a Catalog they are sorted by their first region, the
