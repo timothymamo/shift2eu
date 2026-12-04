@@ -761,11 +761,15 @@ func firstLineDifference(want, got []byte) string {
 	return "the two are equal"
 }
 
-// The inventory scripts' one list (issue #864, item 1): the three names are declared in four places today, because
+// The inventory scripts' one list (issue #864, item 1): the three names are declared in five places today, because
 // Go's internal rule and the CI tooling's import allow lists keep the packages that need them from importing a
-// shared list -- the scripts a live site must serve, the names a bundle may hold, the names ci/sitebuild derives, and
-// the files every release archive must ship. Each declaration is read from its source rather than imported, so the
-// check itself needs no import of an internal package.
+// shared list -- this file's inventoryScripts table, the scripts a live site must serve, the names a bundle may hold,
+// the names ci/sitebuild derives, and the files every release archive must ship. Each declaration is read from its
+// source rather than imported, so the check itself needs no import of an internal package. Adding a source still
+// means editing four copies by hand, which no check here ties to the list, because each pins other behaviour of the
+// page or the browser test it lives in: test/site/inventory_test.go's guideSources (~line 47),
+// test/browser/inventory_test.go's download table (~lines 220-228), the privacy page's prose (site/privacy.html) and
+// the verification page's prose (site/verify.html).
 const (
 	// livecheckScriptList declares the scripts a live site must serve.
 	livecheckScriptList = "ci/sitecheck/internal/livecheck/round.go"
@@ -777,6 +781,9 @@ const (
 	sitebuildScriptName = "ci/sitebuild/build.go"
 	// releaseScriptList declares the scripts every release archive must ship.
 	releaseScriptList = ".github/scripts/verify-archives.sh"
+	// thisFile is this check's own file, which holds the inventoryScripts table the other checks of the package
+	// iterate: the table is the fifth copy of the list, and a source added to it alone would drift silently.
+	thisFile = "test/site/inventory_scripts_test.go"
 )
 
 // shellGuideScripts matches the line of the release's archive check that appends an inventory script to guide_scripts.
@@ -785,8 +792,12 @@ var shellGuideScripts = regexp.MustCompile(`guide_scripts\+=\("([^"]*)"\)`)
 // shellForLoop matches the for loop that fills guide_scripts, one word per source.
 var shellForLoop = regexp.MustCompile(`^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;]*);\s*do$`)
 
-// TestEveryInventoryScriptListHoldsTheSameScripts holds the four copies of the inventory scripts' list together (issue
-// #864, item 1): a fourth script is added to all four, or the check fails naming the copy that was forgotten. It reads
+// shellLoopReach is how many lines above the guide_scripts appending line the check looks for the loop that fills
+// it: the loop and the lines of its body, no further, so another loop can never answer for it.
+const shellLoopReach = 3
+
+// TestEveryInventoryScriptListHoldsTheSameScripts holds the five copies of the inventory scripts' list together (issue
+// #864, item 1): a fourth script is added to all five, or the check fails naming the copy that was forgotten. It reads
 // each copy from its own source, so a list this check cannot find fails rather than passing with nothing compared.
 func TestEveryInventoryScriptListHoldsTheSameScripts(t *testing.T) {
 	t.Parallel()
@@ -822,6 +833,11 @@ func TestEveryInventoryScriptListHoldsTheSameScripts(t *testing.T) {
 			files:   []string{releaseScriptList},
 			scripts: shellScriptList(t, at(releaseScriptList)),
 		},
+		{
+			name:    "site test table",
+			files:   []string{thisFile},
+			scripts: scriptFileNames(inventoryScripts),
+		},
 	}
 
 	for _, list := range lists {
@@ -835,10 +851,23 @@ func TestEveryInventoryScriptListHoldsTheSameScripts(t *testing.T) {
 
 	for _, list := range lists[1:] {
 		if diff := cmp.Diff(want, slices.Sorted(slices.Values(list.scripts))); diff != "" {
-			t.Errorf("the %s's list of inventory scripts differs from the %s's (%v), which the check holds every copy to (-want +got):\n%s\nThe three names are declared once per package because Go's internal rule keeps the packages that need them from sharing a list, so every copy is changed with the others, and a new source's script is added to all of them (issue #864)",
+			t.Errorf("the %s's list of inventory scripts differs from the %s's (%v), which the check holds every copy to (-want +got):\n%s\nThe three names are declared in five places, once per package that cannot import another's list, so every copy is changed with the others, and a new source's script is added to all of them, the site test's own table (test/site/inventory_scripts_test.go) included (issue #864)",
 				list.name, lists[0].name, lists[0].files, diff)
 		}
 	}
+}
+
+// scriptFileNames returns the file name of each script the package's own inventoryScripts table names, so the table is
+// held to the other copies of the list rather than drifting from them: the table is what every other check in this
+// package iterates, so it decides which scripts a bundle must hold and the inventory page must offer.
+func scriptFileNames(scripts []inventoryScript) []string {
+	names := make([]string, 0, len(scripts))
+
+	for _, script := range scripts {
+		names = append(names, path.Base(script.path))
+	}
+
+	return names
 }
 
 // goStringList returns the strings of the composite literal a Go source file assigns to name, such as
@@ -959,7 +988,10 @@ func guideSourceKeys(t *testing.T, path string) []string {
 }
 
 // scriptNameFormat returns the prefix and the suffix ci/sitebuild's scriptName puts around a source's key, so the check
-// derives a script's name from the builder's own format rather than a copy of it.
+// derives a script's name from the builder's own format rather than a copy of it. The check holds scriptName to exactly
+// two string literals, one either side of the key, and that shape is the check's to keep: a refactor of scriptName that
+// no longer reads that way is a reason to teach this check the new shape, never to bend scriptName back into two
+// literals for it, since the builder's code answers to the site's bundle, not to this test.
 func scriptNameFormat(t *testing.T, path string) (prefix, suffix string) {
 	t.Helper()
 
@@ -982,7 +1014,7 @@ func scriptNameFormat(t *testing.T, path string) (prefix, suffix string) {
 		})
 
 		if len(literals) != 2 {
-			t.Fatalf("%s's scriptName holds %d string literals (%v), want the two a script's name is built from around the source's key: the check derives every script's name from them (issue #864)",
+			t.Fatalf("%s's scriptName holds %d string literals (%v), want the two a script's name is built from around the source's key: the check derives every script's name from them (issue #864). If scriptName was refactored to build the name another way, teach this check the new way instead of changing scriptName back: the builder's code serves the bundle, this check reads it",
 				path, len(literals), literals)
 		}
 
@@ -995,7 +1027,10 @@ func scriptNameFormat(t *testing.T, path string) (prefix, suffix string) {
 }
 
 // shellScriptList returns the inventory scripts .github/scripts/verify-archives.sh lists as guide_scripts: the check
-// reads the line that appends to the array and the for loop that fills it, one word per source.
+// reads the line that appends to the array and the for loop that fills it, one word per source. That loop is the one
+// within shellLoopReach lines above the appending line, and its variable has to be the one the appended template
+// substitutes: an appending line that lost its own loop fails here rather than being answered for by a loop above it,
+// such as the guide_programs loop, whose variable and words would derive the same three names and pass.
 func shellScriptList(t *testing.T, file string) []string {
 	t.Helper()
 
@@ -1012,13 +1047,24 @@ func shellScriptList(t *testing.T, file string) []string {
 			continue
 		}
 
-		for above := i - 1; above >= 0; above-- {
-			loop := shellForLoop.FindStringSubmatch(strings.TrimSpace(lines[above]))
+		// The loop fills the array on the lines just below its for: the scan stops a few lines up, so it cannot
+		// bind to another loop that happens to sit higher in the file.
+		near := lines[max(0, i-shellLoopReach):i]
+
+		for above := len(near) - 1; above >= 0; above-- {
+			loopLine := max(0, i-shellLoopReach) + above
+
+			loop := shellForLoop.FindStringSubmatch(strings.TrimSpace(lines[loopLine]))
 			if loop == nil {
 				continue
 			}
 
 			variable, words := loop[1], strings.Fields(loop[2])
+
+			if !strings.Contains(template[1], "${"+variable+"}") {
+				t.Fatalf("%s's guide_scripts+= line on line %d appends %q, which holds no ${%s}: the for loop %d lines above it (line %d) fills another array, so the check cannot read the scripts every archive must ship from it (issue #864)",
+					file, i+1, template[1], variable, i-loopLine, loopLine+1)
+			}
 
 			scripts := make([]string, 0, len(words))
 			for _, word := range words {
@@ -1028,7 +1074,8 @@ func shellScriptList(t *testing.T, file string) []string {
 			return scripts
 		}
 
-		t.Fatalf("%s appends to guide_scripts but no for loop above line %d fills it, so the check cannot read the scripts every archive must ship (issue #864)", file, i+1)
+		t.Fatalf("%s appends to guide_scripts on line %d with no for loop within the %d lines above it, so the check cannot read the scripts every archive must ship: the loop that fills guide_scripts is what the check reads, and it will not take a loop further up the file for it (issue #864)",
+			file, i+1, shellLoopReach)
 	}
 
 	t.Fatalf("%s holds no guide_scripts+=(...) line, so the check read no list of the scripts every release archive must ship (issue #864)", file)
