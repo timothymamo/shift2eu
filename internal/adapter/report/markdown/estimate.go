@@ -170,26 +170,42 @@ func renderEstimate(v assessment.Verdict) string {
 // "billed at 2 nodes: the offering's maximum; the resource has 3", "billed
 // at 250 GiB: the offering's minimum", or, for an estimate that chose a plan,
 // "billed at 80 GiB: the plan's minimum" (ADR 0055, amended by issue #817).
+// A count and a billed size together give one note, the count first, joined by
+// "; ": "billed at 2 nodes: the offering's minimum; billed at 80 GiB: the
+// plan's minimum".
 func billedNote(e estimate.Estimate, count int64) string {
-	switch {
-	case e.BilledCount > 0:
-		billed := "billed at " + nodes(e.BilledCount) + ": "
+	note := countNote(e, count)
+	if e.BilledStorageGiB <= 0 {
+		return note
+	}
 
-		// A count lowered to the maximum names the resource's own, so the
-		// reader sees the nodes dropped; a count raised to a fixed count says
-		// the offering runs exactly that many.
-		switch {
-		case e.BilledCount < count:
-			return billed + "the offering's maximum; the resource has " + strconv.FormatInt(count, 10)
-		case e.NodeCount.Min == e.NodeCount.Max:
-			return billed + "the offering runs exactly " + strconv.FormatInt(e.NodeCount.Max, 10)
-		default:
-			return billed + "the offering's minimum"
-		}
-	case e.BilledStorageGiB > 0:
-		return "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: " + minimumOwner(e)
-	default:
+	size := "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: " + minimumOwner(e)
+	if note == "" {
+		return size
+	}
+
+	return note + "; " + size
+}
+
+// countNote says the node count the target bills when it differs from the
+// resource's count (ADR 0055), or "" when it does not.
+func countNote(e estimate.Estimate, count int64) string {
+	if e.BilledCount <= 0 {
 		return ""
+	}
+
+	billed := "billed at " + nodes(e.BilledCount) + ": "
+
+	// A count lowered to the maximum names the resource's own, so the reader
+	// sees the nodes dropped; a count raised to a fixed count says the
+	// offering runs exactly that many.
+	switch {
+	case e.BilledCount < count:
+		return billed + "the offering's maximum; the resource has " + strconv.FormatInt(count, 10)
+	case e.NodeCount.Min == e.NodeCount.Max:
+		return billed + "the offering runs exactly " + strconv.FormatInt(e.NodeCount.Max, 10)
+	default:
+		return billed + "the offering's minimum"
 	}
 }
 
