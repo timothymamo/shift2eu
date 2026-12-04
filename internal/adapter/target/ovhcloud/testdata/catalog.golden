@@ -89,6 +89,9 @@ Databases for Valkey Multi-node 3-AZ | cache.redis | encryption-at-rest, node-hi
   plan: Production B3-64 | 16 vcpu | 64 GiB | 0 GiB storage | 1023.606 EUR @ -
   plan: Production B3-8 | 2 vcpu | 8 GiB | 0 GiB storage | 114.099 EUR @ -
   storage prices: -
+File Storage | storage.file | snapshots | GRA, LIM, MIL, PAR, RBX, SBG, WAW | min storage: 150 GiB
+  plans: -
+  storage price: 0.1416 EUR @ -
 Instances | compute.vm | ipv6, snapshots | GRA, LIM, MIL, PAR, RBX, SBG, WAW
   plan: b2-120 | 32 vcpu | 120 GiB | 400 GiB storage | 754.09 EUR @ GRA, LIM, RBX, SBG, WAW
   plan: b2-15 | 4 vcpu | 15 GiB | 100 GiB storage | 97.966 EUR @ GRA, LIM, RBX, SBG, WAW

@@ -14,6 +14,9 @@
   [0025](0025-json-inventory-file-format-v2.md): `registry.container` takes `storageGiB` and is priced
   by it, no longer `not-priced`. Adds three optional keys to the version 3 JSON report under
   [0018](0018-version-the-json-report-format-for-the-cli-and-the-api.md)'s rule for an optional key.
+  Amended by issue #817 (2026-12-04): a plan may carry an optional `minimumStorageGiB` too, the fewest
+  GiB of storage the plan is sold with, which the estimate bills at least (*A plan's minimum storage*,
+  below); the Markdown and PDF reports name it "the plan's minimum".
 - Date: 2026-12-02
 
 ## Context
@@ -209,10 +212,51 @@ Step 2 decides a count no tier runs: a 4-node UpCloud Valkey cache of 4 GiB find
   `storage.block` (then × count, as today), and for the share or bucket for `storage.file` and
   `storage.object`. The offering is chosen as today, by its per-GiB price (ADR 0027): all candidates
   of the targets that record a minimum share it, so the per-GiB order and the billed order agree. A
-  plan's own minimum storage (UpCloud's database plans, 10 to 80 GiB) is not covered: see *Left for a
-  follow-up*.
+  plan's own minimum storage (UpCloud's database plans, 10, 80 or 500 GiB) is not this key: since
+  issue #817 it is the plan key of *A plan's minimum storage*, below.
 - Billing steps (UpCloud's 50 GiB increments) are not modelled: a share between two steps stays priced
   at its size, low by at most 49 GiB, as `SOURCES.md` says.
+
+### A plan's minimum storage (issue #817, amendment)
+
+```json
+{ "name": "rdb.standard.8CPU-32GB", "vcpus": 8, "memoryGiB": 32, "storageGiB": 0, "minimumStorageGiB": 80, "prices": ["..."] }
+```
+
+| Field | JSON type | Required | Meaning |
+|---|---|---|---|
+| plan `minimumStorageGiB` | integer, 1 to `catalog.MaxIncludedStorageGiB` | **no** | The fewest GiB of storage the target sells the plan with, whatever the data size. Billed at the offering's storage price in every region |
+
+- **Absent**: no minimum; every plan of every existing snapshot reads unchanged. The reader refuses a
+  written `0`, and reads a negative value or one above the cap for `catalog.New` to refuse, exactly as
+  for the offering key; each error names the plan, whatever the order of the plan's keys.
+- **Domain**: `Plan.MinimumStorageGiB int64`, 0 meaning none. A non-zero value is allowed only on a
+  plan of an offering that has a storage price (`StoragePrices` not nil) and serves no category priced
+  by the GiB (`pricedByGiB`: those state their minimum once, on the offering), and that exceeds the
+  storage the plan includes (`IncludedStorageGiB`): a minimum at or below it would bill nothing the
+  plan does not already include. Otherwise, and for a value below 0 or above the cap,
+  `catalog.ErrInvalidMinimumStorage`, naming the offering, the plan and `minimumStorageGiB`.
+- **Estimate** (`ByPlan`): the plan is chosen as before, by its price × the billed count (*Choosing the
+  plan*); the minimum does not take part. That holds because the snapshot's minima follow the size
+  tiers: a standard and a memory plan of one size share a minimum, so no real offering offers the
+  choice between a cheaper plan with a larger minimum and a dearer one with a smaller minimum that the
+  estimate's test fixture builds. A catalog refresh that breaks that alignment must revisit this rule.
+  The billed GiB is then `max(storageGiB, the chosen plan's minimum)`, and the plan's included storage
+  is subtracted from it, as from `storageGiB` before. It is billed once for the service, a multi-node
+  one included, because ADR 0032 counts the databases' storage once for the whole service; a per-node
+  storage category (ADR 0047) would bill a plan minimum per node, as it bills `storageGiB`, and no
+  snapshot states a plan minimum outside the databases. A database resource with no `storageGiB`
+  keeps ADR 0032's `StorageNotIncluded` and is billed no minimum. `Estimate.BilledStorageGiB` is the
+  minimum when it raised the size, as for the offering key.
+- **Report**: an estimate with a plan (`Estimate.Plan` set) and `BilledStorageGiB` reads
+  `(billed at 80 GiB: the plan's minimum)`; one without a plan keeps "the offering's minimum". A
+  billed count and a billed size together give one parenthesis, the count note first, joined by `; `:
+  `(billed at 2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)`.
+- **Data**: every plan of UpCloud's *Managed MySQL*, *Managed MySQL Multi-node*, *Managed PostgreSQL*
+  and *Managed PostgreSQL Multi-node*: `10` for `rdb.standard.2CPU-8GB`, `rdb.standard.4CPU-16GB` and
+  `rdb.memory.2CPU-16GB`, `80` for `rdb.standard.8CPU-32GB` to `rdb.standard.32CPU-128GB` and
+  `rdb.memory.4CPU-32GB` to `rdb.memory.16CPU-128GB`, `500` for the larger plans, from the MySQL and
+  PostgreSQL configurations pages (2026-12-04; `upcloud/SOURCES.md`, *Managed MySQL*).
 
 ### Container registries (issue #557)
 
@@ -284,8 +328,9 @@ UpCloud has no registry offering, so its registries stay fit `none` (`no-fit`).
 BilledCount int64
 NodeCount   catalog.NodeCount
 // BilledStorageGiB is the minimum the storage was priced at when the
-// resource's storageGiB is below its offering's MinimumStorageGiB, and 0
-// otherwise.
+// resource's storageGiB is below its offering's MinimumStorageGiB, or,
+// for ByPlan, below the chosen plan's MinimumStorageGiB (issue #817), and
+// 0 otherwise.
 BilledStorageGiB int64
 ```
 
@@ -297,6 +342,7 @@ The Markdown estimate cell appends, after "(count assumed 1)" and before the hou
 | raised, `Min == Max` | `(billed at 2 nodes: the offering runs exactly 2)` |
 | raised to `Min` | `(billed at 3 nodes: the offering's minimum)` |
 | raised to the minimum size | `(billed at 250 GiB: the offering's minimum)` |
+| raised to the chosen plan's minimum size (issue #817) | `(billed at 80 GiB: the plan's minimum)` |
 
 "Lowered to `Max`" takes precedence over "runs exactly": a count lowered to the
 maximum always takes the first wording, a fixed count included,
@@ -370,20 +416,23 @@ diffs to the cases above. One follow-up issue records them with this ADR's keys:
 and MySQL (1, 2, 3 by tier), OpenSearch (1, 3, 6) and Kafka (3, 6); Scaleway Kafka (1; 3 to 30);
 UpCloud OpenSearch (1; 3 to 15), MySQL and PostgreSQL Multi-node (2 to 3). Counts in multiples of 3 are
 billed within the bounds at the resource's count, with no step rule. UpCloud's per-plan database
-minimum storage needs a plan key, which the same issue may add under this ADR's pattern.
+minimum storage needs a plan key, which the same issue may add under this ADR's pattern, amending this
+ADR (done on 2026-12-04, below).
 
 OVHcloud File Storage's 150 GiB minimum (its `SOURCES.md`) is left for when the offering is added to
-the snapshot: its catalog has no `storage.file` offering yet, so `minimumStorageGiB` `150` applies then.
+the snapshot, with `minimumStorageGiB` `150` (done on 2026-12-04, below).
 
 **Done in issue #817 (2026-12-02),** from the pages saved for the December 2026 catalog check: every
 count above is stored as `nodeCount` with this ADR's key and rule, except the OVHcloud OpenSearch and
 Kafka Enterprise/Advanced counts (6), which have no offering in the snapshot. Item 7's reason is
 decided as step 4 of *The estimate* now says (too-small plans beside a per-GiB offering sold only
 outside the estimate region keep `no-plan-large-enough`), and item 8's `runsAny` invariant is a comment
-in `cheapest`. Still open, each noted in its `SOURCES.md`: UpCloud's per-plan database minimum (no
-saved page states it, and the plan key it needs would amend this ADR), OVHcloud File Storage (general
-availability still not confirmed, and no saved page states the minimum), billing steps (still not
-modelled), and UpCloud's DNS page's HTTP status, to record at its next fetch (item 6).
+in `cheapest`. Recorded since, on 2026-12-04: UpCloud's DNS page's HTTP status (item 6), HTTP 200, in
+its `SOURCES.md`. **Done on 2026-12-04 (issue #817, items 2b and 3):** UpCloud's per-plan database
+minimum, as the plan key of *A plan's minimum storage* (from the MySQL and PostgreSQL configurations
+pages, fetched that day), and OVHcloud *File Storage*, added to the snapshot with `minimumStorageGiB`
+`150` from the product page the maintainer saved that day (its `SOURCES.md`). Still open, noted in the
+`SOURCES.md` files: billing steps (item 4, UpCloud's 50 GiB increments), still not modelled.
 
 ## Alternatives considered
 
@@ -413,7 +462,9 @@ modelled), and UpCloud's DNS page's HTTP status, to record at its next fetch (it
 ## Consequences
 
 - Snapshot keys: `fixedFees`, `planBillingCapHours`, `global`, `nodeCount`, `minimumStorageGiB` are
-  optional, and a plan's `vcpus` and `memoryGiB` are optional on memory- and storage-matched offerings.
+  optional, and a plan's `vcpus` and `memoryGiB` are optional on memory- and storage-matched offerings,
+  and a plan's `minimumStorageGiB` on any plan of an offering with a storage price that is not priced
+  by the GiB (issue #817).
   The next change follows ADR 0007's policy unless an ADR records another exception.
 - Goldens change where a resource meets a recorded count or minimum, or is a registry with a size; every
   estimate on offerings without the keys is unchanged.

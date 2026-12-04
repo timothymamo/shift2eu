@@ -42,7 +42,12 @@
 // count above the maximum is priced at the maximum, never a worse fit. On an offering that
 // states a minimum billed size (catalog.Offering.MinimumStorageGiB), storage is
 // priced at the larger of the resource's size and the minimum, per volume for
-// storage.block. The estimate records the billed count (Estimate.BilledCount,
+// storage.block. A plan may state its own minimum (catalog.Plan.MinimumStorageGiB,
+// ADR 0055 as amended by issue #817): the plan is chosen by its price as
+// before, then the service's storage is priced at the larger of its size and
+// the chosen plan's minimum, once for the service, before the plan's included
+// storage is taken off; a resource that gives no storage size is billed no
+// minimum. The estimate records the billed count (Estimate.BilledCount,
 // Estimate.NodeCount) or size (Estimate.BilledStorageGiB) only when it differs
 // from the resource's, so a report can say so.
 //

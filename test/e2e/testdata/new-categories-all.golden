@@ -15,11 +15,11 @@
 
 | Fit | `OVHcloud` | `Scaleway` | `UpCloud` |
 |---|---|---|---|
-| direct | 7 | 6 | 1 |
+| direct | 8 | 6 | 1 |
 | partial | 2 | 5 | 3 |
-| none | 3 | 1 | 8 |
+| none | 2 | 1 | 8 |
 | total | 12 | 12 | 12 |
-| `OVHcloud` estimate | €1,722.44 per month for 4 of 12 resources (storage not included in 1 estimate) |  |  |
+| `OVHcloud` estimate | €1,793.24 per month for 5 of 12 resources (storage not included in 1 estimate) |  |  |
 | `Scaleway` estimate |  | €550.64 per month for 4 of 12 resources (storage not included in 1 estimate) |  |
 | `UpCloud` estimate |  |  | €714.80 per month for 3 of 12 resources |
 
@@ -32,7 +32,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `cache-shop` | `cache.redis` | partial | `Databases for Valkey` | €215.50 | direct | `Managed Database for Redis Cluster` | €219.73 (billed at 3 nodes: the offering's minimum) | partial | `Managed Valkey` | €233.19 |
 | `containers-shop` | `serverless.container` | none |  | not estimated: no fit | direct | `Serverless Containers` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `db-docs` | `database.mongodb` | direct | `Managed MongoDB Advanced` | €503.26 (count assumed 1) (billed at 3 nodes: the offering's minimum) | partial | `Managed MongoDB` | €137.75 (count assumed 1) | none |  | not estimated: no fit |
-| `files-shared` | `storage.file` | none |  | not estimated: no fit | none |  | not estimated: no fit | partial | `File Storage` | €76.05 |
+| `files-shared` | `storage.file` | direct | `File Storage` | €70.80 | none |  | not estimated: no fit | partial | `File Storage` | €76.05 |
 | `kafka-events` | `messaging.kafka` | direct | `Analytics for Kafka` | €609.26 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) | partial | `Clusters for Apache Kafka` | €120.89 (count assumed 1) | none |  | not estimated: no fit |
 | `lb-edge` | `network.loadbalancer` | direct | `Load Balancer` | not estimated: not priced | partial | `Load Balancer` | not estimated: not priced | partial | `Managed Load Balancer` | not estimated: not priced |
 | `registry-images` | `registry.container` | direct | `Managed Private Registry` | not estimated: size unknown | direct | `Container Registry` | not estimated: size unknown | none |  | not estimated: no fit |
@@ -54,9 +54,9 @@ None.
 
 | Fit | Resources |
 |---|---|
-| direct | 7 |
+| direct | 8 |
 | partial | 2 |
-| none | 3 |
+| none | 2 |
 | total | 12 |
 
 ### Resources
@@ -66,7 +66,7 @@ None.
 | `cache-shop` | `AWS::ElastiCache::ReplicationGroup` | `cache.redis` | partial | `Databases for Valkey` (tie: `Databases for Valkey Multi-node`, `Databases for Valkey Multi-node 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB), on `Databases for Valkey Multi-node` | €215.50 | `Databases for Valkey` does not offer `sharding` |
 | `containers-shop` | `AWS::AppRunner::Service` | `serverless.container` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `serverless.container` |
 | `db-docs` | `AWS::DocDB::DBCluster` | `database.mongodb` | direct | `Managed MongoDB Advanced` (tie: `Managed MongoDB Advanced 3-AZ`) | `Advanced B3-16` (4 vCPU, 16 GiB) | €503.26 (count assumed 1) (billed at 3 nodes: the offering's minimum) | `Managed MongoDB Advanced` offers every capability the resource uses |
-| `files-shared` | `AWS::EFS::FileSystem` | `storage.file` | none |  |  | not estimated: no fit | no offering in the `OVHcloud` catalog for `storage.file` |
+| `files-shared` | `AWS::EFS::FileSystem` | `storage.file` | direct | `File Storage` |  | €70.80 | `File Storage` offers every capability the resource uses |
 | `kafka-events` | `AWS::MSK::Cluster` | `messaging.kafka` | direct | `Analytics for Kafka` (tie: `Analytics for Kafka 3-AZ`) | `Production B3-8` (2 vCPU, 8 GiB) | €609.26 (count assumed 1) (billed at 3 nodes: the offering runs exactly 3) | `Analytics for Kafka` offers every capability the resource uses |
 | `lb-edge` | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `network.loadbalancer` | direct | `Load Balancer` (tie: `Load Balancer 3-AZ`) |  | not estimated: not priced | `Load Balancer` offers every capability the resource uses |
 | `registry-images` | `AWS::ECR::Repository` | `registry.container` | direct | `Managed Private Registry` |  | not estimated: size unknown | `Managed Private Registry` offers every capability the resource uses |
@@ -84,12 +84,11 @@ None.
 ### Blockers
 
 - `containers-shop`: no offering in the `OVHcloud` catalog for `serverless.container`
-- `files-shared`: no offering in the `OVHcloud` catalog for `storage.file`
 - `topic-events`: no offering in the `OVHcloud` catalog for `messaging.topic`
 
 ### Cost estimate
 
-- Total: €1,722.44 per month for 4 of 12 resources (storage not included in 1 estimate)
+- Total: €1,793.24 per month for 5 of 12 resources (storage not included in 1 estimate)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `GRA`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none

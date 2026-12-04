@@ -184,6 +184,15 @@
       "storagePrices": []
     },
     {
+      "name": "File Storage",
+      "categories": ["storage.file"],
+      "capabilities": ["snapshots"],
+      "regions": ["GRA", "LIM", "MIL", "PAR", "RBX", "SBG", "WAW"],
+      "plans": [],
+      "storagePrices": [{ "amount": 0.1416, "currency": "EUR", "regions": [] }],
+      "minimumStorageGiB": 150
+    },
+    {
       "name": "Instances",
       "categories": ["compute.vm"],
       "capabilities": ["ipv6", "snapshots"],

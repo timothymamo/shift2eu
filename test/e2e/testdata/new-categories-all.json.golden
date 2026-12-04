@@ -14,9 +14,9 @@
         }
       },
       "summary": {
-        "direct": 7,
+        "direct": 8,
         "partial": 2,
-        "none": 3,
+        "none": 2,
         "total": 12
       },
       "resources": [
@@ -133,23 +133,29 @@
           "rawType": "AWS::EFS::FileSystem",
           "category": "storage.file",
           "region": "eu-west-1",
-          "fit": "none",
-          "bestOffering": "",
+          "fit": "direct",
+          "bestOffering": "File Storage",
           "ties": [],
           "reasons": [
             {
-              "code": "no-offering",
-              "text": "no offering in the OVHcloud catalog for storage.file",
-              "target": "OVHcloud",
-              "category": "storage.file"
+              "code": "all-capabilities",
+              "text": "File Storage offers every capability the resource uses",
+              "offering": "File Storage"
             }
           ],
           "requiredChanges": [],
           "relations": [],
           "affectedBy": [],
           "estimate": {
-            "estimated": false,
-            "reason": "no-fit"
+            "estimated": true,
+            "amount": "70.80",
+            "countAssumed": false,
+            "hoursAssumed": false,
+            "breakdown": {
+              "plan": "0.00",
+              "storage": "70.80",
+              "fixedFee": "0.00"
+            }
           }
         },
         {
@@ -392,15 +398,6 @@
           }
         },
         {
-          "resourceId": "files-shared",
-          "reason": {
-            "code": "no-offering",
-            "text": "no offering in the OVHcloud catalog for storage.file",
-            "target": "OVHcloud",
-            "category": "storage.file"
-          }
-        },
-        {
           "resourceId": "topic-events",
           "reason": {
             "code": "no-offering",
@@ -416,9 +413,9 @@
           "noWorkload": true,
           "resources": 12,
           "summary": {
-            "direct": 7,
+            "direct": 8,
             "partial": 2,
-            "none": 3,
+            "none": 2,
             "total": 12
           },
           "blockers": [
@@ -432,15 +429,6 @@
               }
             },
             {
-              "resourceId": "files-shared",
-              "reason": {
-                "code": "no-offering",
-                "text": "no offering in the OVHcloud catalog for storage.file",
-                "target": "OVHcloud",
-                "category": "storage.file"
-              }
-            },
-            {
               "resourceId": "topic-events",
               "reason": {
                 "code": "no-offering",
@@ -451,8 +439,8 @@
             }
           ],
           "estimate": {
-            "amount": "1722.44",
-            "estimated": 4,
+            "amount": "1793.24",
+            "estimated": 5,
             "resources": 12,
             "storageNotIncluded": 1
           },
@@ -474,8 +462,8 @@
         ],
         "hoursBasis": 730,
         "total": {
-          "amount": "1722.44",
-          "estimated": 4,
+          "amount": "1793.24",
+          "estimated": 5,
           "resources": 12,
           "storageNotIncluded": 1
         }

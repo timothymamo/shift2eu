@@ -705,10 +705,9 @@ func newResource(t *testing.T, id string, category taxonomy.Category, capabiliti
 // a category OVHcloud does not serve gets fit none, the target-neutral reason
 // naming OVHcloud and the category, and is listed as a blocker. The snapshot
 // serves neither serverless functions nor message queues, and of the categories
-// PRD #552 adds it serves neither a publish-subscribe topic, nor a serverless
-// container, nor a file share: File Storage Service's general availability was
-// not confirmed when the snapshot was compiled, so PRD #552 milestone 5 records
-// no offering for storage.file.
+// PRD #552 adds it serves neither a publish-subscribe topic nor a serverless
+// container: issue #817 adds the storage.file share (File Storage), so that
+// category is served and pinned in TestFileStorageOffering.
 func TestNoOfferingForUnservedCategories(t *testing.T) {
 	t.Parallel()
 
@@ -722,7 +721,6 @@ func TestNoOfferingForUnservedCategories(t *testing.T) {
 		taxonomy.MessagingQueue,
 		taxonomy.MessagingTopic,
 		taxonomy.ServerlessContainer,
-		taxonomy.StorageFile,
 	}
 
 	for _, o := range cat.Offerings() {
@@ -2347,6 +2345,184 @@ func number(v float64) *float64 {
 // so a missing price is a finding, never an omission.
 const noStoragePriceMarker = "No storage price"
 
+// TestFileStorageOffering pins the offering issue #817 adds to the snapshot:
+// OVHcloud's File Storage, a storage.file share sold by the GiB-month in every
+// region, with no plan, and billed at least 150 GiB (its SOURCES.md cites the
+// product page). It lists snapshots, its only feature: the page states neither
+// encryption at rest, nor IPv6, nor object versioning for it.
+func TestFileStorageOffering(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+
+	const fileStorage = "File Storage"
+
+	t.Run("the offering", func(t *testing.T) {
+		t.Parallel()
+
+		o := offeringNamed(t, cat, fileStorage)
+
+		if diff := cmp.Diff([]taxonomy.Category{taxonomy.StorageFile}, o.Categories); diff != "" {
+			t.Errorf("offering %s categories mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		if diff := cmp.Diff([]taxonomy.Capability{taxonomy.Snapshots}, o.Capabilities); diff != "" {
+			t.Errorf("offering %s capabilities mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		if diff := cmp.Diff(wantRegions(), o.Regions); diff != "" {
+			t.Errorf("offering %s regions mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		if o.Global {
+			t.Errorf("offering %s Global = true, want false: a share is hosted in the region the user picks",
+				text.Quote(o.Name))
+		}
+
+		if len(o.Plans) != 0 {
+			t.Errorf("offering %s lists plans %s, want none: OVHcloud sells File Storage by the GiB-month, in no plan",
+				text.Quote(o.Name), planNames(o.Plans))
+		}
+
+		if len(o.FixedFees) != 0 {
+			t.Errorf("offering %s lists fixed fees %v, want none: the share charges no monthly fee of its own",
+				text.Quote(o.Name), o.FixedFees)
+		}
+
+		// One price, in every region: 0.1416 EUR a GiB a month.
+		if len(o.StoragePrices) != 1 {
+			t.Fatalf("offering %s lists %d storage prices, want one applying in every region",
+				text.Quote(o.Name), len(o.StoragePrices))
+		}
+
+		if diff := cmp.Diff([]string(nil), o.StoragePrices[0].Regions); diff != "" {
+			t.Errorf("offering %s storage price regions mismatch (-want +got):\n%s", text.Quote(o.Name), diff)
+		}
+
+		for _, region := range wantRegions() {
+			got, ok := o.StoragePrice(region)
+			if !ok {
+				t.Errorf("offering %s has no storage price in region %s, want 0.1416 EUR a GiB there",
+					text.Quote(o.Name), text.Quote(region))
+
+				continue
+			}
+
+			if want := catalog.Amount(1416); got != want {
+				t.Errorf("offering %s storage price in region %s = %s, want %s",
+					text.Quote(o.Name), text.Quote(region), got, want)
+			}
+		}
+
+		if got, want := o.MinimumStorageGiB, int64(150); got != want {
+			t.Errorf("offering %s MinimumStorageGiB = %d, want %d: OVHcloud bills no share of fewer GiB",
+				text.Quote(o.Name), got, want)
+		}
+	})
+
+	// The one offering a storage.file resource maps onto, and the one its
+	// estimate reaches: a share is matched on the category alone.
+	t.Run("the offering a file share maps onto", func(t *testing.T) {
+		t.Parallel()
+
+		got := mapping.Map(newResource(t, "res-example", taxonomy.StorageFile), cat)
+
+		if got.Fit != mapping.Direct {
+			t.Errorf("Map() fit = %s, want %s: File Storage serves storage.file with no capability missing",
+				text.Quote(string(got.Fit)), text.Quote(string(mapping.Direct)))
+		}
+
+		want := []candidateFit{{Name: fileStorage, Fit: mapping.Direct}}
+
+		if diff := cmp.Diff(want, fits(got.Candidates)); diff != "" {
+			t.Errorf("Map() candidates mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+// TestFileStorageMinimumEstimateThroughEmbeddedCatalog pins issue #817's minimum
+// billed size on the snapshot the adapter embeds: OVHcloud bills at least 150 GiB
+// of File Storage, so a 100 GiB share is priced at 150 × 0.1416 = 21.24 EUR, not
+// the 14.16 its own size gives, and a 500 GiB one at 500 × 0.1416 = 70.80 EUR,
+// with no note. The domain rule and the snapshot data are pinned apart, in
+// internal/domain/estimate and TestFileStorageOffering; this joins the two
+// through the real embedded catalog, mapped and estimated the way an assessment
+// does it.
+func TestFileStorageMinimumEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	tests := []struct {
+		name          string
+		capacityGiB   float64
+		wantMonthly   string
+		wantBilledGiB int64
+	}{
+		{
+			name:          "a 100 GiB share is billed the 150 GiB minimum",
+			capacityGiB:   100,
+			wantMonthly:   "21.24",
+			wantBilledGiB: 150,
+		},
+		{
+			name:        "a 500 GiB share is billed its own size",
+			capacityGiB: 500,
+			wantMonthly: "70.80",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := inventory.Resource{
+				ID:       "share-example",
+				RawType:  "AWS::EFS::FileSystem",
+				Category: taxonomy.StorageFile,
+				Region:   "eu-west-1",
+				Size:     &inventory.Size{StorageGiB: number(tc.capacityGiB)},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate on the File Storage offering",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != "File Storage" {
+				t.Errorf("For() Offering = %s, want %s: the only offering serving storage.file",
+					text.Quote(got.Offering), text.Quote("File Storage"))
+			}
+
+			if got.Plan != nil {
+				t.Errorf("For() Plan = %v, want none: a share is priced by the GiB", got.Plan)
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if got.BilledStorageGiB != tc.wantBilledGiB {
+				t.Errorf("For() BilledStorageGiB = %d, want %d", got.BilledStorageGiB, tc.wantBilledGiB)
+			}
+
+			// File Storage charges no fixed fee, so the storage is the whole
+			// estimate.
+			if diff := cmp.Diff(estimate.Breakdown{Storage: got.Monthly}, got.Breakdown); diff != "" {
+				t.Errorf("For() Breakdown mismatch, want the storage alone (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestCatalogStoragePriceCoverage pins issue #219's acceptance on the embedded
 // snapshot: every offering in scope either has a per-GiB storage price applying in
 // each of its regions, so an estimate can price the storage above what a plan
@@ -2479,37 +2655,43 @@ func hasNoStoragePriceMarker(body []string) bool {
 
 // TestCatalogNodeCountsAndMinimumStorage pins ADR 0055's data: the nodes each
 // Valkey, MongoDB, MySQL, PostgreSQL, OpenSearch and Kafka tier bills one service
-// at. OVHcloud's SOURCES.md cites each figure, and no other offering of the
-// snapshot states either key (it records no minimum billed size at all), so a
-// refresh that adds one is caught here before it changes an estimate.
+// at, and the fewest GiB the File Storage offering bills a share for (issue #817).
+// OVHcloud's SOURCES.md cites each figure, and no other offering of the snapshot
+// states either key, so a refresh that adds one is caught here before it changes
+// an estimate.
 func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]catalog.NodeCount{
-		"Databases for Valkey":                 {Min: 1, Max: 1},
-		"Databases for Valkey Multi-node":      {Min: 2, Max: 2},
-		"Databases for Valkey Multi-node 3-AZ": {Min: 2, Max: 2},
-		"Managed MongoDB":                      {Min: 3, Max: 3},
-		"Managed MongoDB 3-AZ":                 {Min: 3, Max: 3},
-		"Managed MongoDB Advanced":             {Min: 3, Max: 7},
-		"Managed MongoDB Advanced 3-AZ":        {Min: 3, Max: 7},
+	want := map[string]struct {
+		count   catalog.NodeCount
+		minimum int64
+	}{
+		"Databases for Valkey":                 {count: catalog.NodeCount{Min: 1, Max: 1}},
+		"Databases for Valkey Multi-node":      {count: catalog.NodeCount{Min: 2, Max: 2}},
+		"Databases for Valkey Multi-node 3-AZ": {count: catalog.NodeCount{Min: 2, Max: 2}},
+		"Managed MongoDB":                      {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Managed MongoDB 3-AZ":                 {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Managed MongoDB Advanced":             {count: catalog.NodeCount{Min: 3, Max: 7}},
+		"Managed MongoDB Advanced 3-AZ":        {count: catalog.NodeCount{Min: 3, Max: 7}},
 		// Issue #817: the prices page's "Dedicated node(s)" column, and its data's
 		// total ÷ per-node price, give the tier 1, 2 or 3 nodes (SOURCES.md).
-		"Managed MySQL":                               {Min: 1, Max: 1},
-		"Managed PostgreSQL":                          {Min: 1, Max: 1},
-		"Managed MySQL Multi-node":                    {Min: 2, Max: 2},
-		"Managed MySQL Multi-node 3-AZ":               {Min: 2, Max: 2},
-		"Managed PostgreSQL Multi-node":               {Min: 2, Max: 2},
-		"Managed PostgreSQL Multi-node 3-AZ":          {Min: 2, Max: 2},
-		"Managed MySQL Multi-node Advanced":           {Min: 3, Max: 3},
-		"Managed MySQL Multi-node Advanced 3-AZ":      {Min: 3, Max: 3},
-		"Managed PostgreSQL Multi-node Advanced":      {Min: 3, Max: 3},
-		"Managed PostgreSQL Multi-node Advanced 3-AZ": {Min: 3, Max: 3},
-		"Analytics for OpenSearch":                    {Min: 1, Max: 1},
-		"Analytics for OpenSearch Multi-node":         {Min: 3, Max: 3},
-		"Analytics for OpenSearch Multi-node 3-AZ":    {Min: 3, Max: 3},
-		"Analytics for Kafka":                         {Min: 3, Max: 3},
-		"Analytics for Kafka 3-AZ":                    {Min: 3, Max: 3},
+		"Managed MySQL":                               {count: catalog.NodeCount{Min: 1, Max: 1}},
+		"Managed PostgreSQL":                          {count: catalog.NodeCount{Min: 1, Max: 1}},
+		"Managed MySQL Multi-node":                    {count: catalog.NodeCount{Min: 2, Max: 2}},
+		"Managed MySQL Multi-node 3-AZ":               {count: catalog.NodeCount{Min: 2, Max: 2}},
+		"Managed PostgreSQL Multi-node":               {count: catalog.NodeCount{Min: 2, Max: 2}},
+		"Managed PostgreSQL Multi-node 3-AZ":          {count: catalog.NodeCount{Min: 2, Max: 2}},
+		"Managed MySQL Multi-node Advanced":           {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Managed MySQL Multi-node Advanced 3-AZ":      {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Managed PostgreSQL Multi-node Advanced":      {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Managed PostgreSQL Multi-node Advanced 3-AZ": {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Analytics for OpenSearch":                    {count: catalog.NodeCount{Min: 1, Max: 1}},
+		"Analytics for OpenSearch Multi-node":         {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Analytics for OpenSearch Multi-node 3-AZ":    {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Analytics for Kafka":                         {count: catalog.NodeCount{Min: 3, Max: 3}},
+		"Analytics for Kafka 3-AZ":                    {count: catalog.NodeCount{Min: 3, Max: 3}},
+		// Issue #817: File Storage bills no share of fewer than 150 GiB.
+		"File Storage": {minimum: 150},
 	}
 
 	offerings := catalogOf(t).Offerings()
@@ -2517,30 +2699,37 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 	seen := make(map[string]bool, len(want))
 
 	for _, o := range offerings {
-		count, counted := want[o.Name]
+		w, listed := want[o.Name]
 
-		if !counted {
+		if !listed {
 			if o.NodeCount != (catalog.NodeCount{}) {
 				t.Errorf("offering %s has NodeCount %+v, want none: ADR 0055 records a count for no other OVHcloud offering",
 					text.Quote(o.Name), o.NodeCount)
 			}
-		} else {
-			seen[o.Name] = true
 
-			if o.NodeCount != count {
-				t.Errorf("offering %s has NodeCount %+v, want %+v", text.Quote(o.Name), o.NodeCount, count)
+			if o.MinimumStorageGiB != 0 {
+				t.Errorf("offering %s has MinimumStorageGiB %d, want 0: ADR 0055 records a minimum billed size for File Storage alone",
+					text.Quote(o.Name), o.MinimumStorageGiB)
 			}
+
+			continue
 		}
 
-		if o.MinimumStorageGiB != 0 {
-			t.Errorf("offering %s has MinimumStorageGiB %d, want 0: ADR 0055 records no minimum billed size for an OVHcloud offering",
-				text.Quote(o.Name), o.MinimumStorageGiB)
+		seen[o.Name] = true
+
+		if o.NodeCount != w.count {
+			t.Errorf("offering %s has NodeCount %+v, want %+v", text.Quote(o.Name), o.NodeCount, w.count)
+		}
+
+		if o.MinimumStorageGiB != w.minimum {
+			t.Errorf("offering %s has MinimumStorageGiB %d, want %d",
+				text.Quote(o.Name), o.MinimumStorageGiB, w.minimum)
 		}
 	}
 
 	for name := range want {
 		if !seen[name] {
-			t.Errorf("the catalog has no offering called %s, want one: ADR 0055 records a node count for it",
+			t.Errorf("the catalog has no offering called %s, want one: ADR 0055 records a count or a minimum for it",
 				text.Quote(name))
 		}
 	}

@@ -16,10 +16,10 @@
 | Fit | `OVHcloud` | `Scaleway` | `UpCloud` |
 |---|---|---|---|
 | direct | 8 | 10 | 5 |
-| partial | 2 | 4 | 4 |
-| none | 6 | 2 | 7 |
+| partial | 3 | 4 | 4 |
+| none | 5 | 2 | 7 |
 | total | 16 | 16 | 16 |
-| `OVHcloud` estimate | €1,934.44 per month for 8 of 16 resources (storage not included in 3 estimates) |  |  |
+| `OVHcloud` estimate | €2,079.44 per month for 9 of 16 resources (storage not included in 3 estimates) |  |  |
 | `Scaleway` estimate |  | €966.76 per month for 9 of 16 resources (storage not included in 3 estimates) |  |
 | `UpCloud` estimate |  |  | €1,025.81 per month for 9 of 16 resources |
 
@@ -40,7 +40,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `shop-orders-dlq` | `messaging.queue` | none |  | not estimated: no fit | direct | `Queues` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `shop-resize-images` | `serverless.function` | none |  | not estimated: no fit | direct | `Serverless Functions` | not estimated: usage-priced | none |  | not estimated: no fit |
 | `shop-search-bms` | `compute.baremetal` | direct | `Metal Instances` | €725.00 (count assumed 1) | direct | `Elastic Metal` | €166.50 (count assumed 1) | none |  | not estimated: no fit |
-| `shop-uploads` | `storage.file` | none |  | not estimated: no fit | none |  | not estimated: no fit | partial | `File Storage Encrypted` | €155.75 |
+| `shop-uploads` | `storage.file` | partial | `File Storage` | €145.00 | none |  | not estimated: no fit | partial | `File Storage Encrypted` | €155.75 |
 | `shop-web-1` | `compute.vm` | direct | `Instances` | €37.38 (count assumed 1) (730 hours assumed) (boot volume not included) | direct | `Instances` | €40.21 (count assumed 1) (730 hours assumed) (boot volume not included) | direct | `Cloud Servers` | €18.00 (count assumed 1) (730 hours assumed) |
 | `shop-web-1-data` | `storage.block` | direct | `Block Storage` | €4.31 (count assumed 1) | direct | `Block Storage` | €9.49 (count assumed 1) | direct | `Block Storage` | €22.31 (count assumed 1) |
 | `shop-web-mig` | `compute.vm` | partial | `Instances` | €74.75 (730 hours assumed) (boot volume not included) | partial | `Instances` | €80.42 (730 hours assumed) (boot volume not included) | partial | `Cloud Servers` | €36.00 (730 hours assumed) |
@@ -62,8 +62,8 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | Fit | Resources |
 |---|---|
 | direct | 8 |
-| partial | 2 |
-| none | 6 |
+| partial | 3 |
+| none | 5 |
 | total | 16 |
 
 ### Resources
@@ -81,7 +81,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 | `shop-orders-dlq` | `pubsub.googleapis.com/Topic` | `messaging.queue` | none |  |  | not estimated: no fit | dead-letter-queue-of `shop-orders` | no offering in the `OVHcloud` catalog for `messaging.queue` |
 | `shop-resize-images` | `cloudfunctions.googleapis.com/Function` | `serverless.function` | none |  |  | not estimated: no fit | depends-on `shop-assets` | no offering in the `OVHcloud` catalog for `serverless.function` |
 | `shop-search-bms` | `baremetalsolution.googleapis.com/Instance` | `compute.baremetal` | direct | `Metal Instances` | `bm-l1` (16 vCPU, 128 GiB) | €725.00 (count assumed 1) |  | `Metal Instances` offers every capability the resource uses |
-| `shop-uploads` | `file.googleapis.com/Instance` | `storage.file` | none |  |  | not estimated: no fit |  | no offering in the `OVHcloud` catalog for `storage.file` |
+| `shop-uploads` | `file.googleapis.com/Instance` | `storage.file` | partial | `File Storage` |  | €145.00 |  | `File Storage` does not offer `encryption-at-rest` |
 | `shop-web-1` | `compute.googleapis.com/Instance` | `compute.vm` | direct | `Instances` | `b3-8` (2 vCPU, 8 GiB) | €37.38 (count assumed 1) (730 hours assumed) (boot volume not included) | depends-on `shop-orders` | `Instances` offers every capability the resource uses |
 | `shop-web-1-data` | `compute.googleapis.com/Disk` | `storage.block` | direct | `Block Storage` (tie: `Block Storage LUKS`) |  | €4.31 (count assumed 1) | attached-to `shop-web-1` | `Block Storage` offers every capability the resource uses |
 | `shop-web-mig` | `compute.googleapis.com/InstanceGroupManager` | `compute.vm` | partial | `Instances` | `b3-8` (2 vCPU, 8 GiB) | €74.75 (730 hours assumed) (boot volume not included) |  | `Instances` does not offer `autoscaling`; `Instances` does not offer `zone-high-availability` |
@@ -89,6 +89,7 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 
 ### Required changes
 
+- `shop-uploads`: `encryption-at-rest` (not offered by `File Storage`)
 - `shop-web-mig`: `autoscaling`, `zone-high-availability` (not offered by `Instances`)
 - `shop-zone`: `dns-routing` (not offered by `DNS zone` (global))
 
@@ -99,7 +100,6 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 - `shop-orders`: no offering in the `OVHcloud` catalog for `messaging.queue`
 - `shop-orders-dlq`: no offering in the `OVHcloud` catalog for `messaging.queue`
 - `shop-resize-images`: no offering in the `OVHcloud` catalog for `serverless.function`
-- `shop-uploads`: no offering in the `OVHcloud` catalog for `storage.file`
 - `shop-checkout`: affected by a blocker on `shop-orders`
 - `shop-web-1`: affected by a blocker on `shop-orders`
 
@@ -114,8 +114,8 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
 
 #### `shop`
 
-- Fit: 6 direct, 2 partial, 6 none
-- Monthly estimate: €682.96 per month for 6 of 14 resources (storage not included in 3 estimates), list prices on 2026-12-01, excluding VAT and discounts
+- Fit: 6 direct, 3 partial, 5 none
+- Monthly estimate: €827.96 per month for 7 of 14 resources (storage not included in 3 estimates), list prices on 2026-12-01, excluding VAT and discounts
 - Source cost: `USD` $477.31 for 3 of 14 resources
 - Blockers:
   - `shop-cdn-backend`: not classified
@@ -123,11 +123,10 @@ Estimates are list prices on each catalog's retrieval date, excluding VAT and di
   - `shop-orders`: no offering in the `OVHcloud` catalog for `messaging.queue`
   - `shop-orders-dlq`: no offering in the `OVHcloud` catalog for `messaging.queue`
   - `shop-resize-images`: no offering in the `OVHcloud` catalog for `serverless.function`
-  - `shop-uploads`: no offering in the `OVHcloud` catalog for `storage.file`
 
 ### Cost estimate
 
-- Total: €1,934.44 per month for 8 of 16 resources (storage not included in 3 estimates)
+- Total: €2,079.44 per month for 9 of 16 resources (storage not included in 3 estimates)
 - Estimate: list prices on 2026-12-01, excluding VAT and discounts; a fixed fee is the offering's listed fee
 - Prices in `GRA`
 - Hours: plan price × count × hours / 730, 730 hours for a resource that gives none

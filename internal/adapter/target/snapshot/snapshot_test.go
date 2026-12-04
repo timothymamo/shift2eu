@@ -2842,6 +2842,36 @@ func minimumStorageDocument(t *testing.T, minimum string) string {
 	return categoryDocument(t, `["storage.file"]`, "minimumStorageGiB", minimum)
 }
 
+// planMinimumStorageDocument returns a version 2 document of one database
+// offering that prices storage per GiB and sells the two plans of
+// pricedDocument, with the first plan's optional minimumStorageGiB key set to
+// minimum, or left out when minimum is empty (ADR 0055, amended by issue #817).
+// The offering's categories are database.postgresql, the category whose plans
+// the key is for. That plan includes no storage, as UpCloud's database plans do
+// (issue #817): a minimum sits above the GiB a plan includes, so a plan that
+// includes some would refuse the small minimums a case here reads, and a case
+// about that rule edits the key itself.
+func planMinimumStorageDocument(t *testing.T, minimum string) string {
+	t.Helper()
+
+	return editAt(t, pricedDocument, []any{"offerings", 0}, func(offering map[string]json.RawMessage) {
+		offering["categories"] = json.RawMessage(`["database.postgresql"]`)
+
+		var plans []map[string]json.RawMessage
+		if err := json.Unmarshal(offering["plans"], &plans); err != nil {
+			t.Fatalf("planMinimumStorageDocument(): unmarshalling the offering's plans: %v", err)
+		}
+
+		plans[0]["storageGiB"] = json.RawMessage(`0`)
+
+		if minimum != "" {
+			plans[0]["minimumStorageGiB"] = json.RawMessage(minimum)
+		}
+
+		offering["plans"] = marshalJSON(t, plans)
+	})
+}
+
 // TestParseNodeCount pins the optional nodeCount key of a version 2 document
 // (ADR 0055): the number of nodes the target bills one service of the offering
 // at, read into the catalog as catalog.NodeCount. A document without the key
@@ -3181,5 +3211,230 @@ func checkParseRefuses(t *testing.T, data string, want error, key string) {
 
 	if !strings.Contains(msg, key) {
 		t.Errorf("Parse() error = %q, want it to name %s", msg, text.Quote(key))
+	}
+}
+
+// TestParsePlanMinimumStorageGiB pins the optional minimumStorageGiB key of a
+// plan (ADR 0055, amended by issue #817): the fewest GiB the target sells that
+// plan with, read into the catalog as catalog.Plan.MinimumStorageGiB. A plan
+// without the key bills no minimum, which is not a minimum of 0 GiB: a written
+// 0 is refused. The document's plan includes no storage, as UpCloud's database
+// plans do, so the small minimums a case here reads are all above it: a
+// minimum must exceed the GiB its plan includes (issue #817, item 4).
+func TestParsePlanMinimumStorageGiB(t *testing.T) {
+	t.Parallel()
+
+	// The plan pricedDocument's key is set on, the other plan of the offering
+	// reading no minimum.
+	const planName = "EC-2-4"
+
+	tests := []struct {
+		name       string
+		data       string
+		wantMinGiB int64
+	}{
+		{
+			// UpCloud's smallest database plans are sold with 10 GiB, and its
+			// database plans include none of their own.
+			name:       "ten GiB, the smallest database minimum",
+			data:       planMinimumStorageDocument(t, `10`),
+			wantMinGiB: 10,
+		},
+		{
+			name:       "eighty GiB",
+			data:       planMinimumStorageDocument(t, `80`),
+			wantMinGiB: 80,
+		},
+		{
+			name:       "five hundred GiB",
+			data:       planMinimumStorageDocument(t, `500`),
+			wantMinGiB: 500,
+		},
+		{
+			name:       "the largest minimum",
+			data:       planMinimumStorageDocument(t, `1073741824`),
+			wantMinGiB: 1 << 30,
+		},
+		{
+			name: "a plan without the key bills no minimum",
+			data: planMinimumStorageDocument(t, ""),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			document, err := snapshot.Parse([]byte(tc.data))
+			if err != nil {
+				t.Fatalf("Parse() returned unexpected error: %v", err)
+			}
+
+			offerings := document.Catalog.Offerings()
+			if len(offerings) != 1 {
+				t.Fatalf("Parse().Catalog.Offerings() returned %d offerings, want 1", len(offerings))
+			}
+
+			plans := offerings[0].Plans
+			if len(plans) != 2 {
+				t.Fatalf("Parse().Catalog.Offerings()[0].Plans returned %d plans, want the document's 2", len(plans))
+			}
+
+			// A catalog sorts its plans by name, so the plan the case states the
+			// key on is found by name, not by its place in the document.
+			got, found := int64(0), false
+
+			for _, p := range plans {
+				if p.Name == planName {
+					got, found = p.MinimumStorageGiB, true
+				}
+			}
+
+			if !found {
+				t.Fatalf("Parse().Catalog.Offerings()[0].Plans has no plan called %s, want the document's two plans",
+					text.Quote(planName))
+			}
+
+			if got != tc.wantMinGiB {
+				t.Errorf("plan %s MinimumStorageGiB = %d, want %d", text.Quote(planName), got, tc.wantMinGiB)
+			}
+
+			// The key is on that plan alone: the other one reads as no minimum,
+			// which is what a document without the key bills.
+			for _, p := range plans {
+				if p.Name != planName && p.MinimumStorageGiB != 0 {
+					t.Errorf("plan %s MinimumStorageGiB = %d, want 0: only plan %s states a minimum",
+						text.Quote(p.Name), p.MinimumStorageGiB, text.Quote(planName))
+				}
+			}
+		})
+	}
+}
+
+// TestParsePlanMinimumStorageGiBErrors pins how the reader refuses a plan's
+// minimumStorageGiB it cannot read (snapshot.ErrDecode: a written 0, null, a
+// non-integer) and one the domain refuses
+// (catalog.ErrInvalidMinimumStorage: a value out of range, an offering that
+// prices no storage, a category whose storage is priced by the GiB, or a
+// minimum the plan's own included storage already covers). Each message is one
+// line and names the plan, as a document may hold nineteen.
+func TestParsePlanMinimumStorageGiBErrors(t *testing.T) {
+	t.Parallel()
+
+	// The name of the plan pricedDocument's key is set on, which every message
+	// must name.
+	const planName = "EC-2-4"
+
+	// withoutStoragePrice is the document with the offering's storage price
+	// removed, so its plans price no storage at all.
+	withoutStoragePrice := func(t *testing.T) string {
+		t.Helper()
+
+		return editAt(t, planMinimumStorageDocument(t, `80`), []any{"offerings", 0}, func(offering map[string]json.RawMessage) {
+			offering["storagePrices"] = json.RawMessage(`[]`)
+		})
+	}
+
+	// onStorageFile is the document with the offering recategorised as a file
+	// share, whose minimum is stated on the offering alone.
+	onStorageFile := func(t *testing.T) string {
+		t.Helper()
+
+		return editAt(t, planMinimumStorageDocument(t, `80`), []any{"offerings", 0}, func(offering map[string]json.RawMessage) {
+			offering["categories"] = json.RawMessage(`["storage.file"]`)
+		})
+	}
+
+	// includingTheMinimum is the document whose plan includes the 80 GiB its
+	// minimum bills, so the minimum would bill nothing the plan does not
+	// already hold (issue #817, item 4).
+	includingTheMinimum := func(t *testing.T) string {
+		t.Helper()
+
+		return editAt(t, planMinimumStorageDocument(t, `80`), []any{"offerings", 0, "plans", 0}, func(plan map[string]json.RawMessage) {
+			plan["storageGiB"] = json.RawMessage(`80`)
+		})
+	}
+
+	tests := []struct {
+		name    string
+		data    string
+		wantErr error
+	}{
+		{
+			// "no minimum" has one spelling: the key left out (ADR 0055).
+			name:    "a written zero",
+			data:    planMinimumStorageDocument(t, `0`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "null",
+			data:    planMinimumStorageDocument(t, `null`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a fraction",
+			data:    planMinimumStorageDocument(t, `80.5`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a string",
+			data:    planMinimumStorageDocument(t, `"80"`),
+			wantErr: snapshot.ErrDecode,
+		},
+		{
+			name:    "a negative minimum",
+			data:    planMinimumStorageDocument(t, `-1`),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:    "a minimum above the cap",
+			data:    planMinimumStorageDocument(t, `1073741825`),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// The plan's storage is only billed by the GiB where the offering
+			// prices one (ADR 0024).
+			name:    "an offering that prices no storage",
+			data:    withoutStoragePrice(t),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// A share bills its minimum once, on the offering.
+			name:    "a plan on a storage.file offering",
+			data:    onStorageFile(t),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// A minimum at or below what the plan includes bills nothing the
+			// plan does not already hold (issue #817, item 4).
+			name:    "a minimum equal to the plan's included storage",
+			data:    includingTheMinimum(t),
+			wantErr: catalog.ErrInvalidMinimumStorage,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := snapshot.Parse([]byte(tc.data))
+
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Parse() returned error %v, want one wrapping %v", err, tc.wantErr)
+			}
+
+			msg := err.Error()
+
+			if strings.ContainsAny(msg, "\r\n") {
+				t.Errorf("Parse() error = %q, want a single line", msg)
+			}
+
+			for _, want := range []string{"minimumStorageGiB", planName} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("Parse() error = %q, want it to name %s", msg, text.Quote(want))
+				}
+			}
+		})
 	}
 }

@@ -2543,9 +2543,12 @@ func billedCell(t *testing.T, c billedSizeCase) string {
 // TestReportEstimateBilledSizes pins the words a Monthly estimate cell adds when
 // the target bills a different node count or size than the resource has (ADR
 // 0055): the billed count, then the offering's node count and the resource's own
-// when the target drops nodes, or the billed GiB. The note follows the count the
-// report assumed and comes before the hours note; one node and one estimate
-// without a billing rule say so in the singular and say nothing at all.
+// when the target drops nodes, or the billed GiB -- the offering's minimum for a
+// resource priced by its size, the plan's own for one priced by a plan (issue
+// #817); a count and a plan's minimum billed together share one parenthesis,
+// the count note first, joined by "; " (issue #817, item 2b). The note follows
+// the count the report assumed and comes before the hours note; one node and one
+// estimate without a billing rule say so in the singular and say nothing at all.
 //
 // It also holds the cells to the words file both reporters read, so the same
 // verdicts worded by the PDF report's cell must give these bytes.
@@ -2597,6 +2600,66 @@ func TestReportEstimateBilledSizes(t *testing.T) {
 				e.Breakdown = estimate.Breakdown{Storage: e.Monthly}
 			},
 			want: "€40.88 (billed at 250 GiB: the offering's minimum)",
+		},
+		{
+			// A plan's own minimum, not the offering's: UpCloud sells its database
+			// plans with no less than 10, 80 or 500 GiB whichever size the
+			// resource asks for, so an estimate that chose a plan names the plan
+			// (issue #817, item 2b).
+			name: "a plan's own minimum billed size",
+			size: &inventory.Size{StorageGiB: sized(50)},
+			set: func(e *estimate.Estimate) {
+				e.BilledStorageGiB = 80
+				e.HoursAssumed = false
+				e.Plan = &estimate.Plan{
+					Name:           "RED1-XS",
+					VCPUs:          4,
+					MemoryMilliGiB: 8000,
+					Priced:         true,
+					Price:          e.Monthly,
+				}
+			},
+			want: "€40.88 (billed at 80 GiB: the plan's minimum)",
+		},
+		{
+			// Both bills, one parenthesis: a node count the offering raises and
+			// the plan's own minimum raised together say so after the count note
+			// (issue #817, item 2b).
+			name: "a billed count and a plan's minimum together",
+			size: &inventory.Size{StorageGiB: sized(50), Count: counted(1)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 3}
+				e.BilledStorageGiB = 80
+				e.HoursAssumed = false
+				e.Plan = &estimate.Plan{
+					Name:           "RED1-XS",
+					VCPUs:          4,
+					MemoryMilliGiB: 8000,
+					Priced:         true,
+					Price:          e.Monthly,
+				}
+			},
+			want: "€40.88 (billed at 2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)",
+		},
+		{
+			// A count the offering lowers to its maximum and the plan's own
+			// minimum, one parenthesis: the count note names the resource's own
+			// count, and the size note follows it (issue #817, items 2b and 4).
+			name: "a count lowered to the maximum and a plan's minimum together",
+			size: &inventory.Size{StorageGiB: sized(5), Count: counted(5)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 3, catalog.NodeCount{Min: 1, Max: 3}
+				e.BilledStorageGiB = 10
+				e.HoursAssumed = false
+				e.Plan = &estimate.Plan{
+					Name:           "rdb.standard.2CPU-8GB",
+					VCPUs:          2,
+					MemoryMilliGiB: 8000,
+					Priced:         true,
+					Price:          e.Monthly,
+				}
+			},
+			want: "€40.88 (billed at 3 nodes: the offering's maximum; the resource has 5; billed at 10 GiB: the plan's minimum)",
 		},
 		{
 			// The billed count follows the count the report had to assume.

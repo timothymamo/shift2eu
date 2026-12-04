@@ -50,8 +50,11 @@
 // offering's minimumStorageGiB (ADR 0055), the fewest GiB the target bills one
 // instance for, may be left out, which means no minimum; when present it is an
 // integer, and 0 or null is refused, so "no minimum" has one spelling; its
-// range and categories are catalog.New's to check. Both are further recorded
-// exceptions to ADR 0007 within schema version 2.
+// range and categories are catalog.New's to check. A plan may carry the same
+// optional minimumStorageGiB key (ADR 0055, amended by issue #817), the fewest
+// GiB of storage the plan is sold with, read and refused the same way, each
+// error naming the plan. All are further recorded exceptions to ADR 0007
+// within schema version 2.
 //
 // Numbers are read from their JSON text, never through float64 (number.go):
 // vcpus, storageGiB, planBillingCapHours, nodeCount's min and max and
@@ -64,9 +67,9 @@
 // Parse decodes a document through jsondoc, the strict JSON decoder adapters
 // share (ADR 0009), which holds the rules of the first five items below, worded
 // as it words them for the inventory file reader too. This package keeps the
-// format's own decisions: its keys, every one required but a plan's vcpus and
-// memoryGiB, fixedFees, planBillingCapHours, global, nodeCount and minimumStorageGiB;
-// null refused
+// format's own decisions: its keys, every one required but a plan's vcpus,
+// memoryGiB and minimumStorageGiB, and an offering's fixedFees,
+// planBillingCapHours, global, nodeCount and minimumStorageGiB; null refused
 // everywhere; the size cap; the schema version it reads, 2; the number
 // grammar; the checks after the walk; and its sentinels. Parse refuses a
 // document, with an error, unless all of these hold, checked in this order:

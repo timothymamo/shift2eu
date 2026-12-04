@@ -232,10 +232,13 @@ priced.
   "`S` (200 GiB included)". More than the largest plan holds shows "no plan large enough" with that
   plan, never its price; a registry without `storageGiB` shows "size unknown"
   ([ADR 0055](../adr/0055-bill-node-counts-and-minimum-sizes-and-price-registries-by-stored-gib.md)).
-- **Billed counts and minimum sizes.** Some tiers run a fixed number of nodes, or bill a minimum size.
-  The estimate prices what the target bills and says so in the cell: "(billed at 2 nodes: the
-  offering runs exactly 2)", "(billed at 3 nodes: the offering's minimum)", "(billed at 2 nodes: the
-  offering's maximum; the resource has 3)" or "(billed at 250 GiB: the offering's minimum)". Among tied
+- **Billed counts and minimum sizes.** Some tiers run a fixed number of nodes, or bill a minimum size,
+  and a plan can bill a minimum storage of its own (UpCloud's database plans). The estimate prices
+  what the target bills and says so in the cell: "(billed at 2 nodes: the offering runs exactly 2)",
+  "(billed at 3 nodes: the offering's minimum)", "(billed at 2 nodes: the offering's maximum; the
+  resource has 3)", "(billed at 250 GiB: the offering's minimum)" or "(billed at 80 GiB: the plan's
+  minimum)". A billed count and a billed size share one parenthesis, the count first: "(billed at
+  2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)". Among tied
   offerings, one that runs the resource's node count is preferred, and when the plan is that tied
   offering's rather than the best offering's the Plan cell names it: "`Production B3-8` (2 vCPU,
   8 GiB), on `Databases for Valkey Multi-node`". The version 3 JSON report carries `billedCount`,

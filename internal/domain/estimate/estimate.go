@@ -154,7 +154,10 @@ type Breakdown struct {
 	// database.postgresql, database.mysql and database.mongodb the GiB of the
 	// service's data above what the plan includes, once (not × count: the
 	// snapshots' database storage prices and included storage are for the whole
-	// service); for storage.block the volume's GiB × count; for storage.object
+	// service). A resource whose storageGiB is below the chosen plan's
+	// catalog.Plan.MinimumStorageGiB is priced at that minimum, before the
+	// included storage is taken off (ADR 0055, amended by issue #817); for
+	// storage.block the volume's GiB × count; for storage.object
 	// the stored GiB; for storage.file the provisioned GiB. A volume, bucket or
 	// share below its offering's MinimumStorageGiB is priced at the minimum
 	// (ADR 0055); for registry.container priced per GiB the stored GiB.
@@ -219,8 +222,10 @@ type Estimate struct {
 	BilledCount int64
 	NodeCount   catalog.NodeCount
 	// BilledStorageGiB is the minimum the storage was priced at when the
-	// resource's storageGiB is below its offering's MinimumStorageGiB
-	// (ADR 0055), and 0 otherwise. It is set only when Estimated.
+	// resource's storageGiB is below its offering's MinimumStorageGiB, or,
+	// for ByPlan, below the chosen plan's catalog.Plan.MinimumStorageGiB
+	// (ADR 0055, amended by issue #817), and 0 otherwise. It is set only when
+	// Estimated.
 	BilledStorageGiB int64
 }
 
@@ -437,6 +442,18 @@ func byPlan(r inventory.Resource, offerings []catalog.Offering, region string) E
 
 	storage := new(big.Rat)
 
+	// The chosen plan's own minimum (ADR 0055, amended by issue #817) raises
+	// the storage the offering bills, before what the plan includes is taken
+	// off. The plan was chosen by its price alone, as before. A resource that
+	// gives no storage size is billed no minimum: StorageNotIncluded says so.
+	var billedStorageGiB int64
+
+	if minimum := chosen.plan.MinimumStorageGiB; stored != nil && minimum > 0 &&
+		stored.Cmp(big.NewRat(minimum, 1)) < 0 {
+		stored = big.NewRat(minimum, 1)
+		billedStorageGiB = minimum
+	}
+
 	if stored != nil {
 		extra := new(big.Rat).Sub(stored, big.NewRat(chosen.plan.IncludedStorageGiB, 1))
 		if extra.Sign() > 0 {
@@ -471,6 +488,7 @@ func byPlan(r inventory.Resource, offerings []catalog.Offering, region string) E
 	e.HoursAssumed = hoursAssumed
 	e.BillingCapHours = chosen.offering.PlanBillingCapHours
 	e.StorageNotIncluded = storageNotIncluded(r.Category, billed, stored, chosen, region)
+	e.BilledStorageGiB = billedStorageGiB
 
 	if billedNodes != nodes {
 		e.BilledCount = billedNodes

@@ -45,6 +45,7 @@ it stores, so a registry with no size reads `no-size` (ADR 0055).
 | `OVHcloud` | `registry.container` | none | none | none | — | `no-size` |
 | `OVHcloud` | `search.opensearch` | 2 vCPU, 8 GiB memory, 80 GiB storage, count 3, 730 h/month, `node-high-availability` | `Analytics for OpenSearch Multi-node` | `Production B3-8` | €482.02 |  |
 | `OVHcloud` | `storage.block` | 100 GiB storage, count 1 | `Block Storage` | none | €4.31 |  |
+| `OVHcloud` | `storage.file` | 500 GiB storage | `File Storage` | none | €70.80 |  |
 | `OVHcloud` | `storage.object` | 100 GiB storage | `Object Storage` | none | €0.71 |  |
 | `Scaleway` | `cache.redis` | 6 GiB memory, count 2, 730 h/month, `node-high-availability` | `Managed Database for Redis Cluster` | `RED1-XS` | €219.73 |  |
 | `Scaleway` | `compute.baremetal` | 4 vCPU, 32 GiB memory, count 1, 730 h/month | `Elastic Metal` | `EM-A116X-SSD` | €56.21 |  |

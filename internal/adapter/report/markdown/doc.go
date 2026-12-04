@@ -18,20 +18,26 @@
 //     the ID, raw type, category, fit, best offering, then, with estimates on,
 //     the plan (name and size, or "no plan large enough" and the largest plan,
 //     then ", on `<offering>`" when the estimate is on an offering other than
-//     the best one, ADR 0055) and the monthly estimate (the amount, any fixed
-//     fee it includes, then "(count assumed 1)" when the resource gives no
-//     count, the node count or size the target bills when it differs from the
-//     resource's (ADR 0055: "(billed at 2 nodes: the offering runs exactly
-//     2)", "(billed at 3 nodes: the offering's minimum)", "(billed at 2 nodes:
-//     the offering's maximum; the resource has 3)", "(billed at 250 GiB: the
-//     offering's minimum)"), "(730 hours assumed)" when it gives no hours,
-//     then "(boot volume not included)" or "(data storage not included)" when
-//     the estimate leaves out storage its plan does not include (ADR 0032), or "not estimated: " and the reason in plain words,
-//     the region named for an offering not offered there, "not offered in
-//     `<region>`", and for a missing price or storage price), then, when some
-//     resource has a relation, its relations, and last the reasons. The best
-//     offering is followed by "(tie: ...)" naming, in candidate order, the other
-//     candidates with the best one's fit and as many missing capabilities;
+//     the best one, ADR 0055) and the monthly estimate, then, when some
+//     resource has a relation, its relations, and last the reasons. The
+//     monthly estimate is the amount and any fixed fee it includes, followed
+//     by its notes in this order. "(count assumed 1)" when the resource gives
+//     no count. The node count or size the target bills when it differs from
+//     the resource's (ADR 0055): "(billed at 2 nodes: the offering runs
+//     exactly 2)", "(billed at 3 nodes: the offering's minimum)", "(billed at
+//     2 nodes: the offering's maximum; the resource has 3)" or "(billed at 250
+//     GiB: the offering's minimum)". For an estimate with a plan, a size
+//     raised to the plan's own minimum reads "(billed at 80 GiB: the plan's
+//     minimum)", as issue #817 amended ADR 0055. A billed count and a billed
+//     size share one parenthesis, the count first, joined by "; ". "(730 hours
+//     assumed)" when the resource gives no hours. "(boot volume not included)"
+//     or "(data storage not included)" when the estimate leaves out storage
+//     its plan does not include (ADR 0032). A resource that is not estimated
+//     reads "not estimated: " and the reason in plain words, which names the
+//     region for an offering not offered there ("not offered in `<region>`")
+//     and for a missing price or storage price. The best offering is followed
+//     by "(tie: ...)" naming, in candidate order, the other candidates with
+//     the best one's fit and as many missing capabilities;
 //     a global offering (catalog.Offering.Global, ADR 0048), the best one or a
 //     tie, is marked "(global)" after its name, and the table that shows the
 //     report's first global offering is followed by the one note that says

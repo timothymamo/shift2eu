@@ -3268,3 +3268,188 @@ func TestNewMinimumStorageGiB(t *testing.T) {
 		})
 	}
 }
+
+// TestNewPlanMinimumStorageGiB pins the fewest GiB a plan may be sold with
+// (ADR 0055, amended by issue #817): 0 is the one spelling of "no minimum", 1
+// to MaxIncludedStorageGiB is kept as given on a plan of an offering that prices
+// storage per GiB, and anything else is ErrInvalidMinimumStorage in one line
+// naming the offering, the plan and minimumStorageGiB. An offering whose
+// categories are priced by the GiB states its minimum once, on the offering
+// itself, so a plan minimum there is refused too, as is one on an offering that
+// prices no storage at all: a plan minimum only means something where the plan's
+// storage is bought by the GiB.
+//
+// The minimum must also exceed the storage the plan includes (issue #817, item
+// 4): a plan that already includes 20 GiB and states a minimum of 20 bills
+// nothing more than it includes, so its minimum would be a rule it never
+// applies.
+func TestNewPlanMinimumStorageGiB(t *testing.T) {
+	t.Parallel()
+
+	const (
+		offeringName = "Example Database"
+		planName     = "DB-M"
+	)
+
+	// database is a plan-priced offering that prices storage per GiB and sells
+	// one plan stating minimum, so a case breaks exactly one of the three.
+	database := func(minimum int64, storagePriced bool, categories ...taxonomy.Category) catalog.Offering {
+		o := catalog.Offering{
+			Name:       offeringName,
+			Categories: categories,
+			Regions:    []string{"fr-par"},
+			Plans: []catalog.Plan{{
+				Name:              planName,
+				VCPUs:             2,
+				MemoryMilliGiB:    4000,
+				MinimumStorageGiB: minimum,
+				Prices:            []catalog.Price{{Amount: 200000, Currency: catalog.EUR}},
+			}},
+		}
+
+		if storagePriced {
+			o.StoragePrices = []catalog.Price{{Amount: 1000, Currency: catalog.EUR}}
+		}
+
+		return o
+	}
+
+	// including is o with the storage its one plan holds, so a case sets the
+	// included GiB against the minimum the plan states.
+	including := func(o catalog.Offering, includedStorageGiB int64) catalog.Offering {
+		o.Plans[0].IncludedStorageGiB = includedStorageGiB
+
+		return o
+	}
+
+	tests := []struct {
+		name           string
+		offering       catalog.Offering
+		wantErr        error
+		wantMinimumGiB int64
+	}{
+		{
+			name:           "no minimum",
+			offering:       database(0, true, taxonomy.DatabasePostgreSQL),
+			wantMinimumGiB: 0,
+		},
+		{
+			// UpCloud's smallest database plans are sold with 10 GiB.
+			name:           "ten GiB, the smallest database minimum",
+			offering:       database(10, true, taxonomy.DatabasePostgreSQL),
+			wantMinimumGiB: 10,
+		},
+		{
+			name:           "eighty GiB",
+			offering:       database(80, true, taxonomy.DatabaseMySQL),
+			wantMinimumGiB: 80,
+		},
+		{
+			name:           "five hundred GiB",
+			offering:       database(500, true, taxonomy.DatabasePostgreSQL),
+			wantMinimumGiB: 500,
+		},
+		{
+			name:           "the largest minimum",
+			offering:       database(catalog.MaxIncludedStorageGiB, true, taxonomy.DatabaseMongoDB),
+			wantMinimumGiB: catalog.MaxIncludedStorageGiB,
+		},
+		{
+			name:     "a negative minimum",
+			offering: database(-1, true, taxonomy.DatabasePostgreSQL),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:     "a minimum above the cap",
+			offering: database(catalog.MaxIncludedStorageGiB+1, true, taxonomy.DatabasePostgreSQL),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// The plan's storage is only billed by the GiB where the offering has
+			// a per-GiB storage price (ADR 0024).
+			name:     "a plan on an offering without a storage price",
+			offering: database(10, false, taxonomy.DatabasePostgreSQL),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// A share, volume or bucket bills its minimum once, on the offering
+			// (Offering.MinimumStorageGiB), which a plan cannot repeat.
+			name:     "a plan on a storage.file offering",
+			offering: database(10, true, taxonomy.StorageFile),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:     "a plan on a storage.block offering",
+			offering: database(10, true, taxonomy.StorageBlock),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// A minimum equal to what the plan includes bills nothing the plan
+			// does not already hold (issue #817, item 4).
+			name:     "a minimum equal to the plan's included storage",
+			offering: including(database(20, true, taxonomy.DatabasePostgreSQL), 20),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:     "a minimum below the plan's included storage",
+			offering: including(database(10, true, taxonomy.DatabasePostgreSQL), 20),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// Above what the plan includes, the minimum is billed: kept.
+			name:           "a minimum above the plan's included storage",
+			offering:       including(database(80, true, taxonomy.DatabasePostgreSQL), 20),
+			wantMinimumGiB: 80,
+		},
+		{
+			// A minimum one GiB above what the plan includes is still billed: 21
+			// GiB against the plan's 20 bills one GiB the plan does not hold, so
+			// it is kept (issue #817, item 4).
+			name:           "a minimum one GiB above the plan's included storage",
+			offering:       including(database(21, true, taxonomy.DatabasePostgreSQL), 20),
+			wantMinimumGiB: 21,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cat, err := catalog.New(targetName, validSnapshot(), []catalog.Offering{tc.offering})
+
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("New() with a plan minimum of %d GiB returned unexpected error: %v", tc.wantMinimumGiB, err)
+				}
+
+				plans := cat.Offerings()[0].Plans
+				if len(plans) != 1 {
+					t.Fatalf("Offerings()[0].Plans has %d plans, want 1", len(plans))
+				}
+
+				if got := plans[0].MinimumStorageGiB; got != tc.wantMinimumGiB {
+					t.Errorf("Offerings()[0].Plans[0].MinimumStorageGiB = %d, want %d", got, tc.wantMinimumGiB)
+				}
+
+				return
+			}
+
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("New() with a plan minimum of %d GiB returned error %v, want one wrapping %v",
+					tc.offering.Plans[0].MinimumStorageGiB, err, tc.wantErr)
+			}
+
+			msg := err.Error()
+
+			if strings.ContainsAny(msg, "\r\n") {
+				t.Errorf("New() error = %q, want a single line", msg)
+			}
+
+			for _, want := range []string{offeringName, planName, "minimumStorageGiB"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("New() error = %q, want it to name %s", msg, text.Quote(want))
+				}
+			}
+		})
+	}
+}

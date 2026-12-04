@@ -229,15 +229,27 @@ func nodeCount(w *jsondoc.Walker) (catalog.NodeCount, error) {
 }
 
 // minimumStorageGiB reads the next value: an integer, the fewest GiB the
-// offering bills one instance for (ADR 0055). For 0 it returns, besides the
-// value, the ErrDecode error that refuses it, so "no minimum" has one spelling
+// offering bills one instance for, or that a plan is sold with (ADR 0055,
+// amended by issue #817). For 0 it returns that value and the ErrDecode error
+// that refuses it, so "no minimum" has one spelling
 // (the key left out); the caller reports that error once the offering's object
 // has been read, as it does a 0 cap. A negative value or one above
 // catalog.MaxIncludedStorageGiB is returned: that is catalog.New's rule.
 func minimumStorageGiB(w *jsondoc.Walker) (gib int64, zero, err error) {
 	path, at := w.Path(), w.Position()
 
-	gib, err = integer(w)
+	raw, err := w.Raw()
+	if err != nil {
+		return 0, nil, err
+	}
+
+	return minimumStorageText(path, at, raw)
+}
+
+// minimumStorageText checks raw, the JSON text of a minimumStorageGiB value at
+// path that starts at at, as minimumStorageGiB does.
+func minimumStorageText(path, at string, raw []byte) (gib int64, zero, err error) {
+	gib, err = integerText(path, at, raw)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -292,7 +304,12 @@ func plans(w *jsondoc.Walker) ([]catalog.Plan, error) {
 // readPlan reads the next value: a plan object. Its numbers are read from their
 // JSON text (number.go); their ranges are checked by catalog.New.
 func readPlan(w *jsondoc.Walker) (catalog.Plan, error) {
-	var p catalog.Plan
+	var (
+		p catalog.Plan
+		// minimum is the minimumStorageGiB value as read, checked once the
+		// object is read, so its error names the plan whatever the key order.
+		minimum *rawValue
+	)
 
 	err := w.Object(planKeys, func(key string) error {
 		var err error
@@ -306,6 +323,8 @@ func readPlan(w *jsondoc.Walker) (catalog.Plan, error) {
 			p.MemoryMilliGiB, err = givenMemory(w)
 		case keyStorageGiB:
 			p.IncludedStorageGiB, err = integer(w)
+		case keyMinimumStorageGiB:
+			minimum, err = readRaw(w)
 		case keyPrices:
 			p.Prices, err = prices(w)
 		}
@@ -316,7 +335,41 @@ func readPlan(w *jsondoc.Walker) (catalog.Plan, error) {
 		return catalog.Plan{}, err
 	}
 
+	if minimum != nil {
+		// A snapshot may hold many plans with this key (ADR 0055, amended by
+		// issue #817): the error names the one whose value is refused.
+		gib, zero, err := minimumStorageText(minimum.path, minimum.at, minimum.raw)
+		if err == nil {
+			err = zero
+		}
+
+		if err != nil {
+			return catalog.Plan{}, fmt.Errorf("plan %s: %w", text.Quote(p.Name), err)
+		}
+
+		p.MinimumStorageGiB = gib
+	}
+
 	return p, nil
+}
+
+// rawValue is a value read whole, with where it was read, to be checked later.
+type rawValue struct {
+	path, at string
+	raw      []byte
+}
+
+// readRaw reads the next value whole and returns it with its path and
+// position.
+func readRaw(w *jsondoc.Walker) (*rawValue, error) {
+	path, at := w.Path(), w.Position()
+
+	raw, err := w.Raw()
+	if err != nil {
+		return nil, err
+	}
+
+	return &rawValue{path: path, at: at, raw: raw}, nil
 }
 
 // prices reads the next value: an array of price objects, each with every key

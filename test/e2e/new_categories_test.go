@@ -24,7 +24,7 @@ package e2e_test
 // purpose*), so its DNS rows are fit none. A target that serves none of a
 // category is none too, which is what UpCloud's rows for messaging.topic,
 // serverless.container, registry.container, database.mongodb and messaging.kafka
-// and OVHcloud's and Scaleway's rows for storage.file show.
+// and Scaleway's rows for storage.file show.
 
 import (
 	"encoding/json"
@@ -149,13 +149,13 @@ func newCategoryCases() []newCategoryCase {
 			fits:     fits("direct", "partial", "none"),
 		},
 		{
-			// A file share with snapshots: UpCloud's File Storage is NFS and
-			// lists no snapshots, so it is partial, and neither OVHcloud (no GA
-			// File Storage Service) nor Scaleway (virtiofs, not NFS) serves
-			// storage.file, so both are none.
+			// A file share with snapshots: OVHcloud's File Storage is a managed NFS
+			// share and lists snapshots, so it is direct; UpCloud's File Storage is
+			// NFS too and lists no snapshots, so it is partial; Scaleway serves no
+			// storage.file (virtiofs, not NFS), so it is none.
 			id:       "files-shared",
 			category: "storage.file",
-			fits:     fits("none", "none", "partial"),
+			fits:     fits("direct", "none", "partial"),
 		},
 		{
 			// A broker cluster that encrypts at rest: OVHcloud's Analytics for
