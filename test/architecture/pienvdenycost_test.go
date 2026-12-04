@@ -9,12 +9,14 @@
 // alone. What that bound is there to catch on its own is a pattern whose cost grows with the square of the command's
 // length - the prefix patterns with a run of optional groups before a word, the systemctl and make patterns with their
 // repeated separators - and that cost is a ratio of two lengths of the same command, not a time: a quadratic pattern
-// grows sixteenfold from 8 KiB to 32 KiB, a linear one fourfold, and the machine's load leaves the ratio of the best
-// runs alone.
+// grows sixteenfold from 8 KiB to 32 KiB, a linear one fourfold, and the machine's load nearly leaves the ratio of the
+// best runs alone.
 //
 // piQuadraticPatterns measures that ratio per pattern and per case in CPU time, re-measures a pair above a floor
 // best-of-N at both lengths before it reads the ratio, and answers the violations it found beside how many pairs it
-// measured, so a run of node that timed nothing cannot pass for a list with nothing to report. The cost test asks it for
+// measured and judged, so a run of node that timed nothing cannot pass for a list with nothing to report. What it
+// guarantees is a pattern that is quadratic AND above the floor at the bound: a quadratic pattern under the floor costs
+// too little to stall a call on its own, and its share of the time is the total's. The cost test asks it for
 // both lists (issue #866). The bound on the sum stays as piPatternCostTotal, on the best run of the whole list rather
 // than on one loaded one, since the extension runs every pattern of both lists before it allows a command, and the one
 // pattern of today's list that is quadratic - the gh auth status token pattern, which sits under the floor today - is a
@@ -25,8 +27,10 @@
 package architecture_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +63,7 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 	// The command the cost test measures its case of single quotes over: the extension still matches a command of the
 	// bound's length, and a run of one character is what an instruction or a minified file fills it with.
 	command := strings.Repeat("'", piMaxCommandLength)
-	cases := []piPatternCost{{name: "single quotes", command: command}}
+	cases := []piCostCase{{name: "single quotes", command: command}}
 
 	tests := []struct {
 		name string
@@ -285,8 +289,19 @@ type piPatternViolation struct {
 // would read as a list with nothing wrong (issue #866, the review's finding 3).
 type piPatternCheck struct {
 	violations []piPatternViolation
-	measured   int // pattern/case pairs of the first pass: always len(patterns) * len(cases)
-	judged     int // pairs above piPatternCostFloor that were re-measured best-of-N and had their ratio read, the exceptions aside
+	// measured is the count of pattern/case pairs node timed in its first pass, as node counted them: every pair when
+	// the script is right, and fewer when it skips some.
+	measured int
+	// judged is the count of pairs above piPatternCostFloor that node re-measured best-of-N and read the ratio of,
+	// the exceptions aside.
+	judged int
+}
+
+// piCostCase is one command of the cost check: the command, and its name for the subtest and for the violations
+// piQuadraticPatterns reports over it.
+type piCostCase struct {
+	name    string
+	command string
 }
 
 // The numbers of the check (issue #866). Every time is node's CPU time for the match (process.cpuUsage), not the wall
@@ -302,14 +317,15 @@ const (
 	// row.
 	piPatternCostShortLength = piMaxCommandLength / 4
 
-	// piPatternCostFloor is the 32 KiB time, in milliseconds, under which a pair is never a violation: a pattern that
-	// takes less than that at the bound stalls no call whatever its growth (the whole list was allowed 1000 ms before
-	// issue #866), and below it a few milliseconds of noise are a large part of the time, so the ratio of two such
-	// times says little. The quadratic patterns issue #777 found took hundreds of milliseconds to seconds each at the
-	// bound, and the check's own quadratic row about 400 ms, all above it. One pattern of today's list does grow with
-	// the square of the length, the gh auth status token pattern over "gh auth status repeated": at about 40 to 54 ms
-	// over the bound it stays under half the floor, which is why it is a named exception to the growth check rather than
-	// a violation (piPatternCostExceptions, below).
+	// piPatternCostFloor is the 32 KiB time, in milliseconds, under which a pair is never a growth violation: the
+	// check's guarantee is a pattern that is quadratic AND above the floor at the bound. A pattern that takes less
+	// than that stalls no call on its own whatever its growth (the sum is piPatternCostTotal's), and below it a few
+	// milliseconds of noise are a large part of the time, so the ratio of two such times says little. The quadratic
+	// patterns issue #777 found took hundreds of milliseconds to seconds each at the bound, and the check's own
+	// quadratic row about 370 to 400 ms, all above it. One pattern of today's list does grow with the square of the
+	// length, the gh auth status token pattern over "gh auth status repeated": at about 40 to 54 ms over the bound it
+	// stays under half the floor today, and it is a named exception to the growth check so that a slower runner
+	// lifting it over the floor fails nothing (piPatternCostExceptions, below).
 	piPatternCostFloor = 100.0
 
 	// piPatternCostRatio is the growth from piPatternCostShortLength to 32 KiB above which a pair is quadratic: a
@@ -319,16 +335,21 @@ const (
 	piPatternCostRatio = 8.0
 
 	// piPatternCostTotal is the CPU time, in milliseconds, the whole list may take over one case's command at the
-	// bound, best of several runs: the bound the cost test held the sum of both lists at before issue #866 (1000 ms),
-	// which it has to keep, since the extension runs every pattern of both lists before it allows a command (the
-	// review's finding 1). A single pattern over it trips it too. It is on the best run, as every time here, so the
-	// load that took one run of a linear list to 1090 to 1325 ms does not reach it.
+	// bound: the longest an agent's call may wait on the refusal for one command, since the extension runs every
+	// pattern of both lists before it allows a command (the review's finding 1). It is the bound the cost test held
+	// the sum of both lists at before issue #866, now in CPU time. Today's slowest whole list is about 140 ms, over
+	// "git repeated", so the bound leaves about seven times that. A single pattern over it trips it too. Like the
+	// floor it is a filter first: a case whose first-pass sum is over it is measured again, the whole list
+	// piPatternCostRounds times, and fails only when the best of those runs is still over it, so the load that took
+	// one wall-clock run of a linear list to 1090 to 1325 ms does not reach it.
 	piPatternCostTotal = 1000.0
 
 	// piPatternCostRounds is how many times a pair above the floor is measured at both lengths, alternating, before
-	// its ratio is read: load only adds time, so the best of five runs at each length is close to the pattern's own
-	// cost whichever run the load hit, and the extra runs stay with the few pairs above the floor (about two seconds
-	// for a quadratic pattern, none for today's list).
+	// its ratio is read, and how many times a case over piPatternCostTotal is measured whole: load only adds time, so
+	// the best of five runs is close to the pattern's own cost whichever run the load hit, and the extra runs stay
+	// with the few pairs above the floor (about two seconds for a quadratic pattern). Today's list rarely has any:
+	// the git prefix pattern at about 80 ms over "git repeated" can cross the floor under load, and is then measured
+	// again and judged linear, which costs a second and fails nothing.
 	piPatternCostRounds = 5
 )
 
@@ -339,9 +360,11 @@ const (
 // One pattern is on the list: the gh auth status token one, patterns[43] of that file, whose runs of quotes, backslashes
 // and whitespace before `auth` backtrack over the cost test's own case of "gh auth status " repeated. Measured on
 // 2026-12-04, best of five: 39.8 ms over that case's whole command against 2.6 ms over the same command cut at 8 KiB, a
-// ratio of 15.3, and 36.8 to 53.6 ms on a single pass - so against a floor of 100 ms it is no violation today and no row
-// of the cost test fails on it. It is on this list because a slower runner pushes those 40 ms over the floor, and then
-// the ratio the check reads there fails the cost test with no pattern changed. A follow-up issue makes the pattern
+// ratio of 15.3 (15 to 16 over several runs), and 36.8 to 53.6 ms on a single pass - so against a floor of 100 ms it is
+// no violation today and no row of the cost test fails on it. ADR 0044's ninth round recorded the same growth by hand:
+// 4, 13, 52 and 201 ms at 8, 16, 32 and 64 KB (issue #815). It is on this list because a slower runner pushes those 40
+// ms over the floor, and then the ratio the check reads there fails the cost test with no pattern changed. It still
+// counts in its case's total, where its 40 ms are far from piPatternCostTotal. A follow-up issue makes the pattern
 // linear and removes this entry; TestPiPatternCostExceptionsAreInTheList fails once it is no pattern of the file.
 var piPatternCostExceptions = []string{
 	`\bgh['"\\]*[ \t]+auth[ \t]+(token|status[^\n;&|]*[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token))`,
@@ -358,15 +381,18 @@ var piPatternCostExceptions = []string{
 // piPatternCostFloor is suspicious, and is measured piPatternCostRounds times at both lengths, the command cut at
 // piPatternCostShortLength and whole; it is reported, with its best times, when the best 32 KiB time is still above the
 // floor and the ratio of the two best times is above piPatternCostRatio (issue #866). The ratio is never read from a
-// single run: a short run the load slowed would make a quadratic pair look linear and skip it. The list's total is the
-// same measure over every pattern of the case, best of the same number of runs, so the sum the cost test held before
-// issue #866 stays held, on the best run rather than on a loaded one.
-// A quadratic pattern still has to finish within the process's timeout: the stall the check exists for fails it there.
+// single run: a short run the load slowed would make a quadratic pair look linear and skip it. A pattern of
+// piPatternCostExceptions is timed in the first pass and never re-measured or judged.
 //
-// STUB (issue #866): the coder replaces this body. What it does today is the growth measure alone, without the pairs it
-// judged, without the pass over each case's whole list and without the exceptions, so the rows of the test above that
-// pin those fail against it and the rows that pin what already works pass.
-func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, cases []piPatternCost) piPatternCheck {
+// The first pass's times of a case add up to its total. A case whose total is over piPatternCostTotal is measured
+// again, the whole list piPatternCostRounds times, and reported when the best of those runs is still over it: the sum
+// the cost test held before issue #866 stays held, on the best run rather than on a loaded one, and a case under the
+// bound costs no run more.
+//
+// node counts the pairs of its first pass and the pairs it judged itself, so a script that skips pairs answers a count
+// the callers see (the review's finding 3). It names the pair it is on, on stderr, before each measurement, so a
+// quadratic pattern that runs into the process's timeout - the stall the check exists for - is named in the failure.
+func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, cases []piCostCase) piPatternCheck {
 	t.Helper()
 
 	commands := make([]string, 0, len(cases))
@@ -374,19 +400,28 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, cases
 		commands = append(commands, tc.command)
 	}
 
+	exempt := make([]bool, 0, len(patterns))
+	for _, pattern := range patterns {
+		exempt = append(exempt, slices.Contains(piPatternCostExceptions, pattern))
+	}
+
 	doc, err := json.Marshal(struct {
 		Patterns []string `json:"patterns"`
+		Exempt   []bool   `json:"exempt"`
 		Commands []string `json:"commands"`
 		Short    int      `json:"short"`
 		Floor    float64  `json:"floor"`
 		Ratio    float64  `json:"ratio"`
+		Total    float64  `json:"total"`
 		Rounds   int      `json:"rounds"`
 	}{
 		Patterns: patterns,
+		Exempt:   exempt,
 		Commands: commands,
 		Short:    piPatternCostShortLength,
 		Floor:    piPatternCostFloor,
 		Ratio:    piPatternCostRatio,
+		Total:    piPatternCostTotal,
 		Rounds:   piPatternCostRounds,
 	})
 	if err != nil {
@@ -406,57 +441,105 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, cases
 	cmd.Dir = repositoryRoot(t)
 	cmd.Env = []string{"PATH=" + filepath.Dir(nodePath) + ":/usr/bin:/bin", "TMPDIR=" + t.TempDir()}
 
+	// stdout carries the answer alone; stderr carries node's progress and its errors, kept out of the JSON and shown
+	// with every failure.
+	var stderr bytes.Buffer
+
+	cmd.Stderr = &stderr
+
 	started := time.Now()
 
-	out, err := cmd.CombinedOutput()
+	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		t.Fatalf("node did not finish the matches before the timeout, which is the stall the cases exist for: %v\n%s", ctx.Err(), out)
+		t.Fatalf("node did not finish the matches before the timeout, which is the stall the cases exist for: %v; %s",
+			ctx.Err(), piNodeWasAt(stderr.String(), patterns, cases))
 	}
 
 	if err != nil {
-		t.Fatalf("node could not compile the patterns or could not run them: %v\n%s", err, out)
+		t.Fatalf("node could not compile the patterns or could not run them: %v; %s", err, piNodeWasAt(stderr.String(), patterns, cases))
 	}
 
 	t.Logf("node measured %d patterns over %d commands in %s", len(patterns), len(cases), time.Since(started).Round(time.Millisecond))
-
-	var measured []struct {
-		Case    int     `json:"case"`
-		Pattern int     `json:"pattern"`
-		Short   float64 `json:"short"`
-		Long    float64 `json:"long"`
+	var answer struct {
+		Measured   int `json:"measured"`
+		Judged     int `json:"judged"`
+		Violations []struct {
+			Kind    string  `json:"kind"`
+			Case    int     `json:"case"`
+			Pattern int     `json:"pattern"`
+			Short   float64 `json:"short"`
+			Long    float64 `json:"long"`
+		} `json:"violations"`
 	}
 
-	if err := json.Unmarshal(out, &measured); err != nil {
-		t.Fatalf("node answered %q, which is no JSON array of violations: %v", out, err)
+	if err := json.Unmarshal(out, &answer); err != nil {
+		t.Fatalf("node answered %q, which is no JSON object of counts and violations: %v; %s", out, err, piNodeWasAt(stderr.String(), patterns, cases))
 	}
 
-	violations := make([]piPatternViolation, 0, len(measured))
+	violations := make([]piPatternViolation, 0, len(answer.Violations))
 
-	for _, m := range measured {
-		if m.Case < 0 || m.Case >= len(cases) || m.Pattern < 0 || m.Pattern >= len(patterns) {
-			t.Fatalf("node answered a violation of case %d and pattern %d, which are none of the %d cases and %d patterns it was given: %q",
-				m.Case, m.Pattern, len(cases), len(patterns), out)
+	for _, v := range answer.Violations {
+		if v.Case < 0 || v.Case >= len(cases) {
+			t.Fatalf("node answered a violation of case %d, which is none of the %d cases it was given: %q", v.Case, len(cases), out)
 		}
 
-		violations = append(violations, piPatternViolation{
-			kind:     piPatternGrowthKind,
-			caseName: cases[m.Case].name,
-			pattern:  patterns[m.Pattern],
-			short:    m.Short,
-			long:     m.Long,
-		})
+		violation := piPatternViolation{kind: v.Kind, caseName: cases[v.Case].name, short: v.Short, long: v.Long}
+
+		// A growth violation names its pattern by index; a total one names none (-1), and an unknown kind is passed on
+		// as it is, for the callers to refuse by its kind.
+		if v.Kind == piPatternGrowthKind {
+			if v.Pattern < 0 || v.Pattern >= len(patterns) {
+				t.Fatalf("node answered a growth violation of pattern %d, which is none of the %d patterns it was given: %q", v.Pattern, len(patterns), out)
+			}
+
+			violation.pattern = patterns[v.Pattern]
+		}
+
+		violations = append(violations, violation)
 	}
 
-	// STUB (issue #866): the coder answers the pairs it re-measured and judged here, the ones above the floor whose ratio
-	// it read with the exceptions left out, and adds the pass over each case's whole list that reports a total violation.
-	// measured is the one part of the answer the measurement already has.
-	return piPatternCheck{violations: violations, measured: len(patterns) * len(cases)}
+	return piPatternCheck{violations: violations, measured: answer.Measured, judged: answer.Judged}
 }
 
-// piQuadraticPatternsScript is piQuadraticPatterns' measurement in node: every pattern over each whole command, a pair
-// above the floor measured best-of-rounds at the short length and whole, alternating, and one entry per pair whose
-// best times are a violation. Each pattern runs once over an empty string first, so no first
-// match pays for the compilation of the pattern rather than for the command.
+// piNodeWasAt reads node's stderr after a failed run of piQuadraticPatternsScript: its last progress line names the
+// case and the pattern it was measuring, which is the pattern that stalled when the run hit the timeout, and its last
+// lines carry node's own error when it failed otherwise.
+func piNodeWasAt(stderr string, patterns []string, cases []piCostCase) string {
+	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
+
+	where := "node printed no progress line"
+
+	for _, line := range slices.Backward(lines) {
+		var c, p int
+
+		var stage string
+
+		if n, _ := fmt.Sscanf(line, "case %d pattern %d %s", &c, &p, &stage); n == 3 && c >= 0 && c < len(cases) && p >= 0 && p < len(patterns) {
+			where = fmt.Sprintf("node was last measuring the pattern %q over the case %q (%s)", patterns[p], cases[c].name, stage)
+
+			break
+		}
+
+		if n, _ := fmt.Sscanf(line, "case %d list", &c); n == 1 && c >= 0 && c < len(cases) {
+			where = fmt.Sprintf("node was last measuring the whole list over the case %q (best of %d)", cases[c].name, piPatternCostRounds)
+
+			break
+		}
+	}
+
+	// Enough lines for node's own error: the message, its stack through the script, and node's version line.
+	const tail = 12
+
+	return fmt.Sprintf("%s; node's last lines on stderr:\n%s", where, strings.Join(lines[max(0, len(lines)-tail):], "\n"))
+}
+
+// piQuadraticPatternsScript is piQuadraticPatterns' measurement in node. Each pattern runs once over an empty string
+// first, so no first match pays for the compilation of the pattern rather than for the command. Then, per case: every
+// pattern over the whole command (the first pass, counted in measured and added to the case's sum); a pair above the
+// floor and not exempt measured best-of-rounds over the command cut short and whole, alternating (counted in judged),
+// and a growth violation when its best times are one; and, when the first pass's sum is over the total, the whole list
+// measured best-of-rounds and a total violation when that best is still over it. Before each measurement it writes
+// "case <c> pattern <p> <stage>" or "case <c> list" to stderr, which piNodeWasAt reads.
 const piQuadraticPatternsScript = `
 const { readFileSync } = await import("node:fs");
 
@@ -474,26 +557,56 @@ const time = (pattern, subject) => {
 	return (used.user + used.system) / 1e3;
 };
 
-const violation = (short, long) => long > doc.floor && long / short > doc.ratio;
+const progress = (line) => process.stderr.write(line + "\n");
 
+let measured = 0;
+let judged = 0;
 const violations = [];
-doc.commands.forEach((long, c) => {
-	const short = long.slice(0, doc.short);
+
+doc.commands.forEach((command, c) => {
+	const cut = command.slice(0, doc.short);
+	let sum = 0;
+
 	patterns.forEach((pattern, p) => {
-		if (time(pattern, long) <= doc.floor) {
+		progress("case " + c + " pattern " + p + " first");
+		const first = time(pattern, command);
+		measured++;
+		sum += first;
+		if (first <= doc.floor || doc.exempt[p]) {
 			return;
 		}
-		let bestShort = Infinity;
-		let bestLong = Infinity;
+
+		judged++;
+		progress("case " + c + " pattern " + p + " growth");
+		let bestCut = Infinity;
+		let bestCommand = Infinity;
 		for (let round = 0; round < doc.rounds; round++) {
-			bestShort = Math.min(bestShort, time(pattern, short));
-			bestLong = Math.min(bestLong, time(pattern, long));
+			bestCut = Math.min(bestCut, time(pattern, cut));
+			bestCommand = Math.min(bestCommand, time(pattern, command));
 		}
-		if (violation(bestShort, bestLong)) {
-			violations.push({ case: c, pattern: p, short: bestShort, long: bestLong });
+		if (bestCommand > doc.floor && bestCommand / bestCut > doc.ratio) {
+			violations.push({ kind: "growth", case: c, pattern: p, short: bestCut, long: bestCommand });
 		}
 	});
+
+	if (sum <= doc.total) {
+		return;
+	}
+
+	progress("case " + c + " list");
+	// One run under the total is a best under it, so the rounds stop there.
+	let best = Infinity;
+	for (let round = 0; round < doc.rounds && best > doc.total; round++) {
+		let total = 0;
+		for (const pattern of patterns) {
+			total += time(pattern, command);
+		}
+		best = Math.min(best, total);
+	}
+	if (best > doc.total) {
+		violations.push({ kind: "total", case: c, pattern: -1, short: 0, long: best });
+	}
 });
 
-process.stdout.write(JSON.stringify(violations));
+process.stdout.write(JSON.stringify({ measured, judged, violations }));
 `

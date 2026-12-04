@@ -1768,15 +1768,18 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // the length check of issue #540 refuses the commands past 32 KB, and 32 KB is the length the extension still has to
 // answer in.
 //
-// The test held all patterns together at 1000 ms over each command until issue #866: a linear list reached that bound
-// under load with no pattern changed (1090 to 1325 ms). It now asks piQuadraticPatterns (pienvdenycost_test.go) for
-// each pattern of both lists, since the extension runs both for the reviewer: a pattern above a floor whose best CPU
-// time over the command grows more than eightfold from 8 KiB to 32 KiB fails, the list's whole time over one command
-// fails the bound on the sum that test held before (piPatternCostTotal, on the best run), and load, which only adds time
-// and little of it to the CPU time, leaves both verdicts alone. The one pattern of today's list that is quadratic, the
-// gh auth status token pattern, is a named exception to the growth check and still counted in the sum
-// (piPatternCostExceptions, issue #866, the review's findings 1 and 4). Node is started as the extension's cases start
-// it, so a machine without the node the extension needs skips here for the same reason.
+// The test held all patterns together at 1000 ms of wall clock over each command until issue #866: a linear list
+// reached that bound under load with no pattern changed (1090 to 1325 ms). It now asks piQuadraticPatterns
+// (pienvdenycost_test.go) about every pattern of both lists, since the extension runs both for the reviewer, in CPU
+// time and on the best of piPatternCostRounds (5) runs. A pattern fails when its time over a command is above
+// piPatternCostFloor (100 ms) and grows more than piPatternCostRatio (8) times from the command cut at 8 KiB to all
+// 32 KiB, where a linear pattern grows 4 times and a quadratic one 16. A command fails when the whole list over it
+// takes more than piPatternCostTotal (1000 ms), the bound on the sum this test held before; today's slowest is about
+// 140 ms. Load, which only adds time and little of it to the CPU time, nearly leaves both verdicts alone. The one
+// pattern of today's list that is quadratic, the gh auth status token pattern, is a named exception to the growth
+// check and still counted in the sum (piPatternCostExceptions, issue #866, the review's findings 1 and 4). Node is
+// started as the extension's cases start it, so a machine without the node the extension needs skips here for the
+// same reason.
 func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	t.Parallel()
 
@@ -1800,7 +1803,7 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	// command's length (the audit's M2 on issue #777, issue #784): a command of one repeated character is what a
 	// pasted instruction or a minified file gives every prefix and separator pattern to backtrack over, so each of
 	// them has to stay under the bound too.
-	cases := []piPatternCost{
+	cases := []piCostCase{
 		{name: "single quotes", command: strings.Repeat("'", piMaxCommandLength)},
 		{name: "a quote, a double quote and a backslash", command: piCommandAtTheLimit(`'"\`)},
 		{name: "the letters gh between quotes", command: piCommandAtTheLimit("'g'")},
@@ -1952,8 +1955,9 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 
 				switch violation.kind {
 				case piPatternGrowthKind:
-					t.Errorf("the pattern %q of %s takes %.1f ms over this command cut at %d characters and %.1f ms over all %d (%s), best of %d runs each, a ratio of %.2f: a pattern is held under a ratio of %.0f once it takes more than %.0f ms. The extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2, issue #866)",
-						violation.pattern, piEnvDenyListPath, violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name,
+					t.Errorf("the pattern %q of %s's %s takes %.1f ms over this command cut at %d characters and %.1f ms over all %d (%s), best of %d runs each, a ratio of %.2f: a pattern is held under a ratio of %.0f once it takes more than %.0f ms. The extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2, issue #866)",
+						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern),
+						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name,
 						piPatternCostRounds, violation.long/violation.short, piPatternCostRatio, piPatternCostFloor)
 				case piPatternTotalKind:
 					t.Errorf("the patterns of %s take %.1f ms together over this command at %d characters, best of %d runs: the whole list is held under %.0f ms, the bound it had before issue #866 and keeps so a list that is linear and slow together still fails (issue #866)",
@@ -1967,11 +1971,19 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	}
 }
 
-// piPatternCost is one command of the cost test: the command, and its name for the subtest and for the violations
-// piQuadraticPatterns reports over it.
-type piPatternCost struct {
-	name    string
-	command string
+// piPatternListOf names the list of .pi/deny-env-printing.json a pattern of the cost test came from, so a failure
+// points the maintainer at the right array: patterns, reviewerPatterns or both.
+func piPatternListOf(list piEnvDenyList, pattern string) string {
+	shared, reviewer := slices.Contains(list.Patterns, pattern), slices.Contains(list.ReviewerPatterns, pattern)
+
+	switch {
+	case shared && reviewer:
+		return "patterns and reviewerPatterns"
+	case reviewer:
+		return "reviewerPatterns"
+	default:
+		return "patterns"
+	}
 }
 
 // piCommandAtTheLimit returns unit repeated to the extension's 32 KB bound, cut there: the case's command is one the
