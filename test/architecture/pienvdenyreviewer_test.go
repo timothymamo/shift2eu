@@ -1777,9 +1777,10 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // takes more than piPatternCostTotal (1000 ms), the bound on the sum this test held before; today's slowest is about
 // 140 ms. Load, which only adds time and little of it to the CPU time, nearly leaves both verdicts alone. The one
 // pattern of today's list that is quadratic, the gh auth status token pattern, is a named exception to the growth
-// check and still counted in the sum (piPatternCostExceptions, issue #866, the review's findings 1 and 4). Node is
-// started as the extension's cases start it, so a machine without the node the extension needs skips here for the
-// same reason.
+// check, still counted in the sum and held under its own 250 ms ceiling, so a regression of it is reported as an
+// exception violation here and not left to the case total (piPatternCostExceptions, issue #866, the review's findings 1
+// and 4). Node is started as the extension's cases start it, so a machine without the node the extension needs skips
+// here for the same reason.
 func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	t.Parallel()
 
@@ -1935,7 +1936,7 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	}
 
 	patterns := slices.Concat(list.Patterns, list.ReviewerPatterns)
-	check := piQuadraticPatterns(t, nodePath, patterns, cases)
+	check := piQuadraticPatterns(t, nodePath, patterns, piPatternCostExceptions, cases)
 
 	// node answers a time for every pair the check measures, so a run that timed nothing cannot pass for a list with
 	// nothing to report (issue #866, the review's finding 3).
@@ -1959,12 +1960,16 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern),
 						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name,
 						piPatternCostRounds, violation.long/violation.short, piPatternCostRatio, piPatternCostFloor)
+				case piPatternExceptionKind:
+					t.Errorf("the pattern %q of %s's %s is exempt from the growth check with a ceiling of %.0f ms, and takes %.1f ms over this command cut at %d characters and %.1f ms over all %d (%s), best of %d runs each: an exemption holds a pattern under its own ceiling rather than under none, so a pattern over it is the growth the exception was meant to leave out of the report (issue #866, the review's finding 1)",
+						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern), piPatternCostExceptions[violation.pattern],
+						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name, piPatternCostRounds)
 				case piPatternTotalKind:
 					t.Errorf("the patterns of %s take %.1f ms together over this command at %d characters, best of %d runs: the whole list is held under %.0f ms, the bound it had before issue #866 and keeps so a list that is linear and slow together still fails (issue #866)",
 						piEnvDenyListPath, violation.long, len(tc.command), piPatternCostRounds, piPatternCostTotal)
 				default:
-					t.Errorf("the check answers the kind %q for a violation of this case, which is neither %q nor %q (issue #866)",
-						violation.kind, piPatternGrowthKind, piPatternTotalKind)
+					t.Errorf("the check answers the kind %q for a violation of this case, which is none of %q, %q nor %q (issue #866)",
+						violation.kind, piPatternGrowthKind, piPatternExceptionKind, piPatternTotalKind)
 				}
 			}
 		})

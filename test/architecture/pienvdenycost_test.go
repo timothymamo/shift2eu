@@ -80,8 +80,15 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 		name string
 		// patterns is the list the row hands the check, as both of the extension's lists arrive there.
 		patterns []string
+		// exceptions is the row's own exemption table, a pattern's exact source to the ceiling in milliseconds its best
+		// 32 KiB time has to stay under: nil for a row whose patterns are all judged, and the exemption is by exact
+		// source, so a key one character off exempts nothing.
+		exceptions map[string]float64
 		// growth is the patterns of that list the row expects to come back as a violation of their growth.
 		growth []string
+		// exception is the patterns of that list the row expects to come back as an exception violation: exempt, and
+		// over the ceiling its exemption holds it to.
+		exception []string
 		// total is how many total violations the row expects: the bound is on the case's whole list, so a case has at
 		// most one.
 		total int
@@ -138,13 +145,53 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 			total:    1,
 			judged:   0,
 		},
+		{
+			// An exception with a ceiling above today's cost: the quadratic pattern is exempt from the growth check and
+			// its first-pass 32 KiB time (about 370 to 410 ms) is under the 1000 ms ceiling, so the row has to come back
+			// with no violation at all and no pair judged. A check that reports the growth anyway exempts nothing, and one
+			// that reports the exemption as over a ceiling it is under fails a list it has to leave alone (issue #866).
+			name:       "a quadratic pattern exempt under its ceiling",
+			patterns:   []string{"'*z"},
+			exceptions: map[string]float64{"'*z": 1000},
+			growth:     nil,
+			exception:  nil,
+			total:      0,
+			judged:     0,
+		},
+		{
+			// The exception's own bound, the one a 15 to 20 times regression of the quadratic pattern would pass under
+			// the case total alone (about 850 ms at 32 KiB): the same quadratic pattern, exempt with a ceiling of 100 ms,
+			// is measured best-of-piPatternCostRounds at both lengths and reported as one exception violation, never as a
+			// growth one. The ceiling is what keeps the exemption an exemption and not a hole in the check (issue #866,
+			// the review's finding 1).
+			name:       "a quadratic pattern exempt over its ceiling",
+			patterns:   []string{"'*z"},
+			exceptions: map[string]float64{"'*z": 100},
+			growth:     nil,
+			exception:  []string{"'*z"},
+			total:      0,
+			judged:     0,
+		},
+		{
+			// The exemption is the pattern's exact source and nothing looser: a ceiling keyed by "'*z " (a trailing
+			// space) is no key of the pattern "'*z", so the pattern is judged as any other and its growth is the usual
+			// growth violation. A check that trims or prefixes the key would exempt a pattern the list does not name
+			// (issue #866, the review's finding 4).
+			name:       "a quadratic pattern whose exemption is another source",
+			patterns:   []string{"'*z"},
+			exceptions: map[string]float64{"'*z ": 1000},
+			growth:     []string{"'*z"},
+			exception:  nil,
+			total:      0,
+			judged:     1,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			check := piQuadraticPatterns(t, nodePath, tc.patterns, cases)
+			check := piQuadraticPatterns(t, nodePath, tc.patterns, tc.exceptions, cases)
 
 			// node answers a time for every pair the check measures, so a run that measured nothing cannot look like a
 			// list with nothing to report: the count is what tells the two apart (issue #866, the review's finding 3).
@@ -154,6 +201,8 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 			}
 
 			var growth []string
+
+			var exceptions []string
 
 			totals := 0
 
@@ -194,6 +243,48 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 
 					growth = append(growth, violation.pattern)
 
+				case piPatternExceptionKind:
+					if !slices.Contains(tc.patterns, violation.pattern) {
+						t.Errorf("the check reports the pattern %q as over its exemption's ceiling, and it is no pattern of this row: an exception violation names a pattern of the list it measured, and one of another row's leaves the maintainer to look for a pattern that is not there (issue #866)",
+							violation.pattern)
+
+						continue
+					}
+
+					ceiling, exempt := tc.exceptions[violation.pattern]
+					if !exempt {
+						t.Errorf("the check reports the pattern %q as over its exemption's ceiling, and this row exempts no such pattern: an exempt pair is never a growth violation, so one that comes back as an exception violation instead is a growth the report no longer names (issue #866)",
+							violation.pattern)
+
+						continue
+					}
+
+					// The two times are the measurement the verdict rests on, node's best of several runs over the command cut
+					// at piPatternCostShortLength and over all of it: an exception over its ceiling carries both, so the
+					// maintainer sees the growth the exception's bound caught (issue #866).
+					if violation.short <= 0 || violation.long <= 0 {
+						t.Errorf("the check reports the exempt pattern %q with %v ms over the command cut at 8 KiB and %v ms over all 32 KiB: both times are node's, so both are positive, and a report that carries none of the measurement cannot be checked against the ceiling the exemption holds the pattern to (issue #866)",
+							violation.pattern, violation.short, violation.long)
+
+						continue
+					}
+
+					if violation.long <= violation.short {
+						t.Errorf("the check reports the exempt pattern %q with %v ms over the command cut at 8 KiB and %v ms over all 32 KiB, which is no growth: the command at 32 KiB is the one at 8 KiB repeated four times, so a pattern of any cost takes longer over it, and the two times the wrong way round are the measurement's own bug (issue #866)",
+							violation.pattern, violation.short, violation.long)
+
+						continue
+					}
+
+					if violation.long <= ceiling {
+						t.Errorf("the check reports the exempt pattern %q with %v ms over the whole command, and its ceiling is %.0f ms: an exception holds a pattern under its own ceiling, so a report of a time under it is a bound the check does not hold, and the cost test would fail a pattern the exemption leaves alone (issue #866)",
+							violation.pattern, violation.long, ceiling)
+
+						continue
+					}
+
+					exceptions = append(exceptions, violation.pattern)
+
 				case piPatternTotalKind:
 					totals++
 
@@ -216,8 +307,8 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 					}
 
 				default:
-					t.Errorf("the check answers the kind %q for a violation of the case %q: a violation is a growth one (%q) or a total one (%q), and the cost test tells the two apart by their kind alone (issue #866)",
-						violation.kind, violation.caseName, piPatternGrowthKind, piPatternTotalKind)
+					t.Errorf("the check answers the kind %q for a violation of the case %q: a violation is a growth one (%q), an exception one (%q) or a total one (%q), and the cost test tells the three apart by their kind alone (issue #866)",
+						violation.kind, violation.caseName, piPatternGrowthKind, piPatternExceptionKind, piPatternTotalKind)
 				}
 			}
 
@@ -230,6 +321,18 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 				if got, want := slices.Contains(growth, pattern), slices.Contains(tc.growth, pattern); got != want {
 					t.Errorf("the check answers %t for the pattern %q, and it has to be %t: the check exists for a pattern whose cost grows with the square of the command's length, and a check that reads a linear pattern as quadratic fails the lists under load again, with no pattern changed (issue #866)",
 						got, pattern, want)
+				}
+			}
+
+			if len(exceptions) != len(tc.exception) {
+				t.Errorf("the check reports %d exception violations over the case %q, and %d of the row's exempt patterns are over the ceiling their exemption holds them to: the exempt ones are %v and it answered %v. An exception is a pattern exempt from the growth check alone, and a pattern over its ceiling has to come back as this violation and not as a growth one (issue #866, the review's finding 1)",
+					len(exceptions), cases[0].name, len(tc.exception), tc.exception, exceptions)
+			}
+
+			for _, pattern := range tc.patterns {
+				if got, want := slices.Contains(exceptions, pattern), slices.Contains(tc.exception, pattern); got != want {
+					t.Errorf("the check answers %t for the exempt pattern %q over its ceiling, and it has to be %t: the exemption's ceiling is the only bound such a pattern has, and a regression it does not report is one the case total alone (%.0f ms) would let through (issue #866)",
+						got, pattern, want, piPatternCostTotal)
 				}
 			}
 
@@ -249,10 +352,14 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 	}
 }
 
-// TestPiPatternCostExceptionsAreInTheList pins every entry of piPatternCostExceptions as the exact source of a pattern
-// of the list the extension applies: an exception is a pattern of .pi/deny-env-printing.json character for character, so
-// one the file no longer holds exempts nothing and hides whatever pattern replaced it, and a fixed pattern would keep an
-// exemption for a growth it does not have (issue #866, the review's finding 4).
+// TestPiPatternCostExceptionsAreInTheList pins piPatternCostExceptions' entries and its length: an exception is a
+// pattern of .pi/deny-env-printing.json character for character, so one the file no longer holds exempts nothing and
+// hides whatever pattern replaced it, and a fixed pattern would keep an exemption for a growth it does not have (issue
+// #866, the review's finding 4). Every entry's ceiling is a time the whole list already has to stay under: a ceiling of
+// zero exempts nothing above it, and one above piPatternCostTotal is looser than the bound the case already holds, so
+// neither is a bound. The list is one entry long on purpose: widening the escape hatch past the one pattern that is
+// quadratic today is a decision to record (ADR 0044, issue #866), and the length here is what makes widening it fail a
+// test rather than pass silently (the review's finding N4).
 func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 	t.Parallel()
 
@@ -265,31 +372,46 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 
 	patterns := slices.Concat(list.Patterns, list.ReviewerPatterns)
 
-	for _, exception := range piPatternCostExceptions {
+	for exception, ceiling := range piPatternCostExceptions {
 		if !slices.Contains(patterns, exception) {
 			t.Errorf("piPatternCostExceptions holds %q, and %s holds no such pattern in its patterns or reviewerPatterns: the exemption is the pattern's exact source, so an entry the file does not hold any more exempts nothing and hides the pattern that replaced it, and a pattern that is fixed has to leave the list (issue #866)",
 				exception, piEnvDenyListPath)
 		}
+
+		if ceiling <= 0 || ceiling > piPatternCostTotal {
+			t.Errorf("piPatternCostExceptions holds %q with a ceiling of %v ms, and a ceiling is a time above 0 and at most piPatternCostTotal's %.0f ms: a ceiling of 0 leaves no exempt pattern under it, and one over the total is looser than the bound the pattern's case already holds, so neither bounds the pattern the exemption leaves out of the growth check (issue #866, the review's finding 1)",
+				exception, ceiling, piPatternCostTotal)
+		}
+	}
+
+	// The length is the decision this test records: a second exception has to be argued for in ADR 0044 and issue #866
+	// first, and the maintainer sees that decision here rather than as a pattern that quietly left the check.
+	if len(piPatternCostExceptions) != 1 {
+		t.Errorf("piPatternCostExceptions holds %d exceptions, and it has to hold 1, the gh auth status token pattern: every entry is a quadratic pattern the growth check no longer reports, so a second one is a decision to record in ADR 0044 and issue #866 rather than a line to add (the review's finding N4)",
+			len(piPatternCostExceptions))
 	}
 }
 
-// The kinds of the check's verdict (issue #866): a growth violation is about one pattern of a case, a total one about
-// the case's whole list.
+// The kinds of the check's verdict (issue #866): a growth violation is about one pattern of a case, an exception one
+// about a pattern of piPatternCostExceptions over the ceiling its exemption holds it to, and a total one about the
+// case's whole list.
 const (
-	piPatternGrowthKind = "growth"
-	piPatternTotalKind  = "total"
+	piPatternGrowthKind    = "growth"
+	piPatternExceptionKind = "exception"
+	piPatternTotalKind     = "total"
 )
 
 // piPatternViolation is one verdict of the cost check over one case: a pair of the case and a pattern whose cost grows
-// with the square of the case's command length (piPatternGrowthKind), or the whole list's time over that command
+// with the square of the case's command length (piPatternGrowthKind), an exempt pair whose best 32 KiB time is over the
+// ceiling its exemption holds it to (piPatternExceptionKind), or the whole list's time over that command
 // (piPatternTotalKind), with what the check measured, node's best of several runs in milliseconds of the process's CPU
 // time, which is what keeps a loaded machine from reading a linear pattern as a quadratic one.
 type piPatternViolation struct {
-	kind     string // piPatternGrowthKind, or piPatternTotalKind for the whole list's time on one case
+	kind     string // piPatternGrowthKind, piPatternExceptionKind, or piPatternTotalKind for the whole list's time on one case
 	caseName string
-	pattern  string  // a growth violation's pattern; empty for a total one, which is about the whole list
-	short    float64 // growth: best-of-N CPU ms over the command cut at piPatternCostShortLength (8 KiB); total: 0
-	long     float64 // growth: best-of-N CPU ms over the whole command (32 KiB); total: the same for the whole list
+	pattern  string  // a growth or exception violation's pattern; empty for a total one, which is about the whole list
+	short    float64 // growth and exception: best-of-N CPU ms over the command cut at piPatternCostShortLength (8 KiB); total: 0
+	long     float64 // growth: best-of-N CPU ms over the whole command (32 KiB); exception: the same, to be read against its ceiling; total: the same for the whole list
 }
 
 // piPatternCheck is what piQuadraticPatterns measured and answered, and the count of what it measured beside the
@@ -363,7 +485,10 @@ const (
 
 // piPatternCostExceptions are the patterns of .pi/deny-env-printing.json that grow with the square of a command's length
 // today and are exempt from the growth check alone: still measured, still counted in their case's total, they are not
-// reported as a growth violation and their pair is not judged (issue #866, the review's finding 4).
+// reported as a growth violation and their pair is not judged. Each one carries its own ceiling, the best 32 KiB CPU
+// time in milliseconds it has to stay under: a pattern over it is re-measured best-of-piPatternCostRounds at both lengths
+// and reported as piPatternExceptionKind's violation, since without a bound of its own an exemption leaves a 15 to 20
+// times regression of the pattern to the case total alone (issue #866, the review's finding 1).
 //
 // One pattern is on the list: the gh auth status token one, patterns[43] of that file, whose runs of quotes, backslashes
 // and whitespace before `auth` backtrack over the cost test's own case of "gh auth status " repeated. Measured on
@@ -372,25 +497,31 @@ const (
 // no violation today and no row of the cost test fails on it. ADR 0044's ninth round recorded the same growth by hand:
 // 4, 13, 52 and 201 ms at 8, 16, 32 and 64 KB (issue #815). It is on this list because a slower runner pushes those 40
 // ms over the floor, and then the ratio the check reads there fails the cost test with no pattern changed. It still
-// counts in its case's total, where its 40 ms are far from piPatternCostTotal. A follow-up issue makes the pattern
-// linear and removes this entry; TestPiPatternCostExceptionsAreInTheList fails once it is no pattern of the file.
-var piPatternCostExceptions = []string{
-	`\bgh['"\\]*[ \t]+auth[ \t]+(token|status[^\n;&|]*[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token))`,
+// counts in its case's total, where its 40 ms are far from piPatternCostTotal. Its 250 ms ceiling is about five times
+// its 32 KiB time, so a slower runner's 40 to 55 ms stays well under it while a regression to a fifth of the total does
+// not. A follow-up issue makes the pattern linear and removes this entry; TestPiPatternCostExceptionsAreInTheList fails
+// once it is no pattern of the file, or once a second exception joins it without the decision being recorded (ADR 0044,
+// issue #866).
+var piPatternCostExceptions = map[string]float64{
+	`\bgh['"\\]*[ \t]+auth[ \t]+(token|status[^\n;&|]*[ \t](-[A-Za-z]*t[A-Za-z]*|--show-token))`: 250,
 }
 
 // piQuadraticPatterns measures every pattern over every case's command and returns the violations it found with the
 // count of what it measured: one growth violation for a pair whose best 32 KiB time is over piPatternCostFloor and grew
-// more than piPatternCostRatio from the command cut at piPatternCostShortLength, and one total violation for a case
-// whose whole list took more than piPatternCostTotal on its best run at the bound. A pattern of piPatternCostExceptions
-// is exempt from the growth check alone.
+// more than piPatternCostRatio from the command cut at piPatternCostShortLength, one exception violation for a pattern of
+// exceptions whose best 32 KiB time is over the ceiling its entry holds it to, and one total violation for a case whose
+// whole list took more than piPatternCostTotal on its best run at the bound. A pattern of exceptions is exempt from the
+// growth check and from being judged, and is held by its ceiling alone.
 //
 // One node process times every pattern over each case's whole 32 KiB command, in the process's CPU time around the
 // match alone, compiling the patterns as the extension does (`new RegExp`). A pair whose time is above
 // piPatternCostFloor is suspicious, and is measured piPatternCostRounds times at both lengths, the command cut at
 // piPatternCostShortLength and whole; it is reported, with its best times, when the best 32 KiB time is still above the
 // floor and the ratio of the two best times is above piPatternCostRatio (issue #866). The ratio is never read from a
-// single run: a short run the load slowed would make a quadratic pair look linear and skip it. A pattern of
-// piPatternCostExceptions is timed in the first pass and never re-measured or judged.
+// single run: a short run the load slowed would make a quadratic pair look linear and skip it. A pattern of exceptions
+// is timed in the first pass and never re-measured or judged, and one whose first-pass 32 KiB time is over its ceiling
+// is measured piPatternCostRounds times at both lengths and reported when its best 32 KiB time is still over the
+// ceiling: fail-safe like the floor, so one loaded first pass does not exempt a pattern no longer under its bound.
 //
 // The first pass's times of a case add up to its total. A case whose total is over piPatternCostTotal is measured
 // again, the whole list piPatternCostRounds times, and reported when the best of those runs is still over it: the sum
@@ -400,7 +531,7 @@ var piPatternCostExceptions = []string{
 // node counts the pairs of its first pass and the pairs it judged itself, so a script that skips pairs answers a count
 // the callers see (the review's finding 3). It names the pair it is on, on stderr, before each measurement, so a
 // quadratic pattern that runs into the process's timeout - the stall the check exists for - is named in the failure.
-func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, cases []piCostCase) piPatternCheck {
+func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, exceptions map[string]float64, cases []piCostCase) piPatternCheck {
 	t.Helper()
 
 	commands := make([]string, 0, len(cases))
@@ -408,23 +539,31 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, cases
 		commands = append(commands, tc.command)
 	}
 
+	// The exemption is the pattern's exact source: a key of exceptions exempts its pattern and no other, and the
+	// ceiling beside it is the bound the exemption holds the pattern to.
 	exempt := make([]bool, 0, len(patterns))
+	ceilings := make([]float64, 0, len(patterns))
+
 	for _, pattern := range patterns {
-		exempt = append(exempt, slices.Contains(piPatternCostExceptions, pattern))
+		ceiling, isExempt := exceptions[pattern]
+		exempt = append(exempt, isExempt)
+		ceilings = append(ceilings, ceiling)
 	}
 
 	doc, err := json.Marshal(struct {
-		Patterns []string `json:"patterns"`
-		Exempt   []bool   `json:"exempt"`
-		Commands []string `json:"commands"`
-		Short    int      `json:"short"`
-		Floor    float64  `json:"floor"`
-		Ratio    float64  `json:"ratio"`
-		Total    float64  `json:"total"`
-		Rounds   int      `json:"rounds"`
+		Patterns []string  `json:"patterns"`
+		Exempt   []bool    `json:"exempt"`
+		Ceilings []float64 `json:"ceilings"`
+		Commands []string  `json:"commands"`
+		Short    int       `json:"short"`
+		Floor    float64   `json:"floor"`
+		Ratio    float64   `json:"ratio"`
+		Total    float64   `json:"total"`
+		Rounds   int       `json:"rounds"`
 	}{
 		Patterns: patterns,
 		Exempt:   exempt,
+		Ceilings: ceilings,
 		Commands: commands,
 		Short:    piPatternCostShortLength,
 		Floor:    piPatternCostFloor,
@@ -493,11 +632,11 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, cases
 
 		violation := piPatternViolation{kind: v.Kind, caseName: cases[v.Case].name, short: v.Short, long: v.Long}
 
-		// A growth violation names its pattern by index; a total one names none (-1), and an unknown kind is passed on
-		// as it is, for the callers to refuse by its kind.
-		if v.Kind == piPatternGrowthKind {
+		// A growth or exception violation names its pattern by index; a total one names none (-1), and an unknown kind
+		// is passed on as it is, for the callers to refuse by its kind.
+		if v.Kind == piPatternGrowthKind || v.Kind == piPatternExceptionKind {
 			if v.Pattern < 0 || v.Pattern >= len(patterns) {
-				t.Fatalf("node answered a growth violation of pattern %d, which is none of the %d patterns it was given: %q", v.Pattern, len(patterns), out)
+				t.Fatalf("node answered a growth or exception violation of pattern %d, which is none of the %d patterns it was given: %q", v.Pattern, len(patterns), out)
 			}
 
 			violation.pattern = patterns[v.Pattern]
@@ -548,6 +687,10 @@ func piNodeWasAt(stderr string, patterns []string, cases []piCostCase) string {
 // and a growth violation when its best times are one; and, when the first pass's sum is over the total, the whole list
 // measured best-of-rounds and a total violation when that best is still over it. Before each measurement it writes
 // "case <c> pattern <p> <stage>" or "case <c> list" to stderr, which piNodeWasAt reads.
+//
+// STUB (issue #866): an exempt pattern over doc.ceilings[p] is not re-measured and answered as an exception violation
+// yet; it returns with the pairs under the floor. The coder adds that re-measurement, best-of-rounds at both lengths,
+// and the violation when the best 32 KiB time is still over the ceiling, beside the counts it already answers.
 const piQuadraticPatternsScript = `
 const { readFileSync } = await import("node:fs");
 
@@ -581,6 +724,8 @@ doc.commands.forEach((command, c) => {
 		measured++;
 		sum += first;
 		if (first <= doc.floor || doc.exempt[p]) {
+			// STUB (issue #866): doc.ceilings[p] is not read here yet, so an exempt pattern over its ceiling is not
+			// re-measured and no exception violation is answered for it.
 			return;
 		}
 
