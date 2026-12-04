@@ -80,8 +80,8 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   *Multi-node* and *Multi-node 3-AZ* forms (`cache.redis`), *Managed MongoDB*, *Managed MongoDB 3-AZ*,
   *Managed MongoDB Advanced* and *Managed MongoDB Advanced 3-AZ* (`database.mongodb`), *Load Balancer*
   and *Load Balancer 3-AZ* (`network.loadbalancer`) and *Managed Private Registry*
-  (`registry.container`). `storage.file`, `messaging.topic` and `serverless.container` stay unserved
-  (*Left out on purpose*). The same read re-checked the **whole existing snapshot**: every plan price of
+  (`registry.container`). `storage.file`, `messaging.topic` and `serverless.container` stayed unserved
+  (*Left out on purpose*; `storage.file` is served since 2026-12-04, *File Storage*). The same read re-checked the **whole existing snapshot**: every plan price of
   every existing offering (704 plan and region prices, the Linux hourly price for instances), every
   plan's vCPU and memory, every storage price and the Managed Kubernetes fixed fees, each as the page's
   hourly price × 730, and the regions page's ticks of every existing product. Nothing changed: no
@@ -150,9 +150,13 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   `per-node` price give the MySQL and PostgreSQL tiers 1, 2 and 3 nodes and the Analytics tiers
   OpenSearch 1 and 3, Kafka 3; fifteen offerings now store them as `nodeCount` (each section). The
   Enterprise/Advanced OpenSearch and Kafka plans (6 nodes) have no offering and stay out. The same
-  pages leave two questions open, noted where they belong: File Storage's minimum (*Left out on
-  purpose*, `storage.file`) and MongoDB Advanced's storage above 3 nodes (*Managed MongoDB Advanced*).
-  No plan, price, region or capability changed, and `retrievedOn` stays.
+  pages left two questions open, noted where they belong: File Storage's minimum (*Left out on
+  purpose*, `storage.file`; settled on 2026-12-04, below) and MongoDB Advanced's storage above 3 nodes
+  (*Managed MongoDB Advanced*). No plan, price, region or capability changed, and `retrievedOn` stays.
+- **File Storage added for issue #817 (item 3), 2026-12-04.** From the product page the maintainer
+  saved on 2026-12-04 and the regions page fetched live that day: one offering, *File Storage*
+  (`storage.file`, `snapshots`, seven regions derived from the product page's FAQ, 0.1416 EUR per GiB
+  a month, `minimumStorageGiB` 150; its section). No other offering changed, and `retrievedOn` stays.
 
 ## Prices
 
@@ -1102,6 +1106,57 @@ over 1.3 MiB of HTML), as data from a scratch directory outside the repository a
   amount), and the Anycast option's €1.09 a year is an option, not recorded. `network.dns` is never
   priced anyway (PRD #581, open question 5), so a resource of the category is not estimated, reason
   `not-priced`.
+
+### File Storage
+
+Category `storage.file` (issue #817, item 3). Page: the product page
+<https://www.ovhcloud.com/en-ie/public-cloud/file-storage/>, saved by the maintainer on 2026-12-04 and
+read that day (the saved copy stays out of the repository). The regions page
+<https://www.ovhcloud.com/en/public-cloud/regions-availability/>, fetched live on 2026-12-04 (HTTP 200),
+was read for the regions. The earlier checks of 2026-11-25 and 2026-12-01, which left the offering out,
+are kept under *Left out on purpose*.
+
+A managed NFS share: "Built on OpenStack Manila, compatible with Manila CSI, vRack, and NFSv3", and
+"Compatible with Managed Kubernetes Service (RWX, PVC) and Public Cloud instances (NFS)" (product page).
+The page sells it with a price ("Our File Storage plan", "Standard", "€0.1416 ex. VAT/GiB/month*"),
+"Hourly billing" and a "99.9% Service Level Agreement (SLA)", and carries no beta mark; its FAQ still
+says other consumption modes are "coming at GA". The maintainer decided on 2026-12-04 to record the
+offering on these facts.
+
+- `snapshots`: "Your data is protected with OMK encryption (OVHcloud Managed Keys, coming soon),
+  snapshots, and regular automated remote backups (coming soon)." (product page, 2026-12-04). Of the
+  three, only snapshots carry no "coming soon"; the snapshots page read on 2026-11-25 says "Snapshots
+  capture a point-in-time state of a File Storage NFS share"
+  (<https://docs.ovhcloud.com/en/guides/storage-and-backup/file-storage/file-storage-service/create-snapshot>).
+  **Needs:** nothing.
+- **No `encryption-at-rest`:** the product page lists "Encryption (coming soon)" and "OMK encryption
+  (OVHcloud Managed Keys, coming soon)" (2026-12-04). **The pages disagree**, as recorded on 2026-11-25
+  (*Left out on purpose*, `storage.file`): the getting started page documents a `standard-1az-luks`
+  share type and roadmap issue #1194 says "Feature released, available through API". The product page
+  of 2026-12-04 still marks encryption coming soon and names no encrypted price, so the capability is
+  not listed; a later refresh that finds encrypted shares sold adds it, or a *File Storage LUKS*
+  variant.
+- No `node-high-availability` and no `zone-high-availability`: the FAQ names "deployment across multiple
+  availability zones" among the features to come "soon" (product page, 2026-12-04), and no page states
+  a share keeps serving through the loss of a node or a zone.
+- Regions `GRA`, `LIM`, `MIL`, `PAR`, `RBX`, `SBG`, `WAW`, **derived** (maintainer's decision,
+  2026-12-04): the product page's FAQ says "The service is available in most Public Cloud regions (3-AZ
+  and 1-AZ except SYD and BHS1)", and the regions page of 2026-12-04 has no File Storage row. Of the
+  declared regions, `MIL` and `PAR` are the 3-AZ regions and `GRA`, `LIM`, `RBX`, `SBG` and `WAW` the
+  1-AZ ones; SYD and BHS1 are not declared regions, and no Local Zone is claimed. The prices page's
+  `share.standard` availability (re-checked 2026-12-01: DE1, EU-SOUTH-MIL, EU-WEST-PAR, GRA1 to GRA11,
+  RBX-A, SBG5, SBG7, WAW1) maps to the same seven.
+- **Storage price** (product page, 2026-12-04): "Standard", "€0.1416 ex. VAT/GiB/month*", with the
+  footnote "* The listed price of €0.1416 ex. VAT/GiB/month is a rounded estimate based on an average
+  monthly duration of 730 hours (or a 365-day year)". It agrees with the prices page's "File Storage
+  Standard", €0.000194 per GB and hour (re-checked 2026-12-01): × 730 = 0.14162, rounded half up to
+  `0.1416` per GiB a month, one price in every region.
+- **Minimum billed size** (decided question 10, issue #558, ADR 0055): 150 GiB. The product page sells
+  "From 150 GiB to 10 TiB", says "Volumes from 150 GiB to 10 TiB (volumes under 150 GiB coming soon)",
+  and its FAQ "Available capacities range from 150 GiB to 10 TiB per shared volume." (2026-12-04). So
+  150 GiB is the smallest share one can create today, and the estimate bills it as the minimum: stored as
+  `minimumStorageGiB` `150`, a share below 150 GiB is priced at 150 GiB (100 GiB: 150 × 0.1416 = 21.24,
+  not 14.16). The 10 TiB maximum is not modelled.
 
 ### Instances
 
@@ -2208,9 +2263,10 @@ Active Archive, and Cold Archive in Paris only). Pages: <https://www.ovhcloud.co
   (<https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-deploy-capabilities>, the
   `serverless.function` entry above): a long-running deployment with at least one replica, not a
   container scaled with requests.
-- **`storage.file`: no offering, because the general availability of File Storage Service is not
-  confirmed.** Checked on 2026-11-25 (PRD #552 milestone 5; "a fact not confirmed stays out of the
-  snapshot"). File Storage Service (OpenStack Manila) offers "managed NFS shares on private networks,
+- **`storage.file`: served since 2026-12-04 by *File Storage*; left out until then.** The checks below
+  are kept as the record of why the offering stayed out on 2026-11-25 and 2026-12-01; the offering's
+  facts are in its section. Checked on 2026-11-25 (PRD #552 milestone 5; "a fact not confirmed stays
+  out of the snapshot"). File Storage Service (OpenStack Manila) offers "managed NFS shares on private networks,
   supporting ReadWriteMany (RWX) access across multiple instances or Kubernetes pods"
   (<https://docs.ovhcloud.com/en/guides/storage-and-backup/file-storage/file-storage-service/getting-started>),
   which is the category. Pages checked: that page, the key concepts page
@@ -2264,6 +2320,11 @@ Active Archive, and Cold Archive in Paris only). Pages: <https://www.ovhcloud.co
     page, which was not saved, and reads as the smallest size on sale ("volumes under 150 GiB coming
     soon"), not as a stated billing minimum. So general availability is still not confirmed, no saved
     page states the minimum, and the offering stays out, with no `minimumStorageGiB` recorded.
+  - **Added on 2026-12-04 for issue #817 (item 3).** The maintainer saved the product page on
+    2026-12-04; it states the price, the hourly billing, the SLA and the 150 GiB smallest size, and the
+    maintainer decided to record the offering on it, with regions derived from its FAQ because the
+    regions page still has no File Storage row (*File Storage*). The encryption disagreement above
+    still stands: `encryption-at-rest` is not listed.
 - **Load Balancer (1-AZ) `node-high-availability` and `zone-high-availability`:** the product page says
   the Load Balancer "is built on a distributed architecture, and is backed by a 99.99% SLA. It uses its
   health check feature to distribute load across available instances." The health check is about the
@@ -2396,12 +2457,12 @@ Active Archive, and Cold Archive in Paris only). Pages: <https://www.ovhcloud.co
   (vRack); Managed Kubernetes custom gateways and disabled public exposure; instance remote snapshots in
   another region.
 - **Products not in the snapshot:** Swift Object Storage and Cloud Archive (older Swift-API storage; S3
-  Object Storage already serves the category); File Storage Service (general availability not
-  confirmed, the `storage.file` entry above); ClickHouse, Lakehouse, Managed Dashboards, Kafka Connect
+  Object Storage already serves the category); ClickHouse, Lakehouse, Managed Dashboards, Kafka Connect
   and Kafka MirrorMaker (no matching taxonomy category); Gateway and the other network services but the
   Load Balancer (no matching category); Local Zones (PRD #11). MongoDB, Valkey, Load Balancer and Managed
   Private Registry are offerings since PRD #552 milestone 5, OpenSearch and Kafka since PRD #571
-  milestone 5, and the Web Cloud DNS zone since PRD #581 milestone 5.
+  milestone 5, the Web Cloud DNS zone since PRD #581 milestone 5, and File Storage since issue #817
+  (2026-12-04; until then left out, the `storage.file` entry above).
 - **Global Load Balancer: DNS geolocation, weighted and failover answers, in alpha** (PRD #581
   milestone 5). The one OVHcloud product that routes DNS answers (the taxonomy's `dns-routing`) is "in
   alpha, for testing only: do not use it for production workloads" on 2026-12-02 (*DNS zone*, No
@@ -2528,7 +2589,8 @@ Prices and plans left out, and minimum sizes (PRD #552 milestone 5, read 2026-11
   the estimate prices a resource at its `count` clamped to them (each offering's section), so a 1-node
   cache on *Databases for Valkey Multi-node* or a 1-instance DocumentDB cluster on *Managed MongoDB* is
   priced at what OVHcloud bills. No new offering has a minimum billed storage size beyond its plans'
-  included storage; File Storage Service's 150 GiB minimum is in its entry above.
+  included storage; File Storage's 150 GiB minimum is recorded as its `minimumStorageGiB` since
+  2026-12-04 (*File Storage*).
 
 Prices and plans left out, and minimum sizes (PRD #571 milestone 5, read 2026-11-27):
 
