@@ -1773,16 +1773,18 @@ forms of G3 below; see the amendment after this one.
   own network use; it is no egress control, which stays the VM's (ADR 0003).
 - **Claude Code reads a tab as a space** (issue #830, item 1; the AI reviewer's point on PR #827). Issue #815's
   G3 removed the thirteen tab rules of `.claude/settings.json`; that holds only if Claude Code's Bash matcher
-  treats a tab between words as a space. It does, read from the pinned CLI 2.1.334 (`.github/claude-code.yaml`):
-  its function `bcn` is `e.replace(/[ \t]{2,}|\t/g," ")`, every tab and every run of two or more blanks to one
-  space; `Nee`'s fourth argument turns that normalisation on; the Bash tool's matcher `Ywe` calls
-  `Nee(e,n,!1,!0)`; and the permission-rule filter applies it to the rule and to the command alike. That
-  filter maps every candidate command to `{cmdToMatch:Ye,normalizedCommand:bcn(Ye)}`; its wildcard branch
-  (`case"wildcard":`) first checks the normalised command against `bcn(tt.pattern)`'s literal start and then
-  calls `Ywe(tt.pattern,st)`, and its prefix branch (`case"prefix":{let Ft=ct??=bcn(tt.prefix)`, at byte
-  338378361 of the 2.1.334 binary) compares that normalised prefix with the normalised command (`yt===Ft`,
-  `yt.startsWith(Ft+" ")`). The raw comparison `case"prefix":return n===e.prefix||n.startsWith(e.prefix+" ")`
-  belongs to `fHt`, the sandbox-exclusion matcher, not to the permission rules. All thirteen removed rules are
+  treats a tab between words as a space. It does, read from the pinned CLI 2.1.336 (`.github/claude-code.yaml`;
+  first read from 2.1.334, with the same result under other minified names):
+  its function `s_n` is `e.replace(/[ \t]{2,}|\t/g," ")`, every tab and every run of two or more blanks to one
+  space; `jne`'s fourth argument turns that normalisation on (`c=a?s_n(l):l,p=a?s_n(o):o`); the Bash tool's
+  matcher `Cme` calls `jne(e,o,!1,!0)`; and the permission-rule filter applies it to the rule and to the
+  command alike. That filter maps every candidate command to `{cmdToMatch:Je,normalizedCommand:s_n(Je)}`; its
+  wildcard branch (`case"wildcard":`) first checks the normalised command against `pdl(s_n(Ze.pattern))`'s
+  literal start and then calls `Cme(Ze.pattern,ct)`, and its prefix branch
+  (`case"prefix":{let Ut=dt??=s_n(Ze.prefix)`, at byte 358655300 of the 2.1.336 binary) compares that
+  normalised prefix with the normalised command (`St===Ut`, `St.startsWith(Ut+" ")`). The raw comparison
+  `case"prefix":return o===e.prefix||o.startsWith(e.prefix+" ")` belongs to `kht`, the sandbox-exclusion
+  matcher (`fHt` in 2.1.334), not to the permission rules. All thirteen removed rules are
   wildcard rules, so the prefix branch only matters for a rule added later. ADR 0051's round-3b amendment
   found the same in 2.1.333. Claude Code's documentation (https://code.claude.com/docs/en/permissions) and
   its changelog say nothing about tabs, so this rests on reading the pinned CLI and is re-checked at each pin
