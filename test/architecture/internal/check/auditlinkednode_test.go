@@ -1931,6 +1931,8 @@ func auditStepRunnerCacheLink(t *testing.T, tree *auditRunnerTree, dir string) s
 func auditRequireOwnerModeLines(t *testing.T, out string, nodes []string) {
 	t.Helper()
 
+	auditStepRequireOwnerUID(t)
+
 	lines := strings.Split(out, "\n")
 
 	for _, node := range nodes {
@@ -1960,20 +1962,6 @@ func auditRequireOwnerModeLines(t *testing.T, out string, nodes []string) {
 			t.Errorf("the record step's output %q holds no line naming %q with its owner %s and its mode %q or %q: the step prints one line per resolved node path with the path, its owner and its mode, so the next change of the image's layout is read from one run (issue #869)", out, node, owner, modes[0], modes[1])
 		}
 	}
-}
-
-// auditStepOwnerUID returns the uid of the file at node, the owner the record step prints for it: a
-// platform whose stat holds no uid fails the case rather than reporting an owner the step never printed
-// (issue #869).
-func auditStepOwnerUID(t *testing.T, node string, info os.FileInfo) uint32 {
-	t.Helper()
-
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Fatalf("os.Stat(%q).Sys() = %T, want the stat a Unix reports, whose owner uid the record step prints (issue #869)", node, info.Sys())
-	}
-
-	return stat.Uid
 }
 
 // auditStepMode sets path's mode, as an image or a session that loosened a directory would have it
