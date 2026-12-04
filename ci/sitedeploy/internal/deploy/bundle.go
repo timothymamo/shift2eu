@@ -21,9 +21,9 @@ const (
 // bundle it consumes"): the manifest parses and names version, every listed
 // file is present, a regular file, of its digest and, for an asset, named
 // after it, the manifest lists exactly the five pages, one asset of each
-// kind, LICENSE, NOTICE and the three inventory scripts (checkComplete), and the bundle holds no file the
-// manifest does not list. The files it returns are every listed file and
-// manifest.json, by name.
+// kind, LICENSE, NOTICE and the three inventory scripts (checkComplete), and
+// the bundle holds no file the manifest does not list. The files it returns
+// are every listed file and manifest.json, by name.
 func readBundle(bundle fs.FS, version string) (Manifest, map[string][]byte, error) {
 	data, err := readBounded(bundle, ManifestName, maxManifestBytes)
 	if err != nil {
@@ -105,9 +105,9 @@ var bundleKinds = slices.Concat([]string{
 
 // checkComplete holds the manifest of the bundle to deploy to exactly the
 // five pages, one asset of each kind (style, page script, wasm_exec, module),
-// LICENSE, NOTICE and the three inventory scripts, so a subset of a bundle, or one with two of a kind, is
-// never deployed. The release manifests the guard and the listing read are
-// not held to it.
+// LICENSE, NOTICE and the three inventory scripts, so a subset of a bundle,
+// or one with two of a kind, is never deployed. The release manifests the
+// guard and the listing read are not held to it.
 func checkComplete(m Manifest) error {
 	counts := make(map[string]int, len(bundleKinds))
 
