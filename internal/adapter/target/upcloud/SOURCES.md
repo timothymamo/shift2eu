@@ -23,11 +23,12 @@ records where each fact comes from, so the snapshot can be checked and refreshed
   cited for *Managed OpenSearch* and *Managed OpenSearch Multi-node* were fetched the same way on
   2026-11-28 (curl 8.18.0), all answering HTTP 200. The DNS page cited for the missing `network.dns`
   offering (*Left out on purpose*) was fetched the same way, as an unauthenticated HTTP GET, on
-  2026-11-25 for PRD #581, and its content was read; the response's HTTP status was not recorded. The
+  2026-11-25 for PRD #581, and its content was read; that response's HTTP status was not recorded. The
   December 2026 catalog check (2026-12-01) did not re-read it: the maintainer saved only the pricing
   page, which lists no DNS product or price, consistent with the DNS page's "We do not currently offer
-  a user-configurable authoritative DNS service". The status is to be recorded at the next fetch of the
-  page (issue #817, item 6). No UpCloud API was called, and no UpCloud account was used.
+  a user-configurable authoritative DNS service". For issue #817 (item 6) the page was fetched again,
+  the same way (curl 8.18.0), and answered HTTP 200 to an automated client on 2026-12-04; only the
+  status was read. No UpCloud API was called, and no UpCloud account was used.
 - **`sourceURL`** is UpCloud's pricing page, <https://upcloud.com/pricing/>, in its EUR edition (the page's
   currency switch reads "Currently showing prices in Euros"). Every plan and storage price comes from it
   (*Prices*). `upcloud.com` answers automated clients with HTTP 403 outside `/docs/`, so the prices were
@@ -84,10 +85,10 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   not read again.
 - **Node counts recorded for issue #817 (ADR 0055).** From the same saved pricing page of 2026-12-01,
   nothing fetched: the MySQL and PostgreSQL tiers (1 node; 2 or 3) and the OpenSearch tiers (1 node; 3
-  to 15) now store `nodeCount` (*Prices*, each section). The same page leaves three questions open,
-  noted where they belong: the per-plan database storage minimum (*Managed MySQL*), the 50 GiB steps
-  (*Prices*) and the DNS page's HTTP status (above). No plan, price, zone or capability changed, and
-  `retrievedOn` stays.
+  to 15) now store `nodeCount` (*Prices*, each section). The same page leaves two questions open,
+  noted where they belong: the per-plan database storage minimum (*Managed MySQL*) and the 50 GiB
+  steps (*Prices*). The DNS page's HTTP status, a third, is recorded above (HTTP 200, 2026-12-04). No
+  plan, price, zone or capability changed, and `retrievedOn` stays.
 
 - **VAT.** The pricing page says under every Cloud Server table and under the Kubernetes data plane that
   "Prices exclude any applicable local taxes".
