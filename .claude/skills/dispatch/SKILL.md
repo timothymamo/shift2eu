@@ -205,7 +205,15 @@ call of the installed notifier at each of these, the text in the shape shown:
 | The maintainer answered the decision on PR or issue <n> | `/usr/local/lib/shift2eu/notify/notify.sh resolve decision <n> pr` or `... resolve decision <n> issue` |
 
 - A **blocker** is one of: a CI job that failed again after its one re-run; a unit stuck on something only
-  the maintainer can fix; the audit's publish failing twice; a full disk. A decision is not a blocker.
+  the maintainer can fix; the audit's publish failing twice; a full disk; a free slot that cannot be used
+  because waiting PRs block every queued item (issue #850). A decision is not a blocker.
+- **An idle slot** is that fifth blocker: a slot is free (fewer than `<unit limit>` units running) and every
+  approved queue item waits on a waiting PR: it needs that PR merged, touches the same files, or
+  `<review limit>` is reached. The text names the free slots and the PR numbers, never a branch or unit
+  name, e.g. `1 free slot idle: next items wait for PR #838 to merge`. Queue it once per situation, and
+  again only when the number of free slots or the blocking PRs change. It does not apply to an empty queue,
+  held or parked items, or items waiting for a decision (those are decisions). Check for it at every unit
+  close, merge, queue change and stall check.
 - Queuing the same PR or the same decision again replaces its entry, so queue again when its overview
   changes, and resolve it as soon as it is merged or answered: an entry left open is sent at every slot.
 - Nothing else goes to Telegram: unit restarts, other CI moments, the audit's and releases' outcomes and

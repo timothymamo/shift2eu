@@ -2246,6 +2246,38 @@ gate check only with `gh auth login`'s token, whose answer runbook step 5 checks
 A gap always fails the check: the mode that reported gaps without failing a release before the switch-over
 is gone (PRD #161 milestone 3), and its old flag is refused like any other argument (exit 2).
 
+### The Actions event policy
+
+Issue #849. GitHub blocks `pull_request_target` on public repositories by default unless the repository's
+Actions event policy allows it (enforced from 2026-12-02; GitHub's docs, "Securely using
+pull_request_target"). The maintainer set the policy on 2026-12-03 in **Settings > Actions > Policies**:
+
+| Setting | As set |
+|---|---|
+| Restrict events | on, with every event left allowed (the list can only be narrowed), `pull_request_target` included |
+| Restrict actors | off |
+| Require lockfile | off |
+
+**Why.** Three workflows run under `pull_request_target`: `ai-review.yml` ([The AI reviewer](#the-ai-reviewer)),
+`coauthor-trailers.yml` (the co-author trailers check, which reports the required check **Co-author
+trailers (base)**) and `audit-paths.yml` (runbook step 5, which reports the required check **Audit report
+paths**). Without the policy every run of the three ends in `startup_failure` with "GitHub restricts
+`pull_request_target` on public repositories by default": the two required checks never report and no pull
+request can merge. That happened from 2026-12-03 04:03Z until the maintainer set the policy.
+
+**Recovering a pull request after a startup failure.** A startup failure cannot be re-run: no job ever
+started. Once the policy allows the event, give each pull request a new event: tick Renovate's rebase/retry
+box on a Renovate pull request, or close and reopen any other one.
+
+**New triggers.** A workflow that adds a trigger needs that event allowed in the policy. Today every event
+is allowed; if the policy is ever narrowed, keep at least the events the workflows use today: `push`,
+`pull_request`, `pull_request_target`, `schedule` and `workflow_dispatch`.
+
+**Open point: path scoping.** The repository page offers no "allow" form and no way, found so far, to scope
+`pull_request_target` to workflow files. If GitHub later offers scoping to workflow paths at the repository
+level, scope `pull_request_target` to `.github/workflows/ai-review.yml`, `.github/workflows/audit-paths.yml`
+and `.github/workflows/coauthor-trailers.yml`.
+
 ### The switch-over runbook
 
 Agreed with the maintainer in PRD #161. Each step ends with a check; stop at any step and the ones
