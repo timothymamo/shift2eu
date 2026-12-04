@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -101,7 +102,13 @@ var gcpFirstCollectCalls = []string{"asset search-all-resources", "compute insta
 // directory. It logs each call's argv, keys it by its command path and the
 // selecting flags, answers from the response table, and exits non-zero on a call
 // the table holds no response for; the environment's hooks let a row fail, hold,
-// warn, override or plant a symlink at one call without a second fake.
+// warn, override or plant a symlink at one call without a second fake. A failing
+// call answers with the generic line above, or, with
+// SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE, with the exact bytes of that file on
+// stderr and the status SHIFT2EU_FAKE_GCLOUD_FAIL_STATUS names (1 by default,
+// gcloud's own on these errors): the rows that pin how the script reads gcloud's
+// answer need the whole error block gcloud prints, not a line the fake invented
+// (issue #871).
 const fakeGCloudScript = `#!/usr/bin/env bash
 set -u
 
@@ -155,6 +162,10 @@ if [ -n "$group" ]; then
 fi
 
 if [ -n "${SHIFT2EU_FAKE_GCLOUD_FAIL-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_FAIL"}" != "$key" ]; then
+  if [ -n "${SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE-}" ]; then
+    cat "$SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE" >&2
+    exit "${SHIFT2EU_FAKE_GCLOUD_FAIL_STATUS:-1}"
+  fi
   printf 'ERROR: (gcloud) the fake call %s failed\n' "$key" >&2
   exit 254
 fi
@@ -599,6 +610,176 @@ func TestInventoryScriptGCP(t *testing.T) {
 
 				if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
 					t.Errorf("the run built no inventory after a failed collect step (%v), want it built and the exit status to say a step failed", err)
+				}
+			})
+		}
+	})
+
+	t.Run("a step whose API is not enabled is reported as none collected, not failed", func(t *testing.T) {
+		// A project where an API was never enabled cannot hold that API's
+		// resources, so the step that lists them collected none: the run reports it
+		// in one line, keeps it out of the failed list, builds the inventory without
+		// that type and exits 0 (issue #871). gcloud answers this in two shapes and
+		// both are rows here, sanitised from the maintainer's own run (project
+		// 123456789012): the structured ErrorInfo with reason SERVICE_DISABLED, and
+		// the unstructured ResponseError, which carries no reason at all. A
+		// permission denied answer, in either shape, still fails the step as every
+		// other failure does.
+		//
+		// The note is one line, `<step>: the <service> API is not enabled in
+		// <project>: none collected`, on stderr, where say writes the run's progress.
+		//
+		// gcpRawAPIErrorFragments are what must never reach the run's output: the
+		// note names the service, and nothing else of what gcloud printed.
+		gcpRawAPIErrorFragments := []string{
+			"has not been used in project",
+			"activationUrl",
+			"SERVICE_DISABLED",
+			"HTTPError 403",
+			"console.developers.google.com",
+		}
+
+		tests := []struct {
+			name string
+			// step is the step's name as run_step prints it: the file the guide's
+			// command writes.
+			step string
+			// fail is the fake's key for the call whose API is not enabled, or whose
+			// permission is missing.
+			fail string
+			// answer is the fixture under testdata/inventory-scripts/gcp/failures the
+			// fake prints on stderr: the error block gcloud prints, whole.
+			answer string
+			// wantExit are the statuses the run may end with.
+			wantExit []int
+			// wantNote is the service the one-line note must name, and the run must
+			// print exactly one such line. "" holds the run to printing none, unless
+			// anyNote lets it report the step its own way or fail it.
+			wantNote string
+			anyNote  bool
+			// noCategory are the categories only the step's own answer produces: the
+			// inventory the run writes holds none of them.
+			noCategory []string
+			// resource, with capabilities, is a resource the asset listing still names
+			// and the capabilities only the step's own answer gives it.
+			resource     string
+			capabilities []string
+			// haveCategory are the categories the inventory must still hold: what the
+			// run collected before and after the step.
+			haveCategory []string
+			// noEcho are the strings the run's output must never hold.
+			noEcho []string
+		}{
+			{
+				name:     "Cloud SQL's API never enabled in the project",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled.txt",
+				wantExit: []int{0},
+				wantNote: "sqladmin.googleapis.com",
+				// The engine decides the category and only the instances list names it,
+				// so the assets the listing still names are kept, unclassified.
+				noCategory:   []string{"database.postgresql", "database.mysql"},
+				haveCategory: []string{"kubernetes.managed", "storage.object", "compute.vm"},
+			},
+			{
+				name:     "Kubernetes Engine's API never enabled in the project",
+				step:     "container-clusters.json",
+				fail:     "container clusters list",
+				answer:   "container-api-disabled.txt",
+				wantExit: []int{0},
+				wantNote: "container.googleapis.com",
+				// Cloud Asset Inventory is an API of its own and its fixture still names
+				// the cluster, so the resource stays: what the cluster list alone gives
+				// it, its node pools' capabilities, is what the step collected none of.
+				resource:     "shop-gke",
+				capabilities: []string{"autoscaling", "node-high-availability"},
+				haveCategory: []string{"kubernetes.managed", "database.postgresql", "storage.object"},
+			},
+			{
+				name:     "Cloud SQL's API answering a permission denied",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-permission-denied.txt",
+				wantExit: []int{1},
+			},
+			{
+				name:     "Kubernetes Engine's API answering a missing permission",
+				step:     "container-clusters.json",
+				fail:     "container clusters list",
+				answer:   "container-permission-denied.txt",
+				wantExit: []int{1},
+			},
+			{
+				// The answer's service value is text from the network, so the note may
+				// never echo it: a run that cannot tell it from a plain service name
+				// fails the step, as it did before, and prints no part of the value
+				// either way (issue #871).
+				name:     "a not enabled answer whose service is no service name",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-hostile-service.txt",
+				wantExit: []int{0, 1},
+				anyNote:  true,
+				noEcho:   []string{"evil", "$(", "\x1b"},
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{env: gcpFailureEnv(t, tc.fail, tc.answer)})
+
+				if !slices.Contains(tc.wantExit, run.exit) {
+					t.Errorf("the script exited %d, want %v\nstdout = %q\nstderr = %q", run.exit, tc.wantExit, run.stdout, run.stderr)
+				}
+
+				assertCallsAllowed(t, run.gcloudCalls)
+
+				notes := gcpNoteLines(run.stderr)
+
+				switch {
+				case tc.wantNote != "":
+					want := fmt.Sprintf("%s: the %s API is not enabled in %s: none collected", tc.step, tc.wantNote, gcpProject)
+					if len(notes) != 1 || !strings.HasSuffix(notes[0], want) {
+						t.Errorf("stderr holds %d lines saying a step collected nothing (%q), want exactly one line ending %q: a step whose API is not enabled is reported, not failed (issue #871)\nstderr = %q",
+							len(notes), notes, want, run.stderr)
+					}
+
+					for _, fragment := range gcpRawAPIErrorFragments {
+						if strings.Contains(run.stdout+run.stderr, fragment) {
+							t.Errorf("the run's output holds %q, a piece of the gcloud error text, want the note and nothing else of gcloud's answer\nstdout = %q\nstderr = %q",
+								fragment, run.stdout, run.stderr)
+						}
+					}
+
+					wantStepNotInSummary(t, run.stderr, tc.step)
+				case tc.anyNote:
+					if len(notes) > 1 {
+						t.Errorf("stderr holds %d lines saying a step collected nothing (%q), want at most one\nstderr = %q",
+							len(notes), notes, run.stderr)
+					}
+				default:
+					if len(notes) != 0 {
+						t.Errorf("stderr holds %q, want no note: a permission denied answer fails the step, it is no API the project never enabled\nstderr = %q",
+							notes, run.stderr)
+					}
+
+					wantStepInFailedSummary(t, run.stderr, tc.step)
+				}
+
+				for _, unwanted := range tc.noEcho {
+					if strings.Contains(run.stdout+run.stderr, unwanted) {
+						t.Errorf("the run's output holds %q, want no part of the answer's service value echoed: it is text from the network, and the note names a service only when the answer's value is one\nstdout = %q\nstderr = %q",
+							unwanted, run.stdout, run.stderr)
+					}
+				}
+
+				if len(tc.noCategory) > 0 || tc.resource != "" {
+					doc := decodeInventory(t, readGCPInventory(t, run))
+
+					wantNoCategory(t, doc, tc.step, tc.noCategory)
+					wantResourceWithoutCapabilities(t, doc, tc.resource, tc.capabilities)
+					wantCategoryPresent(t, doc, tc.haveCategory)
 				}
 			})
 		}
@@ -1659,6 +1840,153 @@ func wantNoCollectCall(t *testing.T, run gcpRun) {
 		if hasCall(run.gcloudCalls, path) {
 			t.Errorf("the run made `gcloud %s`, want it stopped before any collect call\ncalls = %v", path, callStrings(run.gcloudCalls))
 		}
+	}
+}
+
+// gcpFailureEnv returns the environment of a row that fails one call, key fail,
+// with the answer gcloud prints for it: the fixture under
+// testdata/inventory-scripts/gcp/failures holds that answer whole, so the script
+// reads the error block gcloud prints and not a line the fake invented, and the
+// fake exits with gcloud's own status on these errors, 1 (issue #871).
+func gcpFailureEnv(t *testing.T, fail, answer string) map[string]string {
+	t.Helper()
+
+	path, err := filepath.Abs(filepath.Join(inventoryScriptsGCPDir, "failures", answer))
+	if err != nil {
+		t.Fatalf("resolve the answer fixture %s: %v", answer, err)
+	}
+
+	return map[string]string{
+		"SHIFT2EU_FAKE_GCLOUD_FAIL":             fail,
+		"SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE": path,
+		"SHIFT2EU_FAKE_GCLOUD_FAIL_STATUS":      "1",
+	}
+}
+
+// gcpNoteLines returns the lines of a run's stderr that say a step collected
+// nothing: the one line a step whose API is not enabled is reported with.
+func gcpNoteLines(stderr string) []string {
+	var lines []string
+
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.Contains(line, "none collected") {
+			lines = append(lines, line)
+		}
+	}
+
+	return lines
+}
+
+// wantNoCategory holds an inventory to holding no resource of these categories:
+// they are what the step whose API is not enabled would have collected.
+func wantNoCategory(t *testing.T, doc inventoryDoc, step string, categories []string) {
+	t.Helper()
+
+	for _, resource := range doc.Resources {
+		if slices.Contains(categories, resource.Category) {
+			t.Errorf("the inventory holds the resource %q with the category %q, want none of %v: %s collected nothing, so the inventory holds no resource of that type\nresource = %+v",
+				resource.ID, resource.Category, categories, step, resource)
+		}
+	}
+}
+
+// wantResourceWithoutCapabilities holds the resource id to holding none of these
+// capabilities: only the step whose API is not enabled gives it those.
+func wantResourceWithoutCapabilities(t *testing.T, doc inventoryDoc, id string, capabilities []string) {
+	t.Helper()
+
+	if id == "" {
+		return
+	}
+
+	for _, resource := range doc.Resources {
+		if resource.ID != id {
+			continue
+		}
+
+		for _, capability := range capabilities {
+			if slices.Contains(resource.Capabilities, capability) {
+				t.Errorf("the resource %q holds the capability %q, want none of %v: only the step that collected nothing gives it those\nresource = %+v",
+					id, capability, capabilities, resource)
+			}
+		}
+
+		return
+	}
+
+	t.Errorf("the inventory holds no resource %q, want it kept: the asset listing names it, and that listing is another API's answer\nresources = %v",
+		id, inventoryCategories(doc))
+}
+
+// wantCategoryPresent holds an inventory to holding these categories: what the
+// run collected outside the step that collected nothing is still there.
+func wantCategoryPresent(t *testing.T, doc inventoryDoc, categories []string) {
+	t.Helper()
+
+	categories = slices.Clone(categories)
+	sort.Strings(categories)
+
+	got := make(map[string]bool, len(doc.Resources))
+	for _, resource := range doc.Resources {
+		got[resource.Category] = true
+	}
+
+	for _, category := range categories {
+		if !got[category] {
+			t.Errorf("the inventory holds no resource of the category %q, want one: only the step that collected nothing is missing from it\ncategories = %v",
+				category, inventoryCategories(doc))
+		}
+	}
+}
+
+// inventoryCategories returns the inventory's categories, once each and sorted,
+// for the messages that show what the run wrote instead.
+func inventoryCategories(doc inventoryDoc) []string {
+	var categories []string
+
+	for _, resource := range doc.Resources {
+		if !slices.Contains(categories, resource.Category) {
+			categories = append(categories, resource.Category)
+		}
+	}
+
+	sort.Strings(categories)
+
+	return categories
+}
+
+// wantStepNotInSummary holds the end-of-run summary to naming no step: one that
+// collected nothing is neither failed nor warned.
+func wantStepNotInSummary(t *testing.T, stderr, step string) {
+	t.Helper()
+
+	summary := summaryAfterBuilding(t, stderr)
+
+	if strings.Contains(summary, step) {
+		t.Errorf("the end-of-run summary names %s, want it in neither the failed nor the warned list: the step is reported, not failed (issue #871)\nsummary = %q",
+			step, summary)
+	}
+}
+
+// wantStepInFailedSummary holds the end-of-run failed list to naming step: every
+// other failure still fails the step.
+func wantStepInFailedSummary(t *testing.T, stderr, step string) {
+	t.Helper()
+
+	summary := summaryAfterBuilding(t, stderr)
+
+	const failed = "these steps failed"
+
+	at := strings.Index(summary, failed)
+	if at < 0 {
+		t.Errorf("the end-of-run summary holds no %q line, want the step %s named in its failed list\nsummary = %q", failed, step, summary)
+
+		return
+	}
+
+	if !strings.Contains(summary[at:], step) {
+		t.Errorf("the end-of-run failed list does not name %s, want an answer that is no disabled API to fail the step as every other failure does\nsummary = %q",
+			step, summary)
 	}
 }
 
