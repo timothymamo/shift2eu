@@ -624,10 +624,20 @@ func TestInventoryScriptGCP(t *testing.T) {
 		// 123456789012): the structured ErrorInfo with reason SERVICE_DISABLED, and
 		// the unstructured ResponseError, which carries no reason at all. A
 		// permission denied answer, in either shape, still fails the step as every
-		// other failure does.
+		// other failure does, and so does an answer whose `service:` metadata and
+		// activation URL name different APIs, or whose service is no service name at
+		// all.
 		//
 		// The note is one line, `<step>: the <service> API is not enabled in
-		// <project>: none collected`, on stderr, where say writes the run's progress.
+		// <project>: none collected`, on stderr, where say writes the run's progress,
+		// and a run makes one per step that asked the API: a fresh project with no
+		// Compute Engine API enabled reports every compute step that way, in the
+		// step's own order, and the inventory keeps only what the Cloud Asset listing,
+		// an API of its own, still gives.
+		//
+		// The Cloud Asset listing is the one call no wrapper covers: a project that
+		// never enabled that API cannot be inventoried at all, so its step fails as
+		// every other failed call does.
 		//
 		// gcpRawAPIErrorFragments are what must never reach the run's output: the
 		// note names the service, and nothing else of what gcloud printed.
@@ -642,33 +652,38 @@ func TestInventoryScriptGCP(t *testing.T) {
 		tests := []struct {
 			name string
 			// step is the step's name as run_step prints it: the file the guide's
-			// command writes.
+			// command writes, or the comment a step carries for its heading.
 			step string
 			// fail is the fake's key for the call whose API is not enabled, or whose
-			// permission is missing.
+			// permission is missing: a prefix of a key selects every call it starts.
 			fail string
 			// answer is the fixture under testdata/inventory-scripts/gcp/failures the
 			// fake prints on stderr: the error block gcloud prints, whole.
 			answer string
 			// wantExit are the statuses the run may end with.
 			wantExit []int
-			// wantNote is the service the one-line note must name, and the run must
-			// print exactly one such line. "" holds the run to printing none, unless
-			// anyNote lets it report the step its own way or fail it.
+			// wantNote is the service the notes name. "" holds the run to printing
+			// no note at all, unless wantNoteSteps names the steps it reports.
 			wantNote string
-			anyNote  bool
-			// noCategory are the categories only the step's own answer produces: the
+			// wantNoteSteps, with wantNote, are the steps the run reports, in the order
+			// they run: one note line each, and no other. Empty reports the row's step
+			// alone, as one line.
+			wantNoteSteps []string
+			// noCategory are the categories only the steps' own answers produce: the
 			// inventory the run writes holds none of them.
 			noCategory []string
-			// resource, with capabilities, is a resource the asset listing still names
-			// and the capabilities only the step's own answer gives it.
-			resource     string
-			capabilities []string
+			// withoutCapabilities are the resources the asset listing still names,
+			// each keeping none of the capabilities only the steps give it.
+			withoutCapabilities []capabilityGap
+			// withoutSize are the resources the run keeps without a size: only the
+			// steps whose API is not enabled give them one.
+			withoutSize []string
 			// haveCategory are the categories the inventory must still hold: what the
-			// run collected before and after the step.
+			// run collected before and after the steps.
 			haveCategory []string
-			// noEcho are the strings the run's output must never hold.
-			noEcho []string
+			// noFile is a file name the run must create nowhere in its working
+			// directory: an answer's text is data, never a command.
+			noFile string
 		}{
 			{
 				name:     "Cloud SQL's API never enabled in the project",
@@ -692,9 +707,8 @@ func TestInventoryScriptGCP(t *testing.T) {
 				// Cloud Asset Inventory is an API of its own and its fixture still names
 				// the cluster, so the resource stays: what the cluster list alone gives
 				// it, its node pools' capabilities, is what the step collected none of.
-				resource:     "shop-gke",
-				capabilities: []string{"autoscaling", "node-high-availability"},
-				haveCategory: []string{"kubernetes.managed", "database.postgresql", "storage.object"},
+				withoutCapabilities: []capabilityGap{{id: "shop-gke", capabilities: []string{"autoscaling", "node-high-availability"}}},
+				haveCategory:        []string{"kubernetes.managed", "database.postgresql", "storage.object"},
 			},
 			{
 				name:     "Cloud SQL's API answering a permission denied",
@@ -713,15 +727,75 @@ func TestInventoryScriptGCP(t *testing.T) {
 			{
 				// The answer's service value is text from the network, so the note may
 				// never echo it: a run that cannot tell it from a plain service name
-				// fails the step, as it did before, and prints no part of the value
-				// either way (issue #871).
+				// fails the step, as any other failure does, and the value is text the run
+				// prints and never runs (issue #871).
 				name:     "a not enabled answer whose service is no service name",
 				step:     "sql-instances.json",
 				fail:     "sql instances list",
 				answer:   "sql-api-disabled-hostile-service.txt",
-				wantExit: []int{0, 1},
-				anyNote:  true,
-				noEcho:   []string{"evil", "$(", "\x1b"},
+				wantExit: []int{1},
+				noFile:   "x",
+			},
+			{
+				// The Cloud Asset listing is the run's one unwrapped call, and the
+				// inventory it builds is the run's base: a project that never enabled
+				// that API cannot be inventoried at all, so its step fails as every other
+				// failed call does and no step is reported as one that collected none.
+				name:     "the Cloud Asset API never enabled in the project",
+				step:     "Keep only the one label gcp.jq reads, not the values of any other label.",
+				fail:     "asset search-all-resources",
+				answer:   "asset-api-disabled.txt",
+				wantExit: []int{1},
+			},
+			{
+				// The answer names one service in its metadata and another in the URL it
+				// tells the visitor to enable: the run cannot say which API is off, so it
+				// fails the step as any other failure does.
+				name:     "a not enabled answer whose service and activation URL disagree",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-service-mismatch.txt",
+				wantExit: []int{1},
+			},
+			{
+				// A fresh project whose Compute Engine API was never enabled: every
+				// compute step reports that it collected none, in the guide's order, and
+				// the run ends 0. What the Cloud Asset listing still names stays, without
+				// what the compute lists give it: the instances' machine type and IPv6,
+				// the managed instance group's autoscaler, the disks' size and snapshot,
+				// and the load balancers, which those lists alone build.
+				name:     "a fresh project whose Compute Engine API was never enabled",
+				step:     "compute-instances.json",
+				fail:     "compute ",
+				answer:   "compute-api-disabled.txt",
+				wantExit: []int{0},
+				wantNote: "compute.googleapis.com",
+				// Every step that asks the Compute Engine API, in the order it runs:
+				// the machine-types list is not among them, as the empty instance list
+				// leaves no type to ask for.
+				wantNoteSteps: []string{
+					"compute-instances.json",
+					"compute-disks.json",
+					"compute-instance-groups.json",
+					"compute-snapshots.json",
+					"Load balancers: global and every region's, each list by default.",
+					"compute-backend-services.json",
+					"compute-forwarding-rules.json",
+					"compute-target-pools.json",
+					"compute-target-https-proxies.json",
+					"compute-target-http-proxies.json",
+				},
+				noCategory: []string{"network.loadbalancer"},
+				withoutCapabilities: []capabilityGap{
+					{id: "shop-web-1 (compute.googleapis.com/Instance, europe-west1)", capabilities: []string{"ipv6"}},
+					{id: "shop-web-mig", capabilities: []string{"autoscaling"}},
+					{id: "shop-web-1-data", capabilities: []string{"snapshots"}},
+				},
+				withoutSize: []string{
+					"shop-web-1 (compute.googleapis.com/Instance, europe-west1)",
+					"shop-web-1 (compute.googleapis.com/Disk, europe-west1)",
+				},
+				haveCategory: []string{"kubernetes.managed", "database.postgresql", "storage.object"},
 			},
 		}
 
@@ -735,15 +809,15 @@ func TestInventoryScriptGCP(t *testing.T) {
 
 				assertCallsAllowed(t, run.gcloudCalls)
 
-				notes := gcpNoteLines(run.stderr)
+				// A row whose API never enabled reports the steps it reports, one note
+				// each; the rows with wantNote alone report the row's own step.
+				steps := tc.wantNoteSteps
+				if len(steps) == 0 && tc.wantNote != "" {
+					steps = []string{tc.step}
+				}
 
-				switch {
-				case tc.wantNote != "":
-					want := fmt.Sprintf("%s: the %s API is not enabled in %s: none collected", tc.step, tc.wantNote, gcpProject)
-					if len(notes) != 1 || !strings.HasSuffix(notes[0], want) {
-						t.Errorf("stderr holds %d lines saying a step collected nothing (%q), want exactly one line ending %q: a step whose API is not enabled is reported, not failed (issue #871)\nstderr = %q",
-							len(notes), notes, want, run.stderr)
-					}
+				if len(steps) > 0 {
+					wantNoteLines(t, run.stderr, steps, tc.wantNote)
 
 					for _, fragment := range gcpRawAPIErrorFragments {
 						if strings.Contains(run.stdout+run.stderr, fragment) {
@@ -752,33 +826,28 @@ func TestInventoryScriptGCP(t *testing.T) {
 						}
 					}
 
-					wantStepNotInSummary(t, run.stderr, tc.step)
-				case tc.anyNote:
-					if len(notes) > 1 {
-						t.Errorf("stderr holds %d lines saying a step collected nothing (%q), want at most one\nstderr = %q",
-							len(notes), notes, run.stderr)
+					for _, step := range steps {
+						wantStepNotInSummary(t, run.stderr, step)
 					}
-				default:
-					if len(notes) != 0 {
-						t.Errorf("stderr holds %q, want no note: a permission denied answer fails the step, it is no API the project never enabled\nstderr = %q",
+				} else {
+					if notes := gcpNoteLines(run.stderr); len(notes) != 0 {
+						t.Errorf("stderr holds %q, want no note: an answer that is no API the project never enabled fails the step, as every other failure does\nstderr = %q",
 							notes, run.stderr)
 					}
 
 					wantStepInFailedSummary(t, run.stderr, tc.step)
 				}
 
-				for _, unwanted := range tc.noEcho {
-					if strings.Contains(run.stdout+run.stderr, unwanted) {
-						t.Errorf("the run's output holds %q, want no part of the answer's service value echoed: it is text from the network, and the note names a service only when the answer's value is one\nstdout = %q\nstderr = %q",
-							unwanted, run.stdout, run.stderr)
-					}
+				if tc.noFile != "" {
+					wantNoFileInRunDir(t, run.dir, tc.noFile)
 				}
 
-				if len(tc.noCategory) > 0 || tc.resource != "" {
+				if len(tc.noCategory) > 0 || len(tc.withoutCapabilities) > 0 || len(tc.withoutSize) > 0 {
 					doc := decodeInventory(t, readGCPInventory(t, run))
 
 					wantNoCategory(t, doc, tc.step, tc.noCategory)
-					wantResourceWithoutCapabilities(t, doc, tc.resource, tc.capabilities)
+					wantResourcesWithoutCapabilities(t, doc, tc.withoutCapabilities)
+					wantResourcesWithoutSize(t, doc, tc.withoutSize)
 					wantCategoryPresent(t, doc, tc.haveCategory)
 				}
 			})
@@ -1875,6 +1944,98 @@ func gcpNoteLines(stderr string) []string {
 	}
 
 	return lines
+}
+
+// wantNoteLines holds a run to reporting these steps, and no other, one line
+// each in this order: `<step>: the <service> API is not enabled in <project>:
+// none collected`. A step whose API is not enabled is reported that way, never
+// failed or warned (issue #871).
+func wantNoteLines(t *testing.T, stderr string, steps []string, service string) {
+	t.Helper()
+
+	want := make([]string, 0, len(steps))
+	for _, step := range steps {
+		want = append(want, fmt.Sprintf("%s: the %s API is not enabled in %s: none collected", step, service, gcpProject))
+	}
+
+	got := gcpNoteLines(stderr)
+	if len(got) != len(want) {
+		t.Errorf("stderr holds %d lines saying a step collected nothing (%q), want exactly one per step whose API is not enabled, %d (%q): such a step is reported as none collected, not failed (issue #871)\nstderr = %q",
+			len(got), got, len(want), want, stderr)
+
+		return
+	}
+
+	for i := range want {
+		if !strings.HasSuffix(got[i], want[i]) {
+			t.Errorf("the note line %d is %q, want it to end %q: one line per step, in the order the steps run, naming the service the answer's metadata names (issue #871)\nstderr = %q",
+				i+1, got[i], want[i], stderr)
+		}
+	}
+}
+
+// capabilityGap is a resource the run must keep, with the capabilities only the
+// steps whose API is not enabled give it.
+type capabilityGap struct {
+	// id is the resource the inventory must hold.
+	id string
+	// capabilities are the capabilities it must not hold.
+	capabilities []string
+}
+
+// wantResourcesWithoutCapabilities holds each of these resources to holding
+// none of its capabilities: only the steps whose API is not enabled give them.
+func wantResourcesWithoutCapabilities(t *testing.T, doc inventoryDoc, gaps []capabilityGap) {
+	t.Helper()
+
+	for _, gap := range gaps {
+		wantResourceWithoutCapabilities(t, doc, gap.id, gap.capabilities)
+	}
+}
+
+// wantResourcesWithoutSize holds each of these resources to holding no size:
+// only the steps whose API is not enabled give them one.
+func wantResourcesWithoutSize(t *testing.T, doc inventoryDoc, ids []string) {
+	t.Helper()
+
+	for _, id := range ids {
+		resource, ok := findResource(doc, id)
+		if !ok {
+			t.Errorf("the inventory holds no resource %q, want it kept: the asset listing names it, and that listing is another API's answer\nresources = %v",
+				id, inventoryCategories(doc))
+
+			continue
+		}
+
+		if resource.Size != nil {
+			t.Errorf("the resource %q holds the size %+v, want none: only the steps whose API is not enabled give it one\nresource = %+v",
+				id, *resource.Size, resource)
+		}
+	}
+}
+
+// wantNoFileInRunDir holds a run to creating no file of this name anywhere in
+// its working directory: an answer's service value is text from the network, and
+// a run that treated it as a command would run the substitution it holds (issue
+// #871).
+func wantNoFileInRunDir(t *testing.T, dir, name string) {
+	t.Helper()
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.Name() == name {
+			t.Errorf("the run created %s, want no file of that name anywhere in %s: the answer's service value is text from the network, never a command (issue #871)",
+				path, dir)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk the run's working directory %s: %v", dir, err)
+	}
 }
 
 // wantNoCategory holds an inventory to holding no resource of these categories:

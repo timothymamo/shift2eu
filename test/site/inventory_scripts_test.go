@@ -342,10 +342,11 @@ func exemptAzCall(exempt []azExemption, path string) (azExemption, bool) {
 // TestInventoryScriptGeneratorRefusesGuideChanges pins the generator's refusals
 // (PRD #828 decision 3): it holds the guide's setup command and Build command
 // shape, so a new variable cannot slip through unset and a Build command that
-// writes elsewhere cannot ship, and it refuses a jq program that holds the
-// delimiter its heredoc needs. Each case changes one thing in a copy, and the
-// generator has to fail, name the heading or the program on stderr, and write
-// no script.
+// writes elsewhere cannot ship, it refuses a jq program that holds the delimiter
+// its heredoc needs, and it refuses a GCP step's gcloud call that stands outside
+// command position, which the api_read wrapper could not cover (issue #871). Each
+// case changes one thing in a copy, and the generator has to fail, name the
+// heading or the program on stderr, and write no script.
 func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 	t.Parallel()
 
@@ -429,6 +430,21 @@ func TestInventoryScriptGeneratorRefusesGuideChanges(t *testing.T) {
 			}
 		},
 		names: []string{"gcp.jq"},
+	}, {
+		// A call a wrapper could not cover: the generator routes a GCP step's every
+		// gcloud call through api_read (issue #871), and a word that is no command
+		// position — here the program xargs runs — is no call it can wrap, so the
+		// generator refuses it rather than ship a script whose failures stay
+		// failures.
+		name: "a Collect from GCP step pipes a command into gcloud",
+		change: func(t *testing.T, root string) {
+			t.Helper()
+
+			replaceInGuide(t, root,
+				"# Load balancers: global and every region's, each list by default.\ngcloud compute url-maps list ",
+				"# Load balancers: global and every region's, each list by default.\nprintf '%s\\n' url-maps | xargs gcloud compute url-maps list ")
+		},
+		names: []string{"Load balancers: global and every region's, each list by default."},
 	}, {
 		name: "the Collect from Azure setup command gained a variable",
 		change: func(t *testing.T, root string) {
@@ -599,6 +615,119 @@ func TestCommandPositionSeesAProgramAfterASeparator(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestInventoryScriptGCPWrapsEveryStepCall pins that the generator routes every
+// gcloud call of a GCP collect step through the script's own api_read (issue
+// #871): a call whose API the project never enabled is then reported as none
+// collected instead of failing the step. The wrapper covers no other call: the
+// sign-in check and the Cloud Asset listing, the run's base and no step's read to
+// skip, stay as they are, and no script of another source holds the wrapper.
+func TestInventoryScriptGCPWrapsEveryStepCall(t *testing.T) {
+	t.Parallel()
+
+	script := string(readScriptFile(t, gcpInventoryScript))
+
+	wrapped := regexp.MustCompile(commandPosition(`api_read[[:space:]]+gcloud`))
+	bare := regexp.MustCompile(commandPosition("gcloud"))
+
+	var wrappedCalls, bareCalls int
+
+	for _, step := range gcpStepBodies(t, gcpInventoryScript, script) {
+		wrappedCalls += len(wrapped.FindAllString(step.body, -1))
+
+		for _, at := range bare.FindAllStringIndex(step.body, -1) {
+			// The asset listing is the run's base, not a step's read: a project
+			// without that API cannot be inventoried at all, so its step fails.
+			if strings.HasPrefix(step.body[at[1]:], "asset search-all-resources") {
+				bareCalls++
+
+				continue
+			}
+
+			t.Errorf("the step %s runs the gcloud call %q outside api_read, want every gcloud call of a step behind the wrapper: a call whose API the project never enabled must be reported as none collected, not fail the step (issue #871)",
+				step.name, strings.TrimSpace(step.body[at[0]:at[1]]))
+		}
+	}
+
+	// Exactly the asset listing stays bare. A scan that read no step at all passes
+	// the checks above over an empty list, so the floor keeps it honest, and a run
+	// whose asset listing got wrapped would report a project it cannot inventory as
+	// one that collected nothing.
+	if wrappedCalls < 20 {
+		t.Errorf("%s holds %d gcloud calls behind api_read, want at least 20: a step's every call goes through the wrapper, and a scan that found none would pass every check over it (issue #871)",
+			gcpInventoryScript, wrappedCalls)
+	}
+
+	if bareCalls != 1 {
+		t.Errorf("%s holds %d gcloud calls outside api_read in its steps, want exactly one, the Cloud Asset listing: it is the run's base, and a project that never enabled that API cannot be inventoried at all (issue #871)",
+			gcpInventoryScript, bareCalls)
+	}
+
+	// The sign-in check comes before the steps and names no step's API: the run needs
+	// it whatever the project enabled, and its failure still stops the run.
+	for _, call := range []string{"gcloud config get-value project", "gcloud projects describe"} {
+		if !strings.Contains(script, call) {
+			t.Errorf("%s holds no `%s`, want the sign-in check the script runs before its steps", gcpInventoryScript, call)
+		}
+
+		if strings.Contains(script, "api_read "+call) {
+			t.Errorf("%s wraps `%s` in api_read, want the sign-in check outside the steps and unwrapped: it names no step and reads no API the project chose (issue #871)",
+				gcpInventoryScript, call)
+		}
+	}
+
+	for _, path := range []string{awsInventoryScript, azureInventoryScript} {
+		if strings.Contains(string(readScriptFile(t, path)), "api_read") {
+			t.Errorf("%s holds api_read, want the wrapper only in the GCP script: no other source's call has a step to be reported that way (issue #871)", path)
+		}
+	}
+}
+
+// gcpStep is one collect step of the GCP script: the name of its function and the
+// shell it runs.
+type gcpStep struct {
+	name string
+	body string
+}
+
+// gcpStepBodies returns every collect step the GCP script defines: each
+// `step_N() {` function, up to the `}` that closes it at column 0. It fails when
+// the script defines none, so a check over the steps cannot pass over an empty
+// list.
+func gcpStepBodies(t *testing.T, path, script string) []gcpStep {
+	t.Helper()
+
+	definition := regexp.MustCompile(`^(step_[0-9]+)\(\) \{$`)
+
+	lines := strings.Split(script, "\n")
+
+	var steps []gcpStep
+
+	for at := 0; at < len(lines); at++ {
+		match := definition.FindStringSubmatch(lines[at])
+		if match == nil {
+			continue
+		}
+
+		var body []string
+
+		for at++; at < len(lines) && lines[at] != "}"; at++ {
+			body = append(body, lines[at])
+		}
+
+		if at == len(lines) {
+			t.Fatalf("%s's %s() opens and no line `}` at column 0 closes it", path, match[1])
+		}
+
+		steps = append(steps, gcpStep{name: match[1], body: strings.Join(body, "\n")})
+	}
+
+	if len(steps) == 0 {
+		t.Fatalf("%s holds no `step_N() {` function, want the collect steps this check reads (PRD #828)", path)
+	}
+
+	return steps
 }
 
 // shellOfScript returns the shell code of a script: everything outside the

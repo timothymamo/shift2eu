@@ -1909,6 +1909,16 @@ func TestReadOnlyCheckSeparatesConsecutiveCommands(t *testing.T) {
 			"gcloud compute instances list",
 		},
 		want: map[string]int{"az": 1, "gcloud": 1},
+	}, {
+		// The GCP script wraps a step's call in the script's own api_read, which
+		// runs it and reports a disabled API as none collected instead of failing
+		// the step (issue #871): the wrapper's name is no CLI, so the scan still
+		// reads the gcloud call after it, as the same read.
+		name: "a gcloud read behind the script's api_read wrapper",
+		lines: []string{
+			`api_read gcloud compute instances list --project="$project" --quiet`,
+		},
+		want: map[string]int{"gcloud": 1},
 	}}
 
 	for _, tc := range tests {
