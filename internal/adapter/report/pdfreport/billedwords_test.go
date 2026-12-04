@@ -161,6 +161,13 @@ func TestEstimateCellBilledWords(t *testing.T) {
 				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 3}
 				e.BilledStorageGiB = 80
 				e.HoursAssumed = false
+				e.Plan = &estimate.Plan{
+					Name:           "RED1-XS",
+					VCPUs:          4,
+					MemoryMilliGiB: 8000,
+					Priced:         true,
+					Price:          e.Monthly,
+				}
 			},
 			want: "€40.88 (billed at 2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)",
 		},
