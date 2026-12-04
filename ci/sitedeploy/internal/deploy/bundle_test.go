@@ -62,6 +62,21 @@ const (
 	noticeBody  = "shift2eu\nCopyright 2026 the shift2eu authors\n"
 )
 
+// inventoryScriptNames are the three inventory scripts the bundle holds beside
+// its pages (PRD #828 milestone 3): the files site/inventory.html offers for
+// download and for reading, at the bundle's root under their own names. They are
+// not content-addressed, so each carries the pages' short cache.
+var inventoryScriptNames = []string{
+	"shift2eu-inventory-aws.sh",
+	"shift2eu-inventory-gcp.sh",
+	"shift2eu-inventory-azure.sh",
+}
+
+// inventoryScriptBody is the body of each script the test's bundle holds: a
+// shell script's first line and nothing Deploy reads, since only the file's name
+// and bytes reach the store.
+const inventoryScriptBody = "#!/usr/bin/env bash\nset -eu\n"
+
 // testCredentials is the key every request is signed with.
 var testCredentials = deploy.Credentials{
 	AccessKey: deploy.NewSecret(testAccessKey),
@@ -74,7 +89,8 @@ var moduleBody = []byte(moduleBodyPrefix + strings.Repeat("the module's base64 "
 
 // bundle is a site bundle in memory, following the format of doc.go's "The
 // bundle it consumes": the five pages, the four content-addressed assets, the
-// licence and the NOTICE attribution, and manifest.json.
+// three inventory scripts, the licence and the NOTICE attribution, and
+// manifest.json.
 type bundle struct {
 	// version is the release tag the manifest names.
 	version string
@@ -104,8 +120,11 @@ func newBundle(t *testing.T, version string) *bundle {
 		assetName("wasm_exec", ".js", []byte(wasmExecBody)): []byte(wasmExecBody),
 		assetName("module", ".js", moduleBody):              moduleBody,
 
-		licenseName: []byte(licenseBody),
-		noticeName:  []byte(noticeBody),
+		licenseName:             []byte(licenseBody),
+		noticeName:              []byte(noticeBody),
+		inventoryScriptNames[0]: []byte(inventoryScriptBody),
+		inventoryScriptNames[1]: []byte(inventoryScriptBody),
+		inventoryScriptNames[2]: []byte(inventoryScriptBody),
 	}}
 }
 

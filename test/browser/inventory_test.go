@@ -4,7 +4,11 @@ package browser_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -152,6 +156,181 @@ func TestInventoryPageLoadsWithoutAnError(t *testing.T) {
 		if !strings.Contains(buttonTexts(t, ctx), name) {
 			t.Errorf("%s holds no button reading %q, want one per source (issue #373, item 15)", inventoryPage, name)
 		}
+	}
+}
+
+// pageLink is one link of the page's own markup: the href it carries, whether it
+// carries the download attribute, the tab it opens and the referrer policy it
+// asks for, and the text it shows.
+type pageLink struct {
+	Href     string `json:"href"`
+	Download bool   `json:"download"`
+	Text     string `json:"text"`
+	Target   string `json:"target"`
+	Rel      string `json:"rel"`
+}
+
+// githubScriptURL returns the URL "View it" opens for a script (PRD #828
+// milestone 3, the maintainer's site review): the script's page on GitHub at the
+// ref the bundle shows, which is its release's tag or main when the build is
+// untagged, as ci/sitebuild fills the pages' links in.
+func githubScriptURL(ref, script string) string {
+	return "https://github.com/timothymamo/shift2eu/blob/" + ref + "/docs/guide/inventory/" + script
+}
+
+// bundleRef returns the git ref the bundle's links name: the release's tag when
+// the bundle is a release's, and main when it is a development build's (PRD #297,
+// Page content).
+func bundleRef(t *testing.T) string {
+	t.Helper()
+
+	version := manifestOf(t).Version
+	if releaseTagPattern.MatchString(version) {
+		return version
+	}
+
+	return "main"
+}
+
+// TestInventoryScriptsAreLinkedAndServedAsText pins PRD #828 milestone 3 on the
+// inventory page: each source's section links its script twice. "Download the
+// script" carries the download attribute and names the one file the bundle holds
+// at its root, and the origin serves that file with status 200 and Content-Type
+// text/plain; charset=utf-8, so a visitor saves the script the release ships. The
+// local origin's type for a .sh file stands in for what ci/sitedeploy uploads a
+// script with (the type the deploy really PUTs is pinned in
+// ci/sitedeploy/internal/deploy/deploy_test.go's wantHeaders, not here). "View
+// it" opens the same script on GitHub in a new tab instead: a same-origin link to
+// the script makes the browser save the file rather than show it, which is what
+// the maintainer asked this link to stop doing, so it carries no download
+// attribute and names no file of the bundle. The link is read, never clicked: a
+// click would leave the local origin for github.com, which this smoke test never
+// reaches.
+func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tparallel // the cases read one page of one origin: the browser tab is shared
+	t.Parallel()
+
+	requireInventoryPage(t)
+
+	s := newSite(t)
+	ctx := openPage(t, s, inventoryPage)
+	ref := bundleRef(t)
+
+	sources := []struct {
+		// name is the source, as the page's button shows it.
+		name string
+		// section is the id of the page's section for it.
+		section string
+		// script is the file the section links for download, as the bundle holds it.
+		script string
+	}{
+		{name: "AWS", section: "source-aws", script: "shift2eu-inventory-aws.sh"},
+		{name: "GCP", section: "source-gcp", script: "shift2eu-inventory-gcp.sh"},
+		{name: "Azure", section: "source-azure", script: "shift2eu-inventory-azure.sh"},
+	}
+
+	for _, source := range sources {
+		t.Run(source.name, func(t *testing.T) {
+			githubURL := githubScriptURL(ref, source.script)
+
+			// The page's links, read from its own markup rather than assumed.
+			links := eval[[]pageLink](t, ctx, fmt.Sprintf(`Array.from(document.querySelectorAll(%s + " a")).map(function (link) {
+	return {href: link.getAttribute("href"), download: link.hasAttribute("download"), text: link.textContent.trim(), target: link.getAttribute("target"), rel: link.getAttribute("rel")};
+})`, jsString("#"+source.section)))
+
+			var saving, viewing []pageLink
+
+			for _, link := range links {
+				switch link.Href {
+				case source.script:
+					if !link.Download {
+						t.Errorf("the %s section links the bundle's own %s without the download attribute (%v), want that link only with it: a same-origin link to a script makes the browser save the file, and \"View it\" opens the script on GitHub instead (PRD #828 milestone 3, decision 15)",
+							source.name, source.script, link)
+
+						continue
+					}
+
+					saving = append(saving, link)
+				case githubURL:
+					viewing = append(viewing, link)
+				}
+			}
+
+			if len(saving) != 1 {
+				t.Errorf("the %s section holds %d links to %s carrying the download attribute (%v), want exactly one: a visitor saves the script from the page (PRD #828 milestone 3)",
+					source.name, len(saving), source.script, links)
+			}
+
+			if len(viewing) != 1 {
+				t.Errorf("the %s section holds %d links to %s (%v), want exactly one reading \"View it\": the script opens on GitHub at the ref the bundle shows, where a visitor reads it instead of the browser saving it (PRD #828 milestone 3, decision 15)",
+					source.name, len(viewing), githubURL, links)
+			}
+
+			for _, link := range viewing {
+				if link.Download {
+					t.Errorf("the %s section's link to %s carries the download attribute, want none: the browser would save the script instead of showing it (PRD #828 milestone 3, decision 15)",
+						source.name, githubURL)
+				}
+
+				if link.Target != "_blank" {
+					t.Errorf("the %s section's link to %s carries target=%q, want \"_blank\": the script opens in a new tab, so a visitor keeps the page they were reading (PRD #828 milestone 3, decision 15)",
+						source.name, githubURL, link.Target)
+				}
+
+				if rel := strings.Fields(link.Rel); !slices.Equal(rel, []string{"noopener", "noreferrer"}) {
+					t.Errorf("the %s section's link to %s carries rel=%q, want \"noopener noreferrer\": the page it opens gets no handle on this one (PRD #828 milestone 3, decision 15)",
+						source.name, githubURL, link.Rel)
+				}
+			}
+
+			want := bundleFile(t, source.script)
+
+			response, err := http.Get(s.url(source.script))
+			if err != nil {
+				t.Fatalf("fetch %s from the origin the page was served from: %v", source.script, err)
+			}
+
+			defer response.Body.Close()
+
+			if response.StatusCode != http.StatusOK {
+				t.Errorf("the origin answered %s with %s, want 200: the page links a file of the bundle (PRD #828 milestone 3)",
+					source.script, response.Status)
+			}
+
+			if served, wantType := response.Header.Get("Content-Type"), "text/plain; charset=utf-8"; served != wantType {
+				t.Errorf("the origin serves %s with Content-Type %q, want %q: a browser shows a script it is told is text and never runs it, and the local origin's .sh type stands in for the one ci/sitedeploy uploads the script with, which deploy_test.go's wantHeaders pins",
+					source.script, served, wantType)
+			}
+
+			// Read what the origin served, so the download link is held to the file the
+			// release ships and not to some other file that answers. The loop is
+			// hand-written because io.ReadAll would read the body in one call and the
+			// comparison below needs to fail on a body that broke mid-way, not read
+			// its last part. The end of the body is io.EOF, which errors.Is names even
+			// when a reader wraps it, rather than a message a change of wording would
+			// silently stop matching (issue #864).
+			body := make([]byte, 0, len(want))
+			buffer := make([]byte, 4096)
+
+			for {
+				read, err := response.Body.Read(buffer)
+				body = append(body, buffer[:read]...)
+
+				if err == nil {
+					continue
+				}
+
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("read the body the origin serves for %s: %v, want the whole body: the comparison below needs every byte of it", source.script, err)
+				}
+
+				break
+			}
+
+			if string(body) != string(want) {
+				t.Errorf("the origin serves %d bytes for %s, want the bundle's %d: the link names the file the release ships",
+					len(body), source.script, len(want))
+			}
+		})
 	}
 }
 

@@ -24,6 +24,9 @@
 //     characters of the SHA-256 of the file's bytes;
 //   - LICENSE, NOTICE: the licence and the NOTICE attribution (issue #495),
 //     plain text under exactly these names, at the root;
+//   - shift2eu-inventory-aws.sh, shift2eu-inventory-gcp.sh,
+//     shift2eu-inventory-azure.sh: the inventory scripts the inventory page
+//     links (PRD #828 milestone 3), under exactly these names, at the root;
 //   - manifest.json: {"version": "<v>", "files": [{"path": "<name>",
 //     "sha256": "<64 lowercase hex>"}, ...]}, every other file once, sorted by
 //     path (ParseManifest).
@@ -33,11 +36,11 @@
 // names above (so no "/", "..", "\", "%", control character, absolute or
 // empty path can become an object key), the manifest does not list exactly
 // the five pages, one asset of each kind (style, page script, wasm_exec,
-// module), LICENSE and NOTICE, an asset's <h> is not its digest's prefix, a
-// listed file is missing or its SHA-256 differs, or the bundle holds a file
-// the manifest does not list. The earlier releases' manifests
-// (Config.Manifests) are not held to the complete set: the guard and the
-// listing only read them.
+// module), LICENSE, NOTICE and the three inventory scripts, an asset's <h>
+// is not its digest's prefix, a listed file is missing or its SHA-256
+// differs, or the bundle holds a file the manifest does not list. The
+// earlier releases' manifests (Config.Manifests) are not held to the
+// complete set: the guard and the listing only read them.
 //
 // # What Deploy does, in order
 //
@@ -71,24 +74,32 @@
 //     answer that does not parse, a listing out of these bounds) fails with
 //     ErrList, never ErrUpload: nothing was uploaded.
 //  4. Uploads with PUT only, path-style (<Endpoint>/<Bucket>/<key>): first
-//     every content-addressed asset, then manifest.json, then the names
-//     that hold no digest last (LICENSE, NOTICE and the five pages), each
-//     group in sorted order. The first failed upload stops the run with
-//     an error, so a failure before the pages leaves every page as it was.
+//     every content-addressed asset and the three inventory scripts (so the
+//     manifest never lists a file that answers 404), then manifest.json, then
+//     the names that hold no digest last (LICENSE, NOTICE and the five
+//     pages), each group in sorted order. The first failed upload stops the
+//     run with an error, so a failure before the pages leaves every page as
+//     it was. The scripts' cost, from the second release that ships them on:
+//     a failure between them and manifest.json leaves the new scripts served
+//     under the old manifest until the deploy is rerun; when a script's
+//     bytes changed in that release, verify.html's digest comparison and the
+//     live check report the mismatch until then (identical scripts leave
+//     nothing to report).
 //     Deploy never sends DELETE, nor any request but GET (live page, listing)
 //     and PUT (an object of the bundle) to the bucket. It uploads the bytes it
 //     checked in step 1, held in memory, never a second read of the bundle.
 //
 // Each upload carries, per file:
 //
-//	file              Content-Type                    Cache-Control                        Content-Encoding
-//	*.html            text/html; charset=utf-8        public, max-age=300                  (none)
-//	manifest.json     application/json                public, max-age=300                  (none)
-//	LICENSE, NOTICE   text/plain; charset=utf-8       public, max-age=300                  (none)
-//	style.<h>.css     text/css; charset=utf-8         public, max-age=31536000, immutable  (none)
+//	file                     Content-Type                    Cache-Control                        Content-Encoding
+//	*.html                   text/html; charset=utf-8        public, max-age=300                  (none)
+//	manifest.json            application/json                public, max-age=300                  (none)
+//	LICENSE, NOTICE          text/plain; charset=utf-8       public, max-age=300                  (none)
+//	shift2eu-inventory-*.sh  text/plain; charset=utf-8       public, max-age=300                  (none)
+//	style.<h>.css            text/css; charset=utf-8         public, max-age=31536000, immutable  (none)
 //	page.<h>.js,
-//	wasm_exec.<h>.js  text/javascript; charset=utf-8  public, max-age=31536000, immutable  (none)
-//	module.<h>.js     text/javascript; charset=utf-8  public, max-age=31536000, immutable  gzip
+//	wasm_exec.<h>.js         text/javascript; charset=utf-8  public, max-age=31536000, immutable  (none)
+//	module.<h>.js            text/javascript; charset=utf-8  public, max-age=31536000, immutable  gzip
 //
 // The module script is gzip-compressed by Deploy (Hosting decision 4, ADR
 // 0042) at gzip.BestCompression with no name and no modification time, so the same bundle gives

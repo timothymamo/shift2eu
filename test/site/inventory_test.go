@@ -963,6 +963,285 @@ func TestInventoryPageLinksTheGuideAndItsPrograms(t *testing.T) {
 	}
 }
 
+// inventoryScriptOf returns the committed inventory script of the source the
+// page documents, failing the test when the table holds none: the page's two
+// links per source and the bundle's files are the same three scripts.
+func inventoryScriptOf(t *testing.T, source guideSource) inventoryScript {
+	t.Helper()
+
+	for _, script := range inventoryScripts {
+		if script.source == source.key {
+			return script
+		}
+	}
+
+	t.Fatalf("inventoryScripts holds no script for %s, so the check cannot tell which file the page's %s section links", source.key, source.name)
+
+	return inventoryScript{}
+}
+
+// elementsIn returns the elements inside within, in document order: within
+// itself and every element under it, which is the set withinElement held before
+// it was replaced by element.ancestors.
+func elementsIn(doc *document, within *element) []*element {
+	var found []*element
+
+	for _, el := range doc.all() {
+		if el == within || slices.Contains(el.ancestors(), within) {
+			found = append(found, el)
+		}
+	}
+
+	return found
+}
+
+// TestInventorySectionsLinkTheirScript pins PRD #828 milestone 3 on the built
+// inventory page: each source's section offers, above its collect commands, a
+// same-origin link that downloads the source's script (the download attribute),
+// and "View it" opens the same file on GitHub in a new tab rather than saving
+// it: the maintainer's site review of PR #857 (2026-12-04) asked for it, because
+// in their browser the same-origin "View it" saved the file, and a visitor who
+// wants to read the script before running it gets a page they can read. A line
+// says the script runs exactly the commands below, which stay below, unchanged,
+// for a visitor who prefers to run them one by one. Both builds are read, so the
+// GitHub link follows the ref the build shows: the release's tag, or main when
+// the build is untagged (PRD #297, Page content).
+func TestInventorySectionsLinkTheirScript(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		bundle *bundle
+	}{
+		{name: "untagged", bundle: theBundle(t)},
+		{name: "tagged", bundle: theTaggedBundle(t)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc := tc.bundle.html(t, inventoryPageName)
+			ref := versionRef(tc.bundle)
+
+			for _, source := range guideSources {
+				t.Run(source.key, func(t *testing.T) {
+					t.Parallel()
+
+					script := inventoryScriptBundleName(inventoryScriptOf(t, source))
+					githubURL := guideURL(ref, guideProgramsDirectory+script)
+					section := inventorySection(t, doc, source)
+					inside := elementsIn(doc, section)
+
+					var downloads, views []*element
+
+					for _, el := range inside {
+						if el.tag != "a" {
+							continue
+						}
+
+						href, _ := el.attr("href")
+
+						switch href {
+						case script:
+							if !el.hasAttr("download") {
+								t.Errorf("the %s section links the bundle's own %s without the download attribute, want that link only with it: a same-origin link to a script makes the browser save the file, and \"View it\" opens the script on GitHub instead (PRD #828 milestone 3, decision 15)",
+									source.name, script)
+
+								continue
+							}
+
+							downloads = append(downloads, el)
+						case githubURL:
+							views = append(views, el)
+						}
+					}
+
+					if len(downloads) != 1 {
+						t.Errorf("the %s section holds %d same-origin links to %s carrying the download attribute, want exactly one reading \"Download the script\": a visitor saves the script from the inventory page (PRD #828 milestone 3)",
+							source.name, len(downloads), script)
+					}
+
+					if len(views) != 1 {
+						t.Errorf("the %s section holds %d links to %s, want exactly one reading \"View it\": the script opens on GitHub at the ref the build shows, in a new tab, so a visitor reads it there instead of the browser saving it (PRD #828 milestone 3, decision 15)",
+							source.name, len(views), githubURL)
+					}
+
+					for _, view := range views {
+						if view.hasAttr("download") {
+							t.Errorf("the %s section's link to %s carries the download attribute, want none: the browser would save the script instead of showing it (PRD #828 milestone 3, decision 15)",
+								source.name, githubURL)
+						}
+
+						if target, _ := view.attr("target"); target != "_blank" {
+							t.Errorf("the %s section's link to %s carries target=%q, want \"_blank\": the script opens in a new tab, so a visitor keeps the page they were reading (PRD #828 milestone 3, decision 15)",
+								source.name, githubURL, target)
+						}
+
+						if rel, _ := view.attr("rel"); !slices.Equal(strings.Fields(rel), []string{"noopener", "noreferrer"}) {
+							t.Errorf("the %s section's link to %s carries rel=%q, want \"noopener noreferrer\": the page it opens gets no handle on this one (PRD #828 milestone 3, decision 15)",
+								source.name, githubURL, rel)
+						}
+					}
+
+					for _, want := range []struct {
+						links []*element
+						label string
+						href  string
+					}{
+						{links: downloads, label: "Download the script", href: script},
+						{links: views, label: "View it", href: githubURL},
+					} {
+						if len(want.links) != 1 {
+							continue
+						}
+
+						if text := collapseSpace(want.links[0].textContent()); !strings.Contains(text, want.label) {
+							t.Errorf("the %s section's link to %s reads %q, want it to read %q: the two links say what they do, so a visitor does not have to guess which one saves the file and which one opens it",
+								source.name, want.href, text, want.label)
+						}
+					}
+
+					commands := -1
+
+					for i, el := range inside {
+						if classes, _ := el.attr("class"); !slices.Contains(strings.Fields(classes), "command") {
+							continue
+						}
+
+						commands = i
+
+						break
+					}
+
+					if commands < 0 {
+						t.Fatalf("the %s section holds no collect command, so the check cannot tell whether the script's links stand above them (PRD #828 milestone 3)", source.name)
+					}
+
+					for _, link := range append(slices.Clone(downloads), views...) {
+						if position := slices.Index(inside, link); position > commands {
+							t.Errorf("the %s section's link to %s stands after its first collect command, want it above every command: the script is the shorter path, and the commands stay below for a visitor who prefers to run them one by one (PRD #828 milestone 3)",
+								source.name, script)
+						}
+					}
+
+					if text := collapseSpace(section.textContent()); !strings.Contains(text, "runs exactly the commands below") {
+						t.Errorf("the %s section's text does not read \"runs exactly the commands below\": the page promises the script and the commands below collect the same thing, which the generator's shared guide keeps true (PRD #828 milestone 3)",
+							source.name)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestInventoryPageMarksTheScriptCommandsAsCode pins the maintainer's site review of PR #857 on the built inventory
+// page (issue #864): the commands, flags and file names the "shorter path" paragraph names in its running text are
+// <code> elements, so a visitor reads them as code and not as prose, which is how the verification page already spells
+// `gh attestation verify` (site/verify.html). The paragraph wraps four of them in <span class="mono">, which the
+// stylesheet styles with the monospaced face alone, and leaves the three file names bare in the sentences around them.
+// A command the page shows in a copyable block is a <pre><code> and is no part of this check, which reads running text.
+func TestInventoryPageMarksTheScriptCommandsAsCode(t *testing.T) {
+	t.Parallel()
+
+	doc := theBundle(t).html(t, inventoryPageName)
+
+	for _, source := range guideSources {
+		t.Run(source.key, func(t *testing.T) {
+			t.Parallel()
+
+			script := inventoryScriptBundleName(inventoryScriptOf(t, source))
+			paragraph := paragraphHolding(t, doc, inventorySection(t, doc, source), "The shorter path")
+
+			for _, want := range []struct {
+				text string
+				why  string
+			}{
+				{text: "bash " + script, why: "the command a visitor runs"},
+				{text: "--help", why: "the flag that prints the script's options"},
+				{text: "shasum -a 256 " + script, why: "the command that prints the script's digest"},
+				{text: "sha256sum", why: "the command that prints the digest on Linux"},
+				{text: "inventories/", why: "the directory the script writes the inventory into"},
+				{text: "manifest.json", why: "the bundle's manifest, which holds the script's SHA-256"},
+				{text: "checksums.txt", why: "the release's checksums, which list the script too"},
+			} {
+				if !markedAsCode(doc, paragraph, want.text) {
+					t.Errorf("the %s section's shorter-path paragraph does not mark %q as code, want a <code> element holding it: it is %s, and the page sets those apart from its prose so a visitor copies what it names and not the words around it (issue #864)",
+						source.name, want.text, want.why)
+				}
+			}
+
+			for _, mono := range monoMarked(doc, paragraph) {
+				t.Errorf("the %s section's shorter-path paragraph marks %q with <span class=\"mono\">, want <code>: the monospaced face alone leaves a command reading as prose, and every other page sets a command apart as code (issue #864)",
+					source.name, collapseSpace(mono.textContent()))
+			}
+		})
+	}
+}
+
+// paragraphHolding returns the one <p> or <li> element of within whose text content reads needle, failing the test when
+// within holds none or more than one: a check reads the sentence the page itself wrote rather than the whole section, so
+// the words after it cannot satisfy the check.
+func paragraphHolding(t *testing.T, doc *document, within *element, needle string) *element {
+	t.Helper()
+
+	var found []*element
+
+	for _, el := range elementsIn(doc, within) {
+		if el.tag != "p" && el.tag != "li" {
+			continue
+		}
+
+		if strings.Contains(collapseSpace(el.textContent()), collapseSpace(needle)) {
+			found = append(found, el)
+		}
+	}
+
+	if len(found) != 1 {
+		t.Fatalf("the page holds %d <p> or <li> elements reading %q, want exactly one: the check reads the sentence the page wrote, and nothing else (issue #864)",
+			len(found), needle)
+	}
+
+	return found[0]
+}
+
+// markedAsCode reports whether within holds an inline <code> element whose text is text, and a trailing slash of a
+// directory's name is no part of the comparison: the page may write the slash that shows the name is a directory in the
+// running text or in the code element.
+func markedAsCode(doc *document, within *element, text string) bool {
+	for _, el := range elementsIn(doc, within) {
+		if el.tag != "code" || inPreformatted(el) {
+			continue
+		}
+
+		if strings.TrimSuffix(collapseSpace(el.textContent()), "/") == strings.TrimSuffix(collapseSpace(text), "/") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// inPreformatted reports whether el sits inside a <pre>, so its text is a block a visitor copies rather than running
+// text.
+func inPreformatted(el *element) bool {
+	return slices.ContainsFunc(el.ancestors(), func(ancestor *element) bool { return ancestor.tag == "pre" })
+}
+
+// monoMarked returns the elements of within that carry the class mono, in document order: the page's older way of
+// setting a command apart, by its face alone.
+func monoMarked(doc *document, within *element) []*element {
+	var found []*element
+
+	for _, el := range elementsIn(doc, within) {
+		if classes, _ := el.attr("class"); slices.Contains(strings.Fields(classes), "mono") {
+			found = append(found, el)
+		}
+	}
+
+	return found
+}
+
 // inventorySection returns the section the source's button controls, failing the
 // test when the page holds none: the check reads the section the page itself says
 // the button shows.
