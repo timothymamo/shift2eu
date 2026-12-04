@@ -1183,7 +1183,9 @@ func TestAuditRecordAndVerifyStepsAcceptTheRunnerExternalsLink(t *testing.T) {
 		name string
 		// text is the link's own text: the self-update script writes the target's absolute path, as
 		// `ln -s "$rootfolder/externals.$downloadrunnerversion" "$rootfolder/externals"` does, and a
-		// relative text is the same link to the same target (issue #867).
+		// relative text is the same link to the same target (issue #867). One trailing / names the same
+		// directory and readlink -f strips it, so the rule strips one before the comparison rather than
+		// refusing a spelling the hosted image may write (issue #867's review round 2).
 		text func(tree *auditRunnerTree) string
 	}{
 		{
@@ -1196,6 +1198,18 @@ func TestAuditRecordAndVerifyStepsAcceptTheRunnerExternalsLink(t *testing.T) {
 			name: "a relative link",
 			text: func(*auditRunnerTree) string {
 				return "externals." + auditStepExternalsVersion
+			},
+		},
+		{
+			name: "the self-update script's absolute link text with a trailing slash",
+			text: func(tree *auditRunnerTree) string {
+				return filepath.Join(tree.runner, "externals."+auditStepExternalsVersion) + "/"
+			},
+		},
+		{
+			name: "a relative link text with a trailing slash",
+			text: func(*auditRunnerTree) string {
+				return "externals." + auditStepExternalsVersion + "/"
 			},
 		},
 	} {
@@ -1256,7 +1270,8 @@ func TestAuditRecordAndVerifyStepsAcceptTheRunnerExternalsLink(t *testing.T) {
 // target that is itself a link, a version name holding no version, a double dot, a space, a control
 // character or a %, a real directory in the link's place and a link to a directory the record step never
 // recorded, since the files the verify step digests must be the ones the record step digested (rule 5 and
-// rule 6).
+// rule 6). Of the spellings of the version directory's own path only one trailing / is stripped, so a ./
+// prefix and a second trailing / stay refused (issue #867's review round 2).
 func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
 	t.Parallel()
 
@@ -1553,6 +1568,29 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
 			},
 			want:   []string{"the link check", "externals directory", "{R}"},
 			absent: []string{"{R}/externals." + auditStepExternalsVersion},
+		},
+		{
+			// A recorded decision of issue #867's review round 2: the rule strips one trailing slash and
+			// nothing else, so a text with a ./ prefix stays refused, though readlink -f names the same
+			// directory behind it.
+			name: "the record step refuses a link text with a ./ prefix",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals."+auditStepExternalsVersion), "./externals."+auditStepExternalsVersion)
+			},
+			want: []string{"./externals." + auditStepExternalsVersion, "{R}/externals." + auditStepExternalsVersion},
+		},
+		{
+			// One trailing / is stripped and a second one is not: the text made absolute keeps the doubling,
+			// so the rule refuses it rather than taking every spelling readlink -f accepts.
+			name: "the record step refuses a link text with two trailing slashes",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals."+auditStepExternalsVersion), "externals."+auditStepExternalsVersion+"//")
+			},
+			want: []string{"externals." + auditStepExternalsVersion + "//", "{R}/externals." + auditStepExternalsVersion},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
