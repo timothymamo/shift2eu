@@ -1804,6 +1804,7 @@ func TestDatabasePlanMinimumEstimateThroughEmbeddedCatalog(t *testing.T) {
 	}
 }
 
+// TestOpenSearchTierEstimateThroughEmbeddedCatalog pins what PRD #571 milestone
 // 6's two OpenSearch tiers do to an estimate on the embedded snapshot: *Managed
 // OpenSearch* is the one-node Development tier and *Managed OpenSearch
 // Multi-node* the three-to-fifteen-node Business one (ADR 0055, issue #817), so a
