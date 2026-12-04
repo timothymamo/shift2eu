@@ -797,6 +797,10 @@ func normalise(o Offering) (Offering, error) {
 		return Offering{}, err
 	}
 
+	if err := checkPlanMinimumStorage(o.Categories, plans, storagePrices); err != nil {
+		return Offering{}, err
+	}
+
 	o = clone(o)
 	o.Categories = sortedUnique(o.Categories)
 	o.Capabilities = sortedUnique(withImplied(o.Capabilities))
@@ -850,6 +854,47 @@ func checkMinimumStorage(o Offering) error {
 	if o.MinimumStorageGiB < 1 || o.MinimumStorageGiB > MaxIncludedStorageGiB {
 		return fmt.Errorf("minimumStorageGiB: %w: %d, want 0 (no minimum) or 1 to %d",
 			ErrInvalidMinimumStorage, o.MinimumStorageGiB, MaxIncludedStorageGiB)
+	}
+
+	return nil
+}
+
+// checkPlanMinimumStorage checks the MinimumStorageGiB of an offering's plans
+// (ADR 0055, amended by issue #817): 0, or 1 to MaxIncludedStorageGiB on a plan
+// of an offering that has a storage price and serves no category priced by the
+// GiB, which states its minimum on the offering instead.
+func checkPlanMinimumStorage(cats []taxonomy.Category, plans []Plan, storagePrices []Price) error {
+	for _, p := range plans {
+		if p.MinimumStorageGiB == 0 {
+			continue
+		}
+
+		if err := planMinimumStorageError(cats, p.MinimumStorageGiB, storagePrices); err != nil {
+			return fmt.Errorf("plan %s: minimumStorageGiB: %w", text.Quote(p.Name), err)
+		}
+	}
+
+	return nil
+}
+
+// planMinimumStorageError returns why a plan's non-zero minimum of minimum GiB
+// is refused on an offering serving cats with storagePrices, or nil.
+func planMinimumStorageError(cats []taxonomy.Category, minimum int64, storagePrices []Price) error {
+	for _, cat := range cats {
+		if pricedByGiB(cat) {
+			return fmt.Errorf("%w: category %s states its minimum on the offering, not on a plan",
+				ErrInvalidMinimumStorage, text.Quote(string(cat)))
+		}
+	}
+
+	if storagePrices == nil {
+		return fmt.Errorf("%w: the offering has no storage price for the minimum to bill",
+			ErrInvalidMinimumStorage)
+	}
+
+	if minimum < 1 || minimum > MaxIncludedStorageGiB {
+		return fmt.Errorf("%w: %d, want 0 (no minimum) or 1 to %d",
+			ErrInvalidMinimumStorage, minimum, MaxIncludedStorageGiB)
 	}
 
 	return nil

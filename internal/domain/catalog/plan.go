@@ -77,6 +77,12 @@ type Plan struct {
 	// at most MaxIncludedStorageGiB. On an offering whose every category is
 	// matched on included storage alone (MatchesOnStorage), at least 1.
 	IncludedStorageGiB int64
+	// MinimumStorageGiB is the fewest GiB of storage the target sells the plan
+	// with, which the offering's storage price bills at least (ADR 0055,
+	// amended by issue #817): 0 for none, or 1 to MaxIncludedStorageGiB on a
+	// plan of an offering with a storage price whose categories are not priced
+	// by the GiB (those state their minimum once, on the offering).
+	MinimumStorageGiB int64
 	// Prices are the plan's monthly prices, at least one, no two applying to the
 	// same region. In a Catalog they are sorted by their first region, the
 	// every-region price first.
@@ -115,7 +121,10 @@ var (
 	ErrInvalidNodeCount = errors.New("invalid node count")
 	// ErrInvalidMinimumStorage is returned for an offering whose
 	// MinimumStorageGiB is below 0 or above MaxIncludedStorageGiB, or that
-	// serves a category not priced by the GiB (ADR 0055).
+	// serves a category not priced by the GiB, and for a plan whose
+	// MinimumStorageGiB is below 0 or above MaxIncludedStorageGiB, or is on an
+	// offering with no storage price or serving a category priced by the GiB
+	// (ADR 0055).
 	ErrInvalidMinimumStorage = errors.New("invalid minimum storage")
 )
 

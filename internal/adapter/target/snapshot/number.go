@@ -24,8 +24,21 @@ const (
 // value outside int64 and any value that is not a number. A negative value is
 // returned: whether it is allowed is catalog.New's rule.
 func integer(w *jsondoc.Walker) (int64, error) {
-	path, at, raw, err := number(w, "an integer")
+	path, at := w.Path(), w.Position()
+
+	raw, err := w.Raw()
 	if err != nil {
+		return 0, err
+	}
+
+	return integerText(path, at, raw)
+}
+
+// integerText checks raw, the JSON text of the value at path that starts at
+// at, read whole with jsondoc.Walker.Raw, as integer does, and returns its
+// value. It lets a caller check a value after reading the rest of its object.
+func integerText(path, at string, raw []byte) (int64, error) {
+	if err := numberStart(path, at, raw, "an integer"); err != nil {
 		return 0, err
 	}
 
@@ -136,12 +149,23 @@ func number(w *jsondoc.Walker, want string) (path, at string, raw []byte, err er
 		return "", "", nil, err
 	}
 
-	if c := raw[0]; c != '-' && (c < '0' || c > '9') {
-		return "", "", nil, fmt.Errorf("%w: %s is %s, want %s, at %s",
-			ErrDecode, text.Quote(path), jsondoc.Describe(raw), want, at)
+	if err := numberStart(path, at, raw, want); err != nil {
+		return "", "", nil, err
 	}
 
 	return path, at, raw, nil
+}
+
+// numberStart refuses raw, the JSON text of the value at path that starts at
+// at, with ErrDecode as a value of the wrong type unless it is a number, want
+// naming the type the format wants.
+func numberStart(path, at string, raw []byte, want string) error {
+	if c := raw[0]; c != '-' && (c < '0' || c > '9') {
+		return fmt.Errorf("%w: %s is %s, want %s, at %s",
+			ErrDecode, text.Quote(path), jsondoc.Describe(raw), want, at)
+	}
+
+	return nil
 }
 
 // numberError reports that the number raw, the value at path that starts at

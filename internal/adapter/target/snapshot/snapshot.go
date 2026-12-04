@@ -203,8 +203,8 @@ const (
 // price, every one of them required but five: an offering's fixedFees
 // (ADR 0026), planBillingCapHours (ADR 0029), global (PRD #581), nodeCount and
 // minimumStorageGiB (ADR 0055), the format's only optional keys, recorded
-// exceptions to ADR 0007. A plan's vcpus (ADR 0046) and memoryGiB (ADR 0055)
-// are optional too.
+// exceptions to ADR 0007. A plan's vcpus (ADR 0046), memoryGiB (ADR 0055) and
+// minimumStorageGiB (ADR 0055, amended by issue #817) are optional too.
 // They are never modified.
 var (
 	documentKeys = []jsondoc.Key{
@@ -238,6 +238,7 @@ var (
 		{Name: keyVCPUs, Required: false},
 		{Name: keyMemoryGiB, Required: false},
 		{Name: keyStorageGiB, Required: true},
+		{Name: keyMinimumStorageGiB, Required: false},
 		{Name: keyPrices, Required: true},
 	}
 	priceKeys = []jsondoc.Key{
