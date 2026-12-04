@@ -640,13 +640,17 @@ func TestInventoryScriptGCP(t *testing.T) {
 		// every other failed call does.
 		//
 		// gcpRawAPIErrorFragments are what must never reach the run's output: the
-		// note names the service, and nothing else of what gcloud printed.
+		// note names the service, and nothing else of what gcloud printed. The
+		// fixtures' activation URL carries a documentation host (console.example.com,
+		// CLAUDE.md rule 2), and the wrapper reads the service from its path alone, so
+		// the path is what the fragments check as well.
 		gcpRawAPIErrorFragments := []string{
 			"has not been used in project",
 			"activationUrl",
 			"SERVICE_DISABLED",
 			"HTTPError 403",
-			"console.developers.google.com",
+			"console.example.com",
+			"/apis/api/",
 		}
 
 		tests := []struct {
