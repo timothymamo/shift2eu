@@ -440,3 +440,20 @@ so each runs the verb whole, and neither agent refused them.
   `Bash(env)`, `Bash(op)` and `*systemctl* preset` refused already; for the allow rules (`go build *`, `go test
   *`, `go vet *`, `dot-agent-deck work-done *`) it allows the bare `go build`, `go test`, `go vet` and
   `dot-agent-deck work-done`, which write nothing the argument forms do not.
+
+## Amendment (2026-12-03, issue #850): an idle slot is a blocker
+
+- **A fifth blocker.** The *Immediate kinds* of the 2026-11-29 amendment (issue #763) name four blockers: a
+  CI job that failed again after its re-run, a unit stuck on something only the maintainer can fix, the
+  audit's publish failing twice, a full disk. The maintainer asked on 2026-12-03 for a fifth: a free slot
+  that cannot be used because waiting PRs block every queued item. A slot is free (fewer than the unit
+  limit's units running) and every approved queue item waits on a waiting PR: it needs that PR merged,
+  touches the same files, or the review limit is reached.
+- **Its text** names the free slots and the PR numbers, never a branch or unit name, e.g. `1 free slot
+  idle: next items wait for PR #838 to merge`.
+- **Its limits.** The dispatcher queues it once per situation, and again only when the number of free slots
+  or the blocking PRs change. It does not apply to an empty queue, held or parked items, or items waiting
+  for a decision (those are decisions). The dispatcher checks for it at every unit close, merge, queue
+  change and stall check (the `dispatch` skill, *Notify the maintainer*).
+- **The notifier is unchanged.** `queue blocker "<text>"` already sends within five minutes from 10:00 to
+  before 18:00 on a weekday, and otherwise leads the next slot's message, as for the other blockers.
