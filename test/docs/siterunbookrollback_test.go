@@ -24,6 +24,12 @@ const rollbackHeading = "## R12. Recovery"
 // rollbackPassEcho matches the echo of a PASS line in a shell block, whatever the quotes around the word.
 var rollbackPassEcho = regexp.MustCompile(`echo\s+["']?PASS\b`)
 
+// rollbackUnlistedAndUnserved is the one substring the keep branch's PASS line must carry: the branch cannot know why
+// the key's current version is gone - a delete marker another writer put there, or a script that was never written,
+// read the same - so it says what it sees, that the key is not served, and what the comparison says, that $GOOD does
+// not list it, and nothing more (issue #864: one substring, matched once).
+const rollbackUnlistedAndUnserved = "not served, and $GOOD does not list it"
+
 // TestSiteRunbookRollbackNeverRestoresAnUnlistedScriptThatIsNotServed pins the rollback's branch for the case the
 // fourth block's delete-object line creates: a key $GOOD does not list and whose current version is gone. That branch
 // comes before the restore branch and prints a PASS line instead of copying the old version back, so a rerun leaves
@@ -36,11 +42,11 @@ func TestSiteRunbookRollbackNeverRestoresAnUnlistedScriptThatIsNotServed(t *test
 	const expected = "R12's fourth block must settle the case its own delete-object line creates - a key $GOOD does not list (keep set) with no current version (cur empty) - in a branch of its own before the restore branch, `elif [ -n \"$keep\" ] && [ -z \"$cur\" ]; then echo \"PASS $k: not served, and $GOOD does not list it\"`: the restore branch would otherwise copy the older version back and undo the removal the notes ask for (PRD #828 milestone 3)"
 
 	keepAt := slices.IndexFunc(block, func(line string) bool {
-		trimmed := strings.TrimSpace(line)
+		if _, ok := opensShellBranch(line); !ok {
+			return false
+		}
 
-		return strings.HasPrefix(trimmed, "elif ") &&
-			strings.Contains(trimmed, `-n "$keep"`) &&
-			strings.Contains(trimmed, `-z "$cur"`)
+		return strings.Contains(line, `-n "$keep"`) && strings.Contains(line, `-z "$cur"`)
 	})
 
 	if keepAt < 0 {
@@ -53,15 +59,17 @@ func TestSiteRunbookRollbackNeverRestoresAnUnlistedScriptThatIsNotServed(t *test
 		branch := runbookBranchOf(block, keepAt)
 
 		if !rollbackPassEcho.MatchString(branch) {
-			t.Errorf("%s: %s: %s\n  read: %q", siteRunbookPath, rollbackHeading, expected, branch)
+			t.Errorf("the branch prints no PASS line: %s: %s: %s\n  read: %q", siteRunbookPath, rollbackHeading, expected, branch)
 		}
 
-		if !strings.Contains(branch, "not served") || !strings.Contains(branch, "does not list it") {
-			t.Errorf("%s: %s: %s\n  read: %q", siteRunbookPath, rollbackHeading, expected, branch)
+		if !strings.Contains(branch, rollbackUnlistedAndUnserved) {
+			t.Errorf("the branch's PASS line does not read %q: %s: %s: %s\n  read: %q",
+				rollbackUnlistedAndUnserved, siteRunbookPath, rollbackHeading, expected, branch)
 		}
 
 		if strings.Contains(branch, "copy-object") {
-			t.Errorf("%s: %s: %s\n  read: %q", siteRunbookPath, rollbackHeading, expected, branch)
+			t.Errorf("the branch copies a version back with copy-object: %s: %s: %s\n  read: %q",
+				siteRunbookPath, rollbackHeading, expected, branch)
 		}
 	})
 
@@ -71,12 +79,13 @@ func TestSiteRunbookRollbackNeverRestoresAnUnlistedScriptThatIsNotServed(t *test
 		restoreAt := runbookBranchRunning(block, "copy-object")
 
 		if restoreAt < 0 {
-			t.Fatalf("%s: %s: %s\n  the block holds no if or elif branch whose body runs copy-object, so there is no restore branch to compare with\n  read:\n    %s", siteRunbookPath, rollbackHeading, expected, strings.Join(block, "\n    "))
+			t.Fatalf("the block holds no if or elif branch whose body runs copy-object, so there is no restore branch to compare with: %s: %s: %s\n  read:\n    %s",
+				siteRunbookPath, rollbackHeading, expected, strings.Join(block, "\n    "))
 		}
 
-		if keepAt > restoreAt {
-			t.Errorf("%s: %s: %s\n  the branch sits after the restore branch: %q\n  read: %q",
-				siteRunbookPath, rollbackHeading, expected, strings.TrimSpace(block[restoreAt]), strings.TrimSpace(block[keepAt]))
+		if keepAt >= restoreAt {
+			t.Errorf("the branch sits at or after the restore branch, want it strictly before: %s: %s: %s\n  the restore branch starts at line %d: %q\n  the branch starts at line %d: %q",
+				siteRunbookPath, rollbackHeading, expected, restoreAt+1, strings.TrimSpace(block[restoreAt]), keepAt+1, strings.TrimSpace(block[keepAt]))
 		}
 	})
 }
@@ -101,14 +110,12 @@ func runbookBlockNaming(t *testing.T, section []string, marker string) []string 
 	return nil
 }
 
-// runbookBranchRunning returns the index in block of the first if or elif line whose branch, as runbookBranchOf reads
-// it, names needle. The rollback's restore branch is the one whose body runs copy-object, so finding it by what it does
-// keeps the check from breaking on a reworded test line.
+// runbookBranchRunning returns the index in block of the first shell branch opener whose branch, as runbookBranchOf
+// reads it, names needle. The rollback's restore branch is the one whose body runs copy-object, so finding it by what
+// it does keeps the check from breaking on a reworded test line.
 func runbookBranchRunning(block []string, needle string) int {
 	for at, line := range block {
-		trimmed := strings.TrimSpace(line)
-
-		if !strings.HasPrefix(trimmed, "elif ") && !strings.HasPrefix(trimmed, "if ") {
+		if _, ok := opensShellBranch(line); !ok {
 			continue
 		}
 
@@ -120,20 +127,61 @@ func runbookBranchRunning(block []string, needle string) int {
 	return -1
 }
 
-// runbookBranchOf returns the text of the shell branch that starts at block[at], an if or elif line: that line and the
-// lines under it, up to the next elif, else or fi line of the block. A trailing comment of the opening line stays in,
-// as a one-line branch puts its echo there.
+// opensShellBranch reports whether line opens a shell branch, and the word that opens it: if or elif as the line's
+// first word, which is where a shell branch opens, never the word inside a comment, a quoted string or a longer name
+// (issue #864: only shell branch openers).
+func opensShellBranch(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "#") {
+		return "", false
+	}
+
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return "", false
+	}
+
+	switch opener := strings.TrimSuffix(fields[0], ";"); opener {
+	case "if", "elif":
+		return opener, true
+	default:
+		return "", false
+	}
+}
+
+// closesShellBranch reports whether line ends the branch runbookBranchOf is reading: else, elif or fi as the line's
+// first word, and not one of those words in a comment, a quoted string or a longer name such as elsewhere.
+func closesShellBranch(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "#") {
+		return false
+	}
+
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+
+	switch strings.TrimSuffix(fields[0], ";") {
+	case "elif", "else", "fi":
+		return true
+	default:
+		return false
+	}
+}
+
+// runbookBranchOf returns the text of the shell branch that starts at block[at], a line opensShellBranch names as a
+// branch opener: that line and the lines under it, up to the next line closesShellBranch names. A trailing comment of
+// the opening line stays in, as a one-line branch puts its echo there.
 func runbookBranchOf(block []string, at int) string {
 	lines := []string{strings.TrimSpace(block[at])}
 
 	for _, line := range block[at+1:] {
-		trimmed := strings.TrimSpace(line)
-
-		if strings.HasPrefix(trimmed, "elif ") || strings.HasPrefix(trimmed, "else") || trimmed == "fi" || strings.HasPrefix(trimmed, "fi ") {
+		if closesShellBranch(line) {
 			break
 		}
 
-		lines = append(lines, trimmed)
+		lines = append(lines, strings.TrimSpace(line))
 	}
 
 	return strings.Join(lines, "\n")
