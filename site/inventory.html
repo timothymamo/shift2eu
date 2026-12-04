@@ -82,14 +82,14 @@
 </html>
 {{- define "source"}}
 <h2 id="source-{{.Key}}-heading">{{.Name}}</h2>
-<p>The shorter path: <a href="{{.Script}}" download>Download the script</a> or <a href="{{.Script}}">View it</a> first, then run <span class="mono">bash {{.Script}}</span>. It runs exactly the commands below and the program, and writes the inventory into inventories/; <span class="mono">--help</span> prints its options. It runs with your cloud credentials, so read it before you run it, and check it is the release's: compare the digest <span class="mono">shasum -a 256 {{.Script}}</span> prints (<span class="mono">sha256sum</span> on Linux) with the script's SHA-256 in the attested bundle's manifest.json (<a href="verify.html">Verify this site</a>), or take the script from the release archive, which its attestation and checksums.txt cover.</p>
+<p>The shorter path: <a href="{{.Script}}" download>Download the script</a> or <a href="{{.ScriptURL}}" target="_blank" rel="noopener noreferrer">View it<span class="visually-hidden"> (opens in a new tab)</span></a> first, then run <code>bash {{.Script}}</code>. It runs exactly the commands below and the program, and writes the inventory into <code>inventories/</code>; <code>--help</code> prints its options. It runs with your cloud credentials, so read it before you run it, and check it is the release's: compare the digest <code>shasum -a 256 {{.Script}}</code> prints (<code>sha256sum</code> on Linux) with the script's SHA-256 in the attested bundle's <code>manifest.json</code> (<a href="verify.html">Verify this site</a>), or take the script from the release archive, which its attestation and <code>checksums.txt</code> cover.</p>
 <h3><span class="step" aria-hidden="true">01</span> Collect the output</h3>
-<p class="muted small">Run these from the directory you want the files in: they write the provider's output into inventories/{{.Key}}/. Run them in order, in one shell: the first sets the variables the others use.</p>
+<p class="muted small">Run these from the directory you want the files in: they write the provider's output into <code>inventories/{{.Key}}/</code>. Run them in order, in one shell: the first sets the variables the others use.</p>
 {{- range .CollectCommands}}
 <div class="command"><pre tabindex="0"><code>{{.}}</code></pre><button type="button" class="secondary copy" aria-label="Copy this command">Copy</button><span class="copy-status" role="status"></span></div>
 {{- end}}
 <h3><span class="step" aria-hidden="true">02</span> Build the inventory</h3>
-<p class="muted small">This runs the program docs/guide/inventory/{{.Key}}.jq from a clone of the repository: run it in the clone, in the directory that holds inventories/{{.Key}}/, or give -f the path of your copy of the program linked below.</p>
+<p class="muted small">This runs the program <code>docs/guide/inventory/{{.Key}}.jq</code> from a clone of the repository: run it in the clone, in the directory that holds <code>inventories/{{.Key}}/</code>, or give <code>-f</code> the path of your copy of the program linked below.</p>
 {{- range .BuildCommands}}
 <div class="command"><pre tabindex="0"><code>{{.}}</code></pre><button type="button" class="secondary copy" aria-label="Copy this command">Copy</button><span class="copy-status" role="status"></span></div>
 {{- end}}

@@ -16,13 +16,25 @@ import (
 
 // sourceData is one source as the inventory page shows it: the commands of its
 // two guide sections, each one command a visitor copies on its own, and the
-// name of its inventory script, a file of the bundle the page links.
+// name of its inventory script, a file of the bundle the page links, and the
+// script's page on GitHub at the build's ref, which "View it" opens in a new tab
+// (issue #864): a same-origin link to a script makes the browser save it.
 type sourceData struct {
 	Key             string
 	Name            string
 	Script          string
+	ScriptURL       string
 	CollectCommands []string
 	BuildCommands   []string
+}
+
+// withScriptURLs sets each source's ScriptURL: the committed script under
+// scriptsDir on GitHub at ref, the tag of a release build or main.
+func withScriptURLs(sources map[string]sourceData, ref string) {
+	for key, source := range sources {
+		source.ScriptURL = repositoryBlobURL + ref + "/" + scriptsDir + "/" + source.Script
+		sources[key] = source
+	}
 }
 
 // sourcesData reads each source's commands from the guide under root, by the

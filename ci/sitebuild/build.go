@@ -60,6 +60,10 @@ var licenseFiles = []string{"LICENSE", "NOTICE"}
 // (PRD #828, ADR 0056).
 const scriptsDir = "docs/guide/inventory"
 
+// repositoryBlobURL is the prefix of a committed file's page on GitHub, before
+// the ref and the file's path.
+const repositoryBlobURL = "https://github.com/timothymamo/shift2eu/blob/"
+
 // scriptName is the name of a source's inventory script, in scriptsDir and at
 // the bundle's root alike: the bundle keeps the script's own name, not a
 // content-addressed one, so a visitor saves the file the guide and the release
@@ -244,6 +248,8 @@ func build(ctx context.Context, opts options) error {
 	if data.Sources, err = sourcesData(root); err != nil {
 		return err
 	}
+
+	withScriptURLs(data.Sources, ref)
 
 	files := []bundleFile{styleFile, pageFile, wasmExecFile, moduleFile}
 

@@ -1419,7 +1419,10 @@ linters:
           allow:
             - context$
             - encoding/json$
+            # errors.Is(err, io.EOF) reads the body's end, issue #864.
+            - errors$
             - fmt$
+            - io$
             - net/http$
             - net/http/httptest$
             - os$
