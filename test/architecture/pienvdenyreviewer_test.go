@@ -1970,8 +1970,8 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern), piPatternCostExceptions[violation.pattern],
 						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name, piPatternCostRounds, violation.reference)
 				case piPatternTotalKind:
-					t.Errorf("the patterns of %s take %.2f reference units together over this command at %d characters, best of %d runs (one unit was %.1f ms on this run): the whole list is held under %.0f units, the bound of 1000 ms it had before issue #866 and keeps so a list that is linear and slow together still fails (issue #866)",
-						piEnvDenyListPath, violation.long, len(tc.command), piPatternCostTotalRounds, check.unit, piPatternCostTotal)
+					t.Errorf("the patterns of %s take %.2f reference units together over this command at %d characters, best of %d runs (one unit was %.1f ms between this case's runs): the whole list is held under %.0f units, the bound of 1000 ms it had before issue #866 and keeps so a list that is linear and slow together still fails (issue #866)",
+						piEnvDenyListPath, violation.long, len(tc.command), piPatternCostTotalRounds, violation.reference, piPatternCostTotal)
 				default:
 					t.Errorf("the check answers the kind %q for a violation of this case, which is none of %q, %q nor %q (issue #866)",
 						violation.kind, piPatternGrowthKind, piPatternExceptionKind, piPatternTotalKind)

@@ -435,9 +435,9 @@ type piPatternViolation struct {
 	pattern  string  // a growth or exception violation's pattern; empty for a total one, which is about the whole list
 	short    float64 // growth and exception: best-of-N CPU time in reference units over the command cut at piPatternCostShortLength (8 KiB); total: 0
 	long     float64 // growth: best-of-N CPU time in reference units over the whole command (32 KiB); exception: the same, to be read against its ceiling; total: the same for the whole list
-	// reference is, for a growth or exception violation, the best reference in ms measured between the pair's own
-	// runs, the one short and long are divided by, so the message multiplies back to node's milliseconds; 0 for a
-	// total one, whose message gives piPatternCheck.unit.
+	// reference is the best reference in ms the verdict divided by, so the message multiplies back to node's
+	// milliseconds: for a growth or exception violation the best measured between the pair's own runs, for a total one
+	// the best of the case's own whole-list runs, which can be above piPatternCheck.unit, the best of the process.
 	reference float64
 }
 
@@ -701,9 +701,17 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 
 	// node's own timeout ends before go test's, so a stall is named by piNodeWasAt rather than by go test's panic,
 	// which prints no verdict: ten minutes, or the test's deadline less the headroom the failure message needs.
+	// A deadline closer than the headroom leaves node no time at all: it would be killed before its first progress
+	// line, and the failure would name no pattern, so the check says so at once instead.
 	timeout := piPatternCostNodeTimeout
 	if deadline, ok := t.Deadline(); ok {
-		timeout = min(timeout, time.Until(deadline)-piPatternCostNodeHeadroom)
+		left := time.Until(deadline)
+		if left <= piPatternCostNodeHeadroom {
+			t.Fatalf("the test's deadline is %s away, within the %s the check keeps for its failure message, so node cannot run the matches: run the cost check with a longer -timeout (issue #866)",
+				left.Round(time.Second), piPatternCostNodeHeadroom)
+		}
+
+		timeout = min(timeout, left-piPatternCostNodeHeadroom)
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -1002,7 +1010,7 @@ doc.commands.forEach((command, c) => {
 		bestList = bestSum / bestReference;
 	}
 	if (bestList > doc.total) {
-		violations.push({ kind: "total", case: c, pattern: -1, short: 0, long: bestList, reference: 0 });
+		violations.push({ kind: "total", case: c, pattern: -1, short: 0, long: bestList, reference: bestReference });
 	}
 });
 
