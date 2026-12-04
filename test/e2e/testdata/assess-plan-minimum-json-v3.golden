@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 3,
+  "kind": "assessment",
+  "inventoryName": "inventory-database-minimum.json",
+  "source": "aws",
+  "target": {
+    "name": "UpCloud",
+    "snapshot": {
+      "source": "https://upcloud.com/pricing/",
+      "retrieved": "2026-12-01"
+    }
+  },
+  "summary": {
+    "direct": 1,
+    "partial": 0,
+    "none": 0,
+    "total": 1
+  },
+  "resources": [
+    {
+      "id": "db-orders",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-west-1",
+      "fit": "direct",
+      "bestOffering": "Managed PostgreSQL",
+      "ties": [
+        "Managed PostgreSQL Multi-node"
+      ],
+      "reasons": [
+        {
+          "code": "all-capabilities",
+          "text": "Managed PostgreSQL offers every capability the resource uses",
+          "offering": "Managed PostgreSQL"
+        }
+      ],
+      "requiredChanges": [],
+      "relations": [],
+      "affectedBy": [],
+      "plan": {
+        "name": "rdb.standard.2CPU-8GB",
+        "vcpus": 2,
+        "memoryGiB": "8",
+        "includedStorageGiB": 0,
+        "minimumStorageGiB": 10,
+        "price": "60.83"
+      },
+      "estimate": {
+        "estimated": true,
+        "amount": "61.85",
+        "countAssumed": true,
+        "hoursAssumed": false,
+        "billedStorageGiB": 10,
+        "breakdown": {
+          "plan": "60.83",
+          "storage": "1.01",
+          "fixedFee": "0.00"
+        }
+      }
+    }
+  ],
+  "blockers": [],
+  "workloads": [
+    {
+      "name": "",
+      "noWorkload": true,
+      "resources": 1,
+      "summary": {
+        "direct": 1,
+        "partial": 0,
+        "none": 0,
+        "total": 1
+      },
+      "blockers": [],
+      "estimate": {
+        "amount": "61.85",
+        "estimated": 1,
+        "resources": 1
+      },
+      "sourceCost": {
+        "covered": 0,
+        "resources": 1,
+        "currencies": []
+      }
+    }
+  ],
+  "estimate": {
+    "region": "de-fra1",
+    "regionChosen": false,
+    "priceDate": "2026-12-01",
+    "currency": "EUR",
+    "excluded": [
+      "VAT",
+      "discounts"
+    ],
+    "hoursBasis": 730,
+    "total": {
+      "amount": "61.85",
+      "estimated": 1,
+      "resources": 1
+    }
+  },
+  "sourceCost": {
+    "covered": 0,
+    "resources": 1,
+    "currencies": []
+  }
+}

@@ -80,6 +80,7 @@ func price(amount catalog.Amount, regions ...string) catalog.Price {
 }
 
 // pricedPlan is the plan an estimate chose: priced in the estimate region.
+// pricedPlan is a plan the estimate chose, with its price.
 func pricedPlan(name string, vcpus, memoryMilliGiB, includedStorageGiB int64, amount catalog.Amount) *estimate.Plan {
 	return &estimate.Plan{
 		Name:               name,
@@ -89,6 +90,15 @@ func pricedPlan(name string, vcpus, memoryMilliGiB, includedStorageGiB int64, am
 		Priced:             true,
 		Price:              estimate.FromAmount(amount),
 	}
+}
+
+// withMinimumStorage is pricedPlan for a plan the target sells with no fewer
+// than minimum GiB of storage, which the estimate names beside the plan's own
+// fields (ADR 0055, amended by issue #817 and #870).
+func withMinimumStorage(p *estimate.Plan, minimum int64) *estimate.Plan {
+	p.MinimumStorageGiB = minimum
+
+	return p
 }
 
 // unpricedPlan is a plan the estimate named but could not price in the estimate
@@ -3681,7 +3691,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:       testutil.PricedDefaultRegion,
 				Estimated:    true,
 				Offering:     "Example PostgreSQL",
-				Plan:         pricedPlan("DB-M", 2, 4000, 0, 200000),
+				Plan:         withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 200000), 10),
 				Monthly:      estimate.FromAmount(210000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(10000)},
 				CountAssumed: true,
@@ -3704,7 +3714,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:       testutil.PricedDefaultRegion,
 				Estimated:    true,
 				Offering:     "Example PostgreSQL",
-				Plan:         pricedPlan("DB-M", 2, 4000, 0, 200000),
+				Plan:         withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 200000), 10),
 				Monthly:      estimate.FromAmount(210000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(10000)},
 				CountAssumed: true,
@@ -3722,7 +3732,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:       testutil.PricedDefaultRegion,
 				Estimated:    true,
 				Offering:     "Example PostgreSQL",
-				Plan:         pricedPlan("DB-M", 2, 4000, 0, 200000),
+				Plan:         withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 200000), 10),
 				Monthly:      estimate.FromAmount(250000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(50000)},
 				CountAssumed: true,
@@ -3765,7 +3775,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Estimated: true,
 				Offering:  "Example PostgreSQL",
 				// 24.00 + 500 GiB × 0.10 = 50.00, so 74.00.
-				Plan:         pricedPlan("DB-M", 2, 4000, 0, 240000),
+				Plan:         withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 240000), 500),
 				Monthly:      estimate.FromAmount(740000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(240000), Storage: estimate.FromAmount(500000)},
 				CountAssumed: true,
@@ -3793,7 +3803,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:    testutil.PricedDefaultRegion,
 				Estimated: true,
 				Offering:  "Example PostgreSQL Multi-node",
-				Plan:      pricedPlan("DB-M", 2, 4000, 0, 200000),
+				Plan:      withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 200000), 10),
 				// 20.00 × 3 nodes = 60.00; 10 GiB × 0.2028 = 2.028.
 				Monthly:      estimate.FromAmount(620280),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(600000), Storage: estimate.FromAmount(20280)},
@@ -3823,7 +3833,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:    testutil.PricedDefaultRegion,
 				Estimated: true,
 				Offering:  "Example PostgreSQL Multi-node",
-				Plan:      pricedPlan("DB-M", 2, 4000, 0, 200000),
+				Plan:      withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 200000), 10),
 				// 20.00 × 2 nodes = 40.00; 10 GiB × 0.10 = 1.00.
 				Monthly:      estimate.FromAmount(410000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(400000), Storage: estimate.FromAmount(10000)},
@@ -3848,7 +3858,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:             testutil.PricedDefaultRegion,
 				Estimated:          true,
 				Offering:           "Example PostgreSQL",
-				Plan:               pricedPlan("DB-M", 2, 4000, 0, 200000),
+				Plan:               withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 200000), 10),
 				Monthly:            estimate.FromAmount(200000),
 				Breakdown:          estimate.Breakdown{Plan: estimate.FromAmount(200000)},
 				CountAssumed:       true,
@@ -3870,7 +3880,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:    testutil.PricedDefaultRegion,
 				Estimated: true,
 				Offering:  "Example PostgreSQL",
-				Plan:      pricedPlan("DB-M", 2, 4000, 20, 200000),
+				Plan:      withMinimumStorage(pricedPlan("DB-M", 2, 4000, 20, 200000), 80),
 				// 20.00 plan; 80 GiB minimum less the 20 GiB included is 60 GiB
 				// × 0.10 = 6.00.
 				Monthly:      estimate.FromAmount(260000),
@@ -3879,6 +3889,28 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				HoursAssumed: true,
 
 				BilledStorageGiB: 80,
+			},
+		},
+		{
+			// The largest plan an estimate names when none is large enough
+			// carries its own minimum too (issue #870), so the plan object of a
+			// resource that could not be estimated shows what the plan is sold
+			// with: the report renders it beside the price.
+			name: "the largest plan names its minimum when no plan is large enough",
+			resource: postgresResource(&inventory.Size{
+				VCPUs:      f(8),
+				MemoryGiB:  f(64),
+				StorageGiB: f(5),
+			}),
+			offerings: []catalog.Offering{
+				planMinimumOffering("Example PostgreSQL", taxonomy.DatabasePostgreSQL, 80,
+					catalog.NodeCount{}, 200000, 1000),
+			},
+			want: estimate.Estimate{
+				Region:   testutil.PricedDefaultRegion,
+				Reason:   estimate.NoPlanLargeEnough,
+				Offering: "Example PostgreSQL",
+				Largest:  withMinimumStorage(pricedPlan("DB-M", 2, 4000, 0, 200000), 80),
 			},
 		},
 	}

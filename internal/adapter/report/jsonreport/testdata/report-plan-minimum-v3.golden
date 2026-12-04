@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 3,
+  "kind": "assessment",
+  "inventoryName": "inventory.json",
+  "source": "aws",
+  "target": {
+    "name": "Example Cloud",
+    "snapshot": {
+      "source": "https://www.example.com/pricing/",
+      "retrieved": "2026-11-13"
+    }
+  },
+  "summary": {
+    "direct": 2,
+    "partial": 0,
+    "none": 0,
+    "total": 2
+  },
+  "resources": [
+    {
+      "id": "db-minimum",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-west-1",
+      "fit": "direct",
+      "bestOffering": "Example PostgreSQL",
+      "ties": [],
+      "reasons": [],
+      "requiredChanges": [],
+      "relations": [],
+      "affectedBy": [],
+      "plan": {
+        "name": "DB-M",
+        "vcpus": 2,
+        "memoryGiB": "4",
+        "includedStorageGiB": 0,
+        "minimumStorageGiB": 80,
+        "price": "20.00"
+      },
+      "estimate": {
+        "estimated": true,
+        "amount": "26.00",
+        "countAssumed": true,
+        "hoursAssumed": true,
+        "billedStorageGiB": 80,
+        "breakdown": {
+          "plan": "20.00",
+          "storage": "6.00",
+          "fixedFee": "0.00"
+        }
+      }
+    },
+    {
+      "id": "db-plain",
+      "rawType": "AWS::RDS::DBInstance",
+      "category": "database.postgresql",
+      "region": "eu-west-1",
+      "fit": "direct",
+      "bestOffering": "Example PostgreSQL",
+      "ties": [],
+      "reasons": [],
+      "requiredChanges": [],
+      "relations": [],
+      "affectedBy": [],
+      "plan": {
+        "name": "DB-S",
+        "vcpus": 2,
+        "memoryGiB": "4",
+        "includedStorageGiB": 0,
+        "price": "20.00"
+      },
+      "estimate": {
+        "estimated": true,
+        "amount": "20.00",
+        "countAssumed": true,
+        "hoursAssumed": true,
+        "breakdown": {
+          "plan": "20.00",
+          "storage": "0.00",
+          "fixedFee": "0.00"
+        }
+      }
+    }
+  ],
+  "blockers": [],
+  "workloads": [],
+  "estimate": {
+    "region": "xx-par",
+    "regionChosen": false,
+    "priceDate": "2026-11-13",
+    "currency": "EUR",
+    "excluded": [
+      "VAT",
+      "discounts"
+    ],
+    "hoursBasis": 730,
+    "total": {
+      "amount": "46.00",
+      "estimated": 2,
+      "resources": 2
+    }
+  },
+  "sourceCost": {
+    "covered": 0,
+    "resources": 0,
+    "currencies": []
+  }
+}

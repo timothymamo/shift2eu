@@ -1072,6 +1072,10 @@ var optionalProperties = []string{
 	// when the target's offering bills a different node count or size than the
 	// resource has. Both are absent when there is nothing to say.
 	"billedCount", "billedStorageGiB",
+	// The fewest GiB the target sells a plan with (ADR 0055, amended by issue
+	// #817), written in a plan object only when the plan states one; a plan
+	// without a minimum writes no key.
+	"minimumStorageGiB",
 }
 
 // TestSchemaObjectsAreClosed pins that every schema of this package describes
@@ -1191,6 +1195,7 @@ var (
 	wholeFieldsV3 = []string{
 		"/$defs/resourceEstimate/properties/billedCount",      // the nodes the plan was priced at
 		"/$defs/resourceEstimate/properties/billedStorageGiB", // the GiB the storage was priced at
+		"/$defs/plan/properties/minimumStorageGiB",            // the GiB the plan is sold with, at least
 	}
 
 	// frozenBeforeV3 are the schema files written before version 3, whose bytes are
@@ -1560,6 +1565,39 @@ func TestSchemaV3BilledCountAndStorage(t *testing.T) {
 					t.Errorf("$defs/resourceEstimate.required lists %s, want the key optional: an estimate without a billing rule writes neither",
 						key)
 				}
+			}
+		})
+	}
+}
+
+// TestSchemaV3PlanMinimumStorage pins the optional minimumStorageGiB key the
+// version 3 plan object declares (issue #870, ADR 0055): an integer of at least
+// 1, not required, because a plan that states no minimum writes no key. The
+// frozen version 1 and version 2 files predate it and keep their own bytes
+// (TestFrozenSchemaFilesAreUnchanged), so their documents never carry it.
+func TestSchemaV3PlanMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"assessment-v3.schema.json", "comparison-v3.schema.json"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := readSchema(t, filepath.Join("schema", name))
+			plan := schemaAt(t, s, "/$defs/plan")
+			field := schemaAt(t, s, "/$defs/plan/properties/minimumStorageGiB")
+
+			if diff := cmp.Diff([]string{"integer"}, field.types); diff != "" {
+				t.Errorf("$defs/plan.minimumStorageGiB types mismatch (-want +got):\n%s", diff)
+			}
+
+			if field.minimum == nil || *field.minimum != 1 {
+				t.Errorf("$defs/plan.minimumStorageGiB minimum = %v, want 1: a plan is sold with at least one GiB",
+					field.minimum)
+			}
+
+			if slices.Contains(plan.required, "minimumStorageGiB") {
+				t.Errorf("$defs/plan.required lists minimumStorageGiB, want the key optional: a plan that states " +
+					"no minimum writes no key")
 			}
 		})
 	}
