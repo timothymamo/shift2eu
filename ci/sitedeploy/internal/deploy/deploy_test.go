@@ -98,36 +98,39 @@ func (dc *deployCase) deploy(t *testing.T) error {
 }
 
 // wantUploadOrder returns the objects Deploy must PUT, in order: every
-// content-addressed asset, sorted, then manifest.json, then every name that is
-// not content-addressed, sorted (doc.go's step 4).
+// content-addressed asset and the three inventory scripts, sorted together,
+// then manifest.json, then every page and legal text, sorted (doc.go's step 4).
 func wantUploadOrder(b *bundle) []string {
-	var assets, mutable []string
+	var first, afterManifest []string
 
 	for _, name := range b.keys() {
-		if isMutableFile(name) {
-			mutable = append(mutable, name)
+		if uploadedAfterManifest(name) {
+			afterManifest = append(afterManifest, name)
 		} else {
-			assets = append(assets, name)
+			first = append(first, name)
 		}
 	}
 
-	return append(append(assets, deploy.ManifestName), mutable...)
+	return append(append(first, deploy.ManifestName), afterManifest...)
 }
 
-// isMutableFile reports whether name is uploaded after manifest.json: a page, or
-// the licence or the NOTICE attribution, whose names hold no digest and so
-// change with a release.
-func isMutableFile(name string) bool {
+// uploadedAfterManifest reports whether name is uploaded after manifest.json:
+// a page, or the licence or the NOTICE attribution, whose names hold no digest
+// and so change with a release. The three inventory scripts are not: they go up
+// with the assets, before the manifest that lists them, so the manifest never
+// lists a file that answers 404. The trade-off is that a deploy that fails
+// between the scripts and manifest.json leaves the site serving the new scripts
+// under the old manifest until a rerun uploads them again.
+func uploadedAfterManifest(name string) bool {
 	return strings.HasSuffix(name, ".html") || name == "LICENSE" || name == "NOTICE"
 }
 
 // TestDeployUploadsTheAssetsThenTheManifestThenThePages pins the upload order and
 // the requests Deploy is allowed to send (doc.go's step 4): every
-// content-addressed asset before manifest.json, manifest.json before any name
-// that is not content-addressed (the pages, the licence and the NOTICE
-// attribution), each object at the path-style path /<bucket>/<name>, and no
-// method but GET and PUT ever reaching the store, so a deploy never deletes an
-// earlier release's file.
+// content-addressed asset and the three inventory scripts before manifest.json,
+// manifest.json before the pages, the licence and the NOTICE attribution, each
+// object at the path-style path /<bucket>/<name>, and no method but GET and PUT
+// ever reaching the store, so a deploy never deletes an earlier release's file.
 func TestDeployUploadsTheAssetsThenTheManifestThenThePages(t *testing.T) {
 	t.Parallel()
 
@@ -138,7 +141,7 @@ func TestDeployUploadsTheAssetsThenTheManifestThenThePages(t *testing.T) {
 	}
 
 	if diff := cmp.Diff(wantUploadOrder(dc.bundle), dc.store.putKeys()); diff != "" {
-		t.Errorf("the objects Deploy PUT, in order (-want +got):\n%s\nwant every content-addressed asset first, then manifest.json, then the names that are not content-addressed (the licence and the NOTICE attribution included): a failed upload before them leaves every page as it was", diff)
+		t.Errorf("the objects Deploy PUT, in order (-want +got):\n%s\nwant every content-addressed asset and the three inventory scripts first, then manifest.json, then the pages, the licence and the NOTICE attribution: a failed upload before the pages leaves every page as it was, and an inventory script uploaded before the manifest that lists it is never missing", diff)
 	}
 
 	for _, request := range dc.store.seen() {
@@ -349,6 +352,12 @@ func wantHeaders(t *testing.T, name string) headerWant {
 	case name == deploy.ManifestName:
 		return headerWant{mediaType: "application/json"}
 	case name == "LICENSE", name == "NOTICE":
+		return headerWant{mediaType: "text/plain", charset: "utf-8", cacheControl: shortCache}
+	case slices.Contains(inventoryScriptNames, name):
+		// A script served as text, never as something a browser runs, and with
+		// the pages' short cache: its name holds no digest, so a cache that kept
+		// it for a year would serve an earlier release's script (PRD #828
+		// milestone 3).
 		return headerWant{mediaType: "text/plain", charset: "utf-8", cacheControl: shortCache}
 	case strings.HasPrefix(name, "style."):
 		return headerWant{mediaType: "text/css", charset: "utf-8", immutable: true}
@@ -574,13 +583,19 @@ func TestDeployFollowsNoStoreRedirect(t *testing.T) {
 // TestDeployRefusesAnInvalidConfigurationOrBundle pins doc.go's validation: each
 // configuration and each bundle it names is refused before any request, with an
 // error wrapping ErrInvalidConfig or ErrInvalidBundle, so neither the object
-// store nor the live page is contacted.
+// store nor the live page is contacted. A case that sets `wantErr` pins which
+// check refuses the bundle: an incomplete bundle fails the completeness check,
+// and its message names the file the bundle is missing (PRD #828 milestone 3).
 func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name   string
 		mutate func(t *testing.T, dc *deployCase)
+		// wantErr, when set, is the sentinel the error must wrap.
+		wantErr error
+		// wantMessage, when set, is text the error's message must hold.
+		wantMessage string
 	}{
 		{
 			name: "a bucket name too short",
@@ -839,6 +854,36 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 			},
 		},
 		{
+			name: "a bundle without the AWS inventory script",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				withoutInventoryScript(t, dc, inventoryScriptNames[0])
+			},
+			wantErr:     deploy.ErrInvalidBundle,
+			wantMessage: inventoryScriptNames[0],
+		},
+		{
+			name: "a bundle without the GCP inventory script",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				withoutInventoryScript(t, dc, inventoryScriptNames[1])
+			},
+			wantErr:     deploy.ErrInvalidBundle,
+			wantMessage: inventoryScriptNames[1],
+		},
+		{
+			name: "a bundle without the Azure inventory script",
+			mutate: func(t *testing.T, dc *deployCase) {
+				t.Helper()
+
+				withoutInventoryScript(t, dc, inventoryScriptNames[2])
+			},
+			wantErr:     deploy.ErrInvalidBundle,
+			wantMessage: inventoryScriptNames[2],
+		},
+		{
 			name: "a manifest that is not JSON",
 			mutate: func(t *testing.T, dc *deployCase) {
 				t.Helper()
@@ -870,8 +915,17 @@ func TestDeployRefusesAnInvalidConfigurationOrBundle(t *testing.T) {
 				t.Fatalf("Deploy = nil for %s, want an error wrapping ErrInvalidConfig or ErrInvalidBundle", tc.name)
 			}
 
-			if !errors.Is(err, deploy.ErrInvalidConfig) && !errors.Is(err, deploy.ErrInvalidBundle) {
+			switch {
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Deploy for %s = %v, want an error wrapping %v", tc.name, err, tc.wantErr)
+				}
+			case !errors.Is(err, deploy.ErrInvalidConfig) && !errors.Is(err, deploy.ErrInvalidBundle):
 				t.Fatalf("Deploy for %s = %v, want an error wrapping ErrInvalidConfig or ErrInvalidBundle", tc.name, err)
+			}
+
+			if tc.wantMessage != "" && !strings.Contains(err.Error(), tc.wantMessage) {
+				t.Errorf("Deploy for %s = %q, want the message to name %q: the bundle's completeness check refuses it before any request", tc.name, err, tc.wantMessage)
 			}
 
 			if requests := dc.store.seen(); len(requests) != 0 {
@@ -946,6 +1000,19 @@ func TestDeployHoldsTheBundleToTheSitesPages(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withoutInventoryScript removes one inventory script from the bundle and
+// rewrites the manifest over what is left, so Deploy meets a bundle that is
+// complete except for that script: a complete bundle holds all three, because
+// the inventory page links each one and a visitor who follows a link must not
+// meet a 404 (PRD #828 milestone 3).
+func withoutInventoryScript(t *testing.T, dc *deployCase, name string) {
+	t.Helper()
+
+	delete(dc.bundle.files, name)
+	dc.bundle.manifest = manifestOf(t, dc.bundle.version, dc.bundle.files)
+	dc.useBundle(t)
 }
 
 // withManifestPath hands Deploy a manifest naming one path of the test's

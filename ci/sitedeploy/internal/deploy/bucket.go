@@ -34,21 +34,29 @@ const (
 )
 
 // uploadOrder returns the objects in the order Deploy uploads them: every
-// content-addressed asset, then manifest.json, then the names that hold no
-// digest (the pages, LICENSE and NOTICE), each group sorted (the manifest's
-// files are sorted already).
+// content-addressed asset and the inventory scripts, then manifest.json,
+// then the other names that hold no digest (the pages, LICENSE and NOTICE),
+// each group sorted (the manifest's files are sorted already).
+//
+// The inventory scripts go up with the assets, before manifest.json, so the
+// manifest never lists a file that answers 404. The cost, from the second
+// release that ships them on: a deploy that fails between the scripts and
+// manifest.json leaves the new scripts served under the old manifest until
+// the deploy is rerun; when a script's bytes changed in that release, the
+// digest comparison of verify.html and the live check report the mismatch
+// until then (identical scripts leave nothing to report).
 func (r *run) uploadOrder() []string {
-	var assets, pages []string
+	var first, mutable []string
 
 	for _, f := range r.manifest.Files {
-		if _, ok := assetDigestPrefix(f.Path); ok {
-			assets = append(assets, f.Path)
+		if _, ok := assetDigestPrefix(f.Path); ok || isInventoryScript(f.Path) {
+			first = append(first, f.Path)
 		} else {
-			pages = append(pages, f.Path)
+			mutable = append(mutable, f.Path)
 		}
 	}
 
-	return slices.Concat(assets, []string{ManifestName}, pages)
+	return slices.Concat(first, []string{ManifestName}, mutable)
 }
 
 // object returns the bytes to PUT for name and its headers (doc.go's table).
@@ -71,7 +79,10 @@ func (r *run) object(name string) ([]byte, http.Header, error) {
 	case pageName.MatchString(name):
 		header.Set("Content-Type", "text/html; charset=utf-8")
 		header.Set("Cache-Control", cacheShort)
-	case isLegalText(name):
+	case isLegalText(name), isInventoryScript(name):
+		// Plain text, so a direct visit to an inventory script's URL shows it
+		// as text and the browser never runs it; the short cache, since the
+		// name holds no digest.
 		header.Set("Content-Type", "text/plain; charset=utf-8")
 		header.Set("Cache-Control", cacheShort)
 	case isAsset && strings.HasSuffix(name, ".css"):

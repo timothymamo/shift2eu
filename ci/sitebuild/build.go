@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/timothymamo/shift2eu/ci/internal/inventoryguide"
 	"github.com/timothymamo/shift2eu/internal/adapter/target/ovhcloud"
 	"github.com/timothymamo/shift2eu/internal/adapter/target/scaleway"
 	"github.com/timothymamo/shift2eu/internal/adapter/target/upcloud"
@@ -53,6 +54,23 @@ const (
 // licenseFiles are the files of the module root the bundle carries under the
 // same names: the licence and the NOTICE attribution (issue #495).
 var licenseFiles = []string{"LICENSE", "NOTICE"}
+
+// scriptsDir holds the committed inventory scripts, relative to the module
+// root: make inventory-scripts writes them there from the inventory guide
+// (PRD #828, ADR 0056).
+const scriptsDir = "docs/guide/inventory"
+
+// repositoryBlobURL is the prefix of a committed file's page on GitHub, before
+// the ref and the file's path.
+const repositoryBlobURL = "https://github.com/timothymamo/shift2eu/blob/"
+
+// scriptName is the name of a source's inventory script, in scriptsDir and at
+// the bundle's root alike: the bundle keeps the script's own name, not a
+// content-addressed one, so a visitor saves the file the guide and the release
+// archive name (PRD #828 milestone 3).
+func scriptName(key string) string {
+	return "shift2eu-inventory-" + key + ".sh"
+}
 
 // hstsRecord is the HSTS record milestone 4 commits, relative to -site.
 const hstsRecord = "records/hsts.json"
@@ -227,7 +245,7 @@ func build(ctx context.Context, opts options) error {
 		return err
 	}
 
-	if data.Sources, err = sourcesData(root); err != nil {
+	if data.Sources, err = sourcesData(root, ref); err != nil {
 		return err
 	}
 
@@ -240,6 +258,20 @@ func build(ctx context.Context, opts options) error {
 		text, err := readIn(root, name)
 		if err != nil {
 			return fmt.Errorf("read the module root's %s: %w", name, err)
+		}
+
+		files = append(files, bundleFile{name: name, data: text})
+	}
+
+	// The inventory scripts, the committed files byte for byte under their own
+	// names, which the inventory page links for download and for reading
+	// (PRD #828 milestone 3).
+	for _, source := range inventoryguide.Sources() {
+		name := scriptName(source.Key)
+
+		text, err := readIn(root, filepath.Join(filepath.FromSlash(scriptsDir), name))
+		if err != nil {
+			return fmt.Errorf("read the inventory script %s/%s (make inventory-scripts writes it): %w", scriptsDir, name, err)
 		}
 
 		files = append(files, bundleFile{name: name, data: text})

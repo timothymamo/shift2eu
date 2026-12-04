@@ -177,6 +177,72 @@ func TestRunFailsABrokenSite(t *testing.T) {
 			wantTarget: "style.css",
 		},
 		{
+			// PRD #828 milestone 3: the three inventory scripts are manifest files
+			// like every other, so a script the edge serves from another release, or
+			// with a byte changed on the way, fails the check naming the script.
+			name: "an inventory script whose bytes changed",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.digests["shift2eu-inventory-gcp.sh"] = strings.Repeat("0", 64)
+			},
+			wantKind:   livecheck.KindManifestFile,
+			wantTarget: "shift2eu-inventory-gcp.sh",
+		},
+		{
+			// PRD #828 milestone 3: a script is served as text, never as
+			// something a browser shows as a page or hands to the download
+			// shelf as an anonymous binary. ci/sitedeploy uploads it with
+			// text/plain; charset=utf-8, so a live origin that serves the same
+			// bytes under another media type fails the check that names the
+			// file, even though every byte matches the manifest.
+			name: "an inventory script served as HTML",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.hostTLS.setHeader("/shift2eu-inventory-aws.sh", "Content-Type", "text/html; charset=utf-8")
+			},
+			wantKind:   livecheck.KindManifestFile,
+			wantTarget: "shift2eu-inventory-aws.sh",
+		},
+		{
+			name: "an inventory script served as a binary",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.hostTLS.setHeader("/shift2eu-inventory-azure.sh", "Content-Type", "application/octet-stream")
+			},
+			wantKind:   livecheck.KindManifestFile,
+			wantTarget: "shift2eu-inventory-azure.sh",
+		},
+		{
+			name: "an inventory script served as JavaScript",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.hostTLS.setHeader("/shift2eu-inventory-gcp.sh", "Content-Type", "text/javascript; charset=utf-8")
+			},
+			wantKind:   livecheck.KindManifestFile,
+			wantTarget: "shift2eu-inventory-gcp.sh",
+		},
+		{
+			// PRD #828 milestone 3: a script answers with one Content-Type, so
+			// two of them are read together and judged as a media type that
+			// parses to neither: the check names the file and both values rather
+			// than taking the first or the last one. The row guards the join of
+			// the header's values against a later switch to Header.Get.
+			name: "an inventory script served with two Content-Type headers, the first right",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.hostTLS.setHeader("/shift2eu-inventory-aws.sh", "Content-Type", "text/plain; charset=utf-8")
+				site.hostTLS.addHeader("/shift2eu-inventory-aws.sh", "Content-Type", "text/html")
+			},
+			wantKind:   livecheck.KindManifestFile,
+			wantTarget: "shift2eu-inventory-aws.sh",
+			wantReason: "text/plain; charset=utf-8, text/html",
+		},
+		{
 			name: "a manifest file answering a redirect without a Location",
 			mutate: func(t *testing.T, site *site) {
 				t.Helper()
@@ -885,6 +951,18 @@ func TestRunPassesTheAcceptedVariants(t *testing.T) {
 					header: http.Header{"Content-Type": {"text/javascript; charset=utf-8"}},
 					body:   moduleJS,
 				})
+			},
+		},
+		{
+			// PRD #828 milestone 3: an inventory script is judged by its media
+			// type, the way the module script is, and not by a charset an origin
+			// may leave out: text/plain alone still makes a visitor's browser show
+			// the script as text.
+			name: "an inventory script served as text without a charset",
+			mutate: func(t *testing.T, site *site) {
+				t.Helper()
+
+				site.hostTLS.setHeader("/shift2eu-inventory-gcp.sh", "Content-Type", "text/plain")
 			},
 		},
 		{

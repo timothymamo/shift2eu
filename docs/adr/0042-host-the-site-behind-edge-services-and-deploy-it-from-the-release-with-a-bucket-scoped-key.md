@@ -234,7 +234,8 @@ query or user info, a bucket that is no S3 bucket name, a version or a release t
 a missing key, client, writer or clock) and a bundle whose manifest does not parse strictly, names a
 path that is not one of the bundle's fixed flat names (so no `/`, `..`, `\`, `%`, control character,
 absolute or empty key), that does not list exactly the four pages, one asset of each kind (style, page
-script, `wasm_exec`, module), `LICENSE` and `NOTICE`, whose asset names do not match their digests,
+script, `wasm_exec`, module), `LICENSE` and `NOTICE` (and, since PRD #828 milestone 3, the three
+inventory scripts), whose asset names do not match their digests,
 whose files differ from their digests, or that holds a file the manifest does not list or one that is
 not a regular file. It uploads the bytes it checked, held in memory, never a second read of the bundle.
 
@@ -242,9 +243,13 @@ Everything it reads from outside is bounded: a manifest at 1 MiB, a bundle file 
 at 64 MiB (memory bounds, not the site's size budgets), the live page at 1 MiB, an error answer at
 64 KiB (read only for its code), a listing page at 8 MiB and the listing at 1,000 pages.
 
-**The upload order:** every content-addressed asset first, then `manifest.json`, then the four pages
-with `LICENSE` and `NOTICE` (issue #495; names without a digest, like the pages'), each group in sorted
-order. The first failed upload stops the run and fails the job: a failure before the pages leaves
+**The upload order:** every content-addressed asset first, with the inventory scripts (PRD #828: so the
+manifest never lists a file that answers 404; the cost, from the second release that ships them on, is that
+a deploy failing between the scripts and `manifest.json` leaves the site serving the new scripts under the
+old manifest until a rerun; when a script's bytes changed in that release, `verify.html`'s digest comparison
+and the live check report the mismatch until then, while identical scripts leave nothing to report), then
+`manifest.json`, then the four pages with `LICENSE` and `NOTICE` (issue #495), each group in sorted order.
+The first failed upload stops the run and fails the job: a failure before the pages leaves
 every page as it was, and the earlier release's assets are never deleted, so the pages still served
 keep working (no file of an earlier release is ever deleted; pruning them is a proposed follow-up, by
 hand or with another key). `manifest.json` is uploaded before the pages, so between it and the last
@@ -260,6 +265,7 @@ compare against the attested manifest, never the live one, so the window only de
 | `*.html` (the four pages) | `text/html; charset=utf-8` | `public, max-age=300` | none |
 | `manifest.json` | `application/json` | `public, max-age=300` | none |
 | `LICENSE`, `NOTICE` (issue #495) | `text/plain; charset=utf-8` | `public, max-age=300` | none |
+| `shift2eu-inventory-{aws,gcp,azure}.sh` (PRD #828 milestone 3: shown as text, never run) | `text/plain; charset=utf-8` | `public, max-age=300` | none |
 | `style.<h>.css` | `text/css; charset=utf-8` | `public, max-age=31536000, immutable` | none |
 | `page.<h>.js`, `wasm_exec.<h>.js` | `text/javascript; charset=utf-8` | `public, max-age=31536000, immutable` | none |
 | `module.<h>.js` | `text/javascript; charset=utf-8` | `public, max-age=31536000, immutable` | `gzip` |
@@ -381,7 +387,11 @@ nil (`newHTTPClient` in `ci/sitedeploy`), so the proxy variables are never consu
 - **A deploy that failed part-way:** `manifest.json` is uploaded before the pages, so a failure
   between the two leaves the live `manifest.json` naming the new release over the old pages until the
   redeploy (the re-run above), and `verify.html` reports the mismatch until then. A failure before
-  `manifest.json` leaves only unreferenced new assets.
+  `manifest.json` leaves only unreferenced new assets, and, since PRD #828 milestone 3 from the second
+  release that ships them on, the new inventory scripts served under the old `manifest.json` until the
+  deploy is rerun; when a script's bytes changed in that release, `verify.html`'s digest comparison and
+  the live check report the mismatch until then (identical scripts leave nothing to report). The repair
+  is rerunning the deploy (or R12).
 - **Roll back to an older release:** the deploy refuses it by design while a genuine higher release is
   live. The maintainer rolls back with their own key instead: with versioning, each of the four pages,
   `LICENSE`, `NOTICE` and `manifest.json` copied from its earlier version (R12); the earlier release's
@@ -793,3 +803,37 @@ decision above stands; this records what milestone 4 was to record.
   `SCW_SECRET_KEY` (none at repository level), its variables `SITE_BUCKET` and `SITE_REGION`
   (`nl-ams`), the `v*` tag rulesets with no bypass for the release-please App, and the skipped site jobs
   of a release run before the switch.
+
+## Amendment: the inventory scripts (PRD #828 milestone 3)
+
+2026-12-03. PRD #828 milestone 3 ships the three inventory scripts in the bundle (ADR 0056). The decision
+above is unchanged; where Recovery and R12 name the fixed keys (the pages, `LICENSE`, `NOTICE` and
+`manifest.json`), read the three scripts with them from that milestone on.
+
+- **Three more fixed keys:** `shift2eu-inventory-aws.sh`, `shift2eu-inventory-gcp.sh` and
+  `shift2eu-inventory-azure.sh` sit at the bundle's root, their names without a digest, like the pages'.
+  `ci/sitedeploy`'s bundle check (`checkComplete`) refuses a bundle without them. It uploads them with
+  the content-addressed assets, before `manifest.json`, so the manifest never lists a file that answers
+  404. The cost, from the second release that ships them on: a deploy that fails between the scripts and
+  `manifest.json` leaves the site serving the new scripts under the old manifest until a rerun of the
+  deploy, or R12; when a script's bytes changed in that release, `verify.html`'s digest comparison and the
+  live check report the mismatch until then (identical scripts leave nothing to report). They go up as
+  `text/plain; charset=utf-8` with `public, max-age=300` (the table above). The live check judges their bytes and their media type (ADR 0043, amendment for PRD #828).
+- **No older bundle through a newer deploy program:** since `checkComplete` refuses a bundle without the
+  scripts, a deploy program of a release at or after the milestone cannot deploy a bundle from before
+  it. A rollback stays the maintainer's R12 restore with their own key, as Recovery says; R12 takes the
+  scripts to restore and check from the good release's manifest, so the same block serves a rollback to
+  either side of the milestone.
+- **The newer scripts outlive a rollback across the milestone:** the deploy never deletes, and an
+  earlier release has no script to restore, so the newer release's scripts stay in the bucket and are
+  still served, unlisted by the restored `manifest.json` (as the newer `about.html` after a rollback
+  across issue #528). R12 prints the `delete-object` line for each; the maintainer removes them by hand
+  (their own key, then an Edge Services cache purge) when they should not stay, and the fixing release
+  that follows the rollback uploads them again.
+
+*Amended 2026-12-04 (PRD #828 milestone 3, the maintainer's site review of PR #857):* the review saw
+the inventory page's same-origin "View it" save the script rather than show it, and asked for "View
+it" to open the script on GitHub, where it is maintained (history, highlighting), at the build's ref
+in a new tab; "Download the script" stays the same-origin link with `download`. For a reason of their
+own, the scripts stay `text/plain; charset=utf-8` in the table above: a direct visit to a script's URL
+then shows it as text, and the browser never runs it.

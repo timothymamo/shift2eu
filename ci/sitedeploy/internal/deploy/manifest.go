@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 )
@@ -18,8 +19,9 @@ const ManifestName = "manifest.json"
 const maxManifestBytes = 1 << 20
 
 // The names a bundle may hold besides manifest.json (doc.go, "The bundle it
-// consumes"): the five pages, the four content-addressed assets and the two
-// legal texts. Nothing else can become an object key.
+// consumes"): the five pages, the four content-addressed assets, the two
+// legal texts and the three inventory scripts. Nothing else can become an
+// object key.
 var (
 	pageName  = regexp.MustCompile(`^(?:about|index|inventory|privacy|verify)\.html$`)
 	assetName = regexp.MustCompile(`^(?:style\.([0-9a-f]{16})\.css|(?:page|wasm_exec|module)\.([0-9a-f]{16})\.js)$`)
@@ -35,6 +37,21 @@ const (
 // isLegalText reports whether name is exactly one of the two legal texts.
 func isLegalText(name string) bool {
 	return name == licenseName || name == noticeName
+}
+
+// inventoryScripts are the inventory scripts at the bundle's root, under their
+// own names (PRD #828 milestone 3): the files the inventory page links for
+// download and for reading, which hold no digest in their names.
+var inventoryScripts = []string{
+	"shift2eu-inventory-aws.sh",
+	"shift2eu-inventory-gcp.sh",
+	"shift2eu-inventory-azure.sh",
+}
+
+// isInventoryScript reports whether name is exactly one of the three
+// inventory scripts.
+func isInventoryScript(name string) bool {
+	return slices.Contains(inventoryScripts, name)
 }
 
 // tagPattern is a release tag, vMAJOR.MINOR.PATCH, each part at most nine
@@ -326,7 +343,7 @@ func checkVersionText(v string) error {
 // isBundleFile reports whether name is one of the names a bundle may hold
 // besides manifest.json.
 func isBundleFile(name string) bool {
-	return pageName.MatchString(name) || assetName.MatchString(name) || isLegalText(name)
+	return pageName.MatchString(name) || assetName.MatchString(name) || isLegalText(name) || isInventoryScript(name)
 }
 
 // assetDigestPrefix returns the <h> of a content-addressed asset's name, and

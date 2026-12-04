@@ -5,14 +5,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // This file holds the checks of the inventory scripts' generation (PRD #828,
@@ -752,4 +759,352 @@ func firstLineDifference(want, got []byte) string {
 	}
 
 	return "the two are equal"
+}
+
+// The inventory scripts' one list (issue #864, item 1): the three names are declared in five places today, because
+// Go's internal rule and the CI tooling's import allow lists keep the packages that need them from importing a
+// shared list -- this file's inventoryScripts table, the scripts a live site must serve, the names a bundle may hold,
+// the names ci/sitebuild derives, and the files every release archive must ship. Each copy is read from its own
+// source -- the four Go and shell declarations from their text, the site test's table from the variable in this file
+// -- so the check needs no import of an internal package. Adding a source still means editing four copies by hand,
+// which no check here ties to the list, because each pins other behaviour of the page or the browser test it lives in:
+// test/site/inventory_test.go's guideSources (~line 47), test/browser/inventory_test.go's download table (~lines
+// 220-228), the privacy page's prose (site/privacy.html) and the verification page's prose (site/verify.html).
+const (
+	// livecheckScriptList declares the scripts a live site must serve.
+	livecheckScriptList = "ci/sitecheck/internal/livecheck/round.go"
+	// deployScriptList declares the names a bundle may hold.
+	deployScriptList = "ci/sitedeploy/internal/deploy/manifest.go"
+	// inventoryGuideSources names the sources ci/sitebuild derives a script's name from.
+	inventoryGuideSources = "ci/internal/inventoryguide/guide.go"
+	// sitebuildScriptName is where ci/sitebuild derives a script's name from a source's key.
+	sitebuildScriptName = "ci/sitebuild/build.go"
+	// releaseScriptList declares the scripts every release archive must ship.
+	releaseScriptList = ".github/scripts/verify-archives.sh"
+	// thisFile is this check's own file, which holds the inventoryScripts table the other checks of the package
+	// iterate: the table is the fifth copy of the list, and a source added to it alone would drift silently.
+	thisFile = "test/site/inventory_scripts_test.go"
+)
+
+// shellGuideScripts matches the line of the release's archive check that appends an inventory script to guide_scripts.
+var shellGuideScripts = regexp.MustCompile(`guide_scripts\+=\("([^"]*)"\)`)
+
+// shellForLoop matches the for loop that fills guide_scripts, one word per source.
+var shellForLoop = regexp.MustCompile(`^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;]*);\s*do$`)
+
+// shellLoopReach is how many lines above the guide_scripts appending line the check looks for the loop that fills
+// it: the loop and the lines of its body, no further, so another loop can never answer for it.
+const shellLoopReach = 3
+
+// TestEveryInventoryScriptListHoldsTheSameScripts holds the five copies of the inventory scripts' list together (issue
+// #864, item 1): a fourth script is added to all five, or the check fails naming the copy that was forgotten. It reads
+// each copy from its own source, so a list this check cannot find fails rather than passing with nothing compared.
+func TestEveryInventoryScriptListHoldsTheSameScripts(t *testing.T) {
+	t.Parallel()
+
+	root := theRepositoryRoot(t)
+	at := func(relative string) string { return filepath.Join(root, filepath.FromSlash(relative)) }
+
+	lists := []struct {
+		// name is the copy of the list, as a failure names it.
+		name string
+		// files are the files the copy is declared in, relative to the module root.
+		files []string
+		// scripts is the copy's scripts.
+		scripts []string
+	}{
+		{
+			name:    "live check",
+			files:   []string{livecheckScriptList},
+			scripts: goStringList(t, at(livecheckScriptList), "inventoryScripts"),
+		},
+		{
+			name:    "deploy",
+			files:   []string{deployScriptList},
+			scripts: goStringList(t, at(deployScriptList), "inventoryScripts"),
+		},
+		{
+			name:    "bundle builder",
+			files:   []string{inventoryGuideSources, sitebuildScriptName},
+			scripts: guideScriptNames(t, at(inventoryGuideSources), at(sitebuildScriptName)),
+		},
+		{
+			name:    "release archives",
+			files:   []string{releaseScriptList},
+			scripts: shellScriptList(t, at(releaseScriptList)),
+		},
+		{
+			name:    "site test table",
+			files:   []string{thisFile},
+			scripts: scriptFileNames(inventoryScripts),
+		},
+	}
+
+	for _, list := range lists {
+		if len(list.scripts) == 0 {
+			t.Fatalf("the %s's list of inventory scripts reads no script from %v, so the check compares nothing: the list is the scripts a release ships (issue #864)",
+				list.name, list.files)
+		}
+	}
+
+	want := slices.Sorted(slices.Values(lists[0].scripts))
+
+	for _, list := range lists[1:] {
+		if diff := cmp.Diff(want, slices.Sorted(slices.Values(list.scripts))); diff != "" {
+			t.Errorf("the %s's list of inventory scripts differs from the %s's (%v), which the check holds every copy to (-want +got):\n%s\nThe three names are declared in five places, four of them in packages or scripts that cannot import another's list, so every copy is changed with the others, and a new source's script is added to all of them, the site test's own table (test/site/inventory_scripts_test.go) included (issue #864)",
+				list.name, lists[0].name, lists[0].files, diff)
+		}
+	}
+}
+
+// scriptFileNames returns the file name of each script the package's own inventoryScripts table names, so the table is
+// held to the other copies of the list rather than drifting from them: the table is what every other check in this
+// package iterates, so it decides which scripts a bundle must hold and the inventory page must offer.
+func scriptFileNames(scripts []inventoryScript) []string {
+	names := make([]string, 0, len(scripts))
+
+	for _, script := range scripts {
+		names = append(names, path.Base(script.path))
+	}
+
+	return names
+}
+
+// goStringList returns the strings of the composite literal a Go source file assigns to name, such as
+// inventoryScripts = []string{"a", "b"}, failing the test when the file declares no such list.
+func goStringList(t *testing.T, path, name string) []string {
+	t.Helper()
+
+	file := parseGoFile(t, path)
+
+	var (
+		scripts []string
+		found   bool
+	)
+
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+
+		for i, ident := range spec.Names {
+			if ident.Name != name || i >= len(spec.Values) {
+				continue
+			}
+
+			literal, ok := spec.Values[i].(*ast.CompositeLit)
+			if !ok {
+				continue
+			}
+
+			found = true
+
+			for _, element := range literal.Elts {
+				basic, ok := element.(*ast.BasicLit)
+				if !ok || basic.Kind != token.STRING {
+					t.Fatalf("%s's %s holds an element that is no string literal, so the check cannot read the script's name (issue #864)", path, name)
+				}
+
+				scripts = append(scripts, unquote(t, path, basic))
+			}
+		}
+
+		return true
+	})
+
+	if !found {
+		t.Fatalf("%s declares no %s = []string{...}, so the check read no list: it names the scripts by that variable (issue #864)", path, name)
+	}
+
+	return scripts
+}
+
+// guideScriptNames returns the inventory scripts ci/sitebuild derives: scriptName puts its prefix and suffix around
+// each key ci/internal/inventoryguide's Sources names, so a fourth source there adds a fourth script to the bundle and
+// the page without a second list to change.
+func guideScriptNames(t *testing.T, sourcesPath, derivationPath string) []string {
+	t.Helper()
+
+	prefix, suffix := scriptNameFormat(t, derivationPath)
+	keys := guideSourceKeys(t, sourcesPath)
+
+	names := make([]string, 0, len(keys))
+	for _, key := range keys {
+		names = append(names, prefix+key+suffix)
+	}
+
+	return names
+}
+
+// guideSourceKeys returns the keys of the sources ci/internal/inventoryguide's Sources names, in the guide's order.
+func guideSourceKeys(t *testing.T, path string) []string {
+	t.Helper()
+
+	file := parseGoFile(t, path)
+
+	var keys []string
+
+	for _, decl := range file.Decls {
+		function, ok := decl.(*ast.FuncDecl)
+		if !ok || function.Name.Name != "Sources" || function.Body == nil {
+			continue
+		}
+
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			literal, ok := node.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+
+			for _, element := range literal.Elts {
+				entry, ok := element.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+
+				field, ok := entry.Key.(*ast.Ident)
+				if !ok || field.Name != "Key" {
+					continue
+				}
+
+				value, ok := entry.Value.(*ast.BasicLit)
+				if !ok || value.Kind != token.STRING {
+					t.Fatalf("%s's Sources names a source's Key with no string literal, so the check cannot derive its script's name (issue #864)", path)
+				}
+
+				keys = append(keys, unquote(t, path, value))
+			}
+
+			return true
+		})
+	}
+
+	if len(keys) == 0 {
+		t.Fatalf("%s's Sources names no source, so the check derives no script: the three sources are what the scripts are generated for (issue #864)", path)
+	}
+
+	return keys
+}
+
+// scriptNameFormat returns the prefix and the suffix ci/sitebuild's scriptName puts around a source's key, so the check
+// derives a script's name from the builder's own format rather than a copy of it. The check holds scriptName to exactly
+// two string literals, one either side of the key, and that shape is the check's to keep: a refactor of scriptName that
+// no longer reads that way is a reason to teach this check the new shape, never to bend scriptName back into two
+// literals for it, since the builder's code answers to the site's bundle, not to this test.
+func scriptNameFormat(t *testing.T, path string) (prefix, suffix string) {
+	t.Helper()
+
+	file := parseGoFile(t, path)
+
+	for _, decl := range file.Decls {
+		function, ok := decl.(*ast.FuncDecl)
+		if !ok || function.Name.Name != "scriptName" || function.Body == nil {
+			continue
+		}
+
+		var literals []string
+
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			if basic, ok := node.(*ast.BasicLit); ok && basic.Kind == token.STRING {
+				literals = append(literals, unquote(t, path, basic))
+			}
+
+			return true
+		})
+
+		if len(literals) != 2 {
+			t.Fatalf("%s's scriptName holds %d string literals (%v), want the two a script's name is built from around the source's key: the check derives every script's name from them (issue #864). If scriptName was refactored to build the name another way, teach this check the new way instead of changing scriptName back: the builder's code serves the bundle, this check reads it",
+				path, len(literals), literals)
+		}
+
+		return literals[0], literals[1]
+	}
+
+	t.Fatalf("%s holds no scriptName function, so the check cannot derive the bundle's scripts from the guide's sources (issue #864)", path)
+
+	return "", ""
+}
+
+// shellScriptList returns the inventory scripts .github/scripts/verify-archives.sh lists as guide_scripts: the check
+// reads the line that appends to the array and the for loop that fills it, one word per source. That loop is the one
+// within shellLoopReach lines above the appending line, and its variable has to be the one the appended template
+// substitutes: an appending line that lost its own loop fails here rather than being answered for by a loop above it,
+// such as the guide_programs loop, whose variable and words would derive the same three names and pass.
+func shellScriptList(t *testing.T, file string) []string {
+	t.Helper()
+
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("read %s: %v: the check reads the scripts every release archive must ship (issue #864)", file, err)
+	}
+
+	lines := strings.Split(string(data), "\n")
+
+	for i, line := range lines {
+		template := shellGuideScripts.FindStringSubmatch(line)
+		if template == nil {
+			continue
+		}
+
+		// The loop fills the array on the lines just below its for: the scan stops a few lines up, so it cannot
+		// bind to another loop that happens to sit higher in the file.
+		near := lines[max(0, i-shellLoopReach):i]
+
+		for above := len(near) - 1; above >= 0; above-- {
+			loopLine := max(0, i-shellLoopReach) + above
+
+			loop := shellForLoop.FindStringSubmatch(strings.TrimSpace(lines[loopLine]))
+			if loop == nil {
+				continue
+			}
+
+			variable, words := loop[1], strings.Fields(loop[2])
+
+			if !strings.Contains(template[1], "${"+variable+"}") {
+				t.Fatalf("%s's guide_scripts+= line on line %d appends %q, which holds no ${%s}: the for loop %d lines above it (line %d) fills another array, so the check cannot read the scripts every archive must ship from it (issue #864)",
+					file, i+1, template[1], variable, i-loopLine, loopLine+1)
+			}
+
+			scripts := make([]string, 0, len(words))
+			for _, word := range words {
+				scripts = append(scripts, path.Base(strings.ReplaceAll(template[1], "${"+variable+"}", word)))
+			}
+
+			return scripts
+		}
+
+		t.Fatalf("%s appends to guide_scripts on line %d with no for loop within the %d lines above it, so the check cannot read the scripts every archive must ship: the loop that fills guide_scripts is what the check reads, and it will not take a loop further up the file for it (issue #864)",
+			file, i+1, shellLoopReach)
+	}
+
+	t.Fatalf("%s holds no guide_scripts+=(...) line, so the check read no list of the scripts every release archive must ship (issue #864)", file)
+
+	return nil
+}
+
+// parseGoFile parses the Go source at path, failing the test when it cannot: the check reads the declarations that hold
+// the inventory scripts' names rather than importing the packages that declare them, since Go's internal rule keeps
+// them out of this package's reach.
+func parseGoFile(t *testing.T, path string) *ast.File {
+	t.Helper()
+
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+
+	return file
+}
+
+// unquote returns the value of a Go string literal, failing the test when it does not read as one.
+func unquote(t *testing.T, path string, literal *ast.BasicLit) string {
+	t.Helper()
+
+	value, err := strconv.Unquote(literal.Value)
+	if err != nil {
+		t.Fatalf("read %s's string literal %s: %v", path, literal.Value, err)
+	}
+
+	return value
 }
