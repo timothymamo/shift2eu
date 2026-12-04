@@ -7597,11 +7597,15 @@ func auditLineHolding(lines []string, text string) string {
 // auditRunnerCacheClauses are the clauses of issue #869's rule, as the record and the verify step's scripts
 // hold them: R/externals may be a link into the runner image's own cache directory, /opt/runner-cache, when
 // the directory it resolves to is one below that prefix, named directly by the link's text, itself no link,
-// root-owned with the uid 0 the steps hard-code, writable by neither group nor world, with no link on any
-// component below it down to node*/bin/node; and the record step prints each resolved node's path with its
-// owner and its mode, so the next layout change is read from one run (issue #869, run 47330181727). Each
-// clause is found by the fragments its lines hold, so the case names the rule without copying the step's
-// wording; dropping the clause's lines must draw the check's refusal, which names the step.
+// root-owned with the uid 0 the steps hard-code, writable by neither group nor world, with the cache
+// directory and every directory between it and the target no link, root-owned and writable by neither group
+// nor world, and no link on any component below the target down to node*/bin/node; both steps read the
+// target's owner and its mode with one stat and refuse an empty mode; and the record step prints each
+// resolved node's path with its owner and its mode, and the externals target's path with its own, so the next
+// layout change is read from one run and a refusal for an owner or a mode shows both (issue #869, run
+// 47330181727, its audit finding S1 and review findings 1 to 3, 6). Each clause is found by the fragments its
+// lines hold, so the case names the rule without copying the step's wording; dropping the clause's lines must
+// draw the check's refusal, which names the step.
 var auditRunnerCacheClauses = []struct {
 	name string
 	// steps are the steps whose scripts hold the clause, and the ones a case drops it from.
@@ -7639,6 +7643,38 @@ var auditRunnerCacheClauses = []struct {
 		name:     "the record step's per-node owner and mode line",
 		steps:    []string{auditModelRecordStep},
 		patterns: []*regexp.Regexp{regexp.MustCompile(`stat.*%[uU].*%[aA]|stat.*%[aA].*%[uU]`)},
+	},
+	{
+		// The record step's plain line for the externals target, which prints its path with its owner and its
+		// mode before the ancestor check and the rule refuse it: a refusal of a cache target for its owner or
+		// its mode shows both in the same run, never only the rule that refused it (issue #869's review
+		// finding 1).
+		name:     "the record step's line for the externals target's owner and mode",
+		steps:    []string{auditModelRecordStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetLinePrefix))},
+	},
+	{
+		// The one read of the target's owner and its mode: a stat that fails leaves both empty, so the rule
+		// compares nothing it has not read (issue #869's audit finding S1, review finding 2).
+		name:     "the one read of the externals target's owner and its mode",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetStatSeam))},
+	},
+	{
+		// The refusal of an empty mode, which fails closed: a target whose mode no stat could read is refused
+		// rather than passed for a mode a comparison accepted (issue #869's audit finding S1, review finding
+		// 2).
+		name:     "the refusal of an empty mode",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetModeRefusal))},
+	},
+	{
+		// The image's cache directory and every directory between it and the target: no link, root's
+		// ownership and no group or world write for each, not the target alone (issue #869's review finding
+		// 3).
+		name:     "the check of the cache directory and every directory between it and the target",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepAncestorLoopSeam))},
 	},
 }
 
