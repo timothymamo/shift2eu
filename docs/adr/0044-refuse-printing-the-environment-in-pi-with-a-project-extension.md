@@ -1803,9 +1803,16 @@ The rounds above hold both lists at "1000 ms per command" of wall clock over 32 
 under load with no pattern changed (1090 to 1325 ms), so `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
 now measures node's CPU time, best of several runs, which load barely moves (`test/architecture/pienvdenycost_test.go`):
 
-- **Per case, the whole list** stays bounded at 1000 ms, on the best of up to three runs.
-- **Per pattern**, one above a 100 ms floor at 32 KB must grow less than eightfold from the command cut at 8 KB
-  to all 32 KB (best of five each): a linear pattern grows about fourfold, a quadratic one about sixteenfold.
+- **Reference units, not milliseconds.** GitHub's hosted runner took 4 to 15 times the VM's CPU time for the same
+  matches (CI run 47364828531), so every absolute bound is in units of a fixed linear match, `(?:'){400}x` over
+  32 KB of single quotes, which node measures in the same process between the patterns it scales (about 25 ms on
+  the VM). The milliseconds below are the VM equivalents.
+- **Per case, the whole list** stays bounded at 40 units (about 1000 ms), on the best of up to three runs, the first
+  pass included.
+- **Per pattern**, one above a floor of 4 units (about 100 ms) at 32 KB must grow less than eightfold from the
+  command cut at 8 KB to all 32 KB (best of five each): a linear pattern grows about fourfold, a quadratic one about
+  sixteenfold.
 - **One named exception**: the `gh auth status` token pattern, recorded as quadratic in round 9 of issue #815 (about 40 to
-  54 ms at 32 KB today), is exempt from the growth check alone, still counts in its case's total, and is held to
-  its own 250 ms ceiling until a follow-up makes it linear. A second exception is a decision to record here.
+  54 ms at 32 KB today, under 2 units), is exempt from the growth check alone, still counts in its case's total, and
+  is held to its own ceiling of 10 units (about 250 ms) until a follow-up makes it linear. A second exception is a
+  decision to record here.
