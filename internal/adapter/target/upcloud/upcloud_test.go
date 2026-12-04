@@ -1469,6 +1469,98 @@ func TestCatalogNodeCountsAndMinimumStorage(t *testing.T) {
 	}
 }
 
+// TestCatalogDatabasePlanMinimumStorage pins issue #817's data: the fewest GiB
+// of storage UpCloud sells a plan of one of its four database offerings with,
+// which its MySQL and PostgreSQL configuration pages state as a range per compute
+// plan ("The storage column shows the range of storage you can select with each
+// compute plan."). The minimum is the same for a 1, 2 or 3 node service, so all
+// four offerings state it on every one of their 19 plans, and no other UpCloud
+// offering states a plan minimum at all: a refresh that moves one plan to another
+// range, or adds the key elsewhere, fails here before it changes an estimate.
+func TestCatalogDatabasePlanMinimumStorage(t *testing.T) {
+	t.Parallel()
+
+	// wantMinGiB is the fewest GiB each plan is sold with: 10 for the two smallest
+	// standard plans and the smallest memory one, 80 for the nine plans up to 32
+	// vCPU or 16 vCPU of memory, and 500 for the four largest standard plans and
+	// the four largest memory ones.
+	wantMinGiB := map[string]int64{
+		"rdb.standard.2CPU-8GB":    10,
+		"rdb.standard.4CPU-16GB":   10,
+		"rdb.memory.2CPU-16GB":     10,
+		"rdb.standard.8CPU-32GB":   80,
+		"rdb.standard.12CPU-48GB":  80,
+		"rdb.standard.16CPU-64GB":  80,
+		"rdb.standard.24CPU-96GB":  80,
+		"rdb.standard.32CPU-128GB": 80,
+		"rdb.memory.4CPU-32GB":     80,
+		"rdb.memory.8CPU-64GB":     80,
+		"rdb.memory.12CPU-96GB":    80,
+		"rdb.memory.16CPU-128GB":   80,
+		"rdb.standard.48CPU-192GB": 500,
+		"rdb.standard.64CPU-256GB": 500,
+		"rdb.standard.80CPU-320GB": 500,
+		"rdb.memory.24CPU-192GB":   500,
+		"rdb.memory.32CPU-256GB":   500,
+		"rdb.memory.48CPU-384GB":   500,
+		"rdb.memory.64CPU-512GB":   500,
+	}
+
+	// databaseOfferings are the four offerings whose plans the pages price, and
+	// the only UpCloud offerings that state a plan minimum.
+	databaseOfferings := []string{
+		"Managed MySQL",
+		"Managed MySQL Multi-node",
+		"Managed PostgreSQL",
+		"Managed PostgreSQL Multi-node",
+	}
+
+	cat := catalogOf(t)
+	seen := make(map[string]bool, len(wantMinGiB))
+
+	for _, name := range databaseOfferings {
+		for _, p := range offeringNamed(t, cat, name).Plans {
+			want, expected := wantMinGiB[p.Name]
+			if !expected {
+				t.Errorf("offering %s sells plan %s, want no plan the configuration pages' table does not state a range for",
+					text.Quote(name), text.Quote(p.Name))
+
+				continue
+			}
+
+			seen[p.Name] = true
+
+			if p.MinimumStorageGiB != want {
+				t.Errorf("offering %s plan %s has MinimumStorageGiB %d, want %d",
+					text.Quote(name), text.Quote(p.Name), p.MinimumStorageGiB, want)
+			}
+		}
+	}
+
+	for name := range wantMinGiB {
+		if !seen[name] {
+			t.Errorf("the four database offerings sell no plan called %s, want one: the configuration pages state its storage range",
+				text.Quote(name))
+		}
+	}
+
+	// The other offerings' plans bill no minimum: UpCloud's server, Kubernetes,
+	// Valkey and OpenSearch plans are sold with their storage or without one, and
+	// no page states a minimum for them.
+	for _, o := range cat.Offerings() {
+		if slices.Contains(databaseOfferings, o.Name) {
+			continue
+		}
+
+		for _, p := range o.Plans {
+			if p.MinimumStorageGiB != 0 {
+				t.Errorf("offering %s plan %s has MinimumStorageGiB %d, want 0: only the four database offerings state a plan minimum",
+					text.Quote(o.Name), text.Quote(p.Name), p.MinimumStorageGiB)
+			}
+		}
+	}
+}
+
 // TestMinimumStorageEstimateThroughEmbeddedCatalog pins ADR 0055's minimum billed
 // size on the snapshot the adapter embeds: UpCloud bills at least 250 GiB of File
 // Storage, so a 50 GiB share is priced at 250 × 0.1521 = 38.03, not at the 7.61
