@@ -48,9 +48,10 @@ import (
 // back as no violation: the first two stay under piPatternCostFloor, where the check measures and judges nothing, and the
 // last one is exactly the linear pattern whose 32 KiB time grew to seconds under load without a pattern changing (issue
 // #866).
-// A list of such linear patterns, each well under piPatternCostTotal and together over it, is one total violation: the
-// bound on the sum that the cost test held before issue #866, which the extension's running of every pattern of both
-// lists before it allows a command still needs (the review's finding 1).
+// A list of linear patterns, each one far under both piPatternCostFloor and piPatternCostTotal and together over the
+// total, is one total violation: the bound on the sum that the cost test held before issue #866, which the extension's
+// running of every pattern of both lists before it allows a command still needs, and the one bound a list of patterns
+// that are cheap on their own can fail (the review's finding 1).
 // Every row also pins how much the check measured: piPatternCheck.measured is every pattern/case pair, so a run of node
 // that timed nothing fails here instead of passing with no violation to report (the review's finding 3), and
 // piPatternCheck.judged is the pairs above the floor, which is what tells a row pinning an expensive linear pattern from
@@ -64,6 +65,16 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 	// bound's length, and a run of one character is what an instruction or a minified file fills it with.
 	command := strings.Repeat("'", piMaxCommandLength)
 	cases := []piCostCase{{name: "single quotes", command: command}}
+
+	// The total row's list: ninety linear patterns that each scan four hundred quotes, measured on 2026-12-04 at about
+	// 24 ms over the 32 KiB command (best of five, a ratio of 4.1 from the command cut at 8 KiB). Each one is well
+	// under piPatternCostFloor, so the check judges none of them and pays for no re-measurement, and together they take
+	// about 2200 ms, twice piPatternCostTotal. That is what makes them the row for the bound on the list: no pattern of
+	// it is expensive enough to be a growth violation, and the whole list over the bound is the one verdict it can get.
+	linearPatterns := make([]string, 90)
+	for i := range linearPatterns {
+		linearPatterns[i] = fmt.Sprintf(`(?:'){400}%c`, 'a'+rune(i%26))
+	}
 
 	tests := []struct {
 		name string
@@ -118,17 +129,14 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 		},
 		{
 			// The bound on the sum, which the extension needs because it runs every pattern of both lists before it
-			// allows a command: nine linear patterns of four thousand quotes, measured on 2026-12-04 at 199 to 241 ms each
-			// over the 32 KiB command, best of five, a ratio of 4.6 to 6.0. Each of them is well under
-			// piPatternCostTotal and together they are about two thousand milliseconds over it, twice the bound.
-			name: "a list of linear patterns that is over the total alone",
-			patterns: []string{
-				"(?:'){4000}z", "(?:'){4000}y", "(?:'){4000}x", "(?:'){4000}w", "(?:'){4000}v",
-				"(?:'){4000}u", "(?:'){4000}t", "(?:'){4000}s", "(?:'){4000}r",
-			},
-			growth: nil,
-			total:  1,
-			judged: 9,
+			// allows a command: linearPatterns, a list of ninety pattern/case pairs whose first-pass times add up to twice
+			// piPatternCostTotal and whose patterns each take about a quarter of the floor, so the check judges none of
+			// them. The sum is the only bound such a list can fail, and its own slowest pattern is far from it.
+			name:     "a list of linear patterns that is over the total alone",
+			patterns: linearPatterns,
+			growth:   nil,
+			total:    1,
+			judged:   0,
 		},
 	}
 
