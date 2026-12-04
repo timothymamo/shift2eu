@@ -5389,27 +5389,30 @@ const (
 		"            echo \"::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks, R/externals
-	// to R/externals.<version>, a directory named directly by the link's text (issue #867).
-	auditModelExternalsRuleCond = "            if [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ] || [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ]; then\n"
+	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks: R/externals
+	// to R/externals.<version>, a directory named directly by the link's text, or, since the hosted image
+	// links it into its own cache, to a root-owned directory below /opt/runner-cache/ that neither group nor
+	// world can write (issue #867, issue #869).
+	auditModelExternalsRuleCond = "            if [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ] || { { [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ]; } && { [ \"${cached}\" = \"${target}\" ] || [ \"${owner}\" != 0 ] || [ -n \"$(find \"${target}\" -maxdepth 0 -perm /022)\" ]; }; }; then\n"
 	// auditModelExternalsRuleBranch is the record step's refusal of the rule: it runs before any session, so
 	// it prints the link's text and its resolved target, each with its control characters and its %
 	// rendered as ? (issue #867's review).
 	auditModelExternalsRuleBranch = auditModelExternalsRuleCond +
-		"              echo \"::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	// auditModelVerifyExternalsRuleBranch is the verify step's refusal of the rule: it runs after a session
 	// that may own every path under /home/runner, so it names its check and the root node.paths records,
 	// never the link's text or its target (issue #847's audit finding M1, issue #867's review).
 	auditModelVerifyExternalsRuleBranch = auditModelExternalsRuleCond +
-		"              echo \"::error title=Audit model::the link check found the externals link ${recorded%%\"${nl}\"*}/externals, want a link to the directory ${recorded%%\"${nl}\"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the link check found the externals link ${recorded%%\"${nl}\"*}/externals, want a link, named directly, to the directory ${recorded%%\"${nl}\"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	// auditModelExternalsHead and auditModelExternalsTail resolve the runner's externals directory around
 	// the rule's refusal before either step reads a node: the hosted image's R/externals is a link to
-	// R/externals.<version> (actions/runner src/Misc/layoutbin/update.sh.template at 59540b3e), and every
-	// later line reads ${externals}, the resolved real path (issue #867).
+	// R/externals.<version> (actions/runner src/Misc/layoutbin/update.sh.template at 59540b3e) or into the
+	// image's cache under /opt/runner-cache, and every later line reads ${externals}, the resolved real path
+	// (issue #867, issue #869).
 	auditModelExternalsHead = "          externals=\"${runner}/externals\"\n" +
 		"          if [ -L \"${externals}\" ]; then\n" +
 		"            text=\"$(readlink \"${externals}\")\" || text=\"\"\n" +
@@ -5418,7 +5421,12 @@ const (
 		"              /*) direct=\"${text%/}\" ;;\n" +
 		"              *) direct=\"${runner}/${text%/}\" ;;\n" +
 		"            esac\n" +
-		"            release=\"${target#\"${runner}\"/externals.}\"\n"
+		"            release=\"${target#\"${runner}\"/externals.}\"\n" +
+		"            cached=\"${target#/opt/runner-cache/}\"\n" +
+		"            owner=\"\"\n" +
+		"            if [ -d \"${target}\" ]; then\n" +
+		"              owner=\"$(stat -c '%u' \"${target}\")\" || owner=\"\"\n" +
+		"            fi\n"
 	auditModelExternalsTail = "            externals=\"${target}\"\n" +
 		"          fi\n"
 	// auditModelExternalsLines and auditModelVerifyExternalsLines are the record and the verify step's
@@ -5471,6 +5479,7 @@ const (
 		auditModelNodeLinkBranch +
 		"              case \"${part}\" in\n" +
 		"                \"/home/runner\"/*) part=\"${part%/*}\" ;;\n" +
+		"                \"${externals}\"/*) part=\"${part%/*}\" ;;\n" +
 		"                *) break ;;\n" +
 		"              esac\n" +
 		"            done\n" +
@@ -5482,14 +5491,16 @@ const (
 		auditModelLibNodeBranch
 
 	// auditModelRecordNodeChecks is every node check the record step runs, whole: node24's requirement and
-	// the loop over R/externals/node*/bin/node the others sit in, each accepted node joining the set the
-	// step digests and records.
+	// the loop over R/externals/node*/bin/node the others sit in, each accepted node printed with its owner
+	// and its mode and joining the set the step digests and records (issue #869).
 	auditModelRecordNodeChecks = auditModelExternalsLines +
 		auditModelNode24Branch +
 		"          nodes=()\n" +
 		"          for node in \"${externals}\"/node*/bin/node; do\n" +
 		auditModelNodeShownLine +
 		auditModelNodeBody +
+		"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${node}\")\" || info=\"owner and mode unreadable\"\n" +
+		"            echo \"the runner node ${shown}: ${info//[[:cntrl:]]/?}\"\n" +
 		"            nodes+=(\"${node}\")\n" +
 		"          done\n"
 
@@ -6255,7 +6266,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a record step whose externals rule follows a chain of links",
 			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelExternalsRuleBranch,
-				strings.Replace(auditModelExternalsRuleBranch, ` || [ "${direct}" != "${target}" ]`, "", 1))),
+				strings.Replace(auditModelExternalsRuleBranch, `[ "${direct}" != "${target}" ] || `, "", 1))),
 			want: []string{wants["externals rule"]},
 			what: "the record step whose externals rule reads readlink -f alone, so a link to a second link " +
 				"hides a target the rule never checked (issue #867)",
