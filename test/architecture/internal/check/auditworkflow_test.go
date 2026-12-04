@@ -7582,3 +7582,140 @@ func auditLineHolding(lines []string, text string) string {
 
 	return ""
 }
+
+// auditRunnerCacheClauses are the clauses of issue #869's rule, as the record and the verify step's scripts
+// hold them: R/externals may be a link into the runner image's own cache directory, /opt/runner-cache, when
+// the directory it resolves to is one below that prefix, named directly by the link's text, itself no link,
+// root-owned with the uid 0 the steps hard-code, writable by neither group nor world, with no link on any
+// component below it down to node*/bin/node; and the record step prints each resolved node's path with its
+// owner and its mode, so the next layout change is read from one run (issue #869, run 47330181727). Each
+// clause is found by the fragments its lines hold, so the case names the rule without copying the step's
+// wording; dropping the clause's lines must draw the check's refusal, which names the step.
+var auditRunnerCacheClauses = []struct {
+	name string
+	// steps are the steps whose scripts hold the clause, and the ones a case drops it from.
+	steps []string
+	// patterns are the fragments the clause's lines are found by: each must match at least one line of the
+	// step's script, comments aside, and the case drops every line that matches any of them.
+	patterns []*regexp.Regexp
+}{
+	{
+		name:     "the runner image's cache prefix " + auditStepCacheDir + "/",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepCacheDir + "/"))},
+	},
+	{
+		name:     "the target's no-link clause",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`\[ -L "\$\{target\}" \]`)},
+	},
+	{
+		name:     "the owner clause, the uid 0 the image's cache directory has",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepOwnerSeam))},
+	},
+	{
+		name:     "the mode clause, no group or world write",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`(?:^|[^0-9])022(?:[^0-9]|$)`)},
+	},
+	{
+		name:     "the node link walk's climb below the resolved externals directory",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`^\s*"\$\{(?:externals|target)\}"/\*`)},
+	},
+	{
+		name:     "the record step's per-node owner and mode line",
+		steps:    []string{auditModelRecordStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`stat.*%[uU].*%[aA]|stat.*%[aA].*%[uU]`)},
+	},
+}
+
+// TestAuditWorkflowPinsTheRunnerCacheExternalsClauses pins issue #869's rule in the shipped workflow and in
+// the check: the hosted runner links R/externals into its own cache directory, /opt/runner-cache, so both
+// steps accept that layout under the clauses the audit needs to fail closed on every other one. The
+// workflow the schedule runs is the shape the check pins line by line, so dropping the lines of a clause
+// draws the check's refusal, which names the step: a clause the schedule loses is one the check reports
+// before the audit runs on an image that moved its externals directory (ADR 0040, issue #847).
+func TestAuditWorkflowPinsTheRunnerCacheExternalsClauses(t *testing.T) {
+	t.Parallel()
+
+	src, err := os.ReadFile(filepath.FromSlash("../../../../.github/workflows/scheduled-security-audit.yml"))
+	if err != nil {
+		t.Fatalf("read the shipped workflow: %v, want the document the check pins (issue #869)", err)
+	}
+
+	accepted := check.AuditWorkflow(src)
+
+	if len(accepted) != 0 {
+		t.Errorf("AuditWorkflow(the shipped workflow) = %q, want no message: the check pins the steps line by line, so the workflow the schedule runs is the shape it accepts (ADR 0040, issues #847 and #869)", accepted)
+	}
+
+	for _, clause := range auditRunnerCacheClauses {
+		for _, step := range clause.steps {
+			t.Run(step+" keeps "+clause.name, func(t *testing.T) {
+				t.Parallel()
+
+				doc, dropped := auditStepDroppingLines(t, string(src), step, clause.patterns)
+				if dropped == 0 {
+					t.Errorf("%s's script holds no line for %s (%q): the hosted runner links R/externals into "+auditStepCacheDir+"/, so the step accepts that layout under the clauses of issue #869 (run 47330181727)", step, clause.name, clause.patterns)
+
+					return
+				}
+
+				auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{`step "` + step + `"`},
+					"the "+step+" that drops "+clause.name)
+			})
+		}
+	}
+}
+
+// auditStepDroppingLines returns doc without the lines of the step's script that match any of patterns, and
+// the number of lines it dropped: a clause's lines sit in the step's own run: | block, so a line of the same
+// text in another step is no part of the case, and a comment is no command of the clause (issue #869).
+func auditStepDroppingLines(t *testing.T, doc, step string, patterns []*regexp.Regexp) (string, int) {
+	t.Helper()
+
+	lines := strings.Split(doc, "\n")
+
+	start := slices.Index(lines, "      - name: "+step)
+	if start < 0 {
+		t.Fatalf("the workflow holds no step whose line is %q, want the step the case drops a clause from (issue #869)", "      - name: "+step)
+	}
+
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "      - ") {
+			end = i
+
+			break
+		}
+	}
+
+	kept := make([]string, 0, len(lines))
+	dropped := 0
+
+	for i, line := range lines {
+		if i > start && i < end && strings.HasPrefix(line, "          ") &&
+			!strings.HasPrefix(strings.TrimSpace(line), "#") && auditLineHoldsAnyPattern(line, patterns) {
+			dropped++
+
+			continue
+		}
+
+		kept = append(kept, line)
+	}
+
+	return strings.Join(kept, "\n"), dropped
+}
+
+// auditLineHoldsAnyPattern reports whether line matches one of patterns.
+func auditLineHoldsAnyPattern(line string, patterns []*regexp.Regexp) bool {
+	for _, pattern := range patterns {
+		if pattern.MatchString(line) {
+			return true
+		}
+	}
+
+	return false
+}
