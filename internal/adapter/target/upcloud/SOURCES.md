@@ -869,7 +869,11 @@ cluster of two or three nodes is the variant *Managed MySQL Multi-node*.
 - **Plan minimum storage** (issue #817, item 2b, ADR 0055 as amended): from the configurations pages
   <https://upcloud.com/docs/products/managed-mysql/configurations/> and
   <https://upcloud.com/docs/products/managed-postgresql/configurations/>, each fetched live on
-  2026-12-04 (HTTP 200) and read as data from a scratch directory, never committed. Both say "The
+  2026-12-04 (HTTP 200) and read as data from a scratch directory, never committed. Issue #817's
+  *Done when* asks for "a saved public page"; the dated live fetch, with its status and the quotes
+  below, is the record here instead, because pages under `/docs/` answer automated clients (HTTP 200)
+  and can be fetched again to re-check them, unlike the product and pricing pages, which answer 403
+  and the maintainer saves by hand. Both say "The
   storage column shows the range of storage you can select with each compute plan. Plan identifiers
   use GB as shorthand; the Memory and Storage columns give the sizes in GiB." and "The storage size you
   select applies to each node. ... The available storage range depends on the compute plan, as shown
@@ -1288,7 +1292,11 @@ cluster of two or three nodes is the variant *Managed PostgreSQL Multi-node*.
 - **Plan minimum storage** (issue #817, item 2b, ADR 0055 as amended): from the configurations pages
   <https://upcloud.com/docs/products/managed-mysql/configurations/> and
   <https://upcloud.com/docs/products/managed-postgresql/configurations/>, each fetched live on
-  2026-12-04 (HTTP 200) and read as data from a scratch directory, never committed. Both say "The
+  2026-12-04 (HTTP 200) and read as data from a scratch directory, never committed. Issue #817's
+  *Done when* asks for "a saved public page"; the dated live fetch, with its status and the quotes
+  below, is the record here instead, because pages under `/docs/` answer automated clients (HTTP 200)
+  and can be fetched again to re-check them, unlike the product and pricing pages, which answer 403
+  and the maintainer saves by hand. Both say "The
   storage column shows the range of storage you can select with each compute plan. Plan identifiers
   use GB as shorthand; the Memory and Storage columns give the sizes in GiB." and "The storage size you
   select applies to each node. ... The available storage range depends on the compute plan, as shown

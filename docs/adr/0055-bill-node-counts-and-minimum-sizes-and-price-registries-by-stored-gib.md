@@ -232,18 +232,26 @@ Step 2 decides a count no tier runs: a 4-node UpCloud Valkey cache of 4 GiB find
   for the offering key; each error names the plan, whatever the order of the plan's keys.
 - **Domain**: `Plan.MinimumStorageGiB int64`, 0 meaning none. A non-zero value is allowed only on a
   plan of an offering that has a storage price (`StoragePrices` not nil) and serves no category priced
-  by the GiB (`pricedByGiB`: those state their minimum once, on the offering); otherwise, and for a
-  value below 0 or above the cap, `catalog.ErrInvalidMinimumStorage`, naming the offering, the plan and
-  `minimumStorageGiB`.
+  by the GiB (`pricedByGiB`: those state their minimum once, on the offering), and that exceeds the
+  storage the plan includes (`IncludedStorageGiB`): a minimum at or below it would bill nothing the
+  plan does not already include. Otherwise, and for a value below 0 or above the cap,
+  `catalog.ErrInvalidMinimumStorage`, naming the offering, the plan and `minimumStorageGiB`.
 - **Estimate** (`ByPlan`): the plan is chosen as before, by its price × the billed count (*Choosing the
-  plan*); the minimum does not take part. The billed GiB is then `max(storageGiB, the chosen plan's
-  minimum)`, and the plan's included storage is subtracted from it, as from `storageGiB` before. It is
-  billed once for the service, a multi-node one included, as the database storage price is for the
-  whole service (ADR 0032). A database resource with no `storageGiB` keeps ADR 0032's
-  `StorageNotIncluded` and is billed no minimum. `Estimate.BilledStorageGiB` is the minimum when it
-  raised the size, as for the offering key.
+  plan*); the minimum does not take part. That holds because the snapshot's minima follow the size
+  tiers: a standard and a memory plan of one size share a minimum, so no real offering offers the
+  choice between a cheaper plan with a larger minimum and a dearer one with a smaller minimum that the
+  estimate's test fixture builds. A catalog refresh that breaks that alignment must revisit this rule.
+  The billed GiB is then `max(storageGiB, the chosen plan's minimum)`, and the plan's included storage
+  is subtracted from it, as from `storageGiB` before. It is billed once for the service, a multi-node
+  one included, because ADR 0032 counts the databases' storage once for the whole service; a per-node
+  storage category (ADR 0047) would bill a plan minimum per node, as it bills `storageGiB`, and no
+  snapshot states a plan minimum outside the databases. A database resource with no `storageGiB`
+  keeps ADR 0032's `StorageNotIncluded` and is billed no minimum. `Estimate.BilledStorageGiB` is the
+  minimum when it raised the size, as for the offering key.
 - **Report**: an estimate with a plan (`Estimate.Plan` set) and `BilledStorageGiB` reads
-  `(billed at 80 GiB: the plan's minimum)`; one without a plan keeps "the offering's minimum".
+  `(billed at 80 GiB: the plan's minimum)`; one without a plan keeps "the offering's minimum". A
+  billed count and a billed size together give one parenthesis, the count note first, joined by `; `:
+  `(billed at 2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)`.
 - **Data**: every plan of UpCloud's *Managed MySQL*, *Managed MySQL Multi-node*, *Managed PostgreSQL*
   and *Managed PostgreSQL Multi-node*: `10` for `rdb.standard.2CPU-8GB`, `rdb.standard.4CPU-16GB` and
   `rdb.memory.2CPU-16GB`, `80` for `rdb.standard.8CPU-32GB` to `rdb.standard.32CPU-128GB` and

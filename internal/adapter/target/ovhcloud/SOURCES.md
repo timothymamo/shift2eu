@@ -1117,7 +1117,11 @@ was read for the regions. The earlier checks of 2026-11-25 and 2026-12-01, which
 are kept under *Left out on purpose*.
 
 A managed NFS share: "Built on OpenStack Manila, compatible with Manila CSI, vRack, and NFSv3", and
-"Compatible with Managed Kubernetes Service (RWX, PVC) and Public Cloud instances (NFS)" (product page).
+"It’s compatible with Managed Kubernetes Service (Read and Write Many Persistent Volume Claims or RWX
+PVC) and Public Cloud instances (NFS mounts)." (product page). The share is NFSv3, while AWS EFS
+clients mount NFSv4.1: the `storage.file` criterion is "mounted over NFS" and no capability models the
+protocol version, so the version gap is not modelled (an NFS-version capability would be the modelling
+fix, not part of issue #817).
 The page sells it with a price ("Our File Storage plan", "Standard", "€0.1416 ex. VAT/GiB/month*"),
 "Hourly billing" and a "99.9% Service Level Agreement (SLA)", and carries no beta mark; its FAQ still
 says other consumption modes are "coming at GA". The maintainer decided on 2026-12-04 to record the
