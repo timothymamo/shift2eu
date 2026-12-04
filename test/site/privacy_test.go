@@ -420,24 +420,38 @@ func TestPrivacyPageDropsTheLogRetentionDefault(t *testing.T) {
 // scripts are part of the release the manifest covers, not an extra the host
 // serves. The prose around the names is the pages' own; the check reads each
 // script's name, which is what a reader looks for.
+// TestPagesThatListTheBundlesFilesNameTheScripts pins the wording PRD #828
+// milestone 3 asks of the two pages that say what the site's bundle holds: each
+// names the three inventory scripts where it lists the bundle's files, so a
+// reader of the privacy statement and of the verification steps knows the
+// scripts are part of the release the manifest covers, not an extra the host
+// serves. The prose around the names is the pages' own; the check reads each
+// script's name, which is what a reader looks for, and the maintainer's site
+// review of PR #857 asks that the page marks it as code there, as it marks the
+// commands of its own steps (issue #864): a file name in the running text is no
+// prose either.
 func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
 		page string
+		// sentence is a key phrase of the paragraph that lists the bundle's files, which the check reads.
+		sentence string
 		// reason says why the page must name them.
 		reason string
 	}{
 		{
-			name:   "the privacy page",
-			page:   privacyPageName,
-			reason: "the privacy statement says what the site's bundle is and what the live checks compare, so a visitor learns there that the downloadable scripts are part of the attested release",
+			name:     "the privacy page",
+			page:     privacyPageName,
+			sentence: "the three inventory scripts the inventory page offers for download",
+			reason:   "the privacy statement says what the site's bundle is and what the live checks compare, so a visitor learns there that the downloadable scripts are part of the attested release",
 		},
 		{
-			name:   "the verification page",
-			page:   "verify.html",
-			reason: "the verification steps send a reader through manifest.json file by file, so the page says the bundle holds the three scripts a visitor of the inventory page may have downloaded",
+			name:     "the verification page",
+			page:     "verify.html",
+			sentence: "the bundle holds the three inventory scripts the inventory page offers",
+			reason:   "the verification steps send a reader through manifest.json file by file, so the page says the bundle holds the three scripts a visitor of the inventory page may have downloaded",
 		},
 	}
 
@@ -445,7 +459,8 @@ func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			text := collapseSpace(theBundle(t).html(t, tc.page).body(t).textContent())
+			doc := theBundle(t).html(t, tc.page)
+			text := collapseSpace(doc.body(t).textContent())
 
 			for _, script := range inventoryScripts {
 				name := inventoryScriptBundleName(script)
@@ -454,6 +469,22 @@ func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 					t.Errorf("%s does not name %s, want it to say the bundle holds the three inventory scripts (PRD #828 milestone 3): %s",
 						tc.page, name, tc.reason)
 				}
+			}
+
+			paragraph := paragraphHolding(t, doc, doc.body(t), tc.sentence)
+
+			for _, script := range inventoryScripts {
+				name := inventoryScriptBundleName(script)
+
+				if !markedAsCode(doc, paragraph, name) {
+					t.Errorf("%s names %s in its running text without marking it as code, want a <code> element holding it: the name is a file of the bundle, and a page sets a file name or a command apart from its prose (issue #864)",
+						tc.page, name)
+				}
+			}
+
+			for _, mono := range monoMarked(doc, paragraph) {
+				t.Errorf("%s marks %q with <span class=\"mono\">, want <code>: the monospaced face alone leaves a file name reading as prose, and the maintainer's review of PR #857 asks for code (issue #864)",
+					tc.page, collapseSpace(mono.textContent()))
 			}
 		})
 	}
