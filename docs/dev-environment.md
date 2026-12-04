@@ -3262,8 +3262,9 @@ The model job's errors that point here are titled `Audit model`. What each means
   `externals/node*/bin/node` under the root and record the root and the nodes in
   `/srv/audit/node.paths` (ADR 0040, issue #847). Each refusal names its check. The record step names
   the paths it found or missed, with control characters shown as `?`; the verify step, after the
-  session, names only counts and the paths `node.paths` records, never a path the session could have
-  left, so read the tree's state from the counts and the recorded paths.
+  session, names only counts and the paths `node.paths` records or paths built from them, never a path
+  the session could have left, the externals link's text and target included, so read the tree's
+  state from the counts and the recorded paths.
   From the record step nothing ran yet, so nothing to rotate: the runner image changed; report it with
   the line, since the check cannot be kept with that image. From the verify step, the session changed
   the tree between the two steps: treat it as the digest line below (a possible escape from the
@@ -3285,17 +3286,21 @@ The model job's errors that point here are titled `Audit model`. What each means
     other than the one /srv/audit/node.paths records, <R0>` (verify step): the worker that runs the
     verify step is not the one that ran the record step, or its directory moved.
   - `the link check found the externals link <R>/externals with the text <T>, resolving to <D>, want a
-    link to the directory <R>/externals.<version>, itself no link` (either step): `<R>/externals` is
+    link to the directory <R>/externals.<version>, itself no link` (record step): `<R>/externals` is
     the one link the steps allow, and only to `<R>/externals.<version>` (`<version>` letters, digits,
-    `.`, `_` and `-`, not dots alone), named directly by its text `<T>` (absolute, or relative to R),
-    a directory that is no link (issue #867, ADR 0040). `<T>` is what `readlink` printed and `<D>`
-    what `readlink -f` resolved, control characters as `?`. From the record step on a hosted runner, it
-    means the image lays its externals out differently from the runner's self-update: do not widen the
-    rule by hand; report the line in issue #867 (or a new issue citing it), since the target it prints
-    is what a follow-up decides on. From the verify step, the session changed the link or its target
-    after the record step. `the link check found the runner's externals directory at <D>, not the one
-    /srv/audit/node.paths records` (verify step): the link now resolves to another directory, even one
-    the rule allows, than the record step digested; treat it as the session tampering with the tree.
+    `.`, `_` and `-`, not dots alone), a directory named directly by its text `<T>` (absolute, or
+    relative to R), so a chain of links or a target that is itself a link is refused (issue #867, ADR
+    0040). `<T>` is what `readlink` printed and `<D>` what `readlink -f` resolved, control characters
+    and `%` as `?`. On a hosted runner it means the image lays its externals out differently from the
+    runner's self-update: do not widen the rule by hand; report the line in issue #867 (or a new issue
+    citing it), since the target it prints is what a follow-up decides on. `the link check found the
+    externals link <R0>/externals, want a link to the directory <R0>/externals.<version>, named
+    directly, under the root /srv/audit/node.paths records` (verify step): the session changed the link
+    or its target after the record step; the line names no path the session chose, so the link's text
+    and target are not in the log. `the link check found an externals directory other than the one
+    /srv/audit/node.paths records under the root <R0>` (verify step): the link now resolves to another
+    directory than the record step digested, even one the rule allows, or a real directory stands in
+    the link's place; treat either as the session tampering with the tree.
   - `the runner node check found no regular file at <E>/node24/bin/node` (`<E>` is `<R>/externals`, or
     the directory the externals link resolves to): the node the
     upload action runs on is missing, a link to nothing or no file. `the runner node check found <N>,

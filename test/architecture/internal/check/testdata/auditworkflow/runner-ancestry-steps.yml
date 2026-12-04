@@ -14,11 +14,13 @@
 # reports (issue #853's review findings B and C): the case pattern's * matches a newline in a version
 # directory's name as readily as any other character, so the version check refuses a control character
 # itself, and the worker must be a regular file (reviewer nit 3); no link sits on the way from /home/runner
-# down to it; and R/externals/node24/bin/node, the node the upload action runs on, must be a regular file.
-# Each refusal is one ::error title=Audit model:: line that names its check and ends with "see runbook step
-# 10", and exits non-zero. The verify step's refusals name the root /srv/audit/node.paths records, never a
-# path it found, since after the model session every path under /home/runner may be the session's (issue
-# #847's audit finding M1).
+# down to it; and ${externals}/node24/bin/node, the node the upload action runs on, must be a regular file,
+# ${externals} being R/externals or, when that is the runner's own link to R/externals.<version>, the
+# directory it resolves to (issue #867). Each refusal is one ::error title=Audit model:: line that names its
+# check and ends with "see runbook step 10", and exits non-zero. The verify step's refusals name the root
+# /srv/audit/node.paths records, never a path it found, the externals link's text or its target included,
+# since after the model session every path under /home/runner may be the session's (issue #847's audit
+# finding M1, issue #867's review).
 #
 # Why the steps' own words stay as they are otherwise: the ERR traps, the digests, the node.paths install,
 # the action's tree list and its link refusal, the node_modules refusal and the manifest coverage guards are
@@ -76,7 +78,7 @@
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
               exit 1
             fi
             externals="${target}"
@@ -210,13 +212,13 @@
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10"
               exit 1
             fi
             externals="${target}"
           fi
           if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]; then
-            echo "::error title=Audit model::the link check found the runner's externals directory at ${externals//[[:cntrl:]]/?}, not the one /srv/audit/node.paths records: see runbook step 10"
+            echo "::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
           if [ ! -f "${externals}/node24/bin/node" ]; then

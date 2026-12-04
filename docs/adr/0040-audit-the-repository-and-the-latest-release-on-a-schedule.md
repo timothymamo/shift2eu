@@ -3199,30 +3199,46 @@ two model-free steps check the code it runs:
   node is read): `R/externals` may be a link only when its target, resolved with `readlink -f`, is
   `R/externals.<version>`, `<version>` non-empty, one component of `[0-9A-Za-z._-]` and not all dots;
   the link's own text (`readlink`, absolute or relative to R) names that target directly, so a chain
-  of links is refused; and the target is a directory and no link. Every other link stays refused as
+  of links, or a target that is itself a link, is refused; and the target is a directory. The rule's
+  `[ -L "${target}" ]` clause only catches a target swapped for a link between the two `readlink`
+  reads: `readlink -f` resolves every link, so outside such a race a target that is a link shows as
+  text and target naming different paths. Every other link stays refused as
   issues #847 and #853 left it (`node*`, `bin`, `node`, `lib`, `lib/node`, R and its ancestors, the
-  action's tree). Each refusal of the externals link is one `::error title=Audit model::` line that
-  prints `R/externals`, the link's text and its resolved target, control characters as `?`, and ends
-  `see runbook step 10`. After the rule every later read uses the resolved real path
+  action's tree): this narrows, for `externals` alone, issue #853 item 12's sentence above that a link at
+  `externals` is refused end to end. Each refusal of the externals link is one
+  `::error title=Audit model::` line that ends `see runbook step 10`. The record step's, before the
+  session, prints `R/externals`, the link's text and its resolved target, control characters and `%`
+  as `?` (GitHub un-escapes `%0A` and `%25` in an annotation, so a `%0A` in a name would otherwise
+  print a line of its own). The verify step's, after the session, prints only `<R0>/externals` and
+  `<R0>/externals.<version>`, `<R0>` the root `node.paths` records, never the link's text or target,
+  which the session may have chosen (issue #847's audit finding M1). After the rule every later read
+  uses the resolved real path
   `R/externals.<version>/...`: the node24 requirement, the node glob, the link walks, the `readlink -f`
   and lib checks, `/srv/audit/actions.sha256` and `/srv/audit/node.paths`. The verify step applies the
   same rule and then requires the resolved directory's `node24/bin/node` to be a line of `node.paths`
   (the record step always records node24), so a link the session retargeted, even at a directory the
-  rule allows, is refused by name before the node set is compared. These two refusals print paths the
-  session may have chosen, unlike issue #847's audit finding M1 for the verify step's other refusals:
-  the link's text and target are what the maintainer needs to read the layout, and the control-character
-  rendering keeps them to one line. **Goal unchanged:** no process of the model session can swap the
+  rule allows, or a real directory the session left in the link's place, is refused before the node set
+  is compared, in a line that names `externals directory` and the recorded root alone. **Goal
+  unchanged:** no process of the model session can swap the
   node or the upload action's code between the two steps without the verify step refusing: the paths
   the digests cover are real paths, the verify step reads the same ones, and a retargeted link fails
   before any digest. **What remains:** the next manual run shows the real target. If it is
   `R/externals.<version>` the step passes; if the provisioner links elsewhere (a directory shared
   between cached versions, a path under `/opt`), the step refuses and its line prints the link's text and
-  target, and a follow-up decides whether that target can be allowed. `check.AuditWorkflow` pins the
-  rule's lines in both steps and the verify step's recorded-directory branch; `test/architecture` runs
-  both steps over the self-update's absolute link and a relative one, and over every refused shape (a
-  target elsewhere or outside `/home/runner`, a sibling of another name, a nested directory, a dangling
-  link, a regular file, a chain, a target that is itself a link, a version of nothing, of dots, with a
-  space or a newline, and a link retargeted after the record step).
+  target, and a follow-up decides whether that target can be allowed. The upload runs
+  `R/externals/node24/bin/node` through the link, unresolved
+  ([NodeScriptActionHandler.cs L129 at `59540b3e`](https://github.com/actions/runner/blob/59540b3eb0fc69115cf94026fb3e68786b49af02/src/Runner.Worker/Handlers/NodeScriptActionHandler.cs#L129)),
+  so issue #863's immutability must hold the link's own directory entry (its parent's entry, or the
+  link itself with `chattr +i` or an `-h`-aware lock) as well as `R/externals.<version>`; the window
+  from the verify step to the upload stays the open item of issue #853 item 11. `check.AuditWorkflow`
+  pins the rule's lines in both steps, each step's own refusal, and the verify step's recorded-directory
+  branch; `test/architecture` runs both steps over the self-update's absolute link and a relative one,
+  and over every refused shape (a target elsewhere or outside `/home/runner`, a sibling of another
+  name, a nested directory, a dangling link, a text naming a directory that is not there, a regular
+  file, a chain, a target that is itself a link, a version of nothing, of dots, with a space, a newline
+  or a `%`, a link retargeted after the record step, a real directory left in the link's place, and a
+  link to a directory the record step never recorded), and holds the verify step's lines to no path the
+  session chose.
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned

@@ -1461,7 +1461,7 @@ jobs:
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
               exit 1
             fi
             externals="${target}"
@@ -1663,13 +1663,13 @@ jobs:
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
-              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10"
               exit 1
             fi
             externals="${target}"
           fi
           if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]; then
-            echo "::error title=Audit model::the link check found the runner's externals directory at ${externals//[[:cntrl:]]/?}, not the one /srv/audit/node.paths records: see runbook step 10"
+            echo "::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
           if [ ! -f "${externals}/node24/bin/node" ]; then
