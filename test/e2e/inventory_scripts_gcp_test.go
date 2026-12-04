@@ -52,6 +52,11 @@ const (
 	// CLI's current one, so a call that named the CLI's project instead of the
 	// option's stands out.
 	gcpOtherProject = "shop-project"
+	// gcpProjectNumber is the number the shared sign-in answer gives for
+	// gcpProject: the run reads it to prove a not enabled answer is this
+	// project's, and prints it never (issue #871). It is the documented dummy
+	// account ID, so no run's output may be read as a real project's.
+	gcpProjectNumber = "123456789012"
 )
 
 // gcpScriptTools are the programs the script and the fake run: the script's own
@@ -95,6 +100,11 @@ var gcpRawFiles = []string{
 // gcpOptionalRawFiles are the files the optional collect command adds.
 var gcpOptionalRawFiles = []string{"dns-routed-record-sets.json"}
 
+// gcpAssetListingStep is the first collect step's name as run_step prints it.
+// The Cloud Asset listing is the script's one bare call, so the rows name it as
+// the guide's command comment does.
+const gcpAssetListingStep = "Keep only the one label gcp.jq reads, not the values of any other label."
+
 // gcpFirstCollectCalls are the guide's first collect calls: a run that stops on
 // a usage error, a missing tool or an empty project reaches none of them.
 var gcpFirstCollectCalls = []string{"asset search-all-resources", "compute instances list", "compute disks list"}
@@ -103,7 +113,8 @@ var gcpFirstCollectCalls = []string{"asset search-all-resources", "compute insta
 // directory. It logs each call's argv, keys it by its command path and the
 // selecting flags, answers from the response table, and exits non-zero on a call
 // the table holds no response for; the environment's hooks let a row fail, hold,
-// warn, override or plant a symlink at one call without a second fake. A failing
+// warn, override or plant a symlink at one call without a second fake, and two
+// override slots let one row answer two calls itself. A failing
 // call answers with the generic line above, or, with
 // SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE, with the exact bytes of that file on
 // stderr and the status SHIFT2EU_FAKE_GCLOUD_FAIL_STATUS names (1 by default,
@@ -192,8 +203,24 @@ if [ -n "${SHIFT2EU_FAKE_GCLOUD_WARN_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD
   printf 'fake gcloud: the answer for %s comes with a note\n' "$key" >&2
 fi
 
+# The answer a row gives one call itself: the bytes of
+# SHIFT2EU_FAKE_GCLOUD_OVERRIDE_FILE when the row names one, so a row can answer
+# with a file of its own, an empty one included, and the value of
+# SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT as one line otherwise. A second slot,
+# SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY_2 with _STDOUT_2, answers one more call, so
+# one row can override both the asset listing and a call whose answer the run
+# reads against it (issue #871).
 if [ -n "${SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY"}" != "$key" ]; then
-  printf '%s\n' "$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT"
+  if [ -n "${SHIFT2EU_FAKE_GCLOUD_OVERRIDE_FILE-}" ]; then
+    cat "$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_FILE"
+  else
+    printf '%s\n' "$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT"
+  fi
+  exit 0
+fi
+
+if [ -n "${SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY_2-}" ] && [ "${key#"$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY_2"}" != "$key" ]; then
+  printf '%s\n' "$SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT_2"
   exit 0
 fi
 
@@ -654,6 +681,22 @@ func TestInventoryScriptGCP(t *testing.T) {
 		// never enabled that API cannot be inventoried at all, so its step fails as
 		// every other failed call does.
 		//
+		// The project the answer must be about is the number the sign-in's answer
+		// gave, `gcloud projects describe`'s projectNumber: an answer that names no
+		// project, or another project's number, says nothing about this one, and an
+		// answer without a place the run can read is no proof either. The rows hold
+		// the sign-in's answers apart as well: one without a number, one whose number
+		// is no number, and one whose number is empty, each a step that fails though
+		// the listing holds none of the API's assets. The number is read and never
+		// printed, the note naming the service and the project's ID alone.
+		//
+		// A listing is a file the run reads, so the rows answer it with what a file
+		// may hold: the shared listing without a service's assets or without one of
+		// its types', an empty array for a project that holds nothing, a line that is
+		// no JSON, and no bytes at all. Only the empty array proves an absence: the
+		// other three prove nothing, so the step fails, and a listing of no JSON fails
+		// its own step as well.
+		//
 		// gcpRawAPIErrorFragments are what must never reach the run's output: the
 		// note names the service, and nothing else of what gcloud printed. The
 		// fixtures' activation URL carries a documentation host (console.example.com,
@@ -709,6 +752,30 @@ func TestInventoryScriptGCP(t *testing.T) {
 			// disabled answer agree that the project never held those resources
 			// (issue #871, review round).
 			assetsWithout []string
+			// assetsWithoutTypes are the asset types the run's Cloud Asset listing
+			// holds none of: a variant that keeps the service's other assets, so the
+			// row pins that the wrapper asks about the whole service, never about the
+			// one type the answer's step lists (issue #871).
+			assetsWithoutTypes []string
+			// assetsAnswer, when set, is the line the run's Cloud Asset listing answers
+			// with instead of the shared fixture: [] for a truly empty project, and
+			// something that is no JSON at all for a listing the run cannot read.
+			assetsAnswer string
+			// assetsFile, when set, is the file the run's Cloud Asset listing answers
+			// with instead of a line of the row's own: a listing of no bytes at all,
+			// which no JSON line can be.
+			assetsFile string
+			// describeAnswer, when set, is the answer the sign-in's `gcloud projects
+			// describe` gives instead of the shared fixture: a row whose answer holds
+			// no project number the run could prove a not enabled answer with
+			// (issue #871). It is the fake's second override slot, the first being
+			// the asset listing.
+			describeAnswer string
+			// wantFailedSteps are the steps the end-of-run failed list must name, each
+			// of them: a row that expects no note at all holds every step that ran to
+			// be named, the ones the answer's own call failed and the ones a listing
+			// or an unprovable answer left unreadable. Empty holds the row's own step.
+			wantFailedSteps []string
 			// keepRaw runs the row with --keep-raw, so it keeps the raw files the
 			// guide's commands wrote.
 			keepRaw bool
@@ -750,6 +817,24 @@ func TestInventoryScriptGCP(t *testing.T) {
 				haveCategory:  []string{"compute.vm", "database.postgresql", "storage.object"},
 			},
 			{
+				// A project that holds nothing at all answers the listing with an empty
+				// array, which proves as much as a listing that names no asset of the
+				// service: the step is reported as none collected. The listing is the
+				// inventory's base, so an empty one leaves what the lists describe alone,
+				// the load balancers among them, and the service's category that only the
+				// asset row gives it, a Bare Metal Solution server's included, is gone
+				// (issue #871).
+				name:         "a project whose asset listing is an empty array",
+				step:         "sql-instances.json",
+				fail:         "sql instances list",
+				answer:       "sql-api-disabled.txt",
+				wantExit:     []int{0},
+				wantNote:     "sqladmin.googleapis.com",
+				assetsAnswer: "[]",
+				noCategory:   []string{"compute.baremetal", "compute.vm", "database.postgresql"},
+				haveCategory: []string{"network.loadbalancer"},
+			},
+			{
 				name:     "Cloud SQL's API answering a permission denied",
 				step:     "sql-instances.json",
 				fail:     "sql instances list",
@@ -781,7 +866,7 @@ func TestInventoryScriptGCP(t *testing.T) {
 				// that API cannot be inventoried at all, so its step fails as every other
 				// failed call does and no step is reported as one that collected none.
 				name:     "the Cloud Asset API never enabled in the project",
-				step:     "Keep only the one label gcp.jq reads, not the values of any other label.",
+				step:     gcpAssetListingStep,
 				fail:     "asset search-all-resources",
 				answer:   "asset-api-disabled.txt",
 				wantExit: []int{1},
@@ -829,6 +914,44 @@ func TestInventoryScriptGCP(t *testing.T) {
 				haveCategory:  []string{"compute.baremetal", "kubernetes.managed", "database.postgresql", "storage.object"},
 			},
 			{
+				// The same fresh project, before its listing is taken into account: the
+				// shared listing holds Compute Engine's resources, so the API has been in
+				// use and its absence now hides resources the project still holds. No step
+				// is reported as one that collected none, and every compute step that ran
+				// fails, in the guide's order (issue #871).
+				name:     "Compute Engine's API not enabled while the asset listing holds its resources",
+				step:     "compute-instances.json",
+				fail:     "compute ",
+				answer:   "compute-api-disabled.txt",
+				wantExit: []int{1},
+				// Every compute step that runs, the machine-types list left out as its
+				// instances list answered an empty one.
+				wantFailedSteps: []string{
+					"compute-instances.json",
+					"compute-disks.json",
+					"compute-instance-groups.json",
+					"compute-snapshots.json",
+					"Load balancers: global and every region's, each list by default.",
+					"compute-backend-services.json",
+					"compute-forwarding-rules.json",
+					"compute-target-pools.json",
+					"compute-target-https-proxies.json",
+					"compute-target-http-proxies.json",
+				},
+			},
+			{
+				// The listing holds the service's other assets, a disk among them: the
+				// project has held that API's resources, so the step collected none of
+				// them only in the answer's own words. The wrapper asks about the whole
+				// service, never about the one type the step lists (issue #871).
+				name:               "the asset listing holding the API's other assets",
+				step:               "compute-instances.json",
+				fail:               "compute instances list",
+				answer:             "compute-api-disabled.txt",
+				wantExit:           []int{1},
+				assetsWithoutTypes: []string{"compute.googleapis.com/Instance"},
+			},
+			{
 				// An API that is disabled now is not one the project never enabled: the
 				// run's own asset listing holds Cloud SQL's instances, so the project has
 				// held them (an API disabled after use, or a quota project's), and the
@@ -840,6 +963,30 @@ func TestInventoryScriptGCP(t *testing.T) {
 				fail:     "sql instances list",
 				answer:   "sql-api-disabled.txt",
 				wantExit: []int{1},
+			},
+			{
+				// The listing answers nothing at all, no bytes, which is no empty array:
+				// it proves nothing, so the step whose API is not enabled fails. The
+				// listing's own step succeeds, as its program reads no JSON from an answer
+				// of no bytes and writes no asset either (issue #871).
+				name:       "an asset listing of no bytes",
+				step:       "sql-instances.json",
+				fail:       "sql instances list",
+				answer:     "sql-api-disabled.txt",
+				wantExit:   []int{1},
+				assetsFile: "asset-listing-empty.txt",
+			},
+			{
+				// A listing that is no JSON at all: the run can read no asset from it, so
+				// it proves nothing, and both the listing's own step and the step whose
+				// API is not enabled fail (issue #871).
+				name:            "an asset listing that is no JSON",
+				step:            "sql-instances.json",
+				fail:            "sql instances list",
+				answer:          "sql-api-disabled.txt",
+				wantExit:        []int{1},
+				assetsAnswer:    "not json",
+				wantFailedSteps: []string{gcpAssetListingStep, "sql-instances.json"},
 			},
 			{
 				// The same rule inside a loop step: the asset listing holds the Redis
@@ -854,12 +1001,82 @@ func TestInventoryScriptGCP(t *testing.T) {
 			{
 				// The answer's consumer is the project whose API is off: an answer that
 				// names another project says nothing about this one, so the step fails
-				// (review round).
+				// (review round). The other project's number is the placeholder
+				// 21098765432, no 12-digit account ID, so CLAUDE.md rule 2's sanitiser
+				// accepts it as no real project's.
 				name:     "a not enabled answer whose consumer is another project",
 				step:     "sql-instances.json",
 				fail:     "sql instances list",
 				answer:   "sql-api-disabled-other-project.txt",
 				wantExit: []int{1},
+			},
+			{
+				// The same answer in its other shape: the one-line ResponseError names no
+				// consumer and carries the other project, the placeholder 21098765432,
+				// in its message and in the URL alone, so the run cannot prove the answer
+				// is this project's (issue #871).
+				name:     "a not enabled answer naming another project in its message and URL",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-other-project-response-error.txt",
+				wantExit: []int{1},
+			},
+			{
+				// The structured answer's consumer is this project's number while its
+				// message and the URL name another project's, the placeholder 21098765432:
+				// every place of the answer must agree, so the run cannot prove it is about
+				// this project (issue #871).
+				name:     "a not enabled answer whose message and consumer name different projects",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-other-project-consumer.txt",
+				wantExit: []int{1},
+			},
+			{
+				// An answer that names no project by any place the run reads: the number
+				// the sign-in read is what proves an answer is this project's, and an
+				// answer without one of them proves nothing (issue #871).
+				name:     "a not enabled answer that names no project",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-no-project.txt",
+				wantExit: []int{1},
+			},
+			{
+				// The sign-in's answer holds no project number at all, as an answer for a
+				// caller who may not read it does: nothing proves a not enabled answer is
+				// this project's, so the step fails although the listing holds none of
+				// the API's assets (issue #871).
+				name:           "a sign-in answer without the project's number",
+				step:           "sql-instances.json",
+				fail:           "sql instances list",
+				answer:         "sql-api-disabled.txt",
+				wantExit:       []int{1},
+				assetsWithout:  []string{"sqladmin.googleapis.com"},
+				describeAnswer: `{"lifecycleState": "ACTIVE", "name": "Storefront", "projectId": "example-project"}`,
+			},
+			{
+				// The answer's number is no number: the run reads the digits alone and
+				// keeps none of these, so no not enabled answer is proven this
+				// project's either (issue #871).
+				name:           "a sign-in answer whose project number is no number",
+				step:           "sql-instances.json",
+				fail:           "sql instances list",
+				answer:         "sql-api-disabled.txt",
+				wantExit:       []int{1},
+				assetsWithout:  []string{"sqladmin.googleapis.com"},
+				describeAnswer: `{"lifecycleState": "ACTIVE", "projectId": "example-project", "projectNumber": "*"}`,
+			},
+			{
+				// An empty number is no number either: every not enabled answer then
+				// fails its step, as an answer naming another project does (issue #871).
+				name:           "a sign-in answer whose project number is empty",
+				step:           "sql-instances.json",
+				fail:           "sql instances list",
+				answer:         "sql-api-disabled.txt",
+				wantExit:       []int{1},
+				assetsWithout:  []string{"sqladmin.googleapis.com"},
+				describeAnswer: `{"lifecycleState": "ACTIVE", "projectId": "example-project", "projectNumber": ""}`,
 			},
 			{
 				// One failed call prints one ERROR: line: a second one after the disabled
@@ -902,13 +1119,30 @@ func TestInventoryScriptGCP(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				options := scriptRunOptions{env: gcpFailureEnv(t, tc.fail, tc.answer)}
 
-				// A row whose disabled API's project holds none of its resources answers
-				// the run's Cloud Asset listing with the shared one, that service's
-				// assets left out: the fake's override hook prints it, so the listing and
-				// the answer agree.
-				if len(tc.assetsWithout) > 0 {
+				// The asset listing is one answer a row may write itself, so the row's own
+				// step can be read against it: the shared listing without a service's
+				// assets, without one of its types' assets, an empty array, a line that is
+				// no JSON, or a file of no bytes at all (issue #871).
+				switch {
+				case tc.assetsFile != "":
+					options.overrideKey = "asset search-all-resources"
+					options.overrideFile = gcpFixture(t, tc.assetsFile)
+				case tc.assetsAnswer != "":
+					options.overrideKey = "asset search-all-resources"
+					options.overrideStdout = tc.assetsAnswer
+				case len(tc.assetsWithout) > 0:
 					options.overrideKey = "asset search-all-resources"
 					options.overrideStdout = gcpAssetListingWithout(t, tc.assetsWithout...)
+				case len(tc.assetsWithoutTypes) > 0:
+					options.overrideKey = "asset search-all-resources"
+					options.overrideStdout = gcpAssetListingWithoutTypes(t, tc.assetsWithoutTypes...)
+				}
+
+				// The sign-in's answer is the other call a row may write itself: the
+				// second override slot, as the listing holds the first.
+				if tc.describeAnswer != "" {
+					options.overrideKey2 = "projects describe"
+					options.override2Stdout = tc.describeAnswer
 				}
 
 				if tc.keepRaw {
@@ -940,6 +1174,15 @@ func TestInventoryScriptGCP(t *testing.T) {
 						}
 					}
 
+					// The sign-in's answer is the project's number, which proves a not
+					// enabled answer is this project's: the note names the service, and a
+					// run whose steps all collected none never prints the number (issue
+					// #871).
+					if strings.Contains(run.stdout+run.stderr, gcpProjectNumber) {
+						t.Errorf("the run's output holds %s, the number the sign-in's answer gave, want it read and never printed\nstdout = %q\nstderr = %q",
+							gcpProjectNumber, run.stdout, run.stderr)
+					}
+
 					for _, step := range steps {
 						wantStepNotInSummary(t, run.stderr, step)
 					}
@@ -949,7 +1192,14 @@ func TestInventoryScriptGCP(t *testing.T) {
 							notes, run.stderr)
 					}
 
-					wantStepInFailedSummary(t, run.stderr, tc.step)
+					failedSteps := tc.wantFailedSteps
+					if len(failedSteps) == 0 {
+						failedSteps = []string{tc.step}
+					}
+
+					for _, step := range failedSteps {
+						wantStepInFailedSummary(t, run.stderr, step)
+					}
 				}
 
 				if tc.noFile != "" {
@@ -1803,11 +2053,25 @@ func runGCPScript(t *testing.T, options scriptRunOptions) gcpRun {
 
 	// A call whose answer the fake prints instead of its fixture, for the build
 	// that cannot run the program: the row that overrides one answer with
-	// something that is not JSON.
+	// something that is not JSON, and the rows that answer the listing with none
+	// of a service's assets or with no bytes at all.
 	if options.overrideKey != "" {
 		options.env = withEnv(options.env,
 			"SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY", options.overrideKey,
 			"SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT", options.overrideStdout)
+
+		if options.overrideFile != "" {
+			options.env = withEnv(options.env,
+				"SHIFT2EU_FAKE_GCLOUD_OVERRIDE_FILE", options.overrideFile)
+		}
+	}
+
+	// A second call the fake answers itself, so one row can override both the
+	// asset listing and a call whose answer the run reads against it (issue #871).
+	if options.overrideKey2 != "" {
+		options.env = withEnv(options.env,
+			"SHIFT2EU_FAKE_GCLOUD_OVERRIDE_KEY_2", options.overrideKey2,
+			"SHIFT2EU_FAKE_GCLOUD_OVERRIDE_STDOUT_2", options.override2Stdout)
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), scriptRunTimeout)
@@ -2096,6 +2360,39 @@ func gcpFailureEnv(t *testing.T, fail, answer string) map[string]string {
 func gcpAssetListingWithout(t *testing.T, services ...string) string {
 	t.Helper()
 
+	return gcpAssetListingFiltered(t,
+		"the assets of the services "+strings.Join(services, ", "),
+		func(assetType string) bool {
+			service := assetType
+
+			if at := strings.Index(service, "/"); at >= 0 {
+				service = service[:at]
+			}
+
+			return slices.Contains(services, service)
+		})
+}
+
+// gcpAssetListingWithoutTypes returns the shared listing without the assets of
+// these types, the service's other assets kept: the row that pins the check's
+// level, the whole service's assets and never the one type the answer's step
+// lists (issue #871).
+func gcpAssetListingWithoutTypes(t *testing.T, types ...string) string {
+	t.Helper()
+
+	return gcpAssetListingFiltered(t,
+		"the assets of the types "+strings.Join(types, ", "),
+		func(assetType string) bool { return slices.Contains(types, assetType) })
+}
+
+// gcpAssetListingFiltered returns the shared Cloud Asset listing, the assets
+// drop selects left out, as the one line of JSON the fake's override hook prints
+// for a call, what names the dropped assets in a failure: the listing is the one
+// the response table answers with, read here rather than copied, so a row's
+// variant differs from it in the dropped assets alone.
+func gcpAssetListingFiltered(t *testing.T, dropped string, drop func(assetType string) bool) string {
+	t.Helper()
+
 	path := filepath.Join(inventoryScriptsFixturesDir, "inventory-guide", "gcp", "assets.json")
 
 	data, err := os.ReadFile(path)
@@ -2109,18 +2406,13 @@ func gcpAssetListingWithout(t *testing.T, services ...string) string {
 	}
 
 	kept := make([]map[string]any, 0, len(assets))
-	dropped := 0
+	count := 0
 
 	for _, asset := range assets {
 		assetType, _ := asset["assetType"].(string)
-		service := assetType
 
-		if at := strings.Index(service, "/"); at >= 0 {
-			service = service[:at]
-		}
-
-		if slices.Contains(services, service) {
-			dropped++
+		if drop(assetType) {
+			count++
 
 			continue
 		}
@@ -2130,16 +2422,30 @@ func gcpAssetListingWithout(t *testing.T, services ...string) string {
 
 	// A variant that dropped nothing would leave its row passing over a listing
 	// that still holds the service, so the check the row pins would never run.
-	if dropped == 0 {
-		t.Fatalf("the shared asset listing %s holds no asset of %v, want at least one: the row's answer holds none of them", path, services)
+	if count == 0 {
+		t.Fatalf("the shared asset listing %s holds no asset of %s, want at least one: the row's answer holds none of them", path, dropped)
 	}
 
 	listing, err := json.Marshal(kept)
 	if err != nil {
-		t.Fatalf("encode the asset listing without the assets of %v: %v", services, err)
+		t.Fatalf("encode the asset listing without %s: %v", dropped, err)
 	}
 
 	return string(listing)
+}
+
+// gcpFixture returns the absolute path of a file in the GCP fake's fixtures
+// directory: the answer the fake prints for a row that names a file instead of a
+// line, such as one of no bytes at all.
+func gcpFixture(t *testing.T, name string) string {
+	t.Helper()
+
+	path, err := filepath.Abs(filepath.Join(inventoryScriptsGCPDir, "fixtures", name))
+	if err != nil {
+		t.Fatalf("resolve the fixture %s: %v", name, err)
+	}
+
+	return path
 }
 
 // gcpNoteLines returns the lines of a run's stderr that say a step collected

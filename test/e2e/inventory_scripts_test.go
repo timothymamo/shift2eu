@@ -313,9 +313,16 @@ type scriptRunOptions struct {
 	// noAZ leaves the fake az off the run's PATH.
 	noAZ bool
 	// overrideStdout, with overrideKey, is the call whose answer the fake prints
-	// instead of its fixture.
+	// instead of its fixture; overrideFile, with overrideKey, is a file whose
+	// bytes it prints instead, so a row can answer with no bytes at all.
 	overrideKey    string
 	overrideStdout string
+	overrideFile   string
+	// overrideKey2, with override2Stdout, is a second call the fake answers with
+	// one line of its own: the GCP fake's second slot, so one row can override
+	// both the asset listing and the sign-in's answer (issue #871).
+	overrideKey2    string
+	override2Stdout string
 	// symlinkKey, with symlinkTarget, is the call before which the fake plants a
 	// symlink inside this run's raw directory to a file outside --out.
 	symlinkKey    string
