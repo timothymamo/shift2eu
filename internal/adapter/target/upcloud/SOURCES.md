@@ -94,6 +94,11 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   product pages the maintainer saved on 2026-12-04 (<https://upcloud.com/mysql-managed-databases/> and
   <https://upcloud.com/postgresql-managed-databases/>) answer neither question; nothing from them is
   recorded (*Managed MySQL*, *Managed PostgreSQL*; for the steps, the File Storage note below).
+- **Plan storage minimums recorded for issue #817 (item 2b), 2026-12-04.** From the MySQL and
+  PostgreSQL configurations pages, fetched live that day: every plan of the four MySQL and PostgreSQL
+  offerings now stores `minimumStorageGiB` (10, 80 or 500), which settles the first question above
+  (*Managed MySQL*, *Plan minimum storage*). No price, zone or capability changed, and `retrievedOn`
+  stays. The 50 GiB steps stay a note.
 
 - **VAT.** The pricing page says under every Cloud Server table and under the Kubernetes data plane that
   "Prices exclude any applicable local taxes".
@@ -829,9 +834,9 @@ cluster of two or three nodes is the variant *Managed MySQL Multi-node*.
   High Memory plans as "MaxIOPS – €0.10/GB/mo", stored as `0.1014` per GiB a month (0.10 × 730 / 720,
   *Prices*), in every zone. On one
   node it is the price of a GiB of the service's data. Each plan has a minimum storage size (10, 80 or
-  500 GiB, configurations page), which is billed whatever the data size; an estimate whose size is below
-  that minimum is low by the difference.
-  **The per-plan minimum is not recorded** (issue #817, item 2b, checked 2026-12-01): no page the
+  500 GiB, configurations pages), which is billed whatever the data size: stored since 2026-12-04 as
+  each plan's `minimumStorageGiB` (*Plan minimum storage*, below).
+  **The per-plan minimum was not recorded until 2026-12-04** (issue #817, item 2b, checked 2026-12-01): no page the
   maintainer saved for the December 2026 check states it. The pricing page gives ranges per tier only
   (the Standard and High Memory cards' "Storage 10 GB – 7 TB"; "storage ranging from 10 GB up to 7 TiB
   for MySQL and 15 TiB for PostgreSQL plans"), and its "from 10 GB", "from 80 GB", "from 500 GB" and
@@ -861,9 +866,27 @@ cluster of two or three nodes is the variant *Managed MySQL Multi-node*.
   with storage billed apart ("MaxIOPS – €0.10/GB/mo"), so the product pages price the same compute
   differently, and the stored prices may need a re-read of the pricing page (still open). The
   snapshot keeps the pricing page's plans and prices, and nothing from the product pages is recorded.
-  The minimum stays open; its source is the configurations doc pages,
+- **Plan minimum storage** (issue #817, item 2b, ADR 0055 as amended): from the configurations pages
   <https://upcloud.com/docs/products/managed-mysql/configurations/> and
-  <https://upcloud.com/docs/products/managed-postgresql/configurations/>.
+  <https://upcloud.com/docs/products/managed-postgresql/configurations/>, each fetched live on
+  2026-12-04 (HTTP 200) and read as data from a scratch directory, never committed. Both say "The
+  storage column shows the range of storage you can select with each compute plan. Plan identifiers
+  use GB as shorthand; the Memory and Storage columns give the sizes in GiB." and "The storage size you
+  select applies to each node. ... The available storage range depends on the compute plan, as shown
+  in the compute tables above, up to a maximum of 7,168 GiB." Their Standard and High Memory tables
+  give the same ranges on both pages: 10–2,500 GiB for `rdb.standard.2CPU-8GB` and
+  `rdb.memory.2CPU-16GB`; 10–7,168 GiB for `rdb.standard.4CPU-16GB`; 80–7,168 GiB for
+  `rdb.standard.8CPU-32GB` to `rdb.standard.32CPU-128GB` and `rdb.memory.4CPU-32GB` to
+  `rdb.memory.16CPU-128GB`; 500–7,168 GiB for `rdb.standard.48CPU-192GB` to
+  `rdb.standard.80CPU-320GB` and `rdb.memory.24CPU-192GB` to `rdb.memory.64CPU-512GB`. The lower bound
+  is the smallest storage a plan can be created with, so it is stored as each plan's
+  `minimumStorageGiB`: `10`, `80` or `500`, on every plan of *Managed MySQL*, *Managed MySQL
+  Multi-node*, *Managed PostgreSQL* and *Managed PostgreSQL Multi-node*. The estimate chooses the plan
+  as before and bills the service's storage at no less than the chosen plan's minimum, before the
+  included storage (`0`) is taken off (a 50 GiB service on `rdb.standard.8CPU-32GB`: 80 × 0.1014 =
+  8.11 a month of storage, not 5.07). The 7,168 GiB maximum is not modelled. **The pages disagree on
+  the maximum:** these pages give 7,168 GiB for PostgreSQL too, while the pricing page quoted above
+  says "15 TiB for PostgreSQL plans"; no data depends on it.
 
 | Plan | Family | CPU cores | Memory | Page price | Stored |
 |---|---|---|---|---|---|
@@ -961,7 +984,8 @@ nodes, which the documentation calls a multi-node plan. Pages:
   storage applies to each node, but no page says the storage charge is multiplied by the node count. The
   maintainer chose it (2026-11-14) because an overestimate is preferred to an underestimate. A 3-node
   cluster's storage is then estimated a third low (2 of 3 nodes' storage). The minimum storage size of
-  each plan applies as on one node (*Managed MySQL*).
+  each plan applies as on one node (*Managed MySQL*): each plan stores the same `minimumStorageGiB`,
+  which the estimate bills once for the service, at this offering's storage price.
 
 | Plan | Family | CPU cores | Memory | Page price, 1 node | Single node, stored | Per node at 2 nodes, stored |
 |---|---|---|---|---|---|---|
@@ -1229,9 +1253,9 @@ cluster of two or three nodes is the variant *Managed PostgreSQL Multi-node*.
   High Memory plans as "MaxIOPS – €0.10/GB/mo", stored as `0.1014` per GiB a month (0.10 × 730 / 720,
   *Prices*), in every zone. On one
   node it is the price of a GiB of the service's data. Each plan has a minimum storage size (10, 80 or
-  500 GiB, configurations page), which is billed whatever the data size; an estimate whose size is below
-  that minimum is low by the difference.
-  **The per-plan minimum is not recorded** (issue #817, item 2b, checked 2026-12-01): no page the
+  500 GiB, configurations pages), which is billed whatever the data size: stored since 2026-12-04 as
+  each plan's `minimumStorageGiB` (*Plan minimum storage*, below).
+  **The per-plan minimum was not recorded until 2026-12-04** (issue #817, item 2b, checked 2026-12-01): no page the
   maintainer saved for the December 2026 check states it. The pricing page gives ranges per tier only
   (the Standard and High Memory cards' "Storage 10 GB – 7 TB"; "storage ranging from 10 GB up to 7 TiB
   for MySQL and 15 TiB for PostgreSQL plans"), and its "from 10 GB", "from 80 GB", "from 500 GB" and
@@ -1261,9 +1285,27 @@ cluster of two or three nodes is the variant *Managed PostgreSQL Multi-node*.
   with storage billed apart ("MaxIOPS – €0.10/GB/mo"), so the product pages price the same compute
   differently, and the stored prices may need a re-read of the pricing page (still open). The
   snapshot keeps the pricing page's plans and prices, and nothing from the product pages is recorded.
-  The minimum stays open; its source is the configurations doc pages,
+- **Plan minimum storage** (issue #817, item 2b, ADR 0055 as amended): from the configurations pages
   <https://upcloud.com/docs/products/managed-mysql/configurations/> and
-  <https://upcloud.com/docs/products/managed-postgresql/configurations/>.
+  <https://upcloud.com/docs/products/managed-postgresql/configurations/>, each fetched live on
+  2026-12-04 (HTTP 200) and read as data from a scratch directory, never committed. Both say "The
+  storage column shows the range of storage you can select with each compute plan. Plan identifiers
+  use GB as shorthand; the Memory and Storage columns give the sizes in GiB." and "The storage size you
+  select applies to each node. ... The available storage range depends on the compute plan, as shown
+  in the compute tables above, up to a maximum of 7,168 GiB." Their Standard and High Memory tables
+  give the same ranges on both pages: 10–2,500 GiB for `rdb.standard.2CPU-8GB` and
+  `rdb.memory.2CPU-16GB`; 10–7,168 GiB for `rdb.standard.4CPU-16GB`; 80–7,168 GiB for
+  `rdb.standard.8CPU-32GB` to `rdb.standard.32CPU-128GB` and `rdb.memory.4CPU-32GB` to
+  `rdb.memory.16CPU-128GB`; 500–7,168 GiB for `rdb.standard.48CPU-192GB` to
+  `rdb.standard.80CPU-320GB` and `rdb.memory.24CPU-192GB` to `rdb.memory.64CPU-512GB`. The lower bound
+  is the smallest storage a plan can be created with, so it is stored as each plan's
+  `minimumStorageGiB`: `10`, `80` or `500`, on every plan of *Managed MySQL*, *Managed MySQL
+  Multi-node*, *Managed PostgreSQL* and *Managed PostgreSQL Multi-node*. The estimate chooses the plan
+  as before and bills the service's storage at no less than the chosen plan's minimum, before the
+  included storage (`0`) is taken off (a 50 GiB service on `rdb.standard.8CPU-32GB`: 80 × 0.1014 =
+  8.11 a month of storage, not 5.07). The 7,168 GiB maximum is not modelled. **The pages disagree on
+  the maximum:** these pages give 7,168 GiB for PostgreSQL too, while the pricing page quoted above
+  says "15 TiB for PostgreSQL plans"; no data depends on it.
 
 | Plan | Family | CPU cores | Memory | Page price | Stored |
 |---|---|---|---|---|---|
@@ -1363,7 +1405,8 @@ or three nodes, which the documentation calls a multi-node plan. Pages:
   storage applies to each node, but no page says the storage charge is multiplied by the node count. The
   maintainer chose it (2026-11-14) because an overestimate is preferred to an underestimate. A 3-node
   cluster's storage is then estimated a third low (2 of 3 nodes' storage). The minimum storage size of
-  each plan applies as on one node (*Managed PostgreSQL*).
+  each plan applies as on one node (*Managed PostgreSQL*): each plan stores the same `minimumStorageGiB`,
+  which the estimate bills once for the service, at this offering's storage price.
 
 | Plan | Family | CPU cores | Memory | Page price, 1 node | Single node, stored | Per node at 2 nodes, stored |
 |---|---|---|---|---|---|---|
