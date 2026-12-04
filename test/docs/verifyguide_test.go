@@ -24,9 +24,10 @@
 // apart (issue #864), so the page marks `manifest.json`, `LICENSE`, `NOTICE`, the
 // archive's name and the inventory scripts' names as code too, and the section
 // spells none of them out as a command. A file's name is told from a command by
-// its shape alone - a single word ending in a file's extension, a directory's
-// slash, or a name of a file that carries no extension - and every command and
-// flag the page shows is held to the section exactly as it was.
+// an explicit list of the names the page marks, never by a word's shape, so a
+// one-word dotted command such as `./verify.sh` or `python3.12` stays a command
+// the section is held to (issue #864), and every other <code> element is a
+// command of the page, held to the section exactly as it was.
 //
 // The one exception is the page's links to documents of this repository, which
 // are checked against the guide as a whole: the page's other repository links
@@ -148,9 +149,11 @@ func TestVerificationGuideAgreesWithThePage(t *testing.T) {
 
 	// The page marks a file of the bundle as code, as the maintainer's review of
 	// PR #857 asks (issue #864), and a file's name is no command the section
-	// spells out. The distinction is worth its claims only while a command the
-	// page shows is still held to the section, so a made-up command in a <code>
-	// element must still be a problem.
+	// spells out. codeFileNames is the whole list of names that are exempt, so a
+	// word that merely looks like a file's name - `./verify.sh`, `python3.12`,
+	// `other.json` - is a command held to the section. The distinction is worth
+	// its claims only while a command the page shows is still held to the
+	// section, so a made-up command in a <code> element must still be a problem.
 	t.Run("a <code> element naming a file is no command of the section", func(t *testing.T) {
 		t.Parallel()
 
@@ -164,10 +167,11 @@ func TestVerificationGuideAgreesWithThePage(t *testing.T) {
 			{name: "the notice", code: "NOTICE"},
 			{name: "the bundle's archive", code: "shift2eu-site_<version>.tar.gz"},
 			{name: "an inventory script", code: "shift2eu-inventory-aws.sh"},
-			{name: "a directory", code: "inventories/"},
-			{name: "a path", code: "docs/guide/verify-releases.md"},
 			{name: "a command the section does not spell out", code: "sha512sum", aCommand: true},
 			{name: "a made-up command", code: "gh attestation verifyy", aCommand: true},
+			{name: "a one-word dotted command", code: "./verify.sh", aCommand: true},
+			{name: "a one-word dotted interpreter", code: "python3.12", aCommand: true},
+			{name: "a file-looking name the page does not mark", code: "other.json", aCommand: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -449,33 +453,42 @@ func codeElements(page string) []string {
 	return codes
 }
 
-// codeFileNames are the names of the files of the bundle that carry no extension,
-// and so cannot be told from a command by their shape: the license and the
-// attribution Apache-2.0 section 4 asks a redistribution to carry (issue #495),
-// which sit at the bundle's root as at the repository's.
-var codeFileNames = []string{"LICENSE", "NOTICE"}
+// codeFileNames are the names of the files of the bundle that the page marks as
+// code in its running text, and that are therefore no command of the guide
+// (issue #864). The list is explicit, and each name is there because the page
+// shows it:
+//
+//   - `shift2eu-site_<version>.tar.gz`, the release's site bundle, which the
+//     page's first step downloads.
+//   - `manifest.json`, which lists every file of the bundle with its digest,
+//     the page's third step.
+//   - `LICENSE` and `NOTICE`, the license and the attribution Apache-2.0 section
+//     4 asks a redistribution to carry (issue #495), which sit at the bundle's
+//     root as at the repository's.
+//   - `shift2eu-inventory-aws.sh`, `shift2eu-inventory-gcp.sh` and
+//     `shift2eu-inventory-azure.sh`, the three inventory scripts the inventory
+//     page offers and the bundle holds (PRD #828).
+//
+// A file whose name the page starts marking as code joins the list; no word's
+// shape excuses anything else from being held to the guide.
+var codeFileNames = []string{
+	"shift2eu-site_<version>.tar.gz",
+	"manifest.json",
+	"LICENSE",
+	"NOTICE",
+	"shift2eu-inventory-aws.sh",
+	"shift2eu-inventory-gcp.sh",
+	"shift2eu-inventory-azure.sh",
+}
 
-// fileNamePattern matches a file's name: one path segment with an extension on
-// it, such as `manifest.json`, `shift2eu-inventory-aws.sh` or
-// `shift2eu-site_<version>.tar.gz`.
-var fileNamePattern = regexp.MustCompile(`^[^/.]+\.[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
-// namesAFile reports whether a <code> element of the page names a file of the
-// bundle, or a directory, rather than a command or a flag: the page's running
-// text sets a file's name apart as code, as it sets a command apart (issue #864),
-// so only the elements that name neither are held to the guide's commands. A
-// command is a word with no extension on it, or the words of a command and its
-// arguments, and a flag opens with a hyphen.
+// namesAFile reports whether a <code> element of the page names one of the files
+// of the bundle that the page marks as code, and so is no command of the guide.
+// That list is the only test: no word's shape decides, so a one-word dotted
+// command such as `./verify.sh` or `python3.12` is a command the section is held
+// to, and so is `other.json`, a name the page does not mark (issue #864). A flag
+// is no file either, since no name in the list opens with a hyphen.
 func namesAFile(code string) bool {
-	if code == "" || strings.ContainsAny(code, " \t\n") || strings.HasPrefix(code, "-") {
-		return false
-	}
-
-	if strings.HasSuffix(code, "/") {
-		return true
-	}
-
-	return fileNamePattern.MatchString(path.Base(code)) || slices.Contains(codeFileNames, code)
+	return slices.Contains(codeFileNames, code)
 }
 
 // commandCodes returns the page's <code> elements that show a command or a flag,
