@@ -31,11 +31,12 @@ import (
 )
 
 // TestPiQuadraticPatternCheckRefusesAQuadraticPattern pins piQuadraticPatterns' verdict per pattern: an unanchored run
-// of quotes before a letter scans the rest of a run of single quotes from every start position, so its cost over the
-// case's 32 KiB command is the square of its cost over the same command cut at 16 KiB and the check has to report it.
+// of quotes before a letter scans the rest of a run of single quotes from every start position, so its cost grows
+// sixteenfold from the case's command cut at 8 KiB to all of it, where a linear pattern's grows fourfold, and the check
+// has to report it.
 // The same pattern anchored, a bare letter, and a pattern whose cost is large but doubles with the length have to come
-// back as no violation: the first two stay below the noise floor, where the check reports nothing, and the last one is
-// exactly the linear pattern whose 32 KiB time grew to seconds under load without a pattern changing (issue #866).
+// back as no violation: the first two stay under piPatternCostFloor, where the check measures nothing, and the last one
+// is exactly the linear pattern whose 32 KiB time grew to seconds under load without a pattern changing (issue #866).
 func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 	t.Parallel()
 
@@ -71,7 +72,7 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 			quadratic: nil,
 		},
 		{
-			// A linear pattern whose cost is above the noise floor: it compares two hundred quotes at every start
+			// A linear pattern whose cost is above piPatternCostFloor: it compares two thousand quotes at every start
 			// position, so the time is large in absolute terms and still doubles with the length. This is the row a
 			// loaded machine fails if the check keeps any bound on the time alone - the 1090 to 1325 ms of the cost
 			// test's git case under load - and the row its ratio of two lengths has to leave alone (issue #866).
@@ -102,18 +103,19 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 						violation.pattern)
 				}
 
-				// The two times are the measurement the verdict rests on: the case's command cut at 16 KiB and at 32 KiB,
-				// node's best of several runs. A violation with no time, or with the longer command the faster of the two,
-				// is a measurement taken the wrong way round, and its verdict says nothing about a quadratic pattern.
+				// The two times are the measurement the verdict rests on: the case's command cut at 8 KiB
+				// (piPatternCostShortLength) and all of it, node's best of several runs. A violation with no time, or with
+				// the longer command the faster of the two, is a measurement taken the wrong way round, and its verdict says
+				// nothing about a quadratic pattern.
 				if violation.short <= 0 || violation.long <= 0 {
-					t.Errorf("the check reports the pattern %q with %v ms over 16 KiB and %v ms over 32 KiB: both times are node's, so both are positive, and a report that carries none of the measurement cannot be checked against the growth the check is about (issue #866)",
+					t.Errorf("the check reports the pattern %q with %v ms over the command cut at 8 KiB and %v ms over all 32 KiB: both times are node's, so both are positive, and a report that carries none of the measurement cannot be checked against the growth the check is about (issue #866)",
 						violation.pattern, violation.short, violation.long)
 
 					continue
 				}
 
 				if violation.long <= violation.short {
-					t.Errorf("the check reports the pattern %q with %v ms over 16 KiB and %v ms over 32 KiB, which is no growth: the command at 32 KiB is the one at 16 KiB repeated twice, so a pattern of any cost takes longer over it, and the two times the wrong way round are the measurement's own bug (issue #866)",
+					t.Errorf("the check reports the pattern %q with %v ms over the command cut at 8 KiB and %v ms over all 32 KiB, which is no growth: the command at 32 KiB is the one at 8 KiB repeated four times, so a pattern of any cost takes longer over it, and the two times the wrong way round are the measurement's own bug (issue #866)",
 						violation.pattern, violation.short, violation.long)
 				}
 
