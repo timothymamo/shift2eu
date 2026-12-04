@@ -1583,7 +1583,12 @@ jobs:
       # target directly, the target (readlink -f) must be a directory and either R/externals.<version>,
       # <version> one component of [0-9A-Za-z._-] that is not all dots, or (issue #869, run 47330181727,
       # the hosted image's own layout) a directory below /opt/runner-cache/, the prefix with its slash,
-      # owned by uid 0 and writable by neither group nor world; below such a target the node link walk
+      # owned by uid 0 and writable by neither group nor world, both read by one stat whose failure
+      # leaves them empty, an empty mode refused (fail closed); the target's owner and mode are printed
+      # on a plain line before the rule, so a refusal for either shows both; the cache directory and
+      # every directory between it and the target must be no link, uid 0's and writable by neither group
+      # nor world too ("the cache directory check"), so a runner able to write /opt/runner-cache cannot
+      # rename the target in place; below such a target the node link walk
       # climbs up to the target itself. A chain, or a target that is itself a
       # link, is refused by the text naming another path than readlink -f; the -L clause only catches a
       # target swapped for a link between the two reads. Anything else is refused in one line that prints
@@ -1660,12 +1665,30 @@ jobs:
             release="${target#"${runner}"/externals.}"
             cached="${target#/opt/runner-cache/}"
             owner=""
+            mode=""
             if [ -d "${target}" ]; then
-              owner="$(stat -c '%u' "${target}")" || owner=""
+              info="$(stat -c '%u %a' -- "${target}")" || info=""
+              owner="${info% *}"
+              mode="${info#* }"
+              echo "the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}"
             fi
-            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -z "${mode}" ] || [ "${mode}" != "${mode//[^0-7]/}" ] || (( 8#${mode} & 8#022 )); }; }; then
               echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10"
               exit 1
+            fi
+            if [ "${cached}" != "${target}" ]; then
+              ancestor="${target%/*}"
+              while :; do
+                amode="$(stat -c '%a' -- "${ancestor}")" || amode=""
+                if [ -L "${ancestor}" ] || [ "$(stat -c '%u' -- "${ancestor}")" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  exit 1
+                fi
+                case "${ancestor}" in
+                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  *) break ;;
+                esac
+              done
             fi
             externals="${target}"
           fi
@@ -1840,8 +1863,9 @@ jobs:
       # link present when the walk runs shows as a worker elsewhere, since /proc/<pid>/exe is already its
       # real path, and the link walk is kept for a component swapped in after that read; other cached
       # versions are ignored (issue #853). It requires that root to be node.paths' first line, resolves
-      # R/externals by the record step's rule, both its layouts (issues #867 and #869), and requires the
-      # directory it resolves to be the one
+      # R/externals by the record step's rule, both its layouts and its cache directory check (issues
+      # #867 and #869), without the record step's target line and with stat's errors, which could name the
+      # session's target, sent to /dev/null, and requires the directory it resolves to be the one
       # node.paths records, so a link the session retargeted, or a directory it left in the link's place,
       # is refused before any node is read, naming only paths built from the recorded root, never the
       # link's text or its target (issue #867). It then requires the node set it finds under that root to
@@ -1910,12 +1934,29 @@ jobs:
             release="${target#"${runner}"/externals.}"
             cached="${target#/opt/runner-cache/}"
             owner=""
+            mode=""
             if [ -d "${target}" ]; then
-              owner="$(stat -c '%u' "${target}")" || owner=""
+              info="$(stat -c '%u %a' -- "${target}" 2>/dev/null)" || info=""
+              owner="${info% *}"
+              mode="${info#* }"
             fi
-            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -z "${mode}" ] || [ "${mode}" != "${mode//[^0-7]/}" ] || (( 8#${mode} & 8#022 )); }; }; then
               echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10"
               exit 1
+            fi
+            if [ "${cached}" != "${target}" ]; then
+              ancestor="${target%/*}"
+              while :; do
+                amode="$(stat -c '%a' -- "${ancestor}" 2>/dev/null)" || amode=""
+                if { [ -L "${ancestor}" ] || [ "$(stat -c '%u' -- "${ancestor}")" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); } 2>/dev/null; then
+                  echo "::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  exit 1
+                fi
+                case "${ancestor}" in
+                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  *) break ;;
+                esac
+              done
             fi
             externals="${target}"
           fi

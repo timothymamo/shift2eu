@@ -1462,12 +1462,30 @@ jobs:
             release="${target#"${runner}"/externals.}"
             cached="${target#/opt/runner-cache/}"
             owner=""
+            mode=""
             if [ -d "${target}" ]; then
-              owner="$(stat -c '%u' "${target}")" || owner=""
+              info="$(stat -c '%u %a' -- "${target}")" || info=""
+              owner="${info% *}"
+              mode="${info#* }"
+              echo "the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}"
             fi
-            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -z "${mode}" ] || [ "${mode}" != "${mode//[^0-7]/}" ] || (( 8#${mode} & 8#022 )); }; }; then
               echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10"
               exit 1
+            fi
+            if [ "${cached}" != "${target}" ]; then
+              ancestor="${target%/*}"
+              while :; do
+                amode="$(stat -c '%a' -- "${ancestor}")" || amode=""
+                if [ -L "${ancestor}" ] || [ "$(stat -c '%u' -- "${ancestor}")" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); then
+                  echo "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  exit 1
+                fi
+                case "${ancestor}" in
+                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  *) break ;;
+                esac
+              done
             fi
             externals="${target}"
           fi
@@ -1672,12 +1690,29 @@ jobs:
             release="${target#"${runner}"/externals.}"
             cached="${target#/opt/runner-cache/}"
             owner=""
+            mode=""
             if [ -d "${target}" ]; then
-              owner="$(stat -c '%u' "${target}")" || owner=""
+              info="$(stat -c '%u %a' -- "${target}" 2>/dev/null)" || info=""
+              owner="${info% *}"
+              mode="${info#* }"
             fi
-            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -n "$(find "${target}" -maxdepth 0 -perm /022)" ]; }; }; then
+            if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && { [ "${cached}" = "${target}" ] || [ "${owner}" != 0 ] || [ -z "${mode}" ] || [ "${mode}" != "${mode//[^0-7]/}" ] || (( 8#${mode} & 8#022 )); }; }; then
               echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10"
               exit 1
+            fi
+            if [ "${cached}" != "${target}" ]; then
+              ancestor="${target%/*}"
+              while :; do
+                amode="$(stat -c '%a' -- "${ancestor}" 2>/dev/null)" || amode=""
+                if { [ -L "${ancestor}" ] || [ "$(stat -c '%u' -- "${ancestor}")" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 )); } 2>/dev/null; then
+                  echo "::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+                  exit 1
+                fi
+                case "${ancestor}" in
+                  "/opt/runner-cache"/*) ancestor="${ancestor%/*}" ;;
+                  *) break ;;
+                esac
+              done
             fi
             externals="${target}"
           fi
