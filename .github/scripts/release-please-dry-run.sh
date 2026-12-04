@@ -195,7 +195,7 @@ relabelled_42() {
   wrote "$1" "^POST repos/${repo}/issues/42/labels labels\[\]=autorelease: tagged$"
   wrote "$1" "^DELETE repos/${repo}/issues/42/labels/autorelease:%20pending"
   if grep -qE '/issues/(7|41|43|44)/' "${FAKE_GH}/calls"; then echo "FAIL $1: another PR was relabelled"; failures=$((failures + 1)); fi
-  if grep -vE '^GET ' "${FAKE_GH}/calls" | grep -q 'git/'; then echo "FAIL $1: the relabel step wrote a tag"; failures=$((failures + 1)); fi
+  if grep -q 'git/' < <(grep -vE '^GET ' "${FAKE_GH}/calls"); then echo "FAIL $1: the relabel step wrote a tag"; failures=$((failures + 1)); fi
 }
 
 scenario none; respond GET "${pending}" "[${tagged_pr}]"
