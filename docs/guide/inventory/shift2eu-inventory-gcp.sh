@@ -242,6 +242,13 @@ in_assignment() {
   assignment_level=$BASH_SUBSHELL
 }
 
+# step_note prints one line about the step being run, after its name, on fd 4,
+# the script's stderr, which run_step opens outside the step's captured stderr:
+# it is shown at once and never counts as a warning or a failure.
+step_note() {
+  say "$step_name: $*" 2>&4
+}
+
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
 # a subshell with pipefail, so a failed call at a pipeline's head fails it, and
 # an ERR trap: a command that fails at the step's own level ends the step, so
@@ -258,9 +265,13 @@ in_assignment() {
 # stderr, which the guide's commands do when what they collected may be
 # incomplete. Its stderr is shown once it ends. Only its stderr is captured: fd
 # 3 is the script's stdout, opened outside the substitution, so what the step
-# prints to its stdout goes there and never counts as a warning.
+# prints to its stdout goes there and never counts as a warning. fd 4 is the
+# script's stderr, also opened outside the substitution, and step_name the
+# step's name: a line the step writes to fd 4 is shown at once and never counts
+# as a warning or a failure.
 run_step() {
   say "$2"
+  step_name=$2
   set +e
   {
     step_err=$( (
@@ -270,7 +281,7 @@ run_step() {
       trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
       "$1"
     ) 2>&1 1>&3 3>&-)
-  } 3>&1
+  } 3>&1 4>&2
   step_status=$?
   set -e
   case $step_err in
@@ -293,6 +304,92 @@ run_step() {
   fi
 }
 
+# api_disabled_service reports whether the error text $1 of a failed call of
+# the gcloud CLI says that the call's API was never enabled in the project and
+# nothing else, and sets api_service to the API's service name. It holds when
+# the text carries the reason SERVICE_DISABLED or the message that the API "has
+# not been used in project ... or it is disabled", carries no other reason (a
+# permission denied answer is a failure), names the service in a service:
+# line or an activation URL (/apis/api/<service>/), every one naming the same,
+# and that name is a plain service name, <name>.googleapis.com, of lower-case
+# letters, digits, dots and hyphens: the text is the network's, so nothing else
+# of it is ever printed in the note or run. Anything else is a failure.
+api_disabled_service() {
+  case $1 in
+    *'reason: SERVICE_DISABLED'* | *'has not been used in project '*' or it is disabled'*) ;;
+    *) return 1 ;;
+  esac
+  case ${1//"reason: SERVICE_DISABLED"/} in
+    *reason:*) return 1 ;;
+  esac
+  api_service=
+  api_rest=$1
+  while :; do
+    case $api_rest in
+      *[[:space:]]'service: '*) ;;
+      *) break ;;
+    esac
+    api_rest=${api_rest#*[[:space:]]service: }
+    api_found=${api_rest%%[[:space:]]*}
+    if [ -z "$api_found" ] || { [ -n "$api_service" ] && [ "$api_found" != "$api_service" ]; }; then
+      return 1
+    fi
+    api_service=$api_found
+  done
+  api_rest=$1
+  while :; do
+    case $api_rest in
+      */apis/api/*) ;;
+      *) break ;;
+    esac
+    api_rest=${api_rest#*/apis/api/}
+    api_found=${api_rest%%/*}
+    if [ -z "$api_found" ] || { [ -n "$api_service" ] && [ "$api_found" != "$api_service" ]; }; then
+      return 1
+    fi
+    api_service=$api_found
+  done
+  case $api_service in
+    '' | [.-]* | *[!a-z0-9.-]*) return 1 ;;
+    ?*.googleapis.com) return 0 ;;
+  esac
+  return 1
+}
+
+# api_read runs a collect step's call of the gcloud CLI, "$@", its stdout
+# passed straight on and its stderr held. A call that succeeds shows that
+# stderr, as a warning. A call that fails only because its API was never
+# enabled in the project (api_disabled_service) collected none of that API's
+# resources, which the project cannot hold: it is noted in one line, the call
+# answers [] when it asks for JSON, and it succeeds, so the step neither fails
+# nor warns. Any other failure shows the call's stderr and returns its status,
+# as the bare call would. The substitution opens with in_assignment, so bash
+# 3.2's ERR trap marks nothing inside it (issue #848).
+api_read() {
+  api_status=0
+  { api_err=$(in_assignment; "$@" 2>&1 1>&5 5>&-) || api_status=$?; } 5>&1
+  if [ "$api_status" = 0 ]; then
+    if [ -n "$api_err" ]; then
+      printf '%s\n' "$api_err" >&2
+    fi
+    return 0
+  fi
+  if api_disabled_service "$api_err"; then
+    step_note "the $api_service API is not enabled in $project: none collected"
+    for api_arg in "$@"; do
+      case $api_arg in
+        --format=json\(*)
+          printf '[]\n'
+          break
+          ;;
+      esac
+    done
+    return 0
+  fi
+  printf '%s\n' "$api_err" >&2
+  return "$api_status"
+}
+
 # The collect steps: the commands of the guide's "Collect from GCP" section,
 # in its order, one function each, run with project and out set, each by
 # run_step. A step's statements are not chained with &&: run_step's ERR trap
@@ -312,14 +409,14 @@ gcloud asset search-all-resources --scope="projects/$project" --quiet \
 
 # Writes compute-instances.json.
 step_2() {
-gcloud compute instances list --project="$project" --quiet \
+api_read gcloud compute instances list --project="$project" --quiet \
   --format='json(kind,selfLink,machineType,metadata.items[].key,disks[].source,disks[].boot,disks[].autoDelete,networkInterfaces[].stackType,networkInterfaces[].ipv6AccessConfigs[].type)' \
   > "$out/compute-instances.json"
 # The vCPU and memory of the machine types in use, and every disk's size.
 types="$(in_assignment; jq -r '[.[].machineType // empty | split("/") | last] | unique | join(" ")' "$out/compute-instances.json")"
 # With no instances there are no types to ask for: write an empty list instead.
 if [ -n "$types" ]; then
-  gcloud compute machine-types list --project="$project" --filter="name:($types)" --quiet \
+  api_read gcloud compute machine-types list --project="$project" --filter="name:($types)" --quiet \
     --format='json(kind,selfLink,name,zone,guestCpus,memoryMb)' > "$out/compute-machine-types.json"
 else
   echo '[]' > "$out/compute-machine-types.json"
@@ -328,84 +425,84 @@ fi
 
 # Writes compute-disks.json.
 step_3() {
-gcloud compute disks list --project="$project" --quiet \
+api_read gcloud compute disks list --project="$project" --quiet \
   --format='json(kind,name,zone,region,sizeGb)' > "$out/compute-disks.json"
 }
 
 # Writes compute-instance-groups.json.
 step_4() {
-gcloud compute instance-groups managed list --project="$project" --quiet \
+api_read gcloud compute instance-groups managed list --project="$project" --quiet \
   --format='json(kind,selfLink,status.autoscaler)' > "$out/compute-instance-groups.json"
 }
 
 # Writes compute-snapshots.json.
 step_5() {
-gcloud compute snapshots list --project="$project" --quiet \
+api_read gcloud compute snapshots list --project="$project" --quiet \
   --format='json(kind,sourceDisk)' > "$out/compute-snapshots.json"
 }
 
 # Writes sql-instances.json.
 step_6() {
-gcloud sql instances list --project="$project" --quiet \
+api_read gcloud sql instances list --project="$project" --quiet \
   --format='json(kind,selfLink,region,databaseVersion,replicaNames,settings.availabilityType,settings.tier,settings.dataDiskSizeGb,settings.backupConfiguration.pointInTimeRecoveryEnabled,settings.backupConfiguration.binaryLogEnabled)' \
   > "$out/sql-instances.json"
 }
 
 # Writes storage-buckets.json.
 step_7() {
-gcloud storage buckets list --project="$project" --raw --quiet \
+api_read gcloud storage buckets list --project="$project" --raw --quiet \
   --format='json(kind,name,versioning)' > "$out/storage-buckets.json"
 }
 
 # Writes container-clusters.json.
 step_8() {
-gcloud container clusters list --project="$project" --quiet \
+api_read gcloud container clusters list --project="$project" --quiet \
   --format='json(selfLink,location,currentNodeCount,autopilot.enabled,nodePools[].autoscaling.enabled,nodePools[].instanceGroupUrls)' \
   > "$out/container-clusters.json"
 }
 
 # Writes pubsub-subscriptions.json.
 step_9() {
-gcloud pubsub subscriptions list --project="$project" --quiet \
+api_read gcloud pubsub subscriptions list --project="$project" --quiet \
   --format='json(name,deadLetterPolicy.deadLetterTopic)' > "$out/pubsub-subscriptions.json"
 }
 
 # Load balancers: global and every region's, each list by default.
 step_10() {
-gcloud compute url-maps list --project="$project" --quiet \
+api_read gcloud compute url-maps list --project="$project" --quiet \
   --format='json(selfLink,region,defaultService,defaultRouteAction.weightedBackendServices[].backendService,defaultRouteAction.requestMirrorPolicy.backendService,defaultCustomErrorResponsePolicy.errorService,pathMatchers[].defaultService,pathMatchers[].defaultRouteAction.weightedBackendServices[].backendService,pathMatchers[].defaultRouteAction.requestMirrorPolicy.backendService,pathMatchers[].defaultCustomErrorResponsePolicy.errorService,pathMatchers[].pathRules[].service,pathMatchers[].pathRules[].routeAction.weightedBackendServices[].backendService,pathMatchers[].pathRules[].routeAction.requestMirrorPolicy.backendService,pathMatchers[].pathRules[].customErrorResponsePolicy.errorService,pathMatchers[].routeRules[].service,pathMatchers[].routeRules[].routeAction.weightedBackendServices[].backendService,pathMatchers[].routeRules[].routeAction.requestMirrorPolicy.backendService,pathMatchers[].routeRules[].customErrorResponsePolicy.errorService)' \
   > "$out/compute-url-maps.json"
 }
 
 # Writes compute-backend-services.json.
 step_11() {
-gcloud compute backend-services list --project="$project" --quiet \
+api_read gcloud compute backend-services list --project="$project" --quiet \
   --format='json(kind,selfLink,region,protocol,loadBalancingScheme,ipAddressSelectionPolicy)' \
   > "$out/compute-backend-services.json"
 }
 
 # Writes compute-forwarding-rules.json.
 step_12() {
-gcloud compute forwarding-rules list --project="$project" --quiet \
+api_read gcloud compute forwarding-rules list --project="$project" --quiet \
   --format='json(kind,selfLink,region,IPProtocol,ipVersion,target,backendService)' \
   > "$out/compute-forwarding-rules.json"
 }
 
 # Writes compute-target-pools.json.
 step_13() {
-gcloud compute target-pools list --project="$project" --quiet \
+api_read gcloud compute target-pools list --project="$project" --quiet \
   --format='json(kind,selfLink,region)' > "$out/compute-target-pools.json"
 }
 
 # Writes compute-target-https-proxies.json.
 step_14() {
-gcloud compute target-https-proxies list --project="$project" --quiet \
+api_read gcloud compute target-https-proxies list --project="$project" --quiet \
   --format='json(kind,selfLink,urlMap)' > "$out/compute-target-https-proxies.json"
 }
 
 # Writes compute-target-http-proxies.json.
 step_15() {
-gcloud compute target-http-proxies list --project="$project" --quiet \
+api_read gcloud compute target-http-proxies list --project="$project" --quiet \
   --format='json(kind,selfLink,urlMap)' > "$out/compute-target-http-proxies.json"
 }
 
@@ -413,7 +510,7 @@ gcloud compute target-http-proxies list --project="$project" --quiet \
 # signed. The list writes no project, so jq adds it, for the join with the asset
 # listing, which names a zone by its number.
 step_16() {
-gcloud dns managed-zones list --project="$project" --quiet \
+api_read gcloud dns managed-zones list --project="$project" --quiet \
   --format='json(kind,id,name,visibility,dnssecConfig.state)' |
   jq --arg p "$project" '[.[] | .project = $p]' > "$out/dns-managed-zones.json"
 }
@@ -423,7 +520,7 @@ gcloud dns managed-zones list --project="$project" --quiet \
 step_17() {
 jq -r '.[] | select(.visibility == "public") | "\(.id) \(.name)"' "$out/dns-managed-zones.json" |
   while read -r id zone; do
-    if routed_types=$(in_assignment; gcloud dns record-sets list --project="$project" --zone="$zone" --quiet \
+    if routed_types=$(in_assignment; api_read gcloud dns record-sets list --project="$project" --zone="$zone" --quiet \
         --filter='routingPolicy:*' --format='value(type)'); then
       printf '%s' "$routed_types" | jq -R -s --arg p "$project" --arg i "$id" \
         '{project: $p, id: $i, routedRecordSets: (split("\n") | map(select(. != "")) | length)}'
@@ -440,15 +537,15 @@ step_18() {
 (
 for region in $(jq -r '[.[] | select(.assetType | test("^(redis|memorystore)\\.googleapis\\.com/")) | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
   if has redis.googleapis.com/Instance "$region"; then
-    gcloud redis instances list --project="$project" --region="$region" --quiet \
+    api_read gcloud redis instances list --project="$project" --region="$region" --quiet \
       --format='json(name,tier,memorySizeGb,replicaCount,locationId,alternativeLocationId,nodes[].zone,persistenceConfig.persistenceMode)'
   fi
   if has redis.googleapis.com/Cluster "$region"; then
-    gcloud redis clusters list --project="$project" --region="$region" --quiet \
+    api_read gcloud redis clusters list --project="$project" --region="$region" --quiet \
       --format='json(name,shardCount,replicaCount,nodeType,sizeGb,zoneDistributionConfig.mode,persistenceConfig.mode)'
   fi
   if has memorystore.googleapis.com/Instance "$region"; then
-    gcloud memorystore instances list --project="$project" --location="$region" --quiet \
+    api_read gcloud memorystore instances list --project="$project" --location="$region" --quiet \
       --format='json(name,mode,shardCount,replicaCount,nodeType,nodeConfig.sizeGb,zoneDistributionConfig.mode,persistenceConfig.mode)'
   fi
 done > "$out/memorystore.json"
@@ -459,13 +556,13 @@ done > "$out/memorystore.json"
 # Filestore and Artifact Registry, when the asset listing holds one of theirs.
 step_19() {
 if has file.googleapis.com/Instance; then
-  gcloud filestore instances list --project="$project" --quiet \
+  api_read gcloud filestore instances list --project="$project" --quiet \
     --format='json(name,tier,fileShares[].capacityGb,protocol)' > "$out/filestore-instances.json"
 else
   echo '[]' > "$out/filestore-instances.json"
 fi
 if has artifactregistry.googleapis.com/Repository; then
-  gcloud artifacts repositories list --project="$project" --location=all --quiet \
+  api_read gcloud artifacts repositories list --project="$project" --location=all --quiet \
     --format='json(name,format,mode)' > "$out/artifacts-repositories.json"
 else
   echo '[]' > "$out/artifacts-repositories.json"
@@ -481,7 +578,7 @@ step_20() {
 # step.
 (
 for region in $(jq -r '[.[] | select(.assetType == "managedkafka.googleapis.com/Cluster") | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
-  gcloud managed-kafka clusters list --project="$project" --location="$region" --quiet \
+  api_read gcloud managed-kafka clusters list --project="$project" --location="$region" --quiet \
     --format='json(name,capacityConfig)'
 done | jq -s 'add // []' > "$out/managed-kafka-clusters.json"
 :
@@ -495,7 +592,7 @@ step_21() {
 # step.
 (
 for region in $(jq -r '[.[] | select(.assetType == "cloudfunctions.googleapis.com/Function") | .name | capture("/locations/(?<r>[^/]+)/").r] | unique | .[]' "$out/assets.json"); do
-  gcloud functions list --project="$project" --v2 --regions="$region" --quiet \
+  api_read gcloud functions list --project="$project" --v2 --regions="$region" --quiet \
     --format='json(name,serviceConfig.service)'
 done > "$out/functions.json"
 :

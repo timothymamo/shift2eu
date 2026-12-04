@@ -243,6 +243,13 @@ in_assignment() {
   assignment_level=$BASH_SUBSHELL
 }
 
+# step_note prints one line about the step being run, after its name, on fd 4,
+# the script's stderr, which run_step opens outside the step's captured stderr:
+# it is shown at once and never counts as a warning or a failure.
+step_note() {
+  say "$AWS_REGION: $step_name: $*" 2>&4
+}
+
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
 # a subshell with pipefail, so a failed call at a pipeline's head fails it, and
 # an ERR trap: a command that fails at the step's own level ends the step, so
@@ -259,9 +266,13 @@ in_assignment() {
 # stderr, which the guide's commands do when what they collected may be
 # incomplete. Its stderr is shown once it ends. Only its stderr is captured: fd
 # 3 is the script's stdout, opened outside the substitution, so what the step
-# prints to its stdout goes there and never counts as a warning.
+# prints to its stdout goes there and never counts as a warning. fd 4 is the
+# script's stderr, also opened outside the substitution, and step_name the
+# step's name: a line the step writes to fd 4 is shown at once and never counts
+# as a warning or a failure.
 run_step() {
   say "$AWS_REGION: $2"
+  step_name=$2
   set +e
   {
     step_err=$( (
@@ -271,7 +282,7 @@ run_step() {
       trap 'if [ "$BASH_SUBSHELL" != "$assignment_level" ]; then printf "%s\n" "$step_mark" >&2; if [ "$BASH_SUBSHELL" = "$step_level" ]; then exit 1; fi; fi' ERR
       "$1"
     ) 2>&1 1>&3 3>&-)
-  } 3>&1
+  } 3>&1 4>&2
   step_status=$?
   set -e
   case $step_err in

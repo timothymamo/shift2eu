@@ -21,7 +21,13 @@
 // chained after it, since a step's subshell keeps no variable for the next; a
 // command that only defines functions makes no step and is defined once at the
 // script's top level. A command whose comment starts `# Optional` runs only
-// with --with-optional. The setup command is held by its exact text and the
+// with --with-optional. In the GCP script every gcloud call of a step in
+// command position but the Cloud Asset listing runs behind the script's
+// api_read (issue #871), which reports a call whose API the project never
+// enabled as none collected, in one line run_step shows at once, instead of
+// failing the step; the generator refuses a step that runs the CLI outside
+// command position, and a helper function that calls it, which the wrapper
+// could not cover. The setup command is held by its exact text and the
 // Build command by its shape, and the generator fails, naming the heading, when
 // either changes, when a command holds shell it cannot split or no statement, or, naming the
 // program, when a jq program holds the heredoc's delimiter line. It writes

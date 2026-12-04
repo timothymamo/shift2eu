@@ -27,6 +27,7 @@ func gcpTemplate() string {
 	return composeTemplate("gcp", scriptParts{
 		head:         gcpHead,
 		validate:     gcpValidate,
+		callHelpers:  gcpCallHelpers,
 		stepsComment: gcpStepsComment,
 		optionVars:   "project=\n",
 		optionCases:  gcpOptionCases,
@@ -35,6 +36,105 @@ func gcpTemplate() string {
 		collect:      gcpCollect,
 	})
 }
+
+// gcpWrapper is the GCP script's api_read, which the generator writes in front
+// of every gcloud call of a collect step (issue #871) but the Cloud Asset
+// listing: the inventory is built on it, so a project that never enabled that
+// API cannot be inventoried, and its step fails as any failed call does.
+func gcpWrapper() *callWrapper {
+	return &callWrapper{cli: "gcloud", name: "api_read", bare: []string{"asset search-all-resources"}}
+}
+
+// gcpCallHelpers are api_disabled_service and api_read (issue #871). The
+// wrapper's body runs the call it is given, never a literal CLI word, so the
+// read-only scan reads each wrapped call as the read it is.
+const gcpCallHelpers = `# api_disabled_service reports whether the error text $1 of a failed call of
+# the gcloud CLI says that the call's API was never enabled in the project and
+# nothing else, and sets api_service to the API's service name. It holds when
+# the text carries the reason SERVICE_DISABLED or the message that the API "has
+# not been used in project ... or it is disabled", carries no other reason (a
+# permission denied answer is a failure), names the service in a service:
+# line or an activation URL (/apis/api/<service>/), every one naming the same,
+# and that name is a plain service name, <name>.googleapis.com, of lower-case
+# letters, digits, dots and hyphens: the text is the network's, so nothing else
+# of it is ever printed in the note or run. Anything else is a failure.
+api_disabled_service() {
+  case $1 in
+    *'reason: SERVICE_DISABLED'* | *'has not been used in project '*' or it is disabled'*) ;;
+    *) return 1 ;;
+  esac
+  case ${1//"reason: SERVICE_DISABLED"/} in
+    *reason:*) return 1 ;;
+  esac
+  api_service=
+  api_rest=$1
+  while :; do
+    case $api_rest in
+      *[[:space:]]'service: '*) ;;
+      *) break ;;
+    esac
+    api_rest=${api_rest#*[[:space:]]service: }
+    api_found=${api_rest%%[[:space:]]*}
+    if [ -z "$api_found" ] || { [ -n "$api_service" ] && [ "$api_found" != "$api_service" ]; }; then
+      return 1
+    fi
+    api_service=$api_found
+  done
+  api_rest=$1
+  while :; do
+    case $api_rest in
+      */apis/api/*) ;;
+      *) break ;;
+    esac
+    api_rest=${api_rest#*/apis/api/}
+    api_found=${api_rest%%/*}
+    if [ -z "$api_found" ] || { [ -n "$api_service" ] && [ "$api_found" != "$api_service" ]; }; then
+      return 1
+    fi
+    api_service=$api_found
+  done
+  case $api_service in
+    '' | [.-]* | *[!a-z0-9.-]*) return 1 ;;
+    ?*.googleapis.com) return 0 ;;
+  esac
+  return 1
+}
+
+# api_read runs a collect step's call of the gcloud CLI, "$@", its stdout
+# passed straight on and its stderr held. A call that succeeds shows that
+# stderr, as a warning. A call that fails only because its API was never
+# enabled in the project (api_disabled_service) collected none of that API's
+# resources, which the project cannot hold: it is noted in one line, the call
+# answers [] when it asks for JSON, and it succeeds, so the step neither fails
+# nor warns. Any other failure shows the call's stderr and returns its status,
+# as the bare call would. The substitution opens with in_assignment, so bash
+# 3.2's ERR trap marks nothing inside it (issue #848).
+api_read() {
+  api_status=0
+  { api_err=$(in_assignment; "$@" 2>&1 1>&5 5>&-) || api_status=$?; } 5>&1
+  if [ "$api_status" = 0 ]; then
+    if [ -n "$api_err" ]; then
+      printf '%s\n' "$api_err" >&2
+    fi
+    return 0
+  fi
+  if api_disabled_service "$api_err"; then
+    step_note "the $api_service API is not enabled in $project: none collected"
+    for api_arg in "$@"; do
+      case $api_arg in
+        --format=json\(*)
+          printf '[]\n'
+          break
+          ;;
+      esac
+    done
+    return 0
+  fi
+  printf '%s\n' "$api_err" >&2
+  return "$api_status"
+}
+
+`
 
 const gcpHead = `#!/usr/bin/env bash
 # shift2eu-inventory-gcp.sh builds a shift2eu inventory of a GCP project.

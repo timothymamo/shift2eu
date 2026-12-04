@@ -95,7 +95,15 @@ The generator refuses a program holding the delimiter line.
   job that runs the fake-CLI rows under bash 3.2.57). The step fails on either; it warns, named in the end-of-run
   summary with exit 0, when it succeeds but writes to stderr, as the guide's paged list does when what
   it collected may be incomplete. `run_step` captures a step's stderr only, shown once the step ends;
-  what a step prints to its stdout goes to the script's stdout and is never a warning (issue #845). The script itself keeps
+  what a step prints to its stdout goes to the script's stdout and is never a warning (issue #845). A
+  step may also note a line on fd 4, the script's stderr, which `run_step` opens outside the capture:
+  shown at once, it neither warns nor fails the step. The GCP script uses it for a call whose API the
+  project never enabled: the generator writes the script's `api_read` in front of every `gcloud` call
+  of a step but the Cloud Asset listing, and refuses a step that runs `gcloud` outside command
+  position, which the wrapper could not cover; `api_read` notes `<step>: the <service> API is not
+  enabled in <project>: none collected`, answers `[]` and succeeds when the call's error says only
+  that, with a plain service name, and passes every other failure on as the bare call would (issue
+  #871). The script itself keeps
   `pipefail` on throughout. The statements of one step stand one after the other in the generated
   function, not chained with `&&`: the trap's exit at the step's level already runs a statement only
   when the ones before it succeeded, and bash runs no ERR trap for a command inside an element of a

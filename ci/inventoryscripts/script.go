@@ -32,6 +32,59 @@ type step struct {
 	comment  []string
 	optional bool
 	body     []statement
+	// wrapper, when set, is the script's function the generator writes in
+	// front of each of the step's CLI calls (wrapCalls).
+	wrapper *callWrapper
+}
+
+// callWrapper is a source's script function that runs a collect step's CLI
+// call and decides what its failure means (GCP's api_read, issue #871): the
+// generator writes its name in front of every call of the CLI in command
+// position in a step, but for the calls bare names.
+type callWrapper struct {
+	// cli is the source's CLI, name the wrapper's function.
+	cli, name string
+	// bare are the calls left unwrapped, each the words after the CLI it
+	// starts with.
+	bare []string
+}
+
+// wrapCalls sets the wrapper on every step, after refusing a step whose CLI
+// stands outside command position, where no wrapper in front of it could cover
+// the call, and a helper function that calls the CLI at all, since the
+// wrapper covers only a step's own calls.
+func wrapCalls(heading string, w *callWrapper, steps []step, definitions []definition) error {
+	for i := range steps {
+		for _, st := range steps[i].body {
+			found, err := scanStatementCalls(st.lines, w.cli)
+			if err != nil {
+				return fmt.Errorf("the inventory guide %s holds a command under %q %w", inventoryguide.File, heading, err)
+			}
+
+			if found.cliArgument {
+				return fmt.Errorf("the inventory guide %s holds a command under %q whose step %q runs %s outside command position (as the program another command runs): the script's %s goes in front of every %s call of a step, and could not cover that one, so its failure would stay a failure (issue #871); call %s as a command of its own\n%s",
+					inventoryguide.File, heading, steps[i].name, w.cli, w.name, w.cli, w.cli, strings.Join(st.lines, "\n"))
+			}
+		}
+
+		steps[i].wrapper = w
+	}
+
+	for _, d := range definitions {
+		for _, st := range d.body {
+			found, err := scanStatementCalls(st.lines, w.cli)
+			if err != nil {
+				return fmt.Errorf("the inventory guide %s holds a command under %q %w", inventoryguide.File, heading, err)
+			}
+
+			if found.cliArgument || len(found.calls) > 0 {
+				return fmt.Errorf("the inventory guide %s holds a command under %q that defines a function calling %s: the script's %s goes in front of a step's own calls only, so its failure would stay a failure (issue #871); call %s in the step\n%s",
+					inventoryguide.File, heading, w.cli, w.name, w.cli, strings.Join(st.lines, "\n"))
+			}
+		}
+	}
+
+	return nil
 }
 
 // backtickDirective silences shellcheck's SC2016 on a step whose single-quoted
@@ -434,14 +487,20 @@ const loopSubshellComment = `# In a subshell of its own, so a failed call in the
 # loop goes on (run_step). Its closing : keeps the loop's status from ending the
 # step.`
 
-// inAssignment is what markAssignedSubstitutions writes after the $( of a
-// substitution a variable is assigned.
+// inAssignment is what markStatement writes after the $( of a substitution a
+// variable is assigned.
 const inAssignment = "in_assignment; "
 
-// markAssignedSubstitutions returns a statement's lines with every command
-// substitution an assignment in command position assigns as its whole value,
-// name=$( or name="$( as a command's first word (a statement's, or after if,
-// !, then, do, ;, |, && or a line break inside a compound command), opened with
+// insertion is a text markStatement writes at an offset of a line.
+type insertion struct {
+	at   int
+	text string
+}
+
+// markStatement returns a statement's lines with every command substitution an
+// assignment in command position assigns as its whole value, name=$( or
+// name="$( as a command's first word (a statement's, or after if, !, then, do,
+// ;, |, && or a line break inside a compound command), opened with
 // in_assignment, the template's, so run_step's ERR trap ignores a failure
 // inside it and sees only the assignment's own status: bash 3.2 runs the trap
 // inside the substitution even where the guide handles the assignment, bash 5
@@ -450,26 +509,70 @@ const inAssignment = "in_assignment; "
 // the step's level) and text inside single quotes, the CLI's own, are left as
 // the guide writes them. collectCommands has refused what scanStatement cannot
 // read, so a statement it cannot read is returned as it is.
-func markAssignedSubstitutions(lines []string) []string {
-	found, err := scanStatement(lines)
+//
+// With a wrapper, it also writes the wrapper's name in front of every call of
+// its CLI in command position but the bare ones (issue #871).
+// Both take their offsets from the lines as the guide writes them, and are
+// written from each line's end back, so the earlier offsets still hold; where
+// both fall on one offset, as in name=$(gcloud ...), in_assignment comes
+// first, so it still opens the substitution.
+func markStatement(lines []string, w *callWrapper) []string {
+	cli := ""
+	if w != nil {
+		cli = w.cli
+	}
+
+	found, err := scanStatementCalls(lines, cli)
 	if err != nil {
 		return lines
 	}
 
 	marked := slices.Clone(lines)
 
-	for i, offsets := range found.marks {
-		line := marked[i]
+	for i := range marked {
+		var inserts []insertion
 
-		// From the last offset back, so the earlier ones still hold.
-		for j := len(offsets) - 1; j >= 0; j-- {
-			line = line[:offsets[j]] + inAssignment + line[offsets[j]:]
+		// Appended before the marks, so at one offset the wrapper is written
+		// first and in_assignment then lands in front of it.
+		if w != nil {
+			for _, at := range found.calls[i] {
+				if !w.isBare(lines[i][at+len(w.cli):]) {
+					inserts = append(inserts, insertion{at: at, text: w.name + " "})
+				}
+			}
+		}
+
+		for _, at := range found.marks[i] {
+			inserts = append(inserts, insertion{at: at, text: inAssignment})
+		}
+
+		// From the last offset back; a stable sort keeps the order above at
+		// one offset.
+		slices.SortStableFunc(inserts, func(a, b insertion) int { return b.at - a.at })
+
+		line := marked[i]
+		for _, in := range inserts {
+			line = line[:in.at] + in.text + line[in.at:]
 		}
 
 		marked[i] = line
 	}
 
 	return marked
+}
+
+// isBare reports whether the text after a call's CLI word starts one of the
+// calls the wrapper leaves bare.
+func (w *callWrapper) isBare(rest string) bool {
+	rest = strings.TrimLeft(rest, " \t")
+
+	for _, call := range w.bare {
+		if rest == call || strings.HasPrefix(rest, call+" ") || strings.HasPrefix(rest, call+"\t") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // checkScans refuses a command's statements that scanStatement finds a shape
@@ -614,7 +717,8 @@ func checkLoopSubshells(steps []step) error {
 // own whose status is ignored (`( ... ) || :`), so a failed call in it marks
 // the step and the loop and the step go on, as a pipeline's loop does, and
 // every command substitution an assignment in command position assigns opens
-// with in_assignment.
+// with in_assignment. A step with a wrapper also gets the wrapper's name in
+// front of each CLI call in command position (markStatement).
 func writeStepFunctions(b *bytes.Buffer, steps []step) {
 	for _, s := range steps {
 		b.WriteString("\n")
@@ -642,7 +746,7 @@ func writeStepFunctions(b *bytes.Buffer, steps []step) {
 				b.WriteString(loopSubshellComment + "\n(\n")
 			}
 
-			for _, line := range markAssignedSubstitutions(st.lines) {
+			for _, line := range markStatement(st.lines, s.wrapper) {
 				b.WriteString(line + "\n")
 			}
 

@@ -1117,6 +1117,19 @@ calls its API, which may not be enabled. Every `gcloud` call above carries `--qu
 it take the default answer, No, when it offers to enable an API, as it does on a project with that
 API disabled; if any call still asks to enable one, answer N: enabling an API writes to the project.
 
+A call whose API was never enabled in the project fails with the reason `SERVICE_DISABLED` ("... API
+has not been used in project ... before or it is disabled"). The project then holds none of that
+API's resources, so the inventory lacks nothing: run by hand, the call leaves its file empty, which
+the program reads as none, so carry on, and do not enable the API to silence the error. The inventory
+script reports such a call in one line, `<step>: the <service> API is not enabled in <project>: none
+collected`, and does not count its step as failed; any other error (a permission denied, for one)
+still fails the step. A project that never enabled the Compute Engine API lists none of the compute
+lists' answers, so the instances of a managed instance group, and their disks, that the asset listing
+names stay resources of their own: only the instance list's metadata ties them to their group. The
+Cloud Asset API is the exception: without the asset listing there is no inventory, so a disabled
+`cloudasset.googleapis.com` still fails its step; ask your administrator to enable it (see
+[GCP permissions](#gcp-permissions)).
+
 Check that a list is not empty when the asset listing holds its resources: a failed list (a
 missing role or an interrupted run) stops nothing, and its error on stderr is the only sign. With
 Cloud Functions, check `functions.json`: without it each function's Cloud Run service is counted a
