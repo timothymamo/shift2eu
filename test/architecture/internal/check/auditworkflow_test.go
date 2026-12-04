@@ -5447,15 +5447,19 @@ const (
 		"            fi\n"
 	// auditModelExternalsCacheBranch and auditModelVerifyExternalsCacheBranch check every directory between
 	// the image's cache directory and a target below it: no link, root's ownership and no group or world
-	// write for each, not the target alone; the record step reads the mode and the owner again, and the
-	// verify step reads them with its stderr discarded, as it reads the target's (issue #869's review finding
-	// 3).
+	// write for each, not the target alone; each ancestor's owner and its mode come from one stat, split into
+	// aowner and amode, as the target's do, and the record step's refusal names the ancestor it found with the
+	// owner and the mode the run read, so a refusal for either shows both; the verify step reads them with its
+	// stderr discarded and its refusal names no path the session chose (issue #869's review finding 3, review
+	// round 2).
 	auditModelExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
 		"              ancestor=\"${target%/*}\"\n" +
 		"              while :; do\n" +
-		"                amode=\"$(stat -c '%a' -- \"${ancestor}\")\" || amode=\"\"\n" +
-		"                if [ -L \"${ancestor}\" ] || [ \"$(stat -c '%u' -- \"${ancestor}\")\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
-		"                  echo \"::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                ainfo=\"$(stat -c '%u %a' -- \"${ancestor}\")\" || ainfo=\"\"\n" +
+		"                aowner=\"${ainfo% *}\"\n" +
+		"                amode=\"${ainfo#* }\"\n" +
+		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
 		"                  exit 1\n" +
 		"                fi\n" +
 		"                case \"${ancestor}\" in\n" +
@@ -5467,8 +5471,10 @@ const (
 	auditModelVerifyExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
 		"              ancestor=\"${target%/*}\"\n" +
 		"              while :; do\n" +
-		"                amode=\"$(stat -c '%a' -- \"${ancestor}\" 2>/dev/null)\" || amode=\"\"\n" +
-		"                if { [ -L \"${ancestor}\" ] || [ \"$(stat -c '%u' -- \"${ancestor}\")\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); } 2>/dev/null; then\n" +
+		"                ainfo=\"$(stat -c '%u %a' -- \"${ancestor}\" 2>/dev/null)\" || ainfo=\"\"\n" +
+		"                aowner=\"${ainfo% *}\"\n" +
+		"                amode=\"${ainfo#* }\"\n" +
+		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
 		"                  echo \"::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%\"${nl}\"*}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
 		"                  exit 1\n" +
 		"                fi\n" +
@@ -7684,9 +7690,21 @@ var auditRunnerCacheClauses = []struct {
 		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepOwnerSeam))},
 	},
 	{
-		name:     "the mode clause, no group or world write",
+		// The target's mode clause alone: its 022 bits are tested on the mode the target's one read gave,
+		// after the read's own refusal of a mode that is no octal number. The cache directories' 022 test is
+		// the row below, so dropping either clause leaves the other's line in place (issue #869, its review
+		// round 2).
+		name:     "the target's mode clause, no group or world write",
 		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
-		patterns: []*regexp.Regexp{regexp.MustCompile(`(?:^|[^0-9])022(?:[^0-9]|$)`)},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`8#\$\{mode\}`)},
+	},
+	{
+		// The cache directories' mode clause: the image's cache directory and every directory between it and
+		// the target are writable by neither group nor world, tested on the mode each ancestor's one read
+		// gave (issue #869's review finding 3, its review round 2).
+		name:     "the cache directories' mode clause, no group or world write",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`8#\$\{amode\}`)},
 	},
 	{
 		name:     "the node link walk's climb below the resolved externals directory",
@@ -7694,18 +7712,24 @@ var auditRunnerCacheClauses = []struct {
 		patterns: []*regexp.Regexp{regexp.MustCompile(`^\s*"\$\{(?:externals|target)\}"/\*`)},
 	},
 	{
+		// The per-node line alone, which prints each accepted node's path with its owner and its mode: the
+		// target's own read and the verify step's list of the installed paths hold a stat too, so the fragment
+		// is the line's own command, never stat and two format letters (issue #869, its review round 2).
 		name:     "the record step's per-node owner and mode line",
 		steps:    []string{auditModelRecordStep},
-		patterns: []*regexp.Regexp{regexp.MustCompile(`stat.*%[uU].*%[aA]|stat.*%[aA].*%[uU]`)},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`stat -c 'owner %[uU]`)},
 	},
 	{
 		// The record step's plain line for the externals target, which prints its path with its owner and its
 		// mode before the ancestor check and the rule refuse it: a refusal of a cache target for its owner or
 		// its mode shows both in the same run, never only the rule that refused it (issue #869's review
 		// finding 1).
+		// The line is the echo that prints it, never the phrase alone: the record step's refusal of a cache
+		// directory names "the externals target" too, and dropping it is another clause's case
+		// (issue #869's review round 2).
 		name:     "the record step's line for the externals target's owner and mode",
 		steps:    []string{auditModelRecordStep},
-		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetLinePrefix))},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`^\s+echo "the externals target`)},
 	},
 	{
 		// The one read of the target's owner and its mode: a stat that fails leaves both empty, so the rule
