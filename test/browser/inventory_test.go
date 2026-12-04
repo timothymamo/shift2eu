@@ -4,7 +4,9 @@ package browser_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -158,23 +160,52 @@ func TestInventoryPageLoadsWithoutAnError(t *testing.T) {
 }
 
 // pageLink is one link of the page's own markup: the href it carries, whether it
-// carries the download attribute, and the text it shows.
+// carries the download attribute, the tab it opens and the referrer policy it
+// asks for, and the text it shows.
 type pageLink struct {
 	Href     string `json:"href"`
 	Download bool   `json:"download"`
 	Text     string `json:"text"`
+	Target   string `json:"target"`
+	Rel      string `json:"rel"`
+}
+
+// githubScriptURL returns the URL "View it" opens for a script (PRD #828
+// milestone 3, the maintainer's site review): the script's page on GitHub at the
+// ref the bundle shows, which is its release's tag or main when the build is
+// untagged, as ci/sitebuild fills the pages' links in.
+func githubScriptURL(ref, script string) string {
+	return "https://github.com/timothymamo/shift2eu/blob/" + ref + "/docs/guide/inventory/" + script
+}
+
+// bundleRef returns the git ref the bundle's links name: the release's tag when
+// the bundle is a release's, and main when it is a development build's (PRD #297,
+// Page content).
+func bundleRef(t *testing.T) string {
+	t.Helper()
+
+	version := manifestOf(t).Version
+	if releaseTagPattern.MatchString(version) {
+		return version
+	}
+
+	return "main"
 }
 
 // TestInventoryScriptsAreLinkedAndServedAsText pins PRD #828 milestone 3 on the
-// inventory page: each source's section links its script twice, once with the
-// download attribute so a browser saves the file, and once without it so the
-// browser shows the script as text, and both links name the one file the bundle
-// holds at its root. Each file answers, from the origin the page was served from,
-// with status 200 and Content-Type text/plain; charset=utf-8: the local origin's
-// type for a .sh file is a stand-in for what ci/sitedeploy uploads a script with,
-// which is what makes "View it" show a script and never run it. The type the
-// deploy really PUTs is pinned where it is made, in
-// ci/sitedeploy/internal/deploy/deploy_test.go's wantHeaders, not here.
+// inventory page: each source's section links its script twice. "Download the
+// script" carries the download attribute and names the one file the bundle holds
+// at its root, and the origin serves that file with status 200 and Content-Type
+// text/plain; charset=utf-8, so a visitor saves the script the release ships. The
+// local origin's type for a .sh file stands in for what ci/sitedeploy uploads a
+// script with (the type the deploy really PUTs is pinned in
+// ci/sitedeploy/internal/deploy/deploy_test.go's wantHeaders, not here). "View
+// it" opens the same script on GitHub in a new tab instead: a same-origin link to
+// the script makes the browser save the file rather than show it, which is what
+// the maintainer asked this link to stop doing, so it carries no download
+// attribute and names no file of the bundle. The link is read, never clicked: a
+// click would leave the local origin for github.com, which this smoke test never
+// reaches.
 func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tparallel // the cases read one page of one origin: the browser tab is shared
 	t.Parallel()
 
@@ -182,13 +213,14 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 
 	s := newSite(t)
 	ctx := openPage(t, s, inventoryPage)
+	ref := bundleRef(t)
 
 	sources := []struct {
 		// name is the source, as the page's button shows it.
 		name string
 		// section is the id of the page's section for it.
 		section string
-		// script is the file the section links, as the bundle holds it.
+		// script is the file the section links for download, as the bundle holds it.
 		script string
 	}{
 		{name: "AWS", section: "source-aws", script: "shift2eu-inventory-aws.sh"},
@@ -198,25 +230,29 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 
 	for _, source := range sources {
 		t.Run(source.name, func(t *testing.T) {
+			githubURL := githubScriptURL(ref, source.script)
+
 			// The page's links, read from its own markup rather than assumed.
 			links := eval[[]pageLink](t, ctx, fmt.Sprintf(`Array.from(document.querySelectorAll(%s + " a")).map(function (link) {
-	return {href: link.getAttribute("href"), download: link.hasAttribute("download"), text: link.textContent.trim()};
+	return {href: link.getAttribute("href"), download: link.hasAttribute("download"), text: link.textContent.trim(), target: link.getAttribute("target"), rel: link.getAttribute("rel")};
 })`, jsString("#"+source.section)))
 
 			var saving, viewing []pageLink
 
 			for _, link := range links {
-				if link.Href != source.script {
-					continue
-				}
+				switch link.Href {
+				case source.script:
+					if !link.Download {
+						t.Errorf("the %s section links the bundle's own %s without the download attribute (%v), want that link only with it: a same-origin link to a script makes the browser save the file, and \"View it\" opens the script on GitHub instead (PRD #828 milestone 3, decision 15)",
+							source.name, source.script, link)
 
-				if link.Download {
+						continue
+					}
+
 					saving = append(saving, link)
-
-					continue
+				case githubURL:
+					viewing = append(viewing, link)
 				}
-
-				viewing = append(viewing, link)
 			}
 
 			if len(saving) != 1 {
@@ -225,14 +261,24 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 			}
 
 			if len(viewing) != 1 {
-				t.Errorf("the %s section holds %d links to %s without the download attribute (%v), want exactly one: a visitor reads the script in the browser before running it (PRD #828 milestone 3, decision 15)",
-					source.name, len(viewing), source.script, links)
+				t.Errorf("the %s section holds %d links to %s (%v), want exactly one reading \"View it\": the script opens on GitHub at the ref the bundle shows, where a visitor reads it instead of the browser saving it (PRD #828 milestone 3, decision 15)",
+					source.name, len(viewing), githubURL, links)
 			}
 
-			for _, link := range slices.Concat(saving, viewing) {
-				if strings.ContainsAny(link.Href, "/:?#") {
-					t.Errorf("the %s section links %q, want the bundle's own %s: the two links are same-origin and name a file of the bundle, which the deploy uploads and the manifest lists",
-						source.name, link.Href, source.script)
+			for _, link := range viewing {
+				if link.Download {
+					t.Errorf("the %s section's link to %s carries the download attribute, want none: the browser would save the script instead of showing it (PRD #828 milestone 3, decision 15)",
+						source.name, githubURL)
+				}
+
+				if link.Target != "_blank" {
+					t.Errorf("the %s section's link to %s carries target=%q, want \"_blank\": the script opens in a new tab, so a visitor keeps the page they were reading (PRD #828 milestone 3, decision 15)",
+						source.name, githubURL, link.Target)
+				}
+
+				if rel := strings.Fields(link.Rel); !slices.Equal(rel, []string{"noopener", "noreferrer"}) {
+					t.Errorf("the %s section's link to %s carries rel=%q, want \"noopener noreferrer\": the page it opens gets no handle on this one (PRD #828 milestone 3, decision 15)",
+						source.name, githubURL, link.Rel)
 				}
 			}
 
@@ -255,14 +301,13 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 					source.script, served, wantType)
 			}
 
-			// Read what the origin served, so the link is held to the file the
+			// Read what the origin served, so the download link is held to the file the
 			// release ships and not to some other file that answers. The loop is
-			// hand-written because io, whose io.ReadAll would read the body in one
-			// call, is not in depguard's browser-smoke-test allow list, and errors,
-			// whose errors.Is would name the end of the body, is not either, so the
-			// end is the reader's own io.EOF by its text. Any other read error means
-			// the body broke mid-way and the bytes below are a part of a file: that
-			// fails the case instead of being read as the end.
+			// hand-written because io.ReadAll would read the body in one call and the
+			// comparison below needs to fail on a body that broke mid-way, not read
+			// its last part. The end of the body is io.EOF, which errors.Is names even
+			// when a reader wraps it, rather than a message a change of wording would
+			// silently stop matching (issue #864).
 			body := make([]byte, 0, len(want))
 			buffer := make([]byte, 4096)
 
@@ -274,7 +319,7 @@ func TestInventoryScriptsAreLinkedAndServedAsText(t *testing.T) { //nolint:tpara
 					continue
 				}
 
-				if err.Error() != "EOF" {
+				if !errors.Is(err, io.EOF) {
 					t.Fatalf("read the body the origin serves for %s: %v, want the whole body: the comparison below needs every byte of it", source.script, err)
 				}
 
