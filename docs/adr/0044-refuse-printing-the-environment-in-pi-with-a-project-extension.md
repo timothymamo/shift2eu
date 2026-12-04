@@ -1806,6 +1806,6 @@ now measures node's CPU time, best of several runs, which load barely moves (`te
 - **Per case, the whole list** stays bounded at 1000 ms, on the best of up to three runs.
 - **Per pattern**, one above a 100 ms floor at 32 KB must grow less than eightfold from the command cut at 8 KB
   to all 32 KB (best of five each): a linear pattern grows about fourfold, a quadratic one about sixteenfold.
-- **One named exception**: the `gh auth status` token pattern, quadratic since round 9 of issue #815 (about 40 to
+- **One named exception**: the `gh auth status` token pattern, recorded as quadratic in round 9 of issue #815 (about 40 to
   54 ms at 32 KB today), is exempt from the growth check alone, still counts in its case's total, and is held to
   its own 250 ms ceiling until a follow-up makes it linear. A second exception is a decision to record here.

@@ -149,13 +149,16 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 			judged:   0,
 		},
 		{
-			// An exception with a ceiling above today's cost: the quadratic pattern is exempt from the growth check and
-			// its first-pass 32 KiB time (about 370 to 410 ms) is under the 1000 ms ceiling, so the row has to come back
-			// with no violation at all and no pair judged. A check that reports the growth anyway exempts nothing, and one
-			// that reports the exemption as over a ceiling it is under fails a list it has to leave alone (issue #866).
+			// An exception with a ceiling far above today's cost: the quadratic pattern is exempt from the growth check and
+			// its first-pass 32 KiB time (about 370 to 410 ms, and the 498 ms the reviewer measured at load 4.5) is far
+			// under the 10000 ms ceiling, so the row has to come back with no violation at all and no pair judged. The
+			// ceiling is the row's own and not a list's: piPatternCostTotal bounds the real lists and does not apply to
+			// rows, and a ceiling only twice the pattern's cost would fail this row on a slower or loaded machine, which
+			// is not what the row is about. A check that reports the growth anyway exempts nothing, and one that reports
+			// the exemption as over a ceiling it is under fails a list it has to leave alone (issue #866).
 			name:       "a quadratic pattern exempt under its ceiling",
 			patterns:   []string{"'*z"},
-			exceptions: map[string]float64{"'*z": 1000},
+			exceptions: map[string]float64{"'*z": 10000},
 			growth:     nil,
 			exception:  nil,
 			total:      0,
@@ -387,10 +390,12 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 		}
 	}
 
-	// The length is the decision this test records: a second exception has to be argued for in ADR 0044 and issue #866
-	// first, and the maintainer sees that decision here rather than as a pattern that quietly left the check.
+	// The length is the decision this test records, in both directions: a second exception has to be argued for in
+	// ADR 0044 and issue #866 first, and the maintainer sees that decision here rather than as a pattern that quietly
+	// left the check; removing the only one is the same decision, and a follow-up that makes the pattern linear does
+	// exactly that, updating this pin and ADR 0044's amendment together.
 	if len(piPatternCostExceptions) != 1 {
-		t.Errorf("piPatternCostExceptions holds %d exceptions, and it has to hold 1, the gh auth status token pattern: every entry is a quadratic pattern the growth check no longer reports, so a second one is a decision to record in ADR 0044 and issue #866 rather than a line to add (the review's finding N4)",
+		t.Errorf("piPatternCostExceptions holds %d exceptions, and it has to hold 1, the gh auth status token pattern: every entry is a quadratic pattern the growth check no longer reports, so adding a second one and removing this one are both decisions to record in ADR 0044 and issue #866, not lines to add or drop - a follow-up that makes the pattern linear removes the entry and updates this pin and ADR 0044's amendment together (the review's finding N4)",
 			len(piPatternCostExceptions))
 	}
 }
