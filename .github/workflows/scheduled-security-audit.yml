@@ -1564,13 +1564,19 @@ jobs:
       # any link in the action's tree, which the pinned action ships none of, before it installs the list
       # (issue #847); a version that ships one fails every run until reviewed (runbook step 10). The step before the
       # upload re-reads them: a file changed or removed fails its digest, an entry added, removed or retyped
-      # or a link retargeted fails the list, and a node_modules directory on the action's path or in node's
-      # global folders, which no digest covers, is refused in both steps (issue #813, item 10, ADR 0040).
-      # The runner root R is the one directory whose bin/Runner.Worker is at depth 5 or less of
-      # /home/runner, work pruned and no link followed: on the hosted image the versioned
-      # actions-runner/cached/<version>, at depth 3, so its bin/Runner.Worker is at depth 5 and a node at
-      # depth 7, R four directories above it, out of reach of the -maxdepth 6 search this replaces (issue
-      # #847, run 47057098879). R is trusted as this step finds it. The nodes
+      # fails the list, and a node_modules directory on the action's path or in node's global folders, which
+      # no digest covers, is refused in both steps (issue #813, item 10, ADR 0040).
+      # The runner root R is bound to the Runner.Worker that executes this step, never searched for: the
+      # step shell's parent, or the first of its ancestors up to ten processes, whose /proc/<pid>/exe ends in
+      # bin/Runner.Worker; that worker must be /home/runner/actions-runner/cached/<version>/bin/Runner.Worker,
+      # <version> one directory, and R is its <version> directory, with no link on the way from /home/runner
+      # down to R. The hosted image keeps several cached runner versions, which a search of /home/runner
+      # finds all of (run 47118406605); the ones that do not run the step are ignored (issue #853). No
+      # Runner.Worker among the ancestors, one elsewhere (a <version> that is empty, holds a /, is . or ..
+      # or holds a control character, or a worker that is no regular file), or a link on its path is
+      # refused. /proc/<pid>/exe is already the worker's real path, so a link present when the walk runs,
+      # at actions-runner, cached or <version>, shows as a worker elsewhere: the link walk down from R is
+      # kept for a component swapped in after the exe path was read. The nodes
       # are every R/externals/node*/bin/node, node24 (the action's runs.using) required, and each is checked
       # before it is digested: no link from /home/runner down to it or at its lib or lib/node, since node
       # derives $PREFIX from its real path; a regular file that is its own readlink -f path, so a FIFO never
@@ -1592,19 +1598,40 @@ jobs:
             echo "::error title=Audit model::the upload action's tree could not be read: see runbook step 10" >&3
           }
           manifest="${RUNNER_TEMP}/actions.sha256"
-          nl=$'\n'
-          trap unreadable ERR
-          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print)"
-          trap - ERR
-          if [ -z "${workers}" ]; then
-            echo "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10"
+          worker=""
+          pid="${PPID}"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            case "${exe}" in
+              */bin/Runner.Worker) worker="${exe}"; break ;;
+            esac
+            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            read -r _ pid _ <<< "${stat##*) }" || break
+          done
+          if [ -z "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
             exit 1
           fi
-          if [ "${workers}" != "${workers%%"${nl}"*}" ]; then
-            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/?}: see runbook step 10"
+          case "${worker}" in
+            /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            *) version="" ;;
+          esac
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
             exit 1
           fi
-          runner="${workers%/bin/Runner.Worker}"
+          runner="${worker%/bin/Runner.Worker}"
+          part="${runner}"
+          while :; do
+            if [ -L "${part}" ]; then
+              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+              exit 1
+            fi
+            case "${part}" in
+              "/home/runner"/*) part="${part%/*}" ;;
+              *) break ;;
+            esac
+          done
           if [ ! -f "${runner}/externals/node24/bin/node" ]; then
             echo "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
@@ -1762,17 +1789,25 @@ jobs:
       # link targets, reads no file's bytes, so it is compared before sha256sum --check, which a FIFO in a
       # file's place would stop at its open; the digest check itself runs under /usr/bin/timeout
       # --kill-after=5 60, absolute as sha256sum and cmp are, so a FIFO swapped in after the compare costs a
-      # bounded wait (65 seconds at most) and the check's own line. Both of its finds send
-      # their own stderr to /dev/null, since find's "Permission denied" line names a path the session
-      # chose: a refusal line alone names the check (issue #847). Before either, it reads node.paths, re-locates the runner
-      # root as the record step does and requires it to be node.paths' first line, requires the node set
+      # bounded wait (65 seconds at most) and the check's own line. Its find sends its own stderr to
+      # /dev/null, since find's "Permission denied" line names a path the session chose: a refusal line
+      # alone names the check (issue #847). The record step refused any link in the action's tree, so no
+      # recorded link is left for the session to retarget: a link it adds is an entry the list compare
+      # refuses. Before either, it reads node.paths, binds the runner root to the Runner.Worker that
+      # executes this step as the record step does (its ancestors' /proc/<pid>/exe, at
+      # /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, <version> one directory that is no
+      # . or .. and holds no control character, the worker a regular file, no link on its path, a link
+      # present when the walk runs showing as a worker elsewhere since /proc/<pid>/exe is already its real
+      # path, the link walk kept for a component swapped in after that read; other cached
+      # versions ignored, issue #853) and requires it to be node.paths' first line, requires the node set
       # it finds under that root to be node.paths' list exactly, and only then runs the record step's
       # node checks again (a link, a node that is no regular file or not its own real path, a lib/node,
       # which the session could have left between the two steps) (issue #847). After the session every
       # path under /home/runner may be the session's, so a refusal names its check, the counts it found
-      # and the ones node.paths records, and only paths node.paths records or paths built from them. Its
-      # search fails on its own line, since this step sets no ERR trap. Its walk of /home/runner to
-      # depth 5 and the action's small tree fit the same 5 minutes as the record step's.
+      # and the ones node.paths records, and only paths node.paths records or paths built from them: the
+      # session can rename the directories on the executing Runner.Worker's path, which its
+      # /proc/<pid>/exe then names, so the binding's refusals name no path the step found. The action's
+      # small tree fits the same 5 minutes as the record step's.
       - name: Verify the upload action's digests
         timeout-minutes: 5
         env:
@@ -1781,16 +1816,40 @@ jobs:
           set -euo pipefail
           nl=$'\n'
           recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }
-          workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print 2>/dev/null)" || { echo "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"; exit 1; }
-          if [ -z "${workers}" ]; then
-            echo "::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+          worker=""
+          pid="${PPID}"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            case "${exe}" in
+              */bin/Runner.Worker) worker="${exe}"; break ;;
+            esac
+            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            read -r _ pid _ <<< "${stat##*) }" || break
+          done
+          if [ -z "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
-          if [ "${workers}" != "${workers%%"${nl}"*}" ]; then
-            echo "::error title=Audit model::the runner root check found $(printf '%s\n' "${workers}" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1, the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+          case "${worker}" in
+            /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            *) version="" ;;
+          esac
+          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
-          runner="${workers%/bin/Runner.Worker}"
+          runner="${worker%/bin/Runner.Worker}"
+          part="${runner}"
+          while :; do
+            if [ -L "${part}" ]; then
+              echo "::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+              exit 1
+            fi
+            case "${part}" in
+              "/home/runner"/*) part="${part%/*}" ;;
+              *) break ;;
+            esac
+          done
           if [ "${runner}" != "${recorded%%"${nl}"*}" ]; then
             echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1

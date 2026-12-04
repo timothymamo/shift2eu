@@ -513,7 +513,7 @@ func TestProjectClaudeSettingsDenyNoTabDuplicate(t *testing.T) {
 // which is safe only if the space-written rule left in the file refuses the tab form as well. Claude Code's Bash
 // matcher normalises every tab, and every run of two or more spaces or tabs, to one space - in the rule and in the
 // command alike - for the wildcard rules every row below is (claudeCollapseWhitespace; ADR 0044 records that the
-// CLI's prefix branch normalises its pattern too, read from the pinned 2.1.334, but no row below depends on it) - so
+// CLI's prefix branch normalises its pattern too, read from the pinned 2.1.336, but no row below depends on it) - so
 // each removed rule's tab command is the command its space-written sibling refuses. A row here is one such pair: the
 // tab form a tab rule used to spell, and the exact rule of the file that has to refuse it now. The rows pass as the
 // file stands; they exist so that a later narrowing of one of those rules, or a Claude Code release that reads a tab
@@ -1292,8 +1292,8 @@ func claudeBashRuleContent(rule string) (string, bool) {
 
 // claudeBashRuleMatches reports whether a `Bash` rule's content matches the whole command, as Claude Code reads it.
 // The content and the command are normalised first, then the content goes through two unescape steps before the
-// wildcard matcher sees it (the audit's M1 on issue #777). The normalisation is the CLI's own, `bcn` on the pinned
-// Claude Code 2.1.334 (see claudeCollapseWhitespace, and issue #830 for re-checking it at a pin bump): the content is
+// wildcard matcher sees it (the audit's M1 on issue #777). The normalisation is the CLI's own, `s_n` on the pinned
+// Claude Code 2.1.336 (see claudeCollapseWhitespace, and issue #830 for re-checking it at a pin bump): the content is
 // trimmed, and every tab and every run of two or more spaces or tabs is one space, in the content and in the command
 // alike, which is why the file's tab rules of issue #754 are the same rules as their space-written siblings. The
 // rule's own escapes are then removed - `\(` is `(`, `\)` is `)`, and `\\` is a single backslash - and the matcher
@@ -1406,8 +1406,8 @@ func claudeBashRuleMatches(content, command string) bool {
 // #777). A single space stays one, which is why a rule of the file's space-written form reaches the tab-separated
 // spelling of the same command.
 //
-// This mirrors the pinned Claude Code 2.1.334 (.github/claude-code.yaml): its helper `bcn` is
-// `e.replace(/[ \t]{2,}|\t/g, " ")`, and the Bash wrapper `Ywe` applies it through `Nee(...,!0)` to the content of a
+// This mirrors the pinned Claude Code 2.1.336 (.github/claude-code.yaml): its helper `s_n` is
+// `e.replace(/[ \t]{2,}|\t/g, " ")`, and the Bash wrapper `Cme` applies it through `jne(...,!0)` to the content of a
 // wildcard (`*`) and a prefix (`:*`) rule and to the command - never to an exact rule, which holds no `*`. It must be
 // re-checked at each Claude Code pin bump: a release that stops normalising, or narrows it to runs of two or more,
 // makes every space rule stop refusing the tab form its removed tab sibling used to refuse (issue #830).

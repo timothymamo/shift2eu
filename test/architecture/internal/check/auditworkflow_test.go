@@ -5301,51 +5301,82 @@ const (
 	auditModelVerifyStep = "Verify the upload action's digests"
 )
 
-// auditModelRootSearchBody is the search both steps find the runner root R with, as the shipped workflow
-// writes it, up to find's last argument: /home/runner to depth 5, the run's checkout and unpacked actions
-// under work/ pruned and the payload pattern anchored at the runner's own bin/Runner.Worker, so that the
-// root is the one directory under /home/runner whose bin/Runner.Worker the search prints, and no decoy
-// under work/ or a -maxdepth 6 search of the whole tree stands in for it (issue #847).
-const auditModelRootSearchBody = `workers="$(find "/home/runner" -maxdepth 5 -path "/home/runner/work" -prune -o -path "/home/runner/*/bin/Runner.Worker" -type f -print`
+// auditModelWorkerWalk is the walk both steps bind the runner root R with, as the shipped workflow writes
+// it: from the step shell's parent up its ancestors, ten at most, to the first whose /proc/<pid>/exe ends
+// in /bin/Runner.Worker, so R is the version directory of the Runner.Worker that executes the step and no
+// other cached runner version the hosted image keeps stands in for it (issue #853, run 47118406605).
+const auditModelWorkerWalk = `          worker=""
+          pid="${PPID}"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || exe=""
+            case "${exe}" in
+              */bin/Runner.Worker) worker="${exe}"; break ;;
+            esac
+            stat="$(cat "/proc/${pid}/stat" 2>/dev/null)" || break
+            read -r _ pid _ <<< "${stat##*) }" || break
+          done
+`
 
-// auditModelRootSearch is the record step's search, whole: it keeps find's own stderr, since the step's ERR
-// trap, whose ::error line goes to fd 3 outside the digests' group, is what turns a search it cannot read
-// into the step's own line (issue #847).
-const auditModelRootSearch = auditModelRootSearchBody + `)"`
+// auditModelWorkerVersion takes the worker's <version> below /home/runner/actions-runner/cached/, or none
+// for a worker anywhere else (issue #853).
+const auditModelWorkerVersion = `          case "${worker}" in
+            /home/runner/actions-runner/cached/*/bin/Runner.Worker) version="${worker#/home/runner/actions-runner/cached/}" && version="${version%/bin/Runner.Worker}" ;;
+            *) version="" ;;
+          esac
+`
 
-// auditModelVerifyRootSearch is the verify step's search, whole: the step sets no ERR trap, so the search
-// carries its own refusal on its line, and find sends its own stderr to /dev/null inside the $( ), since
-// its "Permission denied" line names a path the model session chose (issue #847).
-const auditModelVerifyRootSearch = auditModelRootSearchBody + ` 2>/dev/null)"`
-
-// auditModelRootUnreadableMsg is the ::error line the verify step ends on when the search cannot read
-// /home/runner: the verify step sets no ERR trap, so the search's failure is handled where it happens
-// (issue #847).
-const auditModelRootUnreadableMsg = "::error title=Audit model::the runner root check could not read /home/runner: see runbook step 10"
-
-// The root's two refusals and the line that takes R out of the search's one hit: no bin/Runner.Worker at
-// all, and more than one, which names the count and the paths it found (issue #847).
+// The binding's refusals and the line that takes R out of the worker: no Runner.Worker among the
+// ancestors, one at another place than one version directory below cached, and a link from /home/runner
+// down to R (issue #853). The record step, before the session, names the worker or the link it found.
 const (
-	auditModelRootNoneBranch = "          if [ -z \"${workers}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1: see runbook step 10\"\n" +
-		"            exit 1\n" +
-		"          fi\n"
-	auditModelRootManyBranch = "          if [ \"${workers}\" != \"${workers%%\"${nl}\"*}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1: ${workers//[[:cntrl:]]/?}: see runbook step 10\"\n" +
-		"            exit 1\n" +
-		"          fi\n"
-	auditModelRunnerRootLine = "          runner=\"${workers%/bin/Runner.Worker}\"\n"
-	// The verify step's two root refusals name the count it found and the root /srv/audit/node.paths
-	// records, never a root the step found, which the session could have put in place after the record
-	// step ran (issue #847's audit finding M1).
-	auditModelVerifyRootNoneBranch = "          if [ -z \"${workers}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found 0 bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned and no link followed, want 1, the root /srv/audit/node.paths records: ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
-		"            exit 1\n" +
-		"          fi\n"
-	auditModelVerifyRootManyBranch = "          if [ \"${workers}\" != \"${workers%%\"${nl}\"*}\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner root check found $(printf '%s\\n' \"${workers}\" | wc -l) bin/Runner.Worker files in /home/runner at depth 5 or less, work pruned, want 1, the root /srv/audit/node.paths records: ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
-		"            exit 1\n" +
-		"          fi\n"
+	auditModelRootNoneBranch = `          if [ -z "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
+            exit 1
+          fi
+`
+	auditModelRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+            exit 1
+          fi
+`
+	auditModelRunnerRootLine = "          runner=\"${worker%/bin/Runner.Worker}\"\n"
+	auditModelRootLinkLoop   = `          part="${runner}"
+          while :; do
+            if [ -L "${part}" ]; then
+              echo "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+              exit 1
+            fi
+            case "${part}" in
+              "/home/runner"/*) part="${part%/*}" ;;
+              *) break ;;
+            esac
+          done
+`
+	// The verify step's three root refusals name the root /srv/audit/node.paths records, never the worker
+	// or a component of its path, which the session can rename after the record step ran (issue #847's
+	// audit finding M1, issue #853).
+	auditModelVerifyRootNoneBranch = `          if [ -z "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+            exit 1
+          fi
+`
+	auditModelVerifyRootPlaceBranch = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]; then
+            echo "::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+            exit 1
+          fi
+`
+	auditModelVerifyRootLinkLoop = `          part="${runner}"
+          while :; do
+            if [ -L "${part}" ]; then
+              echo "::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"
+              exit 1
+            fi
+            case "${part}" in
+              "/home/runner"/*) part="${part%/*}" ;;
+              *) break ;;
+            esac
+          done
+`
 )
 
 // The node checks both steps run, node by node, before any node is digested or compared (issue #847):
@@ -5427,10 +5458,6 @@ const (
 		"          done\n"
 )
 
-// auditModelVerifyRootLine is the verify step's search, whole: the step sets no ERR trap, so the search's
-// failure ends it with its own ::error line and exit 1 (issue #847).
-const auditModelVerifyRootLine = "          " + auditModelVerifyRootSearch + " || { echo \"" + auditModelRootUnreadableMsg + "\"; exit 1; }\n"
-
 // The verify step's three readings of what the record step installed (issue #847): the root and the node
 // set are read back from /srv/audit/node.paths first, before the step finds a root of its own, the root it
 // re-locates must be the recorded one, and the node set it finds must be the recorded list, before any
@@ -5460,7 +5487,7 @@ const (
 // trap pair runs one line before the list, whose result the step refuses after it; auditModelTreeInstall
 // installs that list root-owned with mode 0444 under /srv/audit, where the session cannot rewrite it. A
 // digest covers a file's bytes and nothing else, so a file the session added, a directory it put in place of
-// one, or a link it retargeted under the same name, is a change only the entry list shows (issue #813, item
+// one (a link it adds is an `l` entry the recorded list does not hold), is a change only the entry list shows (issue #813, item
 // 10, the round's audit L1 and review S3, issues #847 and its audit finding N2 and round 4).
 const (
 	auditModelTreeLinks   = "          links=\"$(find \"/home/runner/work/_actions/actions/upload-artifact\" -type l -print)\"\n"
@@ -5488,8 +5515,9 @@ const auditModelTreeLinkBranch = "          if [ -n \"${links}\" ]; then\n" +
 // compared before any digest is read: a FIFO in a file's place would stop sha256sum at its open, so the
 // compare that reads no file's bytes runs first. The tree's path is quoted, as it is in the record step,
 // and find's own stderr goes to /dev/null, since its "Permission denied" line names a path the model
-// session chose (issue #847). A tree the session changed, added to or retargeted fails the step before the
-// action's code runs (issue #813, item 10, issues #836 and #847, and issue #847's audit finding N2).
+// session chose (issue #847). A tree the session changed or added to fails the step before the action's
+// code runs: a link it adds is an `l` entry the recorded list does not hold (issue #813, item 10, issues
+// #836 and #847, and issue #847's audit finding N2).
 const auditModelListCompareBranch = "          if ! find \"/home/runner/work/_actions/actions/upload-artifact\" -printf '%y %p %l\\0' 2>/dev/null | LC_ALL=C sort -z | /usr/bin/cmp -s - /srv/audit/actions.list; then\n" +
 	"            echo \"::error title=Audit model::the upload action's tree is not the tree the job recorded before the model session: see runbook step 10\"\n" +
 	"            exit 1\n" +
@@ -5572,13 +5600,12 @@ const auditModelRecordBlock = "      - name: Record the upload action's digests\
 	"          set -euo pipefail\n" +
 	auditModelRecordTrapLines +
 	"          manifest=\"${RUNNER_TEMP}/actions.sha256\"\n" +
-	"          nl=$'\\n'\n" +
-	"          trap unreadable ERR\n" +
-	"          " + auditModelRootSearch + "\n" +
-	"          trap - ERR\n" +
+	auditModelWorkerWalk +
 	auditModelRootNoneBranch +
-	auditModelRootManyBranch +
+	auditModelWorkerVersion +
+	auditModelRootPlaceBranch +
 	auditModelRunnerRootLine +
+	auditModelRootLinkLoop +
 	auditModelRecordNodeChecks +
 	auditModelRecordDigests +
 	"          sudo install -o root -g root -m 0444 \"${manifest}\" /srv/audit/actions.sha256\n" +
@@ -5626,10 +5653,12 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	"          set -euo pipefail\n" +
 	"          nl=$'\\n'\n" +
 	auditModelRecordedRead +
-	auditModelVerifyRootLine +
+	auditModelWorkerWalk +
 	auditModelVerifyRootNoneBranch +
-	auditModelVerifyRootManyBranch +
+	auditModelWorkerVersion +
+	auditModelVerifyRootPlaceBranch +
 	auditModelRunnerRootLine +
+	auditModelVerifyRootLinkLoop +
 	auditModelRootRecordedBranch +
 	auditModelNode24Branch +
 	auditModelNodesFound +
@@ -5829,39 +5858,55 @@ func TestAuditWorkflowRefusesAnActionAfterTheModelStep(t *testing.T) {
 			"the verify step's check without --strict, which passes on a manifest line it cannot read")
 	})
 
-	// Each case is one way of widening the search the record step makes for the runner root R: a root, a
-	// depth or a prune the shipped line does not name is a search that finds no root, or more than one, and
-	// the node the upload action runs on is then digested by a path the check never read (issue #847).
+	// Each case is one way of loosening the record step's binding of the runner root R to the Runner.Worker
+	// that executes it: an unbounded walk, a walk from another process, a worker matched by less than its
+	// bin/Runner.Worker, or a place other than one version directory below cached binds a root the kernel
+	// never said runs the step, and the node the upload action runs on is then digested by a path the check
+	// never read (issue #853).
 	for _, tc := range []struct {
-		name string
-		line string
+		name     string
+		old, new string
 	}{
 		{
-			name: "without its prune",
-			line: "          workers=\"$(find \"/home/runner\" -maxdepth 5 -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
+			name: "a walk with no bound",
+			old:  "          for _ in 1 2 3 4 5 6 7 8 9 10; do\n",
+			new:  "          while :; do\n",
 		},
 		{
-			name: "without its maxdepth",
-			line: "          workers=\"$(find \"/home/runner\" -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
+			name: "a walk that starts at the step shell itself",
+			old:  "          pid=\"${PPID}\"\n",
+			new:  "          pid=\"$$\"\n",
 		},
 		{
-			name: "a depth of one",
-			line: "          workers=\"$(find \"/home/runner\" -maxdepth 1 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
+			name: "a worker matched by its name anywhere in the path",
+			old:  "              */bin/Runner.Worker) worker=\"${exe}\"; break ;;\n",
+			new:  "              *Runner.Worker*) worker=\"${exe}\"; break ;;\n",
 		},
 		{
-			name: "the narrowed root of the run's checkout and unpacked actions under work/",
-			line: "          workers=\"$(find \"/home/runner/work\" -maxdepth 5 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n",
+			name: "a worker placed anywhere under /home/runner",
+			old:  "            /home/runner/actions-runner/cached/*/bin/Runner.Worker) version=",
+			new:  "            /home/runner/*/bin/Runner.Worker) version=",
 		},
 	} {
-		t.Run("a root search "+tc.name+" is refused", func(t *testing.T) {
+		t.Run("a root binding with "+tc.name+" is refused", func(t *testing.T) {
 			t.Parallel()
 
-			doc := mutate(t, acceptedWorkflow, "          "+auditModelRootSearch+"\n", tc.line)
+			doc := mutate(t, acceptedWorkflow, auditModelRecordBlock, mutate(t, auditModelRecordBlock, tc.old, tc.new))
 
 			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{wants["record root"]},
-				"the record step's search for the runner root "+tc.name+", which the shipped line alone is: a search of "+
-					"another root, depth or prune finds no root, or the wrong one, and the node the upload action's code runs "+
-					"on is then digested by a path the check never read")
+				"the record step's binding of the runner root with "+tc.name+", which the shipped lines alone are: "+
+					"a looser binding takes a root the kernel never said runs the step, and the node the upload action's "+
+					"code runs on is then digested by a path the check never read")
+		})
+
+		t.Run("a verify step's root binding with "+tc.name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
+			doc := mutate(t, acceptedWorkflow, auditModelVerifyBlock, mutate(t, auditModelVerifyBlock, tc.old, tc.new))
+
+			auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{wants["verify root"]},
+				"the verify step's binding of the runner root with "+tc.name+": the root it requires to be node.paths' "+
+					"first line is then one the kernel never said runs the step")
 		})
 	}
 
@@ -6633,14 +6678,6 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		what string
 	}{
 		{
-			name: "a verify step whose root search lets find's own stderr into the log",
-			doc:  auditLineRewritten(t, acceptedWorkflow, "the runner root check could not read /home/runner", auditWithoutStderrRedirect),
-			want: wants["verify root"],
-			what: "the verify step whose root search runs its find without 2>/dev/null, so find's own \"Permission " +
-				"denied\" line, which names a directory the model session left under /home/runner, reaches the step's " +
-				"output",
-		},
-		{
 			name: "a verify step whose tree compare lets find's own stderr into the log",
 			doc:  auditLineRewritten(t, acceptedWorkflow, "/usr/bin/cmp -s - /srv/audit/actions.list", auditWithoutStderrRedirect),
 			want: wants["tree compared"],
@@ -6703,7 +6740,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		doc := auditRemoving(t, acceptedWorkflow, auditModelTreeLinkBranch)
 
 		auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)),
-			[]string{wants["action link refused"]},
+			[]string{wants["record tree"]},
 			"the record step that searches the upload action's tree for links and refuses none, where a link's "+
 				"target is the session's to choose and an entry list of blank-separated fields prints two links whose "+
 				"names and targets hold blanks as the same entry")
@@ -6952,6 +6989,223 @@ func TestAuditWorkflowRefusesTheDepthLimitedRunnerNodeSearch(t *testing.T) {
 		"the record step's depth-limited search of /home/runner for the runner's node: the hosted runner installs node at actions-runner/cached/2.338.2/externals/node24/bin/node, seven directories below /home/runner, so the search finds no node at all (issue #847)")
 }
 
+// auditRunnerAncestryStepsFixture holds the record and verify steps with issue #853's item 10 binding, and
+// nothing else: the runner root R is the version directory of the Runner.Worker that executes the step,
+// bound through the step shell's process ancestry and required to sit at
+// /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, instead of being the one
+// bin/Runner.Worker a depth-limited search of /home/runner prints. The other cached runner versions the
+// hosted image keeps are ignored, so they are no refusal. The fixture is the shape the workflow and
+// testdata/auditworkflow/valid.yml take once the binding lands, and the two cases below hold the check to
+// accepting it and to refusing the find-based search it replaces.
+const auditRunnerAncestryStepsFixture = "testdata/auditworkflow/runner-ancestry-steps.yml"
+
+// auditRunnerAncestryStepsBytes returns the fixture's bytes.
+func auditRunnerAncestryStepsBytes(t *testing.T) []byte {
+	t.Helper()
+
+	src, err := os.ReadFile(auditRunnerAncestryStepsFixture)
+	if err != nil {
+		t.Fatalf("read %s: %v; the fixture is the record and verify steps issue #853's binding gives the workflow", auditRunnerAncestryStepsFixture, err)
+	}
+
+	return src
+}
+
+// auditStepBlock returns the document's step whose head is head, whole: the head line and every line after
+// it up to the next step's "      - " line or the comment block that introduces it, with the trailing blank
+// lines cut. It reads a step out of a document that holds the steps' blocks alone, as
+// testdata/auditworkflow/runner-ancestry-steps.yml does (issue #853).
+func auditStepBlock(t *testing.T, document, head string) string {
+	t.Helper()
+
+	lines := strings.Split(document, "\n")
+
+	start := slices.Index(lines, head)
+	if start < 0 {
+		t.Fatalf("the document holds no line %q, want the step the case reads (issue #853)", head)
+	}
+
+	end := len(lines)
+
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "      - ") || strings.HasPrefix(lines[i], "      #") {
+			end = i
+
+			break
+		}
+	}
+
+	for end > start && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+
+	return strings.Join(lines[start:end], "\n") + "\n"
+}
+
+// auditAncestryBindingOf returns block's binding of the runner root to the executing Runner.Worker, whole:
+// from the walk's worker="" to the line before the node24 requirement the binding makes R the home of, at
+// the block's own indentation (issue #853).
+func auditAncestryBindingOf(t *testing.T, block string) string {
+	t.Helper()
+
+	lines := strings.Split(block, "\n")
+
+	start := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) == `worker=""` })
+	end := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, `externals/node24/bin/node" ]`)
+	})
+
+	if start < 0 || end <= start {
+		t.Fatalf("the step block %q holds no ancestry binding from worker=\"\" to the node24 requirement, want issue #853's binding of the runner root (issue #853)", block)
+	}
+
+	return strings.Join(lines[start:end], "\n") + "\n"
+}
+
+// auditFindBasedRootSearch is the search issue #853's item 10 replaces: the one bin/Runner.Worker under
+// /home/runner at depth 5 or less, work pruned, which the hosted image's several cached runner versions turn
+// into a second hit and a refusal of every run (run 47118406605). A step that holds it in place of the
+// ancestry binding is the shape the check must refuse.
+const auditFindBasedRootSearch = "          workers=\"$(find \"/home/runner\" -maxdepth 5 -path \"/home/runner/work\" -prune -o -path \"/home/runner/*/bin/Runner.Worker\" -type f -print)\"\n" +
+	"          runner=\"${workers%/bin/Runner.Worker}\"\n"
+
+// TestAuditWorkflowAcceptsTheRunnerAncestryBinding pins issue #853's item 10 in the check: a workflow whose
+// record and verify steps bind the runner root to the Runner.Worker that executes them - through the step
+// shell's ancestors' /proc/<pid>/exe, at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, with
+// the other cached versions ignored - is the shape the check accepts, so the workflow can take it.
+func TestAuditWorkflowAcceptsTheRunnerAncestryBinding(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	steps := string(auditRunnerAncestryStepsBytes(t))
+
+	record := auditStepBlock(t, steps, "      - name: "+auditModelRecordStep)
+	verify := auditStepBlock(t, steps, "      - name: "+auditModelVerifyStep)
+
+	doc := mutate(t, mutate(t, acceptedWorkflow, auditModelRecordBlock, record), auditModelVerifyBlock, verify)
+
+	if got := check.AuditWorkflow([]byte(doc)); len(got) != 0 {
+		t.Errorf("AuditWorkflow() over the record and verify steps that bind the runner root to the Runner.Worker that executes them = %q, want no message: the binding is the shape the workflow takes once issue #853's item 10 lands, in place of the find-based search of /home/runner that the hosted image's several cached runner versions turn into a second hit and a refusal of every run", got)
+	}
+}
+
+// TestAuditWorkflowRefusesTheFindBasedRootSearch pins issue #853's item 10 the other way round: a workflow
+// whose record or verify step still finds the runner root with the old find search of /home/runner - a
+// search that prints the hosted image's every cached bin/Runner.Worker, so the step's root check refuses the
+// run (run 47118406605) - is refused, since the runner root is the version directory of the Runner.Worker
+// that executes the step and no search of the tree can tell which one that is.
+func TestAuditWorkflowRefusesTheFindBasedRootSearch(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	steps := string(auditRunnerAncestryStepsBytes(t))
+
+	record := auditStepBlock(t, steps, "      - name: "+auditModelRecordStep)
+	verify := auditStepBlock(t, steps, "      - name: "+auditModelVerifyStep)
+
+	bound := mutate(t, mutate(t, acceptedWorkflow, auditModelRecordBlock, record), auditModelVerifyBlock, verify)
+
+	if got := check.AuditWorkflow([]byte(bound)); len(got) != 0 {
+		t.Fatalf("AuditWorkflow() over the record and verify steps that bind the runner root to the Runner.Worker that executes them = %q, want no message: a check that still refuses the binding cannot hold a case about the find-based search it replaces, so this case waits on the check's own pin of the binding (issue #853)", got)
+	}
+
+	accepted := check.AuditWorkflow([]byte(bound))
+
+	for _, tc := range []struct {
+		name  string
+		block string
+	}{
+		{name: "record", block: record},
+		{name: "verify", block: verify},
+	} {
+		t.Run("the "+tc.name+" step's find-based root search is refused", func(t *testing.T) {
+			t.Parallel()
+
+			searching := strings.Replace(tc.block, auditAncestryBindingOf(t, tc.block), auditFindBasedRootSearch, 1)
+
+			doc := mutate(t, bound, tc.block, searching)
+
+			fresh := auditFreshNewMessages(t, accepted, check.AuditWorkflow([]byte(doc)),
+				[]string{`-path "/home/runner/*/bin/Runner.Worker"`},
+				"the "+tc.name+" step that finds the runner root with the old find search of /home/runner in place of "+
+					"the Runner.Worker that executes it")
+
+			if !auditHoldsOneOf(strings.Join(fresh, "\n"), []string{`-path "/home/runner/*/bin/Runner.Worker"`, "bin/Runner.Worker"}) {
+				t.Errorf("AuditWorkflow() = %q, want a refusal naming the find search of /home/runner for bin/Runner.Worker that the step still holds: the runner root is the version directory of the Runner.Worker that executes the step, and a search of the tree prints the hosted image's every cached copy (issue #853)", fresh)
+			}
+		})
+	}
+}
+
+// TestAuditWorkflowRefusesAVersionCheckWithoutTheDotAndControlCharacterRefusals pins issue #853's review
+// findings B and C on the static check: a <version> directory's own name may hold a newline, which the case
+// pattern's * matches as readily as any other character, and /proc never reports a version of "." or "..",
+// so no behaviour case can run a step there. The version check is what refuses them, and both steps' scripts
+// are pinned line by line, so a step that still writes the condition without those refusals - or without the
+// requirement that the worker be a regular file (reviewer nit 3) - is refused, with the pinned line named.
+func TestAuditWorkflowRefusesAVersionCheckWithoutTheDotAndControlCharacterRefusals(t *testing.T) {
+	t.Parallel()
+
+	acceptedWorkflow := string(auditWorkflowFixtureBytes(t))
+	steps := string(auditRunnerAncestryStepsBytes(t))
+
+	record := auditStepBlock(t, steps, "      - name: "+auditModelRecordStep)
+	verify := auditStepBlock(t, steps, "      - name: "+auditModelVerifyStep)
+
+	bound := mutate(t, mutate(t, acceptedWorkflow, auditModelRecordBlock, record), auditModelVerifyBlock, verify)
+
+	if got := check.AuditWorkflow([]byte(bound)); len(got) != 0 {
+		t.Fatalf("AuditWorkflow() over the record and verify steps that bind the runner root to the Runner.Worker that executes them = %q, want no message: a check that still refuses the binding holds no case about the version check the step makes, so this case waits on the check's own pin of %q (issue #853's review findings B and C)", got, strings.TrimSpace(auditVersionCheckCond))
+	}
+
+	accepted := check.AuditWorkflow([]byte(bound))
+
+	for _, tc := range []struct {
+		name  string
+		block string
+	}{
+		{name: "record", block: record},
+		{name: "verify", block: verify},
+	} {
+		t.Run("the "+tc.name+" step's version check without the dot and control character refusals is refused", func(t *testing.T) {
+			t.Parallel()
+
+			old := strings.Replace(tc.block, auditVersionCheckCond, auditVersionCheckOldCond, 1)
+			if old == tc.block {
+				t.Fatalf("the %s step's block %q holds no %q, want the version check issue #853's review findings B and C ask for, with the worker a regular file (reviewer nit 3)", tc.name, tc.block, strings.TrimSpace(auditVersionCheckCond))
+			}
+
+			fresh := auditFreshNewMessages(t, accepted, check.AuditWorkflow([]byte(mutate(t, bound, tc.block, old))),
+				[]string{"[[:cntrl:]]"},
+				"the "+tc.name+" step's version check that refuses neither a version directory holding a control character nor \".\" and \"..\", where the case pattern's * matches a newline as any other character and /proc never reports either dot entry (issue #853's review findings B and C)")
+
+			joined := strings.Join(fresh, "\n")
+
+			// The pin's message quotes the line it wants, so the wanted condition's own words - its quotes
+			// escaped by %q - are what a refusal about it holds.
+			for _, want := range []string{"[[:cntrl:]]", "[ ! -f "} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("AuditWorkflow() = %q, want a message naming the version check's own %q: the step's script is pinned line by line, so the refusal names the line that refuses a version directory holding a control character, \".\" and \"..\", and a worker that is no regular file (issue #853's review findings B and C, reviewer nit 3)", fresh, want)
+				}
+			}
+		})
+	}
+}
+
+// auditVersionCheckCond is the version check issue #853's review findings B and C ask of both steps, at the
+// steps' own indentation: <version> is one directory below cached, no "." or "..", holds no control
+// character, and the worker is a regular file (reviewer nit 3). /proc reports no version of "." or "..", and a
+// step cannot be run with one, so the check's pin of this line is where that refusal is held. It is the
+// record step's own place branch's first line, so this pin adds no copy of the condition of its own
+// (issue #853's review round 2).
+var auditVersionCheckCond = strings.SplitAfter(auditModelRootPlaceBranch, "\n")[0]
+
+// auditVersionCheckOldCond is the condition both steps write before issue #853's review findings: it refuses a
+// version that is none, or that holds a "/", and nothing else, so a version directory holding a newline passes
+// for one directory below cached (finding B), and a worker that is no regular file is no departure from the
+// path its name spells (reviewer nit 3).
+const auditVersionCheckOldCond = `          if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ]; then` + "\n"
+
 // TestAuditWorkflowRefusesTheDigestsBeforeTheTreeCompare pins issue #847's audit finding L1 on the static
 // check: the verify step compares the tree's entry list, which reads no file's bytes, before it reads the
 // manifest's digests. A step whose sha256sum --check comes first opens every file the manifest names, so a
@@ -7112,8 +7366,8 @@ func auditBranchEnd(t *testing.T, lines []string, at int) int {
 }
 
 // TestAuditWorkflowAnchorsTheRunnerNodeOnTheRunnerRoot pins the shape issue #847's fix gives the record and
-// verify steps in the shipped workflow itself: the runner root R is found by its bin/Runner.Worker at depth
-// 5 or less, with work pruned so a decoy under work is no second root; the nodes are the ones under
+// verify steps in the shipped workflow itself: the runner root R is the version directory of the
+// Runner.Worker that executes the step, bound through its ancestors' /proc/<pid>/exe (issue #853); the nodes are the ones under
 // R/externals, never a depth-limited search of /home/runner; the record step installs R and the node set
 // into the root-owned, mode 0444 /srv/audit/node.paths; and the verify step re-locates R and reads the node
 // set, so a root or a node the session moved between the two steps is refused before the action's code
@@ -7140,16 +7394,21 @@ func TestAuditWorkflowAnchorsTheRunnerNodeOnTheRunnerRoot(t *testing.T) {
 		}
 	})
 
-	t.Run("the record step finds the runner root by its bin/Runner.Worker, with work pruned", func(t *testing.T) {
+	t.Run("the record step binds the runner root to the Runner.Worker that executes it", func(t *testing.T) {
 		t.Parallel()
 
-		line := auditLineHolding(record, "Runner.Worker")
-		if line == "" {
-			t.Fatalf("the record step's script holds no line naming bin/Runner.Worker, so it anchors the runner root on nothing: it finds R by the one /home/runner/*/bin/Runner.Worker at depth 5 or less (issue #847)")
+		if line := auditLineHolding(record, `readlink "/proc/${pid}/exe"`); line == "" {
+			t.Errorf("the record step's script reads no ancestor's /proc/<pid>/exe, so it binds the runner root to no process: R is the version directory of the Runner.Worker that executes the step (issue #853)")
 		}
 
-		if !strings.Contains(line, "-prune") {
-			t.Errorf("the record step's search of the runner root is %q, which prunes nothing: it prunes /home/runner/work, whose bin/Runner.Worker is otherwise a second root (issue #847)", line)
+		if line := auditLineHolding(record, "/home/runner/actions-runner/cached/*/bin/Runner.Worker)"); line == "" {
+			t.Errorf("the record step's script places the Runner.Worker it found nowhere: it requires /home/runner/actions-runner/cached/<version>/bin/Runner.Worker (issue #853)")
+		}
+
+		for i, line := range record {
+			if strings.Contains(line, "find ") && strings.Contains(line, "Runner.Worker") {
+				t.Errorf("the record step's line %d is %q, a search for bin/Runner.Worker: the hosted image keeps several cached runner versions, which a search finds all of, so the root is bound to the executing worker instead (issue #853, run 47118406605)", i+1, line)
+			}
 		}
 	})
 
@@ -7173,7 +7432,7 @@ func TestAuditWorkflowAnchorsTheRunnerNodeOnTheRunnerRoot(t *testing.T) {
 
 		for _, want := range []string{"Runner.Worker", "/srv/audit/node.paths"} {
 			if !strings.Contains(code, want) {
-				t.Errorf("the verify step's script holds no %q, so it compares the digests of a root and a node set it never re-located: it finds R by bin/Runner.Worker, requires it to equal node.paths' first line, recomputes the node set and requires it to equal node.paths' list (issue #847)", want)
+				t.Errorf("the verify step's script holds no %q, so it compares the digests of a root and a node set it never re-located: it binds R to its executing Runner.Worker, requires it to equal node.paths' first line, recomputes the node set and requires it to equal node.paths' list (issue #847)", want)
 			}
 		}
 	})
