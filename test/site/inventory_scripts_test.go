@@ -620,21 +620,75 @@ func TestCommandPositionSeesAProgramAfterASeparator(t *testing.T) {
 // TestInventoryScriptGCPWrapsEveryStepCall pins that the generator routes every
 // gcloud call of a GCP collect step through the script's own api_read (issue
 // #871): a call whose API the project never enabled is then reported as none
-// collected instead of failing the step. The wrapper covers no other call: the
-// sign-in check and the Cloud Asset listing, the run's base and no step's read to
-// skip, stay as they are, and no script of another source holds the wrapper.
+// collected instead of failing the step. The wrapper names the API its call
+// needs, `api_read <service> gcloud <group> ...`, the service derived from the
+// call's command group, so a not enabled answer is the step's own API's answer
+// and never a dependency API's, which says nothing of the call's resources. The
+// wrapper covers no other call: the sign-in check and the Cloud Asset listing,
+// the run's base and no step's read to skip, stay as they are, and no script of
+// another source holds the wrapper.
 func TestInventoryScriptGCPWrapsEveryStepCall(t *testing.T) {
 	t.Parallel()
 
 	script := string(readScriptFile(t, gcpInventoryScript))
 
-	wrapped := regexp.MustCompile(commandPosition(`api_read[[:space:]]+gcloud`))
+	// gcpStepAPIService is the API each gcloud command group a step calls needs:
+	// the generator derives the service from the group alone, so the table pins
+	// the script's every group and its service together (issue #871).
+	gcpStepAPIService := map[string]string{
+		"artifacts":     "artifactregistry.googleapis.com",
+		"compute":       "compute.googleapis.com",
+		"container":     "container.googleapis.com",
+		"dns":           "dns.googleapis.com",
+		"filestore":     "file.googleapis.com",
+		"functions":     "cloudfunctions.googleapis.com",
+		"managed-kafka": "managedkafka.googleapis.com",
+		"memorystore":   "memorystore.googleapis.com",
+		"pubsub":        "pubsub.googleapis.com",
+		"redis":         "redis.googleapis.com",
+		"sql":           "sqladmin.googleapis.com",
+		"storage":       "storage.googleapis.com",
+	}
+
+	wrapped := regexp.MustCompile(commandPosition(`api_read[[:space:]]+([^[:space:]]+)[[:space:]]+gcloud[[:space:]]+([^[:space:]]+)`))
+	declared := regexp.MustCompile(commandPosition("api_read"))
 	bare := regexp.MustCompile(commandPosition("gcloud"))
 
 	var wrappedCalls, bareCalls int
 
+	called := make(map[string]bool)
+
 	for _, step := range gcpStepBodies(t, gcpInventoryScript, script) {
-		wrappedCalls += len(wrapped.FindAllString(step.body, -1))
+		calls := wrapped.FindAllStringSubmatch(step.body, -1)
+		wrappedCalls += len(calls)
+
+		for _, call := range calls {
+			// commandPosition's groups come first: the separator and the word that
+			// opens a command, then the wrapper's service and the call's group.
+			service, group := call[3], call[4]
+
+			want, known := gcpStepAPIService[group]
+			if !known {
+				t.Errorf("the step %s wraps a call of the gcloud group %q, want the group in this test's mapping of group to API: a call of a group the generator has no service for names no API its not enabled answer could match (issue #871)",
+					step.name, group)
+
+				continue
+			}
+
+			called[group] = true
+
+			if service != want {
+				t.Errorf("the step %s wraps its gcloud %s call as `api_read %s gcloud`, want `api_read %s gcloud`: the wrapper names the API the call itself needs, so a not enabled answer for another API is never taken for this call's (issue #871)",
+					step.name, group, service, want)
+			}
+		}
+
+		// Every api_read of the step names a service before the CLI: the wrapped
+		// pattern above reads none of a call that names the CLI alone.
+		if got := len(declared.FindAllString(step.body, -1)); got != len(calls) {
+			t.Errorf("the step %s holds %d api_read calls, want %d of them shaped `api_read <service> gcloud <group> ...`: each names the API its call needs (issue #871)",
+				step.name, got, len(calls))
+		}
 
 		for _, at := range bare.FindAllStringIndex(step.body, -1) {
 			// The asset listing is the run's base, not a step's read: a project
@@ -659,6 +713,16 @@ func TestInventoryScriptGCPWrapsEveryStepCall(t *testing.T) {
 			gcpInventoryScript, wrappedCalls)
 	}
 
+	// The table is exactly the groups the script's steps call: a group the
+	// generator wraps needs its API named here before a script that calls it
+	// passes, and an entry no step calls pins nothing.
+	for group := range gcpStepAPIService {
+		if !called[group] {
+			t.Errorf("the group-to-API mapping in this test names %q, which no step of %s calls, want exactly the groups the script wraps: a stale entry holds the API of a group nothing reads to (issue #871)",
+				group, gcpInventoryScript)
+		}
+	}
+
 	if bareCalls != 1 {
 		t.Errorf("%s holds %d gcloud calls outside api_read in its steps, want exactly one, the Cloud Asset listing: it is the run's base, and a project that never enabled that API cannot be inventoried at all (issue #871)",
 			gcpInventoryScript, bareCalls)
@@ -671,7 +735,7 @@ func TestInventoryScriptGCPWrapsEveryStepCall(t *testing.T) {
 			t.Errorf("%s holds no `%s`, want the sign-in check the script runs before its steps", gcpInventoryScript, call)
 		}
 
-		if strings.Contains(script, "api_read "+call) {
+		if wrappedSignIn := regexp.MustCompile(commandPosition(`api_read[[:space:]]+([^[:space:]]+[[:space:]]+)?` + regexp.QuoteMeta(call))); wrappedSignIn.MatchString(script) {
 			t.Errorf("%s wraps `%s` in api_read, want the sign-in check outside the steps and unwrapped: it names no step and reads no API the project chose (issue #871)",
 				gcpInventoryScript, call)
 		}

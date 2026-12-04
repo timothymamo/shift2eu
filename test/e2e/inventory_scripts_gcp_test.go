@@ -52,6 +52,11 @@ const (
 	// CLI's current one, so a call that named the CLI's project instead of the
 	// option's stands out.
 	gcpOtherProject = "shop-project"
+	// gcpSharedAssetListing is the Cloud Asset listing the response table answers
+	// the run with, under the fixtures directory: the rows' variants are read from
+	// it rather than copied, so a variant differs from it in the dropped assets
+	// alone.
+	gcpSharedAssetListing = inventoryScriptsFixturesDir + "/inventory-guide/gcp/assets.json"
 	// gcpProjectNumber is the number the shared sign-in answer gives for
 	// gcpProject: the run reads it to prove a not enabled answer is this
 	// project's, and prints it never (issue #871). It is the documented dummy
@@ -104,6 +109,11 @@ var gcpOptionalRawFiles = []string{"dns-routed-record-sets.json"}
 // The Cloud Asset listing is the script's one bare call, so the rows name it as
 // the guide's command comment does.
 const gcpAssetListingStep = "Keep only the one label gcp.jq reads, not the values of any other label."
+
+// gcpManagedZonesStep is the Cloud DNS managed-zones step's name as run_step
+// prints it: the step pipes its call's answer through jq, so the guide's comment
+// for it names the step rather than a file its line writes.
+const gcpManagedZonesStep = "Cloud DNS managed zones: each zone's number, name, visibility and whether it is"
 
 // gcpFirstCollectCalls are the guide's first collect calls: a run that stops on
 // a usage error, a missing tool or an empty project reaches none of them.
@@ -677,6 +687,21 @@ func TestInventoryScriptGCP(t *testing.T) {
 		// none of its assets, so the rows that expect the report answer the listing
 		// with the shared one, that service's assets left out.
 		//
+		// The API the answer names must be the one the call itself needs, which the
+		// wrapper names from the call's command group: an answer about a dependency
+		// API (Service Usage's, say) says nothing of the call's own API, whose
+		// resources the listing may still hold, so the step fails and the listing's
+		// resources stay in the inventory. A row pins that with a listing that holds
+		// no asset of the answer's service either way, so the answer's own listing
+		// check would pass it: what stops the note is the service alone (issue #871,
+		// reviewer and auditor).
+		//
+		// A step's line may pipe its call's answer through jq, as the managed-zones
+		// list does: the note stands through the pipeline and the step writes what
+		// the program makes of the empty list, so a step that transforms its answer
+		// loses neither the note nor the raw file the program reads (issue #871,
+		// reviewer).
+		//
 		// The Cloud Asset listing is the one call no wrapper covers: a project that
 		// never enabled that API cannot be inventoried at all, so its step fails as
 		// every other failed call does.
@@ -686,9 +711,11 @@ func TestInventoryScriptGCP(t *testing.T) {
 		// project, or another project's number, says nothing about this one, and an
 		// answer without a place the run can read is no proof either. The rows hold
 		// the sign-in's answers apart as well: one without a number, one whose number
-		// is no number, and one whose number is empty, each a step that fails though
-		// the listing holds none of the API's assets. The number is read and never
-		// printed, the note naming the service and the project's ID alone.
+		// is no number, one whose number is empty, and one whose number is the JSON
+		// number gcloud prints rather than a string, each a step that fails though the
+		// listing holds none of the API's assets, the last one alone reported. The
+		// number is read and never printed, the note naming the service and the
+		// project's ID alone.
 		//
 		// A listing is a file the run reads, so the rows answer it with what a file
 		// may hold: the shared listing without a service's assets or without one of
@@ -776,6 +803,17 @@ func TestInventoryScriptGCP(t *testing.T) {
 			// be named, the ones the answer's own call failed and the ones a listing
 			// or an unprovable answer left unreadable. Empty holds the row's own step.
 			wantFailedSteps []string
+			// noAssetsAnywhere are the services the run's Cloud Asset listing holds none
+			// of whatever the row drops from it: a row whose answer names another API
+			// than its call's wants that other API's assets absent from the shared
+			// listing as well, so what its step fails on is the answer's service alone
+			// and never a second check (issue #871).
+			noAssetsAnywhere []string
+			// withOptional runs the row with --with-optional, so the optional
+			// record-set count runs after the row's step: a row that pins what a
+			// step's own pipeline and the steps after it make of the wrapper's empty
+			// answer runs it (issue #871).
+			withOptional bool
 			// keepRaw runs the row with --keep-raw, so it keeps the raw files the
 			// guide's commands wrote.
 			keepRaw bool
@@ -880,6 +918,23 @@ func TestInventoryScriptGCP(t *testing.T) {
 				fail:     "sql instances list",
 				answer:   "sql-api-disabled-service-mismatch.txt",
 				wantExit: []int{1},
+			},
+			{
+				// The answer names an API that is not the call's: the project's Service
+				// Usage API being off says nothing of the Cloud SQL Admin API the
+				// instances list reads, so no step is reported as one that collected
+				// none, the step fails as every other failure does, and the inventory
+				// keeps what the listing still names. The listing the row answers holds
+				// no Service Usage asset either way, so the answer's own listing check
+				// would pass it: what stops the note is the service the call names
+				// (issue #871, reviewer and auditor).
+				name:             "a not enabled answer naming an API the call does not use",
+				step:             "sql-instances.json",
+				fail:             "sql instances list",
+				answer:           "sql-api-disabled-dependency-api.txt",
+				wantExit:         []int{1},
+				assetsWithout:    []string{"sqladmin.googleapis.com"},
+				noAssetsAnywhere: []string{"serviceusage.googleapis.com"},
 			},
 			{
 				// A fresh project whose Compute Engine API was never enabled: every
@@ -1079,6 +1134,21 @@ func TestInventoryScriptGCP(t *testing.T) {
 				describeAnswer: `{"lifecycleState": "ACTIVE", "projectId": "example-project", "projectNumber": ""}`,
 			},
 			{
+				// gcloud prints the project's number as a JSON number, not a string: the
+				// run reads the number it is, so the not enabled answer is proven this
+				// project's and the step is reported as none collected (issue #871,
+				// reviewer). A run that read strings alone would drop the number and fail
+				// the step although the listing holds none of the API's assets.
+				name:           "a sign-in answer whose project number is a JSON number",
+				step:           "sql-instances.json",
+				fail:           "sql instances list",
+				answer:         "sql-api-disabled.txt",
+				wantExit:       []int{0},
+				wantNote:       "sqladmin.googleapis.com",
+				assetsWithout:  []string{"sqladmin.googleapis.com"},
+				describeAnswer: `{"lifecycleState": "ACTIVE", "projectId": "example-project", "projectNumber": 123456789012}`,
+			},
+			{
 				// One failed call prints one ERROR: line: a second one after the disabled
 				// block is another failure the run cannot read, so the step fails
 				// (review round).
@@ -1113,6 +1183,26 @@ func TestInventoryScriptGCP(t *testing.T) {
 				wantRawFile:   "sql-instances.json",
 				wantRaw:       "[]",
 			},
+			{
+				// The managed-zones list pipes its answer through the guide's own jq line,
+				// which adds the project to each zone: the wrapper's note stands through
+				// the pipeline, and the raw file the step writes holds the empty list the
+				// program reads as no zone, so no note is lost to a step that transforms
+				// its call's answer. The optional count reads that file after it, so the
+				// run pins that the steps after a reported one go on (issue #871,
+				// reviewer).
+				name:          "a not enabled answer through the step's own pipeline",
+				step:          gcpManagedZonesStep,
+				fail:          "dns managed-zones list",
+				answer:        "dns-api-disabled.txt",
+				wantExit:      []int{0},
+				wantNote:      "dns.googleapis.com",
+				assetsWithout: []string{"dns.googleapis.com"},
+				withOptional:  true,
+				keepRaw:       true,
+				wantRawFile:   "dns-managed-zones.json",
+				wantRaw:       "[]",
+			},
 		}
 
 		for _, tc := range tests {
@@ -1145,8 +1235,18 @@ func TestInventoryScriptGCP(t *testing.T) {
 					options.override2Stdout = tc.describeAnswer
 				}
 
+				// The shared listing holds none of an answer's own service either way,
+				// so the row's step fails on the service the call names alone.
+				if len(tc.noAssetsAnywhere) > 0 {
+					gcpWantNoAssetsOf(t, tc.noAssetsAnywhere...)
+				}
+
 				if tc.keepRaw {
-					options.args = []string{"--keep-raw"}
+					options.args = append(options.args, "--keep-raw")
+				}
+
+				if tc.withOptional {
+					options.args = append(options.args, "--with-optional")
 				}
 
 				run := runGCPScript(t, options)
@@ -2393,17 +2493,7 @@ func gcpAssetListingWithoutTypes(t *testing.T, types ...string) string {
 func gcpAssetListingFiltered(t *testing.T, dropped string, drop func(assetType string) bool) string {
 	t.Helper()
 
-	path := filepath.Join(inventoryScriptsFixturesDir, "inventory-guide", "gcp", "assets.json")
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read the shared asset listing %s: %v", path, err)
-	}
-
-	var assets []map[string]any
-	if err := json.Unmarshal(data, &assets); err != nil {
-		t.Fatalf("decode the shared asset listing %s: %v", path, err)
-	}
+	assets := gcpSharedAssets(t)
 
 	kept := make([]map[string]any, 0, len(assets))
 	count := 0
@@ -2423,7 +2513,7 @@ func gcpAssetListingFiltered(t *testing.T, dropped string, drop func(assetType s
 	// A variant that dropped nothing would leave its row passing over a listing
 	// that still holds the service, so the check the row pins would never run.
 	if count == 0 {
-		t.Fatalf("the shared asset listing %s holds no asset of %s, want at least one: the row's answer holds none of them", path, dropped)
+		t.Fatalf("the shared asset listing %s holds no asset of %s, want at least one: the row's answer holds none of them", gcpSharedAssetListing, dropped)
 	}
 
 	listing, err := json.Marshal(kept)
@@ -2432,6 +2522,47 @@ func gcpAssetListingFiltered(t *testing.T, dropped string, drop func(assetType s
 	}
 
 	return string(listing)
+}
+
+// gcpWantNoAssetsOf holds the shared Cloud Asset listing to naming no asset of
+// these services: a row that answers the listing without one service's assets
+// anyway wants the service its answer names absent from it too, so the step it
+// fails can fail on the answer's service alone (issue #871).
+func gcpWantNoAssetsOf(t *testing.T, services ...string) {
+	t.Helper()
+
+	for _, asset := range gcpSharedAssets(t) {
+		assetType, _ := asset["assetType"].(string)
+
+		service := assetType
+		if at := strings.Index(service, "/"); at >= 0 {
+			service = service[:at]
+		}
+
+		if slices.Contains(services, service) {
+			t.Fatalf("the shared asset listing holds the asset %s, want no asset of %s: the row's step must fail on the answer's service alone (issue #871)",
+				assetType, strings.Join(services, ", "))
+		}
+	}
+}
+
+// gcpSharedAssets returns the shared Cloud Asset listing, the one the response
+// table answers the run with, decoded: the rows' variants are read from it so a
+// variant differs from it in the dropped assets alone.
+func gcpSharedAssets(t *testing.T) []map[string]any {
+	t.Helper()
+
+	data, err := os.ReadFile(gcpSharedAssetListing)
+	if err != nil {
+		t.Fatalf("read the shared asset listing %s: %v", gcpSharedAssetListing, err)
+	}
+
+	var assets []map[string]any
+	if err := json.Unmarshal(data, &assets); err != nil {
+		t.Fatalf("decode the shared asset listing %s: %v", gcpSharedAssetListing, err)
+	}
+
+	return assets
 }
 
 // gcpFixture returns the absolute path of a file in the GCP fake's fixtures

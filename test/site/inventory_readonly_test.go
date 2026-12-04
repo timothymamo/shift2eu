@@ -1911,12 +1911,13 @@ func TestReadOnlyCheckSeparatesConsecutiveCommands(t *testing.T) {
 		want: map[string]int{"az": 1, "gcloud": 1},
 	}, {
 		// The GCP script wraps a step's call in the script's own api_read, which
-		// runs it and reports a disabled API as none collected instead of failing
-		// the step (issue #871): the wrapper's name is no CLI, so the scan still
-		// reads the gcloud call after it, as the same read.
+		// names the API the call needs and runs it, reporting a disabled API as none
+		// collected instead of failing the step (issue #871): neither the wrapper's
+		// name nor the service is a CLI, so the scan still reads the gcloud call
+		// after them, as the same read.
 		name: "a gcloud read behind the script's api_read wrapper",
 		lines: []string{
-			`api_read gcloud compute instances list --project="$project" --quiet`,
+			`api_read compute.googleapis.com gcloud compute instances list --project="$project" --quiet`,
 		},
 		want: map[string]int{"gcloud": 1},
 	}}
