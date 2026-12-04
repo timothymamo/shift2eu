@@ -3646,7 +3646,8 @@ func TestForMinimumStorageGiB(t *testing.T) {
 // offering's per-GiB price multiplies is the larger of the resource's size and
 // the chosen plan's minimum; the estimate records the billed size only when the
 // minimum raised it, which is the note a report words. Every case uses a plan
-// that includes no storage, as every UpCloud database plan does.
+// that includes no storage, as every UpCloud database plan does, and the
+// single-node cases give no count, so the estimate assumes one and records it.
 func TestForPlanMinimumStorageGiB(t *testing.T) {
 	t.Parallel()
 
@@ -3672,6 +3673,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Plan:         pricedPlan("DB-M", 2, 4000, 0, 200000),
 				Monthly:      estimate.FromAmount(210000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(10000)},
+				CountAssumed: true,
 				HoursAssumed: true,
 
 				BilledStorageGiB: 10,
@@ -3694,6 +3696,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Plan:         pricedPlan("DB-M", 2, 4000, 0, 200000),
 				Monthly:      estimate.FromAmount(210000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(10000)},
+				CountAssumed: true,
 				HoursAssumed: true,
 			},
 		},
@@ -3711,6 +3714,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Plan:         pricedPlan("DB-M", 2, 4000, 0, 200000),
 				Monthly:      estimate.FromAmount(250000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(50000)},
+				CountAssumed: true,
 				HoursAssumed: true,
 			},
 		},
@@ -3728,6 +3732,7 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Plan:         pricedPlan("DB-M", 2, 4000, 0, 200000),
 				Monthly:      estimate.FromAmount(205000),
 				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(5000)},
+				CountAssumed: true,
 				HoursAssumed: true,
 			},
 		},
@@ -3748,10 +3753,11 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				Region:    testutil.PricedDefaultRegion,
 				Estimated: true,
 				Offering:  "Example PostgreSQL",
-				// 24.00 + 500 GiB × 0.10 = 74.00.
+				// 24.00 + 500 GiB × 0.10 = 50.00, so 74.00.
 				Plan:         pricedPlan("DB-M", 2, 4000, 0, 240000),
 				Monthly:      estimate.FromAmount(740000),
-				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(240000), Storage: estimate.FromAmount(50000)},
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(240000), Storage: estimate.FromAmount(500000)},
+				CountAssumed: true,
 				HoursAssumed: true,
 
 				BilledStorageGiB: 500,
