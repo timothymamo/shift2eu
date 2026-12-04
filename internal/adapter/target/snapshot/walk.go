@@ -229,9 +229,9 @@ func nodeCount(w *jsondoc.Walker) (catalog.NodeCount, error) {
 }
 
 // minimumStorageGiB reads the next value: an integer, the fewest GiB the
-// offering bills one instance for, or a plan is sold with (ADR 0055, amended
-// by issue #817). For 0 it returns, besides the
-// value, the ErrDecode error that refuses it, so "no minimum" has one spelling
+// offering bills one instance for, or that a plan is sold with (ADR 0055,
+// amended by issue #817). For 0 it returns that value and the ErrDecode error
+// that refuses it, so "no minimum" has one spelling
 // (the key left out); the caller reports that error once the offering's object
 // has been read, as it does a 0 cap. A negative value or one above
 // catalog.MaxIncludedStorageGiB is returned: that is catalog.New's rule.

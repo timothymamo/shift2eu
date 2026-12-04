@@ -46,7 +46,9 @@
 // whose every category is priced by the GiB. A plan's MinimumStorageGiB, the
 // fewest GiB of storage it is sold with (issue #817), is 0 for none or from 1
 // to MaxIncludedStorageGiB, and only on an offering with a storage price whose
-// categories are not priced by the GiB. It keeps each
+// categories are not priced by the GiB; a non-zero one must exceed the plan's
+// IncludedStorageGiB, since a minimum at or below it bills nothing the plan
+// does not already include. It keeps each
 // offering's plans sorted by name and every price list sorted by first region,
 // the every-region price first, and a snapshot's default region as given. A
 // zero Catalog has not been validated; later layers only receive catalogs built
