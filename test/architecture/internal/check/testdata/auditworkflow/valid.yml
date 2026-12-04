@@ -1451,12 +1451,27 @@ jobs:
               *) break ;;
             esac
           done
-          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+          externals="${runner}/externals"
+          if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
+            target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text}" ;;
+              *) direct="${runner}/${text}" ;;
+            esac
+            release="${target#"${runner}"/externals.}"
+            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              exit 1
+            fi
+            externals="${target}"
+          fi
+          if [ ! -f "${externals}/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi
           nodes=()
-          for node in "${runner}"/externals/node*/bin/node; do
+          for node in "${externals}"/node*/bin/node; do
             shown="${node//[[:cntrl:]]/?}"
             part="${node}"
             while :; do
@@ -1638,11 +1653,30 @@ jobs:
             echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
-          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+          externals="${runner}/externals"
+          if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
+            target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text}" ;;
+              *) direct="${runner}/${text}" ;;
+            esac
+            release="${target#"${runner}"/externals.}"
+            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              exit 1
+            fi
+            externals="${target}"
+          fi
+          if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]; then
+            echo "::error title=Audit model::the link check found the runner's externals directory at ${externals//[[:cntrl:]]/?}, not the one /srv/audit/node.paths records: see runbook step 10"
             exit 1
           fi
-          nodes=("${runner}"/externals/node*/bin/node)
+          if [ ! -f "${externals}/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            exit 1
+          fi
+          nodes=("${externals}"/node*/bin/node)
           found="$(printf '%s\n' "${runner}" "${nodes[@]}")"
           if [ "${found}" != "${recorded}" ]; then
             echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10"

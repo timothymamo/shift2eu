@@ -3284,7 +3284,20 @@ The model job's errors that point here are titled `Audit model`. What each means
     each also ends `the root /srv/audit/node.paths records: <R0>`. `the runner root check found a root
     other than the one /srv/audit/node.paths records, <R0>` (verify step): the worker that runs the
     verify step is not the one that ran the record step, or its directory moved.
-  - `the runner node check found no regular file at <R>/externals/node24/bin/node`: the node the
+  - `the link check found the externals link <R>/externals with the text <T>, resolving to <D>, want a
+    link to the directory <R>/externals.<version>, itself no link` (either step): `<R>/externals` is
+    the one link the steps allow, and only to `<R>/externals.<version>` (`<version>` letters, digits,
+    `.`, `_` and `-`, not dots alone), named directly by its text `<T>` (absolute, or relative to R),
+    a directory that is no link (issue #867, ADR 0040). `<T>` is what `readlink` printed and `<D>`
+    what `readlink -f` resolved, control characters as `?`. From the record step on a hosted runner, it
+    means the image lays its externals out differently from the runner's self-update: do not widen the
+    rule by hand; report the line in issue #867 (or a new issue citing it), since the target it prints
+    is what a follow-up decides on. From the verify step, the session changed the link or its target
+    after the record step. `the link check found the runner's externals directory at <D>, not the one
+    /srv/audit/node.paths records` (verify step): the link now resolves to another directory, even one
+    the rule allows, than the record step digested; treat it as the session tampering with the tree.
+  - `the runner node check found no regular file at <E>/node24/bin/node` (`<E>` is `<R>/externals`, or
+    the directory the externals link resolves to): the node the
     upload action runs on is missing, a link to nothing or no file. `the runner node check found <N>,
     which is no regular file`: a directory, a FIFO or a device in a node's place.
   - `the link check found a link at <path>, on the path of the runner node <N>` (any directory from

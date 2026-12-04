@@ -3179,6 +3179,50 @@ two model-free steps check the code it runs:
   `_diag` logs), which only a real run on the hosted image shows, and the window it closes needs an
   escape from the sandbox's write rules first, the residual admitted above. It is a candidate for a
   follow-up issue with a run on the hosted image first.
+- *Amended 2026-12-04 (issue #867): the runner's own `externals` link is the one link allowed.*
+  **Cause.** The first manual run after issue #853, 47290371264 (main `b4303cc3`), failed in the record
+  step: `the link check found a link at /home/runner/actions-runner/cached/2.338.2/externals, on the path
+  of the runner node .../externals/node20/bin/node`. On the hosted image `R/externals` is a link; `R/bin`
+  is not (`/proc/<pid>/exe` resolved to `.../2.338.2/bin/Runner.Worker`), and the runner-root walk found
+  no link from R up to `/home/runner`. **The layout as known.** The public sources do not lay out
+  `cached/<version>/`: actions/runner-images installs no runner and names only the closed-source
+  `runner-provisioner`
+  ([configure-system.sh L43 at `019926a6`](https://github.com/actions/runner-images/blob/019926a6599fc2a2d86d8a85b0ab85e507b1923f/images/ubuntu/scripts/build/configure-system.sh#L43)),
+  and nothing in actions/runner names `cached`. The one public code that makes `externals` a link is
+  the runner's self-update: it copies a version to `<root>/externals.<version>`
+  ([SelfUpdaterV2.cs L430-L440 at `59540b3e`](https://github.com/actions/runner/blob/59540b3eb0fc69115cf94026fb3e68786b49af02/src/Runner.Listener/SelfUpdaterV2.cs#L430-L440))
+  and links `ln -s "$rootfolder/externals.$downloadrunnerversion" "$rootfolder/externals"`
+  ([update.sh.template L115 at `59540b3e`](https://github.com/actions/runner/blob/59540b3eb0fc69115cf94026fb3e68786b49af02/src/Misc/layoutbin/update.sh.template#L115)).
+  The runner builds each node's path from `<root>/externals` without resolving it
+  ([NodeScriptActionHandler.cs L129 at `59540b3e`](https://github.com/actions/runner/blob/59540b3eb0fc69115cf94026fb3e68786b49af02/src/Runner.Worker/Handlers/NodeScriptActionHandler.cs#L129)).
+  Whether the provisioner writes the same target is not public. **The rule** (both steps, before any
+  node is read): `R/externals` may be a link only when its target, resolved with `readlink -f`, is
+  `R/externals.<version>`, `<version>` non-empty, one component of `[0-9A-Za-z._-]` and not all dots;
+  the link's own text (`readlink`, absolute or relative to R) names that target directly, so a chain
+  of links is refused; and the target is a directory and no link. Every other link stays refused as
+  issues #847 and #853 left it (`node*`, `bin`, `node`, `lib`, `lib/node`, R and its ancestors, the
+  action's tree). Each refusal of the externals link is one `::error title=Audit model::` line that
+  prints `R/externals`, the link's text and its resolved target, control characters as `?`, and ends
+  `see runbook step 10`. After the rule every later read uses the resolved real path
+  `R/externals.<version>/...`: the node24 requirement, the node glob, the link walks, the `readlink -f`
+  and lib checks, `/srv/audit/actions.sha256` and `/srv/audit/node.paths`. The verify step applies the
+  same rule and then requires the resolved directory's `node24/bin/node` to be a line of `node.paths`
+  (the record step always records node24), so a link the session retargeted, even at a directory the
+  rule allows, is refused by name before the node set is compared. These two refusals print paths the
+  session may have chosen, unlike issue #847's audit finding M1 for the verify step's other refusals:
+  the link's text and target are what the maintainer needs to read the layout, and the control-character
+  rendering keeps them to one line. **Goal unchanged:** no process of the model session can swap the
+  node or the upload action's code between the two steps without the verify step refusing: the paths
+  the digests cover are real paths, the verify step reads the same ones, and a retargeted link fails
+  before any digest. **What remains:** the next manual run shows the real target. If it is
+  `R/externals.<version>` the step passes; if the provisioner links elsewhere (a directory shared
+  between cached versions, a path under `/opt`), the step refuses and its line prints the link's text and
+  target, and a follow-up decides whether that target can be allowed. `check.AuditWorkflow` pins the
+  rule's lines in both steps and the verify step's recorded-directory branch; `test/architecture` runs
+  both steps over the self-update's absolute link and a relative one, and over every refused shape (a
+  target elsewhere or outside `/home/runner`, a sibling of another name, a nested directory, a dangling
+  link, a regular file, a chain, a target that is itself a link, a version of nothing, of dots, with a
+  space or a newline, and a link retargeted after the record step).
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned

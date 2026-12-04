@@ -1576,8 +1576,15 @@ jobs:
       # or holds a control character, or a worker that is no regular file), or a link on its path is
       # refused. /proc/<pid>/exe is already the worker's real path, so a link present when the walk runs,
       # at actions-runner, cached or <version>, shows as a worker elsewhere: the link walk down from R is
-      # kept for a component swapped in after the exe path was read. The nodes
-      # are every R/externals/node*/bin/node, node24 (the action's runs.using) required, and each is checked
+      # kept for a component swapped in after the exe path was read. R/externals is the one link allowed
+      # (issue #867): the hosted image may leave it a link to R/externals.<version>, as actions/runner's
+      # self-update script makes it (src/Misc/layoutbin/update.sh.template L115 at 59540b3e). It is
+      # resolved before any node is read: its text (readlink) must name its target directly, the target
+      # (readlink -f) must be R/externals.<version>, <version> one component of [0-9A-Za-z._-] that is not
+      # all dots, and a directory that is no link; anything else is refused in one line that prints the
+      # link's text and its resolved target. Every later check, the digests and node.paths then read the
+      # resolved real path. The nodes
+      # are every node*/bin/node under that externals directory, node24 (the action's runs.using) required, and each is checked
       # before it is digested: no link from /home/runner down to it or at its lib or lib/node, since node
       # derives $PREFIX from its real path; a regular file that is its own readlink -f path, so a FIFO never
       # reaches sha256sum; and no lib/node, node's third global folder. The release's bin/npm, bin/npx and
@@ -1632,12 +1639,27 @@ jobs:
               *) break ;;
             esac
           done
-          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+          externals="${runner}/externals"
+          if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
+            target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text}" ;;
+              *) direct="${runner}/${text}" ;;
+            esac
+            release="${target#"${runner}"/externals.}"
+            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              exit 1
+            fi
+            externals="${target}"
+          fi
+          if [ ! -f "${externals}/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi
           nodes=()
-          for node in "${runner}"/externals/node*/bin/node; do
+          for node in "${externals}"/node*/bin/node; do
             shown="${node//[[:cntrl:]]/?}"
             part="${node}"
             while :; do
@@ -1799,7 +1821,9 @@ jobs:
       # . or .. and holds no control character, the worker a regular file, no link on its path, a link
       # present when the walk runs showing as a worker elsewhere since /proc/<pid>/exe is already its real
       # path, the link walk kept for a component swapped in after that read; other cached
-      # versions ignored, issue #853) and requires it to be node.paths' first line, requires the node set
+      # versions ignored, issue #853) and requires it to be node.paths' first line, resolves R/externals by
+      # the record step's rule and requires the directory it resolves to be the one node.paths records, so a
+      # link the session retargeted is refused by name before any node is read (issue #867), requires the node set
       # it finds under that root to be node.paths' list exactly, and only then runs the record step's
       # node checks again (a link, a node that is no regular file or not its own real path, a lib/node,
       # which the session could have left between the two steps) (issue #847). After the session every
@@ -1854,11 +1878,30 @@ jobs:
             echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
-          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+          externals="${runner}/externals"
+          if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
+            target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text}" ;;
+              *) direct="${runner}/${text}" ;;
+            esac
+            release="${target#"${runner}"/externals.}"
+            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]]/?}/externals with the text ${text//[[:cntrl:]]/?}, resolving to ${target//[[:cntrl:]]/?}, want a link to the directory ${runner//[[:cntrl:]]/?}/externals.<version>, itself no link: see runbook step 10"
+              exit 1
+            fi
+            externals="${target}"
+          fi
+          if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]; then
+            echo "::error title=Audit model::the link check found the runner's externals directory at ${externals//[[:cntrl:]]/?}, not the one /srv/audit/node.paths records: see runbook step 10"
             exit 1
           fi
-          nodes=("${runner}"/externals/node*/bin/node)
+          if [ ! -f "${externals}/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            exit 1
+          fi
+          nodes=("${externals}"/node*/bin/node)
           found="$(printf '%s\n' "${runner}" "${nodes[@]}")"
           if [ "${found}" != "${recorded}" ]; then
             echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10"
