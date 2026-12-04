@@ -384,7 +384,7 @@ decided as step 4 of *The estimate* now says (too-small plans beside a per-GiB o
 outside the estimate region keep `no-plan-large-enough`), and item 8's `runsAny` invariant is a comment
 in `cheapest`. Recorded since, on 2026-12-04: UpCloud's DNS page's HTTP status (item 6), HTTP 200, in
 its `SOURCES.md`. Still open, each noted in its `SOURCES.md`: UpCloud's per-plan database minimum
-(still open: see *Left for a follow-up*), OVHcloud File Storage (general availability still not
+(see *Left for a follow-up*), OVHcloud File Storage (general availability still not
 confirmed, and no saved page states the minimum) and billing steps (still not modelled).
 
 ## Alternatives considered

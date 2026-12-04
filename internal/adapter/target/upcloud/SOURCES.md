@@ -843,17 +843,22 @@ cluster of two or three nodes is the variant *Managed MySQL Multi-node*.
   **Re-checked on 2026-12-04:** the product pages the maintainer saved that day,
   <https://upcloud.com/mysql-managed-databases/> and <https://upcloud.com/postgresql-managed-databases/>,
   do not state it for the snapshot's plans either. Both pages have the same "1 Node", "2 Nodes" and
-  "3 Nodes" tabs, each a table "Memory | Cores | Storage | PITR backup days | Price" whose storage is
-  part of the row's price. Their first and last rows, as the Memory, Cores, Storage and Price cells
-  read: "1 Node", 1 GB, 1, 10 GB, €8/mo to 4 GB, 2, 50 GB, €60/mo; "2 Nodes", 4 GB, 2, 50 GB, €100/mo
-  to 128 GB, 20, 2 TB, €2800/mo; "3 Nodes", 4 GB, 2, 100 GB, €175/mo to 128 GB, 20, 2 TB, €3980/mo.
-  These are other plans, each a bundle of nodes and storage, and their prices are their own; the
-  pricing page was not re-read on 2026-12-04, so nothing here contradicts the stored `rdb.*` prices.
-  **One discrepancy:** two rows of the "2 Nodes" and "3 Nodes" tabs have the cores and memory of
-  `rdb.standard.8CPU-32GB` and `rdb.standard.16CPU-64GB`: 32 GB, 8, 100 GB, €750/mo (2 nodes) and
-  32 GB, 8, 200 GB, €1120/mo (3 nodes); 64 GB, 16, 1 TB, €1600/mo (2 nodes) and €2240/mo (3 nodes).
-  The pricing page of 2026-12-01 prices those plans at "€317/mo" and "€665/mo" a node, with storage
-  billed apart ("MaxIOPS – €0.10/GB/mo"), so the product pages price the same compute otherwise. The
+  "3 Nodes" tabs, each a table "Memory | Cores | Storage | PITR backup days | Price" with one price per
+  row (a monthly price and its hourly rate) beside that row's storage and no separate storage price on
+  the page; the only other storage figure is the tab card's "Additional storage up to 200 GB" ("1 Node")
+  or "Additional storage up to 8 TB" ("2 Nodes" and "3 Nodes"). Their first and last rows, as Memory,
+  Cores, Storage and Price: "1 Node", 1 GB, 1 core, 10 GB, €8/mo to 4 GB, 2 cores, 50 GB, €60/mo;
+  "2 Nodes", 4 GB, 2 cores, 50 GB, €100/mo to 128 GB, 20 cores, 2 TB, €2800/mo; "3 Nodes", 4 GB,
+  2 cores, 100 GB, €175/mo to 128 GB, 20 cores, 2 TB, €3980/mo. These are separate offerings, priced
+  as a whole; the pricing page was not re-read on 2026-12-04, so the stored `rdb.*` prices are still
+  the 2026-12-01 page's and stay as they are.
+  **One discrepancy:** the 32 GB and 64 GB rows of both the "2 Nodes" and "3 Nodes" tabs have the
+  cores and memory of `rdb.standard.8CPU-32GB` and `rdb.standard.16CPU-64GB`: 32 GB, 8 cores, 100 GB,
+  €750/mo (2 nodes) and 32 GB, 8 cores, 200 GB, €1120/mo (3 nodes); 64 GB, 16 cores, 1 TB, €1600/mo
+  (2 nodes) and €2240/mo (3 nodes). The pricing page of 2026-12-01 prices those plans at "€317/mo" and
+  "€665/mo" for the first node (the second and third at -10% and -30%, *High Availability* table),
+  with storage billed apart ("MaxIOPS – €0.10/GB/mo"), so the product pages price the same compute
+  differently, and the stored prices may need a re-read of the pricing page (still open). The
   snapshot keeps the pricing page's plans and prices, and nothing from the product pages is recorded.
   The minimum stays open; its source is the configurations doc pages,
   <https://upcloud.com/docs/products/managed-mysql/configurations/> and
@@ -1237,17 +1242,22 @@ cluster of two or three nodes is the variant *Managed PostgreSQL Multi-node*.
   **Re-checked on 2026-12-04:** the product pages the maintainer saved that day,
   <https://upcloud.com/mysql-managed-databases/> and <https://upcloud.com/postgresql-managed-databases/>,
   do not state it for the snapshot's plans either. Both pages have the same "1 Node", "2 Nodes" and
-  "3 Nodes" tabs, each a table "Memory | Cores | Storage | PITR backup days | Price" whose storage is
-  part of the row's price. Their first and last rows, as the Memory, Cores, Storage and Price cells
-  read: "1 Node", 1 GB, 1, 10 GB, €8/mo to 4 GB, 2, 50 GB, €60/mo; "2 Nodes", 4 GB, 2, 50 GB, €100/mo
-  to 128 GB, 20, 2 TB, €2800/mo; "3 Nodes", 4 GB, 2, 100 GB, €175/mo to 128 GB, 20, 2 TB, €3980/mo.
-  These are other plans, each a bundle of nodes and storage, and their prices are their own; the
-  pricing page was not re-read on 2026-12-04, so nothing here contradicts the stored `rdb.*` prices.
-  **One discrepancy:** two rows of the "2 Nodes" and "3 Nodes" tabs have the cores and memory of
-  `rdb.standard.8CPU-32GB` and `rdb.standard.16CPU-64GB`: 32 GB, 8, 100 GB, €750/mo (2 nodes) and
-  32 GB, 8, 200 GB, €1120/mo (3 nodes); 64 GB, 16, 1 TB, €1600/mo (2 nodes) and €2240/mo (3 nodes).
-  The pricing page of 2026-12-01 prices those plans at "€317/mo" and "€665/mo" a node, with storage
-  billed apart ("MaxIOPS – €0.10/GB/mo"), so the product pages price the same compute otherwise. The
+  "3 Nodes" tabs, each a table "Memory | Cores | Storage | PITR backup days | Price" with one price per
+  row (a monthly price and its hourly rate) beside that row's storage and no separate storage price on
+  the page; the only other storage figure is the tab card's "Additional storage up to 200 GB" ("1 Node")
+  or "Additional storage up to 8 TB" ("2 Nodes" and "3 Nodes"). Their first and last rows, as Memory,
+  Cores, Storage and Price: "1 Node", 1 GB, 1 core, 10 GB, €8/mo to 4 GB, 2 cores, 50 GB, €60/mo;
+  "2 Nodes", 4 GB, 2 cores, 50 GB, €100/mo to 128 GB, 20 cores, 2 TB, €2800/mo; "3 Nodes", 4 GB,
+  2 cores, 100 GB, €175/mo to 128 GB, 20 cores, 2 TB, €3980/mo. These are separate offerings, priced
+  as a whole; the pricing page was not re-read on 2026-12-04, so the stored `rdb.*` prices are still
+  the 2026-12-01 page's and stay as they are.
+  **One discrepancy:** the 32 GB and 64 GB rows of both the "2 Nodes" and "3 Nodes" tabs have the
+  cores and memory of `rdb.standard.8CPU-32GB` and `rdb.standard.16CPU-64GB`: 32 GB, 8 cores, 100 GB,
+  €750/mo (2 nodes) and 32 GB, 8 cores, 200 GB, €1120/mo (3 nodes); 64 GB, 16 cores, 1 TB, €1600/mo
+  (2 nodes) and €2240/mo (3 nodes). The pricing page of 2026-12-01 prices those plans at "€317/mo" and
+  "€665/mo" for the first node (the second and third at -10% and -30%, *High Availability* table),
+  with storage billed apart ("MaxIOPS – €0.10/GB/mo"), so the product pages price the same compute
+  differently, and the stored prices may need a re-read of the pricing page (still open). The
   snapshot keeps the pricing page's plans and prices, and nothing from the product pages is recorded.
   The minimum stays open; its source is the configurations doc pages,
   <https://upcloud.com/docs/products/managed-mysql/configurations/> and
