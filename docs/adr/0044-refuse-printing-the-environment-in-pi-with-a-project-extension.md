@@ -1796,3 +1796,16 @@ forms of G3 below; see the amendment after this one.
 - **One table of the open forms** (issue #830, item 2). *Open forms (current state)*, at the top of issue
   #815's amendment, gathers every form still open and every accepted false refusal from the rounds above; the
   rounds stay as written. A round that closes or opens a form updates the table with it.
+
+## Amendment (2026-12-04, issue #866): the 32 KB cost check measures CPU time and growth
+
+The rounds above hold both lists at "1000 ms per command" of wall clock over 32 KB. A linear list reached that
+under load with no pattern changed (1090 to 1325 ms), so `TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes`
+now measures node's CPU time, best of several runs, which load barely moves (`test/architecture/pienvdenycost_test.go`):
+
+- **Per case, the whole list** stays bounded at 1000 ms, on the best of up to three runs.
+- **Per pattern**, one above a 100 ms floor at 32 KB must grow less than eightfold from the command cut at 8 KB
+  to all 32 KB (best of five each): a linear pattern grows about fourfold, a quadratic one about sixteenfold.
+- **One named exception**: the `gh auth status` token pattern, quadratic since round 9 of issue #815 (about 40 to
+  54 ms at 32 KB today), is exempt from the growth check alone, still counts in its case's total, and is held to
+  its own 250 ms ceiling until a follow-up makes it linear. A second exception is a decision to record here.
