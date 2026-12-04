@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.19.0](https://github.com/timothymamo/shift2eu/compare/v0.18.0...v0.19.0) (2026-12-04)
+
+
+### Features
+
+* **catalog:** OVHcloud File Storage and UpCloud's per-plan database minimum storage ([#817](https://github.com/timothymamo/shift2eu/issues/817)) ([#865](https://github.com/timothymamo/shift2eu/issues/865)) ([6a5bd10](https://github.com/timothymamo/shift2eu/commit/6a5bd10bad282a5c8ee3f3671338b7079346d5c1))
+* **catalog:** Scaleway X3 ranges in Milan, tier node counts and the stored-GiB too-small reason ([#817](https://github.com/timothymamo/shift2eu/issues/817)) ([#832](https://github.com/timothymamo/shift2eu/issues/832)) ([c5c4d82](https://github.com/timothymamo/shift2eu/commit/c5c4d82960aee46fc81cc45a3aee7e214ba77a5b))
+* **estimate:** bill node counts and minimum sizes, and price container registries by stored GiB (issues [#557](https://github.com/timothymamo/shift2eu/issues/557), [#558](https://github.com/timothymamo/shift2eu/issues/558)) ([#824](https://github.com/timothymamo/shift2eu/issues/824)) ([30a4745](https://github.com/timothymamo/shift2eu/commit/30a4745b918413aa8876ed1c149ffadd4012df6f))
+* **inventory:** generate the AWS inventory script from the guide (PRD [#828](https://github.com/timothymamo/shift2eu/issues/828) milestone 1) ([#838](https://github.com/timothymamo/shift2eu/issues/838)) ([22d6733](https://github.com/timothymamo/shift2eu/commit/22d67336d1fc32714230a8507886e7d9547e150d))
+* **inventory:** generate the GCP and Azure inventory scripts and mark failures alike under bash 3.2 and 5 (PRD [#828](https://github.com/timothymamo/shift2eu/issues/828) milestone 2) ([#854](https://github.com/timothymamo/shift2eu/issues/854)) ([833a326](https://github.com/timothymamo/shift2eu/commit/833a3263a5477eee8cb032933fff4eebcfe829ed))
+* **pdf:** group the boxes by issue, list only partial and none details and place the banner per section (PRD [#584](https://github.com/timothymamo/shift2eu/issues/584) milestone 3) ([#855](https://github.com/timothymamo/shift2eu/issues/855)) ([f42cb87](https://github.com/timothymamo/shift2eu/commit/f42cb8739808556650ddeff8a0aca50fecdeee48))
+* **site:** ship the inventory scripts in the bundle, link them from the inventory page and check them live (PRD [#828](https://github.com/timothymamo/shift2eu/issues/828) milestone 3) ([#857](https://github.com/timothymamo/shift2eu/issues/857)) ([342ef42](https://github.com/timothymamo/shift2eu/commit/342ef42a781b80617cf09975726adb6829994908))
+
+
+### Bug Fixes
+
+* **audit:** allow the runner's own externals link to externals.&lt;version&gt; and print its target ([#867](https://github.com/timothymamo/shift2eu/issues/867)) ([#868](https://github.com/timothymamo/shift2eu/issues/868)) ([6167ef1](https://github.com/timothymamo/shift2eu/commit/6167ef1b36e3742f5ce316f8cf2cea1c6439606d))
+* **audit:** bind the runner root to the executing Runner.Worker and close issue [#853](https://github.com/timothymamo/shift2eu/issues/853)'s follow-ups ([#856](https://github.com/timothymamo/shift2eu/issues/856)) ([7f79018](https://github.com/timothymamo/shift2eu/commit/7f79018f625bb1518850d72e26c9fbf97f08dc08))
+* **audit:** fail closed in the judge, check the upload action before it runs, and name v0.18.0 in check 13 (issues [#813](https://github.com/timothymamo/shift2eu/issues/813), [#826](https://github.com/timothymamo/shift2eu/issues/826)) ([#833](https://github.com/timothymamo/shift2eu/issues/833)) ([6ac7729](https://github.com/timothymamo/shift2eu/commit/6ac77298a4ee88736a33fa8252661b6232dc5536))
+* **audit:** pin the record and verify steps line by line, refuse linked node paths, and bound the publish job (issue [#847](https://github.com/timothymamo/shift2eu/issues/847)) ([#851](https://github.com/timothymamo/shift2eu/issues/851)) ([c57cb41](https://github.com/timothymamo/shift2eu/commit/c57cb410eea53879e38ee0e35bc02216d03983dd))
+* **audit:** pin the record step's lines, refuse node's third global folder and verify without a temp file (issue [#836](https://github.com/timothymamo/shift2eu/issues/836)) ([#841](https://github.com/timothymamo/shift2eu/issues/841)) ([9ef882e](https://github.com/timothymamo/shift2eu/commit/9ef882eb1675a952b4235250ac22517ed7d7756b))
+* **dev:** bound apt-get install's download, start pi offline, and pin Claude Code's tab handling (issues [#819](https://github.com/timothymamo/shift2eu/issues/819), [#830](https://github.com/timothymamo/shift2eu/issues/830)) ([#837](https://github.com/timothymamo/shift2eu/issues/837)) ([e4f2cb6](https://github.com/timothymamo/shift2eu/commit/e4f2cb6d7f455781a26900d3144f37cd95686026))
+* **dev:** close issue [#815](https://github.com/timothymamo/shift2eu/issues/815)'s deny-list follow-ups for the pi reviewer and record the open forms ([#827](https://github.com/timothymamo/shift2eu/issues/827)) ([50fcd71](https://github.com/timothymamo/shift2eu/commit/50fcd711ba2937caf2dd3c074442fb936538a4cd))
+
 ## [0.18.0](https://github.com/timothymamo/shift2eu/compare/v0.17.0...v0.18.0) (2026-12-02)
 
 
