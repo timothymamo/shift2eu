@@ -88,7 +88,10 @@ of the page (its tab or table) a price comes from. The sections of the offerings
   to 15) now store `nodeCount` (*Prices*, each section). The same page leaves two questions open,
   noted where they belong: the per-plan database storage minimum (*Managed MySQL*) and the 50 GiB
   steps (*Prices*). The DNS page's HTTP status, a third, is recorded above (HTTP 200, 2026-12-04). No
-  plan, price, zone or capability changed, and `retrievedOn` stays.
+  plan, price, zone or capability changed, and `retrievedOn` stays. The database product pages the
+  maintainer saved on 2026-12-04 (<https://upcloud.com/mysql-managed-databases/> and
+  <https://upcloud.com/postgresql-managed-databases/>) answer neither open question; nothing from
+  them is recorded (*Managed MySQL*, *Prices*).
 
 - **VAT.** The pricing page says under every Cloud Server table and under the Kubernetes data plane that
   "Prices exclude any applicable local taxes".
@@ -217,6 +220,9 @@ of the page (its tab or table) a price comes from. The sections of the offerings
     ("From 250 GiB to 25 TiB", "Scale up by 50 GiB increments"); Managed Object Storage scales by
     250 GB ("+ 250 GB for each upscale"), Block Storage "in 1 GB increments", and the databases state
     no step. No snapshot field holds a billing step (ADR 0055 models none), so the steps stay a note.
+    **Re-checked on 2026-12-04:** neither database product page the maintainer saved that day
+    (<https://upcloud.com/mysql-managed-databases/>, <https://upcloud.com/postgresql-managed-databases/>)
+    states a storage step for databases.
 
 ## Licences of the sources
 
@@ -832,6 +838,15 @@ cluster of two or three nodes is the variant *Managed MySQL Multi-node*.
   wait for a re-read. The snapshot cannot hold them yet either: `minimumStorageGiB` is one value per
   offering and is refused on a database offering (ADR 0055), so a per-plan minimum needs a plan key,
   an amendment to ADR 0055.
+  **Re-checked on 2026-12-04:** the product pages the maintainer saved that day,
+  <https://upcloud.com/mysql-managed-databases/> and <https://upcloud.com/postgresql-managed-databases/>,
+  do not state it for the snapshot's plans either. Their "1 Node", "2 Nodes" and "3 Nodes" tabs list
+  other plans, none with the CPU cores and memory of any `rdb.standard` or `rdb.memory` plan here, with
+  storage included in the price ("Memory | Cores | Storage | PITR backup days | Price"), and at prices
+  that differ from the pricing page of 2026-12-01. Nothing from them is recorded. The minimum stays
+  open; its source is the configurations doc pages,
+  <https://upcloud.com/docs/products/managed-mysql/configurations/> and
+  <https://upcloud.com/docs/products/managed-postgresql/configurations/>.
 
 | Plan | Family | CPU cores | Memory | Page price | Stored |
 |---|---|---|---|---|---|
@@ -1208,6 +1223,15 @@ cluster of two or three nodes is the variant *Managed PostgreSQL Multi-node*.
   wait for a re-read. The snapshot cannot hold them yet either: `minimumStorageGiB` is one value per
   offering and is refused on a database offering (ADR 0055), so a per-plan minimum needs a plan key,
   an amendment to ADR 0055.
+  **Re-checked on 2026-12-04:** the product pages the maintainer saved that day,
+  <https://upcloud.com/mysql-managed-databases/> and <https://upcloud.com/postgresql-managed-databases/>,
+  do not state it for the snapshot's plans either. Their "1 Node", "2 Nodes" and "3 Nodes" tabs list
+  other plans, none with the CPU cores and memory of any `rdb.standard` or `rdb.memory` plan here, with
+  storage included in the price ("Memory | Cores | Storage | PITR backup days | Price"), and at prices
+  that differ from the pricing page of 2026-12-01. Nothing from them is recorded. The minimum stays
+  open; its source is the configurations doc pages,
+  <https://upcloud.com/docs/products/managed-mysql/configurations/> and
+  <https://upcloud.com/docs/products/managed-postgresql/configurations/>.
 
 | Plan | Family | CPU cores | Memory | Page price | Stored |
 |---|---|---|---|---|---|

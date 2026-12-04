@@ -210,7 +210,8 @@ Step 2 decides a count no tier runs: a 4-node UpCloud Valkey cache of 4 GiB find
   `storage.object`. The offering is chosen as today, by its per-GiB price (ADR 0027): all candidates
   of the targets that record a minimum share it, so the per-GiB order and the billed order agree. A
   plan's own minimum storage (UpCloud's database plans, 10 to 80 GiB) is not covered: see *Left for a
-  follow-up*.
+  follow-up*. The database product pages saved on 2026-12-04 do not state it either, so it stays open
+  (its source: the MySQL and PostgreSQL configurations doc pages).
 - Billing steps (UpCloud's 50 GiB increments) are not modelled: a share between two steps stays priced
   at its size, low by at most 49 GiB, as `SOURCES.md` says.
 
@@ -370,7 +371,9 @@ diffs to the cases above. One follow-up issue records them with this ADR's keys:
 and MySQL (1, 2, 3 by tier), OpenSearch (1, 3, 6) and Kafka (3, 6); Scaleway Kafka (1; 3 to 30);
 UpCloud OpenSearch (1; 3 to 15), MySQL and PostgreSQL Multi-node (2 to 3). Counts in multiples of 3 are
 billed within the bounds at the resource's count, with no step rule. UpCloud's per-plan database
-minimum storage needs a plan key, which the same issue may add under this ADR's pattern.
+minimum storage needs a plan key, which the same issue may add under this ADR's pattern. The database
+product pages saved on 2026-12-04 do not state that minimum, so it stays open (its source: the MySQL
+and PostgreSQL configurations doc pages).
 
 OVHcloud File Storage's 150 GiB minimum (its `SOURCES.md`) is left for when the offering is added to
 the snapshot: its catalog has no `storage.file` offering yet, so `minimumStorageGiB` `150` applies then.
@@ -381,7 +384,8 @@ Kafka Enterprise/Advanced counts (6), which have no offering in the snapshot. It
 decided as step 4 of *The estimate* now says (too-small plans beside a per-GiB offering sold only
 outside the estimate region keep `no-plan-large-enough`), and item 8's `runsAny` invariant is a comment
 in `cheapest`. Still open, each noted in its `SOURCES.md`: UpCloud's per-plan database minimum (no
-saved page states it, and the plan key it needs would amend this ADR), OVHcloud File Storage (general
+saved page states it, the database product pages saved on 2026-12-04 included, so it stays open with
+the configurations doc pages as its source, and the plan key it needs would amend this ADR), OVHcloud File Storage (general
 availability still not confirmed, and no saved page states the minimum) and billing steps (still not
 modelled). UpCloud's DNS page's HTTP status (item 6) is recorded in its `SOURCES.md`: HTTP 200 on
 2026-12-04.
