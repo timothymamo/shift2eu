@@ -71,16 +71,18 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 	command := strings.Repeat("'", piMaxCommandLength)
 	cases := []piCostCase{{name: "single quotes", command: command}}
 
-	// The total row's list: ninety linear patterns that each scan four hundred quotes, measured on 2026-12-04 at about
+	// The total row's list: sixty linear patterns that each scan four hundred quotes, measured on 2026-12-04 at about
 	// 24 ms over the 32 KiB command (best of five, a ratio of 4.1 from the command cut at 8 KiB). Each one has the shape
 	// of piPatternCostReference, so it is about one reference unit on any machine, a quarter of piPatternCostFloor: the
-	// check judges none of them, and together they take about 90 units, over twice piPatternCostTotal (40). That is what
-	// makes them the row for the bound on the list: no pattern of it is expensive enough to be a growth violation, and
-	// the whole list over the bound is the one verdict it can get. It is also the package's most expensive row: a first
-	// pass of about 2.2 to 2.5 s, then the whole list again until piPatternCostTotalRounds (3) runs, since every run
-	// stays over the bound, so node measures the list three times, with the reference a ninth on top, about 8 s of the
-	// package's CPU time on the VM (the review's S1).
-	linearPatterns := make([]string, 90)
+	// check judges none of them, and together they take about 60 units, one and a half times piPatternCostTotal (40).
+	// That is what makes them the row for the bound on the list: no pattern of it is expensive enough to be a growth
+	// violation, and the whole list over the bound is the one verdict it can get. It is also the package's most
+	// expensive row: a first pass of about 1.3 s, then the whole list again until piPatternCostTotalRounds (3) runs, since
+	// every run stays over the bound, so node measures the list three times, with the reference a ninth on top, about 4 s
+	// of the package's CPU time on the VM (the review's S1). Ninety patterns were this row until the units landed: on
+	// GitHub's runner it took 3m52s of node, most of the package's share of go test's ten-minute timeout, and 60 units
+	// hold the same verdict with a third of the time (CI run 47364828531, issue #866).
+	linearPatterns := make([]string, 60)
 	for i := range linearPatterns {
 		linearPatterns[i] = fmt.Sprintf(`(?:'){400}%c`, 'a'+rune(i%26))
 	}
@@ -146,8 +148,8 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 		},
 		{
 			// The bound on the sum, which the extension needs because it runs every pattern of both lists before it
-			// allows a command: linearPatterns, a list of ninety pattern/case pairs whose first-pass times add up to twice
-			// piPatternCostTotal and whose patterns each take about a quarter of the floor, so the check judges none of
+			// allows a command: linearPatterns, a list of sixty pattern/case pairs whose first-pass times add up to one and a
+			// half times piPatternCostTotal and whose patterns each take about a quarter of the floor, so the check judges none of
 			// them. The sum is the only bound such a list can fail, and its own slowest pattern is far from it.
 			name:     "a list of linear patterns that is over the total alone",
 			patterns: linearPatterns,
@@ -475,7 +477,7 @@ const (
 	// piPatternCostReference is the reference pattern whose CPU time over piPatternCostReferenceLength single quotes is
 	// one reference unit: four hundred quotes and a letter that never comes, compared at every start position, so its
 	// cost is linear in the subject (400 steps a position) and has no backtracking that an engine optimisation could
-	// change the growth of. It is the shape of the total row's patterns on purpose, so that row is about ninety units on
+	// change the growth of. It is the shape of the total row's patterns on purpose, so that row is about sixty units on
 	// any machine.
 	piPatternCostReference = `(?:'){400}x`
 
