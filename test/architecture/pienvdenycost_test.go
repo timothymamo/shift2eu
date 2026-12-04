@@ -71,6 +71,9 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 	// under piPatternCostFloor, so the check judges none of them and pays for no re-measurement, and together they take
 	// about 2200 ms, twice piPatternCostTotal. That is what makes them the row for the bound on the list: no pattern of
 	// it is expensive enough to be a growth violation, and the whole list over the bound is the one verdict it can get.
+	// It is also the package's most expensive row: a first pass of about 2.2 to 2.5 s, then the whole list again
+	// piPatternCostTotalRounds (3) times, since every run stays over the bound, so node measures the list four times,
+	// about 9 to 10 s of the package's CPU time (the review's S1).
 	linearPatterns := make([]string, 90)
 	for i := range linearPatterns {
 		linearPatterns[i] = fmt.Sprintf(`(?:'){400}%c`, 'a'+rune(i%26))
@@ -469,18 +472,26 @@ const (
 	// pattern of both lists before it allows a command (the review's finding 1). It is the bound the cost test held
 	// the sum of both lists at before issue #866, now in CPU time. Today's slowest whole list is about 140 ms, over
 	// "git repeated", so the bound leaves about seven times that. A single pattern over it trips it too. Like the
-	// floor it is a filter first: a case whose first-pass sum is over it is measured again, the whole list
-	// piPatternCostRounds times, and fails only when the best of those runs is still over it, so the load that took
-	// one wall-clock run of a linear list to 1090 to 1325 ms does not reach it.
+	// floor it is a filter first: a case whose first-pass sum is over it is measured again, the whole list up to
+	// piPatternCostTotalRounds times, and fails only when the best of those runs is still over it, so the load that
+	// took one wall-clock run of a linear list to 1090 to 1325 ms does not reach it.
 	piPatternCostTotal = 1000.0
 
-	// piPatternCostRounds is how many times a pair above the floor is measured at both lengths, alternating, before
-	// its ratio is read, and how many times a case over piPatternCostTotal is measured whole: load only adds time, so
-	// the best of five runs is close to the pattern's own cost whichever run the load hit, and the extra runs stay
-	// with the few pairs above the floor (about two seconds for a quadratic pattern). Today's list rarely has any:
-	// the git prefix pattern at about 80 ms over "git repeated" can cross the floor under load, and is then measured
-	// again and judged linear, which costs a second and fails nothing.
+	// piPatternCostRounds is how many times a pair above the floor, or an exempt pair above its ceiling, is measured
+	// at both lengths, alternating, before its ratio or its ceiling is read: load only adds time, so the best of five
+	// runs is close to the pattern's own cost whichever run the load hit, and the extra runs stay with the few pairs
+	// above the floor (about two seconds for a quadratic pattern). Today's list rarely has any: the git prefix pattern
+	// at about 80 ms over "git repeated" can cross the floor under load, and is then measured again and judged linear,
+	// which costs a second and fails nothing.
 	piPatternCostRounds = 5
+
+	// piPatternCostTotalRounds is how many times, at most, a case whose first-pass sum is over piPatternCostTotal is
+	// measured whole, and the case fails only when every one of those runs is over the bound (one run under it stops
+	// the rounds). It is fewer than piPatternCostRounds because each round is a whole list, not one pair: the bound
+	// sits about seven times above today's slowest list (140 ms), so what can lift a sound list over it is load, which
+	// three runs on a loaded machine still see through, and the check's own total row pays for every round (the
+	// review's S1). Three rather than two keeps a second chance after a run the load hit twice.
+	piPatternCostTotalRounds = 3
 )
 
 // piPatternCostExceptions are the patterns of .pi/deny-env-printing.json that grow with the square of a command's length
@@ -490,7 +501,7 @@ const (
 // and reported as piPatternExceptionKind's violation, since without a bound of its own an exemption leaves a 15 to 20
 // times regression of the pattern to the case total alone (issue #866, the review's finding 1).
 //
-// One pattern is on the list: the gh auth status token one, patterns[43] of that file, whose runs of quotes, backslashes
+// One pattern is on the list: the `gh auth status` token pattern of that file, whose runs of quotes, backslashes
 // and whitespace before `auth` backtrack over the cost test's own case of "gh auth status " repeated. Measured on
 // 2026-12-04, best of five: 39.8 ms over that case's whole command against 2.6 ms over the same command cut at 8 KiB, a
 // ratio of 15.3 (15 to 16 over several runs), and 36.8 to 53.6 ms on a single pass - so against a floor of 100 ms it is
@@ -498,8 +509,9 @@ const (
 // 4, 13, 52 and 201 ms at 8, 16, 32 and 64 KB (issue #815). It is on this list because a slower runner pushes those 40
 // ms over the floor, and then the ratio the check reads there fails the cost test with no pattern changed. It still
 // counts in its case's total, where its 40 ms are far from piPatternCostTotal. Its 250 ms ceiling is about five times
-// its 32 KiB time, so a slower runner's 40 to 55 ms stays well under it while a regression to a fifth of the total does
-// not. A follow-up issue makes the pattern linear and removes this entry; TestPiPatternCostExceptionsAreInTheList fails
+// its 32 KiB time today (about 40 to 54 ms), so a slower runner stays well under it, while a regression of the accepted
+// quadratic pattern is caught at a quarter of the case total instead of only once it alone fills that total (the
+// audit's L1). A follow-up issue makes the pattern linear and removes this entry; TestPiPatternCostExceptionsAreInTheList fails
 // once it is no pattern of the file, or once a second exception joins it without the decision being recorded (ADR 0044,
 // issue #866).
 var piPatternCostExceptions = map[string]float64{
@@ -524,7 +536,7 @@ var piPatternCostExceptions = map[string]float64{
 // ceiling: fail-safe like the floor, so one loaded first pass does not exempt a pattern no longer under its bound.
 //
 // The first pass's times of a case add up to its total. A case whose total is over piPatternCostTotal is measured
-// again, the whole list piPatternCostRounds times, and reported when the best of those runs is still over it: the sum
+// again, the whole list up to piPatternCostTotalRounds times, and reported when the best of those runs is still over it: the sum
 // the cost test held before issue #866 stays held, on the best run rather than on a loaded one, and a case under the
 // bound costs no run more.
 //
@@ -560,16 +572,19 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 		Ratio    float64   `json:"ratio"`
 		Total    float64   `json:"total"`
 		Rounds   int       `json:"rounds"`
+		// TotalRounds is piPatternCostTotalRounds, the whole list's own count of re-measurements.
+		TotalRounds int `json:"totalRounds"`
 	}{
-		Patterns: patterns,
-		Exempt:   exempt,
-		Ceilings: ceilings,
-		Commands: commands,
-		Short:    piPatternCostShortLength,
-		Floor:    piPatternCostFloor,
-		Ratio:    piPatternCostRatio,
-		Total:    piPatternCostTotal,
-		Rounds:   piPatternCostRounds,
+		Patterns:    patterns,
+		Exempt:      exempt,
+		Ceilings:    ceilings,
+		Commands:    commands,
+		Short:       piPatternCostShortLength,
+		Floor:       piPatternCostFloor,
+		Ratio:       piPatternCostRatio,
+		Total:       piPatternCostTotal,
+		Rounds:      piPatternCostRounds,
+		TotalRounds: piPatternCostTotalRounds,
 	})
 	if err != nil {
 		t.Fatalf("encode the patterns and the commands: %v", err)
@@ -654,6 +669,10 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 func piNodeWasAt(stderr string, patterns []string, cases []piCostCase) string {
 	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
 
+	if strings.TrimSpace(stderr) == "" {
+		return "node printed nothing on stderr"
+	}
+
 	where := "node printed no progress line"
 
 	for _, line := range slices.Backward(lines) {
@@ -661,14 +680,21 @@ func piNodeWasAt(stderr string, patterns []string, cases []piCostCase) string {
 
 		var stage string
 
-		if n, _ := fmt.Sscanf(line, "case %d pattern %d %s", &c, &p, &stage); n == 3 && c >= 0 && c < len(cases) && p >= 0 && p < len(patterns) {
-			where = fmt.Sprintf("node was last measuring the pattern %q over the case %q (%s)", patterns[p], cases[c].name, stage)
+		// A line of the pattern form is read as that form alone: one whose indexes are out of range is no progress
+		// line, and is never read again as the list form below (the review's N2).
+		if strings.Contains(line, " pattern ") {
+			if n, _ := fmt.Sscanf(line, "case %d pattern %d %s", &c, &p, &stage); n == 3 && c >= 0 && c < len(cases) && p >= 0 && p < len(patterns) {
+				where = fmt.Sprintf("node was last measuring the pattern %q over the case %q (%s)", patterns[p], cases[c].name, stage)
 
-			break
+				break
+			}
+
+			continue
 		}
 
-		if n, _ := fmt.Sscanf(line, "case %d list", &c); n == 1 && c >= 0 && c < len(cases) {
-			where = fmt.Sprintf("node was last measuring the whole list over the case %q (best of %d)", cases[c].name, piPatternCostRounds)
+		// The list form only on a strict match: the whole line is "case <c> list" and nothing else.
+		if n, _ := fmt.Sscanf(line, "case %d list", &c); n == 1 && line == fmt.Sprintf("case %d list", c) && c >= 0 && c < len(cases) {
+			where = fmt.Sprintf("node was last measuring the whole list over the case %q (best of up to %d)", cases[c].name, piPatternCostTotalRounds)
 
 			break
 		}
@@ -684,13 +710,11 @@ func piNodeWasAt(stderr string, patterns []string, cases []piCostCase) string {
 // first, so no first match pays for the compilation of the pattern rather than for the command. Then, per case: every
 // pattern over the whole command (the first pass, counted in measured and added to the case's sum); a pair above the
 // floor and not exempt measured best-of-rounds over the command cut short and whole, alternating (counted in judged),
-// and a growth violation when its best times are one; and, when the first pass's sum is over the total, the whole list
-// measured best-of-rounds and a total violation when that best is still over it. Before each measurement it writes
-// "case <c> pattern <p> <stage>" or "case <c> list" to stderr, which piNodeWasAt reads.
-//
-// STUB (issue #866): an exempt pattern over doc.ceilings[p] is not re-measured and answered as an exception violation
-// yet; it returns with the pairs under the floor. The coder adds that re-measurement, best-of-rounds at both lengths,
-// and the violation when the best 32 KiB time is still over the ceiling, beside the counts it already answers.
+// and a growth violation when its best times are one; an exempt pair over its ceiling measured the same way (never
+// counted in judged) and an exception violation when its best 32 KiB time is still over the ceiling; and, when the
+// first pass's sum is over the total, the whole list measured best-of-totalRounds and a total violation when that best
+// is still over it. Before each measurement it writes "case <c> pattern <p> <stage>" or "case <c> list" to stderr,
+// which piNodeWasAt reads.
 const piQuadraticPatternsScript = `
 const { readFileSync } = await import("node:fs");
 
@@ -708,6 +732,17 @@ const time = (pattern, subject) => {
 	return (used.user + used.system) / 1e3;
 };
 
+// The best times of a pair over the command cut short and whole, measured alternating so load hits both alike.
+const best = (pattern, cut, command) => {
+	let bestCut = Infinity;
+	let bestCommand = Infinity;
+	for (let round = 0; round < doc.rounds; round++) {
+		bestCut = Math.min(bestCut, time(pattern, cut));
+		bestCommand = Math.min(bestCommand, time(pattern, command));
+	}
+	return [bestCut, bestCommand];
+};
+
 const progress = (line) => process.stderr.write(line + "\n");
 
 let measured = 0;
@@ -723,20 +758,26 @@ doc.commands.forEach((command, c) => {
 		const first = time(pattern, command);
 		measured++;
 		sum += first;
-		if (first <= doc.floor || doc.exempt[p]) {
-			// STUB (issue #866): doc.ceilings[p] is not read here yet, so an exempt pattern over its ceiling is not
-			// re-measured and no exception violation is answered for it.
+		if (doc.exempt[p]) {
+			// An exempt pair is never judged and never a growth violation: its ceiling is its one bound, read on the
+			// best of the rounds so one loaded first pass does not fail it.
+			if (first <= doc.ceilings[p]) {
+				return;
+			}
+			progress("case " + c + " pattern " + p + " exception");
+			const [bestCut, bestCommand] = best(pattern, cut, command);
+			if (bestCommand > doc.ceilings[p]) {
+				violations.push({ kind: "exception", case: c, pattern: p, short: bestCut, long: bestCommand });
+			}
+			return;
+		}
+		if (first <= doc.floor) {
 			return;
 		}
 
 		judged++;
 		progress("case " + c + " pattern " + p + " growth");
-		let bestCut = Infinity;
-		let bestCommand = Infinity;
-		for (let round = 0; round < doc.rounds; round++) {
-			bestCut = Math.min(bestCut, time(pattern, cut));
-			bestCommand = Math.min(bestCommand, time(pattern, command));
-		}
+		const [bestCut, bestCommand] = best(pattern, cut, command);
 		if (bestCommand > doc.floor && bestCommand / bestCut > doc.ratio) {
 			violations.push({ kind: "growth", case: c, pattern: p, short: bestCut, long: bestCommand });
 		}
@@ -748,16 +789,16 @@ doc.commands.forEach((command, c) => {
 
 	progress("case " + c + " list");
 	// One run under the total is a best under it, so the rounds stop there.
-	let best = Infinity;
-	for (let round = 0; round < doc.rounds && best > doc.total; round++) {
+	let bestList = Infinity;
+	for (let round = 0; round < doc.totalRounds && bestList > doc.total; round++) {
 		let total = 0;
 		for (const pattern of patterns) {
 			total += time(pattern, command);
 		}
-		best = Math.min(best, total);
+		bestList = Math.min(bestList, total);
 	}
-	if (best > doc.total) {
-		violations.push({ kind: "total", case: c, pattern: -1, short: 0, long: best });
+	if (bestList > doc.total) {
+		violations.push({ kind: "total", case: c, pattern: -1, short: 0, long: bestList });
 	}
 });
 

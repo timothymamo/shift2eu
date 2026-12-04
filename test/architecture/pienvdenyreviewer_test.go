@@ -1771,7 +1771,8 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // The test held all patterns together at 1000 ms of wall clock over each command until issue #866: a linear list
 // reached that bound under load with no pattern changed (1090 to 1325 ms). It now asks piQuadraticPatterns
 // (pienvdenycost_test.go) about every pattern of both lists, since the extension runs both for the reviewer, in CPU
-// time and on the best of piPatternCostRounds (5) runs. A pattern fails when its time over a command is above
+// time and on the best of piPatternCostRounds (5) runs per pattern and piPatternCostTotalRounds (3) per whole list.
+// A pattern fails when its time over a command is above
 // piPatternCostFloor (100 ms) and grows more than piPatternCostRatio (8) times from the command cut at 8 KiB to all
 // 32 KiB, where a linear pattern grows 4 times and a quadratic one 16. A command fails when the whole list over it
 // takes more than piPatternCostTotal (1000 ms), the bound on the sum this test held before; today's slowest is about
@@ -1966,7 +1967,7 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name, piPatternCostRounds)
 				case piPatternTotalKind:
 					t.Errorf("the patterns of %s take %.1f ms together over this command at %d characters, best of %d runs: the whole list is held under %.0f ms, the bound it had before issue #866 and keeps so a list that is linear and slow together still fails (issue #866)",
-						piEnvDenyListPath, violation.long, len(tc.command), piPatternCostRounds, piPatternCostTotal)
+						piEnvDenyListPath, violation.long, len(tc.command), piPatternCostTotalRounds, piPatternCostTotal)
 				default:
 					t.Errorf("the check answers the kind %q for a violation of this case, which is none of %q, %q nor %q (issue #866)",
 						violation.kind, piPatternGrowthKind, piPatternExceptionKind, piPatternTotalKind)
