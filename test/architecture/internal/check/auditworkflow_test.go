@@ -5392,8 +5392,9 @@ const (
 	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks: R/externals
 	// to R/externals.<version>, a directory named directly by the link's text, or, since the hosted image
 	// links it into its own cache, to a root-owned directory below /opt/runner-cache/ that neither group nor
-	// world can write (issue #867, issue #869).
-	auditModelExternalsRuleCond = "            if [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ] || { { [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ]; } && { [ \"${cached}\" = \"${target}\" ] || [ \"${owner}\" != 0 ] || [ -n \"$(find \"${target}\" -maxdepth 0 -perm /022)\" ]; }; }; then\n"
+	// world can write: its owner and its mode are the ones the step's single stat read, and a mode no read
+	// gave or one group or world may write is refused (issue #867, issue #869's audit finding S1).
+	auditModelExternalsRuleCond = "            if [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ] || { { [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ]; } && { [ \"${cached}\" = \"${target}\" ] || [ \"${owner}\" != 0 ] || [ -z \"${mode}\" ] || [ \"${mode}\" != \"${mode//[^0-7]/}\" ] || (( 8#${mode} & 8#022 )); }; }; then\n"
 	// auditModelExternalsRuleBranch is the record step's refusal of the rule: it runs before any session, so
 	// it prints the link's text and its resolved target, each with its control characters and its %
 	// rendered as ? (issue #867's review).
@@ -5422,17 +5423,70 @@ const (
 		"              *) direct=\"${runner}/${text%/}\" ;;\n" +
 		"            esac\n" +
 		"            release=\"${target#\"${runner}\"/externals.}\"\n" +
-		"            cached=\"${target#/opt/runner-cache/}\"\n" +
-		"            owner=\"\"\n" +
+		"            cached=\"${target#/opt/runner-cache/}\"\n"
+	// auditModelRecordExternalsOwner and auditModelVerifyExternalsOwner read the externals target's owner and
+	// its mode with one stat each, so the rule compares nothing no read gave: a stat that fails leaves both
+	// empty and the rule refuses the empty mode. The record step prints what it read, its path with its owner
+	// and its mode, so a refusal for either shows both in the same run; the verify step reads the same pair
+	// with its stderr discarded and prints nothing, since its output may name a path only the recorded root
+	// (issue #869's audit finding S1, review findings 1 and 2).
+	auditModelRecordExternalsOwner = "            owner=\"\"\n" +
+		"            mode=\"\"\n" +
 		"            if [ -d \"${target}\" ]; then\n" +
-		"              owner=\"$(stat -c '%u' \"${target}\")\" || owner=\"\"\n" +
+		"              info=\"$(stat -c '%u %a' -- \"${target}\")\" || info=\"\"\n" +
+		"              owner=\"${info% *}\"\n" +
+		"              mode=\"${info#* }\"\n" +
+		"              echo \"the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}\"\n" +
+		"            fi\n"
+	auditModelVerifyExternalsOwner = "            owner=\"\"\n" +
+		"            mode=\"\"\n" +
+		"            if [ -d \"${target}\" ]; then\n" +
+		"              info=\"$(stat -c '%u %a' -- \"${target}\" 2>/dev/null)\" || info=\"\"\n" +
+		"              owner=\"${info% *}\"\n" +
+		"              mode=\"${info#* }\"\n" +
+		"            fi\n"
+	// auditModelExternalsCacheBranch and auditModelVerifyExternalsCacheBranch check every directory between
+	// the image's cache directory and a target below it: no link, root's ownership and no group or world
+	// write for each, not the target alone; the record step reads the mode and the owner again, and the
+	// verify step reads them with its stderr discarded, as it reads the target's (issue #869's review finding
+	// 3).
+	auditModelExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
+		"              ancestor=\"${target%/*}\"\n" +
+		"              while :; do\n" +
+		"                amode=\"$(stat -c '%a' -- \"${ancestor}\")\" || amode=\"\"\n" +
+		"                if [ -L \"${ancestor}\" ] || [ \"$(stat -c '%u' -- \"${ancestor}\")\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                  exit 1\n" +
+		"                fi\n" +
+		"                case \"${ancestor}\" in\n" +
+		"                  \"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
+		"                  *) break ;;\n" +
+		"                esac\n" +
+		"              done\n" +
+		"            fi\n"
+	auditModelVerifyExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
+		"              ancestor=\"${target%/*}\"\n" +
+		"              while :; do\n" +
+		"                amode=\"$(stat -c '%a' -- \"${ancestor}\" 2>/dev/null)\" || amode=\"\"\n" +
+		"                if { [ -L \"${ancestor}\" ] || [ \"$(stat -c '%u' -- \"${ancestor}\")\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); } 2>/dev/null; then\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%\"${nl}\"*}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                  exit 1\n" +
+		"                fi\n" +
+		"                case \"${ancestor}\" in\n" +
+		"                  \"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
+		"                  *) break ;;\n" +
+		"                esac\n" +
+		"              done\n" +
 		"            fi\n"
 	auditModelExternalsTail = "            externals=\"${target}\"\n" +
 		"          fi\n"
 	// auditModelExternalsLines and auditModelVerifyExternalsLines are the record and the verify step's
-	// resolution, each with its own refusal (issue #867's review).
-	auditModelExternalsLines       = auditModelExternalsHead + auditModelExternalsRuleBranch + auditModelExternalsTail
-	auditModelVerifyExternalsLines = auditModelExternalsHead + auditModelVerifyExternalsRuleBranch + auditModelExternalsTail
+	// resolution, each with its own refusal and its own read of the target's owner and mode, and the record
+	// step with its echo of what it read (issue #867's review, issue #869's review finding 1).
+	auditModelExternalsLines = auditModelExternalsHead + auditModelRecordExternalsOwner +
+		auditModelExternalsRuleBranch + auditModelExternalsCacheBranch + auditModelExternalsTail
+	auditModelVerifyExternalsLines = auditModelExternalsHead + auditModelVerifyExternalsOwner +
+		auditModelVerifyExternalsRuleBranch + auditModelVerifyExternalsCacheBranch + auditModelExternalsTail
 	// auditModelExternalsRecordedBranch is the verify step's requirement that the resolved externals
 	// directory be the one node.paths records, by the node24 line the record step always records, naming
 	// the recorded root alone (issue #867).
