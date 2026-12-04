@@ -106,6 +106,12 @@ type auditRunnerTree struct {
 	// one that prints no mode, so an unreadable mode refuses rather than passing for a mode (issue #869's
 	// audit finding S1, review finding 2).
 	targetStat string
+	// ancestorStat is the command the two steps read an ancestor cache directory's owner and its mode with, in
+	// the test's copy of the step: the read the shipped step runs, unless a case substitutes one that fails, so
+	// an ancestor whose owner and mode cannot be read refuses rather than passing for an untrusted directory,
+	// and the verify step's own read shows that its stderr, which names the path the session chose, is dropped
+	// (issue #869's review round 2, review round 3).
+	ancestorStat string
 	// temp stands in for $RUNNER_TEMP, root/work/_temp.
 	temp string
 	// action is the upload action's unpacked directory, root/work/_actions/actions/upload-artifact/<commit>.
@@ -1312,9 +1318,11 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
 		// after a session that may own every path under /home/runner, names its check and the root
 		// /srv/audit/node.paths records, and no path the session chose (issue #847's finding M1, issue #867).
 		want []string
-		// absent are the texts the one ::error line must print none of: the paths a verify row's session
-		// chose, the link's own text or the target it resolves to, since either becomes a line of its own
-		// once GitHub un-escapes the %0A in it (issue #847's finding M1, issue #867's review).
+		// absent are the texts the step's output must print none of: the paths a verify row's session chose,
+		// the link's own text or the target it resolves to, since either becomes a line of its own once GitHub
+		// un-escapes the %0A in it (issue #847's finding M1, issue #867's review). A verify row's whole output
+		// is read, not its refusal line alone: the step prints nothing beside the refusal
+		// (issue #869's review round 3).
 		absent []string
 	}{
 		{
@@ -1635,7 +1643,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
 			absent := tree.expandAll(tc.absent)
 
 			out, err := tree.run(t, tree.stepCode(t, name))
-			auditRequireExternalsRefusal(t, step, out, err, want, absent)
+			auditRequireExternalsRefusal(t, step, out, err, want, absent, tc.verify)
 		})
 	}
 }
@@ -1754,7 +1762,12 @@ func auditStepExternalsLink(t *testing.T, tree *auditRunnerTree, dir, text strin
 // session's name into a line of its own (issue #847's finding M1, issue #867). Exactly two externals layouts
 // are allowed, R/externals a real directory or a link to R/externals.<version> (issue #867) and a link to a
 // root-owned directory below /opt/runner-cache/ (issue #869), and every other is refused.
-func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, want, absent []string) {
+//
+// verify is whether step is the verify step, which runs after the session: its whole output must hold its
+// one refusal and no other line, since no check of it prints a path the session chose or an error of a tool
+// it ran beside the refusal, and absent is then read over the whole output rather than over the refusal line
+// alone (issue #847's finding M1, issue #869's review round 3).
+func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, want, absent []string, verify bool) {
 	t.Helper()
 
 	if err == nil {
@@ -1777,14 +1790,42 @@ func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, wan
 		}
 	}
 
+	if verify {
+		auditRequireNoOtherOutput(t, step, out, lines[0])
+	}
+
+	// The record step's refusal prints the layout the case built, so absent is read over its refusal line;
+	// the verify step's whole output is its refusal, so absent is read over all of it (issue #847's finding
+	// M1, issue #869's review round 3).
+	named := lines[0]
+	if verify {
+		named = out
+	}
+
 	for _, text := range absent {
-		if strings.Contains(lines[0], text) {
-			t.Errorf("%s's refusal line %q prints %q, a path the session chose: after the session every path under /home/runner may be its own, and GitHub un-escapes the %%0A in it into a line of its own, so the verify step names its check and the root /srv/audit/node.paths records, never the link's text or the target it resolves to (issue #847's finding M1, issue #867's review)", step, lines[0], text)
+		if strings.Contains(named, text) {
+			t.Errorf("%s's output %q holds %q, which it must print nowhere: after the session every path under /home/runner may be its own, and GitHub un-escapes the %%0A in it into a line of its own, so the verify step names its check and the root /srv/audit/node.paths records, never the link's text or the target it resolves to, and no check of it prints a tool's error beside its one refusal (issue #847's finding M1, issue #867's review, issue #869's review round 3)", step, named, text)
 		}
 	}
 
 	if !strings.HasSuffix(strings.TrimSpace(lines[0]), "see runbook step 10") {
 		t.Errorf("%s's refusal line %q does not end with %q: every refusal of either step names the runbook step the maintainer recovers from (issue #867)", step, lines[0], "see runbook step 10")
+	}
+}
+
+// auditRequireNoOtherOutput fails unless out holds the refusal and no other non-blank line: the verify step
+// runs after a session that may own every path under /home/runner, so its output is the one refusal line the
+// job fails on, and a tool it ran prints no error of its own beside it (a stat whose stderr is not dropped
+// names the directory the session removed) (issue #847's finding M1, issue #869's review round 3).
+func auditRequireNoOtherOutput(t *testing.T, step, out, refusal string) {
+	t.Helper()
+
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "" || strings.TrimSpace(line) == strings.TrimSpace(refusal) {
+			continue
+		}
+
+		t.Errorf("%s's output holds the line %q beside its one refusal %q, want the refusal alone: after the session every path under /home/runner may be the session's own, so no check of the verify step prints a path or a tool's error of its own beside the one ::error line the job fails on (issue #847's finding M1, issue #869's review round 3)", step, line, refusal)
 	}
 }
 
@@ -2062,7 +2103,7 @@ func auditRequireOwnerModeLines(t *testing.T, out string, nodes []string) {
 		}
 
 		owner := strconv.Itoa(int(auditStepOwnerUID(t, node, info)))
-		modes := []string{strconv.FormatUint(uint64(info.Mode().Perm()), 8), info.Mode().String()}
+		modes := []string{auditStepModeText(t, node, info), info.Mode().String()}
 
 		found := false
 
@@ -2102,7 +2143,7 @@ func auditRequireExternalsTargetLine(t *testing.T, out, target string) {
 	}
 
 	owner := strconv.Itoa(int(auditStepOwnerUID(t, target, info)))
-	modes := []string{strconv.FormatUint(uint64(info.Mode().Perm()), 8), info.Mode().String()}
+	modes := []string{auditStepModeText(t, target, info), info.Mode().String()}
 
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "::") || !strings.Contains(line, auditStepTargetLinePrefix) || !strings.Contains(line, target) || !strings.Contains(line, owner) {
@@ -2128,8 +2169,9 @@ func auditStepMode(t *testing.T, path string, mode os.FileMode) {
 }
 
 // auditOwnerAndModeText returns the cache directory check's record refusal for path, as the record step
-// prints it: the directory's path with its owner uid and its mode as stat -c '%a' writes it, all read from
-// the tree the case built, so neither the test's uid nor its umask is assumed (issue #869's review round 2).
+// prints it: the directory's path with its owner uid and its mode as stat -c '%a' writes it, setuid, setgid
+// and sticky bits included, all read from the tree the case built, so neither the test's uid, its umask nor a
+// directory that inherited a setgid bit is assumed (issue #869's review rounds 2 and 3).
 func auditOwnerAndModeText(t *testing.T, path string) string {
 	t.Helper()
 
@@ -2139,7 +2181,7 @@ func auditOwnerAndModeText(t *testing.T, path string) string {
 	}
 
 	return path + " with owner " + strconv.FormatUint(uint64(auditStepOwnerUID(t, path, info)), 10) +
-		" and mode " + strconv.FormatUint(uint64(info.Mode().Perm()), 8)
+		" and mode " + auditStepModeText(t, path, info)
 }
 
 // TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink pins issue #869's other half: a link into
@@ -2183,7 +2225,8 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 		// M1, issue #867).
 		want []string
 		// absent are the texts the one ::error line must print none of, the paths a verify row's session
-		// chose (issue #847's finding M1, issue #867).
+		// chose: a verify row's whole output is read, since the step prints nothing beside the refusal
+		// (issue #847's finding M1, issue #867, issue #869's review round 3).
 		absent []string
 	}{
 		{
@@ -2335,6 +2378,22 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 			want: []string{"the cache directory check", "{cache}/externals"},
 		},
 		{
+			// The mode the record step prints is stat -c '%a' as it renders it, the setuid, setgid and sticky
+			// bits above the nine permission bits included: a cache directory that inherited its parent's
+			// setgid bit is refused for its group write, and the refusal prints 2770, not the 770
+			// os.FileMode.Perm keeps, so the expected refusal is read as the step printed the mode
+			// (issue #869's review round 3).
+			name:      "the record step refuses a setgid cache directory its group can write",
+			ownerMode: "{cache}",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+				auditStepMode(t, tree.cache, 0o770|os.ModeSetgid)
+			},
+			want: []string{"the cache directory check", "{cache}/externals"},
+		},
+		{
 			// The cache directory's own owner is read with the literal of its own seam, so a case that
 			// expects another uid there refuses the cache directory alone: the target keeps the tree's uid,
 			// and only the ancestor check can refuse this layout (issue #869's review finding 3).
@@ -2465,6 +2524,22 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 			want: []string{"the cache directory check", "{cache}/", "{R}"},
 		},
 		{
+			// The verify step reads each ancestor's owner and its mode with one stat of its own, and that read's
+			// stderr is dropped: a session that took the directory away leaves a read whose error names the
+			// directory's path, a path the session chose, beside the step's one refusal. The case's read fails
+			// as such a stat does, printing stat's own error, so the row fails unless the step prints the one
+			// pathless refusal and no line of the read beside it (issue #869's review round 3).
+			name:   "the verify step refuses a cache directory whose owner and mode cannot be read",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				tree.ancestorStat = `stat -c '%u %a' -- "${ancestor}/missing"`
+			},
+			want:   []string{"the cache directory check", "{cache}/", "{R}"},
+			absent: []string{"{cache}/missing", "stat:"},
+		},
+		{
 			// The verify step names the recorded root and the literal prefix alone, never the directory
 			// between the cache directory and the target the session could have loosened (issue #847's
 			// finding M1, issue #869's review findings 2 and 3).
@@ -2530,7 +2605,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T
 			}
 
 			out, err := tree.run(t, tree.stepCode(t, name))
-			auditRequireExternalsRefusal(t, step, out, err, want, tree.expandAll(tc.absent))
+			auditRequireExternalsRefusal(t, step, out, err, want, tree.expandAll(tc.absent), tc.verify)
 
 			if tc.line {
 				auditRequireExternalsTargetLine(t, out, filepath.Join(tree.cache, "externals"))
@@ -2851,6 +2926,7 @@ func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 	tree.owner = strconv.Itoa(os.Getuid())
 	tree.cacheOwner = strconv.Itoa(os.Getuid())
 	tree.targetStat = auditStepTargetStatSeam
+	tree.ancestorStat = auditStepAncestorStatSeam
 
 	for _, dir := range []string{tree.audit, tree.cache, tree.scripts, tree.temp} {
 		auditStepDir(t, dir)
@@ -3521,11 +3597,12 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 // directory /opt/runner-cache, puts the tree's own uid in place of the uid 0 the steps' owner checks expect,
 // for the externals target and for the image's cache directory and the directories between it and the
 // target, puts the shipped read of the target's owner and mode (or a case's own) in the steps' own words,
-// and drops the root ownership the steps install their manifests with, which a test that runs as the runner's
-// user cannot set. A step that runs sudo for anything else fails the test: it would wait on a prompt no one
-// answers. The steps hard-code all of those literals (issue #869): auditStepCacheDir, auditStepOwnerSeam,
-// auditStepTargetStatSeam, auditStepCacheOwnerSeam and the sudo install pair are the only spellings this
-// rewrite reads.
+// puts the shipped read of an ancestor's owner and mode (or a case's own) in their place too, and drops the
+// root ownership the steps install their manifests with, which a test that runs as the runner's user cannot
+// set. A step that runs sudo for anything else fails the test: it would wait on a prompt no one answers. The
+// steps hard-code all of those literals (issue #869): auditStepCacheDir, auditStepOwnerSeam,
+// auditStepTargetStatSeam, auditStepAncestorStatSeam, auditStepCacheOwnerSeam and the sudo install pair are
+// the only spellings this rewrite reads.
 func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	t.Helper()
 
@@ -3542,6 +3619,7 @@ func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 		// directory and the directories between it and the target (issue #869's audit finding S1, review
 		// findings 2 and 3).
 		{old: auditStepTargetStatSeam, val: tree.targetStat},
+		{old: auditStepAncestorStatSeam, val: tree.ancestorStat},
 		{old: auditStepCacheOwnerSeam, val: auditStepCacheOwnerComparison(tree.cacheOwner)},
 		{old: "sudo install -o root -g root -m 0444 ", val: "install -m 0444 "},
 		{old: "sudo install -o root -g root -m 444 ", val: "install -m 444 "},
