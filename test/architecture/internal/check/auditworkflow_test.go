@@ -5392,8 +5392,9 @@ const (
 	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks: R/externals
 	// to R/externals.<version>, a directory named directly by the link's text, or, since the hosted image
 	// links it into its own cache, to a root-owned directory below /opt/runner-cache/ that neither group nor
-	// world can write: its owner and its mode are the ones the step's single stat read, and a mode no read
-	// gave or one group or world may write is refused (issue #867, issue #869's audit finding S1).
+	// world can write: its owner and its mode are the ones the step's single stat read, and an empty owner,
+	// or a mode that is empty or one group or world may write, is refused (issue #867, issue #869's audit
+	// finding S1).
 	auditModelExternalsRuleCond = "            if [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ] || { { [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ]; } && { [ \"${cached}\" = \"${target}\" ] || [ \"${owner}\" != 0 ] || [ -z \"${mode}\" ] || [ \"${mode}\" != \"${mode//[^0-7]/}\" ] || (( 8#${mode} & 8#022 )); }; }; then\n"
 	// auditModelExternalsRuleBranch is the record step's refusal of the rule: it runs before any session, so
 	// it prints the link's text and its resolved target, each with its control characters and its %
@@ -5426,10 +5427,11 @@ const (
 		"            cached=\"${target#/opt/runner-cache/}\"\n"
 	// auditModelRecordExternalsOwner and auditModelVerifyExternalsOwner read the externals target's owner and
 	// its mode with one stat each, so the rule compares nothing no read gave: a stat that fails leaves both
-	// empty and the rule refuses the empty mode. The record step prints what it read, its path with its owner
-	// and its mode, so a refusal for either shows both in the same run; the verify step reads the same pair
-	// with its stderr discarded and prints nothing, since its output may name a path only the recorded root
-	// (issue #869's audit finding S1, review findings 1 and 2).
+	// empty and the rule refuses them, the empty owner first, as no uid 0, and an empty mode too. The record
+	// step prints what it read, its path with its owner and its mode, so a refusal for either shows both in
+	// the same run; the verify step reads the same pair with its stderr discarded and prints nothing, since
+	// its output may name a path only the recorded root (issue #869's audit finding S1, review findings 1
+	// and 2).
 	auditModelRecordExternalsOwner = "            owner=\"\"\n" +
 		"            mode=\"\"\n" +
 		"            if [ -d \"${target}\" ]; then\n" +
@@ -7739,9 +7741,10 @@ var auditRunnerCacheClauses = []struct {
 		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetStatSeam))},
 	},
 	{
-		// The refusal of an empty mode, which fails closed: a target whose mode no stat could read is refused
-		// rather than passed for a mode a comparison accepted (issue #869's audit finding S1, review finding
-		// 2).
+		// The refusal of an empty mode, which fails closed: a read that printed the owner alone leaves a mode
+		// no check below can be trusted with, so the layout is refused rather than passed for a mode a
+		// comparison accepted; a read that fails leaves the owner empty too, and the owner clause refuses it
+		// first (issue #869's audit finding S1, review finding 2).
 		name:     "the refusal of an empty mode",
 		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
 		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetModeRefusal))},

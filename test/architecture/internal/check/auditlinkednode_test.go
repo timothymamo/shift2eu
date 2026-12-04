@@ -102,9 +102,10 @@ type auditRunnerTree struct {
 	// row does (issue #869's review finding 3).
 	cacheOwner string
 	// targetStat is the command the two steps read the externals target's owner and its mode with, in the
-	// test's copy of the step: the read the shipped step runs, unless a case substitutes one that fails or
-	// one that prints no mode, so an unreadable mode refuses rather than passing for a mode (issue #869's
-	// audit finding S1, review finding 2).
+	// test's copy of the step: the read the shipped step runs, unless a case substitutes one that fails, which
+	// leaves both empty and which the rule refuses at the empty owner, or one that prints the owner alone,
+	// which leaves the mode empty and which the rule refuses at the mode: the layout is refused rather than
+	// passed for values no read gave (issue #869's audit finding S1, review finding 2).
 	targetStat string
 	// ancestorStat is the command the two steps read an ancestor cache directory's owner and its mode with, in
 	// the test's copy of the step: the read the shipped step runs, unless a case substitutes one that fails, so
@@ -1848,10 +1849,11 @@ func auditStepOwnerComparison(uid string) string {
 }
 
 // The two steps read the externals target's owner and its mode with one stat, as issue #869's audit finding
-// S1 requires: a stat that fails leaves both empty, and the rule refuses an empty mode, so a target whose
-// owner and mode could not be read is refused rather than compared as if it had been read. The seams below
-// are the literals the tree's rewrite and the cases read the steps' own text by; the production text keeps
-// them as they are written here (issue #869's audit finding S1, review finding 2).
+// S1 requires: a stat that fails leaves both empty, and the rule refuses them, the empty owner first, as an
+// empty owner is no uid 0, so a target whose owner and mode could not be read is refused rather than
+// compared as if it had been read. The seams below are the literals the tree's rewrite and the cases read
+// the steps' own text by; the production text keeps them as they are written here (issue #869's audit
+// finding S1, review finding 2).
 const (
 	// auditStepTargetStatSeam is the one command the two steps read the target's owner and its mode with,
 	// exactly as the scripts write it. The rewrite puts a case's own command in its place: one that fails, or
@@ -1866,9 +1868,11 @@ const (
 	auditStepTargetOwnerSeam = `owner="${info% *}"`
 	auditStepTargetModeSeam  = `mode="${info#* }"`
 
-	// auditStepTargetModeRefusal is the rule's refusal of an empty mode, in both steps: a mode no stat could
-	// read is one the group and world write check below it cannot be trusted with, so the layout is refused
-	// in the rule's one line rather than passed (issue #869's audit finding S1, review finding 2).
+	// auditStepTargetModeRefusal is the rule's refusal of an empty mode, in both steps, which catches the read
+	// that printed the owner alone: a mode no read gave is one the group and world write check below it cannot
+	// be trusted with, so the layout is refused in the rule's one line rather than passed; a read that fails
+	// leaves the owner empty too, and the owner clause before it refuses that first (issue #869's audit
+	// finding S1, review finding 2).
 	auditStepTargetModeRefusal = `[ -z "${mode}" ]`
 
 	// auditStepTargetLineSeam begins the record step's plain line for the externals target, which prints its
@@ -1910,9 +1914,9 @@ func auditStepCacheOwnerComparison(uid string) string {
 
 // auditStepRequireRunnerCacheSeams fails unless the step's script holds the literals the tree's rewrite
 // puts its own cache directory, its own uids and a case's own target read in place of, and the literals the
-// rule refuses an unreadable mode and an untrusted ancestor directory by: a step that words any of them
-// differently would run its owner check against a uid no file of the tree has, its cache rule against a
-// prefix no directory of the tree is below, or its ancestor check past a directory the case loosened, so
+// rule refuses an unreadable owner or mode and an untrusted ancestor directory by: a step that words any of
+// them differently would run its owner check against a uid no file of the tree has, its cache rule against
+// a prefix no directory of the tree is below, or its ancestor check past a directory the case loosened, so
 // the cases would fail on a seam rather than on the behaviour they pin. The record step holds the plain
 // line for the target as well, and the verify step holds none of it: after the session it names no path the
 // session chose (issue #847's finding M1, issue #869, its review findings 1 to 3).
@@ -2189,8 +2193,9 @@ func auditOwnerAndModeText(t *testing.T, path string) string {
 // named directly by the link's text, itself no link, root-owned, writable by neither group nor world, with
 // the image's cache directory and every directory between it and the target no link, root-owned and writable
 // by neither group nor world, and no link on any component below the target down to a node. Both steps read
-// the target's owner and its mode with one stat that fails closed: an empty mode is no mode to compare, so
-// the layout is refused. Every other layout is refused before any node's path is read, in one
+// the target's owner and its mode with one stat that fails closed: a stat that fails leaves both empty, and
+// the rule refuses the empty owner first, as no uid 0, so the layout is refused rather than compared as if
+// it had been read. Every other layout is refused before any node's path is read, in one
 // ::error title=Audit model:: line that prints the layout the record step read and ends with the runbook
 // step the maintainer recovers from; the verify step, which runs after a session that may own every path
 // under /home/runner, names only its check, the root /srv/audit/node.paths records and the literal cache
