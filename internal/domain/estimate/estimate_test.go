@@ -3079,7 +3079,14 @@ func countedMongoOffering(name string, count catalog.NodeCount) catalog.Offering
 // offering prices the service's data at storageAmount a GiB and bills count
 // nodes (ADR 0055, amended by issue #817).
 func planMinimumOffering(name string, c taxonomy.Category, minimum int64, count catalog.NodeCount, planAmount, storageAmount catalog.Amount) catalog.Offering {
-	p := plan("DB-M", 2, 4000, 0, planAmount)
+	return planMinimumOfferingIncluding(name, c, minimum, 0, count, planAmount, storageAmount)
+}
+
+// planMinimumOfferingIncluding is planMinimumOffering whose plan includes
+// includedStorageGiB GiB, which the minimum it bills must exceed (issue #817,
+// item 4).
+func planMinimumOfferingIncluding(name string, c taxonomy.Category, minimum, includedStorageGiB int64, count catalog.NodeCount, planAmount, storageAmount catalog.Amount) catalog.Offering {
+	p := plan("DB-M", 2, 4000, includedStorageGiB, planAmount)
 	p.MinimumStorageGiB = minimum
 
 	return catalog.Offering{
@@ -3645,9 +3652,13 @@ func TestForMinimumStorageGiB(t *testing.T) {
 // plan is still chosen by its monthly price, as before, and the storage the
 // offering's per-GiB price multiplies is the larger of the resource's size and
 // the chosen plan's minimum; the estimate records the billed size only when the
-// minimum raised it, which is the note a report words. Every case uses a plan
-// that includes no storage, as every UpCloud database plan does, and the
-// single-node cases give no count, so the estimate assumes one and records it.
+// minimum raised it, which is the note a report words. The plan and a node count
+// the offering bills are both raised when both rules apply, and a resource that
+// gives no storage size is billed no minimum at all. What a plan includes is
+// taken off the minimum it bills (issue #817, item 4). Every case but the one
+// that sets it uses a plan that includes no storage, as every UpCloud database
+// plan does, and the single-node cases give no count, so the estimate assumes one
+// and records it.
 func TestForPlanMinimumStorageGiB(t *testing.T) {
 	t.Parallel()
 
@@ -3789,6 +3800,85 @@ func TestForPlanMinimumStorageGiB(t *testing.T) {
 				HoursAssumed: true,
 
 				BilledStorageGiB: 10,
+			},
+		},
+		{
+			// A count and a plan minimum billed together (issue #817, item 2b):
+			// the service asks for one node on an offering that bills at least
+			// two, so the plan is billed twice, and its 5 GiB are billed as the
+			// plan's 10 once, since a database's storage is its data and not
+			// per node.
+			name: "a count and the plan's minimum are billed together",
+			resource: postgresResource(&inventory.Size{
+				VCPUs:      f(2),
+				MemoryGiB:  f(4),
+				StorageGiB: f(5),
+				Count:      n(1),
+			}),
+			offerings: []catalog.Offering{
+				planMinimumOffering("Example PostgreSQL Multi-node", taxonomy.DatabasePostgreSQL, 10,
+					catalog.NodeCount{Min: 2, Max: 3}, 200000, 1000),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example PostgreSQL Multi-node",
+				Plan:      pricedPlan("DB-M", 2, 4000, 0, 200000),
+				// 20.00 × 2 nodes = 40.00; 10 GiB × 0.10 = 1.00.
+				Monthly:      estimate.FromAmount(410000),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(400000), Storage: estimate.FromAmount(10000)},
+				HoursAssumed: true,
+
+				BilledCount:      2,
+				NodeCount:        catalog.NodeCount{Min: 2, Max: 3},
+				BilledStorageGiB: 10,
+			},
+		},
+		{
+			// A resource that gives no storage size is billed no minimum (issue
+			// #817): the plan alone is the estimate, and the storage the reader
+			// must add is named.
+			name:     "a resource that gives no storage size is billed the plan alone",
+			resource: postgresResource(&inventory.Size{VCPUs: f(2), MemoryGiB: f(4)}),
+			offerings: []catalog.Offering{
+				planMinimumOffering("Example PostgreSQL", taxonomy.DatabasePostgreSQL, 10,
+					catalog.NodeCount{}, 200000, 1000),
+			},
+			want: estimate.Estimate{
+				Region:             testutil.PricedDefaultRegion,
+				Estimated:          true,
+				Offering:           "Example PostgreSQL",
+				Plan:               pricedPlan("DB-M", 2, 4000, 0, 200000),
+				Monthly:            estimate.FromAmount(200000),
+				Breakdown:          estimate.Breakdown{Plan: estimate.FromAmount(200000)},
+				CountAssumed:       true,
+				HoursAssumed:       true,
+				StorageNotIncluded: estimate.DataStorage,
+			},
+		},
+		{
+			// What the plan includes is taken off the minimum it bills, and the
+			// estimate records the whole minimum, which is the size the note
+			// names (issue #817, item 4).
+			name:     "a plan that includes storage is billed its minimum less the included GiB",
+			resource: postgresResource(&inventory.Size{VCPUs: f(2), MemoryGiB: f(4), StorageGiB: f(5)}),
+			offerings: []catalog.Offering{
+				planMinimumOfferingIncluding("Example PostgreSQL", taxonomy.DatabasePostgreSQL, 80, 20,
+					catalog.NodeCount{}, 200000, 1000),
+			},
+			want: estimate.Estimate{
+				Region:    testutil.PricedDefaultRegion,
+				Estimated: true,
+				Offering:  "Example PostgreSQL",
+				Plan:      pricedPlan("DB-M", 2, 4000, 20, 200000),
+				// 20.00 plan; 80 GiB minimum less the 20 GiB included is 60 GiB
+				// × 0.10 = 6.00.
+				Monthly:      estimate.FromAmount(260000),
+				Breakdown:    estimate.Breakdown{Plan: estimate.FromAmount(200000), Storage: estimate.FromAmount(60000)},
+				CountAssumed: true,
+				HoursAssumed: true,
+
+				BilledStorageGiB: 80,
 			},
 		},
 	}

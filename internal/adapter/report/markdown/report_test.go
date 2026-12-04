@@ -2545,9 +2545,10 @@ func billedCell(t *testing.T, c billedSizeCase) string {
 // 0055): the billed count, then the offering's node count and the resource's own
 // when the target drops nodes, or the billed GiB -- the offering's minimum for a
 // resource priced by its size, the plan's own for one priced by a plan (issue
-// #817). The note follows the count the report assumed and comes before the
-// hours note; one node and one estimate without a billing rule say so in the
-// singular and say nothing at all.
+// #817); a count and a plan's minimum billed together share one parenthesis,
+// the count note first, joined by "; " (issue #817, item 2b). The note follows
+// the count the report assumed and comes before the hours note; one node and one
+// estimate without a billing rule say so in the singular and say nothing at all.
 //
 // It also holds the cells to the words file both reporters read, so the same
 // verdicts worded by the PDF report's cell must give these bytes.
@@ -2619,6 +2620,19 @@ func TestReportEstimateBilledSizes(t *testing.T) {
 				}
 			},
 			want: "€40.88 (billed at 80 GiB: the plan's minimum)",
+		},
+		{
+			// Both bills, one parenthesis: a node count the offering raises and
+			// the plan's own minimum raised together say so after the count note
+			// (issue #817, item 2b).
+			name: "a billed count and a plan's minimum together",
+			size: &inventory.Size{StorageGiB: sized(50), Count: counted(1)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 2, catalog.NodeCount{Min: 2, Max: 3}
+				e.BilledStorageGiB = 80
+				e.HoursAssumed = false
+			},
+			want: "€40.88 (billed at 2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)",
 		},
 		{
 			// The billed count follows the count the report had to assume.

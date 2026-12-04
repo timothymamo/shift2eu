@@ -3278,6 +3278,11 @@ func TestNewMinimumStorageGiB(t *testing.T) {
 // itself, so a plan minimum there is refused too, as is one on an offering that
 // prices no storage at all: a plan minimum only means something where the plan's
 // storage is bought by the GiB.
+//
+// The minimum must also exceed the storage the plan includes (issue #817, item
+// 4): a plan that already includes 20 GiB and states a minimum of 20 bills
+// nothing more than it includes, so its minimum would be a rule it never
+// applies.
 func TestNewPlanMinimumStorageGiB(t *testing.T) {
 	t.Parallel()
 
@@ -3305,6 +3310,14 @@ func TestNewPlanMinimumStorageGiB(t *testing.T) {
 		if storagePriced {
 			o.StoragePrices = []catalog.Price{{Amount: 1000, Currency: catalog.EUR}}
 		}
+
+		return o
+	}
+
+	// including is o with the storage its one plan holds, so a case sets the
+	// included GiB against the minimum the plan states.
+	including := func(o catalog.Offering, includedStorageGiB int64) catalog.Offering {
+		o.Plans[0].IncludedStorageGiB = includedStorageGiB
 
 		return o
 	}
@@ -3369,6 +3382,24 @@ func TestNewPlanMinimumStorageGiB(t *testing.T) {
 			name:     "a plan on a storage.block offering",
 			offering: database(10, true, taxonomy.StorageBlock),
 			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// A minimum equal to what the plan includes bills nothing the plan
+			// does not already hold (issue #817, item 4).
+			name:     "a minimum equal to the plan's included storage",
+			offering: including(database(20, true, taxonomy.DatabasePostgreSQL), 20),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			name:     "a minimum below the plan's included storage",
+			offering: including(database(10, true, taxonomy.DatabasePostgreSQL), 20),
+			wantErr:  catalog.ErrInvalidMinimumStorage,
+		},
+		{
+			// Above what the plan includes, the minimum is billed: kept.
+			name:           "a minimum above the plan's included storage",
+			offering:       including(database(80, true, taxonomy.DatabasePostgreSQL), 20),
+			wantMinimumGiB: 80,
 		},
 	}
 
