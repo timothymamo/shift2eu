@@ -413,13 +413,14 @@ func TestPrivacyPageDropsTheLogRetentionDefault(t *testing.T) {
 	}
 }
 
-// TestPagesThatListTheBundlesFilesNameTheScripts pins the wording PRD #828
-// milestone 3 asks of the two pages that say what the site's bundle holds: each
-// names the three inventory scripts where it lists the bundle's files, so a
-// reader of the privacy statement and of the verification steps knows the
-// scripts are part of the release the manifest covers, not an extra the host
-// serves. The prose around the names is the pages' own; the check reads each
-// script's name, which is what a reader looks for.
+// namedFile is one file of the site's bundle that a page's running text names,
+// with the sentence the page names it in: the check reads that sentence, so the
+// words of the page after it cannot satisfy the check.
+type namedFile struct {
+	name     string
+	sentence string
+}
+
 // TestPagesThatListTheBundlesFilesNameTheScripts pins the wording PRD #828
 // milestone 3 asks of the two pages that say what the site's bundle holds: each
 // names the three inventory scripts where it lists the bundle's files, so a
@@ -429,7 +430,9 @@ func TestPrivacyPageDropsTheLogRetentionDefault(t *testing.T) {
 // script's name, which is what a reader looks for, and the maintainer's site
 // review of PR #857 asks that the page marks it as code there, as it marks the
 // commands of its own steps (issue #864): a file name in the running text is no
-// prose either.
+// prose either. The same holds of the rest of the bundle's files the verification
+// page names as it sends a reader through the manifest, and of the archive the
+// release publishes: a reader copies those names from the page too.
 func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 	t.Parallel()
 
@@ -440,6 +443,8 @@ func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 		sentence string
 		// reason says why the page must name them.
 		reason string
+		// files are the bundle's other files the page's running text names, each with the sentence it names it in (issue #864).
+		files []namedFile
 	}{
 		{
 			name:     "the privacy page",
@@ -452,6 +457,24 @@ func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 			page:     "verify.html",
 			sentence: "the bundle holds the three inventory scripts the inventory page offers",
 			reason:   "the verification steps send a reader through manifest.json file by file, so the page says the bundle holds the three scripts a visitor of the inventory page may have downloaded",
+			files: []namedFile{
+				{
+					name:     "shift2eu-site_<version>.tar.gz",
+					sentence: "download that release's site bundle",
+				},
+				{
+					name:     "manifest.json",
+					sentence: "Read manifest.json in the bundle",
+				},
+				{
+					name:     "LICENSE",
+					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
+				},
+				{
+					name:     "NOTICE",
+					sentence: "Besides the pages, the stylesheet, the page scripts and the module",
+				},
+			},
 		},
 	}
 
@@ -485,6 +508,20 @@ func TestPagesThatListTheBundlesFilesNameTheScripts(t *testing.T) {
 			for _, mono := range monoMarked(doc, paragraph) {
 				t.Errorf("%s marks %q with <span class=\"mono\">, want <code>: the monospaced face alone leaves a file name reading as prose, and the maintainer's review of PR #857 asks for code (issue #864)",
 					tc.page, collapseSpace(mono.textContent()))
+			}
+
+			for _, file := range tc.files {
+				fileParagraph := paragraphHolding(t, doc, doc.body(t), file.sentence)
+
+				if !markedAsCode(doc, fileParagraph, file.name) {
+					t.Errorf("%s names %s in its running text without marking it as code, want a <code> element holding it: it is a file of the bundle, which a reader copies from the page as a visitor copies a command, and the maintainer's review of PR #857 asks for code (issue #864)",
+						tc.page, file.name)
+				}
+
+				for _, mono := range monoMarked(doc, fileParagraph) {
+					t.Errorf("%s marks %q with <span class=\"mono\">, want <code>: the monospaced face alone leaves a file name reading as prose, and the maintainer's review of PR #857 asks for code (issue #864)",
+						tc.page, collapseSpace(mono.textContent()))
+				}
 			}
 		})
 	}
