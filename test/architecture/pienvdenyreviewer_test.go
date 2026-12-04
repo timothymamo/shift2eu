@@ -20,15 +20,13 @@
 package architecture_test
 
 import (
-	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // piRoleMarker is the variable the wrapper sets for the role it was started with (dev/pi-tester.sh, issue #784):
@@ -38,11 +36,6 @@ const piRoleMarker = "SHIFT2EU_PI_ROLE"
 // piMaxCommandLength is the length bound the extension refuses a bash command over, 32 KB (ADR 0044, issue #540):
 // a command of exactly this length is still matched against every pattern, which is the cost the test below measures.
 const piMaxCommandLength = 32 * 1024
-
-// piSlowestCommandBudget is the time, in milliseconds, all patterns of both lists together may take over one command
-// of the bound's length: the extension matches every pattern before it decides, so a command an instruction fills
-// with one character is the agent's pane waiting that long and more.
-const piSlowestCommandBudget = 1000
 
 // piReviewerRole is the role word the deck's reviewer command passes the wrapper, which the wrapper hands the
 // extension through piRoleMarker (issue #779, issue #784).
@@ -1771,13 +1764,16 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // and of `reviewerPatterns`, so a pattern whose cost grows with the square of the command's length - the prefix
 // patterns with a run of optional groups before a word, the `systemctl` and `make` patterns with their repeated
 // separators - is the agent's call waiting for seconds on a command an instruction, or a minified JSON file, fills
-// with one character. The auditor measured about 9 s for the reviewer's patterns alone on a command of single quotes,
-// which is why the bound below is a second and not the 35 s issue #540 fixed with a length check: the check refuses
-// the commands past 32 KB, and 32 KB is the length the extension still has to answer in.
+// with one character. The auditor measured about 9 s for the reviewer's patterns alone on a command of single quotes;
+// the length check of issue #540 refuses the commands past 32 KB, and 32 KB is the length the extension still has to
+// answer in.
 //
-// The cost is measured in node, with node's own clock, over both lists together, since the extension runs both for
-// the reviewer; node is started as the extension's cases start it, so a machine without the node the extension needs
-// skips here for the same reason.
+// The test held all patterns together at 1000 ms over each command until issue #866: a linear list reached that bound
+// under load with no pattern changed (1090 to 1325 ms). It now asks piQuadraticPatterns (pienvdenycost_test.go) for
+// each pattern of both lists, since the extension runs both for the reviewer: a pattern above a floor whose best CPU
+// time over the command grows more than eightfold from 8 KiB to 32 KiB fails, as does one whose best 32 KiB time is
+// above a loose ceiling, and load, which only adds time and little of it to the CPU time, leaves both verdicts alone. Node is started as the extension's cases start
+// it, so a machine without the node the extension needs skips here for the same reason.
 func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 	t.Parallel()
 
@@ -1932,91 +1928,31 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 		{name: "gh auth status and a token cluster repeated", command: piCommandAtTheLimit("gh auth status -th ")},
 	}
 
-	measured := piMeasurePatternCost(t, nodePath, list, cases)
+	patterns := slices.Concat(list.Patterns, list.ReviewerPatterns)
+	violations := piQuadraticPatterns(t, nodePath, patterns, cases)
 
-	for _, cost := range measured {
-		t.Run(cost.name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if cost.milliseconds <= piSlowestCommandBudget {
-				return
-			}
+			for _, violation := range violations {
+				if violation.caseName != tc.name {
+					continue
+				}
 
-			t.Errorf("the patterns of %s take %.0f ms over a command of %d characters (%s), and the bound is %d ms: the extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2)",
-				piEnvDenyListPath, cost.milliseconds, len(cost.command), cost.name, piSlowestCommandBudget)
+				t.Errorf("the pattern %q of %s takes %.1f ms over this command cut at %d characters and %.1f ms over all %d (%s), best of %d runs each, a ratio of %.2f: a pattern is held under a ratio of %.0f once it takes more than %.0f ms, and under %.0f ms whatever its ratio. The extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2, issue #866)",
+					violation.pattern, piEnvDenyListPath, violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name,
+					piPatternCostRounds, violation.long/violation.short, piPatternCostRatio, piPatternCostFloor, piPatternCostCeiling)
+			}
 		})
 	}
 }
 
-// piPatternCost is one command of the cost test and what it cost against both lists: the command and its name for
-// the subtest, and the time node measured, which the measurer fills in.
+// piPatternCost is one command of the cost test: the command, and its name for the subtest and for the violations
+// piQuadraticPatterns reports over it.
 type piPatternCost struct {
-	name         string
-	command      string
-	milliseconds float64
-}
-
-// piMeasurePatternCost times every pattern of both lists over each case's command, once per command, in one node
-// process: the time is node's, taken around the matches alone, so node's own start is no part of it.
-func piMeasurePatternCost(t *testing.T, nodePath string, list piEnvDenyList, cases []piPatternCost) []piPatternCost {
-	t.Helper()
-
-	commands := make([]map[string]string, 0, len(cases))
-	for _, tc := range cases {
-		commands = append(commands, map[string]string{"name": tc.name, "command": tc.command})
-	}
-
-	doc, err := json.Marshal(struct {
-		Patterns         []string            `json:"patterns"`
-		ReviewerPatterns []string            `json:"reviewerPatterns"`
-		Commands         []map[string]string `json:"commands"`
-	}{Patterns: list.Patterns, ReviewerPatterns: list.ReviewerPatterns, Commands: commands})
-	if err != nil {
-		t.Fatalf("encode the patterns and the commands: %v", err)
-	}
-
-	docPath := filepath.Join(t.TempDir(), "cost.json")
-
-	if err := os.WriteFile(docPath, doc, 0o600); err != nil {
-		t.Fatalf("write %s: %v", docPath, err)
-	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, nodePath, "--input-type=module", "-e", piPatternCostScript, docPath)
-	cmd.Dir = repositoryRoot(t)
-	cmd.Env = []string{"PATH=" + filepath.Dir(nodePath) + ":/usr/bin:/bin", "TMPDIR=" + t.TempDir()}
-
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatalf("node did not finish the matches before the timeout, which is the stall the cases exist for: %v\n%s", ctx.Err(), out)
-	}
-
-	if err != nil {
-		t.Fatalf("node could not compile the patterns of %s or could not run them: %v\n%s", piEnvDenyListPath, err, out)
-	}
-
-	var measured []struct {
-		Name         string  `json:"name"`
-		Milliseconds float64 `json:"milliseconds"`
-	}
-
-	if err := json.Unmarshal(out, &measured); err != nil {
-		t.Fatalf("node answered %q, which is no JSON array of measurements: %v", out, err)
-	}
-
-	if len(measured) != len(cases) {
-		t.Fatalf("node measured %d of the %d commands, so no case here can trust its answer: %q", len(measured), len(cases), out)
-	}
-
-	costs := make([]piPatternCost, 0, len(measured))
-
-	for i, cost := range measured {
-		costs = append(costs, piPatternCost{name: cases[i].name, command: cases[i].command, milliseconds: cost.Milliseconds})
-	}
-
-	return costs
+	name    string
+	command string
 }
 
 // piCommandAtTheLimit returns unit repeated to the extension's 32 KB bound, cut there: the case's command is one the
@@ -2024,29 +1960,6 @@ func piMeasurePatternCost(t *testing.T, nodePath string, list piEnvDenyList, cas
 func piCommandAtTheLimit(unit string) string {
 	return strings.Repeat(unit, piMaxCommandLength/len(unit)+1)[:piMaxCommandLength]
 }
-
-// piPatternCostScript times every pattern of both lists over each command of the document node is given, in node's
-// own clock, and writes one entry per command: the extension compiles the patterns the same way (`new RegExp`), so
-// the total is what a reviewer's call pays for a command of that length.
-const piPatternCostScript = `
-const { readFileSync } = await import("node:fs");
-
-const doc = JSON.parse(readFileSync(process.argv[1], "utf8"));
-const lists = [doc.patterns.map((pattern) => new RegExp(pattern)), doc.reviewerPatterns.map((pattern) => new RegExp(pattern))];
-
-const measured = [];
-for (const command of doc.commands) {
-	const started = process.hrtime.bigint();
-	for (const patterns of lists) {
-		for (const pattern of patterns) {
-			pattern.test(command.command);
-		}
-	}
-	measured.push({ name: command.name, milliseconds: Number(process.hrtime.bigint() - started) / 1e6 });
-}
-
-process.stdout.write(JSON.stringify(measured));
-`
 
 // piEnvDenyCopy writes the extension and a list of the case's own into a temporary directory, in the layout the
 // extension reads: it loads the ../deny-env-printing.json beside the extensions/ directory the file lives in.
