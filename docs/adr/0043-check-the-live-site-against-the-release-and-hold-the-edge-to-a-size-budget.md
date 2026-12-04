@@ -394,7 +394,9 @@ serves under another type (HTML, JavaScript, a binary) is rendered as a page, lo
 handed to the download shelf: none of those is the text a visitor is asked to read before running it. Only the media type is
 judged, not the charset, which an origin may leave out. The other manifest files' checks are unchanged.
 
-*Amended 2026-12-04 (the maintainer's site review of PR #857):* the inventory page's "View it" now
-opens the committed script on GitHub at the build's ref in a new tab, not the bundle's copy, since a
-same-origin link to a script makes the browser save it. The media-type check stands: `text/plain` is
-what makes a direct visit to a script's URL show it as text, never run it.
+*Amended 2026-12-04 (the maintainer's site review of PR #857):* the review saw the inventory page's
+same-origin "View it" save the script rather than show it, and asked for "View it" to open the script
+on GitHub, where it is maintained (history, highlighting), at the build's ref in a new tab, not the
+bundle's copy; "Download the script" stays the same-origin link with `download`. The media-type check
+stands, for a reason of its own: `text/plain` is what makes a direct visit to a script's URL show it
+as text, never run it.
