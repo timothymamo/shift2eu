@@ -182,15 +182,15 @@ they lack:
 ### Site and release
 
 - `site/inventory.html`: each source's section gains, above its collect commands, "Download the script"
-  (a same-origin link with the `download` attribute) and "View it" (the bundle's same file, opened as
-  text, decision 15), and
+  (a same-origin link with the `download` attribute) and "View it" (the committed script on GitHub at
+  the build's ref, the release tag or `main` for a dev build, in a new tab: decision 15 as superseded), and
   the line that the script runs exactly the commands below. The commands stay below, unchanged, for a
   visitor who prefers to run them one by one.
 - The three scripts are files of the bundle under their own names (not content-addressed: the visitor
   saves them by name), listed in `manifest.json` with their SHA-256, so the verify page's steps and the
   live check (ADR 0043) cover them like every other file. `ci/sitebuild`'s list of files, its `doc.go`,
   and `ci/sitedeploy`'s headers table gain them: `text/plain; charset=utf-8` and the short cache of the
-  pages, so a browser shows "View it" as text and never runs it. No CSP change: a link and `download`
+  pages, so a direct visit to a script's URL shows it as text and the browser never runs it. No CSP change: a link and `download`
   need none, and `page.js` does not change.
 - The privacy page and the verify page say the bundle holds the three scripts, where they list the
   bundle's files.
@@ -402,7 +402,7 @@ Each milestone ships as one PR, in this order.
    - **Committed, with a currency test.** The generated scripts are committed under
      `docs/guide/inventory/`, beside the jq programs, and a test fails when one is not what the generator
      writes from the current guide and programs. Committing them lets a visitor read them on GitHub at the
-     release tag (the page's "View it" opens the bundle's copy, decision 15), ships them in the release archive with no
+     release tag (the page's "View it" opens that copy, decision 15 as superseded), ships them in the release archive with no
      `.goreleaser.yaml` change (`docs/**/*`), and puts them under `dev/shellcheck.sh`, which lints every
      tracked `.sh` file. `ci/sitebuild` copies the committed files into the bundle; it does not generate.
    - **How the guide's blocks become a script.** Each collect command becomes one function, `step_<n>`,
@@ -496,7 +496,13 @@ Each milestone ships as one PR, in this order.
 15. **"View it" opens the bundle's copy.** The bundle's copy is the one the visitor downloads and the
     manifest covers; GitHub's at the release tag shows history and highlighting. "View it" opens the
     bundle's file (served as text), and the page's existing line under each source keeps linking the
-    guide on GitHub. One file, one digest.
+    guide on GitHub. One file, one digest. Superseded during the work: the maintainer's site review of
+    PR #857 (2026-12-04) asked for "View it" to open the committed script on GitHub at the build's ref
+    (the release tag, `main` for a dev build) in a new tab, because a same-origin link to a script makes
+    the browser save it rather than show it. "Download the script" stays the same-origin link with
+    `download`, and the digest check is of the downloaded file, against the manifest. The scripts are
+    still served as `text/plain; charset=utf-8`, so a direct visit to a script's URL shows it as text
+    and the browser never runs it.
 16. **Cloud Shells.** AWS CloudShell, Google Cloud Shell and Azure Cloud Shell run bash with the CLI and
     `jq`. The page names them as the easy route, and the maintainer runs each script once in its
     provider's Cloud Shell before the release that ships milestone 3, as the only real-cloud check

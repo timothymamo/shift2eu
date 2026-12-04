@@ -245,11 +245,9 @@ func build(ctx context.Context, opts options) error {
 		return err
 	}
 
-	if data.Sources, err = sourcesData(root); err != nil {
+	if data.Sources, err = sourcesData(root, ref); err != nil {
 		return err
 	}
-
-	withScriptURLs(data.Sources, ref)
 
 	files := []bundleFile{styleFile, pageFile, wasmExecFile, moduleFile}
 

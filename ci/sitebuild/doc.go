@@ -48,7 +48,8 @@
 // "Collect from" and "Build the ... inventory" headings (guide.go: the guide
 // is their one source of truth, issue #373, split by ci/internal/inventoryguide,
 // the library the inventory scripts' generator shares, PRD #828; a guide it cannot read them from
-// fails the build, naming the heading), and whether the HSTS record site/records/hsts.json says waived (a
+// fails the build, naming the heading), each inventory source's script URL on
+// GitHub at the links' ref, which the page's "View it" opens, and whether the HSTS record site/records/hsts.json says waived (a
 // missing record is not waived).
 //
 // The build is reproducible: no clock, no map order and no path reaches a

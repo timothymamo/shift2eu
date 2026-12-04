@@ -110,5 +110,5 @@ func extract(t *testing.T, guide []string) (map[string]sourceData, error) {
 		t.Fatalf("write the fixture guide: %v", err)
 	}
 
-	return sourcesData(root)
+	return sourcesData(root, "main")
 }

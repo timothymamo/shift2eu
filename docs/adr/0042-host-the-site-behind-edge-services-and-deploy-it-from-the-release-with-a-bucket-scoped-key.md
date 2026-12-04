@@ -830,3 +830,9 @@ above is unchanged; where Recovery and R12 name the fixed keys (the pages, `LICE
   across issue #528). R12 prints the `delete-object` line for each; the maintainer removes them by hand
   (their own key, then an Edge Services cache purge) when they should not stay, and the fixing release
   that follows the rollback uploads them again.
+
+*Amended 2026-12-04 (PRD #828 milestone 3, the maintainer's site review of PR #857):* the inventory
+page's "View it" now opens the committed script on GitHub at the build's ref in a new tab, since a
+same-origin link to a script makes the browser save it; "Download the script" stays same-origin. The
+scripts stay `text/plain; charset=utf-8` in the table above, now so that a direct visit to a script's
+URL shows it as text and the browser never runs it.

@@ -80,8 +80,9 @@ func (r *run) object(name string) ([]byte, http.Header, error) {
 		header.Set("Content-Type", "text/html; charset=utf-8")
 		header.Set("Cache-Control", cacheShort)
 	case isLegalText(name), isInventoryScript(name):
-		// Plain text, so a browser shows an inventory script ("View it") and
-		// never runs it; the short cache, since the name holds no digest.
+		// Plain text, so a direct visit to an inventory script's URL shows it
+		// as text and the browser never runs it; the short cache, since the
+		// name holds no digest.
 		header.Set("Content-Type", "text/plain; charset=utf-8")
 		header.Set("Cache-Control", cacheShort)
 	case isAsset && strings.HasSuffix(name, ".css"):

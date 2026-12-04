@@ -26,7 +26,8 @@ const (
 
 // inventoryScripts are the inventory scripts a site serves at its root (PRD
 // #828 milestone 3): manifest files whose check also wants the media type
-// scriptMediaType, so a visitor's browser shows a script as text.
+// scriptMediaType, so a direct visit to a script's URL shows it as text and
+// the browser never runs it.
 var inventoryScripts = []string{
 	"shift2eu-inventory-aws.sh",
 	"shift2eu-inventory-gcp.sh",
