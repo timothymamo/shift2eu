@@ -845,9 +845,10 @@ cluster of two or three nodes is the variant *Managed MySQL Multi-node*.
   do not state it for the snapshot's plans either. Both pages have the same "1 Node", "2 Nodes" and
   "3 Nodes" tabs, each a table "Memory | Cores | Storage | PITR backup days | Price" with one price per
   row (a monthly price and its hourly rate) beside that row's storage and no separate storage price on
-  the page; the only other storage figure is the tab card's "Additional storage up to 200 GB" ("1 Node")
-  or "Additional storage up to 8 TB" ("2 Nodes" and "3 Nodes"). Their first and last rows, as Memory,
-  Cores, Storage and Price: "1 Node", 1 GB, 1 core, 10 GB, €8/mo to 4 GB, 2 cores, 50 GB, €60/mo;
+  the page; the only other storage figures are the cards' storage ranges ("25 – 100 GB",
+  "50 GB – 2TB", "100 GB – 2 TB") and their "Additional storage up to 200 GB" ("1 Node") or
+  "Additional storage up to 8 TB" ("2 Nodes" and "3 Nodes") bullets. Their first and last rows, as
+  Memory, Cores, Storage and Price: "1 Node", 1 GB, 1 core, 10 GB, €8/mo to 4 GB, 2 cores, 50 GB, €60/mo;
   "2 Nodes", 4 GB, 2 cores, 50 GB, €100/mo to 128 GB, 20 cores, 2 TB, €2800/mo; "3 Nodes", 4 GB,
   2 cores, 100 GB, €175/mo to 128 GB, 20 cores, 2 TB, €3980/mo. These are separate offerings, priced
   as a whole; the pricing page was not re-read on 2026-12-04, so the stored `rdb.*` prices are still
@@ -1244,9 +1245,10 @@ cluster of two or three nodes is the variant *Managed PostgreSQL Multi-node*.
   do not state it for the snapshot's plans either. Both pages have the same "1 Node", "2 Nodes" and
   "3 Nodes" tabs, each a table "Memory | Cores | Storage | PITR backup days | Price" with one price per
   row (a monthly price and its hourly rate) beside that row's storage and no separate storage price on
-  the page; the only other storage figure is the tab card's "Additional storage up to 200 GB" ("1 Node")
-  or "Additional storage up to 8 TB" ("2 Nodes" and "3 Nodes"). Their first and last rows, as Memory,
-  Cores, Storage and Price: "1 Node", 1 GB, 1 core, 10 GB, €8/mo to 4 GB, 2 cores, 50 GB, €60/mo;
+  the page; the only other storage figures are the cards' storage ranges ("25 – 100 GB",
+  "50 GB – 2TB", "100 GB – 2 TB") and their "Additional storage up to 200 GB" ("1 Node") or
+  "Additional storage up to 8 TB" ("2 Nodes" and "3 Nodes") bullets. Their first and last rows, as
+  Memory, Cores, Storage and Price: "1 Node", 1 GB, 1 core, 10 GB, €8/mo to 4 GB, 2 cores, 50 GB, €60/mo;
   "2 Nodes", 4 GB, 2 cores, 50 GB, €100/mo to 128 GB, 20 cores, 2 TB, €2800/mo; "3 Nodes", 4 GB,
   2 cores, 100 GB, €175/mo to 128 GB, 20 cores, 2 TB, €3980/mo. These are separate offerings, priced
   as a whole; the pricing page was not re-read on 2026-12-04, so the stored `rdb.*` prices are still
