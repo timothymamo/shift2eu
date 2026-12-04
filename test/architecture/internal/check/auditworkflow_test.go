@@ -5385,8 +5385,51 @@ const (
 // has no third global folder, $PREFIX/lib/node. A link is refused by its full path, never by a glob, and
 // the release's own bin/npm, bin/npx and bin/corepack links are never examined.
 const (
-	auditModelNode24Branch = "          if [ ! -f \"${runner}/externals/node24/bin/node\" ]; then\n" +
-		"            echo \"::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
+	auditModelNode24Branch = "          if [ ! -f \"${externals}/node24/bin/node\" ]; then\n" +
+		"            echo \"::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
+		"            exit 1\n" +
+		"          fi\n"
+	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks, R/externals
+	// to R/externals.<version>, a directory named directly by the link's text (issue #867).
+	auditModelExternalsRuleCond = "            if [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ] || [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ]; then\n"
+	// auditModelExternalsRuleBranch is the record step's refusal of the rule: it runs before any session, so
+	// it prints the link's text and its resolved target, each with its control characters and its %
+	// rendered as ? (issue #867's review).
+	auditModelExternalsRuleBranch = auditModelExternalsRuleCond +
+		"              echo \"::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10\"\n" +
+		"              exit 1\n" +
+		"            fi\n"
+	// auditModelVerifyExternalsRuleBranch is the verify step's refusal of the rule: it runs after a session
+	// that may own every path under /home/runner, so it names its check and the root node.paths records,
+	// never the link's text or its target (issue #847's audit finding M1, issue #867's review).
+	auditModelVerifyExternalsRuleBranch = auditModelExternalsRuleCond +
+		"              echo \"::error title=Audit model::the link check found the externals link ${recorded%%\"${nl}\"*}/externals, want a link to the directory ${recorded%%\"${nl}\"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10\"\n" +
+		"              exit 1\n" +
+		"            fi\n"
+	// auditModelExternalsHead and auditModelExternalsTail resolve the runner's externals directory around
+	// the rule's refusal before either step reads a node: the hosted image's R/externals is a link to
+	// R/externals.<version> (actions/runner src/Misc/layoutbin/update.sh.template at 59540b3e), and every
+	// later line reads ${externals}, the resolved real path (issue #867).
+	auditModelExternalsHead = "          externals=\"${runner}/externals\"\n" +
+		"          if [ -L \"${externals}\" ]; then\n" +
+		"            text=\"$(readlink \"${externals}\")\" || text=\"\"\n" +
+		"            target=\"$(readlink -f \"${externals}\")\" || target=\"\"\n" +
+		"            case \"${text}\" in\n" +
+		"              /*) direct=\"${text%/}\" ;;\n" +
+		"              *) direct=\"${runner}/${text%/}\" ;;\n" +
+		"            esac\n" +
+		"            release=\"${target#\"${runner}\"/externals.}\"\n"
+	auditModelExternalsTail = "            externals=\"${target}\"\n" +
+		"          fi\n"
+	// auditModelExternalsLines and auditModelVerifyExternalsLines are the record and the verify step's
+	// resolution, each with its own refusal (issue #867's review).
+	auditModelExternalsLines       = auditModelExternalsHead + auditModelExternalsRuleBranch + auditModelExternalsTail
+	auditModelVerifyExternalsLines = auditModelExternalsHead + auditModelVerifyExternalsRuleBranch + auditModelExternalsTail
+	// auditModelExternalsRecordedBranch is the verify step's requirement that the resolved externals
+	// directory be the one node.paths records, by the node24 line the record step always records, naming
+	// the recorded root alone (issue #867).
+	auditModelExternalsRecordedBranch = "          if [[ \"${nl}${recorded}${nl}\" != *\"${nl}${externals}/node24/bin/node${nl}\"* ]]; then\n" +
+		"            echo \"::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
 	auditModelNodeShownLine  = "            shown=\"${node//[[:cntrl:]]/?}\"\n"
@@ -5441,9 +5484,10 @@ const (
 	// auditModelRecordNodeChecks is every node check the record step runs, whole: node24's requirement and
 	// the loop over R/externals/node*/bin/node the others sit in, each accepted node joining the set the
 	// step digests and records.
-	auditModelRecordNodeChecks = auditModelNode24Branch +
+	auditModelRecordNodeChecks = auditModelExternalsLines +
+		auditModelNode24Branch +
 		"          nodes=()\n" +
-		"          for node in \"${runner}\"/externals/node*/bin/node; do\n" +
+		"          for node in \"${externals}\"/node*/bin/node; do\n" +
 		auditModelNodeShownLine +
 		auditModelNodeBody +
 		"            nodes+=(\"${node}\")\n" +
@@ -5468,7 +5512,7 @@ const (
 		"            echo \"::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%\"${nl}\"*}: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	auditModelNodesFound    = "          nodes=(\"${runner}\"/externals/node*/bin/node)\n"
+	auditModelNodesFound    = "          nodes=(\"${externals}\"/node*/bin/node)\n"
 	auditModelFoundLine     = "          found=\"$(printf '%s\\n' \"${runner}\" \"${nodes[@]}\")\"\n"
 	auditModelNodeSetBranch = "          if [ \"${found}\" != \"${recorded}\" ]; then\n" +
 		"            echo \"::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\\n' \"${recorded}\" | wc -l) - 1)): see runbook step 10\"\n" +
@@ -5660,6 +5704,8 @@ const auditModelVerifyBlock = "      - name: Verify the upload action's digests\
 	auditModelRunnerRootLine +
 	auditModelVerifyRootLinkLoop +
 	auditModelRootRecordedBranch +
+	auditModelVerifyExternalsLines +
+	auditModelExternalsRecordedBranch +
 	auditModelNode24Branch +
 	auditModelNodesFound +
 	auditModelFoundLine +
@@ -6166,6 +6212,93 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			want: []string{wants["node24 required"]},
 			what: "the verify step that compares the node set without requiring node24, so the run's action " +
 				"could run on a node no digest covers",
+		},
+		{
+			name: "a record step without the externals link rule",
+			doc:  recordStep(t, auditRemoving(t, auditModelRecordBlock, auditModelExternalsRuleBranch)),
+			want: []string{wants["externals rule"]},
+			what: "the record step that follows R/externals to any target, so a link the image or the job left " +
+				"there moves every node it digests out of the runner root (issue #867)",
+		},
+		{
+			name: "a verify step without the externals link rule",
+			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelVerifyExternalsRuleBranch)),
+			want: []string{wants["verify externals rule"]},
+			what: "the verify step that follows R/externals to any target the session chose (issue #867)",
+		},
+		{
+			name: "a record step whose externals refusal prints % as it stands",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelExternalsRuleBranch,
+				strings.ReplaceAll(auditModelExternalsRuleBranch, "[[:cntrl:]%]", "[[:cntrl:]]"))),
+			want: []string{wants["externals rule"]},
+			what: "the record step that prints a % in the link's text or target as it stands, so a %0A in a " +
+				"version directory's name becomes a line of its own once GitHub un-escapes it (issue #867's review)",
+		},
+		{
+			name: "a verify step whose externals refusal prints the session's text and target",
+			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelVerifyExternalsRuleBranch,
+				auditModelExternalsRuleBranch)),
+			want: []string{wants["verify externals rule"]},
+			what: "the verify step that prints the link's text and the target it resolves to, paths the session " +
+				"chose, whose %0A GitHub un-escapes into a line of its own (issue #847's audit finding M1, issue " +
+				"#867's review)",
+		},
+		{
+			name: "a verify step whose recorded-directory refusal prints the directory the session left",
+			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, auditModelExternalsRecordedBranch,
+				strings.Replace(auditModelExternalsRecordedBranch, "under the root ${recorded%%\"${nl}\"*}",
+					"at ${externals//[[:cntrl:]]/?}", 1))),
+			want: []string{wants["externals recorded"]},
+			what: "the verify step that names the externals directory it resolved after the session, a path the " +
+				"session chose (issue #847's audit finding M1, issue #867's review)",
+		},
+		{
+			name: "a record step whose externals rule follows a chain of links",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelExternalsRuleBranch,
+				strings.Replace(auditModelExternalsRuleBranch, ` || [ "${direct}" != "${target}" ]`, "", 1))),
+			want: []string{wants["externals rule"]},
+			what: "the record step whose externals rule reads readlink -f alone, so a link to a second link " +
+				"hides a target the rule never checked (issue #867)",
+		},
+		{
+			name: "a record step whose externals rule keeps the link text's trailing slash",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, "              *) direct=\"${runner}/${text%/}\" ;;\n",
+				"              *) direct=\"${runner}/${text}\" ;;\n")),
+			want: []string{wants["externals resolved"]},
+			what: "the record step that compares the link's text with its trailing / against readlink -f, which " +
+				"strips it, so a link the hosted image may write as externals.<version>/ is refused (issue #867's " +
+				"review round 2)",
+		},
+		{
+			name: "a verify step whose externals rule strips every trailing slash",
+			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, "              /*) direct=\"${text%/}\" ;;\n",
+				"              /*) direct=\"${text%%+(/)}\" ;;\n")),
+			want: []string{wants["verify externals resolved"]},
+			what: "the verify step whose externals rule takes more spellings of the target than one trailing / " +
+				"(issue #867's review round 2)",
+		},
+		{
+			name: "a record step whose externals rule allows a version of dots alone",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelExternalsRuleBranch,
+				strings.Replace(auditModelExternalsRuleBranch, ` || [ -z "${release//./}" ]`, "", 1))),
+			want: []string{wants["externals rule"]},
+			what: "the record step whose externals rule allows R/externals.. or R/externals..., a .. -shaped " +
+				"version (issue #867)",
+		},
+		{
+			name: "a record step that reads the nodes through the externals link",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, "            externals=\"${target}\"\n",
+				"            externals=\"${runner}/externals\"\n")),
+			want: []string{wants["externals resolved"]},
+			what: "the record step that checks the link and then still reads R/externals, so the paths it " +
+				"digests and records are not the real paths behind the link (issue #867)",
+		},
+		{
+			name: "a verify step without the requirement that externals be the recorded directory",
+			doc:  verifyStep(t, auditRemoving(t, auditModelVerifyBlock, auditModelExternalsRecordedBranch)),
+			want: []string{wants["externals recorded"]},
+			what: "the verify step that accepts a link the session retargeted at another version directory " +
+				"between the two steps (issue #867)",
 		},
 		{
 			name: "a record step without the link refusal on a node's path",
@@ -7052,7 +7185,8 @@ func auditAncestryBindingOf(t *testing.T, block string) string {
 
 	start := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) == `worker=""` })
 	end := slices.IndexFunc(lines, func(line string) bool {
-		return strings.Contains(line, `externals/node24/bin/node" ]`)
+		// The binding ends where the externals resolution starts, before the node24 requirement (issue #867).
+		return strings.TrimSpace(line) == `externals="${runner}/externals"`
 	})
 
 	if start < 0 || end <= start {

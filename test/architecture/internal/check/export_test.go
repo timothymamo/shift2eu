@@ -71,6 +71,14 @@ func RecordAndVerifyStepWants() map[string]string {
 		"node digests covered":  recordNodeCovered.want,
 		"root recorded":         verifyRootRecorded.want,
 		"node set":              verifyNodeSet.want,
+		// The runner's own externals link, the one link both steps allow (issue #867).
+		"externals resolved": externalsResolved.want,
+		"externals rule":     externalsRule.want,
+		"externals recorded": externalsRecorded.want,
+		// The verify step's own refusal, naming the recorded root alone
+		// (issue #847's audit finding M1, issue #867's review).
+		"verify externals resolved": verifyExternalsResolved.want,
+		"verify externals rule":     verifyExternalsRule.want,
 		// The verify step's root and digest checks and the record step's tree check, by the sentence the rule
 		// states (issue #847, round 4): a case that rewrites or removes one of their lines wants the rule's
 		// whole want text, never a token the pin's quote of the step's line already holds (review finding S2).

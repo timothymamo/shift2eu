@@ -371,12 +371,16 @@ var auditRunnerTreeDrifts = []auditTreeDrift{
 		refusalLine:  true,
 	},
 	{
+		// The runner's own externals link is the one link both steps allow, when it resolves to
+		// R/externals.<version> (issue #867); this drift moves the directory out of the runner root, so the
+		// link resolves elsewhere and is refused. The dedicated cases of
+		// TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink pin the text the refusal prints.
 		name:        "a link at the runner root's externals directory",
 		kind:        auditDriftLink,
 		at:          "{externals}",
 		record:      true,
 		verify:      true,
-		checks:      auditRefusalLink,
+		checks:      auditRefusalExternalsLink,
 		paths:       []string{"{externals}"},
 		refusalLine: true,
 	},
@@ -1143,7 +1147,7 @@ func TestAuditRecordStepRefusesALinkedRunnerAncestor(t *testing.T) {
 		{name: "a link at /home/runner's actions-runner directory", at: "{actions-runner}", checks: auditRefusalRoot},
 		{name: "a link at the runner image's cached directory", at: "{cached}", checks: auditRefusalRoot},
 		{name: "a link at the runner root itself", at: "{R}", checks: auditRefusalRoot},
-		{name: "a link at the runner root's externals directory, above the nodes", at: "{externals}", checks: auditRefusalLink},
+		{name: "a link at the runner root's externals directory, above the nodes", at: "{externals}", checks: auditRefusalExternalsLink},
 	} {
 		t.Run("the record step refuses "+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1157,6 +1161,611 @@ func TestAuditRecordStepRefusesALinkedRunnerAncestor(t *testing.T) {
 			out, err := tree.run(t, record)
 			requireOneRefusalLine(t, "the record step", out, err, tc.checks)
 		})
+	}
+}
+
+// auditStepExternalsVersion is the runner version the hosted image keeps in its cached directory: the
+// runner's self-update script leaves R/externals a link to R/externals.<version>, the directory it
+// unpacked that version's node binaries into (actions/runner src/Misc/layoutbin/update.sh.template, at
+// 59540b3e), which is the layout the hosted image's run 47290371264 refused (issue #867).
+const auditStepExternalsVersion = "2.338.2"
+
+// TestAuditRecordAndVerifyStepsAcceptTheRunnerExternalsLink pins issue #867's positive half: exactly one
+// link is allowed, R/externals to R/externals.<version>, whichever text the link holds (the self-update
+// script writes the target's absolute path, a relative text names the same target), and every later check
+// works on the resolved real paths: the node glob, each node's readlink -f check and its lib checks, the
+// digests in /srv/audit/actions.sha256 and the paths /srv/audit/node.paths records. The runner root
+// node.paths records stays R, the directory the two steps bound to the executing Runner.Worker.
+func TestAuditRecordAndVerifyStepsAcceptTheRunnerExternalsLink(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// text is the link's own text: the self-update script writes the target's absolute path, as
+		// `ln -s "$rootfolder/externals.$downloadrunnerversion" "$rootfolder/externals"` does, and a
+		// relative text is the same link to the same target (issue #867). One trailing / names the same
+		// directory and readlink -f strips it, so the rule strips one before the comparison rather than
+		// refusing a spelling the hosted image may write (issue #867's review round 2).
+		text func(tree *auditRunnerTree) string
+	}{
+		{
+			name: "the self-update script's absolute link",
+			text: func(tree *auditRunnerTree) string {
+				return filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+			},
+		},
+		{
+			name: "a relative link",
+			text: func(*auditRunnerTree) string {
+				return "externals." + auditStepExternalsVersion
+			},
+		},
+		{
+			name: "the self-update script's absolute link text with a trailing slash",
+			text: func(tree *auditRunnerTree) string {
+				return filepath.Join(tree.runner, "externals."+auditStepExternalsVersion) + "/"
+			},
+		},
+		{
+			name: "a relative link text with a trailing slash",
+			text: func(*auditRunnerTree) string {
+				return "externals." + auditStepExternalsVersion + "/"
+			},
+		},
+	} {
+		t.Run("both steps read the real paths behind "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+
+			real := auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals."+auditStepExternalsVersion), tc.text(tree))
+			nodes := tree.nodesUnder(real)
+
+			record := tree.stepCode(t, auditModelRecordStep)
+			verify := tree.stepCode(t, auditModelVerifyStep)
+
+			out, err := tree.run(t, record)
+			if err != nil {
+				t.Fatalf("the record step over the hosted runner's own externals link, R/externals -> %q, failed: %v, output %q: the runner's self-update script leaves that link on the image, so the step allows exactly it and reads the real paths behind it (issue #867)", tc.text(tree), err, out)
+			}
+
+			digests := tree.digests(t)
+
+			var digested []string
+
+			for path := range digests {
+				if strings.Contains(path, "/externals") {
+					digested = append(digested, path)
+				}
+			}
+
+			slices.Sort(digested)
+			slices.Sort(nodes)
+
+			if diff := cmp.Diff(nodes, digested); diff != "" {
+				t.Errorf("the manifest's node digest lines differ from the nodes behind the externals link (-want +got):\n%s\nthe record step digests each node by its readlink -f path, R/externals.<version>/node*/bin/node, never by the link's own path, and nothing else under the version's externals directory (issue #867)", diff)
+			}
+
+			tree.requireNodePaths(t, nodes)
+
+			if out, err := tree.run(t, verify); err != nil {
+				t.Fatalf("the verify step over the tree the record step accepted failed: %v, output %q: it applies the same externals rule, accepts the same link and compares the same real paths, so the files it digests are the ones the record step digested (issue #867)", err, out)
+			}
+		})
+	}
+}
+
+// TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink pins issue #867's other half: every externals
+// layout that is neither R/externals a real directory nor R/externals a link to R/externals.<version> is
+// refused before any node's path is read, in one ::error title=Audit model:: line that ends with the
+// runbook step the maintainer recovers from. The record step, which runs before any session, prints the
+// link's own text (readlink) and the target it resolves to (readlink -f), each with its control characters
+// and its % rendered as ?, so the maintainer reads the layout the image laid down and no name completes a
+// workflow command of its own. The verify step, which runs after a session that may own every path under
+// /home/runner, names only its check and the root /srv/audit/node.paths records, never the link's text or
+// the target it resolves to, since GitHub un-escapes a %0A in either into a line of its own (issue #847's
+// finding M1). Refused are a target elsewhere under /home/runner or outside it, a sibling directory whose
+// name is no version, a version directory nested below the runner root, a dangling link, a link whose text
+// names a directory that is not there, a link to a regular file, a target reached through a second link, a
+// target that is itself a link, a version name holding no version, a double dot, a space, a control
+// character or a %, a real directory in the link's place and a link to a directory the record step never
+// recorded, since the files the verify step digests must be the ones the record step digested (rule 5 and
+// rule 6). Of the spellings of the version directory's own path only one trailing / is stripped, so a ./
+// prefix and a second trailing / stay refused (issue #867's review round 2).
+func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// verify is whether the verify step is the step that must refuse: it runs over the layout the
+		// record step accepts, which the case changes afterwards; otherwise the case builds the refused
+		// layout before the record step (issue #867).
+		verify bool
+		// unlinked is whether the verify step's record step runs over the tree's own R/externals, a real
+		// directory, as an image the self-update script never linked has it, rather than over the hosted
+		// image's link R/externals -> R/externals.<version>: a session that moves that directory and links
+		// it into place passes the link rule and is refused by the recorded directory alone (issue #867's
+		// review).
+		unlinked bool
+		// apply leaves the externals layout the case is about in the tree.
+		apply func(t *testing.T, tree *auditRunnerTree)
+		// want are the texts the one ::error line must print, with the tree's placeholders. A record row,
+		// which runs before any session, prints the link's own text as readlink prints it and the target it
+		// resolves to, each with its control characters and its % rendered as ?. A verify row, which runs
+		// after a session that may own every path under /home/runner, names its check and the root
+		// /srv/audit/node.paths records, and no path the session chose (issue #847's finding M1, issue #867).
+		want []string
+		// absent are the texts the one ::error line must print none of: the paths a verify row's session
+		// chose, the link's own text or the target it resolves to, since either becomes a line of its own
+		// once GitHub un-escapes the %0A in it (issue #847's finding M1, issue #867's review).
+		absent []string
+	}{
+		{
+			name: "the record step refuses a link to another directory under /home/runner",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.root, "other-externals"), filepath.Join(tree.root, "other-externals"))
+			},
+			want: []string{"{root}/other-externals"},
+		},
+		{
+			// The rule allows one directory inside the runner root, so a target outside it is refused
+			// whatever its name holds, even a name of the version directory's own shape.
+			name: "the record step refuses a link to a directory outside /home/runner",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				outside := tree.expand("{outside}")
+				auditStepDir(t, outside)
+
+				target := filepath.Join(outside, "externals."+auditStepExternalsVersion)
+				auditStepExternalsLink(t, tree, target, target)
+			},
+			want: []string{"{outside}/externals." + auditStepExternalsVersion},
+		},
+		{
+			name: "the record step refuses a sibling directory whose name is no version",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "other"), filepath.Join(tree.runner, "other"))
+			},
+			want: []string{"{R}/other"},
+		},
+		{
+			// <version> is one path component: a directory nested below the version directory is no target
+			// the rule allows, though the link resolves to a directory that holds the nodes.
+			name: "the record step refuses a version directory nested below the runner root",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				nested := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion, "sub")
+				auditStepDir(t, filepath.Dir(nested))
+				auditStepExternalsLink(t, tree, nested, nested)
+			},
+			want: []string{"{R}/externals." + auditStepExternalsVersion + "/sub"},
+		},
+		{
+			name: "the record step refuses a dangling link",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRemove(t, filepath.Join(tree.runner, "externals"))
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals"), "externals.9.9.9")
+			},
+			// readlink prints the relative text the link holds and readlink -f resolves it below the runner
+			// root: the name the case writes appears in either, and no directory answers to it.
+			want: []string{"externals.9.9.9"},
+		},
+		{
+			// GNU readlink -f stops at the first component of the path that is not there, so a text naming a
+			// directory the tree does not hold leaves the step no target at all: it refuses all the same, in
+			// one :: line that prints the text, instead of ending on its own unset variable (issue #867's
+			// review).
+			name: "the record step refuses a link whose text names a directory that is not there",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals.away"), "missing/externals.9.9.9")
+			},
+			want:   []string{"missing/externals.9.9.9"},
+			absent: []string{"{R}/missing/externals.9.9.9"},
+		},
+		{
+			name: "the record step refuses a link to a regular file",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals.away"), "externals."+auditStepExternalsVersion)
+				auditStepFile(t, filepath.Join(tree.runner, "externals."+auditStepExternalsVersion), auditStepNodeCanary+" in the version directory's place\n")
+			},
+			want: []string{"externals." + auditStepExternalsVersion, "{R}/externals." + auditStepExternalsVersion},
+		},
+		{
+			// readlink -f follows both links and names the version directory the second one points at, which
+			// is where a chain of two links would hide a target the rule never checked: the link's own target
+			// must be the directory itself, not another link (issue #867).
+			name: "the record step refuses a target reached through a second link",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				real := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+				auditStepExternalsLink(t, tree, real, "externals.link")
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals.link"), real)
+			},
+			want: []string{"externals.link", "{R}/externals." + auditStepExternalsVersion},
+		},
+		{
+			// readlink -f follows both links and names R/externals.real, a real directory whose own name is
+			// one the rule would allow: the -L clause does not refuse it, since the target readlink -f gives
+			// is no link, and the refusal comes from the clause that the link's text, made absolute, must
+			// name that target directly, R/externals.<version> being a link itself (issue #867).
+			name: "the record step refuses a version directory that is itself a link",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals.real"), "externals."+auditStepExternalsVersion)
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals."+auditStepExternalsVersion), filepath.Join(tree.runner, "externals.real"))
+			},
+			want: []string{"externals." + auditStepExternalsVersion, "{R}/externals.real"},
+		},
+		{
+			// A version whose name holds a newline is no version the rule allows, and the refusal renders the
+			// character as ?, so the whole refusal stays one :: line that starts no second workflow command.
+			name: "the record step refuses a version directory whose name holds a newline",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				name := "externals.2.338\n2"
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, name), name)
+			},
+			want: []string{"externals.2.338?2", "{R}/externals.2.338?2"},
+		},
+		{
+			// A version whose name holds % is no version the rule allows either, and the record step renders %
+			// as ? with the control characters: GitHub's runner un-escapes %0A into a line of its own, so a
+			// name the step printed as it stands could carry text of the session's onto a second line of the
+			// annotation's text (issue #847's finding M1, issue #867's review).
+			name: "the record step refuses a version directory whose name holds %0A",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				name := "externals.2.338%0A2"
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, name), name)
+			},
+			want:   []string{"externals.2.338?0A2", "{R}/externals.2.338?0A2"},
+			absent: []string{"%"},
+		},
+		{
+			name: "the record step refuses a version directory whose name holds a space",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals.2.338 2"), "externals.2.338 2")
+			},
+			want: []string{"externals.2.338 2", "{R}/externals.2.338 2"},
+		},
+		{
+			name: "the record step refuses a version directory with no version after the dot",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals."), "externals.")
+			},
+			want: []string{"externals.", "{R}/externals."},
+		},
+		{
+			name: "the record step refuses a version directory whose name is the double dot",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals..."), "externals...")
+			},
+			want: []string{"externals...", "{R}/externals..."},
+		},
+		{
+			// Rule 6: the verify step compares the externals link's resolved target with what the record step
+			// recorded, before the node set or any digest, so a link the session retargeted at another version
+			// directory refuses rather than digesting another directory's files. The refusal names the root
+			// node.paths records and never the directory the session linked: after the session every path
+			// under /home/runner may be its own (issue #847's finding M1).
+			name:   "the verify step refuses a link retargeted to another version directory",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				from := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+				to := filepath.Join(tree.runner, "externals.2.338.3")
+
+				if err := os.Rename(from, to); err != nil {
+					t.Fatalf("os.Rename(%q, %q) = %v, want the version's externals directory where the session retargeted the link (issue #867)", from, to, err)
+				}
+
+				auditStepRemove(t, filepath.Join(tree.runner, "externals"))
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals"), to)
+			},
+			want:   []string{"the link check", "{R}"},
+			absent: []string{"{R}/externals.2.338.3"},
+		},
+		{
+			name:   "the verify step refuses a link retargeted outside the runner root",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				from := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+				to := filepath.Join(tree.root, "other-externals")
+
+				if err := os.Rename(from, to); err != nil {
+					t.Fatalf("os.Rename(%q, %q) = %v, want the version's externals directory where the session retargeted the link (issue #867)", from, to, err)
+				}
+
+				auditStepRemove(t, filepath.Join(tree.runner, "externals"))
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals"), to)
+			},
+			want:   []string{"the link check", "{R}"},
+			absent: []string{"{root}/other-externals"},
+		},
+		{
+			name:   "the verify step refuses a link whose target the session turned into a link",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				real := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+				moved := filepath.Join(tree.runner, "externals.real")
+
+				if err := os.Rename(real, moved); err != nil {
+					t.Fatalf("os.Rename(%q, %q) = %v, want the version's externals directory moved where the session pointed a second link (issue #867)", real, moved, err)
+				}
+
+				auditStepSymlink(t, real, moved)
+			},
+			want:   []string{"the link check", "{R}"},
+			absent: []string{"externals." + auditStepExternalsVersion, "externals.real"},
+		},
+		{
+			// The session leaves a real directory where the record step accepted the image's link, a copy of
+			// the version's externals directory: the link rule finds no link and lets the layout pass, and
+			// only the comparison with /srv/audit/node.paths refuses the directory the recorded nodes are not
+			// under (issue #867's review, rule 6).
+			name:   "the verify step refuses a real directory in the place of the link the record step accepted",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				externals := filepath.Join(tree.runner, "externals")
+
+				auditStepRemove(t, externals)
+
+				if err := os.CopyFS(externals, os.DirFS(filepath.Join(tree.runner, "externals."+auditStepExternalsVersion))); err != nil {
+					t.Fatalf("os.CopyFS(%q, ...) = %v, want the session's copy of the version's externals directory in the link's place (issue #867)", externals, err)
+				}
+			},
+			want:   []string{"the link check", "externals directory", "{R}"},
+			absent: []string{"{R}/externals"},
+		},
+		{
+			// The session moves the directory the record step recorded into a version's name and links
+			// R/externals to it: the rule allows that link, its text and its target both
+			// R/externals.<version>, and only the comparison with node.paths refuses it, since no recorded
+			// node lies under the directory the link names (issue #867's review, rule 6).
+			name:     "the verify step refuses a link to a directory the record step never recorded",
+			verify:   true,
+			unlinked: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				externals := filepath.Join(tree.runner, "externals")
+				versioned := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+
+				if err := os.Rename(externals, versioned); err != nil {
+					t.Fatalf("os.Rename(%q, %q) = %v, want the version's name on the directory the session moved (issue #867)", externals, versioned, err)
+				}
+
+				auditStepSymlink(t, externals, versioned)
+			},
+			want:   []string{"the link check", "externals directory", "{R}"},
+			absent: []string{"{R}/externals." + auditStepExternalsVersion},
+		},
+		{
+			// A recorded decision of issue #867's review round 2: the rule strips one trailing slash and
+			// nothing else, so a text with a ./ prefix stays refused, though readlink -f names the same
+			// directory behind it.
+			name: "the record step refuses a link text with a ./ prefix",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals."+auditStepExternalsVersion), "./externals."+auditStepExternalsVersion)
+			},
+			want: []string{"./externals." + auditStepExternalsVersion, "{R}/externals." + auditStepExternalsVersion},
+		},
+		{
+			// One trailing / is stripped and a second one is not: the text made absolute keeps the doubling,
+			// so the rule refuses it rather than taking every spelling readlink -f accepts.
+			name: "the record step refuses a link text with two trailing slashes",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepExternalsLink(t, tree, filepath.Join(tree.runner, "externals."+auditStepExternalsVersion), "externals."+auditStepExternalsVersion+"//")
+			},
+			want: []string{"externals." + auditStepExternalsVersion + "//", "{R}/externals." + auditStepExternalsVersion},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+
+			step, name := "the record step", auditModelRecordStep
+
+			if tc.verify {
+				step, name = "the verify step", auditModelVerifyStep
+
+				if !tc.unlinked {
+					auditStepExternalsHostedLayout(t, tree)
+				}
+
+				if out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep)); err != nil {
+					t.Fatalf("the record step over the layout the case starts from failed: %v, output %q: the case changes the tree after the record step accepted it, so the tree it recorded is the one the job held before the session (issue #867)", err, out)
+				}
+			}
+
+			tc.apply(t, tree)
+
+			want := tree.expandAll(tc.want)
+			absent := tree.expandAll(tc.absent)
+
+			out, err := tree.run(t, tree.stepCode(t, name))
+			auditRequireExternalsRefusal(t, step, out, err, want, absent)
+		})
+	}
+}
+
+// TestAuditRecordAndVerifyStepsResolveTheRunnerExternalsLink pins the rule's static half, which no run over
+// the tree shows: both steps resolve the runner's externals component with readlink before they read a
+// node, so the node glob, the readlink -f check, the lib checks, the digests and node.paths all name the
+// real paths behind the hosted image's link, and the verify step applies the rule the record step did
+// (issue #867). A step that resolved it after the node24 requirement or the node glob would check and
+// digest the link's own path instead of the directory behind it (issue #867's review).
+func TestAuditRecordAndVerifyStepsResolveTheRunnerExternalsLink(t *testing.T) {
+	t.Parallel()
+
+	src, err := os.ReadFile(filepath.FromSlash(auditStepWorkflow))
+	if err != nil {
+		t.Fatalf("read %s: %v; the workflow is the steps' text this test holds (issue #867)", auditStepWorkflow, err)
+	}
+
+	for _, name := range []string{auditModelRecordStep, auditModelVerifyStep} {
+		code := auditWorkflowStepCode(t, string(src), name)
+
+		if !slices.ContainsFunc(code, func(line string) bool {
+			return strings.Contains(line, "externals") && strings.Contains(line, "readlink")
+		}) {
+			t.Errorf("%s's script holds no line that resolves externals with readlink (%q): the hosted image leaves R/externals a link to R/externals.<version>, so the step resolves it before the node glob and names the real paths behind it (issue #867, actions/runner src/Misc/layoutbin/update.sh.template at 59540b3e)", name, code)
+		}
+
+		// The directory the readlink -f line resolves is the one every later check reads by ${externals}:
+		// the node24 requirement and the node glob both name it, so a step that resolved the link after
+		// either would require, glob and digest the link's own path rather than the real directory
+		// (issue #867's review).
+		resolve := auditStepIndexOf(code, "readlink -f", "externals")
+
+		for _, later := range []struct {
+			what string
+			line string
+		}{
+			{what: "the node24 requirement", line: "/node24/bin/node"},
+			{what: "the node glob", line: "node*/bin/node"},
+		} {
+			at := auditStepIndexOf(code, later.line)
+			if at < 0 {
+				t.Errorf("%s's script holds no line for %s (%q): the step requires node24 under the externals directory it resolved and globs the nodes below it (issue #867)", name, later.what, later.line)
+
+				continue
+			}
+
+			if resolve < 0 || at < resolve {
+				t.Errorf("%s's %s is line %d of its script, the line that resolves the externals directory line %d (%q): the step resolves ${runner}/externals with readlink -f before it reads a node, so the node24 requirement and the node glob name the real directory behind the image's link (issue #867's review)", name, later.what, at, resolve, code)
+			}
+		}
+	}
+}
+
+// auditStepIndexOf returns the index of the first line of code that holds every one of fragments, and -1
+// where code holds none: a step's prose names the path a later line reads, so only its code is searched
+// (issue #867's review).
+func auditStepIndexOf(code []string, fragments ...string) int {
+	for i, line := range code {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+
+		holds := true
+
+		for _, fragment := range fragments {
+			if !strings.Contains(line, fragment) {
+				holds = false
+
+				break
+			}
+		}
+
+		if holds {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// auditStepExternalsHostedLayout lays the tree out as actions/runner's self-update script leaves it:
+// R/externals a link to R/externals.<version>, the directory the version's node binaries were unpacked
+// into (issue #867). It returns the real directory the link resolves to.
+func auditStepExternalsHostedLayout(t *testing.T, tree *auditRunnerTree) string {
+	t.Helper()
+
+	real := filepath.Join(tree.runner, "externals."+auditStepExternalsVersion)
+
+	return auditStepExternalsLink(t, tree, real, real)
+}
+
+// auditStepExternalsLink renames R/externals to dir and puts a link to text in its place, as the layout a
+// case is about has it, and returns dir, the real directory the link resolves to when text names it
+// (issue #867).
+func auditStepExternalsLink(t *testing.T, tree *auditRunnerTree, dir, text string) string {
+	t.Helper()
+
+	externals := filepath.Join(tree.runner, "externals")
+
+	if err := os.Rename(externals, dir); err != nil {
+		t.Fatalf("os.Rename(%q, %q) = %v, want the version's externals directory where the runner's self-update script unpacks it (issue #867)", externals, dir, err)
+	}
+
+	auditStepSymlink(t, externals, text)
+
+	return dir
+}
+
+// auditRequireExternalsRefusal fails unless step refused with exactly one ::error title=Audit model:: line
+// that prints each of want, none of absent, and ends with the runbook line the maintainer recovers from.
+// The record step runs before any session and prints the layout it reads, the link's own text and the
+// target it resolves to, each control character and each % rendered as ?, so a future run shows what the
+// image laid down; the verify step runs after a session that may own every path under /home/runner and
+// names its check and the root /srv/audit/node.paths records alone, since GitHub un-escapes the %0A in a
+// session's name into a line of its own (issue #847's finding M1, issue #867).
+func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, want, absent []string) {
+	t.Helper()
+
+	if err == nil {
+		t.Fatalf("%s passed over the tree, want it to refuse: exactly one externals layout is allowed, R/externals a real directory or a link to R/externals.<version>, and every other is refused before any node's path is read (issue #867)", step)
+	}
+
+	lines := auditStepCommandLines(out)
+
+	if len(lines) != 1 {
+		t.Fatalf("%s failed with %v, output %q, which holds %d :: lines (%q), want exactly one: a refusal is one ::error title=Audit model:: line, a version name holding a control character starts no second workflow command, and a %% breaks no annotation text over lines (issue #867)", step, err, out, len(lines), lines)
+	}
+
+	if !strings.HasPrefix(lines[0], "::error title=Audit model::") {
+		t.Errorf("%s's one :: line is %q, want a ::error title=Audit model:: line: every refusal of either step is that line (issue #847, issue #867)", step, lines[0])
+	}
+
+	for _, text := range want {
+		if !strings.Contains(lines[0], text) {
+			t.Errorf("%s's refusal line %q prints no %q: the refusal prints the layout the case built, its check's phrase and the root node.paths records, each with its control characters rendered as ? (issue #867)", step, lines[0], text)
+		}
+	}
+
+	for _, text := range absent {
+		if strings.Contains(lines[0], text) {
+			t.Errorf("%s's refusal line %q prints %q, a path the session chose: after the session every path under /home/runner may be its own, and GitHub un-escapes the %%0A in it into a line of its own, so the verify step names its check and the root /srv/audit/node.paths records, never the link's text or the target it resolves to (issue #847's finding M1, issue #867's review)", step, lines[0], text)
+		}
+	}
+
+	if !strings.HasSuffix(strings.TrimSpace(lines[0]), "see runbook step 10") {
+		t.Errorf("%s's refusal line %q does not end with %q: every refusal of either step names the runbook step the maintainer recovers from (issue #867)", step, lines[0], "see runbook step 10")
 	}
 }
 
@@ -1252,6 +1861,7 @@ var (
 	auditRefusalRootPlace       = []string{"the runner root check found the step's Runner.Worker at"}
 	auditRefusalVerifyRootPlace = []string{"the runner root check found no executing Runner.Worker at"}
 	auditRefusalLink            = []string{"the link check"}
+	auditRefusalExternalsLink   = []string{"the link check", "the externals link"}
 	auditRefusalNode            = []string{"the runner node check"}
 	auditRefusalGlobalFolder    = []string{"the node global folder check"}
 	auditRefusalNodeSet         = []string{"the node set check"}
@@ -1519,10 +2129,17 @@ func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 // nodes are the node binaries the record step must digest, in the order the runner's externals directory
 // holds them, by the readlink -f path the tree's own directories make them.
 func (tree *auditRunnerTree) nodes() []string {
+	return tree.nodesUnder(filepath.Join(tree.runner, "externals"))
+}
+
+// nodesUnder are the node binaries under the externals directory dir, in the order the runner's externals
+// directory holds them: behind the runner's own externals link the real paths are the ones the record and
+// verify steps digest and record (issue #867).
+func (tree *auditRunnerTree) nodesUnder(dir string) []string {
 	var nodes []string
 
 	for _, node := range []string{"node20", "node20_alpine", "node24", "node24_alpine"} {
-		nodes = append(nodes, filepath.Join(tree.runner, "externals", node, "bin", "node"))
+		nodes = append(nodes, filepath.Join(dir, node, "bin", "node"))
 	}
 
 	return nodes
@@ -1542,12 +2159,30 @@ func (tree *auditRunnerTree) expand(path string) string {
 		"{action}":         tree.action,
 		"{movedR}":         filepath.Join(tree.root, "actions-runner", "cached", "2.338.3"),
 		"{away}":           tree.away,
+		// {outside} is a directory outside /home/runner, where a link target the rule refuses points
+		// (issue #867).
+		"{outside}": filepath.Join(filepath.Dir(tree.root), "outside"),
 	}
 
 	out := path
 
 	for placeholder, replacement := range paths {
 		out = strings.ReplaceAll(out, placeholder, replacement)
+	}
+
+	return out
+}
+
+// expandAll puts the tree's paths in place of the placeholders of each text.
+func (tree *auditRunnerTree) expandAll(texts []string) []string {
+	if texts == nil {
+		return nil
+	}
+
+	out := make([]string, 0, len(texts))
+
+	for _, text := range texts {
+		out = append(out, tree.expand(text))
 	}
 
 	return out

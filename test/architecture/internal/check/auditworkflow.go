@@ -754,11 +754,27 @@ var (
 	// to a node, nor its lib or lib/node, is a link; each node is a regular
 	// file and its own real path; and no node has a third global folder
 	// (issue #847). A FIFO in a node's place never reaches sha256sum.
-	node24Required  = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(node24Cond), node24Cond, node24Msg)
-	nodeLinkRefused = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, componentLinkMsg)
-	nodeRegular     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeRegularCond), nodeRegularCond, nodeRegularMsg)
-	nodeRealPath    = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeRealPathCond), nodeRealPathCond, nodeRealPathMsg)
-	nodeLibLink     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, libLinkMsg)
+	// The runner's own externals link is the one link either step allows
+	// (issue #867): R/externals to R/externals.<version>, resolved before any
+	// node is read, so every later check reads the real paths behind it, and
+	// the verify step requires the resolved directory to be the one node.paths
+	// records. The rule's lines are held whole, so a step that drops a clause
+	// or the resolution itself is refused by name. The record step's refusal
+	// prints the link's text and target; the verify step's names the recorded
+	// root alone, since after the session the link is the session's (issue
+	// #847's audit finding M1, issue #867's review).
+	externalsResolved = command(`(?m)^`+wholeLines(externalsLines(externalsMsg)...)+`$`,
+		`the runner's externals directory resolved before any node is read: `+externalsStart+`, and when it is a link its readlink text and readlink -f target, the refusal `+externalsCond+` naming both, and `+externalsResolve+`, each on a line of its own: the hosted image's R/externals is a link to R/externals.<version>, the one link either step allows (issue #867)`)
+	verifyExternalsResolved = command(`(?m)^`+wholeLines(externalsLines(verifyExternalsMsg)...)+`$`,
+		`the runner's externals directory resolved before any node is read: `+externalsStart+`, and when it is a link its readlink text and readlink -f target, the refusal `+externalsCond+` naming the root /srv/audit/node.paths records and no path the session chose, and `+externalsResolve+`, each on a line of its own (issue #847's audit finding M1, issue #867)`)
+	externalsRule       = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(externalsCond), externalsCond, externalsMsg)
+	verifyExternalsRule = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(externalsCond), externalsCond, verifyExternalsMsg)
+	externalsRecorded   = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(externalsRecordedCond), externalsRecordedCond, externalsRecordedMsg)
+	node24Required      = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(node24Cond), node24Cond, node24Msg)
+	nodeLinkRefused     = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, componentLinkMsg)
+	nodeRegular         = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeRegularCond), nodeRegularCond, nodeRegularMsg)
+	nodeRealPath        = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(nodeRealPathCond), nodeRealPathCond, nodeRealPathMsg)
+	nodeLibLink         = failureBranch(`(?m)^[ \t]*`+regexp.QuoteMeta(componentLinkCond), componentLinkCond, libLinkMsg)
 	// A digest covers a file's bytes alone: a file the session added, a
 	// directory or link it put in place of one (a link it adds is an `l`
 	// entry the recorded list does not hold), is a change only the tree's
@@ -858,8 +874,10 @@ var (
 		`set + (or shopt -u), a shell option turned off after set -euo pipefail: the verify step's one pipe and the record step's ERR trap depend on pipefail and set -e (issue #836)`)
 	// This deny list names a rule a line breaks; the exact pin of both steps'
 	// scripts (pinnedScript, recordScript and verifyScript) is the only guard
-	// against a later line that rebinds worker, runner, nodes, shown, found
-	// or recorded after its check, which no rule here reads.
+	// against a later line that rebinds worker, runner, externals, nodes,
+	// shown, found or recorded after its check, which no rule here reads;
+	// text, target, direct and release are read only inside the externals
+	// rule's block (issue #867).
 	recordStepRefuses = []auditCommand{shellOptionOff, rootFindRefused}
 	verifyNoModules   = recordNoModules
 	// The digest check is bounded: a FIFO swapped in after the tree compare
@@ -951,29 +969,61 @@ const (
 	verifyWorkerPlaceMsg = `::error title=Audit model::the runner root check found no executing Runner.Worker at /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, want the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
 	verifyWorkerLinkMsg  = `::error title=Audit model::the runner root check found a link on the path of the step's Runner.Worker, want none, and the root /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10`
 	runnerRoot           = `runner="${worker%/bin/Runner.Worker}"`
-	node24Cond           = `if [ ! -f "${runner}/externals/node24/bin/node" ]`
-	node24Msg            = "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
-	nodeShown            = `shown="${node//[[:cntrl:]]/?}"`
-	componentLinkCond    = `if [ -L "${part}" ]`
-	componentLinkMsg     = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
-	libLinkMsg           = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
-	nodeRegularCond      = `if [ ! -f "${node}" ]`
-	nodeRegularMsg       = "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
-	nodeRealPathCond     = `if [ "$(readlink -f "${node}")" != "${node}" ]`
-	nodeRealPathMsg      = "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
-	globalFolderCond     = `if [ -e "${node%/bin/node}/lib/node" ]`
-	globalFolderMsg      = "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
-	actionCoveredCond    = `if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	actionCoveredMsg     = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10`
-	nodeCoveredCond      = `if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	nodeCoveredMsg       = "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
-	recordedRead         = `recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`
-	rootRecordedCond     = `if [ "${runner}" != "${recorded%%"${nl}"*}" ]`
-	rootRecordedMsg      = `::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10`
-	nodesFound           = `nodes=("${runner}"/externals/node*/bin/node)`
-	nodeSetFound         = `found="$(printf '%s\n' "${runner}" "${nodes[@]}")"`
-	nodeSetCond          = `if [ "${found}" != "${recorded}" ]`
-	nodeSetMsg           = `::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10`
+	// The runner's own externals link (issue #867): R/externals may be a link
+	// only when its target, resolved, is R/externals.<version>, <version> one
+	// component of [0-9A-Za-z._-] that is not all dots, the link's own text,
+	// one trailing / stripped (issue #867's review round 2), names that target
+	// directly (no second link on the way), and the target is a directory;
+	// every later line reads ${externals}, the resolved real path. Its -L
+	// clause catches only a target swapped for a link between the two readlink
+	// reads: a chain, or a target that is a link, is refused by direct !=
+	// target. The record step, which runs before any session, prints the
+	// link's text and its resolved target, each with its control characters
+	// replaced by ?, which keeps the refusal one line, and its % replaced by ?,
+	// which stops a %0A GitHub un-escapes in an annotation's text from breaking
+	// that text over lines. The verify step, which runs after a session that may
+	// own every path under /home/runner, names its check and the root
+	// node.paths records alone, never the session's text or target (issue
+	// #847's audit finding M1, issue #867's review).
+	externalsStart     = `externals="${runner}/externals"`
+	externalsIsLink    = `if [ -L "${externals}" ]; then`
+	externalsText      = `text="$(readlink "${externals}")" || text=""`
+	externalsTarget    = `target="$(readlink -f "${externals}")" || target=""`
+	externalsRelease   = `release="${target#"${runner}"/externals.}"`
+	externalsCond      = `if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]`
+	externalsMsg       = "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
+	verifyExternalsMsg = `::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10`
+	externalsResolve   = `externals="${target}"`
+	// The verify step requires the resolved externals directory to be the one
+	// node.paths records, through the node24 line the record step always
+	// records, before it reads any node (issue #867): a link the session
+	// retargeted at another version directory, or a directory it left in the
+	// link's place, is refused, naming the recorded root alone.
+	externalsRecordedCond = `if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]`
+	externalsRecordedMsg  = `::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%"${nl}"*}: see runbook step 10`
+	node24Cond            = `if [ ! -f "${externals}/node24/bin/node" ]`
+	node24Msg             = "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+	nodeShown             = `shown="${node//[[:cntrl:]]/?}"`
+	componentLinkCond     = `if [ -L "${part}" ]`
+	componentLinkMsg      = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, on the path of the runner node ${shown}: see runbook step 10"
+	libLinkMsg            = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]]/?}, beside the runner node ${shown}: see runbook step 10"
+	nodeRegularCond       = `if [ ! -f "${node}" ]`
+	nodeRegularMsg        = "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"
+	nodeRealPathCond      = `if [ "$(readlink -f "${node}")" != "${node}" ]`
+	nodeRealPathMsg       = "::error title=Audit model::the link check found that the runner node ${shown} is not its own real path: see runbook step 10"
+	globalFolderCond      = `if [ -e "${node%/bin/node}/lib/node" ]`
+	globalFolderMsg       = "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
+	actionCoveredCond     = `if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
+	actionCoveredMsg      = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10`
+	nodeCoveredCond       = `if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
+	nodeCoveredMsg        = "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
+	recordedRead          = `recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`
+	rootRecordedCond      = `if [ "${runner}" != "${recorded%%"${nl}"*}" ]`
+	rootRecordedMsg       = `::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10`
+	nodesFound            = `nodes=("${externals}"/node*/bin/node)`
+	nodeSetFound          = `found="$(printf '%s\n' "${runner}" "${nodes[@]}")"`
+	nodeSetCond           = `if [ "${found}" != "${recorded}" ]`
+	nodeSetMsg            = `::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10`
 )
 
 // scriptBranch returns a refusal's lines at indent: cond's then, its echo of
@@ -1075,15 +1125,46 @@ func nodeCheckLines() []string {
 	)
 }
 
+// externalsLines are the lines a step resolves the runner's externals
+// directory with, before any node is read (issue #867): R/externals itself,
+// or, when it is a link, its resolved target R/externals.<version>, refused
+// with msg unless the rule of externalsCond holds. Both steps share the read
+// and the rule; each prints its own refusal (issue #867's review).
+func externalsLines(msg string) []string {
+	return slices.Concat(externalsHead, scriptBranch("  ", externalsCond, msg), externalsTail)
+}
+
+// externalsHead and externalsTail are the lines around the rule's refusal:
+// the reads of the link and the resolution. text, target, direct and release
+// are read only inside this block.
+var (
+	externalsHead = []string{
+		externalsStart,
+		externalsIsLink,
+		"  " + externalsText,
+		"  " + externalsTarget,
+		`  case "${text}" in`,
+		`    /*) direct="${text%/}" ;;`,
+		`    *) direct="${runner}/${text%/}" ;;`,
+		"  esac",
+		"  " + externalsRelease,
+	}
+	externalsTail = []string{
+		"  " + externalsResolve,
+		"fi",
+	}
+)
+
 // recordNodeLines are the record step's node lines: node24 is there, and
-// every R/externals/node*/bin/node passes the node checks and joins the
-// node set it digests and records.
+// every node*/bin/node under the resolved externals directory passes the
+// node checks and joins the node set it digests and records.
 func recordNodeLines() []string {
 	return slices.Concat(
+		externalsLines(externalsMsg),
 		scriptBranch("", node24Cond, node24Msg),
 		[]string{
 			"nodes=()",
-			`for node in "${runner}"/externals/node*/bin/node; do`,
+			`for node in "${externals}"/node*/bin/node; do`,
 		},
 		nodeCheckLines(),
 		[]string{
@@ -1100,6 +1181,8 @@ func recordNodeLines() []string {
 // finding M1).
 func verifyNodeLines() []string {
 	return slices.Concat(
+		externalsLines(verifyExternalsMsg),
+		scriptBranch("", externalsRecordedCond, externalsRecordedMsg),
 		scriptBranch("", node24Cond, node24Msg),
 		[]string{nodesFound, nodeSetFound},
 		scriptBranch("", nodeSetCond, nodeSetMsg),
@@ -1480,14 +1563,14 @@ var auditJobs = []auditJob{
 				name:    "Record the upload action's digests",
 				minutes: 5,
 				runs: []auditCommand{
-					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, node24Required, nodeLinkRefused, nodeRegular,
+					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, externalsResolved, externalsRule, node24Required, nodeLinkRefused, nodeRegular,
 					nodeRealPath, nodeLibLink, recordLibNode, recordActionTree, recordNode, recordDigestsTrapped, recordInstall,
 					recordNodePaths, recordTree, recordTreeTrapped, recordTreeInstall, recordNoModules, recordCovered, recordNodeCovered,
 				},
 				refuses: recordStepRefuses,
 				script:  recordScript,
 				order: []auditCommand{
-					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, node24Required, nodeLinkRefused, nodeRegular,
+					recordFd3, recordUnreadable, recordRoot, rootNone, rootPlace, rootLink, externalsResolved, node24Required, nodeLinkRefused, nodeRegular,
 					nodeRealPath, recordLibNode, recordDigestsTrapped, recordInstall, recordNodePaths,
 					recordTreeTrapped, recordTreeInstall, recordNoModules, recordCovered, recordNodeCovered,
 				},
@@ -1535,8 +1618,8 @@ var auditJobs = []auditJob{
 				name: "Verify the upload action's digests",
 				env:  []auditRead{auditRootPath},
 				runs: []auditCommand{
-					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, node24Required, verifyNodesFound,
-					verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, nodeLibLink, verifyLibNode, verifyTreeCompared,
+					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, verifyExternalsResolved, verifyExternalsRule,
+					externalsRecorded, node24Required, verifyNodesFound, verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, nodeLibLink, verifyLibNode, verifyTreeCompared,
 					verifyDigests, verifyNoModules,
 				},
 				refuses: append([]auditCommand{verifyTempFile}, recordStepRefuses...),
@@ -1545,8 +1628,8 @@ var auditJobs = []auditJob{
 				// checked, and the tree before the digests (issue #847's audit
 				// findings M1 and L1).
 				order: []auditCommand{
-					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, node24Required, verifyNodesFound,
-					verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, verifyLibNode, verifyTreeCompared, verifyDigests, verifyNoModules,
+					verifyRecordedRead, verifyRoot, verifyRootNone, verifyRootPlace, verifyRootLink, verifyRootRecorded, verifyExternalsResolved, externalsRecorded,
+					node24Required, verifyNodesFound, verifyNodeSet, nodeLinkRefused, nodeRegular, nodeRealPath, verifyLibNode, verifyTreeCompared, verifyDigests, verifyNoModules,
 				},
 				script: verifyScript,
 			},

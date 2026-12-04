@@ -14,11 +14,13 @@
 # reports (issue #853's review findings B and C): the case pattern's * matches a newline in a version
 # directory's name as readily as any other character, so the version check refuses a control character
 # itself, and the worker must be a regular file (reviewer nit 3); no link sits on the way from /home/runner
-# down to it; and R/externals/node24/bin/node, the node the upload action runs on, must be a regular file.
-# Each refusal is one ::error title=Audit model:: line that names its check and ends with "see runbook step
-# 10", and exits non-zero. The verify step's refusals name the root /srv/audit/node.paths records, never a
-# path it found, since after the model session every path under /home/runner may be the session's (issue
-# #847's audit finding M1).
+# down to it; and ${externals}/node24/bin/node, the node the upload action runs on, must be a regular file,
+# ${externals} being R/externals or, when that is the runner's own link to R/externals.<version>, the
+# directory it resolves to (issue #867). Each refusal is one ::error title=Audit model:: line that names its
+# check and ends with "see runbook step 10", and exits non-zero. The verify step's refusals name the root
+# /srv/audit/node.paths records, never a path it found, the externals link's text or its target included,
+# since after the model session every path under /home/runner may be the session's (issue #847's audit
+# finding M1, issue #867's review).
 #
 # Why the steps' own words stay as they are otherwise: the ERR traps, the digests, the node.paths install,
 # the action's tree list and its link refusal, the node_modules refusal and the manifest coverage guards are
@@ -66,12 +68,27 @@
               *) break ;;
             esac
           done
-          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+          externals="${runner}/externals"
+          if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
+            target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
+            esac
+            release="${target#"${runner}"/externals.}"
+            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
+              echo "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10"
+              exit 1
+            fi
+            externals="${target}"
+          fi
+          if [ ! -f "${externals}/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
             exit 1
           fi
           nodes=()
-          for node in "${runner}"/externals/node*/bin/node; do
+          for node in "${externals}"/node*/bin/node; do
             shown="${node//[[:cntrl:]]/?}"
             part="${node}"
             while :; do
@@ -185,11 +202,30 @@
             echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
-          if [ ! -f "${runner}/externals/node24/bin/node" ]; then
-            echo "::error title=Audit model::the runner node check found no regular file at ${runner//[[:cntrl:]]/?}/externals/node24/bin/node, the node the upload action runs on: see runbook step 10"
+          externals="${runner}/externals"
+          if [ -L "${externals}" ]; then
+            text="$(readlink "${externals}")" || text=""
+            target="$(readlink -f "${externals}")" || target=""
+            case "${text}" in
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
+            esac
+            release="${target#"${runner}"/externals.}"
+            if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
+              echo "::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link to the directory ${recorded%%"${nl}"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10"
+              exit 1
+            fi
+            externals="${target}"
+          fi
+          if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]; then
+            echo "::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%"${nl}"*}: see runbook step 10"
             exit 1
           fi
-          nodes=("${runner}"/externals/node*/bin/node)
+          if [ ! -f "${externals}/node24/bin/node" ]; then
+            echo "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+            exit 1
+          fi
+          nodes=("${externals}"/node*/bin/node)
           found="$(printf '%s\n' "${runner}" "${nodes[@]}")"
           if [ "${found}" != "${recorded}" ]; then
             echo "::error title=Audit model::the node set check found ${#nodes[@]} runner nodes where /srv/audit/node.paths records $(($(printf '%s\n' "${recorded}" | wc -l) - 1)): see runbook step 10"
