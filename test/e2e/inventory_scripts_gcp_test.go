@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -632,8 +633,22 @@ func TestInventoryScriptGCP(t *testing.T) {
 		// <project>: none collected`, on stderr, where say writes the run's progress,
 		// and a run makes one per step that asked the API: a fresh project with no
 		// Compute Engine API enabled reports every compute step that way, in the
-		// step's own order, and the inventory keeps only what the Cloud Asset listing,
-		// an API of its own, still gives.
+		// step's own order.
+		//
+		// Never enabled is what the answer must prove, and a disabled answer alone
+		// proves nothing (issue #871, review round): an API disabled after use, or
+		// one a quota project's call reaches, answers the same way about resources
+		// the project holds. So the step is reported as none collected only when the
+		// run's own Cloud Asset listing holds none of that service's assets, and only
+		// when the answer's consumer is the project the run collects, in exactly one
+		// ERROR: line whose service name every place of the answer agrees on. The
+		// rows hold each of those apart: a listing that still holds the service's
+		// resources, a consumer that names another project, a second error line, a
+		// service: line at the very start of the answer that names another service,
+		// and a call that asks for a value rather than JSON, which the wrapper cannot
+		// answer as an empty list at all. A project that never enabled the API holds
+		// none of its assets, so the rows that expect the report answer the listing
+		// with the shared one, that service's assets left out.
 		//
 		// The Cloud Asset listing is the one call no wrapper covers: a project that
 		// never enabled that API cannot be inventoried at all, so its step fails as
@@ -688,6 +703,20 @@ func TestInventoryScriptGCP(t *testing.T) {
 			// noFile is a file name the run must create nowhere in its working
 			// directory: an answer's text is data, never a command.
 			noFile string
+			// assetsWithout are the services whose assets the run's Cloud Asset
+			// listing holds none of: the row answers that listing with a variant of
+			// the shared one, that service's assets left out, so the listing and the
+			// disabled answer agree that the project never held those resources
+			// (issue #871, review round).
+			assetsWithout []string
+			// keepRaw runs the row with --keep-raw, so it keeps the raw files the
+			// guide's commands wrote.
+			keepRaw bool
+			// wantRawFile, with wantRaw, is a raw file the run keeps and its whole
+			// content: the answer the wrapper wrote for a call whose API is not
+			// enabled, its trailing newline trimmed.
+			wantRawFile string
+			wantRaw     string
 		}{
 			{
 				name:     "Cloud SQL's API never enabled in the project",
@@ -696,10 +725,14 @@ func TestInventoryScriptGCP(t *testing.T) {
 				answer:   "sql-api-disabled.txt",
 				wantExit: []int{0},
 				wantNote: "sqladmin.googleapis.com",
-				// The engine decides the category and only the instances list names it,
-				// so the assets the listing still names are kept, unclassified.
-				noCategory:   []string{"database.postgresql", "database.mysql"},
-				haveCategory: []string{"kubernetes.managed", "storage.object", "compute.vm"},
+				// A project that never enabled the API holds none of its instances, so
+				// the run's own asset listing holds none of its assets either: the row
+				// answers it with the shared listing without them, and what it still
+				// names is kept, without a Cloud SQL category, which only the instances
+				// list names.
+				assetsWithout: []string{"sqladmin.googleapis.com"},
+				noCategory:    []string{"database.postgresql", "database.mysql"},
+				haveCategory:  []string{"kubernetes.managed", "storage.object", "compute.vm"},
 			},
 			{
 				name:     "Kubernetes Engine's API never enabled in the project",
@@ -708,11 +741,13 @@ func TestInventoryScriptGCP(t *testing.T) {
 				answer:   "container-api-disabled.txt",
 				wantExit: []int{0},
 				wantNote: "container.googleapis.com",
-				// Cloud Asset Inventory is an API of its own and its fixture still names
-				// the cluster, so the resource stays: what the cluster list alone gives
-				// it, its node pools' capabilities, is what the step collected none of.
-				withoutCapabilities: []capabilityGap{{id: "shop-gke", capabilities: []string{"autoscaling", "node-high-availability"}}},
-				haveCategory:        []string{"kubernetes.managed", "database.postgresql", "storage.object"},
+				// The clusters come from the asset listing as much as from the list, so
+				// the never-enabled project's listing holds none of them: no resource
+				// is left to carry kubernetes.managed, and what the listing still names
+				// is kept.
+				assetsWithout: []string{"container.googleapis.com"},
+				noCategory:    []string{"kubernetes.managed"},
+				haveCategory:  []string{"compute.vm", "database.postgresql", "storage.object"},
 			},
 			{
 				name:     "Cloud SQL's API answering a permission denied",
@@ -764,10 +799,10 @@ func TestInventoryScriptGCP(t *testing.T) {
 			{
 				// A fresh project whose Compute Engine API was never enabled: every
 				// compute step reports that it collected none, in the guide's order, and
-				// the run ends 0. What the Cloud Asset listing still names stays, without
-				// what the compute lists give it: the instances' machine type and IPv6,
-				// the managed instance group's autoscaler, the disks' size and snapshot,
-				// and the load balancers, which those lists alone build.
+				// the run ends 0. The project holds none of that API's assets either, so
+				// the listing names none of them: no compute resource is left, and what
+				// the listing still names is kept, the Bare Metal Solution server among
+				// them, which is another API's asset.
 				name:     "a fresh project whose Compute Engine API was never enabled",
 				step:     "compute-instances.json",
 				fail:     "compute ",
@@ -789,23 +824,98 @@ func TestInventoryScriptGCP(t *testing.T) {
 					"compute-target-https-proxies.json",
 					"compute-target-http-proxies.json",
 				},
-				noCategory: []string{"network.loadbalancer"},
-				withoutCapabilities: []capabilityGap{
-					{id: "shop-web-1 (compute.googleapis.com/Instance, europe-west1)", capabilities: []string{"ipv6"}},
-					{id: "shop-web-mig", capabilities: []string{"autoscaling"}},
-					{id: "shop-web-1-data", capabilities: []string{"snapshots"}},
-				},
-				withoutSize: []string{
-					"shop-web-1 (compute.googleapis.com/Instance, europe-west1)",
-					"shop-web-1 (compute.googleapis.com/Disk, europe-west1)",
-				},
-				haveCategory: []string{"kubernetes.managed", "database.postgresql", "storage.object"},
+				assetsWithout: []string{"compute.googleapis.com"},
+				noCategory:    []string{"compute.vm", "storage.block", "network.loadbalancer"},
+				haveCategory:  []string{"compute.baremetal", "kubernetes.managed", "database.postgresql", "storage.object"},
+			},
+			{
+				// An API that is disabled now is not one the project never enabled: the
+				// run's own asset listing holds Cloud SQL's instances, so the project has
+				// held them (an API disabled after use, or a quota project's), and the
+				// step collected none of them. It fails as every other failure does, so
+				// the inventory never loses resources the listing still names (issue
+				// #871, review round).
+				name:     "Cloud SQL's API not enabled while the asset listing still holds its instances",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled.txt",
+				wantExit: []int{1},
+			},
+			{
+				// The same rule inside a loop step: the asset listing holds the Redis
+				// instances (it must, or the region's list never runs), so the disabled
+				// answer may not be reported as none collected (reviewer 6).
+				name:     "the Memorystore list of a region whose API is not enabled while the asset listing holds its instances",
+				step:     "Memorystore",
+				fail:     "redis instances list|europe-west1",
+				answer:   "redis-api-disabled.txt",
+				wantExit: []int{1},
+			},
+			{
+				// The answer's consumer is the project whose API is off: an answer that
+				// names another project says nothing about this one, so the step fails
+				// (review round).
+				name:     "a not enabled answer whose consumer is another project",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-other-project.txt",
+				wantExit: []int{1},
+			},
+			{
+				// One failed call prints one ERROR: line: a second one after the disabled
+				// block is another failure the run cannot read, so the step fails
+				// (review round).
+				name:     "a not enabled answer followed by a second error line",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-two-errors.txt",
+				wantExit: []int{1},
+			},
+			{
+				// A service: line at the very start of the answer is read too, and it
+				// names a service the activation URL does not: the run cannot say which
+				// API is off, so it fails the step (reviewer 3).
+				name:     "a not enabled answer whose first line names another service",
+				step:     "sql-instances.json",
+				fail:     "sql instances list",
+				answer:   "sql-api-disabled-leading-service.txt",
+				wantExit: []int{1},
+			},
+			{
+				// The instances list asks for JSON, so a call whose API is not enabled
+				// answers an empty list, and the raw output a --keep-raw run keeps holds
+				// exactly that: the program reads it as none (reviewer 5).
+				name:          "a not enabled answer leaves an empty list in the raw output",
+				step:          "sql-instances.json",
+				fail:          "sql instances list",
+				answer:        "sql-api-disabled.txt",
+				wantExit:      []int{0},
+				wantNote:      "sqladmin.googleapis.com",
+				assetsWithout: []string{"sqladmin.googleapis.com"},
+				keepRaw:       true,
+				wantRawFile:   "sql-instances.json",
+				wantRaw:       "[]",
 			},
 		}
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
-				run := runGCPScript(t, scriptRunOptions{env: gcpFailureEnv(t, tc.fail, tc.answer)})
+				options := scriptRunOptions{env: gcpFailureEnv(t, tc.fail, tc.answer)}
+
+				// A row whose disabled API's project holds none of its resources answers
+				// the run's Cloud Asset listing with the shared one, that service's
+				// assets left out: the fake's override hook prints it, so the listing and
+				// the answer agree.
+				if len(tc.assetsWithout) > 0 {
+					options.overrideKey = "asset search-all-resources"
+					options.overrideStdout = gcpAssetListingWithout(t, tc.assetsWithout...)
+				}
+
+				if tc.keepRaw {
+					options.args = []string{"--keep-raw"}
+				}
+
+				run := runGCPScript(t, options)
 
 				if !slices.Contains(tc.wantExit, run.exit) {
 					t.Errorf("the script exited %d, want %v\nstdout = %q\nstderr = %q", run.exit, tc.wantExit, run.stdout, run.stderr)
@@ -854,6 +964,22 @@ func TestInventoryScriptGCP(t *testing.T) {
 					wantResourcesWithoutSize(t, doc, tc.withoutSize)
 					wantCategoryPresent(t, doc, tc.haveCategory)
 				}
+
+				if tc.wantRawFile != "" {
+					path := filepath.Join(run.outDir(), "gcp", tc.wantRawFile)
+
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatalf("read the raw output the run kept at %s: %v\nstdout = %q\nstderr = %q", path, err, run.stdout, run.stderr)
+					}
+
+					// The trailing newline is the line the answer was written with: what
+					// the program reads is the JSON before it.
+					if got := strings.TrimSuffix(string(raw), "\n"); got != tc.wantRaw {
+						t.Errorf("the raw output %s = %q, want %q: a call whose API is not enabled collected none of its resources, and a call that asks for JSON answers an empty list, which the program reads as none (issue #871, reviewer 5)\nstderr = %q",
+							tc.wantRawFile, got, tc.wantRaw, run.stderr)
+					}
+				}
 			})
 		}
 	})
@@ -862,32 +988,56 @@ func TestInventoryScriptGCP(t *testing.T) {
 		// The record-set count's line is `if routed_types=$(gcloud dns record-sets
 		// list ...)`: the guide handles the failure itself, so the step warns and the
 		// run ends 0 under every bash, bash 3.2's inherited ERR trap inside the
-		// substitution included (issue #848).
-		run := runGCPScript(t, scriptRunOptions{
-			args: []string{"--with-optional"},
-			env:  map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "dns record-sets list|shop-zone"},
-		})
-
-		wantExit(t, run, 0)
-
-		// The control: the loop asked the other public zone after the handled
-		// failure, so the guard let the step go on instead of leaving it unrun.
-		if !hasCallArgs(run.gcloudCalls, "dns record-sets list", "--zone=blog-zone") {
-			t.Errorf("the run made no `gcloud dns record-sets list --zone=blog-zone` after the handled failure, want the loop to go on to its next zone\ncalls = %v", callStrings(run.gcloudCalls))
+		// substitution included (issue #848). A call whose API is not enabled is one
+		// such failure: the count asks for a value, not JSON, so the wrapper cannot
+		// answer it as an empty list, and the note a JSON call gets would turn a
+		// failed count into none, which hides a zone that routes (issue #871, review
+		// round).
+		tests := []struct {
+			name string
+			env  map[string]string
+		}{
+			{
+				name: "a call that fails",
+				env:  map[string]string{"SHIFT2EU_FAKE_GCLOUD_FAIL": "dns record-sets list|shop-zone"},
+			},
+			{
+				name: "a call whose API is not enabled",
+				env:  gcpFailureEnv(t, "dns record-sets list|shop-zone", "dns-api-disabled.txt"),
+			},
 		}
 
-		summary := summaryAfterBuilding(t, run.stderr)
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				run := runGCPScript(t, scriptRunOptions{args: []string{"--with-optional"}, env: tc.env})
 
-		if !strings.Contains(summary, "dns-routing") {
-			t.Errorf("the end-of-run summary does not name the step whose guide line handles the failure, want it listed (its name names dns-routing)\nsummary = %q", summary)
-		}
+				wantExit(t, run, 0)
 
-		if !strings.Contains(strings.ToLower(summary), "warn") {
-			t.Errorf("the end-of-run summary names the step but as no warning, want the warning list: the guide's own line handles the failure, so the step warns and the run ends 0 (issue #848)\nsummary = %q", summary)
-		}
+				// The control: the loop asked the other public zone after the handled
+				// failure, so the guard let the step go on instead of leaving it unrun.
+				if !hasCallArgs(run.gcloudCalls, "dns record-sets list", "--zone=blog-zone") {
+					t.Errorf("the run made no `gcloud dns record-sets list --zone=blog-zone` after the handled failure, want the loop to go on to its next zone\ncalls = %v", callStrings(run.gcloudCalls))
+				}
 
-		if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
-			t.Errorf("the run built no inventory after a handled failure (%v), want it built and the exit status to say nothing failed", err)
+				if notes := gcpNoteLines(run.stderr); len(notes) != 0 {
+					t.Errorf("stderr holds %q, want no note: the count asks for a value, not JSON, so an answer that its API is not enabled is a handled failure of the step and never an empty answer (issue #871, review round)\nstderr = %q",
+						notes, run.stderr)
+				}
+
+				summary := summaryAfterBuilding(t, run.stderr)
+
+				if !strings.Contains(summary, "dns-routing") {
+					t.Errorf("the end-of-run summary does not name the step whose guide line handles the failure, want it listed (its name names dns-routing)\nsummary = %q", summary)
+				}
+
+				if !strings.Contains(strings.ToLower(summary), "warn") {
+					t.Errorf("the end-of-run summary names the step but as no warning, want the warning list: the guide's own line handles the failure, so the step warns and the run ends 0 (issue #848)\nsummary = %q", summary)
+				}
+
+				if _, err := os.Stat(filepath.Join(run.outDir(), "gcp.inventory.json")); err != nil {
+					t.Errorf("the run built no inventory after a handled failure (%v), want it built and the exit status to say nothing failed", err)
+				}
+			})
 		}
 	})
 
@@ -1934,6 +2084,62 @@ func gcpFailureEnv(t *testing.T, fail, answer string) map[string]string {
 		"SHIFT2EU_FAKE_GCLOUD_FAIL_STDERR_FILE": path,
 		"SHIFT2EU_FAKE_GCLOUD_FAIL_STATUS":      "1",
 	}
+}
+
+// gcpAssetListingWithout returns the shared Cloud Asset listing, the assets of
+// these services left out, as the one line of JSON the fake's override hook
+// prints for a call: a project where an API was never enabled holds none of that
+// API's assets, so the run's asset listing answers none of them and the step
+// whose API is off collected nothing (issue #871, review round). The shared
+// listing is the one the response table answers with, read here rather than
+// copied, so a row's variant differs from it in the dropped assets alone.
+func gcpAssetListingWithout(t *testing.T, services ...string) string {
+	t.Helper()
+
+	path := filepath.Join(inventoryScriptsFixturesDir, "inventory-guide", "gcp", "assets.json")
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the shared asset listing %s: %v", path, err)
+	}
+
+	var assets []map[string]any
+	if err := json.Unmarshal(data, &assets); err != nil {
+		t.Fatalf("decode the shared asset listing %s: %v", path, err)
+	}
+
+	kept := make([]map[string]any, 0, len(assets))
+	dropped := 0
+
+	for _, asset := range assets {
+		assetType, _ := asset["assetType"].(string)
+		service := assetType
+
+		if at := strings.Index(service, "/"); at >= 0 {
+			service = service[:at]
+		}
+
+		if slices.Contains(services, service) {
+			dropped++
+
+			continue
+		}
+
+		kept = append(kept, asset)
+	}
+
+	// A variant that dropped nothing would leave its row passing over a listing
+	// that still holds the service, so the check the row pins would never run.
+	if dropped == 0 {
+		t.Fatalf("the shared asset listing %s holds no asset of %v, want at least one: the row's answer holds none of them", path, services)
+	}
+
+	listing, err := json.Marshal(kept)
+	if err != nil {
+		t.Fatalf("encode the asset listing without the assets of %v: %v", services, err)
+	}
+
+	return string(listing)
 }
 
 // gcpNoteLines returns the lines of a run's stderr that say a step collected

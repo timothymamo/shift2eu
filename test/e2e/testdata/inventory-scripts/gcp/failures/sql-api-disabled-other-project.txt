@@ -1,0 +1,10 @@
+ERROR: (gcloud.sql.instances.list) HTTPError 403: Cloud SQL Admin API has not been used in project 210987654321 before or it is disabled. Enable it by visiting https://console.example.com/apis/api/sqladmin.googleapis.com/overview?project=210987654321 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.
+- '@type': type.googleapis.com/google.rpc.ErrorInfo
+  domain: googleapis.com
+  metadata:
+    activationUrl: https://console.example.com/apis/api/sqladmin.googleapis.com/overview?project=210987654321
+    consumer: projects/210987654321
+    containerInfo: '210987654321'
+    service: sqladmin.googleapis.com
+    serviceTitle: Cloud SQL Admin API
+  reason: SERVICE_DISABLED
