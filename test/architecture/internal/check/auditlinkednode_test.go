@@ -1426,7 +1426,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
 			// A version whose name holds % is no version the rule allows either, and the record step renders %
 			// as ? with the control characters: GitHub's runner un-escapes %0A into a line of its own, so a
 			// name the step printed as it stands could carry text of the session's onto a second line of the
-			// step's output (issue #847's finding M1, issue #867's review).
+			// annotation's text (issue #847's finding M1, issue #867's review).
 			name: "the record step refuses a version directory whose name holds %0A",
 			apply: func(t *testing.T, tree *auditRunnerTree) {
 				t.Helper()
@@ -1745,7 +1745,7 @@ func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, wan
 	lines := auditStepCommandLines(out)
 
 	if len(lines) != 1 {
-		t.Fatalf("%s failed with %v, output %q, which holds %d :: lines (%q), want exactly one: a refusal is one ::error title=Audit model:: line, and a version name holding a control character or a %% starts no second workflow command (issue #867)", step, err, out, len(lines), lines)
+		t.Fatalf("%s failed with %v, output %q, which holds %d :: lines (%q), want exactly one: a refusal is one ::error title=Audit model:: line, a version name holding a control character starts no second workflow command, and a %% breaks no annotation text over lines (issue #867)", step, err, out, len(lines), lines)
 	}
 
 	if !strings.HasPrefix(lines[0], "::error title=Audit model::") {
