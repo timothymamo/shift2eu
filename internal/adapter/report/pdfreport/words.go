@@ -312,10 +312,21 @@ func billedNote(e estimate.Estimate, count int64) string {
 			return billed + "the offering's minimum"
 		}
 	case e.BilledStorageGiB > 0:
-		return "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: the offering's minimum"
+		return "billed at " + strconv.FormatInt(e.BilledStorageGiB, 10) + " GiB: " + minimumOwner(e)
 	default:
 		return ""
 	}
+}
+
+// minimumOwner names whose minimum e's billed storage is, as the Markdown
+// report words it: the chosen plan's when the estimate chose one (ADR 0055,
+// amended by issue #817), else the offering's.
+func minimumOwner(e estimate.Estimate) string {
+	if e.Plan != nil {
+		return "the plan's minimum"
+	}
+
+	return "the offering's minimum"
 }
 
 // nodes formats n nodes, "1 node" in the singular.
