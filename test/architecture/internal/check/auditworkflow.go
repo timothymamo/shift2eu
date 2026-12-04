@@ -971,15 +971,17 @@ const (
 	runnerRoot           = `runner="${worker%/bin/Runner.Worker}"`
 	// The runner's own externals link (issue #867): R/externals may be a link
 	// only when its target, resolved, is R/externals.<version>, <version> one
-	// component of [0-9A-Za-z._-] that is not all dots, the link's own text
-	// names that target directly (no second link on the way), and the target is
-	// a directory; every later line reads ${externals}, the resolved real
-	// path. Its -L clause catches only a target swapped for a link between the
-	// two readlink reads: a chain, or a target that is a link, is refused by
-	// direct != target. The record step, which runs before any session, prints
-	// the link's text and its resolved target, each with its control
-	// characters and its % replaced by ?, since GitHub un-escapes %0A and %25
-	// in an annotation. The verify step, which runs after a session that may
+	// component of [0-9A-Za-z._-] that is not all dots, the link's own text,
+	// one trailing / stripped (issue #867's review round 2), names that target
+	// directly (no second link on the way), and the target is a directory;
+	// every later line reads ${externals}, the resolved real path. Its -L
+	// clause catches only a target swapped for a link between the two readlink
+	// reads: a chain, or a target that is a link, is refused by direct !=
+	// target. The record step, which runs before any session, prints the
+	// link's text and its resolved target, each with its control characters
+	// replaced by ?, which keeps the refusal one line, and its % replaced by ?,
+	// which stops a %0A GitHub un-escapes in an annotation's text from breaking
+	// that text over lines. The verify step, which runs after a session that may
 	// own every path under /home/runner, names its check and the root
 	// node.paths records alone, never the session's text or target (issue
 	// #847's audit finding M1, issue #867's review).
@@ -1142,8 +1144,8 @@ var (
 		"  " + externalsText,
 		"  " + externalsTarget,
 		`  case "${text}" in`,
-		`    /*) direct="${text}" ;;`,
-		`    *) direct="${runner}/${text}" ;;`,
+		`    /*) direct="${text%/}" ;;`,
+		`    *) direct="${runner}/${text%/}" ;;`,
 		"  esac",
 		"  " + externalsRelease,
 	}

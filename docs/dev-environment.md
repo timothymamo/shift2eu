@@ -3289,7 +3289,7 @@ The model job's errors that point here are titled `Audit model`. What each means
     link to the directory <R>/externals.<version>, itself no link` (record step): `<R>/externals` is
     the one link the steps allow, and only to `<R>/externals.<version>` (`<version>` letters, digits,
     `.`, `_` and `-`, not dots alone), a directory named directly by its text `<T>` (absolute, or
-    relative to R), so a chain of links or a target that is itself a link is refused (issue #867, ADR
+    relative to R, one trailing `/` allowed; a `./` prefix or a second `/` is refused), so a chain of links or a target that is itself a link is refused (issue #867, ADR
     0040). `<T>` is what `readlink` printed and `<D>` what `readlink -f` resolved, control characters
     and `%` as `?`. On a hosted runner it means the image lays its externals out differently from the
     runner's self-update: do not widen the rule by hand; report the line in issue #867 (or a new issue

@@ -5415,8 +5415,8 @@ const (
 		"            text=\"$(readlink \"${externals}\")\" || text=\"\"\n" +
 		"            target=\"$(readlink -f \"${externals}\")\" || target=\"\"\n" +
 		"            case \"${text}\" in\n" +
-		"              /*) direct=\"${text}\" ;;\n" +
-		"              *) direct=\"${runner}/${text}\" ;;\n" +
+		"              /*) direct=\"${text%/}\" ;;\n" +
+		"              *) direct=\"${runner}/${text%/}\" ;;\n" +
 		"            esac\n" +
 		"            release=\"${target#\"${runner}\"/externals.}\"\n"
 	auditModelExternalsTail = "            externals=\"${target}\"\n" +
@@ -6259,6 +6259,23 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 			want: []string{wants["externals rule"]},
 			what: "the record step whose externals rule reads readlink -f alone, so a link to a second link " +
 				"hides a target the rule never checked (issue #867)",
+		},
+		{
+			name: "a record step whose externals rule keeps the link text's trailing slash",
+			doc: recordStep(t, mutate(t, auditModelRecordBlock, "              *) direct=\"${runner}/${text%/}\" ;;\n",
+				"              *) direct=\"${runner}/${text}\" ;;\n")),
+			want: []string{wants["externals resolved"]},
+			what: "the record step that compares the link's text with its trailing / against readlink -f, which " +
+				"strips it, so a link the hosted image may write as externals.<version>/ is refused (issue #867's " +
+				"review round 2)",
+		},
+		{
+			name: "a verify step whose externals rule strips every trailing slash",
+			doc: verifyStep(t, mutate(t, auditModelVerifyBlock, "              /*) direct=\"${text%/}\" ;;\n",
+				"              /*) direct=\"${text%%+(/)}\" ;;\n")),
+			want: []string{wants["verify externals resolved"]},
+			what: "the verify step whose externals rule takes more spellings of the target than one trailing / " +
+				"(issue #867's review round 2)",
 		},
 		{
 			name: "a record step whose externals rule allows a version of dots alone",

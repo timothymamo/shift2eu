@@ -1579,14 +1579,16 @@ jobs:
       # kept for a component swapped in after the exe path was read. R/externals is the one link allowed
       # (issue #867): the hosted image may leave it a link to R/externals.<version>, as actions/runner's
       # self-update script makes it (src/Misc/layoutbin/update.sh.template L115 at 59540b3e). It is
-      # resolved before any node is read: its text (readlink) must name its target directly, the target
-      # (readlink -f) must be R/externals.<version>, <version> one component of [0-9A-Za-z._-] that is not
-      # all dots, and a directory. A chain, or a target that is itself a link, is refused by the text
-      # naming another path than readlink -f; the -L clause only catches a target swapped for a link
-      # between the two reads. Anything else is refused in one line that prints the link's text and its
-      # resolved target, each with its control characters and its % replaced by ?, since GitHub
-      # un-escapes %0A and %25 in an annotation. Every later check, the digests and node.paths then read
-      # the resolved real path. The nodes are every node*/bin/node under that externals directory, node24
+      # resolved before any node is read: its text (readlink), one trailing / stripped, must name its
+      # target directly, the target (readlink -f) must be R/externals.<version>, <version> one component
+      # of [0-9A-Za-z._-] that is not all dots, and a directory. A chain, or a target that is itself a
+      # link, is refused by the text naming another path than readlink -f; the -L clause only catches a
+      # target swapped for a link between the two reads. Anything else is refused in one line that prints
+      # the link's text and its resolved target, each with its control characters and its % replaced by
+      # ?. Replacing the control characters keeps the refusal one line, so no name starts a second
+      # workflow command; replacing % stops a %0A, which GitHub un-escapes in an annotation's text, from
+      # breaking that text over lines. Every later check, the digests and node.paths then read the
+      # resolved real path. The nodes are every node*/bin/node under that externals directory, node24
       # (the action's runs.using) required, and each is checked before it is digested: no link from
       # /home/runner down to it or at its lib or lib/node, since node derives $PREFIX from its real path;
       # a regular file that is its own readlink -f path, so a FIFO never reaches sha256sum; and no
@@ -1647,8 +1649,8 @@ jobs:
             text="$(readlink "${externals}")" || text=""
             target="$(readlink -f "${externals}")" || target=""
             case "${text}" in
-              /*) direct="${text}" ;;
-              *) direct="${runner}/${text}" ;;
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
@@ -1818,25 +1820,25 @@ jobs:
       # /dev/null, since find's "Permission denied" line names a path the session chose: a refusal line
       # alone names the check (issue #847). The record step refused any link in the action's tree, so no
       # recorded link is left for the session to retarget: a link it adds is an entry the list compare
-      # refuses. Before either, it reads node.paths, binds the runner root to the Runner.Worker that
-      # executes this step as the record step does (its ancestors' /proc/<pid>/exe, at
-      # /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, <version> one directory that is no
-      # . or .. and holds no control character, the worker a regular file, no link on its path, a link
-      # present when the walk runs showing as a worker elsewhere since /proc/<pid>/exe is already its real
-      # path, the link walk kept for a component swapped in after that read; other cached
-      # versions ignored, issue #853) and requires it to be node.paths' first line, resolves R/externals by
-      # the record step's rule and requires the directory it resolves to be the one node.paths records, so
-      # a link the session retargeted, or a directory it left in the link's place, is refused before any
-      # node is read, naming only paths built from the recorded root, never the link's text or its target
-      # (issue #867), requires the node set it finds under
-      # that root to be node.paths' list exactly, and only then runs the record step's node checks again
-      # (a link, a node that is no regular file or not its own real path, a lib/node, which the session
-      # could have left between the two steps) (issue #847). After the session every
-      # path under /home/runner may be the session's, so a refusal names its check, the counts it found
-      # and the ones node.paths records, and only paths node.paths records or paths built from them: the
-      # session can rename the directories on the executing Runner.Worker's path, which its
-      # /proc/<pid>/exe then names, so the binding's refusals name no path the step found. The action's
-      # small tree fits the same 5 minutes as the record step's.
+      # refuses. Before either, it reads node.paths and binds the runner root to the Runner.Worker that
+      # executes this step, as the record step does: its ancestors' /proc/<pid>/exe, at
+      # /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, <version> one directory that is
+      # no . or .. and holds no control character, the worker a regular file and no link on its path. A
+      # link present when the walk runs shows as a worker elsewhere, since /proc/<pid>/exe is already its
+      # real path, and the link walk is kept for a component swapped in after that read; other cached
+      # versions are ignored (issue #853). It requires that root to be node.paths' first line, resolves
+      # R/externals by the record step's rule and requires the directory it resolves to be the one
+      # node.paths records, so a link the session retargeted, or a directory it left in the link's place,
+      # is refused before any node is read, naming only paths built from the recorded root, never the
+      # link's text or its target (issue #867). It then requires the node set it finds under that root to
+      # be node.paths' list exactly, and only then runs the record step's node checks again: a link, a
+      # node that is no regular file or not its own real path, a lib/node, which the session could have
+      # left between the two steps (issue #847). After the session every path under /home/runner may be
+      # the session's, so a refusal names its check, the counts it found and the ones node.paths records,
+      # and only paths node.paths records or paths built from them: the session can rename the
+      # directories on the executing Runner.Worker's path, which its /proc/<pid>/exe then names, so the
+      # binding's refusals name no path the step found. The action's small tree fits the same 5 minutes
+      # as the record step's.
       - name: Verify the upload action's digests
         timeout-minutes: 5
         env:
@@ -1888,8 +1890,8 @@ jobs:
             text="$(readlink "${externals}")" || text=""
             target="$(readlink -f "${externals}")" || target=""
             case "${text}" in
-              /*) direct="${text}" ;;
-              *) direct="${runner}/${text}" ;;
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then

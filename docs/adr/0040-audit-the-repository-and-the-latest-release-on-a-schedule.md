@@ -3198,8 +3198,10 @@ two model-free steps check the code it runs:
   Whether the provisioner writes the same target is not public. **The rule** (both steps, before any
   node is read): `R/externals` may be a link only when its target, resolved with `readlink -f`, is
   `R/externals.<version>`, `<version>` non-empty, one component of `[0-9A-Za-z._-]` and not all dots;
-  the link's own text (`readlink`, absolute or relative to R) names that target directly, so a chain
-  of links, or a target that is itself a link, is refused; and the target is a directory. The rule's
+  the link's own text (`readlink`, absolute or relative to R, one trailing `/` stripped, since
+  `readlink -f` strips it too) names that target directly, so a chain of links, or a target that is
+  itself a link, is refused, and so are other spellings of the same path (a `./` prefix, a second
+  trailing `/`); and the target is a directory. The rule's
   `[ -L "${target}" ]` clause only catches a target swapped for a link between the two `readlink`
   reads: `readlink -f` resolves every link, so outside such a race a target that is a link shows as
   text and target naming different paths. Every other link stays refused as
@@ -3208,8 +3210,10 @@ two model-free steps check the code it runs:
   `externals` is refused end to end. Each refusal of the externals link is one
   `::error title=Audit model::` line that ends `see runbook step 10`. The record step's, before the
   session, prints `R/externals`, the link's text and its resolved target, control characters and `%`
-  as `?` (GitHub un-escapes `%0A` and `%25` in an annotation, so a `%0A` in a name would otherwise
-  print a line of its own). The verify step's, after the session, prints only `<R0>/externals` and
+  as `?`. The control characters' replacement keeps the refusal one line: the runner splits a step's
+  output into lines before it un-escapes a workflow command, so that alone keeps a name from starting
+  a second command. The `%` replacement stops a `%0A` in a name, which GitHub un-escapes in the
+  annotation's text, from breaking that text over lines. The verify step's, after the session, prints only `<R0>/externals` and
   `<R0>/externals.<version>`, `<R0>` the root `node.paths` records, never the link's text or target,
   which the session may have chosen (issue #847's audit finding M1). After the rule every later read
   uses the resolved real path

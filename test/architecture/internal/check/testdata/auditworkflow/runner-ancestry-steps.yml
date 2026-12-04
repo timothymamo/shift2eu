@@ -73,8 +73,8 @@
             text="$(readlink "${externals}")" || text=""
             target="$(readlink -f "${externals}")" || target=""
             case "${text}" in
-              /*) direct="${text}" ;;
-              *) direct="${runner}/${text}" ;;
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
@@ -207,8 +207,8 @@
             text="$(readlink "${externals}")" || text=""
             target="$(readlink -f "${externals}")" || target=""
             case "${text}" in
-              /*) direct="${text}" ;;
-              *) direct="${runner}/${text}" ;;
+              /*) direct="${text%/}" ;;
+              *) direct="${runner}/${text%/}" ;;
             esac
             release="${target#"${runner}"/externals.}"
             if [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ] || [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ]; then
