@@ -414,6 +414,11 @@
           "description": "The storage the plan includes, in GiB, a whole number (a JSON integer).",
           "minimum": 0
         },
+        "minimumStorageGiB": {
+          "type": "integer",
+          "description": "The fewest GiB the target sells the plan's storage at, a whole number (a JSON integer): storage below it is billed at this minimum (ADR 0055); absent when the plan states no minimum.",
+          "minimum": 1
+        },
         "price": {
           "type": "string",
           "description": "The plan's monthly list price in EUR in the estimate region, an exact decimal string rounded to the cent; absent when the plan has no price there.",

@@ -49,7 +49,9 @@
 // storage is taken off; a resource that gives no storage size is billed no
 // minimum. The estimate records the billed count (Estimate.BilledCount,
 // Estimate.NodeCount) or size (Estimate.BilledStorageGiB) only when it differs
-// from the resource's, so a report can say so.
+// from the resource's, so a report can say so; the plan an estimate names
+// (Estimate.Plan, Estimate.Largest) carries its own minimum
+// (Plan.MinimumStorageGiB, issue #870).
 //
 // An estimate by plan says which storage it leaves out
 // (Estimate.StorageNotIncluded, ADR 0032) when the chosen plan includes no
