@@ -78,10 +78,14 @@ func TestPiQuadraticPatternCheckRefusesAQuadraticPattern(t *testing.T) {
 	// That is what makes them the row for the bound on the list: no pattern of it is expensive enough to be a growth
 	// violation, and the whole list over the bound is the one verdict it can get. It is also the package's most
 	// expensive row: a first pass of about 1.3 s, then the whole list again until piPatternCostTotalRounds (3) runs, since
-	// every run stays over the bound, so node measures the list three times, with the reference a ninth on top, about 4 s
-	// of the package's CPU time on the VM (the review's S1). Ninety patterns were this row until the units landed: on
-	// GitHub's runner it took 3m52s of node, most of the package's share of go test's ten-minute timeout, and 60 units
-	// hold the same verdict with a third of the time (CI run 47364828531, issue #866).
+	// every run stays over the bound, so node measures the list three times, with the reference a ninth on top: 5.5 to
+	// 6 s of node on the VM (measured 2026-12-04; 40 s under --regexp-interpret-all), the review's S1 and F4. Ninety
+	// patterns were this row until the units landed: on GitHub's runner it took 3m52s of node, most of the package's
+	// share of go test's ten-minute timeout, and 60 units hold the same verdict with about two thirds of the time (CI
+	// run 47364828531, issue #866). The margin on CI: at the 27 times the VM's wall clock this row and the cost test saw
+	// there, the package needs about 375 s of go test's default 600 s and this row about 155 s, against node's own
+	// timeout of the test's deadline less piPatternCostNodeHeadroom, so a stall is named by piNodeWasAt and not by go
+	// test's panic; the CI time of this head is to be read after the push.
 	linearPatterns := make([]string, 60)
 	for i := range linearPatterns {
 		linearPatterns[i] = fmt.Sprintf(`(?:'){400}%c`, 'a'+rune(i%26))
@@ -431,6 +435,10 @@ type piPatternViolation struct {
 	pattern  string  // a growth or exception violation's pattern; empty for a total one, which is about the whole list
 	short    float64 // growth and exception: best-of-N CPU time in reference units over the command cut at piPatternCostShortLength (8 KiB); total: 0
 	long     float64 // growth: best-of-N CPU time in reference units over the whole command (32 KiB); exception: the same, to be read against its ceiling; total: the same for the whole list
+	// reference is, for a growth or exception violation, the best reference in ms measured between the pair's own
+	// runs, the one short and long are divided by, so the message multiplies back to node's milliseconds; 0 for a
+	// total one, whose message gives piPatternCheck.unit.
+	reference float64
 }
 
 // piPatternCheck is what piQuadraticPatterns measured and answered, and the count of what it measured beside the
@@ -438,8 +446,8 @@ type piPatternViolation struct {
 // would read as a list with nothing wrong (issue #866, the review's finding 3).
 type piPatternCheck struct {
 	violations []piPatternViolation
-	// measured is the count of pattern/case pairs node timed in its first pass, as node counted them: every pair when
-	// the script is right, and fewer when it skips some.
+	// measured is the count of pattern/case pairs node timed in its first pass, as node counted them at each timing:
+	// every pair when the script is right, and fewer when it skips some.
 	measured int
 	// judged is the count of pairs above piPatternCostFloor that node re-measured best-of-N and read the ratio of,
 	// the exceptions aside: a pair whose first pass was over the floor and whose best time is not is re-measured and
@@ -478,8 +486,23 @@ const (
 	// one reference unit: four hundred quotes and a letter that never comes, compared at every start position, so its
 	// cost is linear in the subject (400 steps a position) and has no backtracking that an engine optimisation could
 	// change the growth of. It is the shape of the total row's patterns on purpose, so that row is about sixty units on
-	// any machine.
+	// any machine. The unit is a proxy for the machine's speed, not for each subject's: a node that sped up runs of one
+	// character and not runs of words would move a non-quote case's units by that engine's factor while the
+	// reference's stayed, a risk every verdict here sits 1.5 times or more away from (the review's F6).
 	piPatternCostReference = `(?:'){400}x`
+
+	// piPatternCostReferenceGrowthLow and piPatternCostReferenceGrowthHigh hold the reference's own growth from
+	// piPatternCostShortLength to piPatternCostReferenceLength, best of piPatternCostRounds at each: a linear match
+	// grows about fourfold (4.1 on the VM), and a node outside these bounds runs the reference otherwise, which would
+	// move every bound in its units, so the check refuses to read them (the audit's N1).
+	piPatternCostReferenceGrowthLow  = 2.0
+	piPatternCostReferenceGrowthHigh = 6.0
+
+	// piPatternCostNodeTimeout is the longest one node process of the check may run, and piPatternCostNodeHeadroom
+	// what it leaves before the test's deadline when that comes sooner: a stall then ends in piNodeWasAt's message,
+	// which names the pattern, rather than in go test's timeout panic (the review's F2, the audit's S3).
+	piPatternCostNodeTimeout  = 10 * time.Minute
+	piPatternCostNodeHeadroom = 30 * time.Second
 
 	// piPatternCostReferenceLength is the length of the reference's subject, the bound of a command: one unit is the
 	// reference over a command of the length the check's 32 KiB times are taken at.
@@ -487,10 +510,11 @@ const (
 
 	// piPatternCostSegment is how many reference units of patterns node times between two measurements of the
 	// reference in its first pass and in a whole-list round: a run of pairs is closed once its times add up to that
-	// many units of the last reference, the reference is measured again, and every pair of the run is scaled by the
-	// mean of the two references around it. Eight units keep the references to about a ninth of the time and close
-	// enough to what they scale (a quarter of a second on the VM) that load changing between them is rare; a pair of
-	// eight units or more is a run of its own, the reference measured right before and right after it.
+	// many units of the last reference, and the reference is measured again. Every time of the pass is then divided by
+	// the best reference of the whole pass, the one load raised least, so a burst on a reference alone over-estimates
+	// the pairs beside it, which costs a re-measurement, and never lets one under a bound (the audit's S1). Eight units
+	// keep the references to about a ninth of the time and spread over the pass (a quarter of a second apart on the
+	// VM), so the best of them is a calm one.
 	piPatternCostSegment = 8.0
 
 	// piPatternCostShortLength is the length the command is cut at for the shorter of the two measurements: a quarter
@@ -524,7 +548,9 @@ const (
 	// over one case's command at the bound: the longest an agent's call may wait on the refusal for one command, since
 	// the extension runs every pattern of both lists before it allows a command (the review's finding 1). It is the
 	// bound the cost test held the sum of both lists at before issue #866, 1000 ms, now in CPU time relative to the
-	// reference. Today's slowest whole list is about 140 ms (about 5 units), over "git repeated", so the bound leaves
+	// reference, so the wait it bounds is relative to the machine too: about 1 s on the VM, the one place the refusal
+	// runs, and proportionally longer on a slower node. The test log prints each run's unit, and a VM unit well above
+	// 30 ms means the absolute bound has moved with it. Today's slowest whole list is about 140 ms (about 5 units), over "git repeated", so the bound leaves
 	// about seven times that. A single pattern over it trips it too. Like the floor it is a filter first: a case whose
 	// first-pass sum is over it is measured again, the whole list until piPatternCostTotalRounds runs with the first
 	// pass, and fails only when the best of those runs is still over it, so the load that took one wall-clock run of a
@@ -544,9 +570,11 @@ const (
 	// many runs, and fails only when every one of them is over the bound (one run under it stops the rounds). It is
 	// fewer than piPatternCostRounds because each round is a whole list, not one pair: the bound sits about seven times
 	// above today's slowest list (140 ms), and in reference units what is left to lift a sound list over it is noise
-	// between a run and the references beside it, which three runs see through. The first pass counts since its sum is
-	// in reference units like a round's: the check's own total row pays for every run, and on the runner that row took
-	// nearly four minutes of the package's ten (the review's S1, CI run 47364828531).
+	// between a run and the references beside it, which three runs see through. The first pass counts as a run like a
+	// round: the check's own total row pays for every run, and on the runner that row took nearly four minutes of the
+	// package's ten (the review's S1, CI run 47364828531). The verdict is the best sum in milliseconds over the best
+	// reference of the same runs, as a pair's is, never the best of each run's quotient, which a burst on one run's
+	// references alone would lower (the audit's S2).
 	piPatternCostTotalRounds = 3
 )
 
@@ -585,8 +613,8 @@ var piPatternCostExceptions = map[string]float64{
 // One node process times every pattern over each case's whole 32 KiB command, in the process's CPU time around the
 // match alone, compiling the patterns as the extension does (`new RegExp`), and reads every time in reference units:
 // the first pass runs through every pair of every case in one stream, measuring piPatternCostReference again once the
-// pairs since its last measurement add up to piPatternCostSegment units, and divides each pair's time by the mean of
-// the two references around it. A pair whose first-pass time is above piPatternCostFloor is suspicious, and is measured
+// pairs since its last measurement add up to piPatternCostSegment units, and divides each pair's time by the best
+// reference of the pass, so the first pass's filters over-estimate rather than under-estimate. A pair whose first-pass time is above piPatternCostFloor is suspicious, and is measured
 // piPatternCostRounds times at both lengths, the command cut at piPatternCostShortLength and whole, with the reference
 // in every round; it is judged when its best 32 KiB time over the best reference is still above the floor, and
 // reported, with its best times in units, when the ratio of its two best times is above piPatternCostRatio (issue
@@ -598,7 +626,7 @@ var piPatternCostExceptions = map[string]float64{
 //
 // The first pass's times of a case add up to its total. A case whose total is over piPatternCostTotal is measured
 // again, the whole list until piPatternCostTotalRounds runs with the first pass, the reference between its runs of pairs, and reported
-// when the best of those runs is still over it: the sum the cost test held before issue #866 stays held, on the best
+// when the best sum of those runs over the best reference of the same runs is still over it: the sum the cost test held before issue #866 stays held, on the best
 // run rather than on a loaded one, and a case under the bound costs no run more.
 //
 // The rows of the check and the cost test still run their node processes side by side, each the others' load: the
@@ -606,8 +634,10 @@ var piPatternCostExceptions = map[string]float64{
 // runner (about 440 s on CI run 47364828531, the cost test aside), too close to go test's default timeout of ten
 // minutes for the package.
 //
-// node counts the pairs of its first pass and the pairs it judged itself, so a script that skips pairs answers a count
-// the callers see (the review's finding 3). It names the pair it is on, on stderr, before each measurement, so a
+// node counts the pairs of its first pass as it times each one, and the pairs it judged, so a script that skips pairs
+// answers a count the callers see (the review's finding 3). It also answers the reference's own growth from the cut to
+// the whole subject, which has to be the fourfold of a linear match before any bound in its units is read (the
+// audit's N1). It names the pair it is on, on stderr, before each measurement, so a
 // quadratic pattern that runs into the process's timeout - the stall the check exists for - is named in the failure.
 func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, exceptions map[string]float64, cases []piCostCase) piPatternCheck {
 	t.Helper()
@@ -669,7 +699,14 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 		t.Fatalf("write %s: %v", docPath, err)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	// node's own timeout ends before go test's, so a stall is named by piNodeWasAt rather than by go test's panic,
+	// which prints no verdict: ten minutes, or the test's deadline less the headroom the failure message needs.
+	timeout := piPatternCostNodeTimeout
+	if deadline, ok := t.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline)-piPatternCostNodeHeadroom)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, nodePath, "--input-type=module", "-e", piQuadraticPatternsScript, docPath)
@@ -698,13 +735,17 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 		Measured int `json:"measured"`
 		Judged   int `json:"judged"`
 		// Unit is the best time node measured for the reference, in ms: what one reference unit is on this machine.
-		Unit       float64 `json:"unit"`
-		Violations []struct {
-			Kind    string  `json:"kind"`
-			Case    int     `json:"case"`
-			Pattern int     `json:"pattern"`
-			Short   float64 `json:"short"`
-			Long    float64 `json:"long"`
+		Unit float64 `json:"unit"`
+		// ReferenceGrowth is the reference's own best time over its whole subject against its best over the subject cut
+		// at piPatternCostShortLength: about 4 for the linear match it is.
+		ReferenceGrowth float64 `json:"referenceGrowth"`
+		Violations      []struct {
+			Kind      string  `json:"kind"`
+			Case      int     `json:"case"`
+			Pattern   int     `json:"pattern"`
+			Short     float64 `json:"short"`
+			Long      float64 `json:"long"`
+			Reference float64 `json:"reference"`
 		} `json:"violations"`
 	}
 
@@ -717,6 +758,14 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 		t.Fatalf("node answered a reference unit of %v ms, and the reference takes time: every bound of the check is in its units: %q", answer.Unit, out)
 	}
 
+	// The reference is the yardstick of every bound, so it has to stay the linear match it was chosen as: a node whose
+	// engine runs it otherwise would move the floor, the total and every ceiling with it, silently (the audit's N1).
+	if !(answer.ReferenceGrowth >= piPatternCostReferenceGrowthLow && answer.ReferenceGrowth <= piPatternCostReferenceGrowthHigh) {
+		t.Fatalf("node's reference %q grew %.2f times from %d characters to %d, best of %d runs each, and a linear match grows about 4 times (held between %.0f and %.0f): node runs the reference otherwise than the match it was chosen as, and every bound of the check is in its units, so choose a reference that is linear on this node and re-measure the bounds' VM equivalents (issue #866)",
+			piPatternCostReference, answer.ReferenceGrowth, piPatternCostShortLength, piPatternCostReferenceLength, piPatternCostRounds,
+			piPatternCostReferenceGrowthLow, piPatternCostReferenceGrowthHigh)
+	}
+
 	t.Logf("node measured %d patterns over %d commands in %s, one reference unit %.1f ms",
 		len(patterns), len(cases), time.Since(started).Round(time.Millisecond), answer.Unit)
 
@@ -727,7 +776,7 @@ func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, excep
 			t.Fatalf("node answered a violation of case %d, which is none of the %d cases it was given: %q", v.Case, len(cases), out)
 		}
 
-		violation := piPatternViolation{kind: v.Kind, caseName: cases[v.Case].name, short: v.Short, long: v.Long}
+		violation := piPatternViolation{kind: v.Kind, caseName: cases[v.Case].name, short: v.Short, long: v.Long, reference: v.Reference}
 
 		// A growth or exception violation names its pattern by index; a total one names none (-1), and an unknown kind
 		// is passed on as it is, for the callers to refuse by its kind.
@@ -790,13 +839,14 @@ func piNodeWasAt(stderr string, patterns []string, cases []piCostCase) string {
 
 // piQuadraticPatternsScript is piQuadraticPatterns' measurement in node, every time in reference units. Each pattern
 // and the reference run once over an empty string first, so no first match pays for the compilation of the pattern
-// rather than for the command. Then: every pattern over every case's whole command in one stream (the first pass,
-// counted in measured and added to its case's sum), the reference between its stretches; a pair above the floor and not
+// rather than for the command. Then: the reference's own growth from the cut to the whole subject; every pattern over
+// every case's whole command in one stream (the first pass, counted in measured as it is timed and added to its case's
+// sum in ms), the reference between its stretches and every time divided by the pass's best reference; a pair above the floor and not
 // exempt measured best-of-rounds over the command cut short and whole with the reference, and counted in judged and a
 // growth violation when its best times are still above the floor and one; an exempt pair over its ceiling measured the
 // same way (never counted in judged) and an exception violation when its best 32 KiB time is still over the ceiling;
 // and, for a case whose first-pass sum is over the total, the whole list measured best-of-totalRounds and a total
-// violation when that best is still over it. Before each measurement it writes "case <c> pattern <p> <stage>" or "case
+// violation when its best sum over the best reference of those runs is still over it. Before each measurement it writes "case <c> pattern <p> <stage>" or "case
 // <c> list" to stderr, which piNodeWasAt reads.
 const piQuadraticPatternsScript = `
 const { readFileSync } = await import("node:fs");
@@ -827,36 +877,47 @@ const referenceTime = () => {
 	return used;
 };
 
-// Times every pair of a run once and answers each time in reference units: the reference is measured before the run
-// and again whenever the pairs since add up to doc.segment of its last time (and after the last pair), and each pair
-// is divided by the mean of the two references around its stretch, so the load of that moment is in both.
+// The reference's own growth from the cut to the whole subject, best of rounds at both lengths: a linear match grows
+// about fourfold, and an engine that changed how it runs the reference answers something else here, which the
+// caller refuses instead of reading every bound in a yardstick that moved.
+const referenceCut = referenceSubject.slice(0, doc.short);
+let bestReferenceCut = Infinity;
+let bestReferenceWhole = Infinity;
+for (let round = 0; round < doc.rounds; round++) {
+	bestReferenceCut = Math.min(bestReferenceCut, time(reference, referenceCut));
+	bestReferenceWhole = Math.min(bestReferenceWhole, referenceTime());
+}
+const referenceGrowth = bestReferenceWhole / bestReferenceCut;
+
+// Times every pair of a run once, in milliseconds, with the reference measured before the run, again whenever the
+// pairs since add up to doc.segment of its last time, and after the last pair. It answers the times, how many pairs
+// it timed, and the best reference of the run, which the caller divides by: the smallest reference is the one load
+// raised least, so a time over it over-estimates a pair's units rather than under-estimating them, and a burst on
+// the reference alone can only send a pair to be measured again, never let it under a bound.
 const pass = (pairs, label) => {
-	const units = new Array(pairs.length);
-	let before = referenceTime();
-	let start = 0;
+	const ms = new Array(pairs.length);
+	let timed = 0;
+	let last = referenceTime();
+	let reference = last;
 	let spent = 0;
 	pairs.forEach(({ pattern, subject }, i) => {
 		label(i);
-		units[i] = time(patterns[pattern], subject);
-		spent += units[i];
-		if (spent < doc.segment * before && i < pairs.length - 1) {
+		ms[i] = time(patterns[pattern], subject);
+		timed++;
+		spent += ms[i];
+		if (spent < doc.segment * last && i < pairs.length - 1) {
 			return;
 		}
-		const after = referenceTime();
-		const scale = (before + after) / 2;
-		for (let j = start; j <= i; j++) {
-			units[j] /= scale;
-		}
-		before = after;
-		start = i + 1;
+		last = referenceTime();
+		reference = Math.min(reference, last);
 		spent = 0;
 	});
-	return units;
+	return { ms, timed, reference };
 };
 
-// The best times of a pair over the command cut short and whole, in reference units: the reference, the cut and the
-// whole command measured in turn every round, so load hits all three alike, and each best divided by the best
-// reference.
+// The best times of a pair over the command cut short and whole, in reference units, and the best reference in ms
+// they are divided by: the reference, the cut and the whole command measured in turn every round, so load hits all
+// three alike, and each best divided by the best reference, a ratio of minimums, each of which load only raises.
 const best = (pattern, cut, command) => {
 	let bestReference = Infinity;
 	let bestCut = Infinity;
@@ -866,7 +927,7 @@ const best = (pattern, cut, command) => {
 		bestCut = Math.min(bestCut, time(pattern, cut));
 		bestCommand = Math.min(bestCommand, time(pattern, command));
 	}
-	return [bestCut / bestReference, bestCommand / bestReference];
+	return [bestCut / bestReference, bestCommand / bestReference, bestReference];
 };
 
 const progress = (line) => process.stderr.write(line + "\n");
@@ -883,58 +944,67 @@ doc.commands.forEach((subject, c) => {
 	});
 });
 const first = pass(pairs, (i) => progress("case " + pairs[i].c + " pattern " + pairs[i].pattern + " first"));
-const measured = first.length;
+const measured = first.timed;
+// The first pass's sums stay in milliseconds, the first of a case's whole-list runs, divided only beside the others'.
 const sums = doc.commands.map(() => 0);
 
 pairs.forEach(({ c, pattern: p, subject: command }, i) => {
-	sums[c] += first[i];
+	sums[c] += first.ms[i];
+	const units = first.ms[i] / first.reference;
 	const cut = command.slice(0, doc.short);
 	if (doc.exempt[p]) {
 		// An exempt pair is never judged and never a growth violation: its ceiling is its one bound, read on the
 		// best of the rounds so one loaded first pass does not fail it.
-		if (first[i] <= doc.ceilings[p]) {
+		if (units <= doc.ceilings[p]) {
 			return;
 		}
 		progress("case " + c + " pattern " + p + " exception");
-		const [bestCut, bestCommand] = best(patterns[p], cut, command);
+		const [bestCut, bestCommand, bestReference] = best(patterns[p], cut, command);
 		if (bestCommand > doc.ceilings[p]) {
-			violations.push({ kind: "exception", case: c, pattern: p, short: bestCut, long: bestCommand });
+			violations.push({ kind: "exception", case: c, pattern: p, short: bestCut, long: bestCommand, reference: bestReference });
 		}
 		return;
 	}
-	if (first[i] <= doc.floor) {
+	if (units <= doc.floor) {
 		return;
 	}
 
 	progress("case " + c + " pattern " + p + " growth");
-	const [bestCut, bestCommand] = best(patterns[p], cut, command);
+	const [bestCut, bestCommand, bestReference] = best(patterns[p], cut, command);
 	// A pair whose best time is under the floor was over it on a loaded first pass alone: its ratio is not read.
 	if (bestCommand <= doc.floor) {
 		return;
 	}
 	judged++;
 	if (bestCommand / bestCut > doc.ratio) {
-		violations.push({ kind: "growth", case: c, pattern: p, short: bestCut, long: bestCommand });
+		violations.push({ kind: "growth", case: c, pattern: p, short: bestCut, long: bestCommand, reference: bestReference });
 	}
 });
 
 doc.commands.forEach((command, c) => {
-	if (sums[c] <= doc.total) {
+	// The best whole list over the best reference of the same runs, as best() reads a pair: a ratio of two minimums,
+	// each of which load only raises, rather than the minimum of each run's quotient, which a burst on one run's
+	// references alone would lower.
+	let bestSum = sums[c];
+	let bestReference = first.reference;
+	let bestList = bestSum / bestReference;
+	if (bestList <= doc.total) {
 		return;
 	}
 
 	progress("case " + c + " list");
 	const list = patterns.map((_, pattern) => ({ c, pattern, subject: command }));
-	// One run under the total is a best under it, so the rounds stop there.
-	// The first pass is the first of the runs, in reference units like the others.
-	let bestList = sums[c];
+	// One reading under the total stops the rounds: it is the best of the runs so far, and the verdict.
 	for (let round = 1; round < doc.totalRounds && bestList > doc.total; round++) {
-		bestList = Math.min(bestList, pass(list, () => {}).reduce((sum, units) => sum + units, 0));
+		const run = pass(list, () => {});
+		bestSum = Math.min(bestSum, run.ms.reduce((sum, ms) => sum + ms, 0));
+		bestReference = Math.min(bestReference, run.reference);
+		bestList = bestSum / bestReference;
 	}
 	if (bestList > doc.total) {
-		violations.push({ kind: "total", case: c, pattern: -1, short: 0, long: bestList });
+		violations.push({ kind: "total", case: c, pattern: -1, short: 0, long: bestList, reference: 0 });
 	}
 });
 
-process.stdout.write(JSON.stringify({ measured, judged, unit, violations }));
+process.stdout.write(JSON.stringify({ measured, judged, unit, referenceGrowth, violations }));
 `

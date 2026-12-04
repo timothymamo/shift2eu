@@ -1774,10 +1774,12 @@ func TestPiEnvDenyExtensionFailsClosedWithoutTheReviewersList(t *testing.T) {
 // time relative to a reference match measured beside it (piPatternCostReference, one reference unit, about 25 ms on the
 // VM) and on the best of piPatternCostRounds (5) runs per pattern and piPatternCostTotalRounds (3) per whole list.
 // A pattern fails when its time over a command is above
-// piPatternCostFloor (4 units, about 100 ms on the VM) and grows more than piPatternCostRatio (8) times from the command
+// piPatternCostFloor (4 units, about 100 ms on the VM), judged only when the best of five is still above it, and grows more than piPatternCostRatio (8) times from the command
 // cut at 8 KiB to all 32 KiB, where a linear pattern grows 4 times and a quadratic one 16. A command fails when the
 // whole list over it takes more than piPatternCostTotal (40 units, about 1000 ms on the VM), the bound on the sum this
-// test held before; today's slowest is about 140 ms. Load and a slower runner, which stretch the pattern and the
+// test held before; today's slowest is about 140 ms. That bound on an agent's wait is relative to the machine: about 1 s
+// on the VM, where the refusal runs, and the test log prints each run's unit, so a VM unit well above 30 ms shows the
+// absolute bound moved with it. Load and a slower runner, which stretch the pattern and the
 // reference alike, leave both verdicts alone. The one
 // pattern of today's list that is quadratic, the gh auth status token pattern, is a named exception to the growth
 // check, still counted in the sum and held under its own ceiling of 10 units, so a regression of it is reported as an
@@ -1959,14 +1961,14 @@ func TestPiEnvDenyListsFollowTheCommandsAtThirtyTwoKilobytes(t *testing.T) {
 
 				switch violation.kind {
 				case piPatternGrowthKind:
-					t.Errorf("the pattern %q of %s's %s takes %.2f reference units over this command cut at %d characters and %.2f over all %d (%s), best of %d runs each, a ratio of %.2f: a pattern is held under a ratio of %.0f once it takes more than %.0f units (one unit was %.1f ms on this run). The extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2, issue #866)",
+					t.Errorf("the pattern %q of %s's %s takes %.2f reference units over this command cut at %d characters and %.2f over all %d (%s), best of %d runs each, a ratio of %.2f: a pattern is held under a ratio of %.0f once it takes more than %.0f units (one unit was %.1f ms between this pattern's runs). The extension matches every pattern of both lists before it decides, so a pattern whose cost grows with the square of the command's length stalls the agent's call on a command an instruction fills (issue #777, the audit's L1 and L2, issue #866)",
 						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern),
 						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name,
-						piPatternCostRounds, violation.long/violation.short, piPatternCostRatio, piPatternCostFloor, check.unit)
+						piPatternCostRounds, violation.long/violation.short, piPatternCostRatio, piPatternCostFloor, violation.reference)
 				case piPatternExceptionKind:
-					t.Errorf("the pattern %q of %s's %s is exempt from the growth check with a ceiling of %.0f reference units, and takes %.2f units over this command cut at %d characters and %.2f over all %d (%s), best of %d runs each (one unit was %.1f ms on this run): an exemption holds a pattern under its own ceiling rather than under none, so a pattern over it is the growth the exception was meant to leave out of the report (issue #866, the review's finding 1)",
+					t.Errorf("the pattern %q of %s's %s is exempt from the growth check with a ceiling of %.0f reference units, and takes %.2f units over this command cut at %d characters and %.2f over all %d (%s), best of %d runs each (one unit was %.1f ms between this pattern's runs): an exemption holds a pattern under its own ceiling rather than under none, so a pattern over it is the growth the exception was meant to leave out of the report (issue #866, the review's finding 1)",
 						violation.pattern, piEnvDenyListPath, piPatternListOf(list, violation.pattern), piPatternCostExceptions[violation.pattern],
-						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name, piPatternCostRounds, check.unit)
+						violation.short, piPatternCostShortLength, violation.long, len(tc.command), tc.name, piPatternCostRounds, violation.reference)
 				case piPatternTotalKind:
 					t.Errorf("the patterns of %s take %.2f reference units together over this command at %d characters, best of %d runs (one unit was %.1f ms on this run): the whole list is held under %.0f units, the bound of 1000 ms it had before issue #866 and keeps so a list that is linear and slow together still fails (issue #866)",
 						piEnvDenyListPath, violation.long, len(tc.command), piPatternCostTotalRounds, check.unit, piPatternCostTotal)
