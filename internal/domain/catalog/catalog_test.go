@@ -3401,6 +3401,14 @@ func TestNewPlanMinimumStorageGiB(t *testing.T) {
 			offering:       including(database(80, true, taxonomy.DatabasePostgreSQL), 20),
 			wantMinimumGiB: 80,
 		},
+		{
+			// A minimum one GiB above what the plan includes is still billed: 21
+			// GiB against the plan's 20 bills one GiB the plan does not hold, so
+			// it is kept (issue #817, item 4).
+			name:           "a minimum one GiB above the plan's included storage",
+			offering:       including(database(21, true, taxonomy.DatabasePostgreSQL), 20),
+			wantMinimumGiB: 21,
+		},
 	}
 
 	for _, tc := range tests {

@@ -1482,8 +1482,8 @@ func TestCatalogDatabasePlanMinimumStorage(t *testing.T) {
 
 	// wantMinGiB is the fewest GiB each plan is sold with: 10 for the two smallest
 	// standard plans and the smallest memory one, 80 for the nine plans up to 32
-	// vCPU or 16 vCPU of memory, and 500 for the four largest standard plans and
-	// the four largest memory ones.
+	// vCPU or 16 vCPU of memory, and 500 for the three largest standard plans (48,
+	// 64 and 80 vCPU) and the four largest memory ones.
 	wantMinGiB := map[string]int64{
 		"rdb.standard.2CPU-8GB":    10,
 		"rdb.standard.4CPU-16GB":   10,
@@ -1656,7 +1656,154 @@ func TestMinimumStorageEstimateThroughEmbeddedCatalog(t *testing.T) {
 	}
 }
 
-// TestOpenSearchTierEstimateThroughEmbeddedCatalog pins what PRD #571 milestone
+// TestDatabasePlanMinimumEstimateThroughEmbeddedCatalog pins issue #817's plan
+// minimum on the snapshot the adapter embeds: UpCloud sells the plans of its
+// four database offerings with at least 10, 80 or 500 GiB of storage, so a 5 GiB
+// MySQL service on the cheapest plan (`rdb.standard.2CPU-8GB`, 60.8333 a month)
+// is billed that plan's 10 GiB minimum: 10 × 0.1014 = 1.014 of storage, so
+// 60.8333 + 1.014 = 61.8473. A service of 20 GiB is billed its own size instead,
+// 20 × 0.1014 = 2.028, and no billed size at all. The domain rule and the
+// snapshot data are pinned apart, in internal/domain/estimate and
+// TestCatalogDatabasePlanMinimumStorage; this joins the two through the real
+// embedded catalog, mapped and estimated the way an assessment does it.
+func TestDatabasePlanMinimumEstimateThroughEmbeddedCatalog(t *testing.T) {
+	t.Parallel()
+
+	cat := catalogOf(t)
+	region := cat.Snapshot().DefaultRegion
+
+	// The cheapest plan of the single-node tier, and the tier's per-GiB storage
+	// price: both are what the amounts below are worked out from, so a refresh
+	// that moved either fails here rather than reading as a wrong expectation.
+	const planName = "rdb.standard.2CPU-8GB"
+
+	single := offeringNamed(t, cat, "Managed MySQL")
+
+	planPrice, ok := single.PlanPrice(planName, region)
+	if !ok {
+		t.Fatalf("offering %s lists no plan %s in zone %s, want the cheapest plan of the 1-node tier",
+			text.Quote(single.Name), text.Quote(planName), text.Quote(region))
+	}
+
+	storagePrice, ok := single.StoragePrice(region)
+	if !ok {
+		t.Fatalf("offering %s has no storage price in zone %s, want one: its plans include no storage",
+			text.Quote(single.Name), text.Quote(region))
+	}
+
+	const minimumGiB = 10
+
+	tests := []struct {
+		name          string
+		storageGiB    float64
+		wantMonthly   string
+		wantExact     string
+		wantBilledGiB int64
+	}{
+		{
+			name:          "a 5 GiB service is billed the plan's 10 GiB minimum",
+			storageGiB:    5,
+			wantMonthly:   "61.85",
+			wantExact:     "618473/10000",
+			wantBilledGiB: minimumGiB,
+		},
+		{
+			name:        "a 20 GiB service is billed its own size",
+			storageGiB:  20,
+			wantMonthly: "62.86",
+			wantExact:   "628613/10000",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// One node and small vCPUs and memory, so the cheapest plan of the
+			// 1-node tier is the one chosen, and that plan states the 10 GiB
+			// minimum.
+			r := inventory.Resource{
+				ID:       "db-example",
+				RawType:  "AWS::RDS::DBInstance",
+				Category: taxonomy.DatabaseMySQL,
+				Region:   "eu-west-1",
+				Size: &inventory.Size{
+					VCPUs:      number(1),
+					MemoryGiB:  number(1),
+					StorageGiB: number(tc.storageGiB),
+					Count:      countOf(1),
+				},
+			}
+
+			inv, err := inventory.New("aws", []inventory.Resource{r})
+			if err != nil {
+				t.Fatalf("inventory.New() returned unexpected error: %v", err)
+			}
+
+			got := estimate.For(mapping.Map(inv.Resources()[0], cat), region)
+
+			if !got.Estimated {
+				t.Fatalf("For() Estimated = false, reason %s, want an estimate on a MySQL plan",
+					text.Quote(string(got.Reason)))
+			}
+
+			if got.Offering != "Managed MySQL" {
+				t.Errorf("For() Offering = %s, want %s: the 1-node tier, cheaper than the multi-node tier's two nodes",
+					text.Quote(got.Offering), text.Quote("Managed MySQL"))
+			}
+
+			if got.Plan == nil || got.Plan.Name != planName {
+				t.Fatalf("For() Plan = %v, want %s: the cheapest plan of the 1-node tier",
+					got.Plan, text.Quote(planName))
+			}
+
+			if want := estimate.FromAmount(planPrice); !got.Plan.Price.Equal(want) {
+				t.Errorf("For() Plan.Price = %s, want %s a month: the plan's price", got.Plan.Price, want)
+			}
+
+			if got.Monthly.String() != tc.wantMonthly {
+				t.Errorf("For() Monthly.String() = %q, want %q", got.Monthly.String(), tc.wantMonthly)
+			}
+
+			if got.Monthly.Exact() != tc.wantExact {
+				t.Errorf("For() Monthly.Exact() = %q, want %q", got.Monthly.Exact(), tc.wantExact)
+			}
+
+			if got.BilledStorageGiB != tc.wantBilledGiB {
+				t.Errorf("For() BilledStorageGiB = %d, want %d", got.BilledStorageGiB, tc.wantBilledGiB)
+			}
+
+			// The storage is the GiB billed -- the plan's minimum or the service's
+			// own size, whichever is larger -- times the offering's per-GiB price,
+			// once for the whole service (ADR 0055).
+			billedGiB := max(int64(tc.storageGiB), minimumGiB)
+			wantStorage := estimate.FromAmount(storagePrice * catalog.Amount(billedGiB))
+
+			if !got.Breakdown.Storage.Equal(wantStorage) {
+				t.Errorf("For() Breakdown.Storage = %s, want %s: %d GiB at %s a GiB",
+					got.Breakdown.Storage, wantStorage, billedGiB, storagePrice)
+			}
+
+			if got.BilledCount != 0 {
+				t.Errorf("For() BilledCount = %d, want 0: the 1-node tier bills the one node the service has",
+					got.BilledCount)
+			}
+
+			if !got.Breakdown.FixedFee.IsZero() {
+				t.Errorf("For() Breakdown.FixedFee = %s, want 0: the offering charges no fixed monthly fee",
+					got.Breakdown.FixedFee)
+			}
+
+			// The plan and the storage are the whole estimate: a plan includes no
+			// storage, so the GiB billed is all of it.
+			want := estimate.Breakdown{Plan: estimate.FromAmount(planPrice), Storage: wantStorage}
+			if diff := cmp.Diff(want, got.Breakdown); diff != "" {
+				t.Errorf("For() Breakdown mismatch, want the plan and the storage (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // 6's two OpenSearch tiers do to an estimate on the embedded snapshot: *Managed
 // OpenSearch* is the one-node Development tier and *Managed OpenSearch
 // Multi-node* the three-to-fifteen-node Business one (ADR 0055, issue #817), so a
@@ -2150,7 +2297,8 @@ func TestCatalogGolden(t *testing.T) {
 // data was taken, then one line per offering, sorted by name, with every list
 // comma-separated and an empty list shown as "-", and the node count it bills and
 // the fewest GiB it bills when ADR 0055 gives it either. Under each offering come
-// its plans, one line each with the plan's numbers and prices, then its fixed
+// its plans, one line each with the plan's numbers and prices and the fewest GiB
+// the plan bills when ADR 0055 gives it one, then its fixed
 // fees, one line each per cluster with the fee and the regions it applies to, and
 // then its storage prices, so the golden file pins every price the snapshot holds
 // and the region it applies to, the fixed monthly fees included. Plans, fees and
@@ -2187,8 +2335,16 @@ func dump(cat catalog.Catalog) []byte {
 		}
 
 		for _, p := range o.Plans {
-			fmt.Fprintf(&b, "  plan: %s | %d vcpu | %s GiB | %d GiB storage | %s\n",
+			fmt.Fprintf(&b, "  plan: %s | %d vcpu | %s GiB | %d GiB storage | %s",
 				p.Name, p.VCPUs, gib(p.MemoryMilliGiB), p.IncludedStorageGiB, joinPrices(p.Prices))
+
+			// The plan's own fewest GiB (ADR 0055, issue #817), written only
+			// when the plan states it, so the golden file pins it too.
+			if p.MinimumStorageGiB != 0 {
+				fmt.Fprintf(&b, " | min storage: %d GiB", p.MinimumStorageGiB)
+			}
+
+			b.WriteString("\n")
 		}
 
 		if len(o.FixedFees) == 0 {

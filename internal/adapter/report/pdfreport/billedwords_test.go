@@ -172,6 +172,26 @@ func TestEstimateCellBilledWords(t *testing.T) {
 			want: "€40.88 (billed at 2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)",
 		},
 		{
+			// A count the offering lowers to its maximum and the plan's own
+			// minimum, one parenthesis: the count note names the resource's own
+			// count, and the size note follows it (issue #817, items 2b and 4).
+			name: "a count lowered to the maximum and a plan's minimum together",
+			size: &inventory.Size{StorageGiB: sized(5), Count: countOf(5)},
+			set: func(e *estimate.Estimate) {
+				e.BilledCount, e.NodeCount = 3, catalog.NodeCount{Min: 1, Max: 3}
+				e.BilledStorageGiB = 10
+				e.HoursAssumed = false
+				e.Plan = &estimate.Plan{
+					Name:           "rdb.standard.2CPU-8GB",
+					VCPUs:          2,
+					MemoryMilliGiB: 8000,
+					Priced:         true,
+					Price:          e.Monthly,
+				}
+			},
+			want: "€40.88 (billed at 3 nodes: the offering's maximum; the resource has 5; billed at 10 GiB: the plan's minimum)",
+		},
+		{
 			// The billed count follows the count the report had to assume.
 			name: "the billed count follows the assumed count",
 			size: &inventory.Size{MemoryGiB: sized(8)},

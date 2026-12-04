@@ -12,6 +12,8 @@
 €40.88 (billed at 80 GiB: the plan's minimum)
 # a billed count and a plan's minimum together
 €40.88 (billed at 2 nodes: the offering's minimum; billed at 80 GiB: the plan's minimum)
+# a count lowered to the maximum and a plan's minimum together
+€40.88 (billed at 3 nodes: the offering's maximum; the resource has 5; billed at 10 GiB: the plan's minimum)
 # the billed count follows the assumed count
 €40.88 (count assumed 1) (billed at 2 nodes: the offering runs exactly 2) (730 hours assumed)
 # no billing rule leaves the cell as it was

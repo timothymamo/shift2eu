@@ -313,12 +313,14 @@ func equalOffering(a, b catalog.Offering) bool {
 		a.MinimumStorageGiB == b.MinimumStorageGiB
 }
 
-// equalPlan reports whether a and b are the same plan, prices included.
+// equalPlan reports whether a and b are the same plan, prices and minimum
+// billed storage included.
 func equalPlan(a, b catalog.Plan) bool {
 	return a.Name == b.Name &&
 		a.VCPUs == b.VCPUs &&
 		a.MemoryMilliGiB == b.MemoryMilliGiB &&
 		a.IncludedStorageGiB == b.IncludedStorageGiB &&
+		a.MinimumStorageGiB == b.MinimumStorageGiB &&
 		slices.EqualFunc(a.Prices, b.Prices, equalPrice)
 }
 
@@ -340,8 +342,8 @@ func describe(o catalog.Offering) string {
 func describePlans(plans []catalog.Plan) string {
 	described := make([]string, len(plans))
 	for i, p := range plans {
-		described[i] = fmt.Sprintf("{Name: %s, VCPUs: %d, MemoryMilliGiB: %d, IncludedStorageGiB: %d, Prices: %s}",
-			text.Quote(p.Name), p.VCPUs, p.MemoryMilliGiB, p.IncludedStorageGiB, describePrices(p.Prices))
+		described[i] = fmt.Sprintf("{Name: %s, VCPUs: %d, MemoryMilliGiB: %d, IncludedStorageGiB: %d, MinimumStorageGiB: %d, Prices: %s}",
+			text.Quote(p.Name), p.VCPUs, p.MemoryMilliGiB, p.IncludedStorageGiB, p.MinimumStorageGiB, describePrices(p.Prices))
 	}
 
 	return fmt.Sprint(described)
