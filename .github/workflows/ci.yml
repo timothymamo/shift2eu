@@ -237,7 +237,7 @@ jobs:
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: "v2.20.3" # exact pin, as release.yml's; Renovate updates it (github-actions manager)
+          version: "v2.20.4" # exact pin, as release.yml's; Renovate updates it (github-actions manager)
           install-only: true
       # The site's bundle, built as release.yml's site job builds it (PRD #297 milestone 3): the snapshot
       # below lists bin/shift2eu-site_dev.tar.gz in checksums.txt and uploads it beside the archives, as the
