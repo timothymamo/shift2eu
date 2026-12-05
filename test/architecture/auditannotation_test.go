@@ -1358,18 +1358,23 @@ func auditAnnotationExpansionClose(text string, at int, open, close byte) int {
 	return end
 }
 
+// auditAnnotationCommentAfter are the bytes after which an unquoted # starts a bash comment: a blank, and the
+// operators that end the word before them - |, (, ;, &, the ) that closes a subshell, and the redirections <
+// and > (issue #894's review round 3, audit finding N1, and round 4, audit finding L1 and reviewer finding F1).
+const auditAnnotationCommentAfter = " \t|(;&)<>"
+
 // auditAnnotationExpansionScan returns what auditAnnotationExpansionClose returns, and whether the $(...) the
 // text opens at at holds a bash comment: an unquoted # that starts a word - the body's first byte, or a # after
-// a blank, |, (, ;, or & - at any depth of the substitution's own parentheses. A # that starts no word, as in
-// ${x#pat}, $# or 16#ff, is no comment, and neither is one inside quotes (issue #894's review round 3, audit
-// finding N1).
+// one of auditAnnotationCommentAfter - at any depth of the substitution's own parentheses. A # that starts no
+// word, as in ${x#pat}, $# or 16#ff, is no comment, and neither is one inside quotes (issue #894's review round
+// 3, audit finding N1).
 func auditAnnotationExpansionScan(text string, at int, open, close byte) (int, bool) {
 	depth := 0
 
 	for i := at; i < len(text); i++ {
 		switch text[i] {
 		case '#':
-			if open == '(' && depth > 0 && strings.IndexByte(" \t|(;&", text[i-1]) >= 0 {
+			if open == '(' && depth > 0 && strings.IndexByte(auditAnnotationCommentAfter, text[i-1]) >= 0 {
 				// The comment swallows the rest of the line, every ) in it too.
 				return -1, true
 			}
