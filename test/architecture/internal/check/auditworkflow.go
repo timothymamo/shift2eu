@@ -3843,20 +3843,31 @@ func (a *auditReader) pinnedScript(first int, path string, lines, script []strin
 		}
 	}
 
-	// A step shorter than its pin names the first pinned line it lacks,
-	// read from the end: the lines it shares with the pin's tail are kept,
-	// so a block dropped from the middle is named by its own first line,
-	// and a step cut short at its end by the pinned line after its last
-	// (issue #901). The line comes from the pin, never from the workflow,
-	// so the message prints it as the pin holds it, unquoted, to be read
-	// and searched for as the step's own text.
+	// A step shorter than its pin names one pinned line it lacks (issue
+	// #901); the per-line loop above already carries the exact mismatches.
+	// A step whose every line matches the pin's head is cut short at its
+	// end, and the line named is the pinned line after its last. Otherwise
+	// the line named is the first pinned line it lacks, counted from its
+	// end: the lines it shares with the pin's tail are kept, so a block
+	// dropped from the middle is named by its own first line. The line
+	// comes from the pin, never from the workflow, so the message prints
+	// it as the pin holds it, unquoted, to be read and searched for as the
+	// step's own text.
 	if len(lines) < len(script) {
-		kept := 0
-		for kept < len(lines) && lines[len(lines)-1-kept] == script[len(script)-1-kept] {
-			kept++
+		head := 0
+		for head < len(lines) && lines[head] == script[head] {
+			head++
 		}
 
-		missing := len(lines) - kept
+		missing := len(lines)
+		if head < len(lines) {
+			kept := 0
+			for kept < len(lines) && lines[len(lines)-1-kept] == script[len(script)-1-kept] {
+				kept++
+			}
+
+			missing = len(lines) - kept
+		}
 
 		a.r.fail("line %d: %s ends before its pinned script's line `%s`: a step that stops short drops the checks its pin holds after it (ADR 0040, issue #847)", first+missing, path, strings.TrimSpace(script[missing]))
 	}

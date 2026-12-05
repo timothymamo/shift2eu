@@ -1584,7 +1584,8 @@ jobs:
       # <externals>/node24/bin/node, a node*/bin/node that is no regular file, and a tree it locks - the
       # upload action's or a node* directory - that is a link or no directory; it validates every tree first
       # and only then changes anything, so a run it refuses leaves the runner as it found it, a failing tool
-      # and the race-only guards below apart. The record step's checks of the trees' contents (a node that is
+      # and the race-only guards below apart, and a refusal at /opt's read after its chmod, or later, leaves
+      # /opt without its group and world write bits. The record step's checks of the trees' contents (a node that is
       # not its own readlink -f path, lib or lib/node a link or a lib/node global folder, a link inside the
       # upload action's tree or on a runner node's path from /home/runner down to it, a node_modules on the
       # action's path) follow the lock, which has by then only tightened what it would lock anyway (the trees
@@ -1607,7 +1608,9 @@ jobs:
       # item 6). /opt is root's on the hosted image but not always closed: run 47559443539 (2026-12-05,
       # issue #901) found it owner 0, mode 777. So, in the cache layout, after the validation above and
       # before the chain, this step takes the group and world write bits off /opt itself (chmod go-w, never
-      # a chown: /opt must already be root's), reads it again and refuses it when it is a link, not root's
+      # a chown: /opt must already be root's; no -L guard before that chmod, unlike the chain's directories:
+      # / is root's, so the runner cannot plant a link at /opt, the check before the first sudo call refused
+      # an image-shipped link and the read after it refuses one), reads it again and refuses it when it is a link, not root's
       # or still writable by group or world, and prints its owner and mode as it prints each chain
       # directory; the record and verify steps then check that walk, /opt included, unchanged.
       - name: Make the upload action's tree and the runner's node immutable
