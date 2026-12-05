@@ -32,7 +32,7 @@ jobs:
     name: Checks
     # ubuntu-24.04, never ubuntu-latest: the runner image's GNU coreutils and bubblewrap are what ADR 0040
     # recorded, and a newer image would change them unseen.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # GitHub ends a job at 360 minutes. The job's own timeout is the ceiling the run's steps stay under:
     # their timeout-minutes add up to 348, and with the job's 5 minutes of set-up and post steps they stay
     # within its 355 (test/architecture holds the sum), so a step's own timeout always fires before the
@@ -1330,7 +1330,7 @@ jobs:
   model:
     name: Model
     needs: checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # The job's own timeout is the ceiling its steps stay under: their timeout-minutes add up to 200
     # (the immutable step's 5 included, issue #863), and the job's 5 minutes of set-up and post steps make
     # 205 (test/architecture holds the sum); the job's 210 leaves 5 minutes over, so a step's own timeout
@@ -2257,7 +2257,7 @@ jobs:
   publish:
     name: Publish
     needs: model
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Held to the model job's rule (issue #847, item 6): its steps' timeout-minutes add up to 80, and
     # with the job's 5 minutes of set-up and post steps and 5 minutes of slack they stay within its 90
     # (test/architecture holds the sum), so a step's own timeout always fires before the job's.
