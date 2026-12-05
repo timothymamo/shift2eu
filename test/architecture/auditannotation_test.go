@@ -1158,6 +1158,12 @@ const auditAnnotationNameExpanders = "$`\"'"
 // bash prints one. The runner reads the name bash prints, so the rule, which names a command only by the
 // letter after its mark, cannot read such a line and refuses it (issue #894's review round 3, audit finding
 // N2).
+//
+// A known limit: the rule takes the mark, :: or ##[, as written literally, its bytes split by quotes at most. A
+// mark an expansion splits, as #${e}#[error] or ##${b}error], or one spelled with bash escapes, as :\:error,
+// $'\x3a\x3aerror' or printf '\072\072error', holds no mark the rule sees, so it passes although bash prints a
+// workflow command. Such a spelling is deliberate, no honest mistake; a follow-up issue tracks it (issue #894's
+// review round 4, reviewer finding F2 and audit finding L2).
 func auditAnnotationHoldsUnreadName(text string) bool {
 	for _, mark := range auditAnnotationCommandMarks {
 		for i := range len(text) {
@@ -1176,7 +1182,8 @@ func auditAnnotationHoldsUnreadName(text string) bool {
 }
 
 // auditAnnotationMarkAt returns the byte after mark when text spells it at at, with quotes allowed between the
-// mark's own bytes, or -1, and whether quotes split it.
+// mark's own bytes, or -1, and whether quotes split it. Only quotes: a mark an expansion splits or bash escapes
+// spell is not seen, the known limit auditAnnotationHoldsUnreadName names.
 func auditAnnotationMarkAt(text string, at int, mark string) (int, bool) {
 	split := false
 	j := at
@@ -1411,7 +1418,9 @@ func auditAnnotationExpansionScan(text string, at int, open, close byte) (int, b
 // auditAnnotationHoldsComment reports whether text, the words after an echo, opens a $(...) that holds a bash
 // comment: the comment swallows the rest of the line, so the substitution bash runs is not the one the line
 // seems to close, and the rule cannot read what the annotation prints (issue #894's review round 3, audit
-// finding N1).
+// finding N1). text runs to the line's end, so a comment in a later command's $(...), after the echo's own
+// annotation has ended, also un-reads that earlier, well-formed annotation: the check fails closed and refuses
+// the line (issue #894's review round 4, reviewer finding F3).
 func auditAnnotationHoldsComment(text string) bool {
 	for i := 0; i+1 < len(text); i++ {
 		switch {
