@@ -101,10 +101,14 @@ type auditAnnotationRefusal struct {
 
 // TestAuditAnnotationRefusalsJudgesAStep pins the rule on small synthetic steps, one shape each, so a shape
 // the workflow does not hold today cannot slip through it later (issue #863's review round 3, findings 2 and
-// 3, and audit finding B2). Each row is a step's own lines: the annotation's text is the words after echo,
-// quoted or not; a bare $name may print only a variable every assignment of which renders the path, and only
-// after that rendering; a positional parameter, a backtick substitution, an assignment that renders a path
-// and appends a raw value beside the rendering, and a second, raw assignment of a rendered name are all
+// 3, and audit findings B2, L1 and L2): each row is a step's own lines, and the annotation's text is the words
+// after echo, which the rule judges only when the whole of them sits inside one pair of double quotes - an
+// unquoted annotation is refused on its own, since bash pathname-expands an unquoted word after substituting
+// it, so a rendering of a name holding a glob character prints the entry it matches raw. A bare $name may
+// print only a variable every assignment of which renders the path and which the step words nowhere else,
+// and only after that rendering; a positional parameter, a backtick substitution, an assignment that renders
+// a path and appends a raw value beside the rendering, and a second, raw assignment of a rendered name - by
+// =, +=, an array element, read, for, printf -v, mapfile, readarray or a nameref declaration - are all
 // refused.
 func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 	t.Parallel()
@@ -157,12 +161,28 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			code: []string{
 				`echo ::error title=Audit model::the runner root check found a root other than the one ${recorded} records: see runbook step 10`,
 			},
-			want: []string{"${recorded}"},
+			want: []string{
+				`echo ::error title=Audit model::the runner root check found a root other than the one ${recorded} records: see runbook step 10`,
+				"${recorded}",
+			},
 		},
 		{
 			name: "an unquoted annotation printing a rendering",
 			code: []string{
 				`echo ::error title=Audit model::the runner node check found ${node//[[:cntrl:]%]/?}, which is no regular file: see runbook step 10`,
+			},
+			want: []string{
+				`echo ::error title=Audit model::the runner node check found ${node//[[:cntrl:]%]/?}, which is no regular file: see runbook step 10`,
+			},
+		},
+		{
+			name: "an unquoted annotation printing the step's own rendered variable bare",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`echo ::error title=Audit model::the runner node check found $shown, which is no regular file: see runbook step 10`,
+			},
+			want: []string{
+				`echo ::error title=Audit model::the runner node check found $shown, which is no regular file: see runbook step 10`,
 			},
 		},
 		{
@@ -185,6 +205,80 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 			code: []string{
 				`shown="${node//[[:cntrl:]%]/?}"`,
 				`shown="${node}"`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "an appending assignment of a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`shown+="${node}"`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "an array element assignment of a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`shown[0]="${node}"`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "a read into a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`read -r shown < /srv/audit/node.paths`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "a for loop that assigns a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`for shown in "${nodes[@]}"; do`,
+				`  :`,
+				`done`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "a printf -v into a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`printf -v shown '%s' "${node}"`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "a mapfile into a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`mapfile -t shown < /srv/audit/node.paths`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "a readarray into a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`readarray -t shown < /srv/audit/node.paths`,
+				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
+			},
+			want: []string{"${shown}"},
+		},
+		{
+			name: "a nameref declaration of a rendered name",
+			code: []string{
+				`shown="${node//[[:cntrl:]%]/?}"`,
+				`local -n shown`,
 				`echo "::error title=Audit model::the runner node check found ${shown}, which is no regular file: see runbook step 10"`,
 			},
 			want: []string{"${shown}"},
