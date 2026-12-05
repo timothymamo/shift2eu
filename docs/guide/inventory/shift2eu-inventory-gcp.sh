@@ -251,6 +251,40 @@ step_note() {
   say "$step_name: $*" 2>&4
 }
 
+# show_err writes a step's captured stderr, $1, to the script's stderr with its
+# control characters replaced by ? (issue #884): a CLI's error text can carry
+# what an API answered, and an ESC, a BEL, a carriage return or a C1 control
+# there would move the reader's cursor over the script's own lines or forge
+# one. A line break and a tab are kept. jq, which every script needs anyway,
+# reads the text as UTF-8 line by line (-R): a C0 control but the tab, DEL and a
+# C1 control, U+0080-U+009F, become ?, other non-ASCII text stays as it is, and
+# a byte that is no part of a UTF-8 sequence, such as a lone 0x9B (CSI on an
+# 8-bit terminal), becomes U+FFFD, none of whose bytes is a control. The bidi
+# and line format characters become ? as well, since a terminal that applies
+# them reorders or breaks what it shows (Trojan Source): U+061C, U+200E and
+# U+200F (the marks), U+2028 and U+2029 (the line and paragraph separators),
+# U+202A-U+202E (the embeddings and overrides) and U+2066-U+2069 (the isolates).
+# The filter's code points, in decimal: 1564, 8206-8207, 8232-8233, 8234-8238
+# and 8294-8297. The invisible format characters, such as U+200B-U+200D,
+# U+2060-U+2064, U+206A-U+206F and U+FEFF, are kept: they reorder nothing. A byte
+# filter (LC_ALL=C tr) would also cut every UTF-8 character with a continuation
+# byte 0x80-0x9F, garbling a message's non-ASCII words. Should jq fail, a jq
+# that refuses invalid UTF-8 too, a fixed line stands in for the text: an error
+# text is never shown unfiltered, at the cost of its message. It is the one
+# place a CLI's captured stderr reaches the terminal: what a source's call
+# helper shows runs inside a step, so run_step captures it and shows it through
+# here.
+show_err() {
+  if ! show_err_text=$(printf '%s\n' "$1" | jq -Rr 'explode | map(
+      if (. < 32 and . != 9) or (. >= 127 and . < 160)
+        or . == 1564 or (. >= 8206 and . <= 8207) or (. >= 8232 and . <= 8238)
+        or (. >= 8294 and . <= 8297)
+      then 63 else . end) | implode' 2> /dev/null); then
+    show_err_text='shift2eu-inventory: this step wrote to stderr, but its text could not be filtered for control characters, so it is not shown'
+  fi
+  printf '%s\n' "$show_err_text" >&2
+}
+
 # run_step runs one collect step, $1, named $2, and reports it. The step runs in
 # a subshell with pipefail, so a failed call at a pipeline's head fails it, and
 # an ERR trap: a command that fails at the step's own level ends the step, so
@@ -265,7 +299,9 @@ step_note() {
 # which is why <out> and --out must be yours alone). The step fails when it
 # ends with a failure or a mark; it warns when it succeeds but writes to
 # stderr, which the guide's commands do when what they collected may be
-# incomplete. Its stderr is shown once it ends. Only its stderr is captured: fd
+# incomplete. Its stderr is shown once it ends, through show_err, with its
+# control characters replaced; the mark and the status are read from the text
+# as captured. Only its stderr is captured: fd
 # 3 is the script's stdout, opened outside the substitution, so what the step
 # prints to its stdout goes there and never counts as a warning. fd 4 is the
 # script's stderr, also opened outside the substitution, and step_name the
@@ -292,7 +328,7 @@ run_step() {
   step_err=${step_err//"$step_mark"$'\n'/}
   step_err=${step_err//"$step_mark"/}
   case $step_err in
-    *[![:space:]]*) printf '%s\n' "$step_err" >&2 ;;
+    *[![:space:]]*) show_err "$step_err" ;;
     *) step_err= ;;
   esac
   if [ "$step_status" != 0 ]; then
