@@ -1073,8 +1073,9 @@ func TestPiEnvDenyListRefusesPrintingTheEnvironment(t *testing.T) {
 		// The first branch's own cap, which those rows leave unpinned (the review's finding 1, issue #880): a row
 		// whose whole segment after `status`, flag included, ends at or under 512 characters stays out of the
 		// whole-segment branch's reach - that one needs 513 - so only the first branch's `{0,512}` can refuse it,
-		// and a cap narrowed below 512 leaves it refused by nothing. Each flag sits as far after `status` as the
-		// segment's 512 characters leave room for, the longest run after `status` the first branch reads.
+		// and a cap narrowed below the row's own run (509, 499, 508) leaves it refused by nothing. Each flag sits
+		// as far after `status` as the segment's 512 characters leave room for, the longest run that leaves the
+		// whole segment at 512 characters.
 		piGhAuthStatusAt(509, "-t"),
 		piGhAuthStatusAt(499, "--show-token"),
 		piGhAuthStatusAt(508, "-ht"),
@@ -1489,6 +1490,11 @@ func TestPiEnvDenyListAllowsTheWork(t *testing.T) {
 		"ls internal/adapter/target/provider/environ_test.go",
 		// `gh` and `jq` in the forms that print no value of the environment.
 		"gh auth status",
+		// The top of the run the status token pattern's first branch reads, with no token flag after it (issue #880):
+		// a bare run of exactly 512 characters after `status` is allowed, since the whole-segment branch needs 513 of
+		// them and the first branch needs a flag. This is the row that says so: a whole-segment branch widened to
+		// `{512}` refuses it, and no other row of this table does.
+		piGhAuthStatusAt(512, ""),
 		// The bound on the status token pattern's run counts per segment (issue #880): a `;` or a `|` ends the
 		// segment the pattern reads, so a `gh auth status` followed by a separator and a long harmless command runs
 		// no token flag and has nothing the 513-character whole-segment branch reads - the row stays allowed, and a

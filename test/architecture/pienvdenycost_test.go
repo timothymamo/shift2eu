@@ -429,22 +429,27 @@ func TestPiPatternCostExceptionsAreInTheList(t *testing.T) {
 // bare `gh auth status` a review reads alone, measured over the cost test's own "gh auth status " case and over a second
 // case the bounded pattern does not match at all (issue #880).
 //
-// The floor is a quarter of piPatternCostFloor rather than the floor itself: this test knows the pattern's cost, about 2 to
-// 3 units over the case's whole command while the run after `status` is unbounded and a few microseconds, well under a
-// thousandth of a unit, once issue #880 bounds that run at 512 characters. At the cost test's own floor the pair is
-// never judged - its 32 KiB time is about 2 to 3 units, which is why issue #866 exempted it instead of failing on it, and why
-// the cost test cannot fail on it either way - while a quarter of the floor judges the unbounded pattern and leaves the
-// bounded one alone, so no ratio of two three-microsecond matches is ever read. What a judged pair answers is the verdict
-// the exemption left out: a linear pattern grows about fourfold from 8 KiB to 32 KiB and an unbounded run after `status`
-// about nineteenfold, so this test fails while that run is unbounded and passes once it is bounded and the segment past the
-// bound refused whole (issue #880, issue #866, issue #815).
+// The floor is a quarter of piPatternCostFloor rather than the floor itself: this test knows the pattern's cost over the
+// case's whole command while the run after `status` is unbounded, measured on 2026-12-04 at 36.8 to 53.6 ms in a single
+// pass, under 2 reference units of 25 to 30 ms each, and again on 2026-12-05 at 54 to 59 ms against a 23 to 28 ms unit,
+// 2.1 to 2.4 units - and a few microseconds once issue #880 bounds that run at 512 characters, well under a thousandth
+// of a unit. At the cost test's own floor of 4 units the pair is never judged, whatever the machine's unit, which is why
+// issue #866 exempted it instead of failing on it, and why the cost test cannot fail on it either way; a quarter of the
+// floor judges the unbounded pattern and leaves the bounded one alone, so no ratio of two three-microsecond matches is
+// ever read. What a judged pair answers is the verdict the exemption left out: a linear pattern grows about fourfold
+// from 8 KiB to 32 KiB and an unbounded run after `status` about fifteenfold, so this test fails while that run is
+// unbounded and passes once it is bounded and the segment past the bound refused whole (issue #880, issue #866, issue
+// #815).
 //
 // The second case is the long command the bounded pattern does not match at all: the first one matches at once through the
 // pattern's `{513}` branch, so on its own the test never times a no-match over a command longer than that branch's run
-// (issue #880's review, finding 1). It measures that path, not the verdict: with every segment of it under 513 characters the unbounded pattern
-// is a no-match over it too and stops at the same `;`, so it grows about fourfold there as well (measured on 2026-12-05,
-// best of five: 0.1 ms at 8 KiB against 0.2 ms at 32 KiB for both patterns) - the first case is the one that answers
-// whether the run is unbounded, and the second is the one that watches the path a long command with no match takes.
+// (issue #880's review, finding 1). It measures that path, not the verdict, and no ratio is read from it either: with
+// every segment of it under 513 characters the unbounded pattern is a no-match over it too and stops at the same `;`, so
+// its cost is linear there as well, but a pair of tens to hundreds of microseconds scatters - on 2026-12-05, CPU time,
+// best of 200 runs: 0.03 ms at 8 KiB against 0.08 ms at 32 KiB (2.9) for the unbounded pattern and 0.05 against 0.17 ms
+// (3.7) for the bounded one, where the review's run of the same measurement read 0.044 against 0.180 ms (4.1). The first
+// case is the one that answers whether the run is unbounded, and the second is the one that watches the path a long
+// command with no match takes.
 func TestPiGhAuthStatusTokenPatternIsLinear(t *testing.T) {
 	t.Parallel()
 
@@ -633,12 +638,13 @@ const (
 	// little. The quadratic patterns issue #777 found took hundreds of milliseconds to seconds each at the bound, and
 	// the check's own quadratic row about 370 to 470 ms (about 15 to 16 units), all above it. The one quadratic
 	// pattern issue #866 found in the list, the gh auth status token pattern over "gh auth status repeated", stayed at
-	// about 40 to 54 ms over the bound (about 2 to 3 units), under half the floor, and was a named exception to the growth
-	// check so that a change of engine lifting it over the floor failed nothing; issue #880 bounded the run the pattern
-	// reads and the pattern is linear now, so the exception is gone and the cost test judges no pair of that pattern at
-	// its own floor (TestPiGhAuthStatusTokenPatternIsLinear reads its ratio below it). A pair is judged, its ratio read,
-	// only when its best 32 KiB time, against the best reference measured between its runs, is still above the floor: a
-	// first pass that one burst of load lifted over it is re-measured and left unjudged.
+	// about 40 to 54 ms over the bound - under 2 reference units of 25 to 30 ms each, measured on 2026-12-04 - under
+	// half the floor, and was a named exception to the growth check so that a change of engine lifting it over the
+	// floor failed nothing; issue #880 bounded the run the pattern reads and the pattern is linear now, so the exception
+	// is gone and the cost test judges no pair of that pattern at its own floor (TestPiGhAuthStatusTokenPatternIsLinear
+	// reads its ratio below it). A pair is judged, its ratio read, only when its best 32 KiB time, against the best
+	// reference measured between its runs, is still above the floor: a first pass that one burst of load lifted over it
+	// is re-measured and left unjudged.
 	piPatternCostFloor = 4.0
 
 	// piPatternCostRatio is the growth from piPatternCostShortLength to 32 KiB above which a pair is quadratic: a
@@ -691,8 +697,9 @@ const (
 // One pattern was on the list until issue #880: the `gh auth status` token pattern of that file, whose unbounded
 // `[^\n;&|]*` after `status` backtracked over the cost test's own case of "gh auth status " repeated.
 // Measured on 2026-12-04, best of five: 39.8 ms over that case's whole command against 2.6 ms over the same command cut
-// at 8 KiB, a ratio of 15.3 (15 to 16 over several runs), and 36.8 to 53.6 ms on a single pass, under 2 reference units -
-// so against a floor of 4 units (about 100 ms on the VM) it was no violation and no row of the cost test failed on it.
+// at 8 KiB, a ratio of 15.3 (15 to 16 over several runs), and 36.8 to 53.6 ms on a single pass, under 2 reference units
+// (one unit was 25 to 30 ms on the VM then) - so against a floor of 4 units (about 100 ms on the VM) it was no violation
+// and no row of the cost test failed on it.
 // ADR 0044's ninth round recorded the same growth by hand: 4, 13, 52 and 201 ms at 8, 16, 32 and 64 KB (issue #815). It
 // was on this list because a quadratic pattern this close to the floor crosses it on a node whose engine runs it slower
 // against the reference, and then the ratio the check reads there fails the cost test with no pattern changed; its
@@ -743,8 +750,9 @@ var piPatternCostExceptions = map[string]float64{}
 //
 // floor is the 32 KiB time, in reference units, above which a pair is judged at all: the cost test passes
 // piPatternCostFloor, and a caller that has to read the growth of a pattern the list's own check never judges - the
-// status token pattern issue #880 bounds, under the floor at about 2 units - passes a lower one, so the ratio is read
-// there (TestPiGhAuthStatusTokenPatternIsLinear, a quarter of the floor).
+// status token pattern issue #880 bounds, whose 2026-12-04 time over the cost test's case was under 2 reference units
+// (25 to 30 ms each) and so under the floor - passes a lower one, so the ratio is read there
+// (TestPiGhAuthStatusTokenPatternIsLinear, a quarter of the floor).
 func piQuadraticPatterns(t *testing.T, nodePath string, patterns []string, exceptions map[string]float64, cases []piCostCase, floor float64) piPatternCheck {
 	t.Helper()
 
