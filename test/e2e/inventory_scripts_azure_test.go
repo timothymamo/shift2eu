@@ -1108,10 +1108,7 @@ func TestInventoryScriptAzure(t *testing.T) {
 					t.Errorf("stderr = %q, want no %q: the skip line names no value, so a control character or a query in it forges no line and changes no reader's view of it (L2)", run.stderr, tc.bad)
 				}
 
-				if at := strings.IndexFunc(run.stderr, isControlByte); at >= 0 {
-					t.Errorf("stderr holds the control byte %q at offset %d, want none: a terminal escape or a line break from a cloud value must never reach the script's own output (L2)\nstderr = %q",
-						run.stderr[at], at, run.stderr)
-				}
+				wantNoControlRunes(t, run.stderr)
 
 				summary := summaryAfterBuilding(t, run.stderr)
 

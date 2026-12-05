@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/timothymamo/shift2eu/internal/testutil"
 )
@@ -609,6 +610,40 @@ func TestInventoryScriptAWS(t *testing.T) {
 		}
 
 		wantControlCharactersStripped(t, run)
+	})
+
+	t.Run("a jq that cannot filter a failing call's stderr shows a fixed line instead", func(t *testing.T) {
+		// show_err hands the captured stderr to jq and prints what jq returns, and
+		// an error text is never shown unfiltered: when the filter fails, a fixed
+		// line stands in for the whole text, so the run loses the text and not the
+		// guard (issue #884). The fake jq fails only the call show_err makes (-Rr
+		// with a filter that explodes the text into its code points) and is the
+		// machine's jq for every other call, so the run reaches the step and its
+		// outcome is the failed step's, as the row above pins it.
+		run := runAWSScript(t, scriptRunOptions{
+			env: withEnv(
+				awsRegionEnvWith(awsRegion, "SHIFT2EU_FAKE_AWS_FAIL", "ec2 describe-volumes"),
+				"SHIFT2EU_FAKE_AWS_FAIL_STDERR_FILE", controlCharacterStderrFile(t)),
+			toolWrappers: map[string]string{
+				"jq": fakeJQFailingTheFilter("fake jq: the filter of the echoed stderr failed"),
+			},
+		})
+
+		wantExit(t, run, 1)
+
+		if !strings.Contains(run.stderr, controlCharacterStderrFallback) {
+			t.Errorf("stderr = %q, want the fixed line %q in place of the CLI's text: a text jq could not filter is never shown unfiltered (issue #884)",
+				run.stderr, controlCharacterStderrFallback)
+		}
+
+		for _, text := range controlCharacterStderrText {
+			if strings.Contains(run.stderr, text) {
+				t.Errorf("stderr = %q, want no %q: a text jq could not filter is not shown at all, so not even a visible word of it reaches the terminal (issue #884)",
+					run.stderr, text)
+			}
+		}
+
+		wantNoControlRunes(t, run.stderr)
 	})
 
 	t.Run("the first command of a multi-command step failing skips the step's later commands", func(t *testing.T) {
@@ -2967,6 +3002,28 @@ exec @REAL@ "$@"
 `, len(wanted), strings.Join(checks, "\n"), note)
 }
 
+// fakeJQFailingTheFilter is the fake jq of the fallback row: the one call
+// show_err makes, jq -Rr with a filter that explodes the text into its code
+// points, fails, and every other call is the machine's jq. The filter is matched
+// by the word explode beside -Rr rather than by its whole text, so a filter that
+// grows another code point class still fails here (issue #884).
+func fakeJQFailingTheFilter(note string) string {
+	return fmt.Sprintf(`raw=0
+explode=0
+for arg in "$@"; do
+  case $arg in
+    -Rr) raw=1 ;;
+    *explode*) explode=1 ;;
+  esac
+done
+if [ "$raw" = 1 ] && [ "$explode" = 1 ]; then
+  printf '%%s\n' '%s' >&2
+  exit 2
+fi
+exec @REAL@ "$@"
+`, note)
+}
+
 // stagedAtTheRename waits for the fake mv's arguments and holds the staged file
 // to being there, so a row's clean-up check has a file it would see if the
 // script left it behind: the run rewrites --out/<source>.inventory.json from it
@@ -3294,33 +3351,47 @@ func wantUnreadableRefusal(t *testing.T, run scriptRunBase, what, tool, path str
 	}
 }
 
-// isControlByte reports whether r is a control character a message may not hold:
-// every byte below 0x20 except the tab that separates a message's own columns and
-// the line feed that ends its lines, and 0x7f. A cloud value's terminal escape or
-// carriage return reaching stderr moves the reader's cursor over the script's own
-// line, or forges another (L2, round 2).
-func isControlByte(r rune) bool {
-	return r < 0x20 && r != '\t' && r != '\n' || r == 0x7f
-}
-
 // controlCharacterStderrMessage is the stderr a row's cloud CLI answers a
 // failing call with (issue #884): a CSI colour sequence, an OSC title sequence,
 // a carriage return, a lone C1 byte (0x9b, the 8-bit CSI) and a second line
 // after a line feed. A cloud's error text — a resource's name, an API's answer —
 // can carry every one of those bytes, and the scripts echo it to the terminal.
-const controlCharacterStderrMessage = "denied: \x1b[31mred\x1b[0m \x1b]0;pwned\x07\r\x9bcode\nsecond line: still its own\n"
+//
+// Its second line holds what has to survive the filter beside them: a tab, text
+// whose UTF-8 has a continuation byte in 0x80-0x9F ("ā" is c4 81, the em dash of
+// "—" e2 80 94), DEL, the two-byte C1 CSI c2 9b, and the bidi override U+202E
+// with the isolate U+2067, which a terminal reads as a display reordering and
+// not as text (issue #884, round 2).
+const controlCharacterStderrMessage = "denied: \x1b[31mred\x1b[0m \x1b]0;pwned\x07\r\x9bcode\n" +
+	"non-ASCII: ā café —\tafter the tab\x7fDEL \xc2\x9bC1 \xe2\x80\xae\xe2\x81\xa7bidi\n" +
+	"second line: still its own\n"
 
 // controlCharacterStderrSecondLine is that message's second line: the line feed
 // before it is kept, so it stays a line of its own.
 const controlCharacterStderrSecondLine = "second line: still its own"
 
 // controlCharacterStderrVisible are the words of that message that still have to
-// reach stderr once its control characters are gone: stripping them leaves the
+// reach stderr once its control characters are gone: filtering them leaves the
 // CLI's visible text, which the reader still needs. The words inside an escape
 // sequence ("pwned" between the ESC that opens the OSC title and its BEL) are
 // not named: a script that strips a whole escape sequence rather than its bytes
-// loses them too, and losing them leaks no control character.
-var controlCharacterStderrVisible = []string{"denied:", "red"}
+// loses them too, and losing them leaks no control character. The non-ASCII
+// ones are named byte for byte: a filter that works on bytes rather than on
+// code points cuts the continuation byte of "ā" and of the em dash and garbles
+// them, which is exactly what a message's own words must not suffer (issue
+// #884, round 2). The tab between them is named by neither (it is neither kept
+// nor dropped), so no word straddles it.
+var controlCharacterStderrVisible = []string{"denied:", "red", "non-ASCII: ā café —", "bidi"}
+
+// controlCharacterStderrText are the message's own phrases that no stderr may
+// hold when the run replaces the whole text with a fixed line: distinctive
+// enough that no line of the scripts' own output holds one of them (issue #884).
+var controlCharacterStderrText = []string{"denied:", "pwned", "non-ASCII", "café —", controlCharacterStderrSecondLine}
+
+// controlCharacterStderrFallback is the line show_err shows in place of a text
+// jq could not filter (ci/inventoryscripts/template.go): an error text is never
+// shown unfiltered, so a filter that fails loses the text and not the guard.
+const controlCharacterStderrFallback = "shift2eu-inventory: this step wrote to stderr, but its text could not be filtered for control characters, so it is not shown"
 
 // controlCharacterStderrFile writes controlCharacterStderrMessage to a file of
 // its own and returns its absolute path: each fake prints a call's stderr from a
@@ -3337,48 +3408,104 @@ func controlCharacterStderrFile(t *testing.T) string {
 	return path
 }
 
-// controlByteAllowed reports whether a byte of a run's stderr may stand there
-// once the CLI's echoed message is stripped: a control character a message may
-// not hold is every C0 byte but the tab and the line feed that keeps its lines,
-// DEL (0x7f) and a raw C1 byte, 0x80 to 0x9f, of which 0x9b is the 8-bit CSI a
-// terminal reads as a terminal escape (issue #884).
-func controlByteAllowed(b byte) bool {
-	if b == '\t' || b == '\n' {
+// controlFormatRunes are the code points a message may not leave beside the C0,
+// DEL and C1 controls: the bidi and line-formatting characters that reorder what
+// a terminal shows without showing themselves, so a value can place text of its
+// own over the script's line (a Trojan-Source style display reordering): U+200E
+// and U+200F, U+2028 and U+2029, the embeddings and overrides U+202A to U+202E,
+// and the isolates U+2066 to U+2069 (issue #884, round 2).
+var controlFormatRunes = map[rune]bool{
+	'\u200e': true, '\u200f': true,
+	'\u2028': true, '\u2029': true,
+	'\u202a': true, '\u202b': true, '\u202c': true, '\u202d': true, '\u202e': true,
+	'\u2066': true, '\u2067': true, '\u2068': true, '\u2069': true,
+}
+
+// controlRuneAllowed reports whether r may stand in a run's stderr once the
+// CLI's echoed message is filtered: a tab and a line feed are the message's own
+// column separator and line breaks, and every other C0 control, DEL, a C1
+// control (U+0080 to U+009F, of which U+009B is the 8-bit CSI a terminal reads
+// as a terminal escape) and a bidi or line-formatting character is not.
+//
+// The rule is per code point, never per byte: a UTF-8 character whose
+// continuation byte lies in 0x80-0x9F ("ā" is c4 81, the em dash of "—" e2 80
+// 94) is ordinary text and has to stay, which a byte filter such as
+// LC_ALL=C tr -d '\000-\010\013-\037\177-\237' would cut, garbling every such
+// word of a message (issue #884, round 2).
+func controlRuneAllowed(r rune) bool {
+	if r == '\t' || r == '\n' {
 		return true
 	}
 
-	return b >= 0x20 && b != 0x7f && (b < 0x80 || b > 0x9f)
+	if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		return false
+	}
+
+	return !controlFormatRunes[r]
+}
+
+// controlCharacterOccurrences lists the code points of stderr that no message
+// may leave there, each named once with the offset it first stands at: an
+// invalid byte (utf8.RuneError of size 1, such as a lone 0x9b no filter
+// replaced) is named as the byte it is, any other offender as its code point.
+// It is empty for stderr a filter left clean.
+func controlCharacterOccurrences(stderr string) []string {
+	var found []string
+
+	reported := map[string]bool{}
+
+	for offset := 0; offset < len(stderr); {
+		r, size := utf8.DecodeRuneInString(stderr[offset:])
+
+		key := fmt.Sprintf("%U", r)
+		name := fmt.Sprintf("%U at offset %d", r, offset)
+		allowed := controlRuneAllowed(r)
+
+		if r == utf8.RuneError && size == 1 {
+			key = fmt.Sprintf("%#02x", stderr[offset])
+			name = fmt.Sprintf("the invalid byte %#02x at offset %d", stderr[offset], offset)
+			allowed = false
+		}
+
+		offset += size
+
+		if allowed || reported[key] {
+			continue
+		}
+
+		reported[key] = true
+		found = append(found, name)
+	}
+
+	return found
+}
+
+// wantNoControlRunes holds stderr to no code point a message may leave there:
+// an ESC, a BEL, a carriage return, a C1 control, a bidi or line-formatting
+// character or a byte that is no part of a UTF-8 sequence moves the reader's
+// cursor over the script's own line, forges another or reorders what they read,
+// so none may reach stderr (issue #884).
+func wantNoControlRunes(t *testing.T, stderr string) {
+	t.Helper()
+
+	if found := controlCharacterOccurrences(stderr); len(found) > 0 {
+		t.Errorf("stderr holds %s, want every C0 control but a tab or a line feed, DEL, a C1 control (U+0080 to U+009F), a bidi or line-formatting character and an invalid byte filtered or replaced: a CLI's echoed error text can carry a terminal escape, a carriage return or a display reordering that moves the reader's cursor over the script's own line or forges another (issue #884)\nstderr = %q",
+			strings.Join(found, ", "), stderr)
+	}
 }
 
 // wantControlCharactersStripped holds a run's stderr to the message its cloud
 // CLI answered a call with, its control characters gone (issue #884): an ESC, a
-// BEL, a carriage return or a raw C1 byte moves the reader's cursor over the
-// script's own line or forges another, so none may reach stderr, while the
-// message's visible text and its line breaks still do.
+// BEL, a carriage return, a C1 control or a bidi character moves the reader's
+// cursor over the script's own line or forges another, so none may reach
+// stderr, while the message's visible text, its non-ASCII words byte for byte
+// and its line breaks still do.
 func wantControlCharactersStripped(t *testing.T, run scriptRunBase) {
 	t.Helper()
 
 	out := run.base()
 
-	var found []string
-
-	reported := map[byte]bool{}
-
-	for i := 0; i < len(out.stderr); i++ {
-		b := out.stderr[i]
-
-		if controlByteAllowed(b) || reported[b] {
-			continue
-		}
-
-		reported[b] = true
-		found = append(found, fmt.Sprintf("%#02x at offset %d", b, i))
-	}
-
-	if len(found) > 0 {
-		t.Errorf("stderr holds the control bytes %s, want every C0 byte but a tab or a line feed, DEL and a raw C1 byte (0x80 to 0x9f) stripped or replaced: a CLI's echoed error text can carry a terminal escape or a carriage return that moves the reader's cursor over the script's own line or forges another (issue #884)\nstderr = %q",
-			strings.Join(found, ", "), out.stderr)
-	}
+	wantNoControlRunes(t, out.stderr)
 
 	for _, want := range controlCharacterStderrVisible {
 		if !strings.Contains(out.stderr, want) {
