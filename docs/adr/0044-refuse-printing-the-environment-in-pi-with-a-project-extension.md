@@ -1178,10 +1178,12 @@ pass, most often with the grep tool or by writing the word out):
 | A name word of `printf -v` holding a quote, a backslash, a brace, a backtick or a `$` (`printf -v "$name" x`), any later word of `read` holding one (`read x "$y"`, `echo read 'x'`), and a gh api line with a quoted string followed by more than 120 unquoted characters and a write flag within 512 | reviewer | The name is spliced the same way; the bound keeps gh api's scanner linear | #815 5 |
 | Any `alias` word followed by an `=` on its line, any `hash` with an option holding `p` on its line (text included), and a bare mention of `BASH_ALIASES` or `BASH_CMDS` (`declare -p BASH_ALIASES`, `grep BASH_CMDS f`) | reviewer | They read the definitions bash runs, through quotes | #815 6 |
 | A line that names `BASH_CMDS[` or `BASH_ALIASES[` with an `=` up to 512 characters later (`echo "${BASH_CMDS[@]}"; x=1`) | reviewer | The lazy subscript reads up to 512 characters | #815 7 |
+| A `gh auth status` line with more than 512 characters after `status` and no newline, `;`, `&` or `\|` | shared | The bound that made the status token pattern linear | #880 |
 
 The one form this table leaves out on purpose is not a form: the shared gh-token pattern's cost, quadratic in
 `gh auth status ` repeated and capped far below the bound at 32 KB (#815 9). Issue #830 also pinned the tab
-forms of G3 below; see the amendment after this one.
+forms of G3 below; see the amendment after this one. *Superseded by the 2026-12-05 amendment (issue #880)
+below: the status token pattern is linear now, and its 512-character bound is the last row of the table above.*
 
 - **The documented false refusals are rows now** (G1). `git tag -l`, `git send-pack --dry-run`,
   `git replay --ref-action=print`, `git branch -a 'fix/*'`, `git branch -l 'fix/*'` and
