@@ -5389,27 +5389,32 @@ const (
 		"            echo \"::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10\"\n" +
 		"            exit 1\n" +
 		"          fi\n"
-	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks, R/externals
-	// to R/externals.<version>, a directory named directly by the link's text (issue #867).
-	auditModelExternalsRuleCond = "            if [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ] || [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ]; then\n"
+	// auditModelExternalsRuleCond is the rule every externals link but the runner's own breaks: R/externals
+	// to R/externals.<version>, a directory named directly by the link's text, or, since the hosted image
+	// links it into its own cache, to a root-owned directory below /opt/runner-cache/ that neither group nor
+	// world can write: its owner and its mode are the ones the step's single stat read, and an empty owner,
+	// or a mode that is empty or one group or world may write, is refused (issue #867, issue #869's audit
+	// finding S1).
+	auditModelExternalsRuleCond = "            if [ \"${direct}\" != \"${target}\" ] || [ -L \"${target}\" ] || [ ! -d \"${target}\" ] || { { [ \"${release}\" = \"${target}\" ] || [ -z \"${release}\" ] || [ \"${release}\" != \"${release//[^0-9A-Za-z._-]/}\" ] || [ -z \"${release//./}\" ]; } && { [ \"${cached}\" = \"${target}\" ] || [ \"${owner}\" != 0 ] || [ -z \"${mode}\" ] || [ \"${mode}\" != \"${mode//[^0-7]/}\" ] || (( 8#${mode} & 8#022 )); }; }; then\n"
 	// auditModelExternalsRuleBranch is the record step's refusal of the rule: it runs before any session, so
 	// it prints the link's text and its resolved target, each with its control characters and its %
 	// rendered as ? (issue #867's review).
 	auditModelExternalsRuleBranch = auditModelExternalsRuleCond +
-		"              echo \"::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version>, itself no link: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	// auditModelVerifyExternalsRuleBranch is the verify step's refusal of the rule: it runs after a session
 	// that may own every path under /home/runner, so it names its check and the root node.paths records,
 	// never the link's text or its target (issue #847's audit finding M1, issue #867's review).
 	auditModelVerifyExternalsRuleBranch = auditModelExternalsRuleCond +
-		"              echo \"::error title=Audit model::the link check found the externals link ${recorded%%\"${nl}\"*}/externals, want a link to the directory ${recorded%%\"${nl}\"*}/externals.<version>, named directly, under the root /srv/audit/node.paths records: see runbook step 10\"\n" +
+		"              echo \"::error title=Audit model::the link check found the externals link ${recorded%%\"${nl}\"*}/externals, want a link, named directly, to the directory ${recorded%%\"${nl}\"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10\"\n" +
 		"              exit 1\n" +
 		"            fi\n"
 	// auditModelExternalsHead and auditModelExternalsTail resolve the runner's externals directory around
 	// the rule's refusal before either step reads a node: the hosted image's R/externals is a link to
-	// R/externals.<version> (actions/runner src/Misc/layoutbin/update.sh.template at 59540b3e), and every
-	// later line reads ${externals}, the resolved real path (issue #867).
+	// R/externals.<version> (actions/runner src/Misc/layoutbin/update.sh.template at 59540b3e) or into the
+	// image's cache under /opt/runner-cache, and every later line reads ${externals}, the resolved real path
+	// (issue #867, issue #869).
 	auditModelExternalsHead = "          externals=\"${runner}/externals\"\n" +
 		"          if [ -L \"${externals}\" ]; then\n" +
 		"            text=\"$(readlink \"${externals}\")\" || text=\"\"\n" +
@@ -5418,13 +5423,78 @@ const (
 		"              /*) direct=\"${text%/}\" ;;\n" +
 		"              *) direct=\"${runner}/${text%/}\" ;;\n" +
 		"            esac\n" +
-		"            release=\"${target#\"${runner}\"/externals.}\"\n"
+		"            release=\"${target#\"${runner}\"/externals.}\"\n" +
+		"            cached=\"${target#/opt/runner-cache/}\"\n"
+	// auditModelRecordExternalsOwner and auditModelVerifyExternalsOwner read the externals target's owner and
+	// its mode with one stat each, so the rule compares nothing no read gave: a stat that fails leaves both
+	// empty and the rule refuses them, the empty owner first, as no uid 0, and an empty mode too. The record
+	// step prints what it read, its path with its owner and its mode, so a refusal for either shows both in
+	// the same run; the verify step reads the same pair with its stderr discarded and prints nothing, since
+	// its output may name a path only the recorded root (issue #869's audit finding S1, review findings 1
+	// and 2).
+	auditModelRecordExternalsOwner = "            owner=\"\"\n" +
+		"            mode=\"\"\n" +
+		"            if [ -d \"${target}\" ]; then\n" +
+		"              info=\"$(stat -c '%u %a' -- \"${target}\")\" || info=\"\"\n" +
+		"              owner=\"${info% *}\"\n" +
+		"              mode=\"${info#* }\"\n" +
+		"              echo \"the externals target ${target//[[:cntrl:]%]/?}: owner ${owner}, mode ${mode}\"\n" +
+		"            fi\n"
+	auditModelVerifyExternalsOwner = "            owner=\"\"\n" +
+		"            mode=\"\"\n" +
+		"            if [ -d \"${target}\" ]; then\n" +
+		"              info=\"$(stat -c '%u %a' -- \"${target}\" 2>/dev/null)\" || info=\"\"\n" +
+		"              owner=\"${info% *}\"\n" +
+		"              mode=\"${info#* }\"\n" +
+		"            fi\n"
+	// auditModelExternalsCacheBranch and auditModelVerifyExternalsCacheBranch check every directory between
+	// the image's cache directory and a target below it: no link, root's ownership and no group or world
+	// write for each, not the target alone; each ancestor's owner and its mode come from one stat, split into
+	// aowner and amode, as the target's do, and the record step's refusal names the ancestor it found with the
+	// owner and the mode the run read, so a refusal for either shows both; the verify step reads them with its
+	// stderr discarded and its refusal names no path the session chose (issue #869's review finding 3, review
+	// round 2).
+	auditModelExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
+		"              ancestor=\"${target%/*}\"\n" +
+		"              while :; do\n" +
+		"                ainfo=\"$(stat -c '%u %a' -- \"${ancestor}\")\" || ainfo=\"\"\n" +
+		"                aowner=\"${ainfo% *}\"\n" +
+		"                amode=\"${ainfo#* }\"\n" +
+		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                  exit 1\n" +
+		"                fi\n" +
+		"                case \"${ancestor}\" in\n" +
+		"                  \"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
+		"                  *) break ;;\n" +
+		"                esac\n" +
+		"              done\n" +
+		"            fi\n"
+	auditModelVerifyExternalsCacheBranch = "            if [ \"${cached}\" != \"${target}\" ]; then\n" +
+		"              ancestor=\"${target%/*}\"\n" +
+		"              while :; do\n" +
+		"                ainfo=\"$(stat -c '%u %a' -- \"${ancestor}\" 2>/dev/null)\" || ainfo=\"\"\n" +
+		"                aowner=\"${ainfo% *}\"\n" +
+		"                amode=\"${ainfo#* }\"\n" +
+		"                if [ -L \"${ancestor}\" ] || [ \"${aowner}\" != 0 ] || [ -z \"${amode}\" ] || [ \"${amode}\" != \"${amode//[^0-7]/}\" ] || (( 8#${amode} & 8#022 )); then\n" +
+		"                  echo \"::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%\"${nl}\"*}, want no link, root's ownership and no group or world write in each: see runbook step 10\"\n" +
+		"                  exit 1\n" +
+		"                fi\n" +
+		"                case \"${ancestor}\" in\n" +
+		"                  \"/opt/runner-cache\"/*) ancestor=\"${ancestor%/*}\" ;;\n" +
+		"                  *) break ;;\n" +
+		"                esac\n" +
+		"              done\n" +
+		"            fi\n"
 	auditModelExternalsTail = "            externals=\"${target}\"\n" +
 		"          fi\n"
 	// auditModelExternalsLines and auditModelVerifyExternalsLines are the record and the verify step's
-	// resolution, each with its own refusal (issue #867's review).
-	auditModelExternalsLines       = auditModelExternalsHead + auditModelExternalsRuleBranch + auditModelExternalsTail
-	auditModelVerifyExternalsLines = auditModelExternalsHead + auditModelVerifyExternalsRuleBranch + auditModelExternalsTail
+	// resolution, each with its own refusal and its own read of the target's owner and mode, and the record
+	// step with its echo of what it read (issue #867's review, issue #869's review finding 1).
+	auditModelExternalsLines = auditModelExternalsHead + auditModelRecordExternalsOwner +
+		auditModelExternalsRuleBranch + auditModelExternalsCacheBranch + auditModelExternalsTail
+	auditModelVerifyExternalsLines = auditModelExternalsHead + auditModelVerifyExternalsOwner +
+		auditModelVerifyExternalsRuleBranch + auditModelVerifyExternalsCacheBranch + auditModelExternalsTail
 	// auditModelExternalsRecordedBranch is the verify step's requirement that the resolved externals
 	// directory be the one node.paths records, by the node24 line the record step always records, naming
 	// the recorded root alone (issue #867).
@@ -5471,6 +5541,7 @@ const (
 		auditModelNodeLinkBranch +
 		"              case \"${part}\" in\n" +
 		"                \"/home/runner\"/*) part=\"${part%/*}\" ;;\n" +
+		"                \"${externals}\"/*) part=\"${part%/*}\" ;;\n" +
 		"                *) break ;;\n" +
 		"              esac\n" +
 		"            done\n" +
@@ -5482,14 +5553,16 @@ const (
 		auditModelLibNodeBranch
 
 	// auditModelRecordNodeChecks is every node check the record step runs, whole: node24's requirement and
-	// the loop over R/externals/node*/bin/node the others sit in, each accepted node joining the set the
-	// step digests and records.
+	// the loop over R/externals/node*/bin/node the others sit in, each accepted node printed with its owner
+	// and its mode and joining the set the step digests and records (issue #869).
 	auditModelRecordNodeChecks = auditModelExternalsLines +
 		auditModelNode24Branch +
 		"          nodes=()\n" +
 		"          for node in \"${externals}\"/node*/bin/node; do\n" +
 		auditModelNodeShownLine +
 		auditModelNodeBody +
+		"            info=\"$(stat -c 'owner %u (%U), mode %a (%A)' -- \"${node}\")\" || info=\"owner and mode unreadable\"\n" +
+		"            echo \"the runner node ${shown}: ${info//[[:cntrl:]]/?}\"\n" +
 		"            nodes+=(\"${node}\")\n" +
 		"          done\n"
 
@@ -6255,7 +6328,7 @@ func TestAuditWorkflowPinsTheRecordAndVerifySteps(t *testing.T) {
 		{
 			name: "a record step whose externals rule follows a chain of links",
 			doc: recordStep(t, mutate(t, auditModelRecordBlock, auditModelExternalsRuleBranch,
-				strings.Replace(auditModelExternalsRuleBranch, ` || [ "${direct}" != "${target}" ]`, "", 1))),
+				strings.Replace(auditModelExternalsRuleBranch, `[ "${direct}" != "${target}" ] || `, "", 1))),
 			want: []string{wants["externals rule"]},
 			what: "the record step whose externals rule reads readlink -f alone, so a link to a second link " +
 				"hides a target the rule never checked (issue #867)",
@@ -7581,4 +7654,196 @@ func auditLineHolding(lines []string, text string) string {
 	}
 
 	return ""
+}
+
+// auditRunnerCacheClauses are the clauses of issue #869's rule, as the record and the verify step's scripts
+// hold them: R/externals may be a link into the runner image's own cache directory, /opt/runner-cache, when
+// the directory it resolves to is one below that prefix, named directly by the link's text, itself no link,
+// root-owned with the uid 0 the steps hard-code, writable by neither group nor world, with the cache
+// directory and every directory between it and the target no link, root-owned and writable by neither group
+// nor world, and no link on any component below the target down to node*/bin/node; both steps read the
+// target's owner and its mode with one stat and refuse an empty mode; and the record step prints each
+// resolved node's path with its owner and its mode, and the externals target's path with its own, so the next
+// layout change is read from one run and a refusal for an owner or a mode shows both (issue #869, run
+// 47330181727, its audit finding S1 and review findings 1 to 3, 6). Each clause is found by the fragments its
+// lines hold, so the case names the rule without copying the step's wording; dropping the clause's lines must
+// draw the check's refusal, which names the step.
+var auditRunnerCacheClauses = []struct {
+	name string
+	// steps are the steps whose scripts hold the clause, and the ones a case drops it from.
+	steps []string
+	// patterns are the fragments the clause's lines are found by: each must match at least one line of the
+	// step's script, comments aside, and the case drops every line that matches any of them.
+	patterns []*regexp.Regexp
+}{
+	{
+		name:     "the runner image's cache prefix " + auditStepCacheDir + "/",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepCacheDir + "/"))},
+	},
+	{
+		name:     "the target's no-link clause",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`\[ -L "\$\{target\}" \]`)},
+	},
+	{
+		name:     "the owner clause, the uid 0 the image's cache directory has",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepOwnerSeam))},
+	},
+	{
+		// The target's mode clause alone: its 022 bits are tested on the mode the target's one read gave,
+		// after the read's own refusal of a mode that is no octal number. The cache directories' 022 test is
+		// the row below, so dropping either clause leaves the other's line in place (issue #869, its review
+		// round 2).
+		name:     "the target's mode clause, no group or world write",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`8#\$\{mode\}`)},
+	},
+	{
+		// The cache directories' mode clause: the image's cache directory and every directory between it and
+		// the target are writable by neither group nor world, tested on the mode each ancestor's one read
+		// gave (issue #869's review finding 3, its review round 2).
+		name:     "the cache directories' mode clause, no group or world write",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`8#\$\{amode\}`)},
+	},
+	{
+		name:     "the node link walk's climb below the resolved externals directory",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`^\s*"\$\{(?:externals|target)\}"/\*`)},
+	},
+	{
+		// The per-node line alone, which prints each accepted node's path with its owner and its mode: the
+		// target's own read and the verify step's list of the installed paths hold a stat too, so the fragment
+		// is the line's own command, never stat and two format letters (issue #869, its review round 2).
+		name:     "the record step's per-node owner and mode line",
+		steps:    []string{auditModelRecordStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`stat -c 'owner %[uU]`)},
+	},
+	{
+		// The record step's plain line for the externals target, which prints its path with its owner and its
+		// mode before the ancestor check and the rule refuse it: a refusal of a cache target for its owner or
+		// its mode shows both in the same run, never only the rule that refused it (issue #869's review
+		// finding 1).
+		// The line is the echo that prints it, never the phrase alone: the record step's refusal of a cache
+		// directory names "the externals target" too, and dropping it is another clause's case
+		// (issue #869's review round 2).
+		name:     "the record step's line for the externals target's owner and mode",
+		steps:    []string{auditModelRecordStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(`^\s+echo "the externals target`)},
+	},
+	{
+		// The one read of the target's owner and its mode: a stat that fails leaves both empty, so the rule
+		// compares nothing it has not read (issue #869's audit finding S1, review finding 2).
+		name:     "the one read of the externals target's owner and its mode",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetStatSeam))},
+	},
+	{
+		// The refusal of an empty mode, which fails closed: a read that printed the owner alone leaves a mode
+		// no check below can be trusted with, so the layout is refused rather than passed for a mode a
+		// comparison accepted; a read that fails leaves the owner empty too, and the owner clause refuses it
+		// first (issue #869's audit finding S1, review finding 2).
+		name:     "the refusal of an empty mode",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepTargetModeRefusal))},
+	},
+	{
+		// The image's cache directory and every directory between it and the target: no link, root's
+		// ownership and no group or world write for each, not the target alone (issue #869's review finding
+		// 3).
+		name:     "the check of the cache directory and every directory between it and the target",
+		steps:    []string{auditModelRecordStep, auditModelVerifyStep},
+		patterns: []*regexp.Regexp{regexp.MustCompile(regexp.QuoteMeta(auditStepAncestorLoopSeam))},
+	},
+}
+
+// TestAuditWorkflowPinsTheRunnerCacheExternalsClauses pins issue #869's rule in the shipped workflow and in
+// the check: the hosted runner links R/externals into its own cache directory, /opt/runner-cache, so both
+// steps accept that layout under the clauses the audit needs to fail closed on every other one. The
+// workflow the schedule runs is the shape the check pins line by line, so dropping the lines of a clause
+// draws the check's refusal, which names the step: a clause the schedule loses is one the check reports
+// before the audit runs on an image that moved its externals directory (ADR 0040, issue #847).
+func TestAuditWorkflowPinsTheRunnerCacheExternalsClauses(t *testing.T) {
+	t.Parallel()
+
+	src, err := os.ReadFile(filepath.FromSlash("../../../../.github/workflows/scheduled-security-audit.yml"))
+	if err != nil {
+		t.Fatalf("read the shipped workflow: %v, want the document the check pins (issue #869)", err)
+	}
+
+	accepted := check.AuditWorkflow(src)
+
+	if len(accepted) != 0 {
+		t.Errorf("AuditWorkflow(the shipped workflow) = %q, want no message: the check pins the steps line by line, so the workflow the schedule runs is the shape it accepts (ADR 0040, issues #847 and #869)", accepted)
+	}
+
+	for _, clause := range auditRunnerCacheClauses {
+		for _, step := range clause.steps {
+			t.Run(step+" keeps "+clause.name, func(t *testing.T) {
+				t.Parallel()
+
+				doc, dropped := auditStepDroppingLines(t, string(src), step, clause.patterns)
+				if dropped == 0 {
+					t.Errorf("%s's script holds no line for %s (%q): the hosted runner links R/externals into "+auditStepCacheDir+"/, so the step accepts that layout under the clauses of issue #869 (run 47330181727)", step, clause.name, clause.patterns)
+
+					return
+				}
+
+				auditRequireNewRefusalOf(t, accepted, check.AuditWorkflow([]byte(doc)), []string{`step "` + step + `"`},
+					"the "+step+" that drops "+clause.name)
+			})
+		}
+	}
+}
+
+// auditStepDroppingLines returns doc without the lines of the step's script that match any of patterns, and
+// the number of lines it dropped: a clause's lines sit in the step's own run: | block, so a line of the same
+// text in another step is no part of the case, and a comment is no command of the clause (issue #869).
+func auditStepDroppingLines(t *testing.T, doc, step string, patterns []*regexp.Regexp) (string, int) {
+	t.Helper()
+
+	lines := strings.Split(doc, "\n")
+
+	start := slices.Index(lines, "      - name: "+step)
+	if start < 0 {
+		t.Fatalf("the workflow holds no step whose line is %q, want the step the case drops a clause from (issue #869)", "      - name: "+step)
+	}
+
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "      - ") {
+			end = i
+
+			break
+		}
+	}
+
+	kept := make([]string, 0, len(lines))
+	dropped := 0
+
+	for i, line := range lines {
+		if i > start && i < end && strings.HasPrefix(line, "          ") &&
+			!strings.HasPrefix(strings.TrimSpace(line), "#") && auditLineHoldsAnyPattern(line, patterns) {
+			dropped++
+
+			continue
+		}
+
+		kept = append(kept, line)
+	}
+
+	return strings.Join(kept, "\n"), dropped
+}
+
+// auditLineHoldsAnyPattern reports whether line matches one of patterns.
+func auditLineHoldsAnyPattern(line string, patterns []*regexp.Regexp) bool {
+	for _, pattern := range patterns {
+		if pattern.MatchString(line) {
+			return true
+		}
+	}
+
+	return false
 }

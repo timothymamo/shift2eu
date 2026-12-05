@@ -89,6 +89,30 @@ type auditRunnerTree struct {
 	worker string
 	// audit stands in for /srv/audit, where the steps install their manifests.
 	audit string
+	// cache stands in for the runner image's own /opt/runner-cache, the directory the hosted runner links
+	// R/externals into (issue #869). The rewrite puts it in place of that literal in the two steps.
+	cache string
+	// owner is the uid the two steps' owner check expects of the externals target, which the rewrite puts in
+	// place of the uid 0 the shipped steps hard-code: the tree is the test's own uid's, never root's, since a
+	// test that runs as the runner's user cannot own a file as root (issue #869).
+	owner string
+	// cacheOwner is the uid the two steps' ancestor check expects of the image's cache directory and of every
+	// directory between it and the target, which the rewrite puts in place of the uid 0 the shipped steps
+	// hard-code: a case about a cache directory another user owns expects the next uid, as the target's owner
+	// row does (issue #869's review finding 3).
+	cacheOwner string
+	// targetStat is the command the two steps read the externals target's owner and its mode with, in the
+	// test's copy of the step: the read the shipped step runs, unless a case substitutes one that fails, which
+	// leaves both empty and which the rule refuses at the empty owner, or one that prints the owner alone,
+	// which leaves the mode empty and which the rule refuses at the mode: the layout is refused rather than
+	// passed for values no read gave (issue #869's audit finding S1, review finding 2).
+	targetStat string
+	// ancestorStat is the command the two steps read an ancestor cache directory's owner and its mode with, in
+	// the test's copy of the step: the read the shipped step runs, unless a case substitutes one that fails, so
+	// an ancestor whose owner and mode cannot be read refuses rather than passing for an untrusted directory,
+	// and the verify step's own read shows that its stderr, which names the path the session chose, is dropped
+	// (issue #869's review round 2, review round 3).
+	ancestorStat string
 	// temp stands in for $RUNNER_TEMP, root/work/_temp.
 	temp string
 	// action is the upload action's unpacked directory, root/work/_actions/actions/upload-artifact/<commit>.
@@ -1295,9 +1319,11 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
 		// after a session that may own every path under /home/runner, names its check and the root
 		// /srv/audit/node.paths records, and no path the session chose (issue #847's finding M1, issue #867).
 		want []string
-		// absent are the texts the one ::error line must print none of: the paths a verify row's session
-		// chose, the link's own text or the target it resolves to, since either becomes a line of its own
-		// once GitHub un-escapes the %0A in it (issue #847's finding M1, issue #867's review).
+		// absent are the texts the step's output must print none of: the paths a verify row's session chose,
+		// the link's own text or the target it resolves to, since either becomes a line of its own once GitHub
+		// un-escapes the %0A in it (issue #847's finding M1, issue #867's review). A verify row's whole output
+		// is read, not its refusal line alone: the step prints nothing beside the refusal
+		// (issue #869's review round 3).
 		absent []string
 	}{
 		{
@@ -1618,7 +1644,7 @@ func TestAuditRecordAndVerifyStepsRefuseTheRunnerExternalsLink(t *testing.T) {
 			absent := tree.expandAll(tc.absent)
 
 			out, err := tree.run(t, tree.stepCode(t, name))
-			auditRequireExternalsRefusal(t, step, out, err, want, absent)
+			auditRequireExternalsRefusal(t, step, out, err, want, absent, tc.verify)
 		})
 	}
 }
@@ -1734,12 +1760,19 @@ func auditStepExternalsLink(t *testing.T, tree *auditRunnerTree, dir, text strin
 // target it resolves to, each control character and each % rendered as ?, so a future run shows what the
 // image laid down; the verify step runs after a session that may own every path under /home/runner and
 // names its check and the root /srv/audit/node.paths records alone, since GitHub un-escapes the %0A in a
-// session's name into a line of its own (issue #847's finding M1, issue #867).
-func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, want, absent []string) {
+// session's name into a line of its own (issue #847's finding M1, issue #867). Exactly two externals layouts
+// are allowed, R/externals a real directory or a link to R/externals.<version> (issue #867) and a link to a
+// root-owned directory below /opt/runner-cache/ (issue #869), and every other is refused.
+//
+// verify is whether step is the verify step, which runs after the session: its whole output must hold its
+// one refusal and no other line, since no check of it prints a path the session chose or an error of a tool
+// it ran beside the refusal, and absent is then read over the whole output rather than over the refusal line
+// alone (issue #847's finding M1, issue #869's review round 3).
+func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, want, absent []string, verify bool) {
 	t.Helper()
 
 	if err == nil {
-		t.Fatalf("%s passed over the tree, want it to refuse: exactly one externals layout is allowed, R/externals a real directory or a link to R/externals.<version>, and every other is refused before any node's path is read (issue #867)", step)
+		t.Fatalf("%s passed over the tree, want it to refuse: exactly two externals layouts are allowed, R/externals a real directory or a link to R/externals.<version> (issue #867) and a link to a root-owned directory below %s/ that neither group nor world can write (issue #869), and every other is refused before any node's path is read", step, auditStepCacheDir)
 	}
 
 	lines := auditStepCommandLines(out)
@@ -1758,15 +1791,848 @@ func auditRequireExternalsRefusal(t *testing.T, step, out string, err error, wan
 		}
 	}
 
+	if verify {
+		auditRequireNoOtherOutput(t, step, out, lines[0])
+	}
+
+	// The record step's refusal prints the layout the case built, so absent is read over its refusal line;
+	// the verify step's whole output is its refusal, so absent is read over all of it (issue #847's finding
+	// M1, issue #869's review round 3).
+	named := lines[0]
+	if verify {
+		named = out
+	}
+
 	for _, text := range absent {
-		if strings.Contains(lines[0], text) {
-			t.Errorf("%s's refusal line %q prints %q, a path the session chose: after the session every path under /home/runner may be its own, and GitHub un-escapes the %%0A in it into a line of its own, so the verify step names its check and the root /srv/audit/node.paths records, never the link's text or the target it resolves to (issue #847's finding M1, issue #867's review)", step, lines[0], text)
+		if strings.Contains(named, text) {
+			t.Errorf("%s's output %q holds %q, which it must print nowhere: after the session every path under /home/runner may be its own, and GitHub un-escapes the %%0A in it into a line of its own, so the verify step names its check and the root /srv/audit/node.paths records, never the link's text or the target it resolves to, and no check of it prints a tool's error beside its one refusal (issue #847's finding M1, issue #867's review, issue #869's review round 3)", step, named, text)
 		}
 	}
 
 	if !strings.HasSuffix(strings.TrimSpace(lines[0]), "see runbook step 10") {
 		t.Errorf("%s's refusal line %q does not end with %q: every refusal of either step names the runbook step the maintainer recovers from (issue #867)", step, lines[0], "see runbook step 10")
 	}
+}
+
+// auditRequireNoOtherOutput fails unless out holds the refusal and no other non-blank line: the verify step
+// runs after a session that may own every path under /home/runner, so its output is the one refusal line the
+// job fails on, and a tool it ran prints no error of its own beside it (a stat whose stderr is not dropped
+// names the directory the session removed) (issue #847's finding M1, issue #869's review round 3).
+func auditRequireNoOtherOutput(t *testing.T, step, out, refusal string) {
+	t.Helper()
+
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "" || strings.TrimSpace(line) == strings.TrimSpace(refusal) {
+			continue
+		}
+
+		t.Errorf("%s's output holds the line %q beside its one refusal %q, want the refusal alone: after the session every path under /home/runner may be the session's own, so no check of the verify step prints a path or a tool's error of its own beside the one ::error line the job fails on (issue #847's finding M1, issue #869's review round 3)", step, line, refusal)
+	}
+}
+
+// auditStepCacheDir is the runner image's own cache directory, the one below whose slash the hosted runner
+// keeps the externals directory it links R/externals to (issue #869, run 47330181727):
+// /home/runner/actions-runner/cached/2.338.2/externals -> /opt/runner-cache/externals. Both steps hard-code
+// the prefix with its slash, so /opt/runner-cache itself and a lookalike such as /opt/runner-cache-evil are
+// no target either accepts; the tree's rewrite puts its own directory here, which a test can write.
+const auditStepCacheDir = "/opt/runner-cache"
+
+// auditStepOwnerSeam is the comparison of the externals target's owner with the uid 0 the shipped steps
+// hard-code, exactly as the scripts write it: the read of auditStepTargetStatSeam, split into
+// auditStepTargetOwnerSeam and auditStepTargetModeSeam above, and this comparison in the rule. The tree's
+// rewrite puts its own uid in place of the 0, since no file of the tree is root's (issue #869).
+const auditStepOwnerSeam = `"${owner}" != 0`
+
+// auditStepOwnerComparison is the owner comparison the rewrite puts in place of auditStepOwnerSeam for uid.
+func auditStepOwnerComparison(uid string) string {
+	return `"${owner}" != ` + uid
+}
+
+// The two steps read the externals target's owner and its mode with one stat, as issue #869's audit finding
+// S1 requires: a stat that fails leaves both empty, and the rule refuses them, the empty owner first, as an
+// empty owner is no uid 0, so a target whose owner and mode could not be read is refused rather than
+// compared as if it had been read. The seams below are the literals the tree's rewrite and the cases read
+// the steps' own text by; the production text keeps them as they are written here (issue #869's audit
+// finding S1, review finding 2).
+const (
+	// auditStepTargetStatSeam is the one command the two steps read the target's owner and its mode with,
+	// exactly as the scripts write it. The rewrite puts a case's own command in its place: one that fails, or
+	// one that prints the owner alone, so the mode is empty (issue #869's audit finding S1, review finding 2).
+	auditStepTargetStatSeam = `stat -c '%u %a' -- "${target}"`
+
+	// auditStepTargetOwnerSeam and auditStepTargetModeSeam split the read's one line into the owner and the
+	// mode, exactly as the scripts write them: the owner is what precedes the single space and the mode what
+	// follows it, and both are empty when the read printed nothing. The owner comparison
+	// auditStepOwnerSeam and the mode refusal auditStepTargetModeRefusal then read those two variables
+	// (issue #869's audit finding S1).
+	auditStepTargetOwnerSeam = `owner="${info% *}"`
+	auditStepTargetModeSeam  = `mode="${info#* }"`
+
+	// auditStepTargetModeRefusal is the rule's refusal of an empty mode, in both steps, which catches the read
+	// that printed the owner alone: a mode no read gave is one the group and world write check below it cannot
+	// be trusted with, so the layout is refused in the rule's one line rather than passed; a read that fails
+	// leaves the owner empty too, and the owner clause before it refuses that first (issue #869's audit
+	// finding S1, review finding 2).
+	auditStepTargetModeRefusal = `[ -z "${mode}" ]`
+
+	// auditStepTargetLineSeam begins the record step's plain line for the externals target, which prints its
+	// path with its real owner and its real mode before either the ancestor check or the rule refuses it, so
+	// one run shows the values a refusal of a cache target for its owner or its mode is about; the verify
+	// step prints no such line, since after the session it names no path the session chose (issue #847's
+	// finding M1, issue #869's review finding 1). The cases read the line by auditStepTargetLinePrefix alone,
+	// its control characters rendered as ? and its values from the tree.
+	auditStepTargetLinePrefix = "the externals target"
+	auditStepTargetLineSeam   = auditStepTargetLinePrefix + " ${target"
+
+	// auditStepAncestorStatSeam is the one command both steps read an ancestor's owner and its mode with,
+	// exactly as the scripts write it above auditStepCacheOwnerSeam: one stat per directory on the walk, whose
+	// failure leaves both empty (issue #869's review round 2).
+	auditStepAncestorStatSeam = `stat -c '%u %a' -- "${ancestor}"`
+
+	// auditStepAncestorLoopSeam starts the walk both steps take from the target's parent up to the image's
+	// cache directory itself, and auditStepAncestorLinkSeam is the walk's no-link check of each directory on
+	// it: the cache directory and every directory between it and the target are no link, root's and writable
+	// by neither group nor world, since a group or another user that may write one may swap the nodes the
+	// action runs on (issue #869's review finding 3).
+	auditStepAncestorLoopSeam = `ancestor="${target%/*}"`
+	auditStepAncestorLinkSeam = `[ -L "${ancestor}" ]`
+)
+
+// auditStepCacheOwnerSeam is the comparison of an ancestor cache directory's owner with the uid 0 the
+// shipped steps hard-code, exactly as the scripts write it: the one read of the ancestor's owner and its mode
+// in auditStepAncestorStatSeam, split into aowner and amode, and this comparison of aowner with the 0. The
+// tree's rewrite puts its own uid in place of the 0, and a case about a cache directory another user owns
+// puts the next uid there, since no directory of the tree is root's (issue #869's review finding 3, review
+// round 2).
+const auditStepCacheOwnerSeam = `"${aowner}" != 0`
+
+// auditStepCacheOwnerComparison is the ancestor comparison the rewrite puts in place of
+// auditStepCacheOwnerSeam for uid.
+func auditStepCacheOwnerComparison(uid string) string {
+	return `"${aowner}" != ` + uid
+}
+
+// auditStepRequireRunnerCacheSeams fails unless the step's script holds the literals the tree's rewrite
+// puts its own cache directory, its own uids and a case's own target read in place of, and the literals the
+// rule refuses an unreadable owner or mode and an untrusted ancestor directory by: a step that words any of
+// them differently would run its owner check against a uid no file of the tree has, its cache rule against
+// a prefix no directory of the tree is below, or its ancestor check past a directory the case loosened, so
+// the cases would fail on a seam rather than on the behaviour they pin. The record step holds the plain
+// line for the target as well, and the verify step holds none of it: after the session it names no path the
+// session chose (issue #847's finding M1, issue #869, its review findings 1 to 3).
+func auditStepRequireRunnerCacheSeams(t *testing.T, step string, code []string) {
+	t.Helper()
+
+	text := strings.Join(code, "\n")
+
+	for _, seam := range []struct{ literal, what string }{
+		{
+			literal: auditStepCacheDir + "/",
+			what:    "the prefix " + auditStepCacheDir + "/ of the runner image's own cache directory, the directory the hosted runner links R/externals into",
+		},
+		{
+			literal: auditStepTargetStatSeam,
+			what:    "the one read of the externals target's owner and its mode, " + auditStepTargetStatSeam + ", above " + auditStepTargetOwnerSeam + " and " + auditStepTargetModeSeam,
+		},
+		{
+			literal: auditStepOwnerSeam,
+			what:    "the owner comparison " + auditStepOwnerSeam + ", the uid 0 a root-owned cache directory has",
+		},
+		{
+			literal: auditStepTargetModeRefusal,
+			what:    "the refusal " + auditStepTargetModeRefusal + " of a mode no stat could read, which fails closed",
+		},
+		{
+			literal: auditStepAncestorLoopSeam,
+			what:    "the start " + auditStepAncestorLoopSeam + " of the walk from the target's parent up to " + auditStepCacheDir,
+		},
+		{
+			literal: auditStepAncestorLinkSeam,
+			what:    "the walk's no-link check " + auditStepAncestorLinkSeam + " of each directory between the target and " + auditStepCacheDir,
+		},
+		{
+			literal: auditStepCacheOwnerSeam,
+			what:    "the ancestor comparison " + auditStepCacheOwnerSeam + ", the uid 0 the image's cache directory has",
+		},
+		{
+			literal: auditStepAncestorStatSeam,
+			what:    "the one read " + auditStepAncestorStatSeam + " of each ancestor's owner and its mode, above the walk's comparison with the uid 0 the image's cache directory has",
+		},
+	} {
+		if !strings.Contains(text, seam.literal) {
+			t.Fatalf("%s's script holds no line with %s, so the tree's rewrite cannot put its own in its place: the hosted runner links R/externals into "+auditStepCacheDir+"/, and the steps accept that layout under the clauses of issue #869 (run 47330181727, its review findings 1 to 3)", step, seam.what)
+		}
+	}
+
+	if step == auditModelRecordStep {
+		if !strings.Contains(text, auditStepTargetLineSeam) {
+			t.Fatalf("%s's script holds no line beginning %q, the plain line that prints the externals target's path with its owner and its mode: the record step prints it before the ancestor check and the rule, so a refusal of a cache target for its owner or its mode shows both in the same run (issue #869's review finding 1)", step, auditStepTargetLineSeam)
+		}
+
+		return
+	}
+
+	if strings.Contains(text, auditStepTargetLineSeam) {
+		t.Fatalf("%s's script holds %q, the record step's plain line for the externals target: the verify step runs after a session that may own every path under /home/runner, so it names no path the session chose, and the target's own line is the record step's alone (issue #847's finding M1, issue #869's review finding 1)", step, auditStepTargetLineSeam)
+	}
+}
+
+// TestAuditRecordAndVerifyStepsAcceptTheRunnerCacheExternalsLink pins issue #869's positive half: R/externals
+// may be a link into the runner image's own cache directory, /opt/runner-cache, the layout the hosted
+// runner leaves (run 47330181727), and every later check works on the resolved real paths - the node glob,
+// each node's readlink -f check and its lib checks, the digests in /srv/audit/actions.sha256 and the paths
+// /srv/audit/node.paths records. The record step prints each resolved node's path with its owner and its
+// mode, and the externals target's path with its own, so the next layout change is read from one run, and
+// the verify step accepts the layout the record step recorded and prints no such line, naming no path the
+// session chose. The runner root node.paths records stays R, the directory both steps bind to the executing
+// Runner.Worker.
+func TestAuditRecordAndVerifyStepsAcceptTheRunnerCacheExternalsLink(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// target is the directory below the image's cache directory that holds the nodes, as the hosted
+		// image keeps its externals directory there (issue #869).
+		target func(tree *auditRunnerTree) string
+	}{
+		{
+			name: "the image's externals directory below /opt/runner-cache",
+			target: func(tree *auditRunnerTree) string {
+				return filepath.Join(tree.cache, "externals")
+			},
+		},
+		{
+			// The prefix allows any directory below it, the image's own layout being one of them: a version
+			// directory's externals directory is one the rule accepts as readily (issue #869).
+			name: "a version directory's externals directory below /opt/runner-cache",
+			target: func(tree *auditRunnerTree) string {
+				return filepath.Join(tree.cache, auditStepExternalsVersion, "externals")
+			},
+		},
+	} {
+		t.Run("both steps read the node set behind "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+
+			record := tree.stepCode(t, auditModelRecordStep)
+			verify := tree.stepCode(t, auditModelVerifyStep)
+
+			auditStepRequireRunnerCacheSeams(t, auditModelRecordStep, record)
+			auditStepRequireRunnerCacheSeams(t, auditModelVerifyStep, verify)
+
+			real := auditStepRunnerCacheLink(t, tree, tc.target(tree))
+			nodes := tree.nodesUnder(real)
+
+			out, err := tree.run(t, record)
+			if err != nil {
+				t.Fatalf("the record step over the hosted runner's own cache layout, R/externals -> %q, failed: %v, output %q: the image links its externals directory into "+auditStepCacheDir+"/, so the step accepts a directory below that prefix and reads the real paths behind the link (issue #869)", real, err, out)
+			}
+
+			digests := tree.digests(t)
+
+			var digested []string
+
+			for path := range digests {
+				if strings.Contains(path, "/externals") {
+					digested = append(digested, path)
+				}
+			}
+
+			slices.Sort(digested)
+
+			want := slices.Clone(nodes)
+			slices.Sort(want)
+
+			if diff := cmp.Diff(want, digested); diff != "" {
+				t.Errorf("the manifest's node digest lines differ from the nodes behind the image's cache link (-want +got):\n%s\nthe record step digests each node by its readlink -f path, %s, never by the link's own path (issue #869)", diff, real)
+			}
+
+			tree.requireNodePaths(t, nodes)
+			auditRequireOwnerModeLines(t, out, nodes)
+			auditRequireExternalsTargetLine(t, out, real)
+
+			verifyOut, err := tree.run(t, verify)
+			if err != nil {
+				t.Fatalf("the verify step over the tree the record step accepted failed: %v, output %q: it applies the same rule to the image's cache layout and compares the same real paths, so the files it digests are the ones the record step digested (issue #869)", err, verifyOut)
+			}
+
+			if strings.Contains(verifyOut, auditStepTargetLinePrefix) {
+				t.Errorf("the verify step's output %q holds %q, the record step's plain line for the externals target: the verify step runs after a session that may own every path under /home/runner, so it names its check and the root /srv/audit/node.paths records alone, never the link's text or the target it resolves to (issue #847's finding M1, issue #869's review finding 1)", verifyOut, auditStepTargetLinePrefix)
+			}
+		})
+	}
+}
+
+// auditStepRunnerCacheLink puts the nodes the release ships into dir, below the runner image's cache
+// directory, and makes R/externals a link to dir, as the hosted runner leaves it: the link's own text is the
+// directory's absolute path (issue #869, run 47330181727). It returns dir. The directory is the test's own
+// uid's, which the tree's rewrite puts in place of root's, with the mode a directory the image keeps has:
+// writable by neither group nor world.
+func auditStepRunnerCacheLink(t *testing.T, tree *auditRunnerTree, dir string) string {
+	t.Helper()
+
+	for _, node := range []string{"node20", "node24"} {
+		auditStepFile(t, filepath.Join(dir, node, "bin", "node"), auditStepNodeCanary+" "+node+"\n")
+		auditStepFile(t, filepath.Join(dir, node, "lib", "node_modules", "npm", "bin", "npm-cli.js"), "npm\n")
+	}
+
+	for _, node := range []string{"node20_alpine", "node24_alpine"} {
+		auditStepFile(t, filepath.Join(dir, node, "bin", "node"), auditStepNodeCanary+" "+node+"\n")
+	}
+
+	externals := filepath.Join(tree.runner, "externals")
+
+	auditStepRemove(t, externals)
+	auditStepSymlink(t, externals, dir)
+
+	return dir
+}
+
+// auditRequireOwnerModeLines fails unless out holds, for each node, one line that names the node's path with
+// its owner and its mode: the record step prints them for every resolved node path, so the next layout
+// change is diagnosed from one run's log (issue #869). The mode is read as stat prints it, in octal (%a) or
+// in its symbolic form (%A), whichever the step chose.
+func auditRequireOwnerModeLines(t *testing.T, out string, nodes []string) {
+	t.Helper()
+
+	auditStepRequireOwnerUID(t)
+
+	lines := strings.Split(out, "\n")
+
+	for _, node := range nodes {
+		info, err := os.Stat(node)
+		if err != nil {
+			t.Fatalf("os.Stat(%q) = %v, want the node the record step prints (issue #869)", node, err)
+		}
+
+		owner := strconv.Itoa(int(auditStepOwnerUID(t, node, info)))
+		modes := []string{auditStepModeText(t, node, info), info.Mode().String()}
+
+		found := false
+
+		for _, line := range lines {
+			if strings.HasPrefix(line, "::") || !strings.Contains(line, node) || !strings.Contains(line, owner) {
+				continue
+			}
+
+			if slices.ContainsFunc(modes, func(mode string) bool { return strings.Contains(line, mode) }) {
+				found = true
+
+				break
+			}
+		}
+
+		if !found {
+			t.Errorf("the record step's output %q holds no line naming %q with its owner %s and its mode %q or %q: the step prints one line per resolved node path with the path, its owner and its mode, so the next change of the image's layout is read from one run (issue #869)", out, node, owner, modes[0], modes[1])
+		}
+	}
+}
+
+// auditRequireExternalsTargetLine fails unless out holds the record step's plain line for the externals
+// target: its path with its real owner and its real mode, as a Unix stat reports them for the directory the
+// case built. The step prints it before its ancestor check and its rule, so a refusal of a cache target for
+// its owner or its mode shows both in the same run, never only the rule that refused it (issue #869's review
+// finding 1). The line is no workflow command: a name it holds is rendered with its control characters as ?,
+// so it starts no second :: line. The uid is the target's own, which no seam of the tree stands in for: a
+// case that expects another uid of the rule still reads the owner the file has.
+func auditRequireExternalsTargetLine(t *testing.T, out, target string) {
+	t.Helper()
+
+	auditStepRequireOwnerUID(t)
+
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("os.Stat(%q) = %v, want the externals target the record step prints (issue #869's review finding 1)", target, err)
+	}
+
+	owner := strconv.Itoa(int(auditStepOwnerUID(t, target, info)))
+	modes := []string{auditStepModeText(t, target, info), info.Mode().String()}
+
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "::") || !strings.Contains(line, auditStepTargetLinePrefix) || !strings.Contains(line, target) || !strings.Contains(line, owner) {
+			continue
+		}
+
+		if slices.ContainsFunc(modes, func(mode string) bool { return strings.Contains(line, mode) }) {
+			return
+		}
+	}
+
+	t.Errorf("the record step's output %q holds no plain line naming the externals target %q with its owner %s and its mode %q or %q: the record step prints the target's path, its owner and its mode before its rule refuses the layout, so a refusal for the owner or the mode shows both in one run (issue #869's review finding 1)", out, target, owner, modes[0], modes[1])
+}
+
+// auditStepMode sets path's mode, as an image or a session that loosened a directory would have it
+// (issue #869).
+func auditStepMode(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("os.Chmod(%q, %04o) = %v, want the mode the case is about (issue #869)", path, mode, err)
+	}
+}
+
+// auditOwnerAndModeText returns the cache directory check's record refusal for path, as the record step
+// prints it: the directory's path with its owner uid and its mode as stat -c '%a' writes it, setuid, setgid
+// and sticky bits included, all read from the tree the case built, so neither the test's uid, its umask nor a
+// directory that inherited a setgid bit is assumed (issue #869's review rounds 2 and 3).
+func auditOwnerAndModeText(t *testing.T, path string) string {
+	t.Helper()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("os.Stat(%q) = %v, want the cache directory the case loosened, whose owner and mode the refusal prints (issue #869's review round 2)", path, err)
+	}
+
+	return path + " with owner " + strconv.FormatUint(uint64(auditStepOwnerUID(t, path, info)), 10) +
+		" and mode " + auditStepModeText(t, path, info)
+}
+
+// TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink pins issue #869's other half: a link into
+// the image's cache directory is accepted only when its target is a directory below /opt/runner-cache/,
+// named directly by the link's text, itself no link, root-owned, writable by neither group nor world, with
+// the image's cache directory and every directory between it and the target no link, root-owned and writable
+// by neither group nor world, and no link on any component below the target down to a node. Both steps read
+// the target's owner and its mode with one stat that fails closed: a stat that fails leaves both empty, and
+// the rule refuses the empty owner first, as no uid 0, so the layout is refused rather than compared as if
+// it had been read. Every other layout is refused before any node's path is read, in one
+// ::error title=Audit model:: line that prints the layout the record step read and ends with the runbook
+// step the maintainer recovers from; the verify step, which runs after a session that may own every path
+// under /home/runner, names only its check, the root /srv/audit/node.paths records and the literal cache
+// prefix, and refuses a link retargeted to another cache directory after the record step (issues #847, #867
+// and #869, its audit finding S1 and review findings 1 to 3, 6).
+func TestAuditRecordAndVerifyStepsRefuseTheRunnerCacheExternalsLink(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// verify is whether the verify step is the step that must refuse: it runs over the cache layout the
+		// record step accepts, which the case changes afterwards; otherwise the case builds the refused
+		// layout before the record step (issue #869).
+		verify bool
+		// cacheTarget is the directory below the image's cache directory a verify row records the nodes in,
+		// {cache}/externals unless the case needs a directory between the cache directory and it
+		// (issue #869's review finding 3).
+		cacheTarget func(tree *auditRunnerTree) string
+		// line is whether the record step must print its plain line for the externals target the row built,
+		// {cache}/externals, in the same run as its refusal: the line shows the owner and the mode the rule
+		// refused (issue #869's review finding 1).
+		line bool
+		// ownerMode is the path the cache directory check's record refusal must name with its owner and its
+		// mode, as the tree has them: the directory the walk refused, so a refusal for either shows the
+		// ancestor the run read, not the target alone (issue #869's review round 2).
+		ownerMode string
+		// apply leaves the layout the case is about in the tree.
+		apply func(t *testing.T, tree *auditRunnerTree)
+		// want are the texts the one ::error line must print, with the tree's placeholders: a record row,
+		// which runs before any session, prints the link's own text and the target it resolves to, and a
+		// verify row names its check and the root /srv/audit/node.paths records alone (issue #847's finding
+		// M1, issue #867).
+		want []string
+		// absent are the texts the one ::error line must print none of, the paths a verify row's session
+		// chose: a verify row's whole output is read, since the step prints nothing beside the refusal
+		// (issue #847's finding M1, issue #867, issue #869's review round 3).
+		absent []string
+	}{
+		{
+			// The prefix is compared with its slash: a directory whose name merely starts with the same
+			// characters, /opt/runner-cache-evil, is no directory below /opt/runner-cache/ (issue #869).
+			name: "the record step refuses a target under a cache-prefix lookalike",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.expand("{lookalike}"), "externals"))
+			},
+			want: []string{"{lookalike}/externals"},
+		},
+		{
+			// /opt/runner-cache itself is no directory below /opt/runner-cache/, so a link to it is refused
+			// however like the image's layout its text reads (issue #869).
+			name: "the record step refuses a link to the image's cache directory itself",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepFile(t, filepath.Join(tree.cache, "externals", "node24", "bin", "node"), auditStepNodeCanary+" node24\n")
+
+				auditStepRemove(t, filepath.Join(tree.runner, "externals"))
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals"), tree.cache)
+			},
+			want: []string{"{cache}"},
+		},
+		{
+			name: "the record step refuses a target outside /home/runner and the image's cache",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.expand("{outside}"), "runner-cache", "externals"))
+			},
+			want: []string{"{outside}/runner-cache/externals"},
+		},
+		{
+			name: "the record step refuses a group-writable target",
+			line: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepMode(t, auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals")), 0o770)
+			},
+			want: []string{"{cache}/externals"},
+		},
+		{
+			name: "the record step refuses a world-writable target",
+			line: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepMode(t, auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals")), 0o707)
+			},
+			want: []string{"{cache}/externals"},
+		},
+		{
+			// The image's cache directory is root's: a directory another user owns is one no step of the job
+			// can trust, since that user may swap the nodes the action runs on (issue #869). The case expects
+			// the next uid in place of the tree's own, which is what the shipped steps' 0 is rewritten to. The
+			// target's own line prints the uid the case's target really has, so the run shows the owner the
+			// rule refused beside the uid it wants (issue #869's review finding 1).
+			name: "the record step refuses a target another user owns",
+			line: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+
+				tree.owner = strconv.Itoa(os.Getuid() + 1)
+			},
+			want: []string{"{cache}/externals"},
+		},
+		{
+			name: "the record step refuses a target that is itself a link",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				real := auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals.real"))
+
+				auditStepSymlink(t, filepath.Join(tree.cache, "externals"), real)
+
+				auditStepRemove(t, filepath.Join(tree.runner, "externals"))
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals"), filepath.Join(tree.cache, "externals"))
+			},
+			want: []string{"{cache}/externals"},
+		},
+		{
+			name: "the record step refuses a target reached through a second link",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				real := auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+
+				auditStepSymlink(t, filepath.Join(tree.cache, "link"), real)
+
+				auditStepRemove(t, filepath.Join(tree.runner, "externals"))
+				auditStepSymlink(t, filepath.Join(tree.runner, "externals"), filepath.Join(tree.cache, "link"))
+			},
+			want: []string{"{cache}/link"},
+		},
+		{
+			// The node link walk climbs below the resolved externals directory to the node, so a link at
+			// node24 is the walk's own refusal, naming the exact path it found and the node it is on the way
+			// to: without the walk's "${externals}"/* arm the node's own real-path check would refuse the
+			// tree, and the case is about the link the walk climbs to (issue #869's audit finding S2, review
+			// finding 6).
+			name: "the record step refuses a link at node24 below the target",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheNodeLink(t, tree, "node24", "node24.real")
+			},
+			want: []string{"the link check found a link at {cache}/externals/node24,", "on the path of the runner node {cache}/externals/node24/bin/node"},
+		},
+		{
+			name: "the record step refuses a link at node24's bin below the target",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheNodeLink(t, tree, filepath.Join("node24", "bin"), filepath.Join("node24", "bin.real"))
+			},
+			want: []string{"the link check found a link at {cache}/externals/node24/bin,", "on the path of the runner node {cache}/externals/node24/bin/node"},
+		},
+		{
+			// The image's cache directory is one of the directories the rule trusts, so it is checked as the
+			// target is: a cache directory its group can write lets that group swap the nodes the action runs
+			// on as readily as a writable target would, and the refusal names the directory it refused with
+			// the owner and the mode the run read (issue #869's review finding 3, review round 2).
+			name:      "the record step refuses a group-writable cache directory",
+			ownerMode: "{cache}",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+				auditStepMode(t, tree.cache, 0o770)
+			},
+			want: []string{"the cache directory check", "{cache}/externals"},
+		},
+		{
+			name:      "the record step refuses a world-writable cache directory",
+			ownerMode: "{cache}",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+				auditStepMode(t, tree.cache, 0o707)
+			},
+			want: []string{"the cache directory check", "{cache}/externals"},
+		},
+		{
+			// The mode the record step prints is stat -c '%a' as it renders it, the setuid, setgid and sticky
+			// bits above the nine permission bits included: a cache directory that inherited its parent's
+			// setgid bit is refused for its group write, and the refusal prints 2770, not the 770
+			// os.FileMode.Perm keeps, so the expected refusal is read as the step printed the mode
+			// (issue #869's review round 3).
+			name:      "the record step refuses a setgid cache directory its group can write",
+			ownerMode: "{cache}",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+				auditStepMode(t, tree.cache, 0o770|os.ModeSetgid)
+			},
+			want: []string{"the cache directory check", "{cache}/externals"},
+		},
+		{
+			// The cache directory's own owner is read with the literal of its own seam, so a case that
+			// expects another uid there refuses the cache directory alone: the target keeps the tree's uid,
+			// and only the ancestor check can refuse this layout (issue #869's review finding 3).
+			name:      "the record step refuses a cache directory another user owns",
+			ownerMode: "{cache}",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+
+				tree.cacheOwner = strconv.Itoa(os.Getuid() + 1)
+			},
+			want: []string{"the cache directory check", "{cache}/externals"},
+		},
+		{
+			// Every directory between the cache directory and the target is checked, not the cache directory
+			// alone: the image's own cache may nest the externals directory one level down, and a directory
+			// between them that its group can write is as good as a writable cache directory
+			// (issue #869's review finding 3).
+			name:      "the record step refuses a group-writable directory between the cache directory and the target",
+			ownerMode: "{cache}/a",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "a", "externals"))
+				auditStepMode(t, filepath.Join(tree.cache, "a"), 0o770)
+			},
+			want: []string{"the cache directory check", "{cache}/a/externals"},
+		},
+		{
+			// The walk runs to the image's cache directory itself, not to the directory below it: a target
+			// one directory down, whose own directory is as the image keeps it, is refused when only the
+			// cache directory is one its group can write. A case that anchors the walk's climb on two
+			// components below the prefix stops before it reads the cache directory at all
+			// (issue #869's review round 2, the audit's L1). The row wants the directory the refusal found and
+			// the owner and the mode it read, so a refusal of the directory below it is another row's.
+			name:      "the record step refuses a group-writable cache directory above a directory between it and the target",
+			ownerMode: "{cache}",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "a", "externals"))
+				auditStepMode(t, tree.cache, 0o770)
+			},
+			want: []string{"the cache directory check found {cache} with owner", "{cache}/a/externals"},
+		},
+		{
+			// The auditor's S1: the target's owner and its mode come from one stat, so a stat that fails
+			// leaves both empty, and the step refuses the layout in its one rule line instead of comparing
+			// values it never read. The case substitutes a read that fails for the step's own, which is the
+			// seam the tree's rewrite puts a case's command in place of (issue #869's audit finding S1,
+			// review finding 2).
+			name: "the record step refuses a target whose owner and mode cannot be read",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+
+				tree.targetStat = "/bin/false"
+			},
+			want: []string{"the link check", "{cache}/externals"},
+		},
+		{
+			// An empty mode refuses on its own: the case's read prints the owner and the separator alone, so
+			// the owner parses as the tree's own uid and the owner clause passes; only the refusal of an
+			// empty mode can refuse this layout (issue #869's audit finding S1, review finding 2).
+			name: "the record step refuses a target whose mode reads empty",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+
+				tree.targetStat = `stat -c '%u ' -- "${target}"`
+			},
+			want: []string{"the link check", "{cache}/externals"},
+		},
+		{
+			// The target's mode is refused when it is no octal number, before its 022 bits are tested in
+			// shell arithmetic: the case's read prints an owner the tree's uid matches and the mode 9x, so
+			// only the refusal of a mode that is no octal number can refuse this layout, where arithmetic on
+			// it either errors or passes (issue #869's review round 2, finding 2).
+			name: "the record step refuses a target whose mode is no octal number",
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+
+				tree.targetStat = `printf '%d 9x\n' ` + strconv.Itoa(os.Getuid())
+			},
+			want: []string{"the link check", "{cache}/externals"},
+		},
+		{
+			// Rule 6 of issue #867, over the image's cache layout: the verify step requires the resolved
+			// externals directory to be the one node.paths records, so a link the session retargeted at
+			// another cache directory is refused before any node is read, and the refusal names the recorded
+			// root, never the directory the session chose (issue #869).
+			name:   "the verify step refuses a link retargeted to another cache directory",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, auditStepExternalsVersion, "externals"))
+			},
+			want:   []string{"an externals directory other than the one", "{R}"},
+			absent: []string{"{cache}/" + auditStepExternalsVersion},
+		},
+		{
+			// The verify step checks the cache directory and every directory between it and the target as
+			// the record step does, since the session may have loosened one after the record step ran
+			// (issue #869's review finding 3).
+			name:   "the verify step refuses a group-writable cache directory",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepMode(t, tree.cache, 0o770)
+			},
+			want: []string{"the cache directory check", "{cache}/", "{R}"},
+		},
+		{
+			name:   "the verify step refuses a cache directory another user owns",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				tree.cacheOwner = strconv.Itoa(os.Getuid() + 1)
+			},
+			want: []string{"the cache directory check", "{cache}/", "{R}"},
+		},
+		{
+			// The verify step reads each ancestor's owner and its mode with one stat of its own, and that read's
+			// stderr is dropped: a session that took the directory away leaves a read whose error names the
+			// directory's path, a path the session chose, beside the step's one refusal. The case's read fails
+			// as such a stat does, printing stat's own error, so the row fails unless the step prints the one
+			// pathless refusal and no line of the read beside it (issue #869's review round 3).
+			name:   "the verify step refuses a cache directory whose owner and mode cannot be read",
+			verify: true,
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				tree.ancestorStat = `stat -c '%u %a' -- "${ancestor}/missing"`
+			},
+			want:   []string{"the cache directory check", "{cache}/", "{R}"},
+			absent: []string{"{cache}/missing", "stat:"},
+		},
+		{
+			// The verify step names the recorded root and the literal prefix alone, never the directory
+			// between the cache directory and the target the session could have loosened (issue #847's
+			// finding M1, issue #869's review findings 2 and 3).
+			name:   "the verify step refuses a group-writable directory between the cache directory and the target",
+			verify: true,
+			cacheTarget: func(tree *auditRunnerTree) string {
+				return filepath.Join(tree.cache, "a", "externals")
+			},
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepMode(t, filepath.Join(tree.cache, "a"), 0o770)
+			},
+			want:   []string{"the cache directory check", "{cache}/", "{R}"},
+			absent: []string{"{cache}/a"},
+		},
+		{
+			// The verify step's walk runs to the image's cache directory itself too: a target one directory
+			// down, whose own directory is as the image keeps it, is refused when the session loosened only
+			// the cache directory, and the refusal names the recorded root and the literal prefix alone
+			// (issue #869's review round 2, the audit's L1).
+			name:   "the verify step refuses a group-writable cache directory above a directory between it and the target",
+			verify: true,
+			cacheTarget: func(tree *auditRunnerTree) string {
+				return filepath.Join(tree.cache, "a", "externals")
+			},
+			apply: func(t *testing.T, tree *auditRunnerTree) {
+				t.Helper()
+
+				auditStepMode(t, tree.cache, 0o770)
+			},
+			want:   []string{"the cache directory check", "{cache}/", "{R}"},
+			absent: []string{"{cache}/a"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree := newAuditRunnerTree(t)
+
+			step, name := "the record step", auditModelRecordStep
+
+			if tc.verify {
+				step, name = "the verify step", auditModelVerifyStep
+
+				target := filepath.Join(tree.cache, "externals")
+				if tc.cacheTarget != nil {
+					target = tc.cacheTarget(tree)
+				}
+
+				auditStepRunnerCacheLink(t, tree, target)
+
+				if out, err := tree.run(t, tree.stepCode(t, auditModelRecordStep)); err != nil {
+					t.Fatalf("the record step over the image's cache layout failed: %v, output %q: the case changes the tree after the record step accepted it, so the tree it recorded is the one the image laid out (issue #869)", err, out)
+				}
+			}
+
+			tc.apply(t, tree)
+
+			want := tree.expandAll(tc.want)
+			if tc.ownerMode != "" {
+				want = append(want, auditOwnerAndModeText(t, tree.expand(tc.ownerMode)))
+			}
+
+			out, err := tree.run(t, tree.stepCode(t, name))
+			auditRequireExternalsRefusal(t, step, out, err, want, tree.expandAll(tc.absent), tc.verify)
+
+			if tc.line {
+				auditRequireExternalsTargetLine(t, out, filepath.Join(tree.cache, "externals"))
+			}
+		})
+	}
+}
+
+// auditStepRunnerCacheNodeLink lays the image's cache layout out and makes path, a component below the target
+// down to a node, a link to the directory it was, as an image that keeps a node's directory behind a link
+// would: away is where the component moves to, relative to the target directory (issue #869).
+func auditStepRunnerCacheNodeLink(t *testing.T, tree *auditRunnerTree, path, away string) {
+	t.Helper()
+
+	dir := auditStepRunnerCacheLink(t, tree, filepath.Join(tree.cache, "externals"))
+	at, moved := filepath.Join(dir, path), filepath.Join(dir, away)
+
+	if err := os.Rename(at, moved); err != nil {
+		t.Fatalf("os.Rename(%q, %q) = %v, want the component where the image's layout linked it (issue #869)", at, moved, err)
+	}
+
+	auditStepSymlink(t, at, moved)
 }
 
 // requireOneRefusalLine fails unless step failed with exactly one ::error title=Audit model:: line, that
@@ -2056,13 +2922,18 @@ func newAuditRunnerTree(t *testing.T) *auditRunnerTree {
 	tree := &auditRunnerTree{
 		root:    filepath.Join(base, "home", "runner"),
 		audit:   filepath.Join(base, "srv", "audit"),
+		cache:   filepath.Join(base, "opt", "runner-cache"),
 		scripts: filepath.Join(base, "scripts"),
 	}
 	tree.runner = filepath.Join(tree.root, "actions-runner", "cached", "2.338.2")
 	tree.temp = filepath.Join(tree.root, "work", "_temp")
 	tree.action = filepath.Join(tree.root, "work", "_actions", "actions", "upload-artifact", auditStepUploadAction)
+	tree.owner = strconv.Itoa(os.Getuid())
+	tree.cacheOwner = strconv.Itoa(os.Getuid())
+	tree.targetStat = auditStepTargetStatSeam
+	tree.ancestorStat = auditStepAncestorStatSeam
 
-	for _, dir := range []string{tree.audit, tree.scripts, tree.temp} {
+	for _, dir := range []string{tree.audit, tree.cache, tree.scripts, tree.temp} {
 		auditStepDir(t, dir)
 	}
 
@@ -2159,6 +3030,10 @@ func (tree *auditRunnerTree) expand(path string) string {
 		"{action}":         tree.action,
 		"{movedR}":         filepath.Join(tree.root, "actions-runner", "cached", "2.338.3"),
 		"{away}":           tree.away,
+		// {cache} is the runner image's own cache directory and {lookalike} the directory beside it whose
+		// name starts with the same characters without the prefix's slash (issue #869).
+		"{cache}":     tree.cache,
+		"{lookalike}": filepath.Join(filepath.Dir(tree.cache), "runner-cache-evil"),
 		// {outside} is a directory outside /home/runner, where a link target the rule refuses points
 		// (issue #867).
 		"{outside}": filepath.Join(filepath.Dir(tree.root), "outside"),
@@ -2723,15 +3598,34 @@ func (tree *auditRunnerTree) requireWorkerAncestry(t *testing.T, worker string) 
 	}
 }
 
-// rewrite puts the tree's directories in place of /home/runner and /srv/audit, and drops the root
-// ownership the steps install their manifests with, which a test that runs as the runner's user cannot
-// set. A step that runs sudo for anything else fails the test: it would wait on a prompt no one answers.
+// rewrite puts the tree's directories in place of /home/runner, /srv/audit and the runner image's own cache
+// directory /opt/runner-cache, puts the tree's own uid in place of the uid 0 the steps' owner checks expect,
+// for the externals target and for the image's cache directory and the directories between it and the
+// target, puts the shipped read of the target's owner and mode (or a case's own) in the steps' own words,
+// puts the shipped read of an ancestor's owner and mode (or a case's own) in their place too, and drops the
+// root ownership the steps install their manifests with, which a test that runs as the runner's user cannot
+// set. A step that runs sudo for anything else fails the test: it would wait on a prompt no one answers. The
+// steps hard-code all of those literals (issue #869): auditStepCacheDir, auditStepOwnerSeam,
+// auditStepTargetStatSeam, auditStepAncestorStatSeam, auditStepCacheOwnerSeam and the sudo install pair are
+// the only spellings this rewrite reads.
 func (tree *auditRunnerTree) rewrite(t *testing.T, script string) string {
 	t.Helper()
 
 	for _, replacement := range []struct{ old, val string }{
 		{old: "/home/runner", val: tree.root},
 		{old: "/srv/audit", val: tree.audit},
+		// The runner image's own cache directory, which the hosted runner links R/externals into, and the
+		// uid 0 the owner checks expect: a test can write neither /opt/runner-cache nor a root-owned file,
+		// so the tree's own directory and its own uid stand in for both (issue #869).
+		{old: auditStepCacheDir, val: tree.cache},
+		{old: auditStepOwnerSeam, val: auditStepOwnerComparison(tree.owner)},
+		// The one read of the externals target's owner and its mode, which a case may replace with a read
+		// that fails or prints no mode, and the uid 0 the ancestor check expects of the image's cache
+		// directory and the directories between it and the target (issue #869's audit finding S1, review
+		// findings 2 and 3).
+		{old: auditStepTargetStatSeam, val: tree.targetStat},
+		{old: auditStepAncestorStatSeam, val: tree.ancestorStat},
+		{old: auditStepCacheOwnerSeam, val: auditStepCacheOwnerComparison(tree.cacheOwner)},
 		{old: "sudo install -o root -g root -m 0444 ", val: "install -m 0444 "},
 		{old: "sudo install -o root -g root -m 444 ", val: "install -m 444 "},
 	} {
