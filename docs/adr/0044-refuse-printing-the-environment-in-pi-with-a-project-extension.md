@@ -1813,10 +1813,8 @@ now measures node's CPU time relative to a reference match, best of several runs
   32 KB of single quotes, which node measures in the same process between the patterns it scales (about 25 ms on
   the VM). The milliseconds below are the VM equivalents. Times are divided by the best reference beside them, so a
   burst on the reference alone over-estimates a pattern rather than letting it under a bound, and the check refuses
-  a node on which the reference itself stops growing about fourfold from 8 KB to 32 KB. Since issue #893 (2026-12-05)
-  that growth is held between 2 and 8 times, twofold either side of a linear 4 and halfway to a quadratic 16 in ratio:
-  the earlier upper bound of 6 failed `make check` on the VM at 6.21, twice, under three units' runs, with no pattern
-  or engine changed.
+  a node on which the reference itself stops growing about fourfold from 8 KB to 32 KB. *Superseded for the
+  reference's growth bound by the 2026-12-05 amendment (issue #893) below.*
 - **Per case, the whole list** stays bounded at 40 units (about 1000 ms), on the best of up to three runs, the first
   pass included. That bound on an agent's wait is now relative to the machine: about 1 s on the VM, the one place
   the refusal runs. The test log prints each run's unit (`one reference unit X ms`), and a VM unit well above 30 ms
@@ -1863,3 +1861,26 @@ segment past the bound is refused whole, the convention the reviewer list's git 
   narrowed below the row's run leaves them refused by nothing. An allowed row holds a bare run of 512 characters.
 
 After the merge the maintainer runs `make vm-pi-tester`, since the installed copy of the list changes.
+
+## Amendment (2026-12-05, issue #893): the reference's own growth is a median held between 2 and 8
+
+The check of the 2026-12-04 amendment (issue #866) refuses a node on which the reference `(?:'){400}x` does not grow
+about fourfold from 8 KB to 32 KB, with an upper bound of 6. That bound failed `make check` on the VM at 6.21, twice,
+under three units' runs, with no pattern or engine changed: it measured the machine, not the engine.
+
+- **Estimator.** The growth was the best whole time over the best cut time, each the minimum over five rounds on its
+  own, so one burst across the whole runs inflated the numerator while one clean short cut run held the denominator
+  down. It is now the median of the five per-round ratios, each round timing the cut and the whole back to back so
+  that both share the round's load. Not the minimum of those ratios: a round whose cut alone was loaded deflates its
+  ratio, so the minimum would drift a linear 4 toward the lower bound and a quadratic 16 toward 8 under load, which
+  fails open. The median resists one or two disturbed rounds in either direction. The unit stays the best whole
+  reference time, as before.
+- **Bounds.** The growth is held between 2 and 8: 8 is the geometric middle of a linear 4 and a quadratic 16, the
+  same split as the per-pattern ratio of 8, and 2 sits the same factor below 4. Load has to inflate a linear growth
+  twofold to fail the check.
+- **What it no longer catches.** A reference that is only partly non-linear, growing up to halfway toward quadratic
+  on the log scale (below 8, an exponent of about 1.5), passes, on a calm machine as on a loaded one. The check
+  catches a quadratic engine, not every non-linear one. A NaN or infinite growth is refused (fail closed), and
+  `TestPiReferenceGrowthIsLinear` pins the verdict on both sides of each bound.
+- **Next time.** The test log prints the measured growth (`the reference grew X times`). If it shows the growth above
+  6 again, look at the estimator before widening the bound again.
