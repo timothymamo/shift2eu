@@ -260,15 +260,25 @@ step_note() {
 # reads the text as UTF-8 line by line (-R): a C0 control but the tab, DEL and a
 # C1 control, U+0080-U+009F, become ?, other non-ASCII text stays as it is, and
 # a byte that is no part of a UTF-8 sequence, such as a lone 0x9B (CSI on an
-# 8-bit terminal), becomes U+FFFD, none of whose bytes is a control. A byte
+# 8-bit terminal), becomes U+FFFD, none of whose bytes is a control. The bidi
+# and line format characters become ? as well, since a terminal that applies
+# them reorders or breaks what it shows (Trojan Source): U+200E and U+200F (the
+# marks), U+2028 and U+2029 (the line and paragraph separators), U+202A-U+202E
+# (the embeddings and overrides) and U+2066-U+2069 (the isolates). The filter's
+# code points, in decimal: 8206-8207, 8232-8233, 8234-8238 and 8294-8297. A byte
 # filter (LC_ALL=C tr) would also cut every UTF-8 character with a continuation
-# byte 0x80-0x9F, garbling a message's non-ASCII words. Should jq fail, a fixed
-# line stands in for the text: an error text is never shown unfiltered. It is
-# the one place a CLI's captured stderr reaches the terminal: what a source's
-# call helper shows runs inside a step, so run_step captures it and shows it
-# through here.
+# byte 0x80-0x9F, garbling a message's non-ASCII words. Should jq fail, a jq
+# that refuses invalid UTF-8 too, a fixed line stands in for the text: an error
+# text is never shown unfiltered, at the cost of its message. It is the one
+# place a CLI's captured stderr reaches the terminal: what a source's call
+# helper shows runs inside a step, so run_step captures it and shows it through
+# here.
 show_err() {
-  if ! show_err_text=$(printf '%s\n' "$1" | jq -Rr 'explode | map(if (. < 32 and . != 9) or (. >= 127 and . < 160) then 63 else . end) | implode' 2> /dev/null); then
+  if ! show_err_text=$(printf '%s\n' "$1" | jq -Rr 'explode | map(
+      if (. < 32 and . != 9) or (. >= 127 and . < 160)
+        or (. >= 8206 and . <= 8207) or (. >= 8232 and . <= 8238)
+        or (. >= 8294 and . <= 8297)
+      then 63 else . end) | implode' 2> /dev/null); then
     show_err_text='shift2eu-inventory: this step wrote to stderr, but its text could not be filtered for control characters, so it is not shown'
   fi
   printf '%s\n' "$show_err_text" >&2
