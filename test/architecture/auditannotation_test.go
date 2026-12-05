@@ -22,6 +22,10 @@ var auditAnnotationSteps = []string{
 // annotation.
 const auditAnnotationEchoMark = "echo "
 
+// auditAnnotationErrorWord is the first word of an annotation's text: a line that says echo and then another
+// word prints no ::error command, whatever the rest of it holds (issue #863's review round 3, finding 2).
+const auditAnnotationErrorWord = "::error"
+
 // auditAnnotationValueExpansions are the expansions an ::error line may print as the step holds them,
 // because the value is no path and a name cannot reach it, each with why in the comment above it:
 //
@@ -65,6 +69,10 @@ var auditAnnotationValueExpansions = []string{
 // name the step assigns a rendering and something else beside, are refused too (issue #863's review round 3,
 // findings 2 and 3, and audit finding B2); auditAnnotationRefusals judges both this workflow and the small
 // synthetic steps of TestAuditAnnotationRefusalsJudgesAStep.
+//
+// The bare forms are refused unless they are the step's own rendered variable: an unquoted $name word-splits
+// on the value's whitespace, so ${name} is the shape that shows the rule what the line prints, and $shown may
+// stand for ${shown} alone, once every assignment of shown renders the path and that line comes first.
 func TestScheduledSecurityAuditWorkflowRendersThePercentOfEveryAnnotationPath(t *testing.T) {
 	t.Parallel()
 
@@ -127,6 +135,15 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 				`echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, $recorded: see runbook step 10"`,
 			},
 			want: []string{"$recorded"},
+		},
+		{
+			name: "a braced name the step never rendered, with a suffix stripped",
+			code: []string{
+				`recorded="$(cat /srv/audit/node.paths)"`,
+				`nl=$'\n'`,
+				`echo "::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records: ${recorded%%"${nl}"*}: see runbook step 10"`,
+			},
+			want: []string{`${recorded%%"${nl}"*}`},
 		},
 		{
 			name: "a positional parameter",
@@ -225,7 +242,7 @@ func TestAuditAnnotationRefusalsJudgesAStep(t *testing.T) {
 }
 
 // auditAnnotationRefusals judges one step's lines against the rule, the control characters alone and the raw
-// expansions of the ::error lines it prints (issue #882, issue #863's review rounds 2 and 3).
+// printings of the ::error lines it prints (issue #882, issue #863's review rounds 2 and 3).
 func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 	var refusals []auditAnnotationRefusal
 
@@ -253,15 +270,35 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 			continue
 		}
 
-		for _, expansion := range auditAnnotationExpansions(text) {
-			if auditAnnotationExpansionSafe(expansion, rendered) {
+		for _, printing := range auditAnnotationPrintings(text) {
+			if strings.HasPrefix(printing, "`") {
+				refusals = append(refusals, auditAnnotationRefusal{
+					line:    i + 1,
+					text:    printing,
+					problem: "prints the backtick substitution " + printing + " in its ::error line: want the annotation's text to hold no backtick, because this rule cannot see what a backtick runs and a path it prints with its control characters and % as they are breaks the annotation's text: write the substitution as $(...), which the rule judges (issue #882, issue #863's review round 3, finding 2)",
+				})
+
+				continue
+			}
+
+			if auditAnnotationExpansionSafe(printing, rendered, i) {
+				continue
+			}
+
+			if auditAnnotationBare(printing) {
+				refusals = append(refusals, auditAnnotationRefusal{
+					line:    i + 1,
+					text:    printing,
+					problem: "prints the bare expansion " + printing + " in its ::error line: want a bare $name only for the step's own rendered variable, after the line that renders it (then $shown may stand for ${shown}), and never a positional parameter or another special name: an unquoted $name word-splits on the value's whitespace and shows this rule nothing of what the line prints, and a raw name prints a path with its control characters and % as they are (issue #882, issue #863's review round 3, finding 2)",
+				})
+
 				continue
 			}
 
 			refusals = append(refusals, auditAnnotationRefusal{
 				line:    i + 1,
-				text:    expansion,
-				problem: "prints the expansion " + expansion + " in its ::error line: want every ${...} and $(...) an ::error line prints to be a rendering (${x//[[:cntrl:]%]/?}, or a pipeline holding tr '[:cntrl:]%' '?'), a variable the step rendered first, or a value that is no path (" + auditAnnotationValueExpansionList() + "): a raw expansion prints a path the runner image or a session chose with its control characters and % as they are, so GitHub un-escapes a %0A in it into a line break, or a newline in it starts a second workflow command (issue #882, issue #863's review round 3, audit finding A1)",
+				text:    printing,
+				problem: "prints the expansion " + printing + " in its ::error line: want every ${...} and $(...) an ::error line prints to be a rendering (${x//[[:cntrl:]%]/?}, or a pipeline holding tr '[:cntrl:]%' '?'), a variable the step rendered first, or a value that is no path (" + auditAnnotationValueExpansionList() + "): a raw expansion prints a path the runner image or a session chose with its control characters and % as they are, so GitHub un-escapes a %0A in it into a line break, or a newline in it starts a second workflow command (issue #882, issue #863's review round 3, audit finding A1)",
 			})
 		}
 	}
@@ -270,97 +307,243 @@ func auditAnnotationRefusals(code []string) []auditAnnotationRefusal {
 }
 
 // auditAnnotationEchoText returns the text the line prints as its ::error annotation, and whether the line
-// prints one at all: the words after echo ", which are the annotation's text alone. A line that says
-// echo "::error nowhere prints no annotation, whatever else it holds (issue #863's review round 3).
-func auditAnnotationEchoText(line string) (string, bool) {
-	at := strings.Index(line, auditAnnotationEchoMark+`"::error`)
-	if at < 0 {
-		return "", false
-	}
+// prints one at all: the words after echo, quoted or not, whose first word is ::error. The runner reads the
+// unquoted form as the same command, so a line that holds echo ::error ... prints an annotation too, and a
+// line that says echo and then another word prints none, whatever else it holds (issue #863's review round
+// 3, finding 2).
+func auditAnnotationEchoText(line string) (text string, ok bool) {
+	for rest := line; ; {
+		at := strings.Index(rest, auditAnnotationEchoMark)
+		if at < 0 {
+			return "", false
+		}
 
-	return line[at+len(`echo "`):], true
+		text = strings.TrimPrefix(rest[at+len(auditAnnotationEchoMark):], `"`)
+		rest = text
+
+		word, _, _ := strings.Cut(text, " ")
+		if strings.HasPrefix(word, auditAnnotationErrorWord) {
+			return text, true
+		}
+	}
 }
 
-// auditAnnotationExpansions returns the top-level ${...} and $(...) expansions of text, in the order they
-// start, each whole: a nested expansion is part of the one that holds it, never an entry of its own, since
-// the outer one is what the line prints or what a rendering covers (issue #863's review round 3).
-func auditAnnotationExpansions(text string) []string {
+// auditAnnotationBare reports whether the item an ::error line prints is a bare expansion, $name or $1, which
+// no rendering covers as written (issue #863's review round 3, finding 2).
+func auditAnnotationBare(printing string) bool {
+	return strings.HasPrefix(printing, "$") && !strings.HasPrefix(printing, "${") && !strings.HasPrefix(printing, "$(")
+}
+
+// auditAnnotationPrintings returns what an ::error line's text prints, in the order the items start, each
+// whole: a ${...} or $(...) expansion, a bare $name or $1, and a backtick substitution. A nested item is part
+// of the one that holds it, never an item of its own, since the outer one is what the line prints or what a
+// rendering covers (issue #863's review round 3, findings 2 and 3).
+func auditAnnotationPrintings(text string) []string {
 	var out []string
 
-	for i := 0; i+1 < len(text); i++ {
-		if text[i] != '$' {
-			continue
-		}
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '`':
+			end := strings.IndexByte(text[i+1:], '`')
+			if end < 0 {
+				// A substitution the text never closes: the whole rest of it is what the line runs.
+				return append(out, text[i:])
+			}
 
-		var open, close byte
+			out = append(out, text[i:i+end+2])
 
-		switch text[i+1] {
-		case '{':
-			open, close = '{', '}'
-		case '(':
-			open, close = '(', ')'
-		default:
-			continue
-		}
+			i += end + 1
+		case '$':
+			if i+1 >= len(text) {
+				continue
+			}
 
-		depth, j := 0, i+1
+			var open, close byte
 
-		for ; j < len(text); j++ {
-			if text[j] == open {
-				depth++
+			switch text[i+1] {
+			case '{':
+				open, close = '{', '}'
+			case '(':
+				open, close = '(', ')'
+			case '\'', '"':
+				// $'...' and $"..." quote the words they hold: neither expands a name.
+				continue
+			default:
+				j := i + 1
+				for j < len(text) && auditAnnotationNameByte(text[j]) {
+					j++
+				}
+
+				if j == i+1 {
+					// $1, $?, $@, $*, $#, $- and $!: one character, and no name this rule knows.
+					j++
+				}
+
+				out = append(out, text[i:j])
+
+				i = j - 1
 
 				continue
 			}
 
-			if text[j] != close {
-				continue
+			depth, j := 0, i+1
+
+			for ; j < len(text); j++ {
+				if text[j] == open {
+					depth++
+
+					continue
+				}
+
+				if text[j] != close {
+					continue
+				}
+
+				depth--
+
+				if depth == 0 {
+					break
+				}
 			}
 
-			depth--
-
-			if depth == 0 {
-				break
+			if j >= len(text) {
+				// An expansion the line never closes: the whole rest of the text is what it prints.
+				return append(out, text[i:])
 			}
+
+			out = append(out, text[i:j+1])
+
+			i = j
 		}
-
-		if j >= len(text) {
-			// An expansion the line never closes: the whole rest of the text is what it prints.
-			return append(out, text[i:])
-		}
-
-		out = append(out, text[i:j+1])
-
-		i = j
 	}
 
 	return out
 }
 
-// auditAnnotationRenderedVariables returns the variables the step renders before it prints them, by name and
-// with the line that renders them: a variable assigned a ${...//[[:cntrl:]%]/?} expansion holds a rendering
-// of a path, so an ::error line may print it as ${x}, or with a literal prefix or suffix stripped
-// (${x%/bin/node}): stripping cannot put a control character or a % back (issue #863's review round 3).
-func auditAnnotationRenderedVariables(code []string) map[string]string {
-	rendered := make(map[string]string)
+// auditAnnotationNameByte reports whether c may sit in a shell variable's name.
+func auditAnnotationNameByte(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
 
-	for _, line := range code {
-		name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok || name == "" || strings.ContainsAny(name, ` "${}`) || !strings.HasPrefix(value, `"${`) {
-			continue
+// auditAnnotationNameStart reports whether c may start a shell variable's name.
+func auditAnnotationNameStart(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// auditAnnotationAssignment is one assignment a step's line makes: the name, the line's index and the rest of
+// the line as the name's value.
+type auditAnnotationAssignment struct {
+	name  string
+	line  int
+	value string
+}
+
+// auditAnnotationRenderedVariables returns the variables the step renders, by name and with the index of the
+// first line that renders each: a variable counts as rendered only when every assignment of it in the step
+// assigns exactly "${<name>//[[:cntrl:]%]/?}" - the rendering closes the value, so no raw value rides beside
+// it, and a second, raw assignment of the name leaves it unrendered - and an ::error line may print it only
+// after that line. Printing it as ${x}, or with a literal prefix or suffix stripped (${x%/bin/node}), is then
+// safe: stripping cannot put a control character or a % back (issue #863's review round 3, findings 2 and 3,
+// and audit finding B2).
+func auditAnnotationRenderedVariables(code []string) map[string]int {
+	assigned := make(map[string][]auditAnnotationAssignment)
+
+	for i, line := range code {
+		for _, assignment := range auditAnnotationAssignments(line, i) {
+			assigned[assignment.name] = append(assigned[assignment.name], assignment)
+		}
+	}
+
+	rendered := make(map[string]int)
+
+	for name, assignments := range assigned {
+		first, rendering := -1, true
+
+		for _, assignment := range assignments {
+			if !auditAnnotationRendering(assignment.value) {
+				rendering = false
+
+				break
+			}
+
+			if first < 0 || assignment.line < first {
+				first = assignment.line
+			}
 		}
 
-		if strings.Contains(value, "//[[:cntrl:]%]/?}") {
-			rendered[name] = strings.TrimSpace(line)
+		if rendering && first >= 0 {
+			rendered[name] = first
 		}
 	}
 
 	return rendered
 }
 
-// auditAnnotationExpansionSafe reports whether an ::error line may print the expansion as the step holds it:
-// one of the two renderings, a value that is no path, or a variable the step rendered first (issue #863's
-// review round 3, audit finding A1).
-func auditAnnotationExpansionSafe(expansion string, rendered map[string]string) bool {
+// auditAnnotationAssignments returns the assignments the line makes, each name with the rest of the line as
+// its value: a name the step assigns more than once is judged by every assignment, and a value that holds
+// anything beside the rendering is no rendering (issue #863's review round 3, audit finding B2).
+func auditAnnotationAssignments(line string, index int) []auditAnnotationAssignment {
+	var out []auditAnnotationAssignment
+
+	for i := 0; i < len(line); i++ {
+		if line[i] != '=' {
+			continue
+		}
+
+		// ==, !=, <=, >=, +=, := and the like assign nothing.
+		if i+1 < len(line) && line[i+1] == '=' {
+			continue
+		}
+
+		if i > 0 && strings.ContainsRune("!<>+=:&|\"'", rune(line[i-1])) {
+			continue
+		}
+
+		start := i
+
+		for start > 0 && auditAnnotationNameByte(line[start-1]) {
+			start--
+		}
+
+		if start == i || !auditAnnotationNameStart(line[start]) {
+			continue
+		}
+
+		if start > 0 && !strings.ContainsRune(" \t;({&|", rune(line[start-1])) {
+			continue
+		}
+
+		out = append(out, auditAnnotationAssignment{name: line[start:i], line: index, value: strings.TrimSpace(line[i+1:])})
+	}
+
+	return out
+}
+
+// auditAnnotationRendering reports whether value is exactly "${<name>//[[:cntrl:]%]/?}": one $, the rendering
+// closing the value, and a name inside it.
+func auditAnnotationRendering(value string) bool {
+	const tail = "//[[:cntrl:]%]/?}"
+
+	if len(value) < 2 || !strings.HasPrefix(value, `"`) || !strings.HasSuffix(value, `"`) {
+		return false
+	}
+
+	inner := value[1 : len(value)-1]
+
+	if strings.Count(inner, "$") != 1 || !strings.HasPrefix(inner, "${") || !strings.HasSuffix(inner, tail) {
+		return false
+	}
+
+	name := strings.TrimSuffix(strings.TrimPrefix(inner, "${"), tail)
+
+	return name != "" && !strings.ContainsAny(name, `$/{} "`)
+}
+
+// auditAnnotationExpansionSafe reports whether an ::error line may print the item as the step holds it: one
+// of the two renderings, a value that is no path, a variable every assignment of which renders the path and
+// whose rendering comes before the line, or the same variable printed bare (issue #863's review round 3,
+// findings 2 and 3, and audit findings A1 and B2).
+func auditAnnotationExpansionSafe(expansion string, rendered map[string]int, line int) bool {
 	// ${x//[[:cntrl:]%]/?} is the rendering of a path: the control characters and % become ?.
 	if strings.HasPrefix(expansion, "${") && strings.HasSuffix(expansion, "//[[:cntrl:]%]/?}") {
 		return true
@@ -382,7 +565,19 @@ func auditAnnotationExpansionSafe(expansion string, rendered map[string]string) 
 		}
 	}
 
-	for name := range rendered {
+	// $shown: the same variable, printed bare, once the step rendered it before this line.
+	if name, ok := strings.CutPrefix(expansion, "$"); ok && name != "" && auditAnnotationNameStart(name[0]) {
+		first, rendered := rendered[name]
+
+		return rendered && first < line
+	}
+
+	for name, first := range rendered {
+		if first >= line {
+			// The line prints the name before the step renders it: what it prints is the raw value.
+			continue
+		}
+
 		if expansion == "${"+name+"}" {
 			return true
 		}
