@@ -1,22 +1,19 @@
-// Pins the growth verdict of the cost check's reference on its own, without node and without timing: the reference
-// pattern (piPatternCostReference) has to stay the linear match every bound of the check is measured in, so a growth
-// from piPatternCostShortLength to piPatternCostReferenceLength that a linear match answers - noise of a loaded
-// machine included - is accepted, and one only a quadratic match reaches, or one no match at all reaches, is refused
-// (issue #893, the audit's N1).
-//
-// It reads piReferenceGrowthIsLinear alone: pienvdenycost_test.go's cost test measures the growth in node on the
-// machine it runs on and fails or passes on that measurement, which under the load of several make check runs took
-// 6.21 twice, while this test fixes the verdict itself on both sides of it.
+// Pins the growth verdict of the cost check's reference on its own, without node and without timing (issue #893, the
+// audit's N1): it reads piReferenceGrowthIsLinear alone, where pienvdenycost_test.go's cost test measures the growth on
+// the machine it runs on and fails or passes on that measurement.
 package architecture_test
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 // TestPiReferenceGrowthIsLinear pins the verdict the cost check reads the reference's own growth with: a linear match
 // makes 400 steps a start position and grows about fourfold from piPatternCostShortLength to
-// piPatternCostReferenceLength, a quadratic one about sixteenfold, so the accepted range has to carry the linear
-// match's growth under the load of a busy machine (6.21 measured on the VM on 2026-12-05, issue #893) and still refuse
-// everything a linear match cannot produce, quadratic growth included (the audit's N1): a node whose engine runs the
-// reference otherwise would move the floor, the total and every ceiling in its units, silently.
+// piPatternCostReferenceLength, a quadratic one about sixteenfold. The verdict is held to accepting what a linear
+// match measures on a calm or a loaded machine, and refusing what lies past the geometric middle (8) toward a
+// quadratic 16, or below 2 (the audit's N1): a node whose engine runs the reference otherwise would move the floor,
+// the total and every ceiling in its units, silently.
 func TestPiReferenceGrowthIsLinear(t *testing.T) {
 	t.Parallel()
 
@@ -38,7 +35,21 @@ func TestPiReferenceGrowthIsLinear(t *testing.T) {
 			name:   "a linear match under three units' make checks",
 			growth: 6.21,
 			want:   true,
-			why:    "load only adds CPU time, and it added it to the whole subject more than to the cut one; issue #893 measured 6.21 twice under the load of three make check runs, with no pattern or engine changed",
+			why:    "issue #893 measured 6.21 twice under the load of three make check runs, with no pattern or engine changed, and load can add more CPU time to the longer run than to the shorter one",
+		},
+		{
+			name: "the upper bound itself",
+			// The literal duplicates piPatternCostReferenceGrowthHigh on purpose: widening the bound has to touch this
+			// table, so the verdict cannot move without a case saying so.
+			growth: 8,
+			want:   true,
+			why:    "eight times is a linear match's fourfold growth inflated twofold, the margin the bound argues for, and a growth on the bound is one the check accepts",
+		},
+		{
+			name:   "just above the upper bound",
+			growth: 8.01,
+			want:   false,
+			why:    "just above the upper bound: eight times is where the linear match's margin ends, and 8.01 is past it",
 		},
 		{
 			name:   "a quadratic match",
@@ -47,10 +58,34 @@ func TestPiReferenceGrowthIsLinear(t *testing.T) {
 			why:    "a quadratic match grows sixteenfold where a linear one grows fourfold, so an engine that runs the reference so runs it otherwise than the match it was chosen as",
 		},
 		{
+			name:   "a quadratic match deflated by a quarter",
+			growth: 12,
+			want:   false,
+			why:    "a quadratic match's 16 deflated by a quarter is 12, the margin the bound of 8 leaves load or noise, and a growth that far over a linear match's is no linear match's either",
+		},
+		{
 			name:   "no growth at all",
 			growth: 1.0,
 			want:   false,
 			why:    "a match the engine does not run over the subject takes as long over the whole subject as over a quarter of it, and no reference unit stands for the machine's speed then",
+		},
+		{
+			name:   "just below the lower bound",
+			growth: 1.9,
+			want:   false,
+			why:    "the lower bound sits the same factor below a linear match's 4 as the upper one sits above it, and a growth of 1.9 is below it, so the check refuses it as it refuses no growth at all",
+		},
+		{
+			name:   "no measurement at all",
+			growth: math.NaN(),
+			want:   false,
+			why:    "a reference the check never timed has no growth, and the verdict has to fail closed: a bound written as !(growth < low || growth > high) would accept it",
+		},
+		{
+			name:   "a cut time of zero",
+			growth: math.Inf(1),
+			want:   false,
+			why:    "a short run timed at zero divides the long run's time by zero and the growth is infinite, and no reference unit stands for the machine's speed then",
 		},
 	}
 
@@ -69,8 +104,9 @@ func TestPiReferenceGrowthIsLinear(t *testing.T) {
 				wanted = "refuse to read its bounds on it"
 			}
 
-			t.Fatalf("piReferenceGrowthIsLinear(%.2f) = %t, want %t: node's reference %q grew %.2f times from %d characters to %d, and %s; the check must %s, since every bound of the check is in the reference's units: a verdict the other way fails make check on a measurement of the machine, or lets an engine that runs the reference non-linearly move every bound with it, silently (issue #893, the audit's N1)",
-				tc.growth, got, tc.want, piPatternCostReference, tc.growth, piPatternCostShortLength, piPatternCostReferenceLength, tc.why, wanted)
+			t.Fatalf("piReferenceGrowthIsLinear(%.2f) = %t, want %t: node's reference %q grew %.2f times from %d characters to %d, and %s; the verdict is held to accepting what a linear match measures on a calm or a loaded machine, between %.0f and %.0f, and to refusing what lies past %.0f toward a quadratic match's 16, or below %.0f, since every bound of the check is in the reference's units: a verdict the other way fails make check on a measurement of the machine, or lets an engine that runs the reference non-linearly move every bound with it, silently, so the check must %s (issue #893, the audit's N1)",
+				tc.growth, got, tc.want, piPatternCostReference, tc.growth, piPatternCostShortLength, piPatternCostReferenceLength, tc.why,
+				piPatternCostReferenceGrowthLow, piPatternCostReferenceGrowthHigh, piPatternCostReferenceGrowthHigh, piPatternCostReferenceGrowthLow, wanted)
 		})
 	}
 }
