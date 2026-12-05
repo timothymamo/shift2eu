@@ -8140,6 +8140,10 @@ func auditWithoutTheBareOpt(line string) string {
 // holds a path below it such as /opt/runner-cache. A directory whose name only starts with opt - /optional,
 // /opt-foo, /opt_x, /opt.d - is another directory, not /opt, so the check that the next character is not a
 // path separator alone counts every one of them as naming /opt, and the case pins that they name it nowhere.
+// The same holds on the other side of the name: /opt names the root /opt only when the / before opt is not
+// preceded by a path or name character (a letter, a digit, _, -, ., /, ~, $ or }), so a last segment opt of
+// /srv/opt, ./opt, ~/opt, ${HOME}/opt or /optional/x/opt names a directory opt and no /opt, while a /opt after
+// a space, a quote, a =, a (, a : or the start of a line names the root itself.
 func TestAuditNamesTheOptItself(t *testing.T) {
 	t.Parallel()
 
@@ -8167,7 +8171,20 @@ func TestAuditNamesTheOptItself(t *testing.T) {
 		{name: "/opt_x", line: "the walk climbs to /opt_x", want: false},
 		{name: "/opt.d", line: "the walk climbs to /opt.d", want: false},
 		{name: "/opt0", line: "the walk climbs to /opt0", want: false},
-		{name: "a path below /optional", line: "the walk climbs to /optional/x/opt", want: true},
+		{name: "/opt after a space", line: "test -d /opt", want: true},
+		{name: "/opt in double quotes at the start of a line", line: `"/opt"`, want: true},
+		{name: "/opt in single quotes at the start of a line", line: "'/opt'", want: true},
+		{name: "/opt after an assignment", line: "dir=/opt", want: true},
+		{name: "/opt after an opening parenthesis", line: "(/opt)", want: true},
+		{name: "/opt after a colon", line: "the range /opt/runner-cache:/opt", want: true},
+		{name: "/opt at the start of a line", line: "/opt is root's", want: true},
+		{name: "a path below /optional that ends in opt", line: "the walk climbs to /optional/x/opt", want: false},
+		{name: "a path below /srv that ends in opt", line: "the walk climbs to /srv/opt", want: false},
+		{name: "a path below /x that ends in opt", line: "the walk climbs to /x/opt", want: false},
+		{name: "a name after a rendered variable", line: "${HOME}/opt", want: false},
+		{name: "a relative path ending in opt", line: "./opt", want: false},
+		{name: "a home directory path ending in opt", line: "~/opt", want: false},
+		{name: "a path below /optional and a real /opt later", line: "the walk climbs to /optional/x/opt and on to /opt", want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
