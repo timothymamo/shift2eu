@@ -1055,7 +1055,9 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 		text := strings.TrimPrefix(after, `"`)
 
 		word, _, _ := strings.Cut(text, " ")
-		if !auditAnnotationCommandWord(word) {
+		if !auditAnnotationCommandWord(word) || auditAnnotationHoldsComment(after) {
+			// No annotation, or one whose $(...) a comment cuts short: the rule reads neither, so a command
+			// it holds stays outside every annotation, and auditAnnotationUnread refuses the line.
 			from = start
 
 			continue
@@ -1074,7 +1076,9 @@ func auditAnnotationEchoes(line string) []auditAnnotationEcho {
 // auditAnnotationUnread reports whether the line prints a workflow command the rule cannot read: a :: or a ##[,
 // and a letter, outside every annotation auditAnnotationEchoes read from it, as printf, echo -e or an echo whose
 // text starts outside double quotes print one, on a line that is no comment (issue #863's audit, finding N1,
-// issue #894, items 1 and 2, and its review round, audit findings L3 and L5). A bash prefix strip such as
+// issue #894, items 1 and 2, and its review round, audit findings L3 and L5), and a command whose name bash
+// writes - an expansion, a substitution or a quote after the mark, or quotes between its bytes - wherever it
+// sits (issue #894's review round 3, audit finding N2). A bash prefix strip such as
 // ${built##* } holds no ##[ and a letter, so it is no command.
 func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 	if strings.HasPrefix(strings.TrimSpace(line), "#") {
@@ -1093,7 +1097,58 @@ func auditAnnotationUnread(line string, echoes []auditAnnotationEcho) bool {
 
 	outside.WriteString(line[from:])
 
-	return auditAnnotationHoldsACommand(outside.String())
+	return auditAnnotationHoldsACommand(outside.String()) || auditAnnotationHoldsUnreadName(outside.String())
+}
+
+// auditAnnotationNameExpanders are the bytes that, right after :: or ##[, make bash write the workflow
+// command's name: an expansion, a backtick substitution or a quote that the name goes on in.
+const auditAnnotationNameExpanders = "$`\"'"
+
+// auditAnnotationHoldsUnreadName reports whether text holds a workflow command whose name is no literal letter
+// in the source: :: or ##[ and then a $, a backtick or a quote, as in "::${level} ...", "::`level` ..." or
+// "::"error" ...", or a mark whose own bytes quotes split, as ":"":error ..." does, which holds no :: although
+// bash prints one. The runner reads the name bash prints, so the rule, which names a command only by the
+// letter after its mark, cannot read such a line and refuses it (issue #894's review round 3, audit finding
+// N2).
+func auditAnnotationHoldsUnreadName(text string) bool {
+	for _, mark := range auditAnnotationCommandMarks {
+		for i := range len(text) {
+			end, split := auditAnnotationMarkAt(text, i, mark)
+			if end < 0 || end >= len(text) {
+				continue
+			}
+
+			if strings.IndexByte(auditAnnotationNameExpanders, text[end]) >= 0 || split && auditAnnotationLetter(text[end]) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// auditAnnotationMarkAt returns the byte after mark when text spells it at at, with quotes allowed between the
+// mark's own bytes, or -1, and whether quotes split it.
+func auditAnnotationMarkAt(text string, at int, mark string) (int, bool) {
+	split := false
+	j := at
+
+	for k := 0; k < len(mark); {
+		switch {
+		case j >= len(text):
+			return -1, false
+		case text[j] == mark[k]:
+			j++
+			k++
+		case k > 0 && (text[j] == '"' || text[j] == '\''):
+			split = true
+			j++
+		default:
+			return -1, false
+		}
+	}
+
+	return j, split
 }
 
 // auditAnnotationClosingQuote returns the byte of after, the words after echo, that closes the double quote
@@ -1245,25 +1300,44 @@ func auditAnnotationPrintings(text string) []string {
 // when the text never closes it: the expansion's own nested braces or parentheses count, and the quotes inside
 // it are its own, so a quote there ends nothing of the text around it (issue #863's audit, finding L1b). A
 // brace or parenthesis inside those quotes, or escaped by a backslash, is the quoted text's own character and
-// neither opens nor closes the expansion, so a $(printf '%s' "a)b") is read whole (issue #894, item 3).
+// neither opens nor closes the expansion, so a $(printf '%s' "a)b") is read whole (issue #894, item 3). An
+// unquoted # that starts a word inside a $(...) starts a bash comment that runs to the line's end, so no ) after
+// it closes the substitution on this line, and the text never closes it (issue #894's review round 3, audit
+// finding N1).
 func auditAnnotationExpansionClose(text string, at int, open, close byte) int {
+	end, _ := auditAnnotationExpansionScan(text, at, open, close)
+
+	return end
+}
+
+// auditAnnotationExpansionScan returns what auditAnnotationExpansionClose returns, and whether the $(...) the
+// text opens at at holds a bash comment: an unquoted # that starts a word - the body's first byte, or a # after
+// a blank, |, (, ;, or & - at any depth of the substitution's own parentheses. A # that starts no word, as in
+// ${x#pat}, $# or 16#ff, is no comment, and neither is one inside quotes (issue #894's review round 3, audit
+// finding N1).
+func auditAnnotationExpansionScan(text string, at int, open, close byte) (int, bool) {
 	depth := 0
 
 	for i := at; i < len(text); i++ {
 		switch text[i] {
+		case '#':
+			if open == '(' && depth > 0 && strings.IndexByte(" \t|(;&", text[i-1]) >= 0 {
+				// The comment swallows the rest of the line, every ) in it too.
+				return -1, true
+			}
 		case '\\':
 			i++
 		case '\'':
 			end := strings.IndexByte(text[i+1:], '\'')
 			if end < 0 {
-				return -1
+				return -1, false
 			}
 
 			i += end + 1
 		case '"':
 			end := auditAnnotationClosingQuote(text[i:])
 			if end < 0 {
-				return -1
+				return -1, false
 			}
 
 			i += end
@@ -1273,12 +1347,31 @@ func auditAnnotationExpansionClose(text string, at int, open, close byte) int {
 			depth--
 
 			if depth == 0 {
-				return i
+				return i, false
 			}
 		}
 	}
 
-	return -1
+	return -1, false
+}
+
+// auditAnnotationHoldsComment reports whether text, the words after an echo, opens a $(...) that holds a bash
+// comment: the comment swallows the rest of the line, so the substitution bash runs is not the one the line
+// seems to close, and the rule cannot read what the annotation prints (issue #894's review round 3, audit
+// finding N1).
+func auditAnnotationHoldsComment(text string) bool {
+	for i := 0; i+1 < len(text); i++ {
+		switch {
+		case text[i] == '\\':
+			i++
+		case text[i] == '$' && text[i+1] == '(':
+			if _, comment := auditAnnotationExpansionScan(text, i+1, '(', ')'); comment {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // auditAnnotationNameByte reports whether c may sit in a shell variable's name.
@@ -1473,24 +1566,16 @@ func auditAnnotationAssignmentStartsACommand(line string, at int) bool {
 	return start >= 2 && (line[start-2] == '&' && line[start-1] == '&' || line[start-2] == '|' && line[start-1] == '|')
 }
 
-// auditAnnotationRendering reports whether value is exactly "${<name>//[[:cntrl:]%]/?}": one $, the rendering
-// closing the value, and a name inside it.
+// auditAnnotationRendering reports whether value is exactly "${<name>//[[:cntrl:]%]/?}": a double quote, the
+// rendering an annotation may print - ${, a plain identifier and the tail, nothing else - and a closing double
+// quote. A name that holds an operator, as ${a-b...}, ${a+b...} or ${a?b...} do, makes the substitution print
+// a's raw value, so such an assignment renders nothing (issue #894's review round 3, reviewer finding S1).
 func auditAnnotationRendering(value string) bool {
-	const tail = auditAnnotationRenderingTail
-
 	if len(value) < 2 || !strings.HasPrefix(value, `"`) || !strings.HasSuffix(value, `"`) {
 		return false
 	}
 
-	inner := value[1 : len(value)-1]
-
-	if strings.Count(inner, "$") != 1 || !strings.HasPrefix(inner, "${") || !strings.HasSuffix(inner, tail) {
-		return false
-	}
-
-	name := strings.TrimSuffix(strings.TrimPrefix(inner, "${"), tail)
-
-	return name != "" && !strings.ContainsAny(name, `$/{} "`)
+	return auditAnnotationRenderingExpansion(value[1 : len(value)-1])
 }
 
 // auditAnnotationExpansionSafe reports whether an ::error line may print the item as the step holds it: one
