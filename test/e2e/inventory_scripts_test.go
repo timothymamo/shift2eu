@@ -3499,7 +3499,7 @@ var controlCharacterStderrText = []string{"denied:", "pwned", "non-ASCII", "caf√
 // controlCharacterStderrFallback is the line show_err shows in place of a text
 // jq could not filter (ci/inventoryscripts/template.go): an error text is never
 // shown unfiltered, so a filter that fails loses the text and not the guard.
-const controlCharacterStderrFallback = "shift2eu-inventory: this step wrote to stderr, but its text could not be filtered for control characters, so it is not shown"
+const controlCharacterStderrFallback = "shift2eu-inventory: a command wrote to stderr, but its text could not be filtered for control characters, so it is not shown"
 
 // controlCharacterStderrFile writes controlCharacterStderrMessage to a file of
 // its own and returns its absolute path: each fake prints a call's stderr from a
