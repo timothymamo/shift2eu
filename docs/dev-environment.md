@@ -3391,6 +3391,48 @@ The model job's errors that point here are titled `Audit model`. What each means
   a directory it could not read after the session ran: as the code line above, a possible escape from
   the sandbox; keep the log, do not re-run before the cause is known, and rotate per this step if the
   session could have reached a secret.
+- The immutability check (issue #863, ADR 0040). The step `Make the upload action's tree and the
+  runner's node immutable`, after the record step and before the sudo removal, gives the upload action's
+  tree and each node's directory to `root:root` with no write bit and sets the immutable flag (`chattr
+  +i`) on `/home/runner/work/_actions`, `_actions/actions`, `upload-artifact`, the externals directory,
+  the runner root and the directory above it (`cached`). **The first run after the merge is the
+  confirmation** issue #863 asks for, since only the hosted image shows whether the runner writes under
+  those directories during or after the job; read its log for:
+  - in the immutable step, one line per tree, `the immutable tree <T>: owner 0 (root), mode <octal>
+    (<symbolic>)` with no `w` in the symbolic mode, for `/home/runner/work/_actions/actions/upload-artifact`
+    and each `.../externals/node*` directory, and one line per directory, `the immutable directory <D>:
+    owner ..., mode ..., flags <flags>` with an `i` in `<flags>` (`----i---------e-------` or the like),
+    for the six directories above;
+  - in the verify step, the same `the immutable tree ...` and `the immutable directory ..., flags ...i...`
+    lines, and no `::error` line;
+  - the upload step uploading the model's ciphertext, the post-job and `Complete job` steps finishing,
+    and the job and the run completing (step 8's checks then apply).
+
+  PASS: all of the above. FAIL, and what it means:
+  - `the immutability check could not make <T> root-owned`, `... read-only`, `... could not set the i
+    flag on <D>` or `... could not read the flags of <D>` (immutable step): `chown`, `chmod`, `chattr` or
+    `lsattr` failed before the session, nothing ran yet, so nothing to rotate. The filesystem may not
+    carry the flag (`Operation not supported`), or `/usr/bin/chattr` or `/usr/bin/lsattr` is missing from
+    the image (e2fsprogs). `the immutability check could not read /srv/audit/node.paths` or `... found no
+    node on the lines /srv/audit/node.paths records`: the record step's file is missing or holds no node.
+    Report it with the log; do not drop the step.
+  - `Operation not permitted` (or `Read-only file system`, `Permission denied`) from a later step, from
+    the upload, or from the job's post steps or `Complete job` cleanup, naming a path under one of the
+    six directories: the runner itself writes there during or after the job, which the flag now
+    forbids. This is the risk issue #863's "First" item names; nothing in the session caused it, so
+    nothing to rotate. Report it with the path and the step: the fix is a reviewed change to the step,
+    `check.AuditWorkflow` and ADR 0040 (a narrower set of directories), never a `chattr -i` added to a
+    later step, which `check.AuditWorkflow` refuses.
+  - `the immutability check found <entries> in the tree <T>, want root:root with no write bit on every
+    entry` (verify step): an entry of a tree is not `root:root`, or an entry other than a link has a
+    write bit, after the session ran (each entry as `<user>:<group> <mode> <path>`, control characters
+    and `%` as `?`). `the immutability check found the flags <flags> on <D>, want the i flag the step
+    before the model session set` (verify step): a directory lost its flag, or `lsattr` could not read
+    it (empty flags). `the immutability check could not read the tree <T>` (verify step): its `find`
+    failed. Since sudo was gone by then, each means something with root's rights changed the tree, or
+    the flag, during the session: as the code line above, a possible escape from the sandbox; keep the
+    log, do not re-run before the cause is known, and rotate per this step if the session could have
+    reached a secret.
 - `the runner could not be hardened: see runbook step 10`: stopping or disabling Docker, removing the
   stale socket file `/var/run/docker.sock` or removing `/etc/sudoers.d/runner` failed; `sudo still
   works`, `the Docker socket is still there` and `the audit directory's owners or modes are not as laid

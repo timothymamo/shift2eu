@@ -3306,6 +3306,65 @@ two model-free steps check the code it runs:
   group- or world-writable cache directory or one another uid owns, a group-writable directory between
   it and the target, a target that is a link or reached through one, a link at `node24` or its `bin`
   below the target, and a link retargeted to another cache directory after the record step).
+- *Amended 2026-12-05 (issue #863): the upload action's tree and the runner's node made immutable
+  before the session.* This adopts what issue #853 item 11's amendment recorded and left open. **The
+  step.** A new model-free step, `Make the upload action's tree and the runner's node immutable`, runs
+  after the record step and before `Stop Docker and remove the runner user's sudo rule`, while sudo
+  still works and before the session (`timeout-minutes: 5`; the model job's steps now add up to 200 of
+  its 205 minutes, with no slack left). It resolves nothing itself: it reads the runner root R and every
+  node from the root-owned `/srv/audit/node.paths` the record step installed (R on the first line, each
+  node's resolved real path after it), since a second resolution would be a second rule to hold. **What
+  it locks.** The trees, made root-owned and read-only (`sudo /usr/bin/chown -R root:root` and `sudo
+  /usr/bin/chmod -R a-w`): the upload action's tree `/home/runner/work/_actions/actions/upload-artifact`,
+  which the record step digests, and each node's directory (`.../node*`, the recorded path without
+  `/bin/node`). The directories whose entries name those trees, made immutable (`sudo /usr/bin/chattr
+  +i`): `/home/runner/work/_actions`, `_actions/actions` and `upload-artifact` for the action, and, for
+  the nodes, the resolved externals directory (since issue #869 `/opt/runner-cache/externals` on the
+  hosted image), R and R's parent (`cached`). **Why the flag goes on the parents.** A read-only,
+  root-owned tree can still be renamed away or replaced as a whole through a directory entry the
+  runner's user may write; an immutable inode can be neither renamed nor unlinked, and an immutable
+  directory takes no new entry and loses none, so with `+i` on each directory along the way neither the
+  trees nor the `R/externals` link can be swapped. A tree's own `+i` would leave its parent writable,
+  which is why the flag sits on the parents and not on the trees. **The guards.** chown, chmod, chattr
+  and lsattr run by their absolute paths, as the job's other tools do; each sudo call is an `if !`
+  guard with its own `::error title=Audit model::the immutability check could not ...` line, so a
+  failure on the hosted image is that check's line, naming runbook step 10, and never a tool's stderr
+  under `set -e`. Each tree prints `the immutable tree <T>: owner <uid> (<user>), mode <octal>
+  (<symbolic>)` and each directory `the immutable directory <D>: owner ..., mode ..., flags <lsattr
+  flags>`, every path with control characters and `%` as `?`, so the first hosted run shows what the
+  step set. **The verify step** now also checks, after the node checks and before the tree compare,
+  that every entry of the action's tree and of each node's directory is `root:root` and that no entry
+  but a link has a write bit (`find "${tree}" \( -not -user root -o -not -group root -o \( -not -type l
+  -perm /222 \) \)`), printing the offenders on one line with control characters and `%` as `?`, and
+  that each of the six directories carries the `i` flag (`/usr/bin/lsattr -d`); either difference is one
+  `::error` line that fails the step before the upload action's code runs. **Why links are left out of
+  the mode test.** `find` without `-L` reads a link's own mode, which is always `0777` and which `chmod
+  -R a-w` cannot change; the node directories ship `bin/npm`, `bin/npx` and `bin/corepack` as links, so a
+  mode test over links would fail every hosted run. A link is still held by the owner test, and its
+  target, if inside a tree, by that target's own entry; a link added or retargeted is the tree compare's
+  and the node checks' (issues #847, #867). **Why `/opt/runner-cache` itself is not locked.** The
+  externals directory below it is immutable, so it cannot be renamed or unlinked through
+  `/opt/runner-cache` whatever that directory's mode; issue #869's cache directory check already
+  requires `/opt/runner-cache` and every directory down to the target to be root-owned and writable by
+  neither group nor world, in both steps, so the runner's user can add no entry there either; and the
+  image's other tooling owns that directory, so a flag on it would reach beyond what the upload runs.
+  The same reasoning leaves `/home/runner/work` and `actions-runner` above `cached` unlocked. **What it
+  closes.** The time-of-check-to-time-of-use window from the verify step to the upload (issue #853 item
+  11): after this step the session, running as the runner's user with no sudo, finds nothing of those
+  trees it may write, rename or unlink. `check.AuditWorkflow` pins the step's script line by line, its
+  place between the record step and the sudo removal, and the verify step's new block; it refuses any
+  `chattr` and any `chmod` that gives a write bit back (`+w`, `=w` or an octal mode) in the steps after
+  it (the sudo removal, the sandbox and the encrypt step; the verify step's script is pinned whole).
+  **The first hosted run is the confirmation** issue #863's "First" item asks for: the runner may write
+  under `_actions`, R or `cached` during or after the job (its post-job cleanup, its `_diag` logs, a
+  `.completed` marker), which only a run on the hosted image shows. It is the maintainer's first manual
+  run after the merge, read as runbook step 10 describes; a failure there (`Operation not permitted`, or
+  an `immutability check` `::error` line) comes back as an amendment, not a silent revert. **Whether
+  the tools are there.** The runner-images documentation of the Ubuntu 24.04 image neither lists
+  `chattr` and `lsattr` nor rules them out; they come from e2fsprogs, a required package of every Ubuntu
+  base system, so they are expected at `/usr/bin`. Nothing offline confirms it: the step's guards are
+  the evidence on the first run, where a missing tool or a filesystem without the flag is the
+  `could not set the i flag` or `could not read the flags` line, before the session starts.
 
 `check.AuditWorkflow` holds both steps, their order and their commands (the node search as the shipped
 line whole), and `test/architecture` holds the real workflow to one `uses:` in the model job, the pinned
