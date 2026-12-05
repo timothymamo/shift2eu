@@ -247,7 +247,15 @@ The generator refuses a program holding the delimiter line.
   "$program"`, in whose error messages jq prints U+0080-U+009F raw (exit 5 as before). The other
   calls before the collect, `aws configure get region`, `az extension show`, `gcloud config get-value
   project` and the `jq` that reads the project's number, discard their stderr; the summary's two `jq`
-  counts read the inventory the build has just written, and are left as they are. The refusals that echo the
+  counts read the inventory the build has just written, and are left as they are. A call's stderr is
+  captured and shown only when the call ends, so a prompt a CLI wrote to stderr would stay hidden until
+  then, the trade-off `run_step` already makes; the audit found none on these calls (botocore's MFA
+  prompt and gcloud's reauth use the terminal through `getpass`, gcloud runs with `--quiet`, and `az
+  account show` does not prompt). `show_call` clears the captured text before it returns, as a failed
+  `sts get-caller-identity` or `projects describe` can name the caller's ARN or project, as
+  `project_answer` is cleared for the same reason. The fixed line that stands in when `jq` fails reads
+  `shift2eu-inventory: a command wrote to stderr, but its text could not be filtered for control
+  characters, so it is not shown`, for a step and a call alike. The refusals that echo the
   value they refuse (above) still go through `say`, not `show_err`, on purpose: `has_control` has
   already refused every control but a lone C1 byte in that value, which `show_err` would turn into
   U+FFFD, and the value is the visitor's own option, environment or CLI configuration, not an answer

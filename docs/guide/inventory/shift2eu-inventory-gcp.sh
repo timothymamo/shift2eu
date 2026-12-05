@@ -251,14 +251,13 @@ step_note() {
   say "$step_name: $*" 2>&4
 }
 
-# show_err writes a step's captured stderr, $1, to the script's stderr with its
-# control characters replaced by ? (issue #884): a CLI's error text can carry
-# what an API answered, and an ESC, a BEL, a carriage return or a C1 control
-# there would move the reader's cursor over the script's own lines or forge
-# one. A line break and a tab are kept. It shows show_call's captured stderr
-# too. jq, which every script needs anyway,
-# reads the text as UTF-8 line by line (-R): a C0 control but the tab, DEL and a
-# C1 control, U+0080-U+009F, become ?, other non-ASCII text stays as it is, and
+# show_err writes a step's or a call's captured stderr, $1, to the script's
+# stderr with its control characters replaced by ? (issue #884): a CLI's error
+# text can carry what an API answered, and an ESC, a BEL, a carriage return or
+# a C1 control there would move the reader's cursor over the script's own lines
+# or forge one. A line break and a tab are kept. jq, which every script needs
+# anyway, reads the text as UTF-8 line by line (-R): a C0 control but the tab,
+# DEL and a C1 control, U+0080-U+009F, become ?, other non-ASCII text stays, and
 # a byte that is no part of a UTF-8 sequence, such as a lone 0x9B (CSI on an
 # 8-bit terminal), becomes U+FFFD, none of whose bytes is a control. The bidi
 # and line format characters become ? as well, since a terminal that applies
@@ -282,7 +281,7 @@ show_err() {
         or . == 1564 or (. >= 8206 and . <= 8207) or (. >= 8232 and . <= 8238)
         or (. >= 8294 and . <= 8297)
       then 63 else . end) | implode' 2> /dev/null); then
-    show_err_text='shift2eu-inventory: this step wrote to stderr, but its text could not be filtered for control characters, so it is not shown'
+    show_err_text='shift2eu-inventory: a command wrote to stderr, but its text could not be filtered for control characters, so it is not shown'
   fi
   printf '%s\n' "$show_err_text" >&2
 }
@@ -295,7 +294,14 @@ show_err() {
 # shows a step's, and only when it holds text other than white space: a CLI's
 # or jq's error text can carry what an API answered (issue #887). Called inside
 # a substitution, it shows that text on the script's stderr, which the
-# substitution leaves as it is.
+# substitution leaves as it is. As the stderr is shown only when the call
+# ends, a prompt a CLI wrote there would stay hidden until then, the trade-off
+# run_step makes too; none of these calls prompts there (botocore's MFA prompt
+# and the Google Cloud CLI's reauth use the terminal through getpass, that CLI
+# runs with --quiet, and the Azure CLI's account show does not prompt). The
+# captured text is cleared before it returns: a failed sts get-caller-identity
+# or projects describe can name the caller's ARN or project, which is why
+# project_answer is cleared too.
 show_call() {
   show_call_status=0
   {
@@ -304,6 +310,7 @@ show_call() {
   case $show_call_err in
     *[![:space:]]*) show_err "$show_call_err" ;;
   esac
+  show_call_err=
   return "$show_call_status"
 }
 
