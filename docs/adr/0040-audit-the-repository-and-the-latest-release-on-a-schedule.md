@@ -3403,39 +3403,61 @@ two model-free steps check the code it runs:
   recording cannot pass on that image. **The order.** The immutable step now runs before `Record the
   upload action's digests`, still after the checkout copy and while sudo works; `check.AuditWorkflow`
   pins it there (the step list's order), and `test/architecture` holds the shipped workflow to the lock
-  before the record step. This supersedes the amendment above's "runs after the record step" and "its
-  place between the record step and the sudo removal". **Its own resolution.** `/srv/audit/node.paths`
+  before the record step. This supersedes the amendment above's "runs after the record step", "its
+  place between the record step and the sudo removal", "It resolves nothing itself" and "a second
+  resolution is a second rule to hold". **Its own resolution.** `/srv/audit/node.paths`
   is the record step's output, so the lock step can no longer read it, and it resolves what it locks
   itself, with the record step's binding: the `/proc/<pid>/exe` walk up to ten ancestors to the
   `Runner.Worker` that executes the step, `<version>` one directory below `cached` (empty, a `/`, `.`,
   `..` or a control character refused), no link from `/home/runner` down to R; then `R/externals`, or,
-  when it is a link, its `readlink -f` target, which must be a directory and no link, and either
-  `R/externals.<version>` (`<version>` of `[0-9A-Za-z._-]`, not all dots) or below `/opt/runner-cache/`.
-  The amendment above rejected a second resolution as "a second rule to hold"; the order leaves no
-  other source, and the lock step holds only what it needs to aim its `sudo` calls at the right paths.
-  It does not judge the tree: **the record step keeps its own, independent resolution and every check**
+  when it is a link, its `readlink -f` target, which the link's text (one trailing `/` stripped) must
+  name directly, as the record step's `direct != target` rule wants, which must be a directory and no
+  link, and either `R/externals.<version>` (`<version>` of `[0-9A-Za-z._-]`, not all dots) or below
+  `/opt/runner-cache/`. The amendment above rejected a second resolution as "a second rule to hold";
+  the order leaves no other source, and the lock step holds only what it needs to aim its `sudo` calls
+  at the right paths. **It refuses before it changes anything.** Every layout the record step would
+  refuse and the lock would otherwise change is refused first, before any `sudo` call (issue #863's
+  review round 2): a chained externals link (`direct != target`), a `node*/bin/node` that is no regular
+  file (which includes a pattern that matches nothing), and a tree it locks, the upload action's or a
+  `node*` directory, that is a link (`chown -R` and `chmod -R` follow a link given as their argument).
+  It validates every tree first and only then changes the cache chain and the trees, so a run that
+  fails leaves the runner as it found it. Each refusal is its own `the immutability check ...` line
+  naming runbook step 10. It still does not judge the tree: **the record step keeps its own,
+  independent resolution and every check**
   (ancestor binding, link walks, the externals rule, owner, mode, the cache directory check, the node
   checks), none relaxed; it now finds a tree the lock step made root's. **What the lock adds.** In the
   cache layout, the externals target and every directory above it up to and including
   `/opt/runner-cache` are made `root:root` and writable by neither group nor world, each directory
-  alone (`sudo /usr/bin/chown root:root`, `sudo /usr/bin/chmod go-w`, never `-R`, so nothing else in
-  the image's cache changes), a link among them refused before its `chown`; each prints `the root-owned
-  directory <D>: owner ..., mode ...`. The trees (`chown -R root:root`, `chmod -R a-w`) and the
-  immutable parents (`chattr +i`) are the amendment above's, the node directories now found as
-  `<externals>/node*/bin/node` (a pattern that matches nothing locks a literal path that does not
-  exist, and the `chown` guard refuses it). The release layouts get no directory lock beyond the
+  alone (`sudo /usr/bin/chown -h root:root`, which never follows a link of the directory's name, and
+  `sudo /usr/bin/chmod go-w`, never `-R`, so nothing else in the image's cache changes), a link among
+  them refused before its `chown`, and each directory read again after its `chmod` and refused if it is
+  then a link or no directory; each prints `the root-owned directory <D>: owner ..., mode ...`. Every
+  chain entry comes out of `readlink -f`, so the guard before the `chown` and the read after the
+  `chmod`, like the `-L` clause on the externals target, catch a race alone: no test can time one,
+  and the workflow's comment says so, so a later round does not drop them for want of a test row. The
+  trees (`chown -R root:root`, now `chmod -R a-w,go+rX`, so a tree entry the image left readable only
+  by its owner stays readable and searchable by the record and verify steps, which run as the runner's
+  user; no write bit is given back) and the immutable parents (`chattr +i`) are the amendment above's,
+  the node directories now found as `<externals>/node*/bin/node`. The release layouts get no directory lock beyond the
   amendment above's: their externals directory already carries the `i` flag. This supersedes the
   amendment above's "Why `/opt/runner-cache` itself is not locked": the image leaves it writable, so
   the premise that the cache check already held it root's was false on the hosted image. Every refusal
   of the lock step is one `::error title=Audit model::the immutability check ...` line with every path's
-  control characters and `%` as `?`. **`%` in the node link walk (issue #882, a).** The node link walk's
+  control characters and `%` as `?`. **`%` in every path (issue #882, a).** The node link walk's
   two refusals, `... found a link at <P>, on the path of the runner node <N>` and `..., beside the
-  runner node <N>`, in the record and the verify step, now render `<P>` with `${part//[[:cntrl:]%]/?}`,
-  as the steps' other refusals do, so a `%0A` in a path is no line break in the annotation's text.
+  runner node <N>`, in the record and the verify step, now render `<P>` with `${part//[[:cntrl:]%]/?}`
+  and `<N>` with `shown="${node//[[:cntrl:]%]/?}"`, and so does every other path the lock, record and
+  verify steps print: the runner root refusals' worker and link, the `node24` line, the node's plain
+  owner and mode line, the action tree's links, the manifest check's node, and its list of the
+  action's entries (`tr '[:cntrl:]%' '?'`). A `%0A` in a path is then no line break in the
+  annotation's text, and `test/architecture` refuses any rendering of the control characters alone in
+  those three steps.
   **`/opt` in the cache directory check (issue #882, b).** The check walks from the target's parent up
   to and including `/opt` (the walk's arm `"/opt/runner-cache"|"/opt/runner-cache"/*`), and refuses
   `/opt` as it refuses the cache directory: a link, an owner other than uid `0`, a group or world write
-  bit, or an owner and mode that cannot be read, in both steps, by the check's existing line. This
+  bit, or an owner and mode that cannot be read, in both steps, by the check's line, which names
+  `/opt` itself (`on the way from /opt down to the externals target`, `between /opt and the externals
+  directory below /opt/runner-cache/`), so a refusal of `/opt` names a range it is part of. This
   closes the "What remains: `/opt` is not checked" of issue #869's amendment and the "open question of
   `/opt`" of the amendment above. The lock step does not change `/opt`: on the stock image it is
   root's and `0755`, and a run where it is not fails the record step's check in one line, for review.

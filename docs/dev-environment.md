@@ -3303,7 +3303,7 @@ The model job's errors that point here are titled `Audit model`. What each means
     <octal>` for a target that is a directory, so the line above shows with the owner and the mode it
     refused; an empty owner and mode mean `stat` could not read the target, which the rule refuses
     (fail closed). `the cache directory check found <A> with owner <uid> and mode <octal>, on the way
-    from /opt/runner-cache/ to the externals target <D>, want no link, root's ownership and no group or
+    from /opt down to the externals target <D>, want no link, root's ownership and no group or
     world write in each` (record step): the target passed the rule, but `/opt`, `/opt/runner-cache` or a
     directory `<A>` between it and the target is a link, not root's, group- or world-writable, or
     unreadable, so whoever can write it could swap the target (the check walks up to and including
@@ -3312,7 +3312,7 @@ The model job's errors that point here are titled `Audit model`. What each means
     means the image changed `/opt` itself); each directory is read once, by one
     `stat -c '%u %a'`, and an empty owner and mode mean `stat` could not read it, which the check
     refuses (fail closed); report it as the line above. `the cache directory check found a directory between
-    /opt/runner-cache/ and the externals directory under the root <R0>, want ...` (verify step): one of
+    /opt and the externals directory below /opt/runner-cache/ under the root <R0>, want ...` (verify step): one of
     those directories changed after the record step; it names no path the session chose; treat it as the
     digest line below. Each node the record step accepts is printed on a plain line, `the runner node <N>:
     owner <uid> (<user>), mode <octal> (<symbolic>)`, which shows the layout the run saw. `the link
@@ -3401,8 +3401,9 @@ The model job's errors that point here are titled `Audit model`. What each means
   47506680929). It binds the runner root and resolves the externals directory itself, as the record
   step does (node.paths does not exist yet), and in the cache layout gives the externals target and
   every directory above it up to and including `/opt/runner-cache` to `root:root` without group or
-  world write (each directory alone, never `-R`); it gives the upload action's
-  tree and each node's directory to `root:root` with no write bit and sets the immutable flag (`chattr
+  world write (each directory alone, never `-R`, `chown -h`, each read again after its `chmod`); it
+  gives the upload action's tree and each node's directory to `root:root` with no write bit, still
+  readable and searchable by group and world (`chmod -R a-w,go+rX`), and sets the immutable flag (`chattr
   +i`) on `/home/runner/work`, `_actions`, `_actions/actions`, `upload-artifact`, the externals
   directory, the runner root, the directory above it (`cached`) and `/home/runner/actions-runner`.
   On every bump of `actions/upload-artifact`, re-check that it still runs no `post:` step: a post step
@@ -3431,12 +3432,19 @@ The model job's errors that point here are titled `Audit model`. What each means
     the image (e2fsprogs). `the immutability check could not take the group and world write bits off
     <D>` is the same for a cache directory's `chmod go-w`. `the immutability check found no
     Runner.Worker ...`, `... found the step's Runner.Worker at <W>, want ...`, `... found a link at <P>,
-    on the path of the step's Runner.Worker`, `... found the externals link <R>/externals resolving to
-    <D>, want ...` or `... found a link at <D>, on the way from the externals target ...`: the step's own
-    resolution refused the runner's layout before any `sudo` call, as the record step's runner root
-    and link lines would; read them as those lines above. A `<T>` ending in `node*` that cannot be made
-    root-owned means the externals directory holds no node. Report it with the log; do not drop the
-    step.
+    on the path of the step's Runner.Worker`, `... found the externals link <R>/externals with the text
+    <X>, resolving to <D>, want ...` (also a chain of links, whose text names another path than
+    `<D>`), `... found <N>, which is no regular file, want each runner node a regular file` (a
+    `<N>` ending in `node*/bin/node` means the externals directory holds no node) or `... found a link
+    at <T>, want the tree it locks a directory, itself no link` (the upload action's tree or a `node*`
+    directory is a link): the step's own checks refused the runner's layout before any `sudo` call,
+    so nothing changed, as the record step's runner root, link and node lines would; read them as those
+    lines above. `... found a link at <D>, on the way from the externals target ...` (before the
+    directory's `chown`) and `... found <D> a link or no directory after it made it root-owned, want the
+    directory it locked` (after its `chmod`): a cache directory was swapped for a link while the step
+    ran, which only a race can do, since every one comes out of `readlink -f`; nothing ran yet, so
+    nothing to rotate, but something on the runner is changing `/opt/runner-cache` before the session:
+    keep the log and report it. Report any of these with the log; do not drop the step.
   - `Operation not permitted` (or `Read-only file system`, `Permission denied`) from a later step, from
     the upload, or from the job's post steps or `Complete job` cleanup, naming a path under one of the
     eight directories, such as a new entry directly in `/home/runner/work` or

@@ -951,7 +951,7 @@ const (
 	// (issue #847, round 4).
 	actionLinksFind = `links="$(find "/home/runner/work/_actions/actions/upload-artifact" -type l -print)"`
 	actionLinkCond  = `if [ -n "${links}" ]`
-	actionLinkMsg   = `::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]]/?}: see runbook step 10`
+	actionLinkMsg   = `::error title=Audit model::the upload action's tree check found a link at ${links//[[:cntrl:]%]/?}: see runbook step 10`
 	nodePathsWrite  = `printf '%s\n' "${runner}" "${nodes[@]}" > "${RUNNER_TEMP}/node.paths"`
 	// nodePathsInstall is the record step's one line that names
 	// /srv/audit/node.paths.
@@ -966,8 +966,8 @@ const (
 	workerNoneCond  = `if [ -z "${worker}" ]`
 	workerNoneMsg   = "::error title=Audit model::the runner root check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
 	workerPlaceCond = `if [ -z "${version}" ] || [ "${version}" != "${version%%/*}" ] || [ "${version}" = "." ] || [ "${version}" = ".." ] || [ "${version}" != "${version//[[:cntrl:]]/}" ] || [ ! -f "${worker}" ]`
-	workerPlaceMsg  = "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
-	workerLinkMsg   = "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]]/?}, on the path of the step's Runner.Worker: see runbook step 10"
+	workerPlaceMsg  = "::error title=Audit model::the runner root check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
+	workerLinkMsg   = "::error title=Audit model::the runner root check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
 	// The verify step's three name the root node.paths records, never the
 	// worker or a component of its path: the session can rename the
 	// directories on that path, which /proc/<pid>/exe then names (issue
@@ -1037,8 +1037,8 @@ const (
 	cacheAncestorOwner      = `aowner="${ainfo% *}"`
 	cacheAncestorMode       = `amode="${ainfo#* }"`
 	cacheAncestorCond       = `if [ -L "${ancestor}" ] || [ "${aowner}" != 0 ] || [ -z "${amode}" ] || [ "${amode}" != "${amode//[^0-7]/}" ] || (( 8#${amode} & 8#022 ))`
-	cacheAncestorMsg        = "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt/runner-cache/ to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
-	verifyCacheAncestorMsg  = `::error title=Audit model::the cache directory check found a directory between /opt/runner-cache/ and the externals directory under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10`
+	cacheAncestorMsg        = "::error title=Audit model::the cache directory check found ${ancestor//[[:cntrl:]%]/?} with owner ${aowner} and mode ${amode}, on the way from /opt down to the externals target ${target//[[:cntrl:]%]/?}, want no link, root's ownership and no group or world write in each: see runbook step 10"
+	verifyCacheAncestorMsg  = `::error title=Audit model::the cache directory check found a directory between /opt and the externals directory below /opt/runner-cache/ under the root ${recorded%%"${nl}"*}, want no link, root's ownership and no group or world write in each: see runbook step 10`
 	externalsMsg            = "::error title=Audit model::the link check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a link to the directory ${runner//[[:cntrl:]%]/?}/externals.<version> or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write, itself no link: see runbook step 10"
 	verifyExternalsMsg      = `::error title=Audit model::the link check found the externals link ${recorded%%"${nl}"*}/externals, want a link, named directly, to the directory ${recorded%%"${nl}"*}/externals.<version> under the root /srv/audit/node.paths records or to a root-owned directory below /opt/runner-cache/ that neither group nor world can write: see runbook step 10`
 	externalsResolve        = `externals="${target}"`
@@ -1047,7 +1047,7 @@ const (
 	// line that is no workflow command, so the next change of the image's
 	// layout is read from one run's log (issue #869).
 	nodeInfo     = `info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${node}")" || info="owner and mode unreadable"`
-	nodeInfoLine = `echo "the runner node ${shown}: ${info//[[:cntrl:]]/?}"`
+	nodeInfoLine = `echo "the runner node ${shown}: ${info//[[:cntrl:]%]/?}"`
 	// The verify step requires the resolved externals directory to be the one
 	// node.paths records, through the node24 line the record step always
 	// records, before it reads any node (issue #867): a link the session
@@ -1056,8 +1056,8 @@ const (
 	externalsRecordedCond = `if [[ "${nl}${recorded}${nl}" != *"${nl}${externals}/node24/bin/node${nl}"* ]]`
 	externalsRecordedMsg  = `::error title=Audit model::the link check found an externals directory other than the one /srv/audit/node.paths records under the root ${recorded%%"${nl}"*}: see runbook step 10`
 	node24Cond            = `if [ ! -f "${externals}/node24/bin/node" ]`
-	node24Msg             = "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
-	nodeShown             = `shown="${node//[[:cntrl:]]/?}"`
+	node24Msg             = "::error title=Audit model::the runner node check found no regular file at ${externals//[[:cntrl:]%]/?}/node24/bin/node, the node the upload action runs on: see runbook step 10"
+	nodeShown             = `shown="${node//[[:cntrl:]%]/?}"`
 	componentLinkCond     = `if [ -L "${part}" ]`
 	componentLinkMsg      = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, on the path of the runner node ${shown}: see runbook step 10"
 	libLinkMsg            = "::error title=Audit model::the link check found a link at ${part//[[:cntrl:]%]/?}, beside the runner node ${shown}: see runbook step 10"
@@ -1068,9 +1068,9 @@ const (
 	globalFolderCond      = `if [ -e "${node%/bin/node}/lib/node" ]`
 	globalFolderMsg       = "::error title=Audit model::the node global folder check found ${shown%/bin/node}/lib/node, the third global folder of the runner node ${shown}: see runbook step 10"
 	actionCoveredCond     = `if ! awk -v want="/home/runner/work/_actions/actions/upload-artifact/" 'index($0, want) == 67 { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	actionCoveredMsg      = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]' '?')see runbook step 10`
+	actionCoveredMsg      = `::error title=Audit model::the manifest check found no digest of the upload action's code under /home/runner/work/_actions/actions/upload-artifact, whose entries are: $(find "/home/runner/work/_actions/actions/upload-artifact" -mindepth 1 -printf '%p ' | tr '[:cntrl:]%' '?')see runbook step 10`
 	nodeCoveredCond       = `if ! awk -v want="${node}" 'substr($0, 67) == want { found = 1 } END { exit !found }' /srv/audit/actions.sha256`
-	nodeCoveredMsg        = "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]]/?}: see runbook step 10"
+	nodeCoveredMsg        = "::error title=Audit model::the manifest check found no digest of the runner node ${node//[[:cntrl:]%]/?}: see runbook step 10"
 	recordedRead          = `recorded="$(cat /srv/audit/node.paths)" || { echo "::error title=Audit model::the node set check could not read /srv/audit/node.paths: see runbook step 10"; exit 1; }`
 	rootRecordedCond      = `if [ "${runner}" != "${recorded%%"${nl}"*}" ]`
 	rootRecordedMsg       = `::error title=Audit model::the runner root check found a root other than the one /srv/audit/node.paths records, ${recorded%%"${nl}"*}: see runbook step 10`
@@ -1372,11 +1372,15 @@ var (
 // owned by the runner's user and mode 777, which the record step refuses, run
 // 47506680929), the immutable step binds the runner root and resolves the
 // externals directory itself, since node.paths is the record step's output;
-// in the cache layout it gives the externals target and every directory above
-// it up to and including /opt/runner-cache to root:root without group or
-// world write (each directory alone, a link refused before its chown), gives the upload action's tree and each node's directory to
-// root:root with no write bit, and sets the immutable flag on the directories
-// whose entries name them. The record step then resolves and checks
+// it refuses every layout the record step would refuse that it would
+// otherwise change, before any sudo call; in the cache layout it then gives
+// the externals target and every directory above it up to and including
+// /opt/runner-cache to root:root without group or world write (each
+// directory alone, chown -h, a link refused before its chown and the
+// directory read again after its chmod), gives the upload action's tree and
+// each node's directory to root:root with no write bit, still readable and
+// searchable by group and world (chmod -R a-w,go+rX), and sets the immutable
+// flag on the directories whose entries name them. The record step then resolves and checks
 // everything again with all its checks, none relaxed,
 // so no process the session leaves behind can replace, rename or unlink what
 // the verify step lets through. Each sudo call is a guard that names the
@@ -1401,14 +1405,33 @@ var (
 	// The immutable step's own refusals: it runs before the record step, so
 	// it binds the runner root itself, as the record step does, and resolves
 	// R/externals to a directory, no link, that is R/externals.<version> or
-	// below /opt/runner-cache/, before any sudo call (amendment of
-	// 2026-12-05). Each names the immutability check and renders a path's
-	// control characters and % as ?.
+	// below /opt/runner-cache/ and that the link's text names directly (the
+	// record step's direct != target, issue #863's review round 2, finding 3
+	// and audit finding N1), before any sudo call (amendment of 2026-12-05).
+	// The condition's -L clause guards a race alone: a target swapped for a
+	// link between the two readlink reads; a chain, or a target that is
+	// itself a link, is refused by direct != target (review finding 7). It
+	// then refuses, still before any sudo call, a node*/bin/node that is no
+	// regular file and a tree it locks that is a link (audit finding L1),
+	// so a run that fails changes nothing. Each names the immutability check
+	// and renders a path's control characters and % as ?.
 	immutableWorkerNoneMsg  = "::error title=Audit model::the immutability check found no Runner.Worker among the step's ancestor processes, want the one that runs this step: see runbook step 10"
 	immutableWorkerPlaceMsg = "::error title=Audit model::the immutability check found the step's Runner.Worker at ${worker//[[:cntrl:]%]/?}, want /home/runner/actions-runner/cached/<version>/bin/Runner.Worker, one directory below cached: see runbook step 10"
 	immutableWorkerLinkMsg  = "::error title=Audit model::the immutability check found a link at ${part//[[:cntrl:]%]/?}, on the path of the step's Runner.Worker: see runbook step 10"
-	immutableExternalsCond  = `if [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }`
-	immutableExternalsMsg   = "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"
+	immutableExternalsCond  = `if [ "${direct}" != "${target}" ] || [ -L "${target}" ] || [ ! -d "${target}" ] || { { [ "${release}" = "${target}" ] || [ -z "${release}" ] || [ "${release}" != "${release//[^0-9A-Za-z._-]/}" ] || [ -z "${release//./}" ]; } && [ "${cached}" = "${target}" ]; }`
+	immutableExternalsMsg   = "::error title=Audit model::the immutability check found the externals link ${runner//[[:cntrl:]%]/?}/externals with the text ${text//[[:cntrl:]%]/?}, resolving to ${target//[[:cntrl:]%]/?}, want a directory, itself no link, that the link's text names directly, ${runner//[[:cntrl:]%]/?}/externals.<version> or below /opt/runner-cache/: see runbook step 10"
+	immutableNodeMsg        = "::error title=Audit model::the immutability check found ${node//[[:cntrl:]%]/?}, which is no regular file, want each runner node a regular file: see runbook step 10"
+	immutableTreeLinkMsg    = "::error title=Audit model::the immutability check found a link at ${tree//[[:cntrl:]%]/?}, want the tree it locks a directory, itself no link: see runbook step 10"
+	// The cache chain's guards: the -L guard before the chown can only catch
+	// a race, since every chain entry comes out of readlink -f (issue #863's
+	// review finding 7); chown -h never follows a link of the directory's
+	// name (audit finding L1); and the read after the chmod refuses a
+	// directory swapped for a link while the step changed it, a race alone
+	// too, so no line attests to a directory the step did not lock (review
+	// finding 4).
+	immutableChainLinkMsg  = "::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"
+	immutableChainSwapCond = `if [ -L "${dir}" ] || [ ! -d "${dir}" ]`
+	immutableChainSwapMsg  = "::error title=Audit model::the immutability check found ${dir//[[:cntrl:]%]/?} a link or no directory after it made it root-owned, want the directory it locked: see runbook step 10"
 
 	immutableScript = slices.Concat(
 		[]string{"set -euo pipefail"},
@@ -1417,7 +1440,12 @@ var (
 			externalsStart,
 			"cache=()",
 			externalsIsLink,
+			"  " + externalsText,
 			"  " + externalsTarget,
+			`  case "${text}" in`,
+			`    /*) direct="${text%/}" ;;`,
+			`    *) direct="${runner}/${text%/}" ;;`,
+			"  esac",
 			"  " + externalsRelease,
 			"  " + externalsCached,
 		},
@@ -1435,33 +1463,37 @@ var (
 			"  fi",
 			"  " + externalsResolve,
 			"fi",
+		},
+		immutableTreesLines,
+		[]string{`for node in "${externals}"/node*/bin/node; do`},
+		scriptBranch("  ", nodeRegularCond, immutableNodeMsg),
+		[]string{
+			`  trees+=("${node%/bin/node}")`,
+			"done",
+			`for tree in "${trees[@]}"; do`,
+		},
+		scriptBranch("  ", `if [ -L "${tree}" ]`, immutableTreeLinkMsg),
+		[]string{"done"},
+		immutableParentsLines,
+		[]string{
+			immutableParents,
 			`for dir in "${cache[@]}"; do`,
 		},
-		scriptBranch("  ", `if [ -L "${dir}" ]`,
-			"::error title=Audit model::the immutability check found a link at ${dir//[[:cntrl:]%]/?}, on the way from the externals target ${externals//[[:cntrl:]%]/?} up to /opt/runner-cache: see runbook step 10"),
-		scriptBranch("  ", `if ! sudo /usr/bin/chown root:root -- "${dir}"`,
+		scriptBranch("  ", `if [ -L "${dir}" ]`, immutableChainLinkMsg),
+		scriptBranch("  ", `if ! sudo /usr/bin/chown -h root:root -- "${dir}"`,
 			"::error title=Audit model::the immutability check could not make ${dir//[[:cntrl:]%]/?} root-owned: see runbook step 10"),
 		scriptBranch("  ", `if ! sudo /usr/bin/chmod go-w -- "${dir}"`,
 			"::error title=Audit model::the immutability check could not take the group and world write bits off ${dir//[[:cntrl:]%]/?}: see runbook step 10"),
+		scriptBranch("  ", immutableChainSwapCond, immutableChainSwapMsg),
 		[]string{
 			`  info="$(stat -c 'owner %u (%U), mode %a (%A)' -- "${dir}")" || info="owner and mode unreadable"`,
 			`  echo "the root-owned directory ${dir//[[:cntrl:]%]/?}: ${info}"`,
 			"done",
-		},
-		immutableTreesLines,
-		[]string{
-			`for node in "${externals}"/node*/bin/node; do`,
-			`  trees+=("${node%/bin/node}")`,
-			"done",
-		},
-		immutableParentsLines,
-		[]string{
-			immutableParents,
 			`for tree in "${trees[@]}"; do`,
 		},
 		scriptBranch("  ", `if ! sudo /usr/bin/chown -R root:root -- "${tree}"`,
 			"::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} root-owned: see runbook step 10"),
-		scriptBranch("  ", `if ! sudo /usr/bin/chmod -R a-w -- "${tree}"`,
+		scriptBranch("  ", `if ! sudo /usr/bin/chmod -R a-w,go+rX -- "${tree}"`,
 			"::error title=Audit model::the immutability check could not make ${tree//[[:cntrl:]%]/?} read-only: see runbook step 10"),
 		[]string{
 			"  " + immutableInfo,
