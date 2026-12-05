@@ -1,6 +1,7 @@
 # PRD #891: A tagged, accessible PDF report
 
-**Status:** Draft. Every question under *Decisions and open questions* is open for the maintainer.
+**Status:** Accepted; the maintainer took every recommendation on 2026-12-05 (see *Decisions*). No
+milestone started.
 **Issue:** #891 (supersedes issue #831, which PRD #584 milestone 3 filed; the PR that completes this PRD
 closes both)
 
@@ -29,12 +30,11 @@ The reason it was deferred still holds. ADR 0049's writer uses the standard libr
 font, uses sixteen content-stream operators and six object types, and is pinned byte for byte by golden
 files. The WebAssembly module that makes the site's PDF has a size budget (ADR 0043). Adding tags
 touches all of these, and PDF/UA conformance also needs embedded fonts, which ADR 0049 forbids. This
-PRD weighs those costs and proposes a target, a way to check it and milestones.
+PRD weighs those costs and sets a target, a way to check it and milestones.
 
 ## Outcome
 
-The PDF report is a **tagged PDF that conforms to PDF/UA-1 (ISO 14289-1)**: that is the recommendation
-of open decision 1. A pinned, independent validator (veraPDF) checks it in CI. The maintainer checks it
+The PDF report is a **tagged PDF that conforms to PDF/UA-1 (ISO 14289-1)** (decision 1). A pinned, independent validator (veraPDF) checks it in CI. The maintainer checks it
 once with a screen reader. Concretely:
 
 - The catalog declares the file tagged (`/MarkInfo << /Marked true >>`) and names its language
@@ -65,10 +65,6 @@ Some things stay as ADR 0049 has them:
 - parity between the CLI and the site (byte-identical);
 - the module's budgets (ADR 0043).
 
-Under open decision 1's alternative "tagged PDF only", the outcome is everything above except the
-embedded fonts and the PDF/UA identification. veraPDF then reports exactly the font and identification
-rules, which an expected-failure list records.
-
 ## Scope
 
 | | In scope | Out of scope |
@@ -76,7 +72,7 @@ rules, which an expected-failure list records.
 | Source providers | All three (AWS, Azure, GCP): the PDF reports any inventory. No source adapter changes. | Any change to inventories or source adapters. |
 | Target providers | All three (OVHcloud, Scaleway, UpCloud): the single-target report and the comparison. No catalog changes. | Any change to catalogs or snapshots. |
 | Taxonomy categories | All, unchanged. | Any new category. |
-| Output | The PDF report, through `--format pdf` and the site's download. Its structure tree, marked content, artifacts, catalog keys, XMP metadata and (under PDF/UA-1) embedded subset fonts. A pinned validator in CI. The privacy page's and the guide's sentences about the PDF. | The PDF's look, layout, words and sections (unchanged). The Markdown, JSON and HTML reports. Compression (ADR 0049's final answer stands). PDF/A. Fonts beyond WinAnsiEncoding's characters: non-Latin text stays a visible escape. Links, bookmarks (outlines) and a table of contents. US Letter. |
+| Output | The PDF report, through `--format pdf` and the site's download. Its structure tree, marked content, artifacts, catalog keys, XMP metadata and embedded subset fonts. A pinned validator in CI. The privacy page's and the guide's sentences about the PDF. | The PDF's look, layout, words and sections (unchanged). The Markdown, JSON and HTML reports. Compression (ADR 0049's final answer stands). PDF/A. Fonts beyond WinAnsiEncoding's characters: non-Latin text stays a visible escape. Links, bookmarks (outlines) and a table of contents. US Letter. |
 
 ## How PDF/UA-1 maps onto the writer
 
@@ -119,7 +115,7 @@ and runs no compressor. Three things follow from that:
 The visible escapes stay. A font with wider coverage would show non-Latin text but cost megabytes (ADR
 0049, *Alternatives*). Escaped text is read aloud as its escape (`Ж`). That is honest, though not
 pleasant. `/ActualText` with the original characters is not used: the escapes exist so that hostile or
-invisible characters reach no reader, sighted or not. Open decision 3 chooses the font family.
+invisible characters reach no reader, sighted or not. The family is Arimo and Cousine (decision 3).
 
 **What the layout must carry.** Today a page is a flat list of shapes and text runs. Each run will carry
 the structure element it belongs to. The structure is built from the layout's existing primitives:
@@ -215,7 +211,7 @@ as PRD #584 did.
   | 3 (fonts) | +50 to 75 KB | +80 to 120 KB of script |
 
   Deflated font data barely compresses again. In all, about 20% of the gzip headroom. No budget
-  changes (open decision 4).
+  changes (decision 4).
 - **The PDFs.** Marked content adds about 25 bytes per text run, and each structure element is an
   object of about 80 to 120 bytes plus its cross-reference line. Tagged goldens are estimated at 1.5 to
   2 times today's sizes (`report-long`, 59,566 bytes, to about 100 to 120 KB). The three subset fonts
@@ -294,14 +290,14 @@ Each milestone ships as one PR, in dependency order.
    prohibition no longer holds, and what limits it). The privacy page and the guide. The second
    screen-reader check. The PRD moves to `done/`.
 
-Under open decision 1's "tagged PDF only", milestone 3 is dropped. Milestone 2 then completes the PRD,
-with the font and identification rules left on the list.
+## Decisions
 
-## Decisions and open questions
+### Decided by the maintainer
 
-### Open: for the maintainer
+The maintainer took every recommendation (maintainer, 2026-12-05). Each decision keeps the options it
+was chosen from, as a note on what was not chosen.
 
-1. **The target. Open.** Three options:
+1. **The target: (b) PDF/UA-1 (ISO 14289-1).** Maintainer, 2026-12-05. The options were:
    - (a) **Tagged PDF only** (ISO 32000-1, 14.8). Screen readers get headings, tables, lists and
      reading order. The file embeds no font, so it is not PDF/UA, and procurement checks that ask for
      PDF/UA would still fail it. Cost: milestones 1 and 2.
@@ -313,51 +309,47 @@ with the font and identification rules left on the list.
      PDF 2.0 tagging less widely, and PDF 2.0 deprecates the core fonts, which is why ADR 0049 chose
      1.7. veraPDF checks it (its release notes name PDF/UA-2 rules since 1.26, 2024; fixes as late as 1.30.4).
 
-   *Recommendation: (b), PDF/UA-1.* (a)'s structure work is most of the cost, and (b) adds a
-   bounded, measurable step that makes the file pass a recognised standard. (c) can follow later: a
-   PDF/UA-1 file with embedded fonts and a structure tree is most of the way there.
-2. **The validator. Open.** Four options:
+   Why (b): (a)'s structure work is most of the cost, and (b) adds a bounded, measurable step that
+   makes the file pass a recognised standard. (c) can follow later: a PDF/UA-1 file with embedded
+   fonts and a structure tree is most of the way there.
+2. **The validator: (a) veraPDF, pinned in a container, in CI's Test job and `make test-pdfua`, plus
+   the Go structural tests and the manual check.** Maintainer, 2026-12-05. The options were:
    - (a) veraPDF, pinned in a container, in CI's Test job and `make test-pdfua`, plus the Go
      structural tests and the maintainer's manual check;
    - (b) the Go structural tests and the manual check only;
    - (c) (a) as a scheduled job, not on every pull request;
    - (d) a pinned `qpdf --check` (ADR 0049's possible follow-up) instead of veraPDF.
 
-   *Recommendation: (a).* The tests' own reader parses only what the writer writes, so it cannot be the
+   Why (a): the tests' own reader parses only what the writer writes, so it cannot be the
    independent check. veraPDF is the reference implementation of the PDF/UA profiles. On every pull
    request it catches a regression where it is made. (d) checks syntax, not tagging. veraPDF's parser
    also refuses a malformed file, so (a) covers most of what (d) would.
-3. **The fonts (only under 1(b) or 1(c)). Open.** Which metric-compatible family is embedded, and
-   under which licence. The candidates:
+3. **The fonts: Arimo and Cousine, with a fallback.** Maintainer, 2026-12-05. The candidates were:
    - **Arimo** (regular and bold) **and Cousine**: the Chrome OS core fonts, metric-compatible with
      Arial and Courier New, and so with Helvetica's and Courier's widths.
    - **Liberation Sans and Mono**: SIL OFL 1.1 with the reserved font name "Liberation", so a
      distributed subset must be renamed.
    - **TeX Gyre Heros and Cursor**: GUST Font License.
 
-   *Recommendation: Arimo and Cousine.* Milestone 3's first step confirms two things before any code:
+   Milestone 3's first step confirms two things before any code:
    that the licence of the pinned source release allows shipping a subset in the binaries under its
    name, and that every WinAnsiEncoding advance width equals the writer's tables. If either check
    fails, the step falls back to the next candidate and says so in the PR. The subset is generated by
    a make target running a pinned `fonttools` in a container. The source font is downloaded by URL and
    SHA-256. The output is committed as a generated Go constant with its own checksum test.
-4. **The size budget. Open.** Accept milestones 2 and 3's estimated module growth (about 60 to 90 KB
-   gzip-compressed of today's about 495 KB headroom) within ADR 0043's unchanged budgets? Or set a
-   ceiling for this PRD?
-
-   *Recommendation: accept, with no budget change and no extra ceiling.* Each PR records the measured
-   size, and the budget test fails on its own if the estimate is badly wrong.
-5. **The milestone order. Open.** Validator first, as listed, or the tagged PDF first with the
-   validator folded into it?
-
-   *Recommendation: validator first.* It is small, changes no product byte, and makes the baseline
-   visible. A shrinking expected-failure list then shows each later milestone's progress, and the
-   independent check exists before the large change it checks.
-6. **The manual check. Open.** The maintainer, with Adobe Acrobat Reader and macOS VoiceOver, once per
-   milestone 2 and 3, following a script the unit writes in `.idea/`? Or no manual check?
-
-   *Recommendation: yes, as described.* About a third of the Matterhorn Protocol's conditions need a
-   person, and no agent has a screen reader.
+4. **The size budget: accept the estimated growth, with no budget change and no extra ceiling.**
+   Maintainer, 2026-12-05. Milestones 2 and 3 are estimated at about 60 to 90 KB gzip-compressed of
+   today's about 495 KB headroom, within ADR 0043's unchanged budgets. Each PR records the measured
+   size, and the budget test fails on its own if the estimate is badly wrong. Not chosen: a ceiling
+   for this PRD.
+5. **The milestone order: validator first.** Maintainer, 2026-12-05. It is small, changes no product
+   byte, and makes the baseline visible. A shrinking expected-failure list then shows each later
+   milestone's progress, and the independent check exists before the large change it checks. Not
+   chosen: the tagged PDF first with the validator folded into it.
+6. **The manual check: yes.** Maintainer, 2026-12-05. The maintainer checks with Adobe Acrobat Reader
+   and macOS VoiceOver, once per milestone 2 and 3, following a script the unit writes in `.idea/`.
+   About a third of the Matterhorn Protocol's conditions need a person, and no agent has a screen
+   reader. Not chosen: no manual check.
 
 ### Decided in this PRD (the maintainer can overrule them)
 
